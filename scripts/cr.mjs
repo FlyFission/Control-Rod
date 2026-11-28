@@ -268,6 +268,7 @@ function agentChecks() {
 }
 
 function setup() {
+  if (process.env.CONTROLROD_PACKAGED === "1") return;
   mkdirSync(bin, { recursive: true });
   if (!existsSync(join(root, "node_modules"))) run("pnpm", ["install", "--frozen-lockfile"]);
   // An update builds everything again: a change to a build config or a workspace package does
@@ -360,7 +361,8 @@ async function start() {
     return;
   }
   process.on("exit", () => clearRecord(home));
-  if (!doctor().ok) process.exit(1);
+  const packaged = process.env.CONTROLROD_PACKAGED === "1";
+  if (!packaged && !doctor().ok) process.exit(1);
   setup();
   // On a first run the database package was not installed yet when `doctor` looked; look again now.
   if (!databaseOk()) process.exit(1);
@@ -375,7 +377,12 @@ async function start() {
     env.CONTROLROD_ORIGIN = `https://${host}`;
     env.CONTROLROD_RP_ID ??= host;
   }
-  env.PATH = [bin, env.PATH].filter(Boolean).join(delimiter);
+  const daemonBin = process.env.CONTROLROD_DAEMON_BIN || join(bin, "controlrod");
+  if (packaged && !existsSync(daemonBin)) {
+    console.error(`The run daemon is missing from the desktop app (${daemonBin}). Reinstall Control Rod.`);
+    process.exit(1);
+  }
+  env.PATH = [dirname(daemonBin), bin, env.PATH].filter(Boolean).join(delimiter);
 
   let apiExited = false;
   let apiExitCode = 0;
@@ -398,8 +405,8 @@ async function start() {
   // where a Ctrl+C does not reach them: this launcher stops them only after the daemon has exited,
   // so the daemon's final completions still have somewhere to go. The control plane also stops by
   // itself if this launcher disappears (CONTROLROD_LAUNCHER_PID).
-  const runningCommit = gitRunner(root)(["rev-parse", "--verify", "HEAD"]).out;
-  const api = spawn("node", [join(root, "services", "api", "dist", "server.js")], {
+  const runningCommit = packaged ? "" : gitRunner(root)(["rev-parse", "--verify", "HEAD"]).out;
+  const api = spawn(process.execPath, [join(root, "services", "api", "dist", "server.js")], {
     env: { ...env, CONTROLROD_LAUNCHER_PID: String(process.pid), CONTROLROD_RUNNING_COMMIT: runningCommit },
     stdio: "inherit",
     detached: true,
@@ -465,9 +472,17 @@ async function start() {
   // plane restarts and writes a new one; passing it in the environment would pin the old token.
   const daemonEnv = { ...env, CONTROLROD_API: `http://127.0.0.1:${port}`, CONTROLROD_LAUNCHER_PID: String(process.pid) };
   delete daemonEnv.CONTROLROD_DAEMON_TOKEN;
-  daemon = spawn(join(bin, "controlrod"), ["daemon", "--parallel", process.env.CONTROLROD_PARALLEL ?? "3"], {
+  // The desktop app runs this launcher and the control plane on Electron's own Node
+  // (ELECTRON_RUN_AS_NODE=1). The daemon and the agent CLIs it starts must not inherit that: an
+  // Electron-based agent CLI would start as plain Node instead of itself.
+  delete daemonEnv.ELECTRON_RUN_AS_NODE;
+  daemon = spawn(daemonBin, ["daemon", "--parallel", process.env.CONTROLROD_PARALLEL ?? "3"], {
     env: daemonEnv,
     stdio: "inherit",
+  });
+  daemon.on("error", (err) => {
+    daemonExited = true;
+    console.error(`\nThe run daemon could not start (${err.message}); runs will wait until it is restarted.`);
   });
   daemon.on("exit", (code, signal) => {
     daemonExited = true;
@@ -533,6 +548,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** The short commit and its date, for `version` and `status`. */
 function versionLine() {
+  // The desktop app's runtime is not a git clone, and on a Mac without the developer tools
+  // running `git` at all opens the "install command line tools" dialog.
+  if (process.env.CONTROLROD_PACKAGED === "1") return "Control Rod (desktop app)";
   const git = gitRunner(root);
   const sha = git(["rev-parse", "--short", "HEAD"]);
   const date = git(["log", "-1", "--format=%cs"]);

@@ -55,7 +55,7 @@ export interface DesktopLifecycleOptions {
   healthTimeoutMs?: number;
   /** Health poll interval in ms (defaults to 300). */
   pollIntervalMs?: number;
-  /** Graceful stop wait in ms (defaults to 20_000). */
+  /** Graceful stop wait in ms (defaults to 180_000, the same as `controlrod stop`). */
   gracefulStopMs?: number;
   /** Forced stop wait in ms (defaults to 5_000). */
   forceStopMs?: number;
@@ -66,7 +66,7 @@ export interface DesktopLifecycleOptions {
   /** Dependency-injected spawn function. */
   spawn?: typeof nodeSpawn;
   /** Dependency-injected environment resolver. */
-  resolveEnv?: (baseEnv: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
+  resolveEnv?: (baseEnv: NodeJS.ProcessEnv) => NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>;
   /** Dependency-injected sleep function. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -90,7 +90,7 @@ export class DesktopLifecycle {
   private readonly forceStopMs: number;
   private readonly onStateChange: (state: LifecycleState) => void;
   private readonly spawnFn: typeof nodeSpawn;
-  private readonly resolveEnvFn: (baseEnv: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
+  private readonly resolveEnvFn: (baseEnv: NodeJS.ProcessEnv) => NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>;
   private readonly sleepFn: (ms: number) => Promise<void>;
   private instancePromise: Promise<InstanceModule> | null = null;
 
@@ -114,7 +114,8 @@ export class DesktopLifecycle {
     this.platform = options.platform ?? process.platform;
     this.healthTimeoutMs = options.healthTimeoutMs ?? 90_000;
     this.pollIntervalMs = options.pollIntervalMs ?? 300;
-    this.gracefulStopMs = options.gracefulStopMs ?? 20_000;
+    // Same wait as `controlrod stop`: the daemon drains running agents and saves results first.
+    this.gracefulStopMs = options.gracefulStopMs ?? 180_000;
     this.forceStopMs = options.forceStopMs ?? 5_000;
     this.onStateChange = options.onStateChange ?? (() => undefined);
     this.spawnFn = options.spawn ?? nodeSpawn;
@@ -230,7 +231,8 @@ export class DesktopLifecycle {
     // Nothing is running: launch the existing `scripts/cr.mjs` foreground launcher.
     this.setState({ phase: "starting", message: "Starting local services…" });
 
-    const resolvedEnv = this.resolveEnvFn(this.baseEnv);
+    const resolvedEnv = await this.resolveEnvFn(this.baseEnv);
+    if (this.aborted) return this.state;
     const childEnv: NodeJS.ProcessEnv = {
       ...resolvedEnv,
       CONTROLROD_HOME: this.home,

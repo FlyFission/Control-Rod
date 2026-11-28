@@ -268,12 +268,21 @@ if (!gotSingleInstanceLock) {
     }
   });
 
+  // While an owned stop is in progress every further quit (a second Cmd+Q, Dock > Quit) is held,
+  // so the stop always finishes, including the forced step and the shared-memory cleanup. Only the
+  // app.exit(0) after the stop ends the app.
+  let stopInProgress = false;
   app.on("before-quit", (event) => {
+    if (stopInProgress) {
+      event.preventDefault();
+      return;
+    }
     if (isQuitting) return;
     isQuitting = true;
     notifier.close();
     if (!lifecycle.ownsServices()) return;
     event.preventDefault();
+    stopInProgress = true;
     void lifecycle.stop().finally(() => {
       app.exit(0);
     });

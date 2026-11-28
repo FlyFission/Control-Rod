@@ -49,3 +49,12 @@ Local engineering evidence using the repository workflow, not a compliance certi
 - `scripts/cr.mjs` drops `ELECTRON_RUN_AS_NODE` from the daemon's environment so agent CLIs started by the daemon never inherit it.
 - README and `docs/desktop.md` no longer point at a CI workflow that does not exist yet, and give the current macOS first-open step (System Settings, Privacy & Security, Open Anyway).
 - Re-run: `@control-rod/desktop` typecheck and `vitest run` (4 files, 12 passed); `scripts/test/*.test.mjs` (90 passed, 4 skipped).
+
+## Blind review fixes (2026-11-28, independent reviewer)
+
+- The staged runtime now includes `apps/web/public/floor-themes` (read by the control plane's admin page and theme picker) and `spec/mappings`. Re-staged with `node scripts/build-desktop.mjs --stage-only`: 15 theme packs present.
+- A second quit while the app is stopping is held until the stop finishes, so the forced step and the shared-memory cleanup always run.
+- In the desktop app the launcher no longer runs `git` (no "install developer tools" dialog on a Mac without them), fails in plain words if the bundled daemon is missing, and reports a daemon that cannot start instead of crashing.
+- The login-shell probe is asynchronous, so a slow shell never freezes the loading screen or Quit. Tests: fallback from `-ilc` to `-lc`, and a hanging shell given up at the time limit while timers keep firing.
+- The graceful stop waits as long as `controlrod stop` does (180 s) before forcing, so running agents can finish saving results.
+- Re-run: `@control-rod/desktop` typecheck, build and `vitest run` (4 files, 14 passed); `scripts/test/*.test.mjs` (90 passed).

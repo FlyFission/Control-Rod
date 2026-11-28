@@ -378,6 +378,10 @@ async function start() {
     env.CONTROLROD_RP_ID ??= host;
   }
   const daemonBin = process.env.CONTROLROD_DAEMON_BIN || join(bin, "controlrod");
+  if (packaged && !existsSync(daemonBin)) {
+    console.error(`The run daemon is missing from the desktop app (${daemonBin}). Reinstall Control Rod.`);
+    process.exit(1);
+  }
   env.PATH = [dirname(daemonBin), bin, env.PATH].filter(Boolean).join(delimiter);
 
   let apiExited = false;
@@ -401,7 +405,7 @@ async function start() {
   // where a Ctrl+C does not reach them: this launcher stops them only after the daemon has exited,
   // so the daemon's final completions still have somewhere to go. The control plane also stops by
   // itself if this launcher disappears (CONTROLROD_LAUNCHER_PID).
-  const runningCommit = gitRunner(root)(["rev-parse", "--verify", "HEAD"]).out;
+  const runningCommit = packaged ? "" : gitRunner(root)(["rev-parse", "--verify", "HEAD"]).out;
   const api = spawn(process.execPath, [join(root, "services", "api", "dist", "server.js")], {
     env: { ...env, CONTROLROD_LAUNCHER_PID: String(process.pid), CONTROLROD_RUNNING_COMMIT: runningCommit },
     stdio: "inherit",
@@ -476,6 +480,10 @@ async function start() {
     env: daemonEnv,
     stdio: "inherit",
   });
+  daemon.on("error", (err) => {
+    daemonExited = true;
+    console.error(`\nThe run daemon could not start (${err.message}); runs will wait until it is restarted.`);
+  });
   daemon.on("exit", (code, signal) => {
     daemonExited = true;
     if (!stopping) {
@@ -540,6 +548,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** The short commit and its date, for `version` and `status`. */
 function versionLine() {
+  // The desktop app's runtime is not a git clone, and on a Mac without the developer tools
+  // running `git` at all opens the "install command line tools" dialog.
+  if (process.env.CONTROLROD_PACKAGED === "1") return "Control Rod (desktop app)";
   const git = gitRunner(root);
   const sha = git(["rev-parse", "--short", "HEAD"]);
   const date = git(["log", "-1", "--format=%cs"]);

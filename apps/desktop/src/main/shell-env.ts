@@ -4,7 +4,7 @@
 // grok, opencode) and gh/git live.
 //
 // Patterned on sindresorhus/fix-path (MIT) and VS Code's shell-env probe; no code copied.
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -99,12 +99,58 @@ export function parseNullDelimitedEnv(
   return env;
 }
 
+export interface ShellRunResult {
+  status: number | null;
+  stdout: string;
+}
+
+/** Runs one probe command; resolves (never rejects) with its exit status and stdout. */
+export type ShellRunner = (
+  shell: string,
+  args: readonly string[],
+  options: { env: NodeJS.ProcessEnv; timeoutMs: number },
+) => Promise<ShellRunResult>;
+
+/**
+ * The default runner. Asynchronous on purpose: the probe runs in Electron's main process, and a
+ * synchronous spawn would freeze the loading screen, the menu and Quit for as long as the user's
+ * shell startup files take.
+ */
+export const spawnShell: ShellRunner = (shell, args, { env, timeoutMs }) =>
+  new Promise((resolveRun) => {
+    let stdout = "";
+    let settled = false;
+    const finish = (status: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolveRun({ status, stdout });
+    };
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(shell, [...args], { env, stdio: ["ignore", "pipe", "ignore"] });
+    } catch {
+      resolveRun({ status: null, stdout: "" });
+      return;
+    }
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish(null);
+    }, timeoutMs);
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.on("error", () => finish(null));
+    child.on("close", (code) => finish(code));
+  });
+
 export interface ProbeShellOptions {
   shell?: string;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   platform?: NodeJS.Platform;
-  runner?: typeof spawnSync;
+  runner?: ShellRunner;
 }
 
 /**
@@ -112,14 +158,14 @@ export interface ProbeShellOptions {
  * Tries interactive login (`-ilc`) first so `.zshrc`/`.bashrc` PATH edits are captured, and falls
  * back to non-interactive login (`-lc`) if interactive startup fails or times out.
  */
-export function probeLoginShellEnv(options: ProbeShellOptions = {}): Record<string, string> {
+export async function probeLoginShellEnv(options: ProbeShellOptions = {}): Promise<Record<string, string>> {
   const platform = options.platform ?? process.platform;
   if (platform === "win32") return {};
 
   const baseEnv = options.env ?? process.env;
   const shell = options.shell ?? baseEnv.SHELL ?? (platform === "darwin" ? "/bin/zsh" : "/bin/sh");
   const timeoutMs = options.timeoutMs ?? 4000;
-  const run = options.runner ?? spawnSync;
+  const run = options.runner ?? spawnShell;
   const command = `printf '${ENV_START_MARKER}'; env -0; printf '${ENV_END_MARKER}'`;
 
   const probeEnv: NodeJS.ProcessEnv = {
@@ -130,13 +176,8 @@ export function probeLoginShellEnv(options: ProbeShellOptions = {}): Record<stri
   };
 
   for (const flags of [["-ilc", command], ["-lc", command]] as const) {
-    const res = run(shell, flags, {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: timeoutMs,
-      env: probeEnv,
-    });
-    if (res.status === 0 && typeof res.stdout === "string") {
+    const res = await run(shell, flags, { env: probeEnv, timeoutMs });
+    if (res.status === 0) {
       const parsed = parseNullDelimitedEnv(res.stdout);
       if (Object.keys(parsed).length > 0) return parsed;
     }
@@ -154,16 +195,17 @@ export interface ResolveDesktopEnvOptions extends ProbeShellOptions {
  * (Claude Code, Codex, Antigravity, Grok, OpenCode) are found identically from a double-clicked
  * GUI app and from a terminal.
  */
-export function resolveDesktopEnv(
+export async function resolveDesktopEnv(
   baseEnv: NodeJS.ProcessEnv = process.env,
   options: ResolveDesktopEnvOptions = {},
-): NodeJS.ProcessEnv {
+): Promise<NodeJS.ProcessEnv> {
   const platform = options.platform ?? process.platform;
   if (platform === "win32") return { ...baseEnv };
 
   const home = options.home ?? baseEnv.HOME ?? homedir();
   const sep = options.sep ?? delimiter;
-  const probed = baseEnv.CONTROLROD_SKIP_SHELL_ENV === "1" ? {} : probeLoginShellEnv({ ...options, env: baseEnv, platform });
+  const probed: Record<string, string> =
+    baseEnv.CONTROLROD_SKIP_SHELL_ENV === "1" ? {} : await probeLoginShellEnv({ ...options, env: baseEnv, platform });
 
   const merged: NodeJS.ProcessEnv = { ...baseEnv };
   for (const [key, value] of Object.entries(probed)) {

@@ -9,7 +9,9 @@ import {
   ENV_START_MARKER,
   mergePaths,
   parseNullDelimitedEnv,
+  probeLoginShellEnv,
   resolveDesktopEnv,
+  spawnShell,
 } from "../src/main/shell-env.js";
 
 describe("shell-env", () => {
@@ -53,7 +55,7 @@ describe("shell-env", () => {
     expect(dirs).toContain("/Users/alice/.local/share/mise/shims");
   });
 
-  it("finds and runs a user-installed agent CLI when launched from a minimal GUI PATH", () => {
+  it("finds and runs a user-installed agent CLI when launched from a minimal GUI PATH", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "cr-shell-env-"));
     try {
       const cliDir = join(tmp, "agent-bin");
@@ -81,7 +83,7 @@ describe("shell-env", () => {
         SHELL: fakeShell,
       };
 
-      const resolved = resolveDesktopEnv(minimalGuiEnv, {
+      const resolved = await resolveDesktopEnv(minimalGuiEnv, {
         shell: fakeShell,
         home: fakeHome,
         platform: "darwin",
@@ -97,5 +99,38 @@ describe("shell-env", () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it("falls back to a non-interactive login shell when the interactive one fails", async () => {
+    const calls: string[] = [];
+    const env = await probeLoginShellEnv({
+      shell: "/bin/zsh",
+      platform: "darwin",
+      env: {},
+      runner: async (_shell, args) => {
+        calls.push(args[0] ?? "");
+        if (args[0] === "-ilc") return { status: 1, stdout: "" };
+        return { status: 0, stdout: `${ENV_START_MARKER}PATH=/opt/homebrew/bin\0${ENV_END_MARKER}` };
+      },
+    });
+    expect(calls).toEqual(["-ilc", "-lc"]);
+    expect(env.PATH).toBe("/opt/homebrew/bin");
+  });
+
+  it("gives up on a shell that hangs at the time limit without blocking the event loop", async () => {
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks += 1;
+    }, 10);
+    const started = Date.now();
+    try {
+      const res = await spawnShell("/bin/sh", ["-c", "sleep 5"], { env: process.env, timeoutMs: 200 });
+      expect(res.status).toBeNull();
+    } finally {
+      clearInterval(timer);
+    }
+    expect(Date.now() - started).toBeLessThan(2000);
+    // The probe ran asynchronously: timers kept firing while it waited.
+    expect(ticks).toBeGreaterThan(5);
   });
 });

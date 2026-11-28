@@ -58,8 +58,12 @@ writeFileSync(
   `${JSON.stringify({ name: rootPkg.name, private: true, type: "module", dependencies: rootPkg.dependencies }, null, 2)}\n`,
 );
 
-// 2. Built web UI
+// 2. Built web UI, and the theme packs the control plane reads from apps/web/public/floor-themes
 copyRequired(join(root, "apps", "web", "dist"), join(runtimeDir, "apps", "web", "dist"));
+copyRequired(
+  join(root, "apps", "web", "public", "floor-themes"),
+  join(runtimeDir, "apps", "web", "public", "floor-themes"),
+);
 
 // 3. Built control plane API, WASM kernel, and production node_modules (dereferenced, no external symlinks)
 const apiStage = join(runtimeDir, "services", "api");
@@ -96,6 +100,7 @@ copyRequired(
   join(root, "spec", "generated", "json-schema"),
   join(runtimeDir, "spec", "generated", "json-schema"),
 );
+copyRequired(join(root, "spec", "mappings"), join(runtimeDir, "spec", "mappings"));
 if (existsSync(join(root, "packs"))) {
   copyRequired(join(root, "packs"), join(runtimeDir, "packs"));
 }

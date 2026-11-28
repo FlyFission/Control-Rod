@@ -198,6 +198,7 @@ func TestExtraEnvDropsProviderProvenance(t *testing.T) {
 		"ANTHROPIC_MODEL=claude-x",
 		"MODEL=hidden",
 		"CLAUDE_CODE_OAUTH_TOKEN=oauth",
+		"CONTROLROD_GITHUB_STATUS_TOKEN=status-token",
 		"OPENAI_API_KEY=sk",
 		"SAFE_FLAG=1",
 	}

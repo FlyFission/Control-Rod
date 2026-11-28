@@ -72,6 +72,10 @@ export interface WorkConfig {
    * that do not set it open nothing.
    */
   publish?: (packageId: string, revision: number) => void;
+  /**
+   * Called after a commit that changes sign-off. The app sets it; tests that do not set it post nothing.
+   */
+  signOff?: (packageId: string, revision: number, reason: "accept" | "accept-with-findings" | "reject" | "return" | "in-work" | "pre-check" | "head") => void;
   ajv: Ajv2020;
   /** Seconds a claim lasts without a heartbeat before the sweep marks the run lost. */
   leaseSeconds?: number;
@@ -801,6 +805,11 @@ async function queueRun(c: Tx, cfg: WorkConfig, packageId: string, revision: num
   }
   if (queuedDigest) await c.query("insert into checker_queued_digests (run_id, deliverable_digest) values ($1, $2)", [run.id, queuedDigest]);
   await appendEvent(c, "run.queued", run.id, SYSTEM, { package: packageId, role, round });
+  if (cfg.signOff && (role === "author" || role === "pre-check")) {
+    const signOff = cfg.signOff;
+    const reason = role === "author" ? "in-work" : "pre-check";
+    afterCommit(c, () => signOff(packageId, revision, reason));
+  }
   return run;
 }
 
@@ -2950,6 +2959,12 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
       if (final.branch !== row.body.checkout.branch) {
         throw new Refusal(400, "invalid-trace", "The checkout the daemon found after the run is on a different branch than the one frozen into the run");
       }
+      if (final.head !== row.body.checkout.head && cfg.signOff) {
+        const signOff = cfg.signOff;
+        const packageId = row.package_id;
+        const revision = row.package_revision;
+        afterCommit(c, () => signOff(packageId, revision, "head"));
+      }
     }
   }
   const finished = { ...row.body, status: body.status === "succeeded" ? "succeeded" : "failed", finished_at: now(), label: "Done" };
@@ -3680,6 +3695,11 @@ async function decideTx(
       if (req.kind === "reject") {
         await stopQueuedRuns(c, cfg, pkg.id, undefined, "Stopped because the package was rejected.");
       }
+    }
+    if (cfg.signOff && (req.kind === "accept" || req.kind === "accept-with-findings" || req.kind === "reject" || req.kind === "return")) {
+      const signOff = cfg.signOff;
+      const reason = req.kind;
+      afterCommit(c, () => signOff(pkg.id, pkg.revision, reason));
     }
     await appendEvent(c, `decision.${req.kind}`, pkg.id, actor, {
       revision: pkg.revision,

@@ -1869,6 +1869,40 @@ export async function readPullRequestHead(url: string, timeout = 8_000): Promise
   return typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
 }
 
+/**
+ * The one open pull request already on this branch, if a second read of its head matches the list.
+ * This is the binding for a card that has not been accepted, so Control Rod has not opened one.
+ */
+export async function findVerifiedPullRequest(owner: string, repo: string, branch: string): Promise<{ url: string; head: string } | null> {
+  if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) return null;
+  if (!branch || branch.startsWith("-") || branch.includes("..")) return null;
+  let raw: string;
+  try {
+    raw = await gh(["pr", "list", "--repo", `${owner}/${repo}`, "--head", `${owner}:${branch}`, "--state", "open", "--json", "url,headRefOid,isCrossRepository,headRefName,headRepositoryOwner"], { timeout: 8_000, host: "github.com" });
+  } catch {
+    return null;
+  }
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) return null;
+  const matches: { url: string; head: string }[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== "object") continue;
+    if (!("url" in item) || !("headRefOid" in item) || !("headRefName" in item)) continue;
+    const url = item.url;
+    const listed = item.headRefOid;
+    const ref = item.headRefName;
+    if (typeof url !== "string" || typeof listed !== "string" || typeof ref !== "string") continue;
+    if (ref !== branch) continue;
+    if ("isCrossRepository" in item && item.isCrossRepository === true) continue;
+    const ownerField = "headRepositoryOwner" in item ? item.headRepositoryOwner : undefined;
+    const login = ownerField && typeof ownerField === "object" && "login" in ownerField ? ownerField.login : "";
+    if (typeof login === "string" && login !== "" && login.toLowerCase() !== owner.toLowerCase()) continue;
+    const verified = await readPullRequestHead(url);
+    if (verified === listed) matches.push({ url, head: verified });
+  }
+  return matches.length === 1 ? matches[0]! : null;
+}
+
 export type PublishResult =
   | { opened: true; url: string; branch: string; head: string; reused: boolean }
   | { opened: false; reason: "not-github" | "no-changes" | "failed" | "lane"; detail: string };

@@ -119,6 +119,10 @@ describe("resolveSignOff", () => {
     expect(stale?.sha).toBe(capture);
     expect(stale?.passkey).toBe(false);
     expect(signOffStatus(stale!)?.state).toBe("pending");
+    const rejected = resolveSignOff({ owner: "FlyFission", repo: "Control-Rod", captureSha: capture, existingSha: capture, reason: "reject", decision: { kind: "reject", actor: { kind: "human", id: "ben" }, decided_at: "2026-11-28T19:41:00.000Z" } });
+    expect(rejected?.sha).toBe(capture);
+    expect(signOffStatus(rejected!)?.state).toBe("failure");
+    expect(resolveSignOff({ owner: "FlyFission", repo: "Control-Rod", captureSha: capture, reason: "return", decision: { kind: "return", actor: { kind: "human", id: "ben" } } })).toBeNull();
   });
 
   it("does not treat an actor id or a policy assertion as a passkey", () => {

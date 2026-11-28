@@ -7,10 +7,18 @@ import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Db } from "./db/index.js";
-import { parseGithubOwnerRepoFromUrl, readPullRequestHead } from "./repos.js";
+import { findVerifiedPullRequest, parseGithubOwnerRepoFromUrl, readPullRequestHead } from "./repos.js";
 
 export const SIGN_OFF_CONTEXT = "control-rod/sign-off";
 export const STATUS_TOKEN_FILE = "github-status.token";
+
+type ExistingPullRequestFinder = (owner: string, repo: string, branch: string) => Promise<{ url: string; head: string } | null>;
+let existingPullRequestFinder: ExistingPullRequestFinder = findVerifiedPullRequest;
+
+/** Tests replace the GitHub lookup. Production reads the open pull request and checks its head again. */
+export function useExistingPullRequestFinder(next: ExistingPullRequestFinder | null): void {
+  existingPullRequestFinder = next ?? findVerifiedPullRequest;
+}
 
 export type SignOffReason = "accept" | "accept-with-findings" | "reject" | "return" | "in-work" | "pre-check" | "head";
 
@@ -139,8 +147,10 @@ export interface SignOffSources {
   captureSha?: string;
   /** The commit Control Rod published (`commit-tree`), recorded on package.pr-opened. */
   publishedSha?: string;
-  /** The head GitHub reports for that pull request now. */
+  /** The head GitHub reports for the pull request Control Rod published. */
   remoteSha?: string;
+  /** Head of the one open pull request already on the checkout branch, re-read and matched. */
+  existingSha?: string;
   /** The sha the caller observed, such as checkout_final.head. Required for a local later commit. */
   callbackSha?: string;
   reason: SignOffReason;
@@ -172,8 +182,12 @@ export function resolveSignOff(input: SignOffSources): SignOffFacts | null {
     };
   }
   if (input.reason === "reject" || input.reason === "return") {
-    const sha = shaOk(input.remoteSha) ? input.remoteSha : shaOk(input.publishedSha) ? input.publishedSha : undefined;
+    const verifiedPublished = shaOk(input.remoteSha) && input.remoteSha === input.publishedSha ? input.remoteSha : undefined;
+    const sha = shaOk(input.existingSha) ? input.existingSha : verifiedPublished;
     if (!sha) return null;
+    if (shaOk(input.captureSha) && sha !== input.captureSha) {
+      return { owner: input.owner, repo: input.repo, sha, reason: "head", passkey: false };
+    }
     const who = input.decision?.actor?.kind === "human" ? input.decision.actor.id : undefined;
     return {
       owner: input.owner, repo: input.repo, sha, reason: input.reason, passkey: false,
@@ -189,6 +203,7 @@ export function resolveSignOff(input: SignOffSources): SignOffFacts | null {
 
 interface Checkout {
   repo?: unknown;
+  branch?: unknown;
   head?: unknown;
 }
 
@@ -213,6 +228,7 @@ export async function notifySignOff(
   fetchImpl: typeof fetch = fetch,
   home?: string,
   readRemoteHead: (url: string) => Promise<string | null> = readPullRequestHead,
+  findExisting?: ExistingPullRequestFinder,
 ): Promise<void> {
   const token = readStatusToken(home);
   if (!token) return;
@@ -236,11 +252,14 @@ export async function notifySignOff(
   const publishedSha = typeof opened?.head === "string" ? opened.head : undefined;
   const url = typeof opened?.url === "string" ? opened.url : "";
   const remoteSha = url ? await readRemoteHead(url).catch(() => null) : null;
+  const branch = typeof checkout?.branch === "string" ? checkout.branch : "";
+  const existing = reason === "reject" || reason === "return" ? await (findExisting ?? existingPullRequestFinder)(target.owner, target.repo, branch).catch(() => null) : null;
   const facts = resolveSignOff({
     ...target,
     ...(typeof checkout?.head === "string" ? { captureSha: checkout.head } : {}),
     ...(publishedSha ? { publishedSha } : {}),
     ...(remoteSha ? { remoteSha } : {}),
+    ...(existing ? { existingSha: existing.head } : {}),
     ...(sha ? { callbackSha: sha } : {}),
     reason,
     ...(decision ? { decision } : {}),

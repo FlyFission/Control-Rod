@@ -28,7 +28,7 @@ The `.dmg` (ad-hoc signed, for the build machine's own architecture) is written 
 
 ## Documented follow-ups
 
-0. **Prebuilt `.dmg` from CI:** a pull request workflow on `macos-15` (Apple Silicon) and `macos-15-intel` that runs `node scripts/build-desktop.mjs` and keeps the `.dmg` as an artifact. It lives under `.github/workflows/`, a trust surface, so it lands in its own pull request with the maintainer's recorded yes.
+0. **Prebuilt `.dmg` from CI:** a pull request workflow on `macos-15` (Apple Silicon) and `macos-15-intel` that runs `node scripts/build-desktop.mjs` and keeps the `.dmg` as an artifact. It must set `CSC_FOR_PULL_REQUEST=true`, or electron-builder skips even the ad-hoc signature on pull request builds and Apple Silicon reports the app as damaged. It lives under `.github/workflows/`, a trust surface, so it lands in its own pull request with the maintainer's recorded yes.
 
 1. **Apple Developer code signing & notarization:** replace the ad-hoc `mac.identity: "-"` with a Developer ID identity in `apps/desktop/electron-builder.config.mjs`, enable `hardenedRuntime: true`, add entitlements plists, and configure `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` in release CI.
 2. **macOS in-app passkey entitlements:** once code-signed, evaluate Apple's AuthenticationServices/WebAuthn entitlements for in-window Touch ID passkeys; until then, **Control Rod -> Open in Browser** (`Cmd+Shift+O`) opens the same local instance in Safari/Chrome.

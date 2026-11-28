@@ -268,10 +268,20 @@ if (!gotSingleInstanceLock) {
     }
   });
 
-  // While an owned stop is in progress every further quit (a second Cmd+Q, Dock > Quit) is held,
-  // so the stop always finishes, including the forced step and the shared-memory cleanup. Only the
-  // app.exit(0) after the stop ends the app.
+  // While an owned stop is in progress every further quit (a second Cmd+Q, Dock > Quit, a signal)
+  // is held, so the stop always finishes, including the forced step and the shared-memory cleanup.
+  // Only the app.exit(0) after the stop ends the app. The window shows the calm stopping screen
+  // meanwhile, since the daemon may take a while to let running agents save their results.
   let stopInProgress = false;
+  const beginStop = (): void => {
+    stopInProgress = true;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      void mainWindow.loadFile(resolveLoadingHtml()).catch(() => undefined);
+    }
+    void lifecycle.stop().finally(() => {
+      app.exit(0);
+    });
+  };
   app.on("before-quit", (event) => {
     if (stopInProgress) {
       event.preventDefault();
@@ -282,19 +292,14 @@ if (!gotSingleInstanceLock) {
     notifier.close();
     if (!lifecycle.ownsServices()) return;
     event.preventDefault();
-    stopInProgress = true;
-    void lifecycle.stop().finally(() => {
-      app.exit(0);
-    });
+    beginStop();
   });
 
   const handleSignal = () => {
-    if (isQuitting) return;
+    if (stopInProgress || isQuitting) return;
     isQuitting = true;
     notifier.close();
-    void lifecycle.stop().finally(() => {
-      app.exit(0);
-    });
+    beginStop();
   };
   process.on("SIGINT", handleSignal);
   process.on("SIGTERM", handleSignal);

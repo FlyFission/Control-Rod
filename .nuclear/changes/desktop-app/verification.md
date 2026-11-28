@@ -57,4 +57,5 @@ Local engineering evidence using the repository workflow, not a compliance certi
 - In the desktop app the launcher no longer runs `git` (no "install developer tools" dialog on a Mac without them), fails in plain words if the bundled daemon is missing, and reports a daemon that cannot start instead of crashing.
 - The login-shell probe is asynchronous, so a slow shell never freezes the loading screen or Quit. Tests: fallback from `-ilc` to `-lc`, and a hanging shell given up at the time limit while timers keep firing.
 - The graceful stop waits as long as `controlrod stop` does (180 s) before forcing, so running agents can finish saving results.
+- Round 2: a quit during a signal-started stop is held too, and the window shows the calm stopping screen ("Stopping Control Rod. Running work saves first.") while the daemon drains.
 - Re-run: `@control-rod/desktop` typecheck, build and `vitest run` (4 files, 14 passed); `scripts/test/*.test.mjs` (90 passed).

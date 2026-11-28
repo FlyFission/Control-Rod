@@ -378,7 +378,7 @@ export class DesktopLifecycle {
 
     this.stoppingPromise = (async () => {
       if (!this.ownedLauncher) return;
-      this.setState({ phase: "stopping", message: "Stopping Control Rod…" });
+      this.setState({ phase: "stopping", message: "Stopping Control Rod. Running work saves first." });
       try {
         const instance = await this.loadInstance();
         await this.stopOwnedChild(instance);

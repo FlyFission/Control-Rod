@@ -7,7 +7,7 @@ import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Db } from "./db/index.js";
-import { parseGithubOwnerRepoFromUrl } from "./repos.js";
+import { parseGithubOwnerRepoFromUrl, readPullRequestHead } from "./repos.js";
 
 export const SIGN_OFF_CONTEXT = "control-rod/sign-off";
 export const STATUS_TOKEN_FILE = "github-status.token";
@@ -113,43 +113,139 @@ export function readStatusToken(home = process.env.CONTROLROD_HOME || join(homed
   if (!token || /[\r\n]/.test(token)) return null;
   return token;
 }
+export interface SignOffDecision {
+  kind?: string;
+  actor?: { kind?: string; id?: string };
+  assertion?: { credential_id?: string };
+  signing_policy?: unknown;
+  decided_at?: string;
+}
+
+/** A stored accept that a person signed with a passkey. An actor id, or a policy's own assertion, is not one. */
+export function directPasskey(decision: SignOffDecision | null | undefined): { signer: string; signedAt?: string } | null {
+  if (!decision) return null;
+  if (decision.kind !== "accept" && decision.kind !== "accept-with-findings") return null;
+  if (decision.actor?.kind !== "human" || !decision.actor.id) return null;
+  if (decision.signing_policy) return null;
+  if (!decision.assertion?.credential_id) return null;
+  const signed = { signer: decision.actor.id };
+  return decision.decided_at ? { ...signed, signedAt: decision.decided_at } : signed;
+}
+
+export interface SignOffSources {
+  owner: string;
+  repo: string;
+  /** The capture checkout head. Never a success target by itself. */
+  captureSha?: string;
+  /** The commit Control Rod published (`commit-tree`), recorded on package.pr-opened. */
+  publishedSha?: string;
+  /** The head GitHub reports for that pull request now. */
+  remoteSha?: string;
+  /** The sha the caller observed, such as checkout_final.head. Required for a local later commit. */
+  callbackSha?: string;
+  reason: SignOffReason;
+  decision?: SignOffDecision | null;
+  receiptUrl?: string;
+}
+
+/**
+ * Which commit gets the status. Success is only the remote pull-request head, and only when it is
+ * still the published commit and a direct passkey decision is stored. A later local or remote
+ * commit is pending on that commit, not on the capture head.
+ */
+export function resolveSignOff(input: SignOffSources): SignOffFacts | null {
+  if (!NAME.test(input.owner) || !NAME.test(input.repo)) return null;
+  const shaOk = (value: string | undefined): value is string => !!value && SHA.test(value);
+  if (input.reason === "head") {
+    if (!shaOk(input.callbackSha)) return null;
+    return { owner: input.owner, repo: input.repo, sha: input.callbackSha, reason: "head", passkey: false };
+  }
+  if (shaOk(input.remoteSha) && shaOk(input.publishedSha) && input.remoteSha !== input.publishedSha) {
+    return { owner: input.owner, repo: input.repo, sha: input.remoteSha, reason: "head", passkey: false };
+  }
+  const signed = directPasskey(input.decision);
+  if ((input.reason === "accept" || input.reason === "accept-with-findings") && signed && shaOk(input.remoteSha) && input.remoteSha === input.publishedSha) {
+    return {
+      owner: input.owner, repo: input.repo, sha: input.remoteSha, reason: input.reason, passkey: true,
+      signer: signed.signer, ...(signed.signedAt ? { signedAt: signed.signedAt } : {}),
+      ...(input.receiptUrl ? { receiptUrl: input.receiptUrl } : {}),
+    };
+  }
+  if (input.reason === "reject" || input.reason === "return") {
+    const sha = shaOk(input.remoteSha) ? input.remoteSha : shaOk(input.publishedSha) ? input.publishedSha : undefined;
+    if (!sha) return null;
+    const who = input.decision?.actor?.kind === "human" ? input.decision.actor.id : undefined;
+    return {
+      owner: input.owner, repo: input.repo, sha, reason: input.reason, passkey: false,
+      ...(who ? { signer: who } : {}),
+      ...(input.decision?.decided_at ? { signedAt: input.decision.decided_at } : {}),
+    };
+  }
+  if ((input.reason === "in-work" || input.reason === "pre-check") && shaOk(input.callbackSha)) {
+    return { owner: input.owner, repo: input.repo, sha: input.callbackSha, reason: input.reason, passkey: false };
+  }
+  return null;
+}
 
 interface Checkout {
   repo?: unknown;
   head?: unknown;
 }
 
-/** Reads the bound checkout and the latest decision, then posts. No token, no GitHub checkout: does nothing. */
+interface DecisionRow {
+  body: SignOffDecision;
+}
+
+interface OpenedEvent {
+  body: { data?: { head?: unknown; url?: unknown } };
+}
+
+/**
+ * Posts from stored rows and a live pull-request head. The capture checkout head is not the
+ * success target. `sha` is the commit the caller observed (a later local head, or the working head).
+ */
 export async function notifySignOff(
   db: Db,
   id: string,
   revision: number,
   reason: SignOffReason,
+  sha = "",
   fetchImpl: typeof fetch = fetch,
   home?: string,
+  readRemoteHead: (url: string) => Promise<string | null> = readPullRequestHead,
 ): Promise<void> {
   const token = readStatusToken(home);
   if (!token) return;
-  const row = (await db.query<{ status: string; checkout: Checkout | null }>(
-    `select p.status, c.body->'checkout' as checkout from packages p join captures c on c.id = p.capture_id
+  const checkout = (await db.query<{ checkout: Checkout | null }>(
+    `select c.body->'checkout' as checkout from packages p join captures c on c.id = p.capture_id
       where p.id = $1 and p.revision = $2`,
     [id, revision],
-  )).rows[0];
-  const target = githubTarget(String(row?.checkout?.repo ?? ""));
-  const sha = String(row?.checkout?.head ?? "");
-  if (!row || !target || !SHA.test(sha)) return;
-  let passkey = false;
-  let signer: string | undefined;
-  let signedAt: string | undefined;
-  if (reason === "accept" || reason === "accept-with-findings" || reason === "reject" || reason === "return") {
-    const event = (await db.query<{ body: { at?: string; actor?: { id?: string }; data?: { signing_policy?: string } } }>(
-      `select body from events where body->>'subject' = $1 and body->>'type' = $2
-         and (body->'data'->>'revision')::int = $3 order by seq desc limit 1`,
-      [id, `decision.${reason}`, revision],
-    )).rows[0]?.body;
-    signer = event?.actor?.id;
-    signedAt = event?.at;
-    passkey = (reason === "accept" || reason === "accept-with-findings") && !event?.data?.signing_policy && Boolean(signer);
-  }
-  await postSignOffStatus(fetchImpl, token, { ...target, sha, reason, passkey, ...(signer ? { signer } : {}), ...(signedAt ? { signedAt } : {}) });
+  )).rows[0]?.checkout;
+  const target = githubTarget(String(checkout?.repo ?? ""));
+  if (!target) return;
+  const decision = (await db.query<DecisionRow>(
+    `select body from decisions where package_id = $1 and package_revision = $2
+      order by body->>'decided_at' desc nulls last limit 1`,
+    [id, revision],
+  )).rows[0]?.body ?? null;
+  const opened = (await db.query<OpenedEvent>(
+    `select body from events where body->>'subject' = $1 and body->>'type' = 'package.pr-opened'
+       and (body->'data'->>'revision')::int = $2 order by seq desc limit 1`,
+    [id, revision],
+  )).rows[0]?.body?.data;
+  const publishedSha = typeof opened?.head === "string" ? opened.head : undefined;
+  const url = typeof opened?.url === "string" ? opened.url : "";
+  const remoteSha = url ? await readRemoteHead(url).catch(() => null) : null;
+  const facts = resolveSignOff({
+    ...target,
+    ...(typeof checkout?.head === "string" ? { captureSha: checkout.head } : {}),
+    ...(publishedSha ? { publishedSha } : {}),
+    ...(remoteSha ? { remoteSha } : {}),
+    ...(sha ? { callbackSha: sha } : {}),
+    reason,
+    ...(decision ? { decision } : {}),
+  });
+  if (!facts || (facts.passkey && facts.sha === checkout?.head && facts.sha !== publishedSha)) return;
+  if (!facts) return;
+  await postSignOffStatus(fetchImpl, token, facts);
 }

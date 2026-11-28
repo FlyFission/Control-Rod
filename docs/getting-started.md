@@ -78,7 +78,7 @@ The project form lists the local clones it finds in that workspace folder. For a
 
 ## Make Control Rod a required check
 
-Control Rod can post a commit status named `control-rod/sign-off` on the commit a card is bound to. Success means a person accepted that exact commit with a passkey. A reject or a return is a failure. Work in progress, a pre-check, a later commit, or an acceptance that was not a passkey stays pending.
+Control Rod posts a commit status named `control-rod/sign-off` on the pull request head GitHub reports, which is the commit Control Rod published after acceptance, not an earlier capture commit. Success means a stored passkey acceptance and that GitHub still has that published commit as the head. A later push, local or on GitHub, is pending on the new commit. A reject or a return is a failure. Work in progress or a pre-check stays pending.
 
 The token is a fine-grained GitHub personal access token with **Commit statuses** only. Put it in `~/.controlrod/github-status.token` and keep that file readable only by you (`chmod 600`). The API reads the file when it posts. It is not an environment variable, and a variable whose name contains `TOKEN` is stripped before an agent runs. Control Rod does not edit your repository's workflows. In the repository's branch protection, require the status `control-rod/sign-off`.
 

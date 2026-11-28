@@ -1858,6 +1858,17 @@ export async function readPullRequestFacts(url: string, timeout = 8_000): Promis
   return gh(["pr", "view", url, "--json", "state,statusCheckRollup"], { timeout, host: "github.com" });
 }
 
+/** The commit GitHub currently has as this pull request's head. Read-only. Not the status token. */
+export async function readPullRequestHead(url: string, timeout = 8_000): Promise<string | null> {
+  const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/[1-9][0-9]*$/.exec(url);
+  if (!m || /^\.+$/.test(m[1]!) || /^\.+$/.test(m[2]!)) return null;
+  const raw = await gh(["pr", "view", url, "--json", "headRefOid"], { timeout, host: "github.com" });
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || !("headRefOid" in parsed)) return null;
+  const sha = parsed.headRefOid;
+  return typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+}
+
 export type PublishResult =
   | { opened: true; url: string; branch: string; head: string; reused: boolean }
   | { opened: false; reason: "not-github" | "no-changes" | "failed" | "lane"; detail: string };

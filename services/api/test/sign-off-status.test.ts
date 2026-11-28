@@ -2,7 +2,8 @@ import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { postSignOffStatus, readStatusToken, signOffStatus, statusUrl, type SignOffFacts } from "../src/sign-off-status.js";
+import { notifySignOff, postSignOffStatus, readStatusToken, resolveSignOff, signOffStatus, statusUrl, type SignOffDecision, type SignOffFacts } from "../src/sign-off-status.js";
+import type { Db } from "../src/db/index.js";
 
 const sha = "0123456789abcdef0123456789abcdef01234567";
 const other = "fedcba9876543210fedcba9876543210fedcba98";
@@ -92,5 +93,80 @@ describe("readStatusToken", () => {
     expect(readStatusToken(home)).toBe("status-token");
     chmodSync(path, 0o644);
     expect(readStatusToken(home)).toBeNull();
+  });
+});
+
+const capture = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const published = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const pushed = "cccccccccccccccccccccccccccccccccccccccc";
+const passkey: SignOffDecision = {
+  kind: "accept",
+  actor: { kind: "human", id: "ben" },
+  assertion: { credential_id: "cred-1" },
+  decided_at: "2026-11-28T19:40:00.000Z",
+};
+
+describe("resolveSignOff", () => {
+  it("posts success only on the verified remote head after a stored passkey, never on the capture head", () => {
+    const ok = resolveSignOff({ owner: "FlyFission", repo: "Control-Rod", captureSha: capture, publishedSha: published, remoteSha: published, reason: "accept", decision: passkey });
+    expect(ok?.sha).toBe(published);
+    expect(ok?.passkey).toBe(true);
+    expect(signOffStatus(ok!)?.state).toBe("success");
+    const moved = resolveSignOff({ owner: "FlyFission", repo: "Control-Rod", captureSha: capture, publishedSha: published, remoteSha: pushed, reason: "accept", decision: passkey });
+    expect(moved?.sha).toBe(pushed);
+    expect(signOffStatus(moved!)?.state).toBe("pending");
+    const stale = resolveSignOff({ owner: "FlyFission", repo: "Control-Rod", captureSha: capture, publishedSha: published, remoteSha: capture, reason: "accept", decision: passkey });
+    expect(stale?.sha).toBe(capture);
+    expect(stale?.passkey).toBe(false);
+    expect(signOffStatus(stale!)?.state).toBe("pending");
+  });
+
+  it("does not treat an actor id or a policy assertion as a passkey", () => {
+    const actorOnly: SignOffDecision = { kind: "accept", actor: { kind: "human", id: "ben" }, decided_at: "2026-11-28T19:40:00.000Z" };
+    const policy: SignOffDecision = { ...passkey, signing_policy: { id: "policy" } };
+    expect(resolveSignOff({ owner: "FlyFission", repo: "Control-Rod", publishedSha: published, remoteSha: published, reason: "accept", decision: actorOnly })).toBeNull();
+    expect(resolveSignOff({ owner: "FlyFission", repo: "Control-Rod", publishedSha: published, remoteSha: published, reason: "accept", decision: policy })).toBeNull();
+  });
+
+  it("posts a later local commit on the sha the caller observed", () => {
+    const got = resolveSignOff({ owner: "FlyFission", repo: "Control-Rod", captureSha: capture, callbackSha: pushed, reason: "head" });
+    expect(got?.sha).toBe(pushed);
+    expect(signOffStatus(got!)?.state).toBe("pending");
+    expect(resolveSignOff({ owner: "FlyFission", repo: "Control-Rod", captureSha: capture, reason: "head" })).toBeNull();
+  });
+});
+
+describe("notifySignOff", () => {
+  function store(decision: SignOffDecision | null) {
+    const db = {
+      query: async (sql: string) => {
+        if (sql.includes("checkout")) return { rows: [{ checkout: { repo: "FlyFission/Control-Rod", head: capture } }] };
+        if (sql.includes("from decisions")) return { rows: decision ? [{ body: decision }] : [] };
+        if (sql.includes("pr-opened")) return { rows: [{ body: { data: { head: published, url: "https://github.com/FlyFission/Control-Rod/pull/9" } } }] };
+        return { rows: [] };
+      },
+    };
+    return db as Db;
+  }
+
+  async function posted(decision: SignOffDecision | null, remote: string, reason: "accept" | "head" = "accept", sha = "") {
+    const home = mkdtempSync(join(tmpdir(), "cr-status-"));
+    writeFileSync(join(home, "github-status.token"), "status-token\n", { mode: 0o600 });
+    chmodSync(join(home, "github-status.token"), 0o600);
+    const seen: string[] = [];
+    const fetchImpl: typeof fetch = async (url, init) => {
+      seen.push(`${new URL(String(url)).pathname} ${JSON.parse(String(init?.body)).state}`);
+      return new Response("{}", { status: 201 });
+    };
+    await notifySignOff(store(decision), "WP-1", 0, reason, sha, fetchImpl, home, async () => remote);
+    return seen;
+  }
+
+  it("wires success to the published head GitHub still reports, and pending to a later push", async () => {
+    expect(await posted(passkey, published)).toEqual([`/repos/FlyFission/Control-Rod/statuses/${published} success`]);
+    expect(await posted(passkey, pushed)).toEqual([`/repos/FlyFission/Control-Rod/statuses/${pushed} pending`]);
+    expect(await posted(passkey, capture)).toEqual([`/repos/FlyFission/Control-Rod/statuses/${capture} pending`]);
+    expect(await posted({ ...passkey, signing_policy: { id: "policy" } }, published)).toEqual([]);
+    expect(await posted(passkey, published, "head", pushed)).toEqual([`/repos/FlyFission/Control-Rod/statuses/${pushed} pending`]);
   });
 });

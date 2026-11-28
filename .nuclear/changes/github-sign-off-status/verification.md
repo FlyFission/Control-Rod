@@ -2,7 +2,7 @@
 
 | ID | Result | What was run |
 |---|---|---|
- | E-01 | pass | `cd services/api && pnpm exec vitest run test/sign-off-status.test.ts` — 7 passed |
+ | E-01 | pass | `cd services/api && pnpm exec vitest run test/sign-off-status.test.ts` — 11 passed, including distinct capture, published, and pushed commits |
 
 ## Required links
 

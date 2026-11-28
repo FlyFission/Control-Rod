@@ -41,3 +41,11 @@
 ## Source-lineage note
 
 Local engineering evidence using the repository workflow, not a compliance certification. Workflow source map: https://github.com/FlyFission/nuclear-grade-context-engineering/blob/main/docs/00-standards-foundation/source-map.md.
+
+## Review fixes (2026-11-28)
+
+- The macOS build is ad-hoc signed (`mac.identity: "-"`) instead of unsigned: electron-builder with `identity: null` skips signing, which leaves the renamed Electron binary with a broken signature that Apple Silicon reports as "damaged". `apps/desktop/test/packaging.test.ts` checks the identity.
+- The `.dmg` targets only the build machine's architecture, since the staged Go daemon and embedded PostgreSQL binaries are the host's. Checked by the same test.
+- `scripts/cr.mjs` drops `ELECTRON_RUN_AS_NODE` from the daemon's environment so agent CLIs started by the daemon never inherit it.
+- README and `docs/desktop.md` no longer point at a CI workflow that does not exist yet, and give the current macOS first-open step (System Settings, Privacy & Security, Open Anyway).
+- Re-run: `@control-rod/desktop` typecheck and `vitest run` (4 files, 12 passed); `scripts/test/*.test.mjs` (90 passed, 4 skipped).

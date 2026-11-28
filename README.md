@@ -149,7 +149,7 @@ Switch between **Software**, **Capital Projects**, and **Nuclear-Grade** modes o
 
 Prefer a double-click app over running `controlrod start` from a terminal? The macOS desktop app wraps the same local launcher, embedded PostgreSQL, and web workspace in a standalone **Control Rod** window with a Dock icon and native notifications, while reusing any instance you already started from the command line and keeping your data in `~/.controlrod`.
 
-- **macOS (unsigned `.dmg` preview):** download the `.dmg` artifact from a pull request's **Desktop DMG** workflow run, or build one locally on macOS with `node scripts/build-desktop.mjs` (output in `apps/desktop/release/`). Because preview builds are unsigned, macOS Gatekeeper will ask you to right-click **Control Rod.app -> Open** on first launch.
+- **macOS preview (Apple Silicon or Intel):** build the `.dmg` on your Mac from a full workspace with `node scripts/build-desktop.mjs` (output in `apps/desktop/release/`). Preview builds are not yet signed with an Apple Developer ID, so the first time you open the app macOS blocks it: open **System Settings -> Privacy & Security**, scroll down and press **Open Anyway**. Prebuilt downloads come with the signed release.
 - **Sign-ins and passkeys:** Control Rod reads your login shell `PATH` so signed-in agent CLIs (`claude`, `codex`, `agy`, `grok`, `opencode`) work from the app just as they do in a terminal. Use **Control Rod -> Open in Browser** (`Cmd+Shift+O`) anytime if you want to sign with a browser passkey against the same local instance.
 - **Coming next:** Apple Developer code signing and notarization, Windows and Linux installers, and auto-update (all stubbed in `apps/desktop/electron-builder.config.mjs`).
 

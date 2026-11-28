@@ -468,6 +468,10 @@ async function start() {
   // plane restarts and writes a new one; passing it in the environment would pin the old token.
   const daemonEnv = { ...env, CONTROLROD_API: `http://127.0.0.1:${port}`, CONTROLROD_LAUNCHER_PID: String(process.pid) };
   delete daemonEnv.CONTROLROD_DAEMON_TOKEN;
+  // The desktop app runs this launcher and the control plane on Electron's own Node
+  // (ELECTRON_RUN_AS_NODE=1). The daemon and the agent CLIs it starts must not inherit that: an
+  // Electron-based agent CLI would start as plain Node instead of itself.
+  delete daemonEnv.ELECTRON_RUN_AS_NODE;
   daemon = spawn(daemonBin, ["daemon", "--parallel", process.env.CONTROLROD_PARALLEL ?? "3"], {
     env: daemonEnv,
     stdio: "inherit",

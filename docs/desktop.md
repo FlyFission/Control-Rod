@@ -24,11 +24,13 @@ pnpm install --frozen-lockfile
 node scripts/build-desktop.mjs
 ```
 
-The unsigned `.dmg` is written to `apps/desktop/release/`. Use `node scripts/build-desktop.mjs --stage-only` on Linux or macOS to verify runtime staging without running `electron-builder`.
+The `.dmg` (ad-hoc signed, for the build machine's own architecture) is written to `apps/desktop/release/`. On first open, macOS blocks an app without a Developer ID signature: open **System Settings -> Privacy & Security** and press **Open Anyway**. To run the shell from source instead, fetch Electron's binary once with `node apps/desktop/node_modules/electron/install.js` (pnpm skips its install script), then `pnpm --filter @control-rod/desktop dev`. Use `node scripts/build-desktop.mjs --stage-only` on Linux or macOS to verify runtime staging without running `electron-builder`.
 
 ## Documented follow-ups
 
-1. **Apple Developer code signing & notarization:** remove `mac.identity: null` in `apps/desktop/electron-builder.config.mjs`, enable `hardenedRuntime: true`, add entitlements plists, and configure `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` in release CI.
+0. **Prebuilt `.dmg` from CI:** a pull request workflow on `macos-15` (Apple Silicon) and `macos-15-intel` that runs `node scripts/build-desktop.mjs` and keeps the `.dmg` as an artifact. It lives under `.github/workflows/`, a trust surface, so it lands in its own pull request with the maintainer's recorded yes.
+
+1. **Apple Developer code signing & notarization:** replace the ad-hoc `mac.identity: "-"` with a Developer ID identity in `apps/desktop/electron-builder.config.mjs`, enable `hardenedRuntime: true`, add entitlements plists, and configure `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` in release CI.
 2. **macOS in-app passkey entitlements:** once code-signed, evaluate Apple's AuthenticationServices/WebAuthn entitlements for in-window Touch ID passkeys; until then, **Control Rod -> Open in Browser** (`Cmd+Shift+O`) opens the same local instance in Safari/Chrome.
 3. **Windows & Linux installers:** `win.target` (`nsis`) and `linux.target` (`AppImage`, `deb`) are already stubbed in `apps/desktop/electron-builder.config.mjs`; add platform runners to the packaging workflow and stage the corresponding `@embedded-postgres` and Go daemon binaries.
 4. **Auto-update:** wire `electron-updater` and `publish: [{ provider: "github" }]` once signed releases are published.

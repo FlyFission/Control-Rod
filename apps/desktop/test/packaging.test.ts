@@ -8,14 +8,18 @@ const testDir = dirname(fileURLToPath(import.meta.url));
 const desktopDir = resolve(testDir, "..");
 
 describe("desktop packaging config", () => {
-  it("configures Control Rod macOS unsigned dmg with future Windows/Linux/update stubs", async () => {
+  it("configures Control Rod macOS ad-hoc signed dmg with future Windows/Linux/update stubs", async () => {
     const mod = (await import(pathToFileURL(join(desktopDir, "electron-builder.config.mjs")).href)) as {
       default: Configuration;
     };
     const config = mod.default;
     expect(config.productName).toBe("Control Rod");
     expect(config.appId).toBe("com.flyfission.control-rod");
-    expect(config.mac?.identity).toBeNull();
+    // Ad-hoc signed: an unsigned Electron app is reported as "damaged" on Apple Silicon.
+    expect(config.mac?.identity).toBe("-");
+    const macTargets = config.mac?.target as { target: string; arch: string[] }[];
+    // One arch per build: the staged daemon and PostgreSQL binaries are the host's.
+    expect(macTargets).toEqual([{ target: "dmg", arch: [process.arch === "x64" ? "x64" : "arm64"] }]);
     expect(config.publish).toBeNull();
     expect(config.win?.target).toEqual(["nsis"]);
     expect(config.linux?.target).toEqual(["AppImage", "deb"]);

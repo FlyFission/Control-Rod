@@ -35,13 +35,20 @@ const config = {
     target: [
       {
         target: "dmg",
-        arch: ["arm64", "x64"],
+        // Only the build machine's own architecture: scripts/build-desktop.mjs stages the Go daemon
+        // and the embedded PostgreSQL binaries for the host, so a second arch would ship binaries
+        // that cannot run on it. Build each arch on its own runner.
+        arch: [process.arch === "x64" ? "x64" : "arm64"],
       },
     ],
-    // Unsigned by default for PR builds.
-    // Follow-up (code signing): remove `identity: null`, enable `hardenedRuntime: true`,
+    // Ad-hoc signed ("-"), not Developer ID signed. Skipping signing entirely (`identity: null`)
+    // leaves the Electron binary's original signature broken after electron-builder renames it,
+    // and Apple Silicon then refuses to open the app as "damaged". An ad-hoc signature opens
+    // after the one-time "Open Anyway" step in System Settings, Privacy & Security.
+    // Follow-up (code signing): set a Developer ID identity, enable `hardenedRuntime: true`,
     // add `entitlements` / `entitlementsInherit` plist files, and set CSC_LINK + CSC_KEY_PASSWORD.
-    identity: null,
+    identity: "-",
+    hardenedRuntime: false,
     // Follow-up (notarization): configure `notarize: true` (or an `afterSign` hook) with
     // APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, and APPLE_TEAM_ID in release CI.
   },

@@ -23,7 +23,8 @@ import { FOCUS_WRITING, RULES, briefHeader, composeBrief, findingsSection, nucle
 import { loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
 import { type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
 import { Refusal } from "./refusal.js";
-import { bindCheckout, publishCheckout } from "./repos.js";
+import { bindCheckout, publishCheckout, readPullRequestHead } from "./repos.js";
+import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
 import { CHANGE_PATCH, changePatches, changedRepoFiles, patchFiles } from "./change-files.js";
 import { pullRequestWatcher } from "./pr-watch.js";
@@ -72,6 +73,10 @@ export interface WorkConfig {
    * that do not set it open nothing.
    */
   publish?: (packageId: string, revision: number) => void;
+  /**
+   * Called after a commit that changes sign-off. The app sets it; tests that do not set it post nothing.
+   */
+  signOff?: (packageId: string, revision: number, reason: "reject" | "return" | "in-work" | "pre-check" | "head", sha: string) => void;
   ajv: Ajv2020;
   /** Seconds a claim lasts without a heartbeat before the sweep marks the run lost. */
   leaseSeconds?: number;
@@ -801,6 +806,11 @@ async function queueRun(c: Tx, cfg: WorkConfig, packageId: string, revision: num
   }
   if (queuedDigest) await c.query("insert into checker_queued_digests (run_id, deliverable_digest) values ($1, $2)", [run.id, queuedDigest]);
   await appendEvent(c, "run.queued", run.id, SYSTEM, { package: packageId, role, round });
+  if (cfg.signOff && (role === "author" || role === "pre-check")) {
+    const signOff = cfg.signOff;
+    const reason = role === "author" ? "in-work" : "pre-check";
+    afterCommit(c, () => signOff(packageId, revision, reason, checkout && typeof checkout === "object" && "head" in checkout && typeof checkout.head === "string" ? checkout.head : ""));
+  }
   return run;
 }
 
@@ -2950,6 +2960,12 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
       if (final.branch !== row.body.checkout.branch) {
         throw new Refusal(400, "invalid-trace", "The checkout the daemon found after the run is on a different branch than the one frozen into the run");
       }
+      if (final.head !== row.body.checkout.head && cfg.signOff) {
+        const signOff = cfg.signOff;
+        const packageId = row.package_id;
+        const revision = row.package_revision;
+        afterCommit(c, () => signOff(packageId, revision, "head", typeof final.head === "string" ? final.head : ""));
+      }
     }
   }
   const finished = { ...row.body, status: body.status === "succeeded" ? "succeeded" : "failed", finished_at: now(), label: "Done" };
@@ -3681,6 +3697,11 @@ async function decideTx(
         await stopQueuedRuns(c, cfg, pkg.id, undefined, "Stopped because the package was rejected.");
       }
     }
+    if (cfg.signOff && (req.kind === "reject" || req.kind === "return")) {
+      const signOff = cfg.signOff;
+      const reason = req.kind;
+      afterCommit(c, () => signOff(pkg.id, pkg.revision, reason, ""));
+    }
     await appendEvent(c, `decision.${req.kind}`, pkg.id, actor, {
       revision: pkg.revision,
       decision: decision.id,
@@ -4073,6 +4094,7 @@ export async function publishAccepted(db: Db, id: string, revision: number, atSt
       await appendEvent(c, "package.pr-not-opened", id, SYSTEM, { revision, reason: result.reason, detail: result.detail, claim });
     }
   });
+  if (result.opened) void notifySignOff(db, id, revision, "accept", result.head).catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
 }
 
 /** The branch only this package revision publishes to. */
@@ -4121,6 +4143,7 @@ async function pullRequestOf(db: Db, id: string, revision: number) {
   if (e.type === "package.pr-opened") {
     // What GitHub says now, read-only; left out when it cannot be read, so the line is as before.
     const watch = typeof e.data.url === "string" ? await pullRequestWatcher.watch(e.data.url) : undefined;
+    void notifySignOff(db, id, revision, "accept", "").catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
     return { pull_request: { state: "opened", url: e.data.url, branch: e.data.branch, at: e.at, ...(watch ? { watch } : {}) } };
   }
   if (e.type === "package.pr-not-opened") return { pull_request: { state: e.data.reason === "no-changes" ? "no-changes" : "not-opened", detail: e.data.detail, at: e.at } };

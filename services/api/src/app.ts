@@ -18,6 +18,8 @@ import {
   startSession,
 } from "./auth.js";
 import type { Db } from "./db/index.js";
+import { enrollFirstDaemonKey } from "./run-attestation.js";
+import { command } from "./commands/executor.js";
 import { bus, eventPosition, listEvents, verifyOrganizationEvents } from "./events.js";
 import { verificationEvidence } from "./preparation/results.js";
 import { grantRoutes } from "./preparation/grant-routes.js";
@@ -39,6 +41,7 @@ import { RUNNABLE } from "./runtimes.js";
 import { recordUsageLimits, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { listWorkspaceProjects } from "./workspace-projects.js";
+import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
 import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, bundledThemes, callerFor, needsBootstrap, runAdmin } from "./admin.js";
 import { DEFAULT_HARDWARE_FORMATS, currentPolicySet, currentQualification } from "./tenancy.js";
@@ -83,6 +86,7 @@ import {
   publishAccepted,
   resumePublishing,
 } from "./work.js";
+import { notifySignOff } from "./sign-off-status.js";
 import { activeRuns, activeRunSummaries, requireOwnedRun, runDetail, runEvents, runLogLines, type RunEventQuery } from "./run-reads.js";
 import { runOutputPreview, runOutputs } from "./run-outputs.js";
 import type { updateNoticeFor } from "./update-notice.js";
@@ -146,6 +150,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // Accepted work bound to a repository checkout opens its draft pull request after the accept commits.
   const resumePullRequests = opts.publishPullRequests ?? process.env.CONTROLROD_PUBLISH_PULL_REQUESTS !== "0";
   if (resumePullRequests) cfg.publish = (id, revision) => void publishAccepted(db, id, revision).catch((e) => console.error("[control-rod] pull request:", e));
+  cfg.signOff = (id, revision, reason, sha) => void notifySignOff(db, id, revision, reason, sha).catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
   const { db, auth } = opts;
   const app = Fastify({ logger: false, bodyLimit: 150 * 1024 * 1024 });
   // Accepted work whose pull request never got an outcome is picked up once at start, not on a timer.
@@ -375,6 +380,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   preparationRoutes(app, db, cfg, (req) => packageUser(req, (req.params as { id: string }).id), auth);
   repoRoutes(app, person);
   grantRoutes(app, db, cfg, (req) => packageUser(req, (req.params as { packageId: string }).packageId));
+  workflowRoutes(app, db, cfg.root, async (req) => callerFor(db, await person(req)));
 
   /* ---- workspace projects (audited project defaults & soft-archive) ---- */
   app.get("/workspace/projects", async (req) => {
@@ -917,6 +923,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     daemon(req);
     const lines = Array.isArray(req.body?.lines) ? req.body.lines.map(String) : [];
     return runLog(db, cfg, req.params.id, req.body?.claim_token, lines, req.body?.label ? String(req.body.label) : undefined, req.body?.receipt, req.body?.events, req.body?.events_from);
+  });
+  app.post("/runner/signing-key", async (req) => {
+    daemon(req);
+    return command(db, "daemon.enroll-first-key", (c) => enrollFirstDaemonKey(c, (req.body ?? {}) as Record<string, unknown>));
   });
   app.post<{ Params: { id: string } }>("/runner/runs/:id/evidence", async (req) => {
     daemon(req);

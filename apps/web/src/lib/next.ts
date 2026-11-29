@@ -1,5 +1,5 @@
 import { plainError } from "./plainError.js";
-import type { ActionDescriptor, AdminView, OfficeItem, PersonVerificationEntry, Run, WorkPackage } from "../api/types.js";
+import type { ActionDescriptor, AdminView, OfficeItem, PackageView, PersonVerificationEntry, Run, WorkPackage } from "../api/types.js";
 import { blockUnverifiedAccept, boardColumn, isVerified, preCheckState } from "./board.js";
 
 export type NextLine = {
@@ -68,12 +68,13 @@ export function stalledLine(run: Run, checkBlocked?: { reason?: string }): NextL
   };
 }
 
+/** What a running run is doing, in the board's words ("Agent working", "Being checked"). */
 const RUN_ROLE_WORD: Record<Run["role"], string> = {
-  intake: "Intake",
-  author: "Author",
-  "pre-check": "Pre-check",
-  "requirements-preparer": "Requirements preparation",
-  "technical-preparer": "Technical preparation",
+  intake: "Reading your request",
+  author: "Agent working",
+  "pre-check": "Being checked",
+  "requirements-preparer": "Preparing the requirements",
+  "technical-preparer": "Preparing the technical inputs",
 };
 
 /** The run a card's status line speaks for: one that is running, else the first queued. */
@@ -82,16 +83,16 @@ export function activeRun(runs: readonly Run[] | undefined): Run | undefined {
 }
 
 /**
- * "Writing tests" from the run's label (written by the runner, never raw model text), or
- * "Author running" when it has none; "Author queued" while it only waits for a runtime.
+ * "Writing tests" from the run's label (written by the runner, never raw model text), or what the
+ * role is doing ("Agent working") when it has none; "Waiting for a free agent" while it only waits.
  */
 export function runLine(run: Run | undefined): NextLine {
-  if (!run) return { tone: "wait", text: "Author running" };
+  if (!run) return { tone: "wait", text: "Agent working" };
   const label = run.label?.trim();
   if (run.status === "running") {
-    return { tone: "wait", text: label && label.length > 0 ? label : `${RUN_ROLE_WORD[run.role] ?? "Agent"} running`, ...(run.started_at ? { since: run.started_at } : {}) };
+    return { tone: "wait", text: label && label.length > 0 ? label : RUN_ROLE_WORD[run.role] ?? "Agent working", ...(run.started_at ? { since: run.started_at } : {}) };
   }
-  return { tone: "wait", text: label && label.length > 0 ? label : `${RUN_ROLE_WORD[run.role]} queued` };
+  return { tone: "wait", text: label && label.length > 0 ? label : run.role === "pre-check" ? "Waiting for a free checker" : "Waiting for a free agent" };
 }
 
 export type NextInput = {
@@ -120,7 +121,23 @@ export type NextInput = {
   waitingCause?: Run["waiting_cause"];
   /** The server's refusal of another check of this deliverable (a sticky fail with no unused override). */
   checkBlocked?: { reason?: string } | undefined;
+  /** Where accepted work went, with what GitHub last said about its pull request (change record pr-watch). */
+  pullRequest?: PackageView["pull_request"];
 };
+
+/**
+ * An accepted card's line once its pull request is out: what GitHub last said, in fixed words. A draft
+ * counts as ready, since Control Rod always opens drafts. Unread, the line is "Accepted" as before.
+ */
+export function acceptedLine(pr: PackageView["pull_request"]): NextLine {
+  const w = pr?.state === "opened" ? pr.watch : undefined;
+  if (w?.state === "merged") return { tone: "ok", text: "Merged" };
+  if (w?.state === "closed") return { tone: "ok", text: "Pull request closed" };
+  if (w?.checks === "failing") return { tone: "needs", text: "Checks failing on the pull request" };
+  if (w?.checks === "pending") return { tone: "wait", text: "Checks running on the pull request" };
+  if (w) return { tone: "needs", text: "Pull request ready for you to merge" };
+  return { tone: "ok", text: "Accepted" };
+}
 
 /** Why an action is refused, in the API's own words where it gave them. */
 function refusalText(a: ActionDescriptor): string {
@@ -138,7 +155,7 @@ const ESCAPE_HATCHES: ReadonlySet<string> = new Set(["return", "reject"]);
 
 export function nextLine(i: NextInput): NextLine {
   const { pkg } = i;
-  if (pkg.status === "accepted") return { tone: "ok", text: "Accepted" };
+  if (pkg.status === "accepted") return acceptedLine(i.pullRequest);
   if (pkg.status === "closed") return { tone: "ok", text: "Closed" };
 
   // A run that ended without a result needs the person, and the step is to run it again. Returning
@@ -151,8 +168,8 @@ export function nextLine(i: NextInput): NextLine {
   const column = boardColumn(pkg, preCheckState(pkg, i.office), verified);
   // O6: shown to every viewer, since nobody can clear the step, and naming who is excluded and why.
   if (column === "person-verifies" && !i.otherQualifiedVerifier) {
-    const who = i.originators.length > 0 ? `. Originators cannot verify their own work: ${i.originators.join(", ")}` : "";
-    return { tone: "block", text: `Needs a second qualified person${who}` };
+    const who = i.originators.length > 0 ? ` other than ${i.originators.join(", ")}, who wrote it` : "";
+    return { tone: "block", text: `Needs a qualified reviewer${who}` };
   }
 
   const queuedHold = i.runs?.find((r) => r.status === "queued" && (r.waiting_reason !== undefined || r.waiting_cause !== undefined));
@@ -169,7 +186,7 @@ export function nextLine(i: NextInput): NextLine {
   if (isIndependenceHold) {
     return {
       tone: "needs",
-      text: holdReason ? `Pre-check held: ${holdReason}` : "Pre-check held: it needs a runtime independent of the author's, or your signed override",
+      text: holdReason ? `Check waiting: ${holdReason}` : "Check waiting for an agent other than the author's, or your signed override",
     };
   }
 
@@ -183,8 +200,8 @@ export function nextLine(i: NextInput): NextLine {
   const first = forward.find((a) => a.command !== "draft.edit") ?? forward[0];
   if (first) return { tone: "needs", text: first.label, command: first.command };
 
-  if (column === "person-verifies") return { tone: "wait", text: "Waiting on a person verification" };
-  if (preCheckState(pkg, i.office) === "disputed") return { tone: "block", text: "The agent pre-check disputes this work" };
+  if (column === "person-verifies") return { tone: "wait", text: "Waiting for a reviewer" };
+  if (preCheckState(pkg, i.office) === "disputed") return { tone: "block", text: "The check found problems with this work" };
   if (hasExplicitHold) return { tone: "wait", text: holdReason ? `Held: ${holdReason}` : `Held: ${holdCause}` };
   if (i.runActive) return runLine(activeRun(i.runs));
 

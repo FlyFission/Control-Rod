@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -84,7 +85,19 @@ func TestCheckerStagesInstructionsOutOfDiscovery(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "oauth-test")
 	t.Setenv("OPENAI_API_KEY", "sk-openai-test")
+	// A fake Codex login, so a macOS Codex checker's disposable home copies this and never the
+	// real sign-in; the copy is removed when the test ends.
+	codexHome := t.TempDir()
+	if err := os.WriteFile(filepath.Join(codexHome, "auth.json"), []byte(`{"fake":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", codexHome)
 	ws, _ := prepareCheckerFixture(t)
+	t.Cleanup(func() {
+		if ws.IsolatedLoginHome != "" {
+			os.RemoveAll(ws.IsolatedLoginHome)
+		}
+	})
 	marker := os.Getenv("CHECKER_HOOK_MARKER")
 
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md", ".claude", ".codex", ".agents", ".grok", ".opencode", ".mcp.json", "hooks"} {
@@ -165,7 +178,7 @@ func TestCheckerStagesInstructionsOutOfDiscovery(t *testing.T) {
 		}
 		switch rt {
 		case RuntimeClaude:
-			if !hasArgPair(cmd.Args, "--disallowedTools", "mcp__*,Agent") || !hasArgPair(cmd.Args, "--max-turns", checkerMaxTurns) {
+			if !hasArgPair(cmd.Args, "--disallowedTools", "mcp__*,Agent") || slices.Contains(cmd.Args, "--max-turns") {
 				t.Errorf("claude checker flags: %q", cmd.Args)
 			}
 			if !slices.Contains(cmd.Env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1") {
@@ -180,10 +193,13 @@ func TestCheckerStagesInstructionsOutOfDiscovery(t *testing.T) {
 				}
 			}
 		case RuntimeCodex:
-			for _, flag := range []string{"--ignore-user-config", "--ephemeral"} {
-				if !slices.Contains(cmd.Args, flag) {
-					t.Errorf("codex checker lacks %s: %q", flag, cmd.Args)
-				}
+			if !slices.Contains(cmd.Args, "--ignore-user-config") {
+				t.Errorf("codex checker lacks --ignore-user-config: %q", cmd.Args)
+			}
+			// A checker with its own disposable CODEX_HOME records its session there (the
+			// rollout names the model); any other checker stays --ephemeral.
+			if isolated := ws.IsolatedLoginHome != ""; isolated == slices.Contains(cmd.Args, "--ephemeral") {
+				t.Errorf("codex checker --ephemeral does not match its isolated home (%v): %q", isolated, cmd.Args)
 			}
 			if !hasArgPair(cmd.Args, "--disable", "multi_agent") {
 				t.Errorf("codex checker does not disable multi_agent: %q", cmd.Args)
@@ -221,16 +237,13 @@ func TestCheckerBlockedNoticeIsAPolicyEvent(t *testing.T) {
 	}
 }
 
-func TestCheckerMaxTurnsMatchesTheQualificationSpike(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "..", "spikes", "runtime-confinement", "launch_qualification.py"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytesContains(b, []byte(`"--max-turns", "8"`)) && !bytesContains(b, []byte(`["--max-turns", "8"]`)) {
-		t.Fatal("launch_qualification.py no longer records --max-turns 8")
-	}
-	if checkerMaxTurns != "8" {
-		t.Fatalf("checkerMaxTurns = %q", checkerMaxTurns)
+// Real card checks read 10 to 13 files before they write a verdict; a turn cap cut every one
+// off. The check's deadline bounds a checker instead.
+func TestClaudeCheckerHasNoTurnCap(t *testing.T) {
+	ws, _ := prepareCheckerFixture(t)
+	args := ClaudeArgs(ws, "", &SandboxPolicy{EnabledTools: []string{"read", "write", "search"}}, SandboxPaths{Workspace: ws.Dir})
+	if slices.Contains(args, "--max-turns") {
+		t.Fatalf("checker still capped: %q", args)
 	}
 }
 
@@ -389,6 +402,13 @@ func TestSeatbeltProfileDeniesWritesExceptScratch(t *testing.T) {
 	}
 	if !strings.Contains(profile, "(deny network-outbound\n    (remote unix-socket))") {
 		t.Fatal("profile still allows outbound Unix sockets")
+	}
+	if !strings.Contains(profile, `(allow network-outbound
+    (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))`) {
+		t.Fatal("profile blocks mDNSResponder, so the checker cannot resolve its provider's host name")
+	}
+	if strings.Count(profile, "(allow network-outbound") != 1 {
+		t.Fatal("profile allows a Unix socket other than mDNSResponder")
 	}
 	if strings.Contains(profile, "mach-lookup") {
 		t.Fatal("profile denies mach-lookup; that was not shown to be safe")
@@ -1052,4 +1072,69 @@ func assertPolicy(t *testing.T, res checkerResult, text string) {
 		}
 	}
 	t.Fatalf("no policy event containing %q in %+v", text, res.Events)
+}
+
+// Claude Code's Bash tool makes a folder under CLAUDE_CODE_TMPDIR (else /tmp/claude-<uid>), not
+// TMPDIR. A checker must point both at its own per-run folder, or Seatbelt refuses every command.
+func TestCheckerTmpEnvPointsClaudeCodeAtTheRunFolder(t *testing.T) {
+	cmd := exec.Command("true")
+	cmd.Env = []string{"PATH=/usr/bin", "TMPDIR=/elsewhere", "CLAUDE_CODE_TMPDIR=/elsewhere", "SSH_AUTH_SOCK=/tmp/agent"}
+	setCheckerTmpEnv(cmd, "/private/var/tmp/run")
+	want := map[string]bool{"TMPDIR=/private/var/tmp/run": false, "CLAUDE_CODE_TMPDIR=/private/var/tmp/run": false}
+	for _, kv := range cmd.Env {
+		if strings.HasPrefix(kv, "SSH_AUTH_SOCK=") || kv == "TMPDIR=/elsewhere" || kv == "CLAUDE_CODE_TMPDIR=/elsewhere" {
+			t.Fatalf("kept %s", kv)
+		}
+		if _, ok := want[kv]; ok {
+			want[kv] = true
+		}
+	}
+	for kv, seen := range want {
+		if !seen {
+			t.Fatalf("missing %s in %v", kv, cmd.Env)
+		}
+	}
+}
+
+func TestSeatbeltAtomicWritesAllowOnlyTheToolTempSibling(t *testing.T) {
+	rules, err := seatbeltAtomicWrites([]string{"/private/var/tmp/w/scratch/verification.json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `(regex #"^/private/var/tmp/w/scratch/verification\.json\.tmp\.[0-9]+\.[0-9a-f]+$")`
+	if !strings.Contains(rules, want) {
+		t.Fatalf("rules %s", rules)
+	}
+	if _, err := seatbeltAtomicWrites([]string{`/tmp/q"uote`}); err == nil {
+		t.Fatal("a quoted path was accepted")
+	}
+}
+
+// Seatbelt cannot nest, so Claude Code's own command sandbox cannot start inside the macOS
+// checker profile; the macOS Claude checker gets no Bash tool at all.
+func TestClaudeCheckerUnderOuterSeatbeltHasNoBash(t *testing.T) {
+	old := checkerOuterSeatbelt
+	t.Cleanup(func() { checkerOuterSeatbelt = old })
+	if got := withoutBash("Read,Bash,Write,Bash(python3:*),Grep"); got != "Read,Write,Grep" {
+		t.Fatalf("withoutBash = %q", got)
+	}
+	ws, _ := prepareCheckerFixture(t)
+	p := &SandboxPolicy{EnabledTools: []string{"command", "read", "write", "search"}}
+	for _, outer := range []bool{true, false} {
+		checkerOuterSeatbelt = outer
+		args := ClaudeArgs(ws, "", p, SandboxPaths{Workspace: ws.Dir})
+		joined := strings.Join(args, "\n")
+		hasBash := false
+		for i, a := range args {
+			if (a == "--tools" || a == "--allowedTools") && i+1 < len(args) && strings.Contains(args[i+1], "Bash") {
+				hasBash = true
+			}
+		}
+		if outer && hasBash {
+			t.Fatalf("outer Seatbelt checker still offers Bash: %s", joined)
+		}
+		if !outer && !hasBash {
+			t.Fatalf("checker without the outer profile lost Bash: %s", joined)
+		}
+	}
 }

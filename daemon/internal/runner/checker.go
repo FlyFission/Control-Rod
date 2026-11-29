@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -93,7 +94,10 @@ func setCheckerTmpEnv(cmd *exec.Cmd, dir string) {
 		}
 		kept = append(kept, kv)
 	}
-	cmd.Env = withEnv(kept, "TMPDIR="+dir)
+	// Claude Code keeps its own temporary files (one folder per working directory, which its
+	// Bash tool needs) under CLAUDE_CODE_TMPDIR, else /tmp/claude-<uid>, not TMPDIR. Outside
+	// the per-run folder Seatbelt refuses that mkdir and every Bash command fails with EPERM.
+	cmd.Env = withEnv(kept, "TMPDIR="+dir, "CLAUDE_CODE_TMPDIR="+dir)
 }
 
 // prepareWorkspace builds a checker workspace for a sandboxed pre-check and the
@@ -150,7 +154,7 @@ func prepareCheckerIn(base string, job *Job) (*Workspace, error) {
 	ws := &Workspace{
 		Dir: dir, Inputs: filepath.Join(dir, "inputs"), Out: filepath.Join(dir, "out"),
 		Scratch: filepath.Join(dir, "scratch"), Checker: true,
-		Deliverables: filepath.Join(dir, "inputs", "deliverables"),
+		Deliverables: filepath.Join(dir, "inputs", "deliverables"), ownDir: dir,
 	}
 	type placed struct {
 		path string
@@ -235,10 +239,15 @@ func prepareCheckerIn(base string, job *Job) (*Workspace, error) {
 // upward discovery walk from the usual work directory, so a CLAUDE.md or
 // AGENTS.md planted there would be read. User-level ~/.claude and ~/.codex are
 // still read by absolute path because HOME is unchanged.
+// checkerTmp is the shared folder the checker root is made in. $XDG_RUNTIME_DIR is private
+// but cannot be used: the checker mount hides /run/user/<uid> under a tmpfs. A variable so
+// tests can point it at a temporary folder.
+var checkerTmp = "/var/tmp"
+
 func checkerRoot(preferred string) (string, error) {
-	base := filepath.Join("/var/tmp", fmt.Sprintf("controlrod-checker-%d", os.Getuid()))
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		return "", err
+	base := filepath.Join(checkerTmp, fmt.Sprintf("controlrod-checker-%d", os.Getuid()))
+	if err := ensurePrivateDir(base); err != nil {
+		return "", fmt.Errorf("the checker folder cannot be used: %w", err)
 	}
 	real, err := canonicalPath(base)
 	if err != nil {
@@ -950,17 +959,23 @@ func walkJSON(dec *json.Decoder) error {
 // credential file when it is a real file inside the login directory. unreadable
 // paths are the real session directories: Seatbelt cannot mount another
 // directory over them, so the checker may neither read nor write them.
-// Unix-domain sockets are denied. A blanket mach-lookup deny is not applied:
+// Unix-domain sockets are denied, except mDNSResponder's, which name lookups need. A blanket mach-lookup deny is not applied:
 // the process needs the bootstrap server, and no narrower set was shown to be
 // safe without running on a Mac. Paths must already be canonical where a write
 // is allowed. Read denies use the path the process would open, not a symlink
 // target, so a session symlink is not turned into a deny of the home directory.
+// mDNSResponderSocket is the macOS name-resolution socket (/var is a symlink to /private/var).
+const mDNSResponderSocket = "/private/var/run/mDNSResponder"
+
 func seatbeltProfile(writable, unreadable []string) string {
 	var b strings.Builder
 	b.WriteString("(version 1)\n(allow default)\n(deny file-write*)\n")
 	// Shells and both CLIs send output to /dev/null; writing data there reaches nothing.
 	b.WriteString("(allow file-write-data\n    (literal \"/dev/null\"))\n")
 	b.WriteString("(deny network-outbound\n    (remote unix-socket))\n")
+	// macOS resolves host names through mDNSResponder over this one Unix socket. Without it
+	// every lookup fails (ENOTFOUND), so a checker could never reach its model provider.
+	b.WriteString("(allow network-outbound\n    (remote unix-socket (path-literal " + sbplString(mDNSResponderSocket) + ")))\n")
 	for _, p := range unreadable {
 		b.WriteString("(deny file-read*\n    (subpath " + sbplString(p) + "))\n")
 	}
@@ -968,6 +983,21 @@ func seatbeltProfile(writable, unreadable []string) string {
 		b.WriteString("(allow file-write*\n    (subpath " + sbplString(p) + "))\n")
 	}
 	return b.String()
+}
+
+// seatbeltAtomicWrites lets a file tool replace each verdict file the way Claude Code's
+// Write and Edit tools do: they write <file>.tmp.<pid>.<hex> beside it, then rename it over
+// the file. Only that sibling name is writable; the scratch directory itself stays read-only.
+// Paths must already be canonical. A path holding a quote is refused rather than escaped.
+func seatbeltAtomicWrites(files []string) (string, error) {
+	var b strings.Builder
+	for _, f := range files {
+		if strings.ContainsAny(f, "\"\n") {
+			return "", fmt.Errorf("cannot express %q as a Seatbelt pattern, so the check cannot count", f)
+		}
+		b.WriteString("(allow file-write*\n    (regex #\"^" + regexp.QuoteMeta(f) + `\.tmp\.[0-9]+\.[0-9a-f]+$` + "\"))\n")
+	}
+	return b.String(), nil
 }
 
 // sessionReadDenies lists real session directories the macOS profile must hide.
@@ -1030,6 +1060,21 @@ func loginRoot(runtime string) string {
 		return ""
 	}
 	return keep.LoginDir(home, os.Getenv)
+}
+
+// checkerLoginRoot is the login directory whose protected names a check compares before and after:
+// only one the checker process itself could write. A checker inside Control Rod's own mount
+// (bubblewrap on Linux, Seatbelt on macOS) cannot write its login directory at all, and a checker
+// with its own disposable login home (macOS Codex) never uses the real one, so for those the
+// mount or the separate home is the guarantee and nothing is compared. Comparing a folder every
+// other agent CLI on the machine also writes (Claude Code's plugin store, Codex's skill sync) only
+// voided honest checks whenever another run started. A self-confined checker that uses the real
+// login directory (Grok, Antigravity) is still compared.
+func checkerLoginRoot(a Adapter, ws *Workspace) string {
+	if !selfConfined(a) || (ws != nil && ws.IsolatedLoginHome != "") {
+		return ""
+	}
+	return loginRoot(a.ID())
 }
 
 func loginKeep(runtime string) (loginKeeper, bool) {
@@ -1516,4 +1561,60 @@ func applyCheckerMount(cmd *exec.Cmd, ws *Workspace) error {
 	cmd.Path = argv[0]
 	cmd.Args = argv
 	return nil
+}
+
+// credentialCopy is a checker's copy of the host sign-in file: where it came from, where the
+// checker reads it, and the bytes copied in.
+type credentialCopy struct {
+	Host, Copy string
+	Original   []byte
+}
+
+// SaveRefreshedCredential puts a sign-in the checker refreshed back into the host file, so a
+// rotated token is not lost. It writes only when the copy changed, is valid JSON, and the host
+// file still holds what was copied in (another run may have refreshed it meanwhile). The write is
+// a rename of a temporary file beside the host file, keeping the host file's mode.
+func (ws *Workspace) SaveRefreshedCredential() error {
+	c := ws.CredentialCopy
+	if c == nil {
+		return nil
+	}
+	now, err := readCapped(c.Copy)
+	if err != nil || bytes.Equal(now, c.Original) || !json.Valid(now) {
+		return nil
+	}
+	// One write-back at a time across runs and daemons: the host file is compared and replaced
+	// under the lock, so a later run cannot overwrite a sign-in an earlier one just saved.
+	if root, err := codexHomesRoot(); err == nil {
+		unlock, err := lockFile(filepath.Join(root, "write-back.lock"))
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+	host, err := readCapped(c.Host)
+	if err != nil || !bytes.Equal(host, c.Original) {
+		return nil
+	}
+	st, err := os.Lstat(c.Host)
+	if err != nil || !st.Mode().IsRegular() {
+		return nil
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(c.Host), "."+filepath.Base(c.Host)+".controlrod-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(now); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(st.Mode().Perm()); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), c.Host)
 }

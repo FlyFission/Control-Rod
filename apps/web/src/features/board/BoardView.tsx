@@ -1,8 +1,9 @@
+import { CLI_ECOSYSTEMS, runnableHere, unavailableNote } from "../../lib/runtimes.js";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { AutonomyOffer } from "./AutonomyOffer.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { api, explain } from "../../api/client.js";
-import type { WorkspaceProjectArchivePayload, WorkspaceProjectUpdatePayload } from "../../api/types.js";
+import type { DataLane, WorkspaceProjectArchivePayload, WorkspaceProjectUpdatePayload } from "../../api/types.js";
 import { useActionLock } from "../../lib/scramLock.js";
 import { COLUMNS } from "../../lib/board.js";
 import { browserPasskeys } from "../../lib/decide.js";
@@ -29,8 +30,12 @@ import {
   selectProject,
   switchModeAndSyncProject,
   useActiveProject,
+  useProjects,
   WorkspaceProjectUser,
 } from "../../lib/projects.js";
+import { useAgentPlatform, useAgents } from "../../lib/useAgents.js";
+import { FirstRunGuide, type GuideState, guideOpen, useGuideHidden } from "./FirstRunGuide.js";
+import { ALL_SIGNED, cardFlowLine, projectSteps } from "../../lib/signing.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { BoardListView } from "./BoardListView.js";
 import { BoardReviewDrawer } from "./BoardReviewDrawer.js";
@@ -47,6 +52,7 @@ import { OPEN_MODAL, singleKeysOn } from "../../lib/singleKeys.js";
 import { type BoardCard, useBoardData } from "./useBoardData.js";
 import { readString, writeString } from "../../lib/storage.js";
 import { WorkLanesSetting } from "./WorkLanesSetting.js";
+import { LANES, LOCAL_ONLY, defaultLaneFor, laneEffect } from "../../components/LanePicker.js";
 import "./board.css";
 
 const VIEW_MODE_KEY = "cr.board-view";
@@ -122,13 +128,18 @@ export function BoardView() {
     setProjectError(null);
     setProjectPending(true);
     try {
-      const { options } = await api.adminCommandOptions(change.command, change.payload);
-      if (!stillCurrent(startedUnder)) return;
-      const assertion = await browserPasskeys.get(options);
-      if (!stillCurrent(startedUnder)) return;
+      // Picking a column's agent is a press; every other project setting is signed with the passkey.
+      const agentPickOnly = change.command === "project.workspace-update" && Object.keys(change.payload.patch ?? {}).every((k) => AGENT_PICK_KEYS.has(k));
+      let assertion: Record<string, unknown> | undefined;
+      if (!agentPickOnly) {
+        const { options } = await api.adminCommandOptions(change.command, change.payload);
+        if (!stillCurrent(startedUnder)) return;
+        assertion = await browserPasskeys.get(options);
+        if (!stillCurrent(startedUnder)) return;
+      }
       const saved = change.command === "project.workspace-update"
         ? await api.updateWorkspaceProject(change.payload, assertion)
-        : await api.archiveWorkspaceProject(change.payload, assertion);
+        : await api.archiveWorkspaceProject(change.payload, assertion!);
       if (!stillCurrent(startedUnder)) return;
       await qc.cancelQueries({ queryKey });
       if (!stillCurrent(startedUnder)) return;
@@ -231,6 +242,33 @@ export function BoardView() {
   const unknown = data.status === "unknown";
   // An empty board is only claimed from a successful, empty read.
   const empty = !data.loading && data.problems.length === 0 && scopedCards.length === 0 && scopedCaptures.length === 0;
+
+  // The guided first run: each step is ticked from what the server and the person's settings say.
+  const agents = useAgents();
+  const platform = useAgentPlatform();
+  const projects = useProjects();
+  const [guideHidden, hideGuide] = useGuideHidden(data.me);
+  // The signing settings a new card here would follow: the active project's, or every step signed
+  // when the board is in Nuclear-grade mode. Unknown with no active project: each project has its own.
+  const boardSigning = mode === "nuclear-grade" ? ALL_SIGNED : activeProject ? projectSteps(activeProject) : undefined;
+  const guide: GuideState = {
+    ...(boardSigning ? { signing: boardSigning } : {}),
+    agentReady: agents.rows.some((r) => r.seated && r.state === "ready"),
+    hasRepoProject: projects.some((p) => (p.repo ?? "").trim().length > 0),
+    // The change steps read this board's scope, so the button can always reach the card they name.
+    hasCard: scopedCards.length > 0 || scopedCaptures.length > 0,
+    released: scopedCards.some((c) => c.pkg.status !== "draft"),
+    // Any accepted change anywhere means the person has done the whole loop once.
+    accepted: data.cards.some((c) => c.pkg.status === "accepted"),
+  };
+  const showGuide = !data.loading && data.problems.length === 0 && !agents.loading && data.me !== "" && guideOpen(guide, guideHidden);
+  const guideCard = guide.released
+    ? scopedCards.find((c) => c.column === "needs-signature" || c.column === "person-verifies")
+    : scopedCards.find((c) => c.pkg.status === "draft");
+  const openNewChange = () => {
+    const cta = document.querySelector<HTMLButtonElement>(".places-cta");
+    if (cta && !cta.disabled) cta.click();
+  };
   // Counts are facts only after a successful read; after a failed refresh, a drop not yet recovered
   // from, or while the stream is unknown they are what was last read, and before any read they are
   // not shown. Each count also needs every read it is made from (Codex round 3).
@@ -444,21 +482,18 @@ export function BoardView() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  function handleLaneAgentChange(colId: "drafting" | "agent-check", eco: "claude" | "codex") {
+  function handleLaneAgentChange(colId: "drafting" | "agent-check", eco: string) {
     if (!activeProject) return;
+    // One agent may do both jobs (the checker still works blind, in a fresh context): the pick is kept as made.
     const laneAgents = { ...activeProject.laneAgents, [colId]: eco };
-    const effectiveAuthor = laneAgents.drafting ?? activeProject.author.ecosystem;
-    const effectiveChecker = laneAgents["agent-check"] ?? activeProject.checker.ecosystem;
-    if (effectiveAuthor === effectiveChecker) {
-      laneAgents[colId === "drafting" ? "agent-check" : "drafting"] = eco === "claude" ? "codex" : "claude";
-    }
     void applyProjectChange({
       command: "project.workspace-update",
       payload: { project_id: activeProject.id, patch: { laneAgents } },
     }, "Could not update lane agent oversight.");
   }
 
-  const COLUMN_FOLD_LIMIT = 8;
+  // Compact cards are one line each, so a column holds three times as many before it folds.
+  const COLUMN_FOLD_LIMIT = lens.density === "compact" ? 24 : 8;
 
   const renderColumns = (cards: BoardCard[], includeReadyExtras: boolean, Heading: "h2" | "h3", idPrefix: string) =>
     COLUMNS.map((c) => {
@@ -487,10 +522,14 @@ export function BoardView() {
                   title={`Agent runtime for ${copy.boardColumns[c.id]}`}
                   value={laneAgentValue}
                   disabled={projectPending}
-                  onChange={(e) => handleLaneAgentChange(laneAgentCol, e.target.value as "claude" | "codex")}
+                  onChange={(e) => handleLaneAgentChange(laneAgentCol, e.target.value)}
                 >
-                  <option value="claude">Claude</option>
-                  <option value="codex">Codex</option>
+                  {COLUMN_AGENTS.map((a) => (
+                    <option key={a.id} value={a.id} disabled={a.id !== laneAgentValue && !runnableHere(a, platform)}>
+                      {a.short}
+                      {unavailableNote(a, platform)}
+                    </option>
+                  ))}
                 </select>
               )}
               {countsKnown ? (
@@ -553,6 +592,7 @@ export function BoardView() {
               selected={selectedId === x.pkg.id}
               edgeColor={edgeColor(x, lens)}
               compact={lens.density === "compact"}
+              {...(data.splits.get(x.pkg.id) ? { split: data.splits.get(x.pkg.id)! } : {})}
               actions={<CardActions card={x} />}
               {...(data.unknownSince ? { unknownSince: data.unknownSince } : {})}
               {...(x.owner ? { owner: x.owner } : {})}
@@ -644,6 +684,9 @@ export function BoardView() {
         </div>
         {activeProject && (
           <div className="bd-project-bar" role="region" aria-label="Active project settings">
+            {/* Set once and rarely touched: folded away so the board leads with the work. */}
+            <details className="bd-project-settings">
+              <summary className="btn small">Project settings</summary>
             <div className="bd-project-bar-left">
               <span className="tag">{copy.label}</span>
               <label className="bd-project-repo-ctl">
@@ -686,6 +729,27 @@ export function BoardView() {
                     )}
                 </select>
               </label>
+              <label className="bd-project-repo-ctl" title={laneEffect(defaultLaneFor(activeProject))}>
+                <span className="small muted">New cards' data lane:</span>
+                <select
+                  aria-label="Project default data lane"
+                  className="bd-lens-select"
+                  value={defaultLaneFor(activeProject)}
+                  disabled={projectPending}
+                  onChange={(e) => {
+                    void applyProjectChange({
+                      command: "project.workspace-update",
+                      payload: { project_id: activeProject.id, patch: { lane: e.target.value as DataLane } },
+                    }, "Could not update the project's data lane.");
+                  }}
+                >
+                  {LANES.map((l) => (
+                    <option key={l.value} value={l.value}>
+                      {l.label}{LOCAL_ONLY.has(l.value) ? " (stays on this computer)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <WorkLanesSetting
                 key={`${activeProject.id}:${JSON.stringify(activeProject.work_lanes ?? null)}`}
                 current={activeProject.work_lanes}
@@ -697,15 +761,6 @@ export function BoardView() {
                   }, "Could not update the Plant bays.")
                 }
               />
-              <span className="mono small muted">
-                {activeProject.laneAgents?.drafting ?? activeProject.author.ecosystem} →{" "}
-                {activeProject.laneAgents?.["agent-check"] ?? activeProject.checker.ecosystem}
-              </span>
-            </div>
-            <div className="bd-project-bar-actions">
-              <button type="button" className="btn small" onClick={() => selectProject(projectUser, null)}>
-                All {copy.label}
-              </button>
               <button
                 type="button"
                 className="btn small"
@@ -716,6 +771,12 @@ export function BoardView() {
                 }, "Could not archive project.")}
               >
                 Archive project
+              </button>
+            </div>
+            </details>
+            <div className="bd-project-bar-actions">
+              <button type="button" className="btn small" onClick={() => selectProject(projectUser, null)}>
+                All {copy.label}
               </button>
             </div>
           </div>
@@ -752,6 +813,7 @@ export function BoardView() {
           </p>
         )}
       </header>
+      {activeProject && <AutonomyOffer key={activeProject.id} project={activeProject} />}
       <p className="sr-only" role="status">
         {jumpNote ?? ""}
       </p>
@@ -781,7 +843,8 @@ export function BoardView() {
           </button>
         </div>
       )}
-      {otherModeGroups.length > 0 && hiddenProtected === 0 && (
+      {/* Work in another mode is mentioned only when this view has nothing to show, not on every visit. */}
+      {otherModeGroups.length > 0 && hiddenProtected === 0 && empty && (
         <div className="bd-guard" role="status">
           <span>
             {otherModeGroups
@@ -819,7 +882,17 @@ export function BoardView() {
           </button>
         </div>
       )}
-      {empty && (
+      {showGuide && (
+        <FirstRunGuide
+          state={guide}
+          mode={mode}
+          onNewChange={openNewChange}
+          onHide={hideGuide}
+          newChangeLocked={scramLock.locked ? (scramLock.why ?? "Held by a SCRAM") : undefined}
+          onOpenCard={guideCard ? () => setSelectedId(guideCard.pkg.id) : undefined}
+        />
+      )}
+      {empty && !showGuide && (
         <section className="bd-empty-card" aria-label="Getting started">
           <div className="bd-empty-copy">
             <h2>
@@ -830,7 +903,8 @@ export function BoardView() {
                   : "No software changes in flight yet"}
             </h2>
             <p className="small muted">
-              Add a card to capture a task. Choose its data lane before an agent starts drafting.
+              Describe what you want done. An agent drafts a plan.{" "}
+              {boardSigning ? cardFlowLine(boardSigning) : "Each project's settings, under What needs your passkey, say whether it starts on its own and how it is accepted."}
             </p>
           </div>
           <div className="bd-empty-actions">
@@ -839,16 +913,10 @@ export function BoardView() {
               className="btn primary"
               disabled={scramLock.locked}
               title={scramLock.why}
-              onClick={() => {
-                const cta = document.querySelector<HTMLButtonElement>(".places-cta");
-                if (cta && !cta.disabled) cta.click();
-              }}
+              onClick={openNewChange}
             >
               + {copy.newCta} <kbd>C</kbd>
             </button>
-            <Link to="/packages" className="btn">
-              Open Packages
-            </Link>
           </div>
         </section>
       )}
@@ -949,3 +1017,13 @@ export function BoardView() {
     </div>
   );
 }
+
+/** Project settings that only pick agents: a press, no passkey (the server holds the same list). */
+const AGENT_PICK_KEYS = new Set(["laneAgents", "author", "checker"]);
+
+/** Every agent Control Rod can run, by the short name the column picker shows. */
+const COLUMN_AGENTS = CLI_ECOSYSTEMS.filter((e) => e.runnable).map((e) => ({
+  id: e.id,
+  runnable: e.runnable,
+  short: e.id === "agy" ? "Antigravity" : e.label.replace(/ (Code|CLI)( \(.*\))?$/, ""),
+}));

@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -64,7 +65,7 @@ type Config struct {
 	// LookPathAgent.
 	LookPath func(string) (string, error)
 	// CodexFeatures lists Codex's effective features for a run; nil means CodexEffectiveFeatures.
-	CodexFeatures func(context.Context) (string, error)
+	CodexFeatures CodexFeatureLister
 	// ManagedCodexConfig are files where an administrator can set sandbox_mode; nil means
 	// ManagedCodexConfig.
 	ManagedCodexConfig []string
@@ -87,6 +88,10 @@ type Config struct {
 	// the cached report drops any agent whose binary changed since the check read its version, so an
 	// update installed while the daemon runs is never offered again. nil skips that.
 	UpdateStamp func(binary string) string
+	// SigningKey returns the daemon's signing key, creating it when the keychain has none
+	// (InitSigningKey). When set, the daemon offers its public key to the control plane at start,
+	// which enrolls it only while the organization has never had a key. nil skips that.
+	SigningKey func() (ed25519.PrivateKey, error)
 }
 
 // RunCeiling is the longest a run lasts in this daemon: its timeout, then the graceful stop ladder
@@ -133,7 +138,9 @@ func Token(getenv func(string) string, home string) (string, error) {
 
 // Daemon claims and runs jobs.
 type Daemon struct {
-	cfg    Config
+	cfg Config
+	// setup runs one checkout setup step; nil runs the real tool (tests replace it).
+	setup  SetupRunner
 	client *Client
 	log    *slog.Logger
 	outbox *Outbox
@@ -162,6 +169,8 @@ type Daemon struct {
 	retry *retryGate
 	// updates is what the startup agent-update check found.
 	updates agentUpdates
+	// workspaces maps a run id to the run folder to remove once its completion is in the outbox.
+	workspaces sync.Map
 }
 
 // New returns a daemon for cfg, filling defaults.
@@ -266,7 +275,7 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 // killing them. Every claimed job is reported as complete, even on shutdown.
 func (d *Daemon) Run(ctx context.Context) error {
 	if len(d.cfg.Runtimes) == 0 {
-		return errors.New("no agent runtime found: install Claude Code or Codex")
+		return errors.New(NoRuntimeMessage(runtime.GOOS))
 	}
 	d.log.Info("daemon started", "api", d.cfg.API, "runtimes", strings.Join(d.cfg.Runtimes, ","), "parallel", d.cfg.Parallel, "containment", d.container.Mode)
 	if d.container.Mode != ContainCgroup {
@@ -285,12 +294,16 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	defer unlock()
 	d.sweepOrphans(ctx)
+	d.sweepStaleWorkspaces(time.Now())
 	d.probe(ctx)
 	go d.probeLoop(ctx)
 	if d.cfg.UpdateCheck != nil {
 		go d.checkAgentUpdates(ctx)
 	} else if d.cfg.UpdateCheckOff {
 		d.updates.set(nil)
+	}
+	if d.cfg.SigningKey != nil {
+		go d.enrollSigningKey(ctx)
 	}
 	outboxDone := make(chan struct{})
 	go func() { d.outboxLoop(ctx); close(outboxDone) }()
@@ -354,12 +367,18 @@ claim:
 
 // preflightedArtifact refuses a launch of an artifact other than the one the last probe found
 // ready, preflight included: a pinned version installed after the probe is checked before it runs.
-func (d *Daemon) preflightedArtifact(runtime string, launched Digest) error {
+// It also refuses one whose command was built with other Codex switches than that preflight found
+// (switchedOff, read from the status before the command was built), so a probe that lands between
+// the two cannot leave a feature on.
+func (d *Daemon) preflightedArtifact(runtime string, launched Digest, switchedOff []string) error {
 	for _, s := range d.runtimeStatus() {
 		if s.Runtime != runtime {
 			continue
 		}
 		if s.Ready && s.Artifact != nil && s.Artifact.Digest.Value == launched.Value {
+			if !slices.Equal(s.SwitchedOff, switchedOff) {
+				return fmt.Errorf("%s was checked again while this run was starting; it starts at the next try", displayName(runtime))
+			}
 			return nil
 		}
 		return fmt.Errorf("%s %s has not passed the sandbox preflight on this host yet; it is checked at the next probe before it runs", runtime, short(launched.Value))
@@ -381,12 +400,23 @@ func (d *Daemon) sandboxPathsFor(home, workspace string) SandboxPaths {
 	}
 	// The deny list names the daemon home as it really resolves, so an alias cannot dodge it.
 	dh = resolveOrClean(dh)
-	return SandboxPaths{Home: home, DaemonHome: dh, Workspace: workspace, Logins: LoginLocations(os.Getenv, home)}
+	return SandboxPaths{Home: home, DaemonHome: dh, Workspace: workspace, Logins: LoginLocations(os.Getenv, home), LoginCopies: LoginCopyLocations()}
 }
 
-// preflight checks that this host can run rt under its sandbox (plan task 6.3).
-func (d *Daemon) preflight(ctx context.Context, rt string) error {
-	return Preflight(ctx, rt, d.cfg.Probe, d.cfg.LookPath, d.cfg.CodexFeatures, d.cfg.ManagedCodexConfig)
+// preflight checks that this host can run rt under its sandbox (plan task 6.3), and returns the
+// Codex features every launch must switch off.
+func (d *Daemon) preflight(ctx context.Context, rt string) ([]string, error) {
+	return PreflightSwitches(ctx, rt, d.cfg.Probe, d.cfg.LookPath, d.cfg.CodexFeatures, d.cfg.ManagedCodexConfig)
+}
+
+// switchedOff is the Codex switches of the last probe's status for runtime.
+func (d *Daemon) switchedOff(runtime string) []string {
+	for _, s := range d.runtimeStatus() {
+		if s.Runtime == runtime {
+			return slices.Clone(s.SwitchedOff)
+		}
+	}
+	return nil
 }
 
 // probe checks every runtime found on PATH and logs, in one plain sentence each, any that is
@@ -409,8 +439,14 @@ func (d *Daemon) probe(ctx context.Context) {
 		}
 		// A runtime whose sandbox this host cannot hold is not offered: the reason says what to fix.
 		if st.Ready {
-			if err := d.preflight(preflightContext(ctx, st), rt); err != nil {
+			off, err := d.preflight(preflightContext(ctx, st), rt)
+			if err != nil {
 				st.Ready, st.Reason = false, err.Error()
+			} else if st.SwitchedOff = off; len(off) > 0 && !slices.Equal(off, last[rt].SwitchedOff) {
+				d.log.Info(displayName(rt)+" "+st.Version+" turns on features Control Rod has not qualified yet; they are switched off for every run.", "runtime", rt, "switched_off", strings.Join(off, ","))
+			}
+			if st.Ready && st.Note != "" && st.Note != last[rt].Note {
+				d.log.Info(st.Note, "runtime", rt, "version", st.Version)
 			}
 		}
 		next = append(next, st)
@@ -490,8 +526,10 @@ func awaitingConfinement(rt string) bool {
 	if !ok {
 		return false
 	}
-	_, waiting := a.(AwaitingConfinement)
-	return waiting
+	// A runtime confined on this platform (an empty gap) is not waiting: a refusal for it, such as
+	// an old version, is reported in its own words, not as "not supported yet".
+	w, waiting := a.(AwaitingConfinement)
+	return waiting && w.ConfinementGap() != ""
 }
 
 func displayName(rt string) string {
@@ -589,6 +627,48 @@ func (d *Daemon) usageReport() *UsageLimitsReport {
 
 // outboxLoop sends completions left from an earlier run at once, then retries any still
 // waiting every OutboxInterval until ctx ends.
+// enrollSigningKey makes sure the daemon has a signing key and offers its public half to the
+// control plane, so a check it attests can count without a separate enrollment step. It retries
+// with a growing wait while the keychain or the control plane is not ready, and stops once the
+// control plane says the key is enrolled or that an administrator must enroll it.
+func (d *Daemon) enrollSigningKey(ctx context.Context) {
+	wait := enrollFirstWait
+	for {
+		status, err := d.offerSigningKey(ctx)
+		switch {
+		case err == nil && (status == "enrolled" || status == "already"):
+			d.log.Info("daemon signing key ready", "status", status)
+			return
+		case err == nil && status == "needs-admin":
+			d.log.Warn("this daemon's signing key is not enrolled: another key already is. An administrator can enroll it with `controlrod attestation-public` and the admin page.")
+			return
+		case err != nil:
+			d.log.Warn("signing key not ready yet", "err", err, "next try in", wait)
+		default:
+			d.log.Info("signing key waits for setup", "status", status, "next try in", wait)
+		}
+		if sleepCtx(ctx, wait); ctx.Err() != nil {
+			return
+		}
+		wait = min(wait*2, 5*time.Minute)
+	}
+}
+
+// enrollFirstWait is the wait after the first failed offer; it doubles up to five minutes.
+var enrollFirstWait = 5 * time.Second
+
+func (d *Daemon) offerSigningKey(ctx context.Context) (string, error) {
+	priv, err := d.cfg.SigningKey()
+	if err != nil {
+		return "", err
+	}
+	pub, ok := priv.Public().(ed25519.PublicKey)
+	if !ok {
+		return "", errors.New("signing key has no Ed25519 public key")
+	}
+	return d.client.EnrollSigningKey(ctx, PublicKeyBase64(pub))
+}
+
 func (d *Daemon) outboxLoop(ctx context.Context) {
 	t := time.NewTicker(d.cfg.OutboxInterval)
 	defer t.Stop()
@@ -676,6 +756,9 @@ func (d *Daemon) timings() StopTimings {
 	return StopTimings{AfterHangup: d.cfg.StopAfterHangup, Grace: d.cfg.StopGrace}
 }
 
+// standaloneCheckRun reports whether a run id is one RunCheck made ("chk-<nanoseconds>").
+func standaloneCheckRun(id string) bool { return strings.HasPrefix(id, "chk-") }
+
 // sweepOrphans settles runs whose spawn receipts outlived the daemon that made them. A run whose
 // completion is already in the outbox needs nothing more: its exit was observed. Otherwise every
 // process left in the run's unit is stopped, and once the unit is empty the control plane is told
@@ -694,6 +777,15 @@ func (d *Daemon) sweepOrphans(ctx context.Context) {
 			return
 		}
 		if d.isActive(r.RunID) {
+			continue
+		}
+		if standaloneCheckRun(r.RunID) {
+			// A `controlrod check` (RunCheck) run shares this home's receipts but is not this
+			// daemon's: it is never stopped here and the control plane has never heard of it. Its
+			// receipt is only removed once its process has gone.
+			if !r.Alive() {
+				d.receipts.Remove(r.RunID)
+			}
 			continue
 		}
 		if d.outbox.HasDurable(r.RunID) {
@@ -804,6 +896,60 @@ func (b *logBuffer) ended() <-chan struct{} {
 	return b.endCh
 }
 
+// exitStatusUntrusted is a runtime whose exit status does not say whether its turn failed:
+// Antigravity exits 0 when it ends a run at a refused tool (measured with agy 1.5.16), so only its
+// own result line can say the turn succeeded.
+type exitStatusUntrusted interface{ ExitStatusUntrusted() bool }
+
+// uncontainedLocks holds the release of every run lock kept because its run's processes were not
+// confirmed gone, for the daemon's lifetime: an unreachable lock file would be closed by its
+// finalizer, which releases the lock.
+var (
+	uncontainedMu    sync.Mutex
+	uncontainedLocks []func()
+)
+
+func keepUncontained(release func()) {
+	uncontainedMu.Lock()
+	defer uncontainedMu.Unlock()
+	uncontainedLocks = append(uncontainedLocks, release)
+}
+
+// modelFilter is a runtime that may run only some of the models it offers: a run its stream
+// reports on any other model fails.
+type modelFilter interface{ ModelAllowed(model string) bool }
+
+// errTurnFailed is a run whose process exited cleanly but whose runtime reported a failed turn,
+// or, for a runtime whose exit status is untrusted, reported no result at all.
+var errTurnFailed = errors.New("the runtime reported that its turn failed")
+
+// turnFailure is checked after a clean exit: a turn the runtime itself reported as failed is a
+// failed run, whatever the exit status, and so is a turn with no result from a runtime whose exit
+// status cannot be trusted.
+func turnFailure(a Adapter, buf *logBuffer) error {
+	buf.mu.Lock()
+	over, failed := buf.turnOver, buf.turnFailed
+	models := make([]string, 0, len(buf.models))
+	for m := range buf.models {
+		models = append(models, m)
+	}
+	buf.mu.Unlock()
+	if failed {
+		return errTurnFailed
+	}
+	if f, ok := a.(modelFilter); ok {
+		for _, m := range models {
+			if !f.ModelAllowed(m) {
+				return fmt.Errorf("%w: it ran on %s, a model this runtime may not run here", errTurnFailed, m)
+			}
+		}
+	}
+	if u, ok := a.(exitStatusUntrusted); ok && u.ExitStatusUntrusted() && !over {
+		return fmt.Errorf("%w: it ended without a result", errTurnFailed)
+	}
+	return nil
+}
+
 // endedFailed reports whether the runtime's end-of-turn report said the turn failed.
 func (b *logBuffer) endedFailed() bool {
 	b.mu.Lock()
@@ -910,8 +1056,18 @@ func authorEgressHosts(runtime string, sandbox *SandboxPolicy) []string {
 // traffic to chatgpt.com (backend-api/codex) and refreshes its token at auth.openai.com,
 // neither of which is a model endpoint in models.json. Without them the default-on egress
 // filter blocks a ChatGPT-signed-in Codex on its first run.
+//
+// Claude Code signed in with a Claude subscription refreshes its OAuth token at
+// platform.claude.com/v1/oauth/token: the Claude Code 2.1.332 binary names it as its
+// TOKEN_URL. Older builds used console.anthropic.com/v1/oauth/token, so that host stays
+// too. Without them a signed-in Claude run fails once its access token expires.
+// Antigravity signs in with a Google account and refreshes at oauth2.googleapis.com,
+// Google's documented OAuth 2.0 token endpoint. That host was not read from an
+// Antigravity binary, because none was available here.
 var harnessSignInHosts = map[string][]string{
-	"codex": {"chatgpt.com", "auth.openai.com"},
+	RuntimeCodex:  {"chatgpt.com", "auth.openai.com"},
+	RuntimeClaude: {"platform.claude.com", "console.anthropic.com"},
+	RuntimeAgy:    {"oauth2.googleapis.com"},
 }
 
 // setProxyEnv removes any case-insensitive HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, and NO_PROXY
@@ -1295,6 +1451,33 @@ func failText(err error) string {
 	return err.Error()
 }
 
+// failKind places a run's error in the fixed list the control plane knows (spec FailureKind), from
+// the daemon's own error values only. An error it cannot place has no kind.
+func failKind(err error) string {
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, ErrTimeout):
+		return "timeout"
+	case errors.Is(err, errShutdown):
+		return "shutdown"
+	case errors.Is(err, errLost):
+		return "lost"
+	case errors.Is(err, errStopped):
+		return "stopped"
+	case errors.Is(err, errOutOfContact):
+		return "out-of-contact"
+	case errors.Is(err, errSettled):
+		return "unfinished-turn"
+	case errors.As(err, new(errBreaker)):
+		return "breaker"
+	case errors.As(err, &exit):
+		return "exited"
+	}
+	return ""
+}
+
 // Handle runs one job and reports its completion. It never returns an error: every failure
 // becomes a failed completion. The completion is written to the outbox first and kept there
 // until the control plane confirms or refuses it.
@@ -1317,10 +1500,14 @@ func (d *Daemon) Handle(ctx context.Context, job *Job) {
 	putErr := d.outbox.Put(e)
 	if putErr != nil {
 		d.log.Warn("outbox write failed; sending without it", "run", job.Run.ID, "err", putErr)
+		// Kept: the completion is not in durable custody. The startup sweep removes it later.
+		d.forgetWorkspace(job.Run.ID)
 	} else {
 		// The completion is now in durable custody; the spawn receipt has done its job. If the outbox
 		// write failed the receipt stays, so a restart can still report the exit.
 		d.receipts.Remove(job.Run.ID)
+		// The completion carries the outputs, so the run folder is no longer needed.
+		d.removeWorkspace(job.Run.ID)
 	}
 	wait := d.cfg.RetryBase
 	for attempt := 1; ; attempt++ {
@@ -1343,9 +1530,11 @@ func newKey() string {
 	return hex.EncodeToString(b)
 }
 
-// Execute runs one job and returns its completion without sending it.
+// Execute runs one job and returns its completion without sending it. The run folder is left
+// in place for the caller to read.
 func (d *Daemon) Execute(ctx context.Context, job *Job) Completion {
 	comp, _ := d.execute(ctx, job)
+	d.forgetWorkspace(job.Run.ID)
 	return comp
 }
 
@@ -1353,8 +1542,9 @@ func (d *Daemon) Execute(ctx context.Context, job *Job) Completion {
 // so the completion must not be sent.
 func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resultErr error) {
 	started := time.Now().UTC()
+	// Every early refusal comes before any process exists, so it says that nothing was started.
 	fail := func(msg string) Completion {
-		return Completion{Status: "failed", Error: msg, Outputs: []NamedFile{}}
+		return Completion{Status: "failed", Error: msg, Outputs: []NamedFile{}, Containment: "none"}
 	}
 	runtime := RuntimeFor(job.Run.Runtime.Provider)
 	if runtime == "" || !slices.Contains(d.cfg.Runtimes, runtime) {
@@ -1408,9 +1598,42 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 			return fail("checkout refused: " + err.Error()), nil
 		}
 	}
+	if s, ok := a.(runSerializer); ok {
+		unlock, lerr := s.SerializeRuns(held)
+		if lerr != nil {
+			return fail("wait for this runtime's other run on this machine: " + lerr.Error()), nil
+		}
+		// Kept while the run's processes are not confirmed gone (ErrUncontained): a surviving agent
+		// must not see another run's folder made after its fence was computed.
+		defer func() {
+			if errors.Is(resultErr, ErrUncontained) {
+				keepUncontained(unlock)
+				return
+			}
+			unlock()
+		}()
+	}
 	ws, err := prepareWorkspace(d.cfg.Home, job, a)
 	if err != nil {
 		return fail(err.Error()), nil
+	}
+	defer func() {
+		// Removed by Handle once the completion is in the outbox; kept while the run's processes
+		// are not confirmed gone.
+		if !errors.Is(resultErr, ErrUncontained) {
+			d.rememberWorkspace(job.Run.ID, ws)
+		}
+	}()
+	if ws.RunRoot != "" {
+		// The outputs are read into the completion before this returns. Deferred after the lock,
+		// so the folder is gone before the next run of this runtime starts, and kept, like the
+		// lock, while the run's processes are not confirmed gone.
+		root := ws.RunRoot
+		defer func() {
+			if !errors.Is(resultErr, ErrUncontained) {
+				removeRunRoot(root)
+			}
+		}()
 	}
 	if ws.releaseCheckout != nil {
 		// Custody ends when the run's processes are confirmed gone. When they could not be
@@ -1482,6 +1705,14 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		release(errSettled)
 	}()
 
+	// A fresh worktree has no packages and the agent's sandbox has no network: install what the
+	// lockfile pins first, outside the sandbox. Authors only, so a checker's view of the checkout is
+	// exactly what the author left. Nothing runs unless the files that can name a program are as in
+	// the bound commit (an earlier round's agent could have written them). Never fails the run.
+	if ws.Checkout != nil && !ws.Checker && SetupWanted(ws) {
+		buf.addEvents(PrepareCheckout(runCtx, ws.Dir, gitBaseline(ws.Dir, ws.Checkout.Head), d.setup, time.Now))
+	}
+
 	launch := LaunchFor(runtime, job.Run, ws, sandbox)
 	var spawned *SpawnReceipt
 	// A stop freezes the run and reads out/ into the daemon's memory while it is frozen; that
@@ -1495,7 +1726,21 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 			frozen = &Captured{Raw: map[string][]byte{}}
 		}
 	}
+	// Only a Codex preflight finds switches; every other runtime's list is empty.
+	ws.CodexSwitchedOff = d.switchedOff(runtime)
 	cmd, err := Command(runtime, job.Run, ws, sandbox, d.sandboxPaths(ws))
+	if ws.RunHome != "" {
+		defer os.RemoveAll(ws.RunHome)
+	}
+	if ws.IsolatedLoginHome != "" {
+		defer os.RemoveAll(ws.IsolatedLoginHome)
+		// Deferred after the removal, so it runs first: a rotated token is kept.
+		defer func() {
+			if err := ws.SaveRefreshedCredential(); err != nil {
+				slog.Warn("could not save the refreshed sign-in", "error", err)
+			}
+		}()
+	}
 	// Nothing starts once the lease has ended (or anything else stopped the run) during preparation.
 	if err == nil && held.Err() != nil {
 		err = context.Cause(held)
@@ -1512,7 +1757,7 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 				// Not offered again until the next scheduled probe requalifies it; nothing runs now.
 				d.markNotReady(runtime, verr.Error())
 			}
-		} else if qerr := d.preflightedArtifact(runtime, v.Digest); qerr != nil {
+		} else if qerr := d.preflightedArtifact(runtime, v.Digest, ws.CodexSwitchedOff); qerr != nil {
 			// The sandbox preflight (login, Codex features) passed for a different artifact, or for
 			// none: the launched one has not been checked on this host.
 			v.Close()
@@ -1555,7 +1800,7 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		}
 		if err == nil {
 			ws.CheckerRuntime = a.ID()
-			ws.LoginRoot = loginRoot(a.ID())
+			ws.LoginRoot = checkerLoginRoot(a, ws)
 			sum, herr := hashProtected(ws.LoginRoot)
 			if herr != nil {
 				err = fmt.Errorf("the login directory could not be hashed, so the check cannot count: %w", herr)
@@ -1660,6 +1905,9 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 			err = nil
 		}
 	}
+	if err == nil {
+		err = turnFailure(a, buf)
+	}
 	stopFlush()
 	<-flushed
 	// The flush loop has stopped; finish reading the hook file from where it left off.
@@ -1697,14 +1945,17 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	comp := Completion{Status: "succeeded", Outputs: []NamedFile{}}
 	var finalEvents []Event
 	switch {
-	case cmd == nil:
+	// No command, or one that never started: exec sets Process only once a process exists, so a
+	// run refused before its start (a failed pre-start check) reports that nothing ran. Without
+	// this, the control plane cannot tell it from a lost process and holds it as outcome unknown.
+	case cmd == nil, cmd.Process == nil:
 		comp.Containment = "none"
 	case spawned != nil:
 		w := spawned.Wire()
 		comp.Receipt, comp.Containment = &w, spawned.Containment
 	}
 	if err != nil {
-		comp.Status, comp.Error = "failed", failText(err)
+		comp.Status, comp.Error, comp.FailureKind = "failed", failText(err), failKind(err)
 		if errors.Is(err, errStopped) {
 			comp.Status = "stopped"
 		}
@@ -1735,6 +1986,11 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 			comp.Status, comp.Error = "failed", "collect outputs: "+cerr.Error()
 		}
 		captured = c
+	}
+	// The kind names the run's own error. A check after the run that changed the failure (the
+	// checkout, the outputs) leaves no kind, so the control plane never retries on a stale reason.
+	if err != nil && comp.Error != failText(err) {
+		comp.FailureKind = ""
 	}
 	var outArts []Artifact
 	if captured != nil {
@@ -1769,6 +2025,7 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		finalEvents = append(finalEvents, checkerBlockedNotice(err, time.Now()))
 	}
 	if checkerReady {
+		buf.addPostRunModels(a, ws)
 		result := settleChecker(ws, deliverableBefore, cwdBefore, time.Now())
 		if result.Counts && comp.Status == "succeeded" {
 			if perr := ObservedModelsAllowed(job.Run, job.RuntimePin, packageGrade(job.Package), buf.observedModels()); perr != nil {

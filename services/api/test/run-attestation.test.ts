@@ -126,6 +126,13 @@ describe("spoofed checks", () => {
     expect(judgeAttestation(facts(baseBody({ observed_models: ["gpt-5-codex", "gpt-5-codex-mini"] }))).code).toBe("provenance-unknown");
   });
 
+  it("accepts the dated snapshot the vendor streams for the pinned name, and nothing looser", () => {
+    expect(judgeAttestation(facts(baseBody({ observed_models: ["gpt-5-codex", "gpt-5-codex-20251001"] }))).verified).toBe(true);
+    expect(judgeAttestation(facts(baseBody({ observed_models: ["gpt-5-codex", "gpt-5-codex-2025100"] }))).code).toBe("provenance-unknown");
+    expect(judgeAttestation(facts(baseBody({ observed_models: ["gpt-5-codex", "gpt-5-codex-mini-20251001"] }))).code).toBe("provenance-unknown");
+    expect(judgeAttestation(facts(baseBody({ observed_models: ["gpt-5-codex-20251001"] }))).code).toBe("provenance-unknown");
+  });
+
   it("refuses an unregistered model and does not pick a vendor", () => {
     const v = judgeAttestation(facts(baseBody(), { model: "default" }));
     expect(v.code).toBe("unregistered-model");
@@ -160,7 +167,13 @@ describe("spoofed checks", () => {
     // until someone reads it, rather than being compared with itself.
     expect(loadModelRegistry().models.map((m) => m.id).sort()).toEqual([
       "claude-haiku-4-5", "claude-opus-4-5", "claude-opus-4-6", "claude-sonnet-4-5", "claude-sonnet-4-6", "claude-sonnet-5-5",
+      "gemini-3.8-flash-high", "gemini-3.8-flash-low", "gemini-3.8-flash-medium",
+      "gemini-4-argon-high", "gemini-4-argon-low", "gemini-4-argon-medium",
+      "gemini-4-carbon-high", "gemini-4-carbon-low", "gemini-4-carbon-medium",
+      "gemini-4-hydrogen-high", "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-xhigh",
+      "gemini-4-neon-high", "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-xhigh",
       "gpt-5-codex", "gpt-5.6-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol",
+      "grok-4.5", "grok-4.6", "grok-4.7", "grok-4.7-build-fast",
     ]);
   });
 });

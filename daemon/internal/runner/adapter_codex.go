@@ -1,23 +1,35 @@
 package runner
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 )
+
+// codexFeatureName is what a feature name from `codex features list` must look like before it is
+// passed back to Codex as an argument.
+var codexFeatureName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,79}$`)
 
 type codexAdapter struct {
 	sandboxedBase
 	// features is the lister for one preflight. Nil means CodexEffectiveFeatures.
 	// The registry value stays nil; withFeatures returns a copy.
-	features func(context.Context) (string, error)
+	features CodexFeatureLister
 }
 
-func (a codexAdapter) withFeatures(f func(context.Context) (string, error)) CLIPreflight {
+func (a codexAdapter) withFeatures(f CodexFeatureLister) codexSwitchPreflight {
 	if f != nil {
 		a.features = f
 	}
@@ -99,6 +111,11 @@ func (a codexAdapter) Probe(ctx context.Context, _ string, run CommandRunner) Ru
 }
 
 func (a codexAdapter) Command(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths) (*exec.Cmd, error) {
+	if ws != nil && ws.Checker && a.SelfConfinedChecker() {
+		if err := a.prepareIsolatedHome(ws); err != nil {
+			return nil, fmt.Errorf("prepare Codex's disposable login home: %w", err)
+		}
+	}
 	args, err := CodexArgs(ws, RequestedModel(run), p, at)
 	if err != nil {
 		return nil, err
@@ -114,6 +131,17 @@ func (codexAdapter) LaunchInfo(run Run, _ *Workspace, p *SandboxPolicy) Launch {
 
 func (codexAdapter) StagesArtifact() bool { return true }
 
+// SelfConfinedChecker: on macOS a Codex checker is not wrapped in the outer Seatbelt profile.
+// Codex runs every command, and since 0.172 even its AGENTS.md lookup, through a Seatbelt helper
+// of its own, and Seatbelt profiles do not nest: inside the outer profile the helper fails with
+// "sandbox_apply: Operation not permitted" (exit 71) and Codex stops before it reads the brief.
+// Codex's own permission profile carries the checker's limits instead (CodexPolicyArgs for a
+// checker): the filesystem is read-only except scratch, every denied path (the home folder, the
+// login folders, the daemon's home) is unreadable, and commands get no network. The deliverable
+// tree, the workspace and the protected login names are still hashed before and after, so any
+// other write voids the check. Linux keeps the outer bubblewrap, where Codex's sandbox nests.
+func (codexAdapter) SelfConfinedChecker() bool { return runtime.GOOS == "darwin" }
+
 func (codexAdapter) CheckManagedConfig(files []string) error { return managedConfigRefusal(files) }
 
 func (codexAdapter) LaunchNotice(now time.Time) []Event {
@@ -124,20 +152,219 @@ func (codexAdapter) LaunchNotice(now time.Time) []Event {
 	}}
 }
 
+// PreflightCLI is the preflight for a caller that cannot carry switches to the launch: any feature
+// Control Rod has not qualified is refused, as before. Preflight uses PreflightSwitches instead.
 func (a codexAdapter) PreflightCLI(ctx context.Context, run CommandRunner) error {
+	off, err := a.PreflightSwitches(ctx, run)
+	if err == nil && len(off) > 0 {
+		return refuse("This Codex version turns on %s, which Control Rod has not qualified.", strings.Join(off, ", "))
+	}
+	return err
+}
+
+// PreflightSwitches checks the sign-in and Codex's features. A feature a newer Codex turns on that
+// Control Rod has not qualified is switched off, not refused: the list is read again with it
+// switched off, and only when Codex then reports it off is it returned, for every launch of this
+// artifact to pass as one more --disable (Workspace.CodexSwitchedOff). One that stays on is refused.
+func (a codexAdapter) PreflightSwitches(ctx context.Context, run CommandRunner) ([]string, error) {
 	if _, code, err := run(ctx, a.Binary(), "login", "status"); err != nil || code != 0 {
-		return refuse("Codex is not signed in. Run `codex login`; Control Rod never signs in for you.")
+		return nil, refuse("Codex is not signed in. Run `codex login`; Control Rod never signs in for you.")
 	}
 	listFn := a.features
 	if listFn == nil {
 		listFn = CodexEffectiveFeatures
 	}
-	list, err := listFn(ctx)
+	list, err := listFn(ctx, nil)
 	if err != nil {
-		return refuse("Codex did not list its features (%v), so Control Rod cannot tell what an agent could reach. Reinstall the pinned Codex.", err)
+		return nil, refuse("Codex did not list its features (%v), so Control Rod cannot tell what an agent could reach. Reinstall Codex.", err)
 	}
-	if extra := unqualifiedCodexFeatures(list); len(extra) > 0 {
-		return refuse("This Codex version turns on %s, which Control Rod has not qualified. Pin a qualified Codex version.", strings.Join(extra, ", "))
+	extra := unqualifiedCodexFeatures(list)
+	if len(extra) == 0 {
+		return nil, nil
 	}
-	return nil
+	for _, f := range extra {
+		if !codexFeatureName.MatchString(f) {
+			return nil, refuse("Codex listed its features in a form Control Rod cannot read (%s), so it cannot tell what an agent could reach.", f)
+		}
+	}
+	again, err := listFn(ctx, extra)
+	if err != nil {
+		return nil, refuse("Codex did not list its features with %s switched off (%v), so Control Rod cannot tell what an agent could reach.", strings.Join(extra, ", "), err)
+	}
+	still := unqualifiedCodexFeatures(again)
+	// Each switched feature must be listed again, and as off: a row that disappeared proves nothing.
+	off := codexFeaturesOff(again)
+	for _, f := range extra {
+		if !off[f] && !slices.Contains(still, f) {
+			still = append(still, f)
+		}
+	}
+	if len(still) > 0 {
+		sort.Strings(still)
+		return nil, refuse("This Codex version turns on %s, which Control Rod has not qualified, and Codex did not report it off when asked to switch it off.", strings.Join(still, ", "))
+	}
+	return extra, nil
+}
+
+// codexFeaturesOff names the features a `codex features list` reports off.
+func codexFeaturesOff(list string) map[string]bool {
+	off := map[string]bool{}
+	for _, line := range strings.Split(list, "\n") {
+		if f := strings.Fields(line); len(f) >= 3 && f[len(f)-1] == "false" {
+			off[f[0]] = true
+		}
+	}
+	return off
+}
+
+// prepareIsolatedHome gives a self-confined (macOS) Codex checker its own CODEX_HOME: a fresh,
+// uniquely named folder under codexHomesRoot holding a copy of auth.json and nothing else. Codex
+// keeps its session rollout, its skill sync and its caches there, not in the real ~/.codex, so a
+// check never writes the user's login folder. The whole root is denied to every Codex checker's
+// commands (CodexPolicyArgs), so no run's agent can read its own or another run's copy, including
+// homes made after it started. Without a credential file to copy, the run keeps the real login
+// folder and --ephemeral, and its model stays unknown.
+func (a codexAdapter) prepareIsolatedHome(ws *Workspace) error {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	src := filepath.Join(a.LoginDir(home, os.Getenv), "auth.json")
+	st, err := os.Lstat(src)
+	if err != nil || !st.Mode().IsRegular() {
+		return nil
+	}
+	cred, err := os.ReadFile(src)
+	if err != nil {
+		return nil
+	}
+	root, err := codexHomesRoot()
+	if err != nil {
+		return err
+	}
+	removeStaleIsolatedHomes(root, time.Now().Add(-staleIsolatedHomeAge))
+	iso, err := os.MkdirTemp(root, "run-")
+	if err != nil {
+		return err
+	}
+	ws.IsolatedLoginHome = iso
+	ws.CredentialCopy = &credentialCopy{Host: src, Copy: filepath.Join(iso, "auth.json"), Original: cred}
+	return os.WriteFile(ws.CredentialCopy.Copy, cred, 0o600)
+}
+
+// staleIsolatedHomeAge is how old a disposable login home must be before another run may remove
+// it as a crashed run's leftover: far longer than any check runs.
+const staleIsolatedHomeAge = 24 * time.Hour
+
+// codexHomesRoot is the private folder disposable Codex login homes are made in:
+// /tmp/controlrod-codexhomes-<uid> (never TMPDIR), mode 0700 and owned by this user.
+func codexHomesRoot() (string, error) {
+	return codexHomesRootIn("/tmp")
+}
+
+// codexHomesRootPath is where codexHomesRootIn makes the folder, with the temporary folder's
+// links resolved (/tmp is /private/tmp on macOS).
+func codexHomesRootPath(tmp string) string {
+	if real, err := filepath.EvalSymlinks(tmp); err == nil {
+		tmp = real
+	}
+	return filepath.Join(tmp, fmt.Sprintf("controlrod-codexhomes-%d", os.Getuid()))
+}
+
+// LoginCopyLocations are the folders of per-run login copies that exist on this machine, for
+// SandboxPaths.LoginCopies: every agent, author or checker, is denied them.
+func LoginCopyLocations() []string {
+	root := codexHomesRootPath("/tmp")
+	if _, err := os.Lstat(root); err != nil {
+		return nil
+	}
+	return []string{root}
+}
+
+func codexHomesRootIn(tmp string) (string, error) {
+	root := codexHomesRootPath(tmp)
+	if err := os.Mkdir(root, 0o700); err != nil && !os.IsExist(err) {
+		return "", err
+	}
+	fi, err := os.Lstat(root)
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() || !fileOwnedByUser(fi) {
+		return "", fmt.Errorf("%s must be a folder of this user's", root)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(root, 0o700); err != nil {
+			return "", err
+		}
+	}
+	return root, nil
+}
+
+// removeStaleIsolatedHomes deletes leftover login homes in root last changed before cutoff (a
+// crashed run's copy of auth.json): real directories owned by this user only. A live run's home
+// is far younger than the cutoff, so it is never taken.
+func removeStaleIsolatedHomes(root string, cutoff time.Time) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		p := filepath.Join(root, e.Name())
+		st, err := os.Lstat(p)
+		if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || !fileOwnedByUser(st) {
+			continue
+		}
+		if st.ModTime().Before(cutoff) {
+			_ = os.RemoveAll(p)
+		}
+	}
+}
+
+// PostRunModels reads the models Codex recorded for the run from the session rollout(s) under the
+// run's disposable CODEX_HOME. The JSON stream never names the model; a rollout line of type
+// turn_context carries it as payload.model. Names are cleaned like ReportedModel's. No rollout, or
+// no model in it, gives nothing, and the model stays unknown.
+func (codexAdapter) PostRunModels(home string) []string {
+	if home == "" {
+		return nil
+	}
+	set := map[string]struct{}{}
+	_ = filepath.WalkDir(filepath.Join(home, "sessions"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".jsonl") || !d.Type().IsRegular() {
+			return nil
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+		r := bufio.NewReaderSize(f, 1<<20)
+		for {
+			line, rerr := r.ReadBytes('\n')
+			if bytes.Contains(line, []byte(`"turn_context"`)) {
+				var ev struct {
+					Type    string `json:"type"`
+					Payload struct {
+						Model string `json:"model"`
+					} `json:"payload"`
+				}
+				if json.Unmarshal(line, &ev) == nil && ev.Type == "turn_context" {
+					if m := cleanModelName(ev.Payload.Model); m != "" {
+						set[m] = struct{}{}
+					}
+				}
+			}
+			if rerr != nil {
+				break
+			}
+		}
+		return nil
+	})
+	out := make([]string, 0, len(set))
+	for m := range set {
+		out = append(out, m)
+	}
+	sort.Strings(out)
+	return out
 }

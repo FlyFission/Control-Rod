@@ -39,7 +39,7 @@ const subscriptions = {
   local_rule: "",
   pins: [],
 };
-const fresh = { confirmed: false, seats: [], check_in: "start-and-merge" };
+const fresh = { confirmed: false, seats: [], check_in: "start-and-merge", writing: "focus" };
 
 function api(setup: object = fresh, onPut?: (body: unknown) => void) {
   server.use(
@@ -69,7 +69,8 @@ describe("agent rows", () => {
     expect(codex.seated).toBe(true);
     expect(codex.status).toBe("Installed and signed in, but Control Rod won't give it work yet. Codex 0.171.0 is not a qualified version.");
     expect(rows.find((r) => r.info.id === "claude")!.state).toBe("ready");
-    expect(rows.find((r) => r.info.id === "grok")!.state).toBe("not-yet");
+    expect(rows.find((r) => r.info.id === "grok")!.state).toBe("not-found");
+    expect(rows.find((r) => r.info.id === "opencode")!.state).toBe("not-yet");
   });
 
   it("does not repeat \"installed\" when the daemon's reason already opens with it", () => {
@@ -96,6 +97,53 @@ describe("agent rows", () => {
     const rows = agentRows([], { ...subscriptions, reported: false, probes: [] } as never, fresh as never);
     expect(rows.filter((r) => r.info.runnable).every((r) => r.state === "not-checked")).toBe(true);
   });
+
+  it("seats only agents installed here, and gives the install step for the rest (RUN-2)", () => {
+    const rows = agentRows(runtimes.runtimes, subscriptions as never, fresh as never);
+    const grok = rows.find((r) => r.info.id === "grok")!;
+    expect(grok.state).toBe("not-found");
+    expect(grok.seated).toBe(false);
+    expect(grok.installed).toBe(false);
+    expect(grok.status).toBe("Not installed on this computer.");
+    expect(grok.fix).toBe("npm install -g @xai-official/grok");
+    // Antigravity has no one-line install: the row says where to get it instead.
+    const agy = rows.find((r) => r.info.id === "agy")!;
+    expect(agy.seated).toBe(false);
+    expect(agy.fix).toBeUndefined();
+    expect(agy.status).toContain("Install Antigravity from Google");
+    // Claude Code's install step is the native build, which Control Rod can identify by digest.
+    const claudeMissing = agentRows([], { ...subscriptions, probes: [] } as never, fresh as never).find((r) => r.info.id === "claude")!;
+    expect(claudeMissing.fix).toBe("curl -fsSL https://claude.ai/install.sh | bash");
+    // A seat the person chose is kept for when the agent is installed.
+    const benched = { confirmed: true, seats: [{ runtime: "grok", seated: false }], check_in: "start" };
+    expect(agentRows(runtimes.runtimes, subscriptions as never, benched as never).find((r) => r.info.id === "grok")!.seated).toBe(false);
+  });
+
+  it("marks Antigravity and Grok not available on Linux, even when installed there (RUN-3)", () => {
+    const linux = { ...subscriptions, platform: "linux", probes: [...subscriptions.probes, probe("grok", "Grok CLI", "xAI", "1.0.92")] };
+    const rt = [...runtimes.runtimes, { runtime: "grok", ready: false, version: "1.0.92", login_checked: true, reason: "Grok CLI cannot run work yet" }];
+    const rows = agentRows(rt, linux as never, fresh as never);
+    for (const id of ["agy", "grok"]) {
+      const row = rows.find((r) => r.info.id === id)!;
+      expect(row.state).toBe("not-here");
+      expect(row.seated).toBe(false);
+      expect(row.unavailableOn).toBe("Linux");
+    }
+    expect(rows.find((r) => r.info.id === "grok")!.status).toMatch(/^Installed, but not available on Linux\. Control Rod runs Grok CLI on macOS only/);
+    expect(rows.find((r) => r.info.id === "agy")!.status).toMatch(/^Not available on Linux\./);
+    expect(agentRows(rt, { ...linux, platform: "wsl2" } as never, fresh as never).find((r) => r.info.id === "agy")!.unavailableOn).toBe("Linux");
+    // On macOS they are ordinary agents.
+    expect(agentRows(rt, subscriptions as never, fresh as never).find((r) => r.info.id === "grok")!.state).toBe("held");
+  });
+
+  it("gives the native install when Claude Code starts through a script Control Rod cannot pin (DMN-3, RM-6)", () => {
+    const rt = [{ runtime: "claude", ready: false, login_checked: false, reason: "claude is installed, but Control Rod can only run a runtime it can identify by digest: unsupported runtime launcher: claude starts through the script /home/u/.local/share/pnpm/claude" }];
+    const claude = agentRows(rt, subscriptions as never, fresh as never).find((r) => r.info.id === "claude")!;
+    expect(claude.state).toBe("held");
+    expect(claude.fix).toBe("curl -fsSL https://claude.ai/install.sh | bash");
+    expect(claude.fixLabel).toBe("To install the native build, run");
+    expect(claude.status).toContain("through a script");
+  });
 });
 
 describe("first-run setup", () => {
@@ -112,7 +160,7 @@ describe("first-run setup", () => {
     await user.click(screen.getByRole("radio", { name: /Just at the start/ }));
     const back = screen.getByRole("region", { name: "Here's what you're setting up" });
     expect(within(back).getByText(/No agent at the table can work yet/)).toBeTruthy();
-    expect(within(back).getByText(/Check-in preference: just at the start\. Today every card still stops for your signed release at the start and your signed acceptance at the end\./)).toBeTruthy();
+    expect(within(back).getByText(/Check-in preference: just at the start\. What actually stops a card for you is set under What needs your passkey\./)).toBeTruthy();
     expect(screen.getByText(/Saved for when check-in points arrive/)).toBeTruthy();
     expect(sent).toHaveLength(0);
 
@@ -120,6 +168,22 @@ describe("first-run setup", () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     // Only the switch this page changed is sent, so a stale page cannot undo a switch made elsewhere.
     expect(sent[0]).toEqual({ seats: [{ runtime: "claude", seated: false }], check_in: "start" });
+  });
+
+  it("starts agents on Focus writing, reads the choice back, and sends Standard only when the person picks it", async () => {
+    const user = userEvent.setup();
+    const sent: unknown[] = [];
+    api(fresh, (b) => sent.push(b));
+    await renderPage(<Setup />);
+    const focus = await screen.findByRole("radio", { name: /^Focus/ });
+    expect(focus).toHaveProperty("checked", true);
+    const back = screen.getByRole("region", { name: "Here's what you're setting up" });
+    expect(within(back).getByText("Agents write to you: Focus.")).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: /^Standard/ }));
+    expect(within(back).getByText("Agents write to you: Standard.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Looks right" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ seats: [], writing: "standard" });
   });
 
   it("gives each copy button its command as its name, and says so when copying is not possible", async () => {
@@ -135,12 +199,35 @@ describe("first-run setup", () => {
     expect(await screen.findByText(/Couldn't copy here/)).toBeTruthy();
   });
 
-  it("lists agents that are not found or not supported yet under Add an agent, without switches", async () => {
+  it("names the agents it cannot run yet in one line, without switches", async () => {
     api();
     await renderPage(<Setup />);
-    const more = (await screen.findByText("Add an agent")).closest("details")!;
-    for (const name of ["Antigravity", "Grok CLI", "OpenCode"]) expect(within(more).getByText(name)).toBeTruthy();
-    expect(within(more).queryAllByRole("switch")).toHaveLength(0);
+    const later = await screen.findByText(/^Not available yet:/);
+    for (const name of ["OpenCode", "Local model (Ollama)"]) expect(later.textContent).toContain(name);
+    for (const name of ["Antigravity", "Grok CLI"]) expect(later.textContent).not.toContain(name);
+    expect(screen.queryByText("OpenCode", { selector: "li *" })).toBeNull();
+  });
+
+  it("shows agents that are not installed without a seat switch, with the install step (RUN-2)", async () => {
+    api();
+    await renderPage(<Setup />);
+    await screen.findByText(/won't give it work yet/);
+    expect(screen.getByText("2 found, 1 ready")).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Grok CLI" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Antigravity" })).toBeNull();
+    expect(screen.getByRole("switch", { name: "Codex" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("button", { name: "Copy npm install -g @xai-official/grok" })).toBeTruthy();
+    expect(screen.getAllByText("Not installed").length).toBeGreaterThan(0);
+  });
+
+  it("on Linux, lists Antigravity and Grok in one line as macOS only (RUN-3)", async () => {
+    api();
+    server.use(http.get("*/subscriptions", () => HttpResponse.json({ ...subscriptions, platform: "linux" })));
+    await renderPage(<Setup />);
+    const line = await screen.findByText(/^Not available on Linux:/);
+    expect(line.textContent).toContain("Antigravity, Grok CLI");
+    expect(line.textContent).toContain("on macOS only");
+    expect(screen.queryByText("Grok CLI", { selector: "li *" })).toBeNull();
   });
 });
 

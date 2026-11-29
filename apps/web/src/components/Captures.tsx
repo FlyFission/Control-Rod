@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { CardLink } from "./CardPanel.js";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Markdown from "react-markdown";
@@ -6,7 +7,7 @@ import { api } from "../api/client.js";
 import type { CaptureView, DataLane } from "../api/types.js";
 import { splitAttachments } from "../lib/attachments.js";
 import { time } from "../lib/format.js";
-import { LanePicker } from "./LanePicker.js";
+import { LanePicker, useCaptureDefaultLane } from "./LanePicker.js";
 
 /** The newest captures, with their intake state and what each became. */
 export function RecentCaptures() {
@@ -30,9 +31,9 @@ export function RecentCaptures() {
 }
 
 /** An unclassified capture: no AI runtime sees it until a person with lane authority picks its lane. */
-function Classify({ id }: { id: string }) {
+function Classify({ id, text }: { id: string; text: string | undefined }) {
   const qc = useQueryClient();
-  const [lane, setLane] = useState<DataLane>("internal");
+  const [lane, setLane] = useState<DataLane>(useCaptureDefaultLane(text));
   const save = useMutation({
     mutationFn: () => api.classifyCapture(id, lane),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["captures"] }),
@@ -75,7 +76,7 @@ function CaptureRow({ c }: { c: CaptureView }) {
         <span className="muted small">{time(c.created_at)}</span>
       </div>
       {shown.text.length > 0 && <p className="capture-text">{shown.text}</p>}
-      {!c.lane && <Classify id={c.id} />}
+      {!c.lane && <Classify id={c.id} text={c.text} />}
       {disposition === "pending" && intake !== undefined && RETRYABLE.has(intake.status) && (
         <div className="capture-intake" role="alert">
           <span>
@@ -103,7 +104,7 @@ function CaptureRow({ c }: { c: CaptureView }) {
         </div>
       )}
       {disposition === "package" && (c.package_ids ?? (c.package_id ? [c.package_id] : [])).map(id => (
-        <p key={id}><Link to="/packages/$id" params={{ id }} className="link">Open package {id}</Link></p>
+        <p key={id}><CardLink id={id} className="link">Open package {id}</CardLink></p>
       ))}
     </li>
   );

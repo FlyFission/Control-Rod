@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { WorkflowEditor } from "../components/WorkflowEditor.js";
 import { CHECK_IN_CHOICES } from "../lib/agents.js";
 import { useActiveProject } from "../lib/projects.js";
+import { projectSteps } from "../lib/signing.js";
 import { useAgents } from "../lib/useAgents.js";
 
 /**
@@ -23,7 +24,7 @@ export function Workflow() {
         <h1>Your workflow</h1>
         <p className="muted">
           Who plans, who writes, who checks, and where a card stops for you. Check-ins: {choice.label.toLowerCase()}
-          {choice.today ? "" : " (saved for later; today the live stops are your signed release and your signed acceptance)"}
+          {choice.today ? "" : " (saved for later; today what stops a card for you is set under What needs your passkey)"}
           {packageId ? `. Card: ${packageId}` : project ? `. Project: ${project.name}` : ""}. Change seats and check-ins on <Link to="/setup">Setup</Link>.
         </p>
       </header>
@@ -38,7 +39,7 @@ export function Workflow() {
             rows={agents.rows}
             initialCheckIn={checkIn}
             {...(packageId ? { packageId } : {})}
-            {...(project ? { projectId: project.id, projectName: project.name } : {})}
+            {...(project ? { projectId: project.id, projectName: project.name, signingSteps: projectSteps(project) } : {})}
           />
           <p className="muted small wf-note">
             Stage defaults follow your council seats from Setup. Per-skill overrides, blind-checker independence,

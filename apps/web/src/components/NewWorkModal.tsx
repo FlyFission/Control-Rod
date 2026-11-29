@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CloseX } from "./CloseX.js";
+import { backdropClose } from "../lib/dismiss.js";
 
+import { suggestBranchName } from "../lib/branch.js";
 import { useActionLock } from "../lib/scramLock.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
@@ -9,7 +12,9 @@ import { LanePicker } from "./LanePicker.js";
 import { WORKFLOWS, WORKFLOW_DESCRIPTION, WORKFLOW_LABEL, type Workflow } from "../lib/workflow.js";
 import { MODE_COPY, type EngineeringMode } from "../lib/mode.js";
 import { projectCaptureTag, useActiveProject, useProjects } from "../lib/projects.js";
+import { ALL_SIGNED, cardFlowLine, projectSteps } from "../lib/signing.js";
 import {
+  CHECKOUT_AUTHORS,
   CLI_ECOSYSTEMS,
   defaultAuthorSelection,
   defaultCheckerSelection,
@@ -23,7 +28,10 @@ import {
   type AgentRuntimeSelection,
   type CliEcosystemId,
   type ReasoningLevel,
+  runnableHere,
+  unavailableNote,
 } from "../lib/runtimes.js";
+import { useAgentPlatform } from "../lib/useAgents.js";
 import {
   inferScopeHints,
   loadWorkDefaults,
@@ -34,14 +42,6 @@ import {
   type WorkDefaults,
 } from "../lib/workDefaults.js";
 
-function suggestBranchName(text: string): string {
-  const slug = text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 36);
-  return slug ? `cr/${slug}` : "cr/work-package";
-}
 
 const STRATEGY_NOTE: Record<RepoOutfallStrategy, string> = {
   worktree:
@@ -96,6 +96,9 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
   const [grade, setGrade] = useState<"general-service" | "safety">(initialDefaults.grade);
   const [author, setAuthor] = useState<AgentRuntimeSelection>(initialDefaults.author);
   const [checker, setChecker] = useState<AgentRuntimeSelection>(initialDefaults.checker);
+  // A card follows the agents picked at the top of each board column unless the person picks
+  // agents for this one card under More settings; only then does the request carry its own.
+  const [agentsChosen, setAgentsChosen] = useState({ author: false, checker: false });
   const [workspaceRoot, setWorkspaceRoot] = useState(initialDefaults.workspaceRoot);
   const [repo, setRepo] = useState(initialDefaults.repo);
   const [repoStrategy, setRepoStrategy] = useState<RepoOutfallStrategy>(initialDefaults.repoStrategy);
@@ -110,6 +113,11 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
   const targetProject = project.trim();
   const targetEntry = allProjects.find((p) => p.name.toLowerCase() === targetProject.toLowerCase());
   const scramLock = useActionLock(targetEntry ? targetEntry.id : targetProject || null);
+  // The signing settings that will govern this card: the active project's, when the capture is tagged
+  // with its id (projectCaptureTag); any other card is signed at every step (signing-policy.ts).
+  const governing =
+    mode !== "nuclear-grade" && activeProject && targetProject.toLowerCase() === activeProject.name.toLowerCase() ? activeProject : null;
+  const flowLine = cardFlowLine(governing ? projectSteps(governing) : ALL_SIGNED);
 
   const [objective, setObjective] = useState("");
   const [defaultsNotice, setDefaultsNotice] = useState<string | null>(null);
@@ -294,6 +302,7 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
       setError(null);
       setDefaultsNotice(null);
       setSettingsOpen(false);
+      setAgentsChosen({ author: false, checker: false });
     }
   }, [open]);
 
@@ -324,6 +333,7 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
   });
 
   function updateRuntimeSelection(role: "author" | "checker", patch: RuntimeSelectionPatch) {
+    setAgentsChosen((prev) => ({ ...prev, [role]: true }));
     const setter = role === "author" ? setAuthor : setChecker;
     setter((prev) => {
       if ("ecosystem" in patch) {
@@ -408,8 +418,8 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
       `[purpose:${purpose}]`,
       discipline && discipline !== "Unspecified" ? `[discipline:${discipline}]` : null,
       `[grade:${grade}]`,
-      `[author:${author.ecosystem}/${author.model}@${author.reasoning}]`,
-      `[checker:${checker.ecosystem}/${checker.model}@${checker.reasoning}]`,
+      agentsChosen.author ? `[author:${author.ecosystem}/${author.model}@${author.reasoning}]` : null,
+      agentsChosen.checker ? `[checker:${checker.ecosystem}/${checker.model}@${checker.reasoning}]` : null,
     ]
       .filter(Boolean)
       .join(" ");
@@ -419,6 +429,10 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
       setError(
         `Too long for one capture (${body.length.toLocaleString()} of ${CAPTURE_LIMIT.toLocaleString()} characters, including metadata header). Shorten the objective or project name.`,
       );
+      return;
+    }
+    if (preparedPath && !CHECKOUT_AUTHORS.includes(author.ecosystem)) {
+      setError(`${ecosystemById(author.ecosystem).label} can't work in a repository checkout yet. Pick Claude Code or Codex as author.`);
       return;
     }
     const session = modalSessionRef.current;
@@ -439,6 +453,7 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
       className="cr-modal"
       aria-labelledby="new-work-title"
       onClose={onClose}
+      onClick={backdropClose(onClose)}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -447,9 +462,9 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
       <div className="cr-modal-head">
         <div>
           <h2 id="new-work-title" className="cr-modal-title">{copy.modalTitle}</h2>
-          <p className="small muted" style={{ margin: 0 }}>Capture work for intake.</p>
+          <p className="small muted" style={{ margin: 0 }}>An agent turns this into a plan. {flowLine}</p>
         </div>
-        <button type="button" className="btn small" onClick={onClose}>Esc</button>
+        <CloseX onClose={onClose} />
       </div>
 
       <form className="cr-modal-body" onSubmit={submit}>
@@ -471,8 +486,14 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
             {repo ? <>{" · "}{repo} · <span className="mono">{captureBranch}</span></> : " · No repository"}
           </div>
           <div className="cr-defaults-summary muted">
-            <span>Author · {ecosystemById(author.ecosystem).label} · {author.model === "default" ? "CLI default" : author.model}</span>
-            <span>Checker · {ecosystemById(checker.ecosystem).label} · {checker.model === "default" ? "CLI default" : checker.model}</span>
+            <span>
+              Author · {ecosystemById(author.ecosystem).label} ·{" "}
+              {agentsChosen.author ? (author.model === "default" ? "CLI default" : author.model) : "board column pick"}
+            </span>
+            <span>
+              Checker · {ecosystemById(checker.ecosystem).label} ·{" "}
+              {agentsChosen.checker ? (checker.model === "default" ? "CLI default" : checker.model) : "board column pick"}
+            </span>
           </div>
           {grade === "safety" && <span className="cr-warn-text">{copy.specialGrade.label}</span>}
           {inferred.reason && !pinnedFields && (
@@ -484,6 +505,9 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
             </span>
           )}
           {isPreparing && !settingsOpen && <span role="status">Preparing local workspace…</span>}
+          {!repo && mode === "software" && (
+            <span className="cr-warn-text">No repository chosen, so this ends in documents, not a pull request. Pick one under More settings.</span>
+          )}
           {!independent && (
             <p className="cr-warn-text" role="status" style={{ margin: 0 }}>
               O6 Notice: Author and Checker share the {ecosystemById(author.ecosystem).cliCommand} CLI.
@@ -500,7 +524,7 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
             aria-controls="new-work-settings"
             onClick={() => setSettingsOpen((previous) => !previous)}
           >
-            Capture settings
+            More settings
           </button>
         </div>
         <div id="new-work-settings" hidden={!settingsOpen}>
@@ -570,7 +594,11 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
                         invalidatePrepared();
                       }}
                       placeholder={reposQuery.data?.workspace_root || "~/projects"}
+                      aria-describedby="nw-working-location-help"
                     />
+                    <span className="small muted" id="nw-working-location-help">
+                      Local clones are looked for in this folder. Empty means {reposQuery.data?.workspace_root || "~/projects"}, set by CONTROLROD_WORKSPACE_ROOT when Control Rod starts.
+                    </span>
                   </label>
                   {repo && (
                     <label className="field">
@@ -716,6 +744,7 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
                     title={copy.custodyRoles[0]}
                     idPrefix="author"
                     value={author}
+                    checkoutBound={preparedPath !== null}
                     liveModels={liveModelsByEco[author.ecosystem]}
                     onChange={(patch) => updateRuntimeSelection("author", patch)}
                   />
@@ -756,7 +785,7 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
         )}
         {reposQuery.data?.github_error && (
           <p role="alert" className="error" style={{ marginTop: 8, marginBottom: 0 }}>
-            GitHub repositories unavailable: {reposQuery.data.github_error}
+            {reposQuery.data.github_error}
           </p>
         )}
 
@@ -778,12 +807,12 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
           </button>
           <button type="submit" className="btn primary" disabled={isCapturing || scramLock.locked} title={scramLock.why}>
             {isCapturing
-              ? "Capturing…"
+              ? "Adding…"
               : mode === "nuclear-grade"
-                ? "Capture packet"
+                ? "Add packet"
                 : mode === "software"
-                  ? "Capture change"
-                  : "Capture deliverable"}
+                  ? "Add change"
+                  : "Add deliverable"}
           </button>
         </div>
       </form>
@@ -799,13 +828,16 @@ function RuntimePickerCard({
   value,
   liveModels,
   onChange,
+  checkoutBound = false,
 }: {
   title: string;
   idPrefix: string;
   value: AgentRuntimeSelection;
+  checkoutBound?: boolean;
   liveModels?: readonly string[] | undefined;
   onChange: (patch: RuntimeSelectionPatch) => void;
 }) {
+  const platform = useAgentPlatform();
   const models = modelsForEcosystem(value.ecosystem, liveModels);
   const isCustomModel = !models.includes(value.model);
   const [editingCustom, setEditingCustom] = useState(isCustomModel);
@@ -826,11 +858,14 @@ function RuntimePickerCard({
             onChange({ ecosystem: e.target.value as CliEcosystemId });
           }}
         >
-          {CLI_ECOSYSTEMS.map((c) => (
-            <option key={c.id} value={c.id} disabled={!c.runnable}>
-              {c.label} ({c.cliCommand}){c.runnable ? "" : " — Not yet runnable"}
-            </option>
-          ))}
+          {CLI_ECOSYSTEMS.map((c) => {
+            const noCheckout = checkoutBound && runnableHere(c, platform) && !CHECKOUT_AUTHORS.includes(c.id);
+            return (
+              <option key={c.id} value={c.id} disabled={!runnableHere(c, platform) || noCheckout}>
+                {c.label} ({c.cliCommand}){unavailableNote(c, platform) || (noCheckout ? ": can't work in a checkout yet" : "")}
+              </option>
+            );
+          })}
         </select>
       </label>
       <label className="field">

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,6 +57,9 @@ var reservedInstructionNames = map[string]bool{
 	"agents.override.md": true, "claude.local.md": true,
 	".claude": true, ".codex": true, ".agents": true,
 	".grok": true, ".opencode": true, ".mcp.json": true,
+	// Antigravity also loads these folders' rules, skills and hooks, and runs those hooks outside
+	// its sandbox (measured with agy 1.5.16).
+	".agent": true, "_agents": true, "_agent": true,
 	"hooks": true,
 }
 
@@ -90,7 +94,10 @@ func setCheckerTmpEnv(cmd *exec.Cmd, dir string) {
 		}
 		kept = append(kept, kv)
 	}
-	cmd.Env = withEnv(kept, "TMPDIR="+dir)
+	// Claude Code keeps its own temporary files (one folder per working directory, which its
+	// Bash tool needs) under CLAUDE_CODE_TMPDIR, else /tmp/claude-<uid>, not TMPDIR. Outside
+	// the per-run folder Seatbelt refuses that mkdir and every Bash command fails with EPERM.
+	cmd.Env = withEnv(kept, "TMPDIR="+dir, "CLAUDE_CODE_TMPDIR="+dir)
 }
 
 // prepareWorkspace builds a checker workspace for a sandboxed pre-check and the
@@ -99,7 +106,27 @@ func prepareWorkspace(root string, job *Job, a Adapter) (*Workspace, error) {
 	if job != nil && job.Run.Checkout != nil && job.Run.Role != "author" {
 		return nil, errors.New("only an author run may carry a checkout binding")
 	}
-	if job != nil && job.Run.Role == "pre-check" && a != nil && a.SandboxRequired() {
+	checker := job != nil && job.Run.Role == "pre-check" && a != nil && a.SandboxRequired()
+	if r, ok := a.(workspaceRooter); ok && job != nil && job.Run.Checkout == nil {
+		// Every role, a pre-check too, in a fresh folder of the runtime's own.
+		own, err := r.WorkspaceRoot(root)
+		if err != nil {
+			return nil, err
+		}
+		var ws *Workspace
+		if checker {
+			ws, err = prepareCheckerIn(own, job)
+		} else {
+			ws, err = Prepare(own, job)
+		}
+		if err != nil {
+			removeRunRoot(own)
+			return nil, err
+		}
+		ws.RunRoot = own
+		return ws, nil
+	}
+	if checker {
 		return PrepareChecker(root, job)
 	}
 	return Prepare(root, job)
@@ -115,6 +142,11 @@ func PrepareChecker(root string, job *Job) (*Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
+	return prepareCheckerIn(base, job)
+}
+
+// prepareCheckerIn is PrepareChecker under a base folder that has already been checked.
+func prepareCheckerIn(base string, job *Job) (*Workspace, error) {
 	dir, err := WorkspaceDir(base, job.Run)
 	if err != nil {
 		return nil, err
@@ -122,7 +154,7 @@ func PrepareChecker(root string, job *Job) (*Workspace, error) {
 	ws := &Workspace{
 		Dir: dir, Inputs: filepath.Join(dir, "inputs"), Out: filepath.Join(dir, "out"),
 		Scratch: filepath.Join(dir, "scratch"), Checker: true,
-		Deliverables: filepath.Join(dir, "inputs", "deliverables"),
+		Deliverables: filepath.Join(dir, "inputs", "deliverables"), ownDir: dir,
 	}
 	type placed struct {
 		path string
@@ -207,10 +239,15 @@ func PrepareChecker(root string, job *Job) (*Workspace, error) {
 // upward discovery walk from the usual work directory, so a CLAUDE.md or
 // AGENTS.md planted there would be read. User-level ~/.claude and ~/.codex are
 // still read by absolute path because HOME is unchanged.
+// checkerTmp is the shared folder the checker root is made in. $XDG_RUNTIME_DIR is private
+// but cannot be used: the checker mount hides /run/user/<uid> under a tmpfs. A variable so
+// tests can point it at a temporary folder.
+var checkerTmp = "/var/tmp"
+
 func checkerRoot(preferred string) (string, error) {
-	base := filepath.Join("/var/tmp", fmt.Sprintf("controlrod-checker-%d", os.Getuid()))
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		return "", err
+	base := filepath.Join(checkerTmp, fmt.Sprintf("controlrod-checker-%d", os.Getuid()))
+	if err := ensurePrivateDir(base); err != nil {
+		return "", fmt.Errorf("the checker folder cannot be used: %w", err)
 	}
 	real, err := canonicalPath(base)
 	if err != nil {
@@ -616,6 +653,13 @@ func checkerWriteTargets(ws *Workspace) (files []string, evidence string, err er
 	return files, evidence, nil
 }
 
+// criterionResultsRequested reports whether the brief asked for controlled criterion results:
+// the server sends their schema with a prepared package's check, and only then.
+func criterionResultsRequested(dir string) bool {
+	st, err := os.Lstat(filepath.Join(dir, "inputs", "schemas", "CriterionResultSubmission.json"))
+	return err == nil && st.Mode().IsRegular()
+}
+
 func checkerWriteAllowed(path string) bool {
 	return path == checkerVerificationRel || path == checkerCriterionRel || path == checkerEvidenceRel || strings.HasPrefix(path, checkerEvidenceRel+"/")
 }
@@ -711,7 +755,11 @@ func settleChecker(ws *Workspace, before string, cwdBefore map[string]string, no
 	}
 	var criterion []byte
 	criterionPath := filepath.Join(ws.Dir, filepath.FromSlash(checkerCriterionRel))
-	if st, err := os.Lstat(criterionPath); err == nil && st.Size() > 0 {
+	if st, err := os.Lstat(criterionPath); err == nil && st.Size() > 0 && !criterionResultsRequested(ws.Dir) {
+		// Only a prepared package's brief asks for criterion results (it ships their schema). A
+		// checker that writes one anyway has still given its verdict; the extra file is not sent.
+		events = append(events, policyEvent(now, "the checker wrote criterion-results.json, which this check did not ask for; it was not sent"))
+	} else if err == nil && st.Size() > 0 {
 		if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
 			void = true
 			msg := "scratch/criterion-results.json is not a regular file, so the check cannot count"
@@ -911,17 +959,23 @@ func walkJSON(dec *json.Decoder) error {
 // credential file when it is a real file inside the login directory. unreadable
 // paths are the real session directories: Seatbelt cannot mount another
 // directory over them, so the checker may neither read nor write them.
-// Unix-domain sockets are denied. A blanket mach-lookup deny is not applied:
+// Unix-domain sockets are denied, except mDNSResponder's, which name lookups need. A blanket mach-lookup deny is not applied:
 // the process needs the bootstrap server, and no narrower set was shown to be
 // safe without running on a Mac. Paths must already be canonical where a write
 // is allowed. Read denies use the path the process would open, not a symlink
 // target, so a session symlink is not turned into a deny of the home directory.
+// mDNSResponderSocket is the macOS name-resolution socket (/var is a symlink to /private/var).
+const mDNSResponderSocket = "/private/var/run/mDNSResponder"
+
 func seatbeltProfile(writable, unreadable []string) string {
 	var b strings.Builder
 	b.WriteString("(version 1)\n(allow default)\n(deny file-write*)\n")
 	// Shells and both CLIs send output to /dev/null; writing data there reaches nothing.
 	b.WriteString("(allow file-write-data\n    (literal \"/dev/null\"))\n")
 	b.WriteString("(deny network-outbound\n    (remote unix-socket))\n")
+	// macOS resolves host names through mDNSResponder over this one Unix socket. Without it
+	// every lookup fails (ENOTFOUND), so a checker could never reach its model provider.
+	b.WriteString("(allow network-outbound\n    (remote unix-socket (path-literal " + sbplString(mDNSResponderSocket) + ")))\n")
 	for _, p := range unreadable {
 		b.WriteString("(deny file-read*\n    (subpath " + sbplString(p) + "))\n")
 	}
@@ -929,6 +983,21 @@ func seatbeltProfile(writable, unreadable []string) string {
 		b.WriteString("(allow file-write*\n    (subpath " + sbplString(p) + "))\n")
 	}
 	return b.String()
+}
+
+// seatbeltAtomicWrites lets a file tool replace each verdict file the way Claude Code's
+// Write and Edit tools do: they write <file>.tmp.<pid>.<hex> beside it, then rename it over
+// the file. Only that sibling name is writable; the scratch directory itself stays read-only.
+// Paths must already be canonical. A path holding a quote is refused rather than escaped.
+func seatbeltAtomicWrites(files []string) (string, error) {
+	var b strings.Builder
+	for _, f := range files {
+		if strings.ContainsAny(f, "\"\n") {
+			return "", fmt.Errorf("cannot express %q as a Seatbelt pattern, so the check cannot count", f)
+		}
+		b.WriteString("(allow file-write*\n    (regex #\"^" + regexp.QuoteMeta(f) + `\.tmp\.[0-9]+\.[0-9a-f]+$` + "\"))\n")
+	}
+	return b.String(), nil
 }
 
 // sessionReadDenies lists real session directories the macOS profile must hide.
@@ -974,7 +1043,7 @@ func makeCheckerRunTmp(ws *Workspace) (string, error) {
 // protectedLoginNames stay read-only inside the active CLI's login directory.
 // They are the instruction, hook, skill, and settings names those CLIs load.
 var protectedLoginNames = []string{
-	"settings.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md",
+	"settings.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md",
 	"config.toml", "hooks", "skills", "agents", "commands", "plugins", "rules",
 }
 
@@ -991,6 +1060,21 @@ func loginRoot(runtime string) string {
 		return ""
 	}
 	return keep.LoginDir(home, os.Getenv)
+}
+
+// checkerLoginRoot is the login directory whose protected names a check compares before and after:
+// only one the checker process itself could write. A checker inside Control Rod's own mount
+// (bubblewrap on Linux, Seatbelt on macOS) cannot write its login directory at all, and a checker
+// with its own disposable login home (macOS Codex) never uses the real one, so for those the
+// mount or the separate home is the guarantee and nothing is compared. Comparing a folder every
+// other agent CLI on the machine also writes (Claude Code's plugin store, Codex's skill sync) only
+// voided honest checks whenever another run started. A self-confined checker that uses the real
+// login directory (Grok, Antigravity) is still compared.
+func checkerLoginRoot(a Adapter, ws *Workspace) string {
+	if !selfConfined(a) || (ws != nil && ws.IsolatedLoginHome != "") {
+		return ""
+	}
+	return loginRoot(a.ID())
 }
 
 func loginKeep(runtime string) (loginKeeper, bool) {
@@ -1190,8 +1274,13 @@ func checkerSeatbeltPaths(plan loginPlan) ([]string, error) {
 // hashProtected covers the login directory and the instruction and settings
 // paths inside it. A missing directory is "absent", so creating it changes the
 // hash. A missing name is part of the hash too. Each existing name records its
-// kind, mode, and contents. One budget spans the protected paths and their
-// descendants. Exceeding a file, total byte, or entry limit fails the hash.
+// kind, mode, and contents. One byte budget spans the protected paths and their
+// descendants. A file over the per-file limit, or past the byte budget, is named
+// by its identity (device, inode, size, and modification and change times) instead
+// of its contents: vendor login directories hold app bundles and binaries far over
+// any content budget (Codex keeps its own CLI under plugins/), and any write,
+// replace, or retime still changes the change time. Where the platform has no such
+// record, those files fail the hash as before. Exceeding the entry limit fails it.
 func hashProtected(root string) (string, error) {
 	if root == "" {
 		return "", nil
@@ -1216,7 +1305,7 @@ func hashProtected(root string) (string, error) {
 	if err := writePrefixed(h, []byte(modeOctal(st.Mode()))); err != nil {
 		return "", err
 	}
-	budget := protectedHashBudget{bytesLeft: MaxOutputTotal, entriesLeft: checkerMaxEntries()}
+	budget := protectedHashBudget{bytesLeft: MaxOutputTotal, entriesLeft: protectedMaxEntries}
 	for _, name := range protectedLoginNames {
 		if err := budget.hashOne(h, name, filepath.Join(root, name)); err != nil {
 			return "", err
@@ -1225,6 +1314,20 @@ func hashProtected(root string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// protectedMaxEntries bounds the protected login walk. It is the existing tree entry cap
+// (MaxOutputTotal / checkerEntryCharge); a variable only so tests can lower it.
+var protectedMaxEntries = checkerMaxEntries()
+
+// coarsestTimestampTick is the coarsest timestamp resolution among the filesystems ownChangeTime
+// admits: HFS+ stores times in whole seconds (Apple Technical Note TN1150, "HFS Plus Dates").
+// The others store nanoseconds and advance by at most a kernel clock tick, far below a second.
+const coarsestTimestampTick = time.Second
+
+// identityQuietPeriod is how long a large protected file must have gone unchanged before its
+// identity stands for its contents: two of the coarsest ticks, so the file's last change and any
+// later rewrite can never share one tick. A variable only so tests can lower it.
+var identityQuietPeriod = 2 * coarsestTimestampTick
+
 type protectedHashBudget struct {
 	bytesLeft   int64
 	entriesLeft int
@@ -1232,7 +1335,7 @@ type protectedHashBudget struct {
 
 func (b *protectedHashBudget) chargeEntries(n int) error {
 	if n > b.entriesLeft {
-		return fmt.Errorf("protected login tree has more than %d entries, so the check cannot count", checkerMaxEntries())
+		return fmt.Errorf("protected login tree has more than %d entries, so the check cannot count", protectedMaxEntries)
 	}
 	b.entriesLeft -= n
 	return nil
@@ -1293,11 +1396,14 @@ func (b *protectedHashBudget) hashLink(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// A link target is at most a path long and is always read in full: it is bounded by the
+	// entry limit, not the content budget, so a tree whose large files used up that budget
+	// still hashes its links.
 	size := int64(len(target))
-	if err := b.checkBytes(path, size); err != nil {
-		return "", err
+	if size > MaxOutputFile {
+		return "", b.checkBytes(path, size)
 	}
-	b.bytesLeft -= size
+	b.bytesLeft = max(b.bytesLeft-size, 0)
 	return sha256Hex([]byte(target)), nil
 }
 
@@ -1315,7 +1421,18 @@ func (b *protectedHashBudget) hashFile(path string) (string, error) {
 		return "", fmt.Errorf("%s is not a regular file", path)
 	}
 	if err := b.checkBytes(path, st.Size()); err != nil {
-		return "", err
+		// Too large to read within the budget: name it by its identity when the platform allows.
+		id, changed, ok := fileIdentity(st)
+		if !ok || !ownChangeTime(path) {
+			return "", err
+		}
+		// Timestamps advance in clock ticks (seconds on some filesystems). A file changed within
+		// the last tick could be rewritten again inside that same tick without moving its change
+		// time, so a recently changed file proves nothing by identity and is refused.
+		if age := time.Since(changed); age < identityQuietPeriod {
+			return "", fmt.Errorf("protected login entry %q is too large to read and changed %s ago, so its identity cannot prove it unchanged and the check cannot count; run the check again in a few seconds", path, max(age, 0).Round(time.Millisecond))
+		}
+		return "identity:" + id, nil
 	}
 	fh := sha256.New()
 	// Recheck the bytes actually read so file growth cannot exhaust the budget.
@@ -1432,6 +1549,11 @@ func applyCheckerMount(cmd *exec.Cmd, ws *Workspace) error {
 	if ws == nil || ws.Deliverables == "" {
 		return errors.New("the checker has no deliverable tree to mount read-only, so the check cannot count")
 	}
+	if a, ok := AdapterFor(ws.CheckerRuntime); ok && selfConfined(a) {
+		// Its own launch carries the checker's limits (selfConfinedChecker); the deliverable
+		// tree and the workspace are still compared before and after.
+		return nil
+	}
 	argv, err := checkerMountArgv(cmd, ws)
 	if err != nil {
 		return err
@@ -1439,4 +1561,60 @@ func applyCheckerMount(cmd *exec.Cmd, ws *Workspace) error {
 	cmd.Path = argv[0]
 	cmd.Args = argv
 	return nil
+}
+
+// credentialCopy is a checker's copy of the host sign-in file: where it came from, where the
+// checker reads it, and the bytes copied in.
+type credentialCopy struct {
+	Host, Copy string
+	Original   []byte
+}
+
+// SaveRefreshedCredential puts a sign-in the checker refreshed back into the host file, so a
+// rotated token is not lost. It writes only when the copy changed, is valid JSON, and the host
+// file still holds what was copied in (another run may have refreshed it meanwhile). The write is
+// a rename of a temporary file beside the host file, keeping the host file's mode.
+func (ws *Workspace) SaveRefreshedCredential() error {
+	c := ws.CredentialCopy
+	if c == nil {
+		return nil
+	}
+	now, err := readCapped(c.Copy)
+	if err != nil || bytes.Equal(now, c.Original) || !json.Valid(now) {
+		return nil
+	}
+	// One write-back at a time across runs and daemons: the host file is compared and replaced
+	// under the lock, so a later run cannot overwrite a sign-in an earlier one just saved.
+	if root, err := codexHomesRoot(); err == nil {
+		unlock, err := lockFile(filepath.Join(root, "write-back.lock"))
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+	host, err := readCapped(c.Host)
+	if err != nil || !bytes.Equal(host, c.Original) {
+		return nil
+	}
+	st, err := os.Lstat(c.Host)
+	if err != nil || !st.Mode().IsRegular() {
+		return nil
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(c.Host), "."+filepath.Base(c.Host)+".controlrod-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(now); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(st.Mode().Perm()); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), c.Host)
 }

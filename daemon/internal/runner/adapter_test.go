@@ -198,6 +198,7 @@ func TestExtraEnvDropsProviderProvenance(t *testing.T) {
 		"ANTHROPIC_MODEL=claude-x",
 		"MODEL=hidden",
 		"CLAUDE_CODE_OAUTH_TOKEN=oauth",
+		"CONTROLROD_GITHUB_STATUS_TOKEN=status-token",
 		"OPENAI_API_KEY=sk",
 		"SAFE_FLAG=1",
 	}
@@ -387,7 +388,13 @@ func TestNoRuntimeNameSwitch(t *testing.T) {
 // preflight (so they show as not ready, with the gap as the reason) and by Command itself.
 func TestAwaitingConfinementIsRefused(t *testing.T) {
 	look := func(string) (string, error) { return "/usr/bin/x", nil }
-	for _, id := range []string{RuntimeGrok, RuntimeOpenCode, RuntimeAgy, RuntimeOllama} {
+	awaiting := []string{RuntimeOpenCode, RuntimeOllama}
+	if runtime.GOOS != "darwin" {
+		// Antigravity's sandbox and Grok's bridge are measured on macOS only (change records
+		// agy-seat and grok-seat).
+		awaiting = append(awaiting, RuntimeAgy, RuntimeGrok)
+	}
+	for _, id := range awaiting {
 		a, ok := AdapterFor(id)
 		if !ok {
 			t.Fatalf("%s not registered", id)
@@ -395,7 +402,7 @@ func TestAwaitingConfinementIsRefused(t *testing.T) {
 		if _, ok := a.(AwaitingConfinement); !ok {
 			t.Fatalf("%s is not marked as awaiting confinement", id)
 		}
-		if a.Capabilities().NativeSandbox != "none" {
+		if a.Capabilities().NativeSandbox != "none" && id != RuntimeAgy {
 			t.Fatalf("%s claims a sandbox it does not have: %q", id, a.Capabilities().NativeSandbox)
 		}
 		err := PreflightHost(id, look, nil)

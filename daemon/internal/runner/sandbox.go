@@ -96,6 +96,9 @@ type SandboxPaths struct {
 	// Logins are where the CLIs keep their logins when moved out of the home folder
 	// (CODEX_HOME, CLAUDE_CONFIG_DIR), resolved; each is denied like the home folder's own.
 	Logins []string
+	// LoginCopies are folders holding per-run copies of a login (the disposable Codex homes),
+	// denied to every agent like a login.
+	LoginCopies []string
 }
 
 // Denied expands the policy's denied reads for this host: `~` is the home folder, and the
@@ -133,6 +136,9 @@ func (p *SandboxPolicy) DeniedChecked(at SandboxPaths) ([]string, error) {
 		add(at.DaemonHome)
 	}
 	for _, l := range at.Logins {
+		add(l)
+	}
+	for _, l := range at.LoginCopies {
 		add(l)
 	}
 	// A named credential store that is a link, or that holds links, is denied at the real paths
@@ -389,8 +395,9 @@ func ClaudeIsolationArgs() []string {
 
 // CodexDisabledFeatures are Codex features that would give an agent a way to act outside the
 // command sandbox, or bring in configuration the run did not declare. Each is switched off on
-// every run; CodexSafeFeatures lists what may stay on, and a pinned version that enables anything
-// else is refused by the preflight until it is qualified.
+// every run; CodexSafeFeatures lists what may stay on. A newer Codex that turns on anything else
+// has it switched off too (PreflightSwitches), so an update never widens what a run can reach and
+// never takes Codex out of work; one that will not switch off is refused.
 var CodexDisabledFeatures = []string{
 	"apps", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
 	"computer_use", "daemon_auto_start", "deferred_tool_world_state", "goals", "guardian_approval", "hooks", "image_generation",
@@ -457,6 +464,13 @@ func codexPolicyArgsFor(ws *Workspace, p *SandboxPolicy, at SandboxPaths) ([]str
 	for _, d := range outermost(p.Denied(at)) {
 		fs[d] = "deny"
 	}
+	isolated := ws != nil && ws.Checker && ws.IsolatedLoginHome != ""
+	if isolated {
+		// Every run's login home holds a credential copy and a session rollout: Codex reads and
+		// writes its own itself, but the agent's commands see none of them. The folder they are made
+		// in is denied whole, so a home made after this run started is covered too.
+		fs[filepath.Dir(ws.IsolatedLoginHome)] = "deny"
+	}
 	keys := make([]string, 0, len(fs))
 	for k := range fs {
 		keys = append(keys, k)
@@ -466,10 +480,14 @@ func codexPolicyArgsFor(ws *Workspace, p *SandboxPolicy, at SandboxPaths) ([]str
 	for _, k := range keys {
 		inline = append(inline, fmt.Sprintf("%s=%q", tomlString(k), fs[k]))
 	}
-	args := []string{
-		"--ignore-user-config", "--ignore-rules", "--ephemeral",
-		"-c", `default_permissions="control-rod"`,
+	args := []string{"--ignore-user-config", "--ignore-rules"}
+	if !isolated {
+		// With no per-run login home, nothing may be recorded in the real one. A checker that has
+		// its own disposable home records its session there instead, because the rollout is the
+		// only place Codex names the model it ran.
+		args = append(args, "--ephemeral")
 	}
+	args = append(args, "-c", `default_permissions="control-rod"`)
 	if !checker {
 		args = append(args, "-c", `permissions.control-rod.extends=":workspace"`)
 	}
@@ -485,6 +503,16 @@ func codexPolicyArgsFor(ws *Workspace, p *SandboxPolicy, at SandboxPaths) ([]str
 	)
 	for _, f := range CodexDisabledFeatures {
 		args = append(args, "--disable", f)
+	}
+	if ws != nil {
+		for _, f := range ws.CodexSwitchedOff {
+			if !codexFeatureName.MatchString(f) || slices.Contains(CodexSafeFeatures, f) {
+				return nil, fmt.Errorf("Codex feature %q cannot be switched off for this run", f)
+			}
+			if !slices.Contains(CodexDisabledFeatures, f) {
+				args = append(args, "--disable", f)
+			}
+		}
 	}
 	return args, nil
 }
@@ -626,19 +654,32 @@ func (e *PreflightError) Error() string { return e.Reason }
 
 func refuse(format string, a ...any) error { return &PreflightError{Reason: fmt.Sprintf(format, a...)} }
 
-// Preflight checks that this host can run rt under its sandbox (PreflightHost), and then, by
-// running the CLI, that it is signed in and, for Codex, that every feature the installed version
-// leaves on is one Control Rod has qualified. It runs with the scheduled probe, which already runs
-// the CLI to read its version; before each launch only PreflightHost runs, so nothing executes a
-// CLI that has not yet been checked against its pin.
+// Preflight is PreflightSwitches for a caller that does not carry switches to a launch: a Codex
+// that needs a feature switched off is refused.
 func Preflight(ctx context.Context, rt string, run CommandRunner, lookPath func(string) (string, error),
-	codexFeatures func(context.Context) (string, error), managedCodexConfig []string) error {
+	codexFeatures CodexFeatureLister, managedCodexConfig []string) error {
+	off, err := PreflightSwitches(ctx, rt, run, lookPath, codexFeatures, managedCodexConfig)
+	if err == nil && len(off) > 0 {
+		return refuse("This Codex version turns on %s, which Control Rod has not qualified.", strings.Join(off, ", "))
+	}
+	return err
+}
+
+// PreflightSwitches checks that this host can run rt under its sandbox (PreflightHost), and then,
+// by running the CLI, that it is signed in and, for Codex, that every feature the installed version
+// leaves on is one Control Rod has qualified or one Codex reports off once switched off. Those are
+// returned: every launch of the artifact this preflight checked must switch them off too
+// (RuntimeStatus.SwitchedOff, Workspace.CodexSwitchedOff). It runs with the scheduled probe, which
+// already runs the CLI to read its version; before each launch only PreflightHost runs, so nothing
+// executes a CLI that has not yet been checked against its pin.
+func PreflightSwitches(ctx context.Context, rt string, run CommandRunner, lookPath func(string) (string, error),
+	codexFeatures CodexFeatureLister, managedCodexConfig []string) ([]string, error) {
 	if err := PreflightHost(rt, lookPath, managedCodexConfig); err != nil {
-		return err
+		return nil, err
 	}
 	if a, ok := AdapterFor(rt); ok && a.SandboxRequired() {
 		if err := sandboxCheck(lookPath); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	// Bounded like the probe's own commands, so a hung CLI makes its runtime unavailable rather than
@@ -647,15 +688,15 @@ func Preflight(ctx context.Context, rt string, run CommandRunner, lookPath func(
 	defer cancel()
 	a, ok := AdapterFor(rt)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	if c, ok := a.(codexFeaturePreflight); ok {
-		return c.withFeatures(codexFeatures).PreflightCLI(ctx, run)
+		return c.withFeatures(codexFeatures).PreflightSwitches(ctx, run)
 	}
 	if p, ok := a.(CLIPreflight); ok {
-		return p.PreflightCLI(ctx, run)
+		return nil, p.PreflightCLI(ctx, run)
 	}
-	return nil
+	return nil, nil
 }
 
 // PreflightHost checks what the sandbox needs without running the CLI: the programs it needs are on
@@ -802,16 +843,20 @@ func unqualifiedCodexFeatures(list string) []string {
 	return extra
 }
 
+// CodexFeatureLister lists Codex's features as a run sees them, with off switched off as well as
+// CodexDisabledFeatures.
+type CodexFeatureLister func(ctx context.Context, off []string) (string, error)
+
 // CodexEffectiveFeatures lists Codex's features as a run sees them: Control Rod's switches applied
 // and no user configuration (a run ignores it), so only defaults and managed settings count.
-func CodexEffectiveFeatures(ctx context.Context) (string, error) {
+func CodexEffectiveFeatures(ctx context.Context, off []string) (string, error) {
 	tmp, err := os.MkdirTemp("", "controlrod-codex-features-")
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
 	args := []string{"features", "list"}
-	for _, f := range CodexDisabledFeatures {
+	for _, f := range append(slices.Clone(CodexDisabledFeatures), off...) {
 		args = append(args, "--disable", f)
 	}
 	// Binary() is the PATH name. For Codex it is the same string as the runtime id.

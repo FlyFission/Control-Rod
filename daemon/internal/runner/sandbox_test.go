@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -201,7 +202,7 @@ func found(string) (string, error) { return "/usr/bin/x", nil }
 func TestPreflightRefusesWithTheFixAndNeverFallsBack(t *testing.T) {
 	ctx := context.Background()
 	signedIn := preflightRunner(map[string]int{"claude auth status": 0, "codex login status": 0})
-	safe := func(context.Context) (string, error) {
+	safe := func(context.Context, []string) (string, error) {
 		return "shell_tool stable true\nhooks stable false\nsteer removed true\ninstant_interrupt under development true\n", nil
 	}
 	if err := Preflight(ctx, RuntimeClaude, signedIn, found, safe, nil); err != nil {
@@ -282,30 +283,38 @@ func TestPreflightRefusesWithTheFixAndNeverFallsBack(t *testing.T) {
 		}
 	}
 	// A feature Control Rod has not qualified, left on by a new version.
-	unknown := func(context.Context) (string, error) {
+	unknown := func(context.Context, []string) (string, error) {
 		return "shell_tool stable true\nteleport experimental true\n", nil
 	}
 	if err := Preflight(ctx, RuntimeCodex, signedIn, found, unknown, nil); err == nil || !strings.Contains(err.Error(), "teleport") {
 		t.Fatalf("unqualified feature: %v", err)
 	}
-	broken := func(context.Context) (string, error) { return "", errors.New("exit 2") }
+	broken := func(context.Context, []string) (string, error) { return "", errors.New("exit 2") }
 	if err := Preflight(ctx, RuntimeCodex, signedIn, found, broken, nil); err == nil {
 		t.Fatal("an unreadable feature list passed")
 	}
 }
 
 // The installed Codex, when there is one, must leave on only features Control Rod has qualified once
-// its switches are applied: this is the per-version check the preflight runs.
+// its switches are applied, the ones the preflight adds for this version included: this is the
+// per-version check the preflight runs. What it adds is logged, for a later qualification.
 func TestInstalledCodexLeavesOnlyQualifiedFeatures(t *testing.T) {
 	if _, err := exec.LookPath("codex"); err != nil {
 		t.Skip("codex is not installed here")
 	}
-	list, err := CodexEffectiveFeatures(context.Background())
+	list, err := CodexEffectiveFeatures(context.Background(), nil)
 	if err != nil {
 		t.Skipf("codex features list did not run here: %v", err)
 	}
-	if extra := unqualifiedCodexFeatures(list); len(extra) > 0 {
-		t.Fatalf("the installed Codex leaves unqualified features on: %v", extra)
+	_ = list
+	// The same routine as the preflight, so a listing the daemon would refuse fails here too.
+	signedIn := func(context.Context, string, ...string) (string, int, error) { return "", 0, nil }
+	off, err := (codexAdapter{features: CodexEffectiveFeatures}).PreflightSwitches(context.Background(), signedIn)
+	if err != nil {
+		t.Fatalf("the installed Codex would be refused: %v", err)
+	}
+	if len(off) > 0 {
+		t.Logf("the installed Codex turns on %v; runs switch them off", off)
 	}
 }
 
@@ -349,13 +358,24 @@ func TestStagedRuntimesAreCopiedOutsideHomeAndRechecked(t *testing.T) {
 	if b, _ := os.ReadFile(again.Path); string(b) != "\x7fELF codex" {
 		t.Fatalf("tampered copy kept: %q", b)
 	}
-	// A stage folder others can read is refused.
+	// A stage folder of ours that others can read is made private, then used.
 	open := filepath.Join(t.TempDir(), "open")
 	if err := os.MkdirAll(open, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := StageArtifact(a, open); err == nil {
-		t.Fatal("staged into a folder others can read")
+	if _, err := StageArtifact(a, open); err != nil {
+		t.Fatalf("loose stage folder not fixed: %v", err)
+	}
+	if fi, _ := os.Stat(open); fi.Mode().Perm() != 0o700 {
+		t.Errorf("loose stage folder left at %v", fi.Mode().Perm())
+	}
+	// A stage folder that is a link is still refused.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(open, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StageArtifact(a, link); err == nil {
+		t.Fatal("staged through a link")
 	}
 }
 
@@ -457,8 +477,8 @@ func TestPreflightRefusesUnreadableFeatureListsAndUnqualifiedPlatforms(t *testin
 	signedIn := preflightRunner(map[string]int{"codex login status": 0})
 	for _, list := range []string{"", "\n\n", "shell_tool stable true\nsomething else entirely\n"} {
 		l := list
-		got := func(context.Context) (string, error) { return l, nil }
-		if err := Preflight(ctx, RuntimeCodex, signedIn, found, got, nil); err == nil {
+		got := func(context.Context, []string) (string, error) { return l, nil }
+		if _, err := PreflightSwitches(ctx, RuntimeCodex, signedIn, found, got, nil); err == nil {
 			t.Errorf("feature list %q passed", list)
 		}
 	}
@@ -670,6 +690,94 @@ func TestCodex0171FeaturesAreQualified(t *testing.T) {
 		}
 		if !safe[f] {
 			t.Errorf("%s is not in CodexSafeFeatures", f)
+		}
+	}
+}
+
+// A macOS Codex checker runs under Codex's own permission profile alone (SelfConfinedChecker), so
+// that profile must carry the checker's limits: read-only except scratch, the home folder and the
+// daemon's home unreadable, no network for commands.
+func TestCodexCheckerProfileCarriesTheCheckersLimits(t *testing.T) {
+	home, work := t.TempDir(), t.TempDir()
+	ws := &Workspace{Dir: work, Scratch: filepath.Join(work, "scratch"), Checker: true}
+	args, err := CodexArgs(ws, "", testPolicy(), SandboxPaths{Home: home, DaemonHome: filepath.Join(home, ".controlrod"), Workspace: work})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, "\n")
+	for _, want := range []string{
+		`":root"="read"`, strconv.Quote(work) + `="read"`, strconv.Quote(ws.Scratch) + `="write"`,
+		strconv.Quote(home) + `="deny"`, "permissions.control-rod.network.enabled=false", `approval_policy="never"`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("checker profile lacks %s:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, `extends=":workspace"`) {
+		t.Error("a checker must not extend the writable workspace profile")
+	}
+}
+
+// Outside Linux a runtime starts by its path after it is hashed. Claude Code's single-file
+// build is copied into the private stage folder first, so the bytes that were checked are the
+// bytes that run (review DMN-17). Linux runs the hashed descriptor and needs no copy.
+func TestClaudeRunsFromAPrivateCopyOutsideLinux(t *testing.T) {
+	single := RuntimeArtifact{Path: "/x/claude"}
+	tree := RuntimeArtifact{Path: "/x/bin/codex", Root: "/x"}
+	for _, tc := range []struct {
+		runtime string
+		a       RuntimeArtifact
+		goos    string
+		want    bool
+	}{
+		{RuntimeClaude, single, "darwin", true},
+		{RuntimeClaude, single, "linux", false},
+		{RuntimeClaude, tree, "darwin", false},
+		{RuntimeGrok, single, "darwin", false},
+		{RuntimeAgy, single, "darwin", false},
+	} {
+		a, _ := AdapterFor(tc.runtime)
+		c, _ := a.(ExecCopier)
+		if got := copiesBeforeExec(c, tc.a, tc.goos); got != tc.want {
+			t.Errorf("%s %s root=%q: got %v", tc.runtime, tc.goos, tc.a.Root, got)
+		}
+	}
+
+	src := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(src, []byte("\xcf\xfa\xed\xfe claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := fileDigest(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := RuntimeArtifact{Path: src, Digest: Digest{Algorithm: "sha256", Value: sum}}
+	base := filepath.Join(t.TempDir(), "stage")
+	got, err := StageArtifact(a, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Path != filepath.Join(base, sum, "claude") || got.Digest != a.Digest {
+		t.Fatalf("staged %+v", got)
+	}
+	// The install changing after the copy does not reach the copy.
+	if err := os.WriteFile(src, []byte("swapped"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(got.Path); string(b) != "\xcf\xfa\xed\xfe claude" {
+		t.Fatalf("copy is %q", b)
+	}
+	// A stage folder another user made is refused.
+	if os.Getuid() == 0 {
+		theirs := filepath.Join(t.TempDir(), "theirs")
+		if err := os.Mkdir(theirs, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(theirs, 54321, 54321); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := StageArtifact(a, theirs); err == nil {
+			t.Fatal("staged into another user's folder")
 		}
 	}
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ActionDescriptor, AdminView, OfficeItem, PersonVerificationEntry, WorkPackage } from "../api/types.js";
+import type { ActionDescriptor, AdminView, OfficeItem, PersonVerificationEntry, Run, WorkPackage } from "../api/types.js";
 import { pkg } from "../test/fixtures.js";
-import { hasOtherQualified, nextLine, type NextInput } from "./next.js";
+import { hasOtherQualified, nextLine, stalledRun, type NextInput } from "./next.js";
 
 const allowed = (command: string, label = command): ActionDescriptor => ({ command, label, allowed: true, signature: "direct" });
 const refused = (command: string, reason?: string, missing?: string[]): ActionDescriptor => ({ command, label: command, allowed: false, signature: "none", ...(reason ? { reason } : {}), ...(missing ? { missing } : {}) });
@@ -22,16 +22,21 @@ describe("nextLine", () => {
   it("says a held pre-check needs an independent runtime or an override, not a return for revision", () => {
     const line = nextLine(input({ status: "in-work", actions: [allowed("return", "Return for revision")], heldPreCheck: true }));
     expect(line.tone).toBe("needs");
-    expect(line.text).toMatch(/Pre-check held/);
+    expect(line.text).toMatch(/Check waiting/);
     expect(line.command).toBeUndefined();
+  });
+  it("does not mark work in progress as Needs you just because Return is open", () => {
+    const acts = [refused("release"), refused("accept"), allowed("return", "Return for revision"), allowed("reject", "Reject")];
+    expect(nextLine(input({ status: "in-work", actions: acts, runActive: true })).tone).not.toBe("needs");
+    expect(nextLine(input({ status: "in-work", actions: acts })).text).not.toMatch(/Return for revision/);
   });
   it("names the first allowed decision as the next line", () => {
     expect(nextLine(input({ actions: [refused("accept"), allowed("release", "Release")] }))).toEqual({ tone: "needs", text: "Release", command: "release" });
   });
   it("says nobody else can verify, naming who is excluded, to every viewer", () => {
     expect(nextLine(input({ grade: "safety", column: "person-verifies", originators: ["ben", "ana"], otherQualifiedVerifier: false })))
-      .toEqual({ tone: "block", text: "Needs a second qualified person. Originators cannot verify their own work: ben, ana" });
-    expect(nextLine(input({ column: "person-verifies", originators: [], otherQualifiedVerifier: false })).text).toBe("Needs a second qualified person");
+      .toEqual({ tone: "block", text: "Needs a qualified reviewer other than ben, ana, who wrote it" });
+    expect(nextLine(input({ column: "person-verifies", originators: [], otherQualifiedVerifier: false })).text).toBe("Needs a qualified reviewer");
   });
   it("uses the verified value it is given, not one recomputed from the list", () => {
     // The list holds a pass, but the caller says it could not tell: the column is Needs signature, not Person verifies.
@@ -45,11 +50,11 @@ describe("nextLine", () => {
   });
   it("puts the verification before an allowed Accept on unverified independent-check work", () => {
     const acts = [allowed("accept", "Accept"), allowed("accept-with-findings", "Accept with findings")];
-    expect(nextLine(input({ column: "person-verifies", actions: acts }))).toEqual({ tone: "wait", text: "Waiting on a person verification" });
+    expect(nextLine(input({ column: "person-verifies", actions: acts }))).toEqual({ tone: "wait", text: "Waiting for a reviewer" });
     // Unknown verification state is not a pass either.
     expect(nextLine(input({ column: "person-verifies", actions: acts, verified: null })).text).not.toMatch(/^Accept/);
-    // Other allowed actions still show.
-    expect(nextLine(input({ column: "person-verifies", actions: [...acts, allowed("return", "Return")] })).text).toBe("Return");
+    // Return and Reject are always open; they never make the card read Needs you.
+    expect(nextLine(input({ column: "person-verifies", actions: [...acts, allowed("return", "Return")] })).text).toBe("Waiting for a reviewer");
   });
   it("is not blocked once the work is verified", () => {
     const v = [{ package_revision: 0, outcome: "pass", covers_current_subject: true }] as PersonVerificationEntry[];
@@ -64,7 +69,7 @@ describe("nextLine", () => {
     expect(nextLine(input()).text).toBe("Nothing to do yet");
   });
   it("says an agent is working while a run is active and nothing is allowed", () => {
-    expect(nextLine(input({ status: "in-work", runActive: true, actions: [refused("accept", "no")] }))).toEqual({ tone: "wait", text: "Author running" });
+    expect(nextLine(input({ status: "in-work", runActive: true, actions: [refused("accept", "no")] }))).toEqual({ tone: "wait", text: "Agent working" });
   });
   it("blocks on a disputed pre-check", () => {
     const p = pkg({ status: "in-verification" });
@@ -73,6 +78,64 @@ describe("nextLine", () => {
   });
   it("reads accepted packages as ok", () => {
     expect(nextLine(input({ status: "accepted" })).tone).toBe("ok");
+  });
+});
+
+const run = (over: Partial<Run>): Run => ({ id: "R-1", role: "pre-check", status: "failed", queued_at: "2026-11-24T18:13:00Z", ...over }) as Run;
+
+describe("a draft", () => {
+  it("asks for the release, not an edit nobody needs, when both are open", () => {
+    const line = nextLine(input({ status: "draft", actions: [allowed("draft.edit", "Edit draft"), allowed("release", "Release")] }));
+    expect(line).toMatchObject({ tone: "needs", text: "Release", command: "release" });
+    expect(nextLine(input({ status: "draft", actions: [allowed("draft.edit", "Edit draft")] })).text).toBe("Edit draft");
+  });
+});
+
+describe("a run that ended without a result", () => {
+  const hatches = [allowed("return", "Return for revision"), allowed("reject", "Reject")];
+  it("asks the person to run a failed check again, not to return finished work", () => {
+    const line = nextLine(input({ status: "in-verification", actions: hatches, runs: [run({ error: "protected login entry is over the byte limit, so the check cannot count" })] }));
+    expect(line).toMatchObject({ tone: "needs", text: "The check could not finish. Run it again", command: "requeue", runId: "R-1" });
+    expect(line.detail).toMatch(/sign-in folder was too large/);
+  });
+  it("names a lost or stopped author run in plain words", () => {
+    expect(nextLine(input({ status: "in-work", runs: [run({ role: "author", status: "lost" })] })).text).toBe("The agent stopped answering. Run it again");
+    expect(nextLine(input({ status: "in-work", runs: [run({ role: "author", status: "stopped" })] })).text).toBe("The agent was stopped. Run it again");
+  });
+  it("speaks only for the newest run, and not once it was queued again or while another runs", () => {
+    const old = run({ id: "R-old", queued_at: "2026-11-24T18:00:00Z" });
+    const ok = run({ id: "R-new", status: "succeeded", queued_at: "2026-11-24T18:20:00Z" });
+    expect(stalledRun([old, ok])).toBeUndefined();
+    expect(stalledRun([run({ requeued_as: "R-2" })])).toBeUndefined();
+    expect(nextLine(input({ runActive: true, runs: [run({})] })).command).not.toBe("requeue");
+  });
+  it("sends a run whose outcome is unknown to its run log first, without offering Run again", () => {
+    const line = nextLine(input({ runs: [run({ role: "author", status: "failed", outcome_unknown: { since: "2026-11-24T18:14:00Z", reason: "lease expired" } })] }));
+    expect(line.tone).toBe("needs");
+    expect(line.text).toMatch(/may not have stopped. Open its run log/);
+    expect(line.command).toBe("open-run-log");
+  });
+  it("does not say the daemon stopped answering when the run reported its end without proof every process stopped", () => {
+    for (const reason of ["process group containment cannot prove every process of the run stopped", "the daemon sent no proof that every process of the run stopped"]) {
+      const line = nextLine(input({ runs: [run({ outcome_unknown: { since: "2026-11-24T18:14:00Z", reason } })] }));
+      expect(line).toMatchObject({ tone: "needs", text: "The check could not finish. Open its run log to run it again", command: "open-run-log" });
+    }
+    const lapsed = nextLine(input({ runs: [run({ outcome_unknown: { since: "2026-11-24T18:14:00Z", reason: "the lease lapsed before the completion arrived" } })] }));
+    expect(lapsed.text).toMatch(/may not have stopped/);
+  });
+  it("does not offer Run again when an earlier failed check blocks another check of the same work", () => {
+    const line = nextLine(input({ status: "in-verification", runs: [run({})], checkBlocked: { reason: "A check of this deliverable already failed." } }));
+    expect(line.command).toBe("open-checks");
+    expect(line.text).toMatch(/earlier check of this work failed/);
+  });
+  it("puts a stalled run before the verification lines, so an earlier pass cannot hide it", () => {
+    const line = nextLine(input({ column: "person-verifies", originators: ["ben"], otherQualifiedVerifier: false, runs: [run({ status: "lost" })] }));
+    expect(line.command).toBe("requeue");
+  });
+  it("says a runner error in plain words on the card, never the runner's own text", () => {
+    expect(nextLine(input({ runs: [run({ error: "x".repeat(400) })] })).detail).toBe("Something went wrong while it ran.");
+    const schema = nextLine(input({ runs: [run({ error: "verification.json does not match the schema, so the check cannot count: jsonschema validation failed with 'https://controlrod.test/CheckerFile.json#'" })] }));
+    expect(schema.detail).toBe("The checker's answer came back in a form Control Rod could not read, so the check did not count.");
   });
 });
 
@@ -110,5 +173,28 @@ describe("hasOtherQualified", () => {
   it("reads only the latest qualification version of each member", () => {
     const a = admin([member("you")], [qual("you", ["safety"], { version: 1 }), qual("you", ["safety"], { version: 2, revoked: true })]);
     expect(hasOtherQualified(a, safety, new Set())).toBe(false);
+  });
+});
+
+describe("an accepted card's pull request (change record pr-watch)", () => {
+  const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none" }) => ({
+    state: "opened" as const, url: "https://github.com/o/r/pull/1", at: "2026-11-28T01:00:00Z",
+    ...(watch ? { watch: { ...watch, read_at: "2026-11-28T02:00:00Z" } } : {}),
+  });
+  const line = (pr?: NextInput["pullRequest"]) => nextLine(input({ status: "accepted", ...(pr ? { pullRequest: pr } : {}) }));
+
+  it("says Accepted as before when GitHub has not been read", () => {
+    expect(line()).toEqual({ tone: "ok", text: "Accepted" });
+    expect(line(opened())).toEqual({ tone: "ok", text: "Accepted" });
+    expect(line({ state: "not-opened", detail: "x", at: "2026-11-28T01:00:00Z" })).toEqual({ tone: "ok", text: "Accepted" });
+  });
+
+  it("asks for the person only when there is something to do", () => {
+    expect(line(opened({ state: "open", checks: "passing" }))).toEqual({ tone: "needs", text: "Pull request ready for you to merge" });
+    expect(line(opened({ state: "open", checks: "none" })).tone).toBe("needs");
+    expect(line(opened({ state: "open", checks: "failing" }))).toEqual({ tone: "needs", text: "Checks failing on the pull request" });
+    expect(line(opened({ state: "open", checks: "pending" }))).toEqual({ tone: "wait", text: "Checks running on the pull request" });
+    expect(line(opened({ state: "merged", checks: "passing" }))).toEqual({ tone: "ok", text: "Merged" });
+    expect(line(opened({ state: "closed", checks: "failing" }))).toEqual({ tone: "ok", text: "Pull request closed" });
   });
 });

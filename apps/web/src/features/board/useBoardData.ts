@@ -5,6 +5,7 @@ import { ApiError, api } from "../../api/client.js";
 import type { ActionDescriptor, CaptureView, Digest, PersonVerificationEntry, Run, WorkPackage } from "../../api/types.js";
 import { type ColumnId, acceptVerified, blockUnverifiedAccept, boardColumn, needsIndependentCheck, preCheckState, verificationRead } from "../../lib/board.js";
 import { type Kind, kindsOf } from "../../lib/kind.js";
+import { MODE_COPY, useMode } from "../../lib/mode.js";
 import { useLiveStatus } from "../../lib/live.js";
 import { projectContextDefault, resolveContextProfile } from "../../lib/context-profile.js";
 import { type NextLine, hasOtherQualified, nextLine } from "../../lib/next.js";
@@ -34,6 +35,12 @@ export type BoardCard = {
   digest?: Digest;
   /** The run that Stop would end, when one is queued or running. */
   activeRunId?: string;
+  /** The run "Run again" would queue again, when the newest run ended without a result. */
+  requeueRunId?: string;
+  /** The run whose log must settle an unknown outcome before it can run again. */
+  settleRunId?: string;
+  /** A check of this deliverable is blocked by an earlier fail: the package page shows the history and override. */
+  openChecks?: boolean;
   /** The runtime providers of the latest author run and the latest pre-check run, for the card's agent icons. */
   author?: string;
   checker?: string;
@@ -48,6 +55,8 @@ export type BoardData = {
   cards: BoardCard[];
   /** Captures not yet drafted into a package, newest first; they sit at the top of Ready (spec 6.2). */
   captures: CaptureView[];
+  /** Cards that intake drafted from one request with others: which one this is, of how many, and the request. */
+  splits: Map<string, Split>;
   /** The captures read succeeded since the latest stream drop: their tones are current, not last known. */
   capturesFresh: boolean;
   loading: boolean;
@@ -92,6 +101,7 @@ const NO_NEXT: NextLine = { tone: "wait", text: "Could not read what is next" };
  * recorded verifications. Status comes from the event stream: when it is unknown, the cards say so.
  */
 export function useBoardData(): BoardData {
+  const mode = useMode();
   const live = useLiveStatus();
   const session = useQuery({ queryKey: ["session"], queryFn: api.session });
   const packages = useQuery({ queryKey: ["packages"], queryFn: api.packages });
@@ -212,6 +222,8 @@ export function useBoardData(): BoardData {
         runActive,
         heldPreCheck: (view?.runs ?? []).some((r) => r.role === "pre-check" && r.status === "queued" && r.waiting_reason !== undefined),
         runs: view?.runs ?? [],
+        checkBlocked: view?.check_blocked,
+        pullRequest: view?.pull_request,
       });
       offered = offeredNow;
     }
@@ -234,6 +246,9 @@ export function useBoardData(): BoardData {
       ...(actionable?.offered && actionable.view ? { offered: actionable.offered, digest: actionable.view.subject_digest } : {}),
       // Stop only while the run can still be stopped: not after a stop was requested (the run log's rule).
       ...(actionable?.offered && actionable.view && activeRun && canStop(activeRun) ? { activeRunId: activeRun.id } : {}),
+      ...(actionable?.offered && actionable.view && next.command === "requeue" && next.runId ? { requeueRunId: next.runId } : {}),
+      ...(actionable?.offered && actionable.view && next.command === "open-run-log" && next.runId ? { settleRunId: next.runId } : {}),
+      ...(actionable?.offered && actionable.view && next.command === "open-checks" ? { openChecks: true } : {}),
     });
   });
 
@@ -245,13 +260,15 @@ export function useBoardData(): BoardData {
   }, [nextGraceEnd]);
 
   const problems: string[] = [];
+  const checkColumn = MODE_COPY[mode].boardColumns["agent-check"];
   if (packages.isError) problems.push("Could not load the work on this board.");
-  if (office.isError) problems.push("Could not read the agent pre-check results, so cards may sit in Agent check.");
+  if (office.isError) problems.push(`Could not read the agent pre-check results, so cards may sit in ${checkColumn}.`);
   if (capturesQ.isError) problems.push("Could not read the captures, so new cards may be missing from Ready.");
 
   return {
     cards,
     captures: pendingCaptures(capturesQ.data ?? []),
+    splits: splitsOf(capturesQ.data ?? []),
     capturesFresh: fresh(capturesQ),
     loading: packages.isPending || capturesQ.isPending,
     problems,
@@ -290,4 +307,27 @@ export function pendingCaptures(all: CaptureView[]): CaptureView[] {
   return all
     .filter((c) => c.disposition !== "answered" && (c.package_ids ?? (c.package_id ? [c.package_id] : [])).length === 0)
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+}
+
+/** Where a card came from when intake turned one request into several cards. */
+export interface Split {
+  index: number;
+  total: number;
+  request: string;
+}
+
+/**
+ * Intake may draft one request into several cards. Each such card learns its place among its
+ * siblings and the request it came from, so the board can say so instead of a card seeming to
+ * appear from nowhere. A request drafted into one card is not a split and is left out.
+ */
+export function splitsOf(all: CaptureView[]): Map<string, Split> {
+  const out = new Map<string, Split>();
+  for (const c of all) {
+    const ids = c.package_ids ?? [];
+    if (ids.length < 2) continue;
+    const request = String(c.text ?? "").replace(/\[[a-z-]+:[^\]]*\]/g, "").replace(/\s+/g, " ").trim();
+    ids.forEach((id, i) => out.set(id, { index: i + 1, total: ids.length, request }));
+  }
+  return out;
 }

@@ -20,9 +20,9 @@ create table workflow_custom_packs (
 );
 `;
 
-/** Reverses 028 for the migration preservation tests. */
+/** Reverses 029 for the migration preservation tests. */
 export const WORKFLOW_SPECS_DOWN_SQL = `
 drop table if exists workflow_custom_packs;
 drop table if exists workflow_specs;
-delete from schema_migrations where version = '028-workflow-specs';
+delete from schema_migrations where version = '029-workflow-specs';
 `;

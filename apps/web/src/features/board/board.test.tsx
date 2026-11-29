@@ -85,9 +85,44 @@ afterEach(() => {
 });
 
 describe("BoardView", () => {
+  it("picks a column's agent with one press, no passkey, and keeps the pick as made", async () => {
+    api({ packages: [] });
+    const project: WorkspaceProject = {
+      id: "prj_test", name: "Project", mode: "software", status: "active", repo: "",
+      repoStrategy: "worktree", workspaceRoot: "", lane: "internal",
+      author: { ecosystem: "claude", model: "default", reasoning: "default" },
+      checker: { ecosystem: "codex", model: "default", reasoning: "default" },
+      createdAt: "2026-11-22T00:00:00Z",
+    };
+    hydrateServerProjects("ben", [project]);
+    selectProject("ben", project.id);
+    const passkey = vi.spyOn(browserPasskeys, "get");
+    const writeBodies: unknown[] = [];
+    server.use(
+      http.patch("*/workspace/projects/prj_test", async ({ request }) => {
+        const body = (await request.json()) as { payload: { patch: Record<string, unknown> } };
+        writeBodies.push(body);
+        return HttpResponse.json({ ...project, ...body.payload.patch });
+      }),
+    );
+    try {
+      await renderPage(<WorkspaceProjectUser value="ben"><Page /></WorkspaceProjectUser>);
+      const checker = screen.getByLabelText("Agent oversight for Being checked") as HTMLSelectElement;
+      // Every agent Control Rod can run is offered, Grok and Antigravity too.
+      expect([...checker.options].map((o) => o.value)).toEqual(expect.arrayContaining(["claude", "codex", "grok", "agy"]));
+      await userEvent.setup().selectOptions(checker, "claude");
+      await waitFor(() => expect(writeBodies).toHaveLength(1));
+      // Claude writes and Claude checks: one agent may do both jobs, so nothing else is switched.
+      expect(writeBodies[0]).toEqual({ payload: { project_id: "prj_test", patch: { laneAgents: { "agent-check": "claude" } } } });
+      expect(passkey).not.toHaveBeenCalled();
+    } finally {
+      passkey.mockRestore();
+    }
+  });
+
   it.each([
     { action: "repository", command: "project.workspace-update", patch: { repo: "RepoA" } },
-    { action: "lane agent", command: "project.workspace-update", patch: { laneAgents: { drafting: "codex", "agent-check": "claude" } } },
+    { action: "data lane", command: "project.workspace-update", patch: { lane: "proprietary" } },
     { action: "archive", command: "project.workspace-archive", patch: undefined },
   ])("applies the $action change only after a bound passkey assertion succeeds", async ({ action, command, patch }) => {
     api({ packages: [] });
@@ -129,12 +164,15 @@ describe("BoardView", () => {
       const user = userEvent.setup();
       const region = screen.getByRole("region", { name: "Active project settings" });
       const repo = within(region).getByLabelText("Project default repository") as HTMLSelectElement;
-      const author = screen.getByLabelText("Agent oversight for Implementing") as HTMLSelectElement;
+      const author = screen.getByLabelText("Agent oversight for Agent working") as HTMLSelectElement;
+      const dataLane = within(region).getByLabelText("Project default data lane") as HTMLSelectElement;
       if (action === "repository") {
         await within(repo).findByRole("option", { name: "RepoA (main)" });
         await user.selectOptions(repo, "RepoA");
       } else if (action === "lane agent") {
         await user.selectOptions(author, "codex");
+      } else if (action === "data lane") {
+        await user.selectOptions(dataLane, "proprietary");
       } else {
         await user.click(within(region).getByRole("button", { name: "Archive project" }));
       }
@@ -146,12 +184,15 @@ describe("BoardView", () => {
       await waitFor(() => expect(writeBodies).toEqual([{ payload, assertion: signed }]));
       expect(repo.value).toBe("");
       expect(author.value).toBe("claude");
+      expect(dataLane.value).toBe("internal");
       expect(screen.getByRole("region", { name: "Active project settings" })).toBe(region);
       act(() => finishWrite());
       if (action === "repository") {
         await waitFor(() => expect(repo.value).toBe("RepoA"));
       } else if (action === "lane agent") {
         await waitFor(() => expect(author.value).toBe("codex"));
+      } else if (action === "data lane") {
+        await waitFor(() => expect(dataLane.value).toBe("proprietary"));
       } else {
         await waitFor(() => expect(screen.queryByRole("region", { name: "Active project settings" })).toBeNull());
       }
@@ -164,8 +205,8 @@ describe("BoardView", () => {
     api({ packages: [pkg({ id: "WP-1" })] });
     await renderPage(<Page />);
     const regions = await within(screen.getByRole("region", { name: "Work stages" })).findAllByRole("region");
-    expect(regions.map((r) => document.getElementById(r.getAttribute("aria-labelledby")!)!.textContent)).toEqual(["Ready", "Implementing", "CI / Agent check", "Peer review", "Needs signature", "Accepted"]);
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Ready", "Implementing", "CI / Agent check", "Peer review", "Needs signature", "Accepted"]);
+    expect(regions.map((r) => document.getElementById(r.getAttribute("aria-labelledby")!)!.textContent)).toEqual(["Ready", "Agent working", "Being checked", "Needs a reviewer", "Ready to accept", "Accepted"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Ready", "Agent working", "Being checked", "Needs a reviewer", "Ready to accept", "Accepted"]);
   });
 
   it("labels each card by its title and keeps the counts out of a live region", async () => {
@@ -182,7 +223,9 @@ describe("BoardView", () => {
     await renderPage(<Page />);
     const card = (await screen.findByText("Relief valve sizing")).closest("article")!;
     expect(within(card).getByText("Independent check")).toBeTruthy();
-    await waitFor(() => expect(within(card).getByText("Return")).toBeTruthy());
+    // Return is always open on live work, so it is not the card's next line.
+    await waitFor(() => expect(card.querySelector(".bd-next")!.textContent).not.toMatch(/Checking/));
+    expect(card.querySelector(".bd-next")!.textContent).not.toMatch(/Return/);
   });
 
   it("offers no Accept on Safety work that no person has verified, even when the server allows it", async () => {
@@ -193,7 +236,7 @@ describe("BoardView", () => {
     );
     await renderPage(<Page />);
     const card = (await screen.findByText("Relief valve sizing")).closest("article")!;
-    await waitFor(() => expect(card.querySelector(".bd-next")!.textContent).toContain("Waiting on a person verification"));
+    await waitFor(() => expect(card.querySelector(".bd-next")!.textContent).toContain("Waiting for a reviewer"));
     expect(card.textContent).not.toMatch(/Accept/);
   });
 
@@ -529,12 +572,16 @@ describe("BoardView", () => {
     }
   });
 
-  it("guides the first card on an empty board", async () => {
+  it("guides a first run on an empty board, one step at a time", async () => {
     api({ packages: [] });
     await renderPage(<Page />);
-    expect(await screen.findByText(/Add a card to capture a task/)).toBeTruthy();
-    expect(screen.getByText(/Choose its data lane before an agent starts drafting/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "+ Add a card" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Get your first change done" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Choose agents" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "+ Quick add" })).toBeTruthy();
+    // Hidden, the plain empty board says what to do.
+    await userEvent.click(screen.getByRole("button", { name: "Hide guide" }));
+    expect(await screen.findByText(/Describe what you want done/)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Get your first change done" })).toBeNull();
   });
 
   it("counts what needs you and the agents running", async () => {
@@ -553,7 +600,7 @@ describe("BoardView", () => {
     api({ packages: [pkg({ id: "WP-S", title: "Relief valve sizing", grade: "safety", status: "in-verification" })], originators: { "WP-S": ["ben"] } });
     server.use(http.get("*/office", () => HttpResponse.json([{ id: "o1", kind: "accept", package_id: "WP-S", package_revision: 0 }])));
     await renderPage(<Page />);
-    expect(await screen.findByText(/^Needs a second qualified person/)).toBeTruthy();
+    expect(await screen.findByText(/^Needs a qualified reviewer/)).toBeTruthy();
   });
 
   it("tells a viewer who did not originate the work that nobody can verify it, naming the excluded originators", async () => {
@@ -569,7 +616,7 @@ describe("BoardView", () => {
       ),
     );
     await renderPage(<Page />);
-    expect(await screen.findByText("Needs a second qualified person. Originators cannot verify their own work: ana")).toBeTruthy();
+    expect(await screen.findByText("Needs a qualified reviewer other than ana, who wrote it")).toBeTruthy();
   });
 
   it("says nothing definite when person verifications cannot be read", async () => {
@@ -580,11 +627,11 @@ describe("BoardView", () => {
     );
     await renderPage(<Page />);
     expect(await screen.findByText(/Could not read person verifications/)).toBeTruthy();
-    expect(screen.queryByText(/Needs a second qualified person/)).toBeNull();
-    expect(screen.queryByText("Waiting on a person verification")).toBeNull();
-    // Ruling 11: the card sits in Person verifies (Peer review in Software mode), never in Needs signature, while the step is unknown.
+    expect(screen.queryByText(/Needs a qualified reviewer/)).toBeNull();
+    expect(screen.queryByText("Waiting for a reviewer")).toBeNull();
+    // Ruling 11: the card sits in Person verifies (Needs a reviewer in Software mode), never in Needs signature, while the step is unknown.
     const region = screen.getByText("Relief valve sizing").closest("section")!;
-    expect(document.getElementById(region.getAttribute("aria-labelledby")!)!.textContent).toBe("Peer review");
+    expect(document.getElementById(region.getAttribute("aria-labelledby")!)!.textContent).toBe("Needs a reviewer");
   });
 
   it("moves a card back to Person verifies and offers no Accept when a refresh of its covering pass fails", async () => {
@@ -604,7 +651,7 @@ describe("BoardView", () => {
     await act(async () => void (await qc.refetchQueries({ queryKey: ["person-verifications"] })));
     await waitFor(() => expect(next()).toContain("Could not read person verifications"));
     const region = screen.getByText("Relief valve sizing").closest("section")!;
-    expect(document.getElementById(region.getAttribute("aria-labelledby")!)!.textContent).toBe("Peer review");
+    expect(document.getElementById(region.getAttribute("aria-labelledby")!)!.textContent).toBe("Needs a reviewer");
   });
 
   it("says it cannot tell who can verify when the session cannot be read", async () => {
@@ -628,8 +675,8 @@ describe("BoardView", () => {
     );
     await renderPage(<Page />);
     expect(await screen.findByText("Checking what is next")).toBeTruthy();
-    expect(screen.queryByText(/Needs a second qualified person/)).toBeNull();
-    expect(await screen.findByText(/^Needs a second qualified person/)).toBeTruthy();
+    expect(screen.queryByText(/Needs a qualified reviewer/)).toBeNull();
+    expect(await screen.findByText(/^Needs a qualified reviewer/)).toBeTruthy();
   });
 
   it("says it cannot tell who can verify when /admin fails", async () => {
@@ -640,7 +687,7 @@ describe("BoardView", () => {
     );
     await renderPage(<Page />);
     expect(await screen.findByText(/Cannot tell who can verify/)).toBeTruthy();
-    expect(screen.queryByText(/Needs a second qualified person/)).toBeNull();
+    expect(screen.queryByText(/Needs a qualified reviewer/)).toBeNull();
   });
 
   it("shows the meaning word beside its symbol", async () => {
@@ -678,15 +725,17 @@ describe("BoardView", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "First card" }));
     const drawer = await screen.findByRole("complementary", { name: "Review WP-1" });
-    await user.click(await within(drawer).findByRole("button", { name: "Return with direction" }));
-    const textarea = within(drawer).getByLabelText(/Direction for the next revision/);
+    // Return alone is never the primary step (it may be a staffing block, not the work): it waits under Other choices.
+    await user.click(await within(drawer).findByRole("button", { name: "Other choices" }));
+    await user.click(within(drawer).getByRole("button", { name: "Send back with a note" }));
+    const textarea = within(drawer).getByLabelText(/What should change in the next revision/);
     await user.type(textarea, "Fix valve");
     expect((textarea as HTMLTextAreaElement).value).toBe("Fix valve");
 
     await user.click(screen.getByRole("button", { name: "Second card" }));
     const drawer2 = await screen.findByRole("complementary", { name: "Review WP-2" });
-    await within(drawer2).findByRole("button", { name: "Return with direction" });
-    expect(within(drawer2).queryByLabelText(/Direction for the next revision/)).toBeNull();
+    expect((await within(drawer2).findByRole("button", { name: "Other choices" })).getAttribute("aria-expanded")).toBe("false");
+    expect(within(drawer2).queryByLabelText(/What should change in the next revision/)).toBeNull();
   });
 
   it("navigates capture and package card title buttons with J and K", async () => {
@@ -884,6 +933,7 @@ describe("context profile", () => {
     expect(within(card).getByText("Nuclear")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Relief valve sizing" }));
     const drawer = await screen.findByRole("complementary", { name: "Review WP-S" });
+    await user.click(await within(drawer).findByRole("button", { name: /Who and how/ }));
     const group = within(drawer).getByRole("group", { name: "Context" });
     const nuclear = within(group).getByRole("button", { name: "Nuclear" }) as HTMLButtonElement;
     expect(nuclear.getAttribute("aria-pressed")).toBe("true");
@@ -910,6 +960,7 @@ describe("context profile", () => {
     expect(within(card).queryByText("Nuclear")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Lighting layout" }));
     const drawer = await screen.findByRole("complementary", { name: "Review WP-L" });
+    await user.click(await within(drawer).findByRole("button", { name: /Who and how/ }));
     const group = within(drawer).getByRole("group", { name: "Context" });
     expect(within(group).getByRole("button", { name: "Light" }).getAttribute("aria-pressed")).toBe("true");
     await waitFor(() => expect((within(group).getByRole("button", { name: "Nuclear" }) as HTMLButtonElement).disabled).toBe(false));
@@ -934,6 +985,7 @@ describe("context profile", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Guided pump study" }));
     const drawer = await screen.findByRole("complementary", { name: "Review WP-G" });
+    await user.click(await within(drawer).findByRole("button", { name: /Who and how/ }));
     expect((await within(drawer).findAllByText("Not editable during guided preparation")).length).toBeGreaterThan(0);
     const group = within(drawer).getByRole("group", { name: "Context" });
     const nuclear = within(group).getByRole("button", { name: "Nuclear" }) as HTMLButtonElement;
@@ -972,6 +1024,7 @@ describe("workflow", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Plant work" }));
     const drawer = await screen.findByRole("complementary", { name: "Review WP-P" });
+    await user.click(await within(drawer).findByRole("button", { name: /Who and how/ }));
     const select = within(drawer).getByRole("combobox", { name: "Workflow" }) as HTMLSelectElement;
     // An inheriting card shows the inheritance choice, naming what it resolves to.
     await waitFor(() => expect(select.selectedOptions[0]?.textContent).toBe("Project default (Superpowers)"));
@@ -995,6 +1048,7 @@ describe("workflow", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Relief valve" }));
     const drawer = await screen.findByRole("complementary", { name: "Review WP-W" });
+    await user.click(await within(drawer).findByRole("button", { name: /Who and how/ }));
     const select = within(drawer).getByRole("combobox", { name: "Workflow" }) as HTMLSelectElement;
     expect(select.value).toBe("");
     expect(select.selectedOptions[0]?.textContent).toBe("Project default (Playbook)");
@@ -1020,6 +1074,7 @@ describe("workflow", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Cooling loop" }));
     const drawer = await screen.findByRole("complementary", { name: "Review WP-C" });
+    await user.click(await within(drawer).findByRole("button", { name: /Who and how/ }));
     const select = within(drawer).getByRole("combobox", { name: "Workflow" }) as HTMLSelectElement;
     await waitFor(() => expect(select.value).toBe("pocock"));
     await waitFor(() => expect(select.disabled).toBe(false));
@@ -1038,6 +1093,7 @@ describe("workflow", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Guided pump study" }));
     const drawer = await screen.findByRole("complementary", { name: "Review WP-G" });
+    await user.click(await within(drawer).findByRole("button", { name: /Who and how/ }));
     expect(await within(drawer).findAllByText("Not editable during guided preparation")).toBeTruthy();
     expect((within(drawer).getByRole("combobox", { name: "Workflow" }) as HTMLSelectElement).disabled).toBe(true);
   });
@@ -1050,6 +1106,7 @@ describe("workflow", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Approved scope" }));
     const drawer = await screen.findByRole("complementary", { name: "Review WP-A" });
+    await user.click(await within(drawer).findByRole("button", { name: /Who and how/ }));
     expect(await within(drawer).findByText("Only a draft's workflow can change")).toBeTruthy();
     expect((within(drawer).getByRole("combobox", { name: "Workflow" }) as HTMLSelectElement).disabled).toBe(true);
   });
@@ -1214,7 +1271,7 @@ describe("board lenses (M2)", () => {
     expect(screen.getByText("Protected doc")).toBeTruthy();
   });
 
-  it("hides avatars in compact density while keeping the next line", async () => {
+  it("shows one line per card in compact density: status mark and name, next line as hover text", async () => {
     api({
       packages: [pkg({ id: "WP-1", title: "Compact card", grade: "general-service", status: "in-verification" })],
       actions: { "WP-1": [accept] },
@@ -1223,15 +1280,18 @@ describe("board lenses (M2)", () => {
     await renderPage(<Page />);
     const card = (await screen.findByText("Compact card")).closest("article")!;
     await waitFor(() => expect(card.querySelector(".bd-next")!.textContent).toContain("Accept"));
-    expect(card.querySelectorAll(".bd-avatar").length).toBeGreaterThan(0);
+    expect(card.querySelectorAll(".bd-meta").length).toBeGreaterThan(0);
     expect(card.querySelector(".bd-chip")).toBeNull();
 
     const user = userEvent.setup();
     await user.click(screen.getByText("View options", { exact: false }));
     await user.click(screen.getByRole("button", { name: "Compact" }));
     expect(document.querySelector(".bd")!.getAttribute("data-density")).toBe("compact");
-    expect(card.querySelectorAll(".bd-avatar").length).toBe(0);
-    expect(card.querySelector(".bd-next")!.textContent).toContain("Accept");
+    const compact = (await screen.findByText("Compact card")).closest("article")!;
+    expect(compact.className).toContain("bd-card-compact");
+    expect(compact.querySelectorAll(".bd-avatar, .bd-meta, .bd-id").length).toBe(0);
+    expect(compact.querySelector(".bd-next")!.textContent).toContain("Accept");
+    expect(compact.getAttribute("title")).toContain("Accept");
   });
 
   it("pluralizes the default-view guard notice when multiple protected cards are hidden", async () => {

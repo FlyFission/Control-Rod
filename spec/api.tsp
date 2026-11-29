@@ -42,6 +42,16 @@ model ActionDescriptor {
   allowed: boolean;
   signature: "direct" | "absorbed" | "none";
 
+  /**
+   * For a decision on a card: how the owner's signing policy takes it. "auto" means Control Rod
+   * takes it on its own when it can; "click" a press with no passkey; "passkey" a signed press.
+   * Absent for anything that is not a card decision.
+   */
+  step_mode?: "auto" | "click" | "passkey";
+
+  /** The signing preset in force for this card, when a signing policy covers it. */
+  signing_preset?: "light" | "balanced" | "everything" | "custom";
+
   /** Any one of these roles or authorities may take it. */
   authority?: string[];
 
@@ -110,9 +120,23 @@ namespace WorkspaceProjects {
     checker: RuntimeSelection;
     laneAgents?: Record<string>;
 
+    /** False when the project turned off the install from its lockfile in new worktrees; absent means on. */
+    setup?: boolean;
+
     /** The work lanes the Plant's bays follow; always present in a response (an old project reads as the capital-project preset). */
     work_lanes?: ControlRod.Records.WorkLaneSet;
+
+    /** What needs a passkey on this project's routine cards, once the owner has chosen. Absent: every step is signed. */
+    signing?: WorkspaceSigning;
     createdAt: utcDateTime;
+  }
+
+  model WorkspaceSigning {
+    preset: "light" | "balanced" | "everything" | "custom";
+    steps: ControlRod.Records.SigningSteps;
+    version: int32;
+    signed_by: string;
+    signed_at: utcDateTime;
   }
 
   model UpdateProject {
@@ -126,6 +150,9 @@ namespace WorkspaceProjects {
     /** Null clears the configured lane overrides. */
     laneAgents?: Record<string> | null;
 
+    /** False stops the daemon installing from the lockfile in a new worktree before the author starts. A press, no passkey. */
+    setup?: boolean;
+
     /** Sets the project's work lanes. On create, absent means the preset proposed from the repository. */
     work_lanes?: ControlRod.Records.WorkLaneChoice;
   }
@@ -138,6 +165,9 @@ namespace WorkspaceProjects {
     mode?: EngineeringMode;
     ...OmitProperties<UpdateProject, "laneAgents">;
     laneAgents?: Record<string>;
+
+    /** What needs a passkey on routine cards, signed with the create. Ignored for Nuclear-grade. */
+    signing_preset?: "light" | "balanced" | "everything";
   }
 
   /** The passkey challenge binds the payload through the project.workspace-create admin command. */
@@ -235,8 +265,34 @@ namespace Captures {
   @route("/{id}/dismiss") @post op dismiss(@path id: string): Capture | Refused;
 }
 
+/** The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout. */
+model PackagePullRequest {
+  /** opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it failed, see detail. */
+  state: "opening" | "opened" | "no-changes" | "not-opened";
+  url?: string;
+  branch?: string;
+  detail?: string;
+  at: utcDateTime;
+  /** What GitHub says about an opened pull request, read live and read-only. Absent when it could not be read. */
+  watch?: PullRequestWatch;
+}
+
+/**
+ * An opened pull request as GitHub last reported it. Only these fixed words are read, never any text
+ * from GitHub. A draft counts as open: Control Rod always opens drafts.
+ */
+model PullRequestWatch {
+  state: "open" | "merged" | "closed";
+  /** passing: every check finished well; failing: one failed; pending: one is still running; none: the repository runs no checks. */
+  checks: "passing" | "failing" | "pending" | "none";
+  read_at: utcDateTime;
+}
+
 /** What the web app shows for one package: the revision, its runs, output and decisions. */
 model PackageView {
+  /** Set once accepted work bound to a repository checkout goes out as a pull request. */
+  pull_request?: PackagePullRequest;
+
   /** Strong ETag of the current draft's content; send it as If-Match to edit the draft. */
   draft_etag?: string;
 
@@ -900,6 +956,17 @@ union CheckIn {
   "every-step": "every-step",
 }
 
+/**
+ * How agents write the prose a person reads: answers, the top of a deliverable, RESPONSE.md and
+ * finding text. Focus (the default) leads with the outcome or the next action, numbers steps, ends
+ * with one next step and keeps lists short, without dropping anything the work needs. Standard
+ * leaves each agent's own style. Adapted from i-have-adhd (MIT), see THIRD_PARTY_NOTICES.md.
+ */
+union Writing {
+  focus: "focus",
+  standard: "standard",
+}
+
 @extension("unevaluatedProperties", false)
 model AgentSeat {
   /** A runtime id as the daemon names it (claude, codex, grok, opencode, agy, ollama). */
@@ -918,6 +985,9 @@ model AgentSetupRequest {
 
   /** Left out when the person did not change it; the saved answer stays. */
   check_in?: CheckIn;
+
+  /** Left out when the person did not change it; the saved answer stays. */
+  writing?: Writing;
 }
 
 @extension("unevaluatedProperties", false)
@@ -931,6 +1001,9 @@ model AgentSetupView {
   seats: AgentSeat[];
 
   check_in: CheckIn;
+
+  /** How agents write to the person. Focus unless the person chose Standard. */
+  writing: Writing;
 }
 
 /**
@@ -1716,6 +1789,9 @@ namespace Runner {
      */
     containment?: "cgroup" | "process-group" | "none";
 
+    /** Why a failed or stopped run ended, from the daemon's own error values. Absent when it could not place it. */
+    failure_kind?: ControlRod.Records.FailureKind;
+
     /**
      * Events no log post delivered (the last upload failed), carried by the completion, which the
      * daemon retries until it is recorded. Indexed from events_from like a log batch.
@@ -1797,6 +1873,8 @@ namespace Repos {
     repo: string;
     branch: string;
     local_path: string;
+    /** The base clone the worktree belongs to, which removing the worktree names. */
+    repo_path?: string;
     scaffolded_dirs?: string[];
   }
 

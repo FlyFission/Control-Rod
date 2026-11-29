@@ -55,9 +55,10 @@ export function harnessName(provider: string): string {
 
 export function countedProvider(provider: unknown): boolean {
   const n = harnessName(String(provider ?? ""));
-  // Grok CLI, OpenCode, Antigravity and Ollama are named above but not counted: they have no
-  // registered models and the daemon does not start them yet, so a pre-check on one cannot count.
-  return n === "claude" || n === "codex";
+  // OpenCode and Ollama are named above but not counted: they have no registered models and the
+  // daemon does not start them yet, so a pre-check on one cannot count. Antigravity and Grok CLI
+  // count with the models models.json registers for them (change records agy-seat, grok-seat).
+  return n === "claude" || n === "codex" || n === "agy" || n === "grok";
 }
 
 /** A probe can order eligible checker models. The registry remains the admission authority. */
@@ -293,11 +294,20 @@ export function judgeAttestation(f: AttestationFacts): AttestationVerdict {
     return fail("provenance-unknown", "The stream did not name the pinned model, so provenance is unknown and the check cannot count", true);
   }
   for (const name of observed) {
-    if (!allowed.has(name)) {
+    if (!allowed.has(name) && !datedSnapshot(entry.id, name)) {
       return fail("provenance-unknown", `The stream named ${name}, which is outside the pinned model, so provenance is unknown and the check cannot count`, true);
     }
   }
   return { verified: true, code: "ok", reason: "The daemon attestation verified", signatureOk: true };
+}
+
+/**
+ * The pinned id with a release date appended (<id>-YYYYMMDD): the dated snapshot the vendor's
+ * stream names for the pinned name (claude-haiku-4-5 streams claude-haiku-4-5-20251001). A
+ * shorter alias or another model never matches. Same rule as the daemon's DatedSnapshot.
+ */
+export function datedSnapshot(id: string, name: string): boolean {
+  return name.startsWith(`${id}-`) && /^\d{8}$/.test(name.slice(id.length + 1));
 }
 
 async function soleOrg(c: Tx): Promise<string> {
@@ -375,7 +385,7 @@ export async function verifyCountedAttestation(c: Tx, input: {
     attestation: input.attestation,
     publicKey,
     keyRetired: keyRow != null && keyRow.status !== "active",
-    harness: harnessRow?.runtime ?? null,
+    harness: harnessRow?.runtime ?? (await unpinnedHarness(c, org, input.provider, digestValue)),
   });
   const deliverable = { algorithm: "sha256" as const, value: heldDeliverable };
   if (!verdict.verified) return { ...verdict, deliverable_digest: deliverable };
@@ -386,6 +396,26 @@ export async function verifyCountedAttestation(c: Tx, input: {
     return { ...fail("replay", "This attestation nonce was already used, so the check cannot count", true), deliverable_digest: deliverable };
   }
   return { ...verdict, deliverable_digest: deliverable };
+}
+
+/**
+ * The harness of a check whose executable digest no pin registers. While the organization has no
+ * live pin for that runtime, a passing probe of that exact digest is its registration, the rule the
+ * daemon itself uses (artifact.go, #220): the daemon launches only the file its probe qualified, and
+ * the enrolled daemon key signs the digest it ran. So a fresh install's checks count. Once an
+ * administrator pins the runtime, only a pinned digest counts.
+ */
+export async function unpinnedHarness(c: Tx, org: string, provider: string, digestValue: string): Promise<string | null> {
+  if (!countedProvider(provider) || !digestValue) return null;
+  const harness = harnessName(provider);
+  const pinned = await c.query(
+    "select 1 from runtime_pins where org_id = $1 and runtime = $2 and body->>'status' in ('active', 'suspended') limit 1",
+    [org, harness]);
+  if (pinned.rowCount) return null;
+  const probed = await c.query(
+    "select 1 from runtime_probes where body->>'org_id' = $1 and body->>'runtime' = $2 and body->'artifact_digest'->>'value' = $3 and body->>'outcome' = 'pass' limit 1",
+    [org, harness, digestValue]);
+  return probed.rowCount ? harness : null;
 }
 
 /** Records a daemon public key. The caller has already passed the passkey gate. */
@@ -408,6 +438,42 @@ export async function enrollDaemonKey(c: Tx, orgId: string, memberId: string, p:
     );
   }
   return { key_id: keyId, status: "active" };
+}
+
+/**
+ * Enrolls the local daemon's signing key on first use, with the daemon's own token: while every key
+ * the organization has had was enrolled this way (none by an administrator). A new key retires the
+ * daemon's earlier ones. Once an administrator has enrolled a key, a different key still needs a
+ * signed daemon.enroll-key. Returns enrolled, already (this key is active), or needs-admin. With no
+ * organization yet (setup not finished), returns no-organization and the daemon tries again later.
+ */
+export async function enrollFirstDaemonKey(c: Tx, p: Record<string, unknown>) {
+  const raw = Buffer.from(String(p.public_key ?? ""), "base64");
+  if (raw.length !== 32) throw new Refusal(400, "invalid", "public_key must be the base64 of a 32-byte Ed25519 key");
+  const keyId = createHash("sha256").update(raw).digest("hex");
+  const orgs = (await c.query<{ id: string }>("select id from organizations order by id limit 2")).rows;
+  if (orgs.length === 0) return { key_id: keyId, status: "no-organization" };
+  if (orgs.length > 1) return { key_id: keyId, status: "needs-admin" };
+  const orgId = orgs[0]!.id;
+  // One first-use enrollment at a time, so two daemons cannot both enroll a "first" key.
+  await c.query("select pg_advisory_xact_lock(hashtext('controlrod.daemon_first_key'))");
+  const rows = (await c.query<{ key_id: string; status: string; enrolled_by: string }>(
+    "select key_id, status, enrolled_by from daemon_signing_keys where org_id = $1", [orgId])).rows;
+  const mine = rows.find((r) => r.key_id === keyId);
+  if (mine) return { key_id: keyId, status: mine.status === "active" ? "already" : "needs-admin" };
+  // A key an administrator enrolled is never replaced this way. Keys the daemon enrolled itself
+  // are: the daemon's token holder enrolled them, so a new key from it (its store moved from the
+  // keychain to a file, or the file was lost) adds nothing that holder could not already do. The
+  // old ones are retired, so one daemon key counts at a time.
+  if (rows.some((r) => r.enrolled_by !== "daemon-first-use")) return { key_id: keyId, status: "needs-admin" };
+  if (rows.length > 0) {
+    await c.query("update daemon_signing_keys set status = 'retired', retired_at = now() where org_id = $1 and status = 'active' and enrolled_by = 'daemon-first-use'", [orgId]);
+  }
+  await c.query(
+    "insert into daemon_signing_keys (org_id, key_id, public_key, status, enrolled_by) values ($1, $2, $3, 'active', 'daemon-first-use')",
+    [orgId, keyId, raw.toString("base64")],
+  );
+  return { key_id: keyId, status: "enrolled" };
 }
 
 /** Retires one enrolled key. Signatures from it stop counting at once. The row stays for the audit. */

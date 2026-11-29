@@ -22,7 +22,7 @@ Make the card/project "Workflow" setting an intuitive, modular drag-and-drop blo
 
 1. **Declarative, versioned workflow spec (`schema_version: "1.0.0"`)**: Pure validation, round-trip serialization, 3-way upstream lane merge, diffing, version history/rollback, and rule enforcement (author != blind checker, no checker fallback, Nuclear digest verification & modified-lane flagging).
 2. **Backend API & real dispatcher execution**:
-   - New migration `028-workflow-specs.ts` storing project/card workflow specs, custom packs, and lane version snapshots.
+   - New migration `029-workflow-specs.ts` storing project/card workflow specs and org-scoped custom packs.
    - `/workflows/*` routes for catalog (built-in workflow + Light/Nuclear packs + custom packs), project/card spec GET/PUT, upstream repo URL import, custom pack create/export/import, on-demand/on-start update check + apply (with 3-way merge & conflict pause for forked lanes, no background timers), and rollback.
    - Dispatcher (`services/api/src/work.ts`) reads the saved declarative spec, executes the exact stage skills in order (combining Workflow × Context depth × agent assignment), enforces blind-checker independence and no-fallback, blocks if a required Nuclear pack fails to load, flags modified Nuclear lanes, and logs exact skill versions/commits/digests in `run.workflow` events on the card.
 3. **Unified swim-lane React Flow editor (extending `WorkflowDiagram` / `FlowCanvas`)**:
@@ -49,3 +49,7 @@ Make the card/project "Workflow" setting an intuitive, modular drag-and-drop blo
 - Dispatcher executes the saved spec, enforces blind-checker independence & Nuclear guarantees, and logs skill versions on the card.
 - Visual bar passes desktop (1440px) and phone (390px) with ISA-101 control room styling.
 - Independent blind review check is clean.
+
+## Source-lineage note
+
+Local engineering evidence using the repository workflow, not a compliance certification. Workflow source map: https://github.com/FlyFission/nuclear-grade-context-engineering/blob/main/docs/00-standards-foundation/source-map.md.

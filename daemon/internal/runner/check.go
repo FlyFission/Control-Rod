@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,15 +25,18 @@ import (
 // independence / preflight refusal before a check can run (CLI exit 2).
 var ErrCheckUsage = errors.New("invalid check configuration")
 
-// fixedVendorFamilies mirrors RUNTIME_FAMILIES in services/api/src/runtimes.ts.
-// OpenCode and Ollama are absent on purpose: either can serve any vendor's
-// model, so the runtime name alone does not identify a vendor family.
-var fixedVendorFamilies = map[string]string{
-	RuntimeClaude: "Anthropic",
-	RuntimeCodex:  "OpenAI",
-	RuntimeGrok:   "xAI",
-	RuntimeAgy:    "Google",
-	RuntimeFake:   "Test",
+// vendorFamilies is the one vendor-family table, the "families" object in models.json. The
+// control plane reads the same file and passes the table to the kernel with every pre-check,
+// so the daemon, the API and the kernel judge checker independence from one list. OpenCode
+// and Ollama are absent on purpose: either can serve any vendor's model, so the runtime name
+// alone does not identify a vendor family. A registry that does not load leaves the table
+// empty, and every family check then fails closed.
+func vendorFamilies() map[string]string {
+	r, err := DefaultModels()
+	if err != nil {
+		return nil
+	}
+	return r.Families
 }
 
 // RuntimeFamily returns the fixed vendor family for a runtime or provider
@@ -42,7 +46,7 @@ func RuntimeFamily(rt string) string {
 	if id == "" {
 		return ""
 	}
-	return fixedVendorFamilies[id]
+	return strings.TrimSpace(vendorFamilies()[id])
 }
 
 // DistinctFamily reports whether authorRuntime and checkerRuntime resolve to
@@ -50,15 +54,15 @@ func RuntimeFamily(rt string) string {
 func DistinctFamily(authorRuntime, checkerRuntime string) (bool, string) {
 	aID := RuntimeFor(strings.TrimSpace(authorRuntime))
 	cID := RuntimeFor(strings.TrimSpace(checkerRuntime))
-	aFam := fixedVendorFamilies[aID]
-	cFam := fixedVendorFamilies[cID]
+	aFam := RuntimeFamily(aID)
+	cFam := RuntimeFamily(cID)
 	if aFam == "" {
 		return false, fmt.Sprintf("author runtime %q has no fixed vendor family, so an independent checker family cannot be verified", authorRuntime)
 	}
 	if cFam == "" {
 		return false, fmt.Sprintf("checker runtime %q has no fixed vendor family, so independence cannot be verified", checkerRuntime)
 	}
-	if aFam == cFam {
+	if strings.EqualFold(aFam, cFam) {
 		return false, fmt.Sprintf("checker %s shares vendor family %s with author %s", cID, cFam, aID)
 	}
 	return true, ""
@@ -129,7 +133,7 @@ type CheckConfig struct {
 	LookPath           func(string) (string, error)
 	Getenv             func(string) string
 	Probe              CommandRunner
-	CodexFeatures      func(context.Context) (string, error)
+	CodexFeatures      CodexFeatureLister
 	ManagedCodexConfig []string
 	Container          *Container
 	ExtraInputs        []NamedFile
@@ -311,17 +315,53 @@ func RunCheck(ctx context.Context, cfg CheckConfig) (CheckResult, error) {
 		}
 	}
 
+	uncontained := false
+	if s, ok := a.(runSerializer); ok {
+		unlock, lerr := s.SerializeRuns(ctx)
+		if lerr != nil {
+			return CheckResult{}, fmt.Errorf("wait for this runtime's other run on this machine: %w", lerr)
+		}
+		// Kept while the run's processes are not confirmed gone, as in the daemon.
+		defer func() {
+			if uncontained {
+				keepUncontained(unlock)
+				return
+			}
+			unlock()
+		}()
+	}
 	ws, err := prepareWorkspace(homeDir, job, a)
 	if err != nil {
 		return CheckResult{}, fmt.Errorf("prepare checker workspace: %w", err)
 	}
 	defer os.RemoveAll(ws.Dir)
+	if ws.RunRoot != "" {
+		defer func() {
+			if !uncontained {
+				removeRunRoot(ws.RunRoot)
+			}
+		}()
+	}
 
 	sp, err := buildSandboxPaths(homeDir, ws)
 	if err != nil && a.SandboxRequired() {
 		return CheckResult{}, fmt.Errorf("%w: %v", ErrCheckUsage, err)
 	}
+	// Only a Codex preflight finds switches; every other runtime's list is empty.
+	ws.CodexSwitchedOff = st.SwitchedOff
 	cmd, err := Command(checkerID, job.Run, ws, sandbox, sp)
+	if ws.RunHome != "" {
+		defer os.RemoveAll(ws.RunHome)
+	}
+	if ws.IsolatedLoginHome != "" {
+		defer os.RemoveAll(ws.IsolatedLoginHome)
+		// Deferred after the removal, so it runs first: a rotated token is kept.
+		defer func() {
+			if err := ws.SaveRefreshedCredential(); err != nil {
+				slog.Warn("could not save the refreshed sign-in", "error", err)
+			}
+		}()
+	}
 	if err != nil {
 		return CheckResult{}, fmt.Errorf("%w: %v", ErrCheckUsage, err)
 	}
@@ -361,7 +401,7 @@ func RunCheck(ctx context.Context, cfg CheckConfig) (CheckResult, error) {
 			ws.VerifiedPath = verified.Path
 		}
 		ws.CheckerRuntime = a.ID()
-		ws.LoginRoot = loginRoot(a.ID())
+		ws.LoginRoot = checkerLoginRoot(a, ws)
 		ws.LoginDigest, err = hashProtected(ws.LoginRoot)
 		if err != nil {
 			return CheckResult{}, fmt.Errorf("hash login directory: %w", err)
@@ -444,6 +484,10 @@ func RunCheck(ctx context.Context, cfg CheckConfig) (CheckResult, error) {
 			},
 		}
 		execErr = Execute(runCtx, cmd, buf.add, hooks)
+		uncontained = errors.Is(execErr, ErrUncontained)
+		if execErr == nil {
+			execErr = turnFailure(a, buf)
+		}
 		if !errors.Is(execErr, ErrUncontained) && spawned != nil {
 			receipts.Remove(job.Run.ID)
 		}
@@ -502,6 +546,7 @@ func RunCheck(ctx context.Context, cfg CheckConfig) (CheckResult, error) {
 			res.ReceiptMarkdown = FormatCheckReceipt(res)
 			return res, fmt.Errorf("checker settlement rejected result: %s", settled.Error)
 		}
+		buf.addPostRunModels(a, ws)
 		if err := ObservedModelsAllowed(job.Run, job.RuntimePin, grade, buf.observedModels()); err != nil {
 			res.Outcome = "inconclusive"
 			res.Error = err.Error()
@@ -614,9 +659,11 @@ func resolveCheckerRuntime(ctx context.Context, cfg CheckConfig, authorID string
 			return "", RuntimeStatus{}, fmt.Errorf("%w: checker runtime %s is not ready: %s", ErrCheckUsage, checkerID, st.Reason)
 		}
 		if a.SandboxRequired() {
-			if err := Preflight(ctx, checkerID, cfg.Probe, cfg.LookPath, cfg.CodexFeatures, cfg.ManagedCodexConfig); err != nil {
+			off, err := PreflightSwitches(preflightContext(ctx, st), checkerID, cfg.Probe, cfg.LookPath, cfg.CodexFeatures, cfg.ManagedCodexConfig)
+			if err != nil {
 				return "", RuntimeStatus{}, fmt.Errorf("%w: %v", ErrCheckUsage, err)
 			}
+			st.SwitchedOff = off
 		}
 		return checkerID, st, nil
 	}
@@ -643,10 +690,12 @@ func resolveCheckerRuntime(ctx context.Context, cfg CheckConfig, authorID string
 			continue
 		}
 		if a.SandboxRequired() {
-			if err := Preflight(ctx, candidate, cfg.Probe, cfg.LookPath, cfg.CodexFeatures, cfg.ManagedCodexConfig); err != nil {
+			off, err := PreflightSwitches(preflightContext(ctx, st), candidate, cfg.Probe, cfg.LookPath, cfg.CodexFeatures, cfg.ManagedCodexConfig)
+			if err != nil {
 				reasons = append(reasons, fmt.Sprintf("%s: %v", candidate, err))
 				continue
 			}
+			st.SwitchedOff = off
 		}
 		return candidate, st, nil
 	}
@@ -1023,10 +1072,11 @@ func buildSandboxPaths(daemonHome string, ws *Workspace) (SandboxPaths, error) {
 		dh = daemonHome
 	}
 	return SandboxPaths{
-		Home:       home,
-		DaemonHome: dh,
-		Workspace:  ws.Dir,
-		Logins:     LoginLocations(os.Getenv, home),
+		Home:        home,
+		DaemonHome:  dh,
+		Workspace:   ws.Dir,
+		Logins:      LoginLocations(os.Getenv, home),
+		LoginCopies: LoginCopyLocations(),
 	}, nil
 }
 

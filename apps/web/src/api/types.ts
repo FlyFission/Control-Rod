@@ -139,6 +139,7 @@ export type SubscriptionView = S["SubscriptionView"];
 export type AgentSetupView = S["AgentSetupView"];
 export type AgentSetupRequest = S["AgentSetupRequest"];
 export type CheckIn = S["CheckIn"];
+export type Writing = S["Writing"];
 export type PreparationView = S["ControlRod.Preparation.PreparationView"];
 export type PreparationContent = S["ControlRod.Preparation.PreparationContent"];
 export type ResolutionRequest = S["ControlRod.Preparation.ResolutionRequest"];
@@ -208,3 +209,6 @@ export interface FreezeResult {
 export type RemoveWorktreeRequest = S["Repos.RemoveWorktreeRequest"];
 export type RemoveWorktreeResult = S["Repos.RemoveWorktreeResult"];
 
+/** What needs a passkey on a project's routine cards (the owner's signing policy, summarised). */
+export type WorkspaceSigning = S["WorkspaceProjects.WorkspaceSigning"];
+export type SigningSteps = S["ControlRod.Records.SigningSteps"];

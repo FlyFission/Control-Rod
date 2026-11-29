@@ -2,7 +2,9 @@ package runner
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -48,6 +50,7 @@ type Adapter interface {
 // so a run on it would reach the whole machine. PreflightHost and Command refuse it with the gap
 // as the reason: it is listed as not ready and never started. An adapter leaves this interface
 // when its confinement is built and qualified (ADR 0021), under its own change record.
+// An empty gap means the runtime is confined on this platform.
 type AwaitingConfinement interface {
 	ConfinementGap() string
 }
@@ -55,9 +58,99 @@ type AwaitingConfinement interface {
 // confinementRefusal is the refusal for a runtime that is awaiting confinement, or nil.
 func confinementRefusal(a Adapter) error {
 	if w, ok := a.(AwaitingConfinement); ok {
-		return refuse("%s cannot run work yet: %s", a.DisplayName(), w.ConfinementGap())
+		if gap := w.ConfinementGap(); gap != "" {
+			return refuse("%s cannot run work yet: %s", a.DisplayName(), gap)
+		}
 	}
 	return nil
+}
+
+// macOSOnly is a runtime Control Rod confines on macOS alone (its ConfinementGap is empty there and
+// nowhere else). It is found and listed on other platforms, and never started there.
+type macOSOnly interface {
+	MacOSOnly()
+}
+
+// MacOSOnlyRuntime reports whether a runtime runs on macOS only, so setup and doctor can say so.
+func MacOSOnlyRuntime(rt string) bool {
+	a, ok := AdapterFor(rt)
+	if !ok {
+		return false
+	}
+	_, only := a.(macOSOnly)
+	return only
+}
+
+// NoRuntimeMessage is the daemon's refusal when no agent CLI is on PATH. It names every runtime
+// Control Rod can start on this platform, and the ones it starts on macOS only.
+func NoRuntimeMessage(goos string) string {
+	var here, mac []string
+	for _, a := range registry {
+		// Only real vendor CLIs: the ones the subscriptions page lists (the fake runtime is not one).
+		if l, ok := a.(subscriptionCLI); !ok || !l.ListOnSubscriptions() {
+			continue
+		}
+		_, only := a.(macOSOnly)
+		if only && goos != "darwin" {
+			mac = append(mac, a.DisplayName())
+			continue
+		}
+		if w, ok := a.(AwaitingConfinement); ok && !only && w.ConfinementGap() != "" {
+			continue
+		}
+		here = append(here, a.DisplayName())
+	}
+	msg := "no agent runtime found: install " + joinOr(here)
+	if len(mac) > 0 {
+		msg += " (" + joinAnd(mac) + " run on macOS only)"
+	}
+	return msg
+}
+
+func joinOr(names []string) string  { return joinWords(names, "or") }
+func joinAnd(names []string) string { return joinWords(names, "and") }
+
+func joinWords(names []string, word string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " " + word + " " + names[len(names)-1]
+}
+
+// workspaceRooter places a runtime's author and intake workspaces under a root of its own instead
+// of the daemon's home. The argument is the daemon's home.
+type workspaceRooter interface {
+	WorkspaceRoot(daemonHome string) (string, error)
+}
+
+// selfConfinedChecker is a runtime whose checker is not wrapped in Control Rod's outer checker
+// mount, because its own sandbox cannot start inside one. Its Command carries the checker's
+// limits instead, and the deliverable tree is still hashed before and after the run.
+// runSerializer is a runtime whose runs must not overlap on this machine: the daemon holds the
+// release from before the workspace is made until the run's folder is removed.
+type runSerializer interface {
+	SerializeRuns(ctx context.Context) (func(), error)
+}
+
+// removeRunRoot removes a run folder made by a workspaceRooter, clearing any immutable flag first.
+func removeRunRoot(dir string) {
+	if dir == "" {
+		return
+	}
+	_ = setImmutable(dir, false)
+	_ = os.RemoveAll(dir)
+}
+
+type selfConfinedChecker interface {
+	SelfConfinedChecker() bool
+}
+
+func selfConfined(a Adapter) bool {
+	s, ok := a.(selfConfinedChecker)
+	return ok && s.SelfConfinedChecker()
 }
 
 // HookProvider records a permission-hook file for the run. The caller removes it.
@@ -88,12 +181,24 @@ type CLIPreflight interface {
 // codexFeaturePreflight copies a Codex adapter with the feature lister Preflight was given.
 // The registry value keeps a nil lister, which means CodexEffectiveFeatures.
 type codexFeaturePreflight interface {
-	withFeatures(func(context.Context) (string, error)) CLIPreflight
+	withFeatures(CodexFeatureLister) codexSwitchPreflight
+}
+
+// codexSwitchPreflight is a preflight that may answer with features to switch off at launch.
+type codexSwitchPreflight interface {
+	CLIPreflight
+	PreflightSwitches(ctx context.Context, run CommandRunner) ([]string, error)
 }
 
 // ArtifactStager launches from a staged copy of the install tree.
 type ArtifactStager interface {
 	StagesArtifact() bool
+}
+
+// ExecCopier launches from a staged copy of its single-file executable where the platform
+// starts a runtime by its path after hashing it (not Linux; see copiesBeforeExec).
+type ExecCopier interface {
+	CopiesBeforeExec() bool
 }
 
 // OutputCopier fills out/ when Command returns no process. Only the fake runtime implements it.

@@ -39,10 +39,20 @@ describe("Today, the shift brief", () => {
     expect(readouts).toEqual(["Waiting on you=2", "Agents working=6", "Stuck=1"]);
     const list = screen.getByRole("list", { name: "2 waiting on you" });
     expect([...list.querySelectorAll(".need-title")].map((a) => a.textContent)).toEqual(["SCRAM: drill", "Accept WP-1"]);
-    expect(within(list).getByText("sha256:ab12cd34ef56")).toBeTruthy();
+    // The digest stays in the Inbox details, not on the Today row.
+    expect(screen.queryByText("sha256:ab12cd34ef56")).toBeNull();
     expect(within(list).getByRole("link", { name: "Accept WP-1" }).getAttribute("href")).toBe("/packages/WP-1#decide");
     // The riskiest item's band is the tallest and carries a shape.
     expect(list.querySelectorAll(".risk-band")[0]!.getAttribute("data-level")).toBe("4");
+  });
+
+  it("puts the one thing to do next right under the headline, and nothing when nothing needs you", async () => {
+    serve({ items: [item({ title: "Accept the pump scope", binds: "Signing accepts revision 1." }), item({ package_id: "WP-2", title: "Second" })] });
+    await renderPage(<Today />);
+    const start = (await screen.findByText("Start here")).closest(".today-start") as HTMLElement;
+    expect(within(start).getByText("Accept the pump scope")).toBeTruthy();
+    expect(within(start).getByRole("link", { name: "Open and decide" }).getAttribute("href")).toBe("/packages/WP-1#decide");
+    expect(within(start).queryByText("Second")).toBeNull();
   });
 
   it("is calm and finished when nothing needs you, with the plant at rest", async () => {
@@ -51,6 +61,7 @@ describe("Today, the shift brief", () => {
     await screen.findByRole("heading", { level: 1, name: "Nothing needs you. 1 agent is working." });
     expect(await screen.findByText("Nothing needs you.", { selector: ".calm-title" })).toBeTruthy();
     expect(screen.getByText("Plant at rest")).toBeTruthy();
+    expect(screen.queryByText("Start here")).toBeNull();
   });
 
   it("draws the plant thumbnail as raster art only, never as vector shapes", async () => {

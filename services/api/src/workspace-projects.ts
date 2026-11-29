@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { type SigningPolicy, parseSteps, policySummary, signPolicy } from "./signing-policy.js";
 import type { Db, Tx } from "./db/index.js";
 import { appendEvent } from "./events.js";
 import type { Caller } from "./admin.js";
@@ -28,6 +29,8 @@ export interface ProjectWorkspacePrefs {
   author: AgentRuntimeSelection;
   checker: AgentRuntimeSelection;
   laneAgents?: Record<string, string>;
+  /** false turns off the dependency install the daemon runs in a new worktree before the author starts. */
+  setup?: boolean;
 }
 
 export interface WorkspaceProjectView {
@@ -42,8 +45,12 @@ export interface WorkspaceProjectView {
   author: AgentRuntimeSelection;
   checker: AgentRuntimeSelection;
   laneAgents?: Record<string, string>;
+  /** false when the project turned off the install from its lockfile in new worktrees. */
+  setup?: boolean;
   /** The work lanes the Plant's bays follow. An old project reads as the capital-project preset. */
   work_lanes: WorkLaneSet;
+  /** What needs a passkey on this project's routine cards, when the owner has chosen. */
+  signing?: { preset: string; steps: Record<string, string>; version: number; signed_by: string; signed_at: string };
   createdAt: string;
 }
 
@@ -105,26 +112,7 @@ function cleanLaneAgents(v: unknown): Record<string, string> | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function ecosystemOf(selection: string): string {
-  return selection.split("/")[0]!.trim().toLowerCase();
-}
-
-function assertO6Independence(prefs: ProjectWorkspacePrefs): void {
-  if (prefs.author.ecosystem === prefs.checker.ecosystem) {
-    throw new Refusal(409, "o6-independence", "Default Author and Checker must use distinct CLI ecosystems (O6 independence)");
-  }
-  const draftingEco = prefs.laneAgents?.drafting
-    ? ecosystemOf(prefs.laneAgents.drafting)
-    : prefs.author.ecosystem.toLowerCase();
-  const checkEco = prefs.laneAgents?.["agent-check"]
-    ? ecosystemOf(prefs.laneAgents["agent-check"])
-    : prefs.checker.ecosystem.toLowerCase();
-  if (draftingEco === checkEco) {
-    throw new Refusal(409, "o6-independence", "Drafting and Agent-check lanes must use distinct CLI ecosystems (O6 independence)");
-  }
-}
-
-function resolveWorkspaceMode(body: Record<string, unknown>): EngineeringMode {
+export function resolveWorkspaceMode(body: Record<string, unknown>): EngineeringMode {
   if (Array.isArray(body.qa_overlays) && body.qa_overlays.includes("nuclear-grade")) {
     return "nuclear-grade";
   }
@@ -160,6 +148,7 @@ function mergePrefs(raw?: Partial<ProjectWorkspacePrefs>): ProjectWorkspacePrefs
     author: cleanSelection(raw?.author, DEFAULT_PREFS.author),
     checker: cleanSelection(raw?.checker, DEFAULT_PREFS.checker),
     ...(laneAgents ? { laneAgents } : {}),
+    ...(raw?.setup === false ? { setup: false } : {}),
   };
 }
 
@@ -174,6 +163,7 @@ export async function projectRuntimePrefs(
   authorModel?: string;
   checkerModel?: string;
   laneAgents?: Record<string, string>;
+  setup: boolean;
 } | null> {
   const ref = projectRef.trim();
   if (!ref) return null;
@@ -196,7 +186,20 @@ export async function projectRuntimePrefs(
     authorModel: prefs.author?.model,
     checkerModel: prefs.checker?.model,
     ...(prefs.laneAgents ? { laneAgents: prefs.laneAgents } : {}),
+    setup: prefs.setup !== false,
   };
+}
+
+/**
+ * The data lane a workspace project sets for its new cards, read from the server's own record, or
+ * undefined when the capture names no active project of this organization. A capture is never
+ * classified below it, whatever lane a browser with a stale copy of the project sends.
+ */
+export async function projectDefaultLane(q: { query: Db["query"] }, orgId: string, projectId: string): Promise<DataLane | undefined> {
+  // An archived project keeps its floor: a stale tab must not lower the lane of work tagged to it.
+  const r = await q.query("select 1 from projects where id = $1 and org_id = $2", [projectId, orgId]);
+  if (!r.rowCount) return undefined;
+  return mergePrefs((await readPrefsMap(q, orgId))[projectId]).lane;
 }
 
 /** Lists active projects for the caller's organization with their workspace defaults. */
@@ -216,6 +219,7 @@ export async function listWorkspaceProjects(db: Db, orgId: string): Promise<Work
       status: String(r.body.status ?? "active"),
       ...prefs,
       work_lanes: laneSetOf(r.body.work_lanes),
+      ...policySummary(r.body),
       createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
     };
   });
@@ -226,6 +230,7 @@ export async function createWorkspaceProject(
   c: Tx,
   caller: Caller,
   input: Record<string, unknown>,
+  signed?: { subject: string; nonce?: string; assertion: SigningPolicy["assertion"] },
 ): Promise<WorkspaceProjectView> {
   const name = typeof input.name === "string" ? input.name.trim() : "";
   if (!name || name.length > 120) throw new Refusal(400, "invalid", "Project name is required (max 120 chars)");
@@ -241,7 +246,8 @@ export async function createWorkspaceProject(
     ...(input.checker !== undefined ? { checker: input.checker as AgentRuntimeSelection } : {}),
     ...(input.laneAgents !== undefined ? { laneAgents: input.laneAgents as Record<string, string> } : {}),
   });
-  assertO6Independence(prefs);
+  // A shared author and checker CLI is allowed here; the pre-check holds for an independent runtime
+  // or the owner's override before acceptance, so the protection sits where it matters.
   // The lanes the person chose, or the preset the repository and mode propose. Either way they are the
   // project's setting from the start and its setting changes them.
   const lanes = input.work_lanes !== undefined
@@ -262,6 +268,14 @@ export async function createWorkspaceProject(
     status: "active",
     work_lanes: lanes,
   }, actor);
+  // A signing preset chosen in the create form is signed by the same passkey as the project.
+  // Nuclear-grade projects sign every step whatever is chosen, so none is stored for them.
+  if (input.signing_preset !== undefined && signed && mode !== "nuclear-grade") {
+    const { preset, steps } = parseSteps(input.signing_preset, undefined);
+    const policy = signPolicy({ prior: null, preset, steps, signedBy: caller.userName, ...signed });
+    await c.query("update projects set body = jsonb_set(body, '{signing_policy}', $2::jsonb) where id = $1", [id, policy]);
+    await appendEvent(c, "project.signing-policy-set", id, actor, { policy: policy.id, version: policy.version, preset, steps });
+  }
   const map = await readPrefsMap(c, caller.orgId);
   map[id] = prefs;
   await writePrefsMap(c, caller.orgId, map);
@@ -302,7 +316,7 @@ export async function updateWorkspaceProject(
   if (!r.rows[0]) throw new Refusal(404, "not-found", "No such project");
   const map = await readPrefsMap(c, caller.orgId);
   const current = mergePrefs(map[projectId]);
-  const { laneAgents: currentLaneAgents, ...baseCurrent } = current;
+  const { laneAgents: currentLaneAgents, setup: currentSetup, ...baseCurrent } = current;
   const nextLaneAgents =
     patch.laneAgents === null
       ? undefined
@@ -318,8 +332,8 @@ export async function updateWorkspaceProject(
     ...(patch.author !== undefined ? { author: patch.author as AgentRuntimeSelection } : {}),
     ...(patch.checker !== undefined ? { checker: patch.checker as AgentRuntimeSelection } : {}),
     ...(nextLaneAgents !== undefined ? { laneAgents: nextLaneAgents } : {}),
+    ...((typeof patch.setup === "boolean" ? patch.setup : currentSetup) === false ? { setup: false } : {}),
   });
-  assertO6Independence(next);
   // Work lanes live on the project record, beside its other settings, and are checked against the spec.
   const body = r.rows[0].body;
   let lanes = laneSetOf(body.work_lanes);
@@ -339,6 +353,7 @@ export async function updateWorkspaceProject(
     checker: next.checker.ecosystem,
     ...(next.laneAgents ? { lane_agents: next.laneAgents } : {}),
     ...(patch.work_lanes !== undefined ? { work_lanes: lanes.preset } : {}),
+    ...(typeof patch.setup === "boolean" ? { setup: patch.setup } : {}),
   });
   return {
     id: projectId,

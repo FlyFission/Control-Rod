@@ -1412,6 +1412,18 @@ export interface components {
             allowed: boolean;
             /** @enum {string} */
             signature: "direct" | "absorbed" | "none";
+            /**
+             * @description For a decision on a card: how the owner's signing policy takes it. "auto" means Control Rod
+             *     takes it on its own when it can; "click" a press with no passkey; "passkey" a signed press.
+             *     Absent for anything that is not a card decision.
+             * @enum {string}
+             */
+            step_mode?: "auto" | "click" | "passkey";
+            /**
+             * @description The signing preset in force for this card, when a signing policy covers it.
+             * @enum {string}
+             */
+            signing_preset?: "light" | "balanced" | "everything" | "custom";
             /** @description Any one of these roles or authorities may take it. */
             authority?: string[];
             /** @description Qualifications the viewer lacks for it, in words. */
@@ -1442,7 +1454,7 @@ export interface components {
              * @description The kind of hold, so it reaches whoever may resolve it (the Inbox routes on it).
              * @enum {string}
              */
-            waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox";
+            waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit";
             /** @enum {string} */
             status: "queued" | "running";
             /** @description The beginning of the recorded package title, bounded for the switcher. */
@@ -1561,6 +1573,8 @@ export interface components {
             seats: components["schemas"]["AgentSeat"][];
             /** @description Left out when the person did not change it; the saved answer stays. */
             check_in?: components["schemas"]["CheckIn"];
+            /** @description Left out when the person did not change it; the saved answer stays. */
+            writing?: components["schemas"]["Writing"];
         };
         AgentSetupView: {
             /** @description False until the person has confirmed setup once. The app opens on setup until then. */
@@ -1570,6 +1584,8 @@ export interface components {
             /** @description Runtimes not listed here are seated. */
             seats: components["schemas"]["AgentSeat"][];
             check_in: components["schemas"]["CheckIn"];
+            /** @description How agents write to the person. Focus unless the person chose Standard. */
+            writing: components["schemas"]["Writing"];
         };
         ApiError: {
             /** @description A stable reason code (services/api/src/refusals.ts lists every one). */
@@ -2065,7 +2081,10 @@ export interface components {
             rollout: string;
             risks: string[];
         };
-        /** @description Who acted. Agents and the system can never hold a human decision right. */
+        /**
+         * @description Who acted. Agents can never hold a human decision right. The system acts only under the owner's
+         *     passkey-signed signing policy, and then only to release or to accept a pre-check that passed.
+         */
         "ControlRod.Records.Actor": {
             /** @enum {string} */
             kind: "human" | "agent" | "system";
@@ -2306,6 +2325,11 @@ export interface components {
              *     recorded before it was kept.
              */
             challenge_nonce?: string;
+            /**
+             * @description Present when the step went through under the owner's signing policy instead of a passkey of
+             *     its own: a copy of the signed policy it relied on. `assertion` is then the policy's assertion.
+             */
+            signing_policy?: components["schemas"]["ControlRod.Records.SigningPolicyRef"];
             /** Format: date-time */
             decided_at: string;
         };
@@ -2397,6 +2421,15 @@ export interface components {
             /** @description The branch and commit the daemon read from that checkout after the run ended, when bound. */
             checkout_final?: components["schemas"]["ControlRod.Records.CheckoutObserved"];
         };
+        /**
+         * @description Why a run failed, as the daemon placed it from its own error values, never from agent output.
+         *     shutdown: the daemon stopped it while restarting; timeout: it ran past its time limit; lost: the
+         *     control plane no longer held it; out-of-contact: the daemon lost contact for a whole lease and
+         *     stopped it; stopped: the owner stopped it; breaker: the runaway breaker tripped; unfinished-turn:
+         *     the runtime reported a failed result and did not exit; exited: the agent exited with an error status.
+         * @enum {string}
+         */
+        "ControlRod.Records.FailureKind": "shutdown" | "timeout" | "lost" | "out-of-contact" | "stopped" | "breaker" | "unfinished-turn" | "exited";
         "ControlRod.Records.Finding": {
             id: string;
             /** @enum {string} */
@@ -2646,6 +2679,8 @@ export interface components {
              * @description Autonomy level. Level 4 is never permitted (specification 11.2).
              */
             autonomy_level: number;
+            /** @description What needs the owner's passkey on this project's routine cards. Absent means every step is signed. */
+            signing_policy?: components["schemas"]["ControlRod.Records.SigningPolicy"];
             status: components["schemas"]["ControlRod.Records.LifecycleStatus"];
         };
         /** @description An engineering quantity. The value is a decimal string so no precision is lost. */
@@ -2738,6 +2773,8 @@ export interface components {
             /** @description Short label the runner writes for the office view. Never raw model text. */
             label?: string;
             error?: string;
+            /** @description Why the run failed, when the daemon could place it. Absent for older runs and errors it could not place. */
+            failure_kind?: components["schemas"]["ControlRod.Records.FailureKind"];
             trace?: components["schemas"]["ControlRod.Records.ExecutionTrace"];
             /**
              * Format: date-time
@@ -2782,7 +2819,7 @@ export interface components {
              * @description The kind of hold, so it reaches whoever may resolve it (the Inbox routes on it).
              * @enum {string}
              */
-            waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox";
+            waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit";
             /**
              * @description What the hold waits on, where one decision resolves it for every run that names it: a lane's
              *     admission, a runtime pin for a role and the runtimes it was offered, or a budget's hard cap. Absent when the hold is
@@ -2945,7 +2982,8 @@ export interface components {
             project_id?: components["schemas"]["ControlRod.Records.TenancyId"];
             pulled_by: components["schemas"]["ControlRod.Records.TenancyId"];
             reason: string;
-            assertion: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
+            /** @description The puller's passkey, when they signed the pull. Stopping is always safe, so a press is enough. */
+            assertion?: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
             /** @description Run ids stopped, with their outputs quarantined. */
             quarantine: string[];
             /** @description A practice pull: everything is stopped for real, and the time to stop is recorded as a drill. */
@@ -3007,6 +3045,51 @@ export interface components {
          * @enum {string}
          */
         "ControlRod.Records.SignerRole": "originator" | "checker" | "approver" | "discipline-lead" | "engineer-in-responsible-charge";
+        /** @description The signing policy as stored on its project: the reference plus the owner's passkey assertion. */
+        "ControlRod.Records.SigningPolicy": {
+            id: string;
+            /** Format: int32 */
+            version: number;
+            /** @enum {string} */
+            preset: "light" | "balanced" | "everything" | "custom";
+            steps: components["schemas"]["ControlRod.Records.SigningSteps"];
+            signed_by: string;
+            /** Format: date-time */
+            signed_at: string;
+            /** @description The digest the owner's passkey signed: the command, the member and this exact choice. */
+            subject_digest: string;
+            challenge_nonce?: string;
+            assertion: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
+        };
+        /** @description The signed policy a decision relied on, without its assertion (the decision carries that). */
+        "ControlRod.Records.SigningPolicyRef": {
+            id: string;
+            /** Format: int32 */
+            version: number;
+            /** @enum {string} */
+            preset: "light" | "balanced" | "everything" | "custom";
+            steps: components["schemas"]["ControlRod.Records.SigningSteps"];
+            signed_by: string;
+            /** Format: date-time */
+            signed_at: string;
+            /** @description The digest the owner's passkey signed: the command, the member and this exact choice. */
+            subject_digest: string;
+            challenge_nonce?: string;
+        };
+        /**
+         * @description How each step on a routine card is taken: by Control Rod itself, by a press, or signed with a passkey.
+         * @enum {string}
+         */
+        "ControlRod.Records.SigningStepMode": "auto" | "click" | "passkey";
+        /** @description The owner's choice of what needs a passkey on a project's routine cards. */
+        "ControlRod.Records.SigningSteps": {
+            release: components["schemas"]["ControlRod.Records.SigningStepMode"];
+            accept: components["schemas"]["ControlRod.Records.SigningStepMode"];
+            /** @enum {string} */
+            return: "click" | "passkey";
+            /** @enum {string} */
+            reject: "click" | "passkey";
+        };
         /** @description A stable identifier: a lowercase type prefix, an underscore, then up to 64 letters, digits or hyphens. */
         "ControlRod.Records.TenancyId": string;
         "ControlRod.Records.ToolRef": {
@@ -3216,8 +3299,25 @@ export interface components {
             /** @description For a run a SCRAM holds: that SCRAM, so a view that must not show its reason knows these words carry it. */
             scram_id?: string;
         };
+        /** @description The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout. */
+        PackagePullRequest: {
+            /**
+             * @description opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it failed, see detail.
+             * @enum {string}
+             */
+            state: "opening" | "opened" | "no-changes" | "not-opened";
+            url?: string;
+            branch?: string;
+            detail?: string;
+            /** Format: date-time */
+            at: string;
+            /** @description What GitHub says about an opened pull request, read live and read-only. Absent when it could not be read. */
+            watch?: components["schemas"]["PullRequestWatch"];
+        };
         /** @description What the web app shows for one package: the revision, its runs, output and decisions. */
         PackageView: {
+            /** @description Set once accepted work bound to a repository checkout goes out as a pull request. */
+            pull_request?: components["schemas"]["PackagePullRequest"];
             /** @description Strong ETag of the current draft's content; send it as If-Match to edit the draft. */
             draft_etag?: string;
             /** @description The package's effective lane: its own lane raised by everything it was derived from (11.3 M-1). */
@@ -3324,6 +3424,21 @@ export interface components {
              */
             covers_current_subject: boolean;
         };
+        /**
+         * @description An opened pull request as GitHub last reported it. Only these fixed words are read, never any text
+         *     from GitHub. A draft counts as open: Control Rod always opens drafts.
+         */
+        PullRequestWatch: {
+            /** @enum {string} */
+            state: "open" | "merged" | "closed";
+            /**
+             * @description passing: every check finished well; failing: one failed; pending: one is still running; none: the repository runs no checks.
+             * @enum {string}
+             */
+            checks: "passing" | "failing" | "pending" | "none";
+            /** Format: date-time */
+            read_at: string;
+        };
         /** @description A passkey as the forms name it: its owner, when it was registered, and no attestation evidence. */
         RegistryCredential: {
             id: string;
@@ -3405,6 +3520,8 @@ export interface components {
             repo: string;
             branch: string;
             local_path: string;
+            /** @description The base clone the worktree belongs to, which removing the worktree names. */
+            repo_path?: string;
             scaffolded_dirs?: string[];
         };
         /** @enum {string} */
@@ -3517,6 +3634,8 @@ export interface components {
              * @enum {string}
              */
             containment?: "cgroup" | "process-group" | "none";
+            /** @description Why a failed or stopped run ended, from the daemon's own error values. Absent when it could not place it. */
+            failure_kind?: components["schemas"]["ControlRod.Records.FailureKind"];
             /**
              * @description Events no log post delivered (the last upload failed), carried by the completion, which the
              *     daemon retries until it is recorded. Indexed from events_from like a log batch.
@@ -3822,11 +3941,18 @@ export interface components {
             lane?: components["schemas"]["ControlRod.Records.DataLane"];
             author?: components["schemas"]["WorkspaceProjects.RuntimeSelection"];
             checker?: components["schemas"]["WorkspaceProjects.RuntimeSelection"];
+            /** @description False stops the daemon installing from the lockfile in a new worktree before the author starts. A press, no passkey. */
+            setup?: boolean;
             /** @description Sets the project's work lanes. On create, absent means the preset proposed from the repository. */
             work_lanes?: components["schemas"]["ControlRod.Records.WorkLaneChoice"];
             laneAgents?: {
                 [key: string]: string;
             };
+            /**
+             * @description What needs a passkey on routine cards, signed with the create. Ignored for Nuclear-grade.
+             * @enum {string}
+             */
+            signing_preset?: "light" | "balanced" | "everything";
         };
         "WorkspaceProjects.RuntimeSelection": {
             ecosystem: string;
@@ -3859,6 +3985,8 @@ export interface components {
             laneAgents?: {
                 [key: string]: string;
             } | null;
+            /** @description False stops the daemon installing from the lockfile in a new worktree before the author starts. A press, no passkey. */
+            setup?: boolean;
             /** @description Sets the project's work lanes. On create, absent means the preset proposed from the repository. */
             work_lanes?: components["schemas"]["ControlRod.Records.WorkLaneChoice"];
         };
@@ -3882,11 +4010,33 @@ export interface components {
             laneAgents?: {
                 [key: string]: string;
             };
+            /** @description False when the project turned off the install from its lockfile in new worktrees; absent means on. */
+            setup?: boolean;
             /** @description The work lanes the Plant's bays follow; always present in a response (an old project reads as the capital-project preset). */
             work_lanes?: components["schemas"]["ControlRod.Records.WorkLaneSet"];
+            /** @description What needs a passkey on this project's routine cards, once the owner has chosen. Absent: every step is signed. */
+            signing?: components["schemas"]["WorkspaceProjects.WorkspaceSigning"];
             /** Format: date-time */
             createdAt: string;
         };
+        "WorkspaceProjects.WorkspaceSigning": {
+            /** @enum {string} */
+            preset: "light" | "balanced" | "everything" | "custom";
+            steps: components["schemas"]["ControlRod.Records.SigningSteps"];
+            /** Format: int32 */
+            version: number;
+            signed_by: string;
+            /** Format: date-time */
+            signed_at: string;
+        };
+        /**
+         * @description How agents write the prose a person reads: answers, the top of a deliverable, RESPONSE.md and
+         *     finding text. Focus (the default) leads with the outcome or the next action, numbers steps, ends
+         *     with one next step and keeps lists short, without dropping anything the work needs. Standard
+         *     leaves each agent's own style. Adapted from i-have-adhd (MIT), see THIRD_PARTY_NOTICES.md.
+         * @enum {string}
+         */
+        Writing: "focus" | "standard";
     };
     responses: never;
     parameters: never;

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CardLink } from "../../components/CardPanel.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api } from "../../api/client.js";
@@ -6,7 +7,8 @@ import type { ActionDescriptor, AgentFigure, PackageView } from "../../api/types
 import { AgentPanel } from "../../components/AgentPanel.js";
 import { STATE_INFO, StateMark } from "../../components/StateMark.js";
 import { VendorBadge } from "../../components/VendorBadge.js";
-import { COLUMNS, acceptVerified, blockUnverifiedAccept, boardColumn, needsIndependentCheck, verificationRead } from "../../lib/board.js";
+import { acceptVerified, blockUnverifiedAccept, boardColumn, needsIndependentCheck, verificationRead } from "../../lib/board.js";
+import { MODE_COPY, useMode } from "../../lib/mode.js";
 import { STATUS_LABEL, independenceText, shortDigest, time } from "../../lib/format.js";
 import { useBayNames } from "./lanes.js";
 
@@ -95,9 +97,9 @@ function Card({ f, lens }: { f: AgentFigure; lens: string | undefined }) {
       {isPackage && <Glance f={f} view={view.data} actions={offered} verified={verified} failed={view.isError || actions.isError} />}
       <AgentActions f={f} view={view.data} />
       {isPackage ? (
-        <Link to="/packages/$id" params={{ id: f.package_id }} {...(f.href.hash ? { hash: f.href.hash } : {})} className="btn small">
+        <CardLink id={f.package_id} {...(f.href.hash ? { hash: f.href.hash } : {})} className="btn small">
           Open the package
-        </Link>
+        </CardLink>
       ) : (
         <Link to="/packages" className="btn small">
           Open captures and packages
@@ -109,6 +111,7 @@ function Card({ f, lens }: { f: AgentFigure; lens: string | undefined }) {
 
 /** The package at a glance (OV-08), rigor and independence (OV-10), and who may sign (OV-11). */
 function Glance({ f, view, actions, verified, failed }: { f: AgentFigure; view: PackageView | undefined; actions: ActionDescriptor[] | undefined; verified: boolean | "unknown" | null; failed: boolean }) {
+  const columnNames = MODE_COPY[useMode()].boardColumns;
   if (failed) return <p className="office-note">The package details could not be loaded, so they are not shown.</p>;
   if (!view || !actions) return <p className="office-note">Loading the package details…</p>;
   const pkg = view.package;
@@ -139,7 +142,7 @@ function Glance({ f, view, actions, verified, failed }: { f: AgentFigure; view: 
       <dt>Rung</dt>
       <dd>
         {STATUS_LABEL[pkg.status ?? ""] ?? pkg.status}
-        {stepUnknown ? "; step unknown until the person verifications are read" : step ? `; step: ${COLUMNS.find((c) => c.id === step)?.title}` : ""}
+        {stepUnknown ? "; step unknown until the person verifications are read" : step ? `; step: ${columnNames[step]}` : ""}
       </dd>
       <dt>Due</dt>
       <dd>No due date is recorded for this package.</dd>

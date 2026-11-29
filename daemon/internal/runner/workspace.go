@@ -50,6 +50,9 @@ type Workspace struct {
 	HookFile string
 	// Checker selects the pre-check workspace and the checker launch flags.
 	Checker bool
+	// CodexSwitchedOff are the features the preflight of the launched Codex found on and not yet
+	// qualified (RuntimeStatus.SwitchedOff); a Codex launch switches each off.
+	CodexSwitchedOff []string
 	// Deliverables is the host path of the deliverable tree. It is not the working directory.
 	Deliverables string
 	// Scratch is the checker's write directory, inside Dir.
@@ -68,12 +71,31 @@ type Workspace struct {
 	// LoginDisposable is this run's directory mounted over session paths on Linux.
 	// It is not the real login directory, and the daemon removes only this directory.
 	LoginDisposable string
+	// RunHome is a per-run home folder a runtime starts with (HOME), outside the workspace and
+	// so not writable by its agent. The daemon removes it after the run.
+	RunHome string
+	// IsolatedLoginHome is a per-run, disposable copy of a self-confined checker's login home
+	// (macOS Codex: CODEX_HOME), in a private folder outside every path the agent may write.
+	// It holds only a copy of the credential file and what the CLI records during the run (its
+	// session rollout, which names the model). The agent's commands are denied its whole folder, and the
+	// daemon removes it after the run.
+	IsolatedLoginHome string
+	// CredentialCopy records the host sign-in file copied into IsolatedLoginHome.
+	CredentialCopy *credentialCopy
+	// RunRoot is a per-run folder a runtime's workspace was made in (workspaceRooter). It holds
+	// only this run's workspace and run home, and the daemon removes it after the run.
+	RunRoot string
 	// CheckerTmp is the macOS per-run temporary directory. The daemon removes it
 	// after the run. Linux uses the private /tmp tmpfs and does not set this.
 	CheckerTmp string
 	// Seccomp is the Unix-socket filter passed to bubblewrap. The daemon closes
 	// it after the run. It is nil when the platform has no seccomp filter.
 	Seccomp *os.File
+	// ownDir is the run folder this daemon made for the run (WorkspaceDir under the daemon home
+	// or the checker root). Only Prepare and prepareCheckerIn set it, and never for a checkout,
+	// so it never names a user's own folder. The daemon removes it once the completion is in
+	// the outbox.
+	ownDir string
 }
 
 // WorkspaceDir returns <root>/work/<package_id>/r<rev>/<role>-<round>-<runid>. Every segment
@@ -188,6 +210,7 @@ func Prepare(root string, job *Job) (*Workspace, error) {
 		if err := os.RemoveAll(dir); err != nil {
 			return nil, fmt.Errorf("clear workspace: %w", err)
 		}
+		ws.ownDir = dir
 	}
 	prepared := false
 	defer func() {

@@ -2,7 +2,7 @@
 
 1. **Declarative Spec & Engine (Backend + Frontend shared contract)**
    - `services/api/src/workflow-spec.ts`: `WorkflowSpecV1` schema, preset builder (from `packs/workflows` + `packs/nuclear-grade`), validator (author != checker, no checker fallback, Nuclear guarantees), 3-way lane update merge & conflict detector, diff generator, version snapshot & rollback, custom pack creation & JSON export/import, safe repo URL skill importer.
-   - `services/api/src/db/migrations/028-workflow-specs.ts`: persistent tables `workflow_specs`, `workflow_custom_packs`, and `workflow_lane_versions` (additive + reversible down SQL).
+   - `services/api/src/db/migrations/029-workflow-specs.ts`: persistent tables `workflow_specs` and `workflow_custom_packs` (additive + reversible down SQL).
    - `services/api/src/workflow-routes.ts` mounted in `services/api/src/app.ts`: REST endpoints for catalog, project/card spec CRUD, lane import, update check/apply, conflict resolution, rollback, custom pack CRUD/export/import.
    - `services/api/src/work.ts`: wire dispatcher (`resolveRunWorkflow`, `workflowContext`, `workflowEvent`, `claim`) to execute saved `WorkflowSpecV1` stages/skills/agent preferences, block on unloadable Nuclear packs, flag modified Nuclear lanes, and log `skill_versions` on every card run.
 
@@ -17,4 +17,20 @@
    - Backend unit + DB integration tests (`services/api/test/workflow-spec.test.ts`).
    - Frontend unit + round-trip + component interaction + keyboard accessibility tests (`apps/web/src/lib/workflowSpec.test.ts`, `apps/web/src/components/workflow-editor.test.tsx`).
    - Full `typecheck`, `test`, `build`, `check:workflow-packs`.
-   - Independent blind review subagent check + draft PR.
+   - Independent blind review subagent check + PR review.
+
+## Required links
+
+[Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).
+
+## Exit criteria
+
+- All unit, integration, and round-trip tests pass for web and API.
+- Editor round-trips losslessly to the declarative versioned spec.
+- Dispatcher executes the saved spec, enforces blind-checker independence & Nuclear guarantees, and logs skill versions on the card.
+- Visual bar passes desktop (1440px) and phone (390px) with ISA-101 control room styling.
+- Independent blind review check is clean.
+
+## Source-lineage note
+
+Local engineering evidence using the repository workflow, not a compliance certification. Workflow source map: https://github.com/FlyFission/nuclear-grade-context-engineering/blob/main/docs/00-standards-foundation/source-map.md.

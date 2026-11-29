@@ -1,6 +1,6 @@
 import "./workflow.css";
 import { useEffect, useMemo, useState } from "react";
-import type { CheckIn } from "../api/types.js";
+import type { CheckIn, SigningSteps } from "../api/types.js";
 import { CHECK_IN_CHOICES, type AgentRow } from "../lib/agents.js";
 import { buildCouncilFlow, councilOf } from "../lib/councilFlow.js";
 import { WORKFLOWS, WORKFLOW_LABEL, type Workflow } from "../lib/workflow.js";
@@ -46,6 +46,7 @@ export interface WorkflowEditorProps {
   packageId?: string;
   projectId?: string;
   projectName?: string;
+  signingSteps?: SigningSteps;
   initialSpec?: WorkflowSpecV1;
   onSaveSpec?: (spec: WorkflowSpecV1) => Promise<void>;
 }
@@ -56,6 +57,7 @@ export function WorkflowEditor({
   packageId,
   projectId,
   projectName,
+  signingSteps,
   initialSpec,
   onSaveSpec,
 }: WorkflowEditorProps) {
@@ -124,8 +126,8 @@ export function WorkflowEditor({
 
   const council = useMemo(() => councilOf([...rows]), [rows]);
   const councilFlow = useMemo(
-    () => buildCouncilFlow([...rows], spec.checkIn, spec.name),
-    [rows, spec.checkIn, spec.name],
+    () => buildCouncilFlow([...rows], spec.checkIn, spec.name, signingSteps),
+    [rows, spec.checkIn, spec.name, signingSteps],
   );
   const validation = useMemo(() => validateWorkflowSpec(spec, council), [spec, council]);
 

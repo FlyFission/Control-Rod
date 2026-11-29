@@ -258,13 +258,13 @@ describe("decision flow", () => {
     expect(decided).toBe(false);
   });
 
-  it("asks why before signing a rejection", async () => {
+  it("offers a note before signing a rejection, but never requires one", async () => {
     const signed: unknown[] = [];
     offer(["release", "reject"]);
     await renderPage(<DecisionBar view={view({}, { status: "draft", revision: 0 })} passkeys={passkeys(signed)} />);
     await userEvent.setup().click(await screen.findByRole("button", { name: "Reject" }));
-    expect(screen.getByRole("textbox", { name: "Why reject this package" })).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Sign: Reject" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("textbox", { name: "Why reject this work?" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Sign: Reject" }) as HTMLButtonElement).disabled).toBe(false);
     expect(signed).toEqual([]);
   });
 
@@ -324,9 +324,9 @@ describe("decision flow", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Return with direction" }));
     const sign = screen.getByRole("button", { name: "Sign: Return with direction" });
-    expect((sign as HTMLButtonElement).disabled).toBe(true);
+    expect((sign as HTMLButtonElement).disabled).toBe(false);
     expect(signed).toEqual([]);
-    await user.type(screen.getByLabelText("Direction for the next revision"), "Use the 100 ft setback.");
+    await user.type(screen.getByLabelText("What should change in the next revision?"), "Use the 100 ft setback.");
     await user.click(sign);
     await waitFor(() =>
       expect(decided).toMatchObject({ kind: "return", package_revision: 0, reason: "Use the 100 ft setback." }),
@@ -432,9 +432,10 @@ describe("inbox", () => {
     await screen.findByText("Accept WP-1");
     const mine = screen.getByRole("list", { name: "2 waiting on you" });
     expect([...mine.querySelectorAll(".office-title")].map((n) => n.textContent)).toEqual(["Lost WP-9", "Accept WP-1"]);
-    expect(mine.textContent).toContain("Outcome unknown");
+    expect(mine.textContent).toContain("Not sure the run stopped");
     expect(screen.getByText(/Signing binds revision 1 of WP-1/)).toBeTruthy();
-    expect(screen.getByText("You may accept, return.")).toBeTruthy();
+    // The choices live in the drawer, not as a sentence on the row.
+    expect(screen.queryByText(/You may/)).toBeNull();
     expect(screen.getByRole("link", { name: "Open the runs" }).getAttribute("href")).toBe("/packages/WP-9#runs");
     // Work only someone else may sign is listed apart, with who and why, and not counted as yours.
     expect(mine.textContent).not.toContain("Material WP-7");
@@ -465,8 +466,8 @@ describe("inbox", () => {
     expect(rows[0]!.querySelector(".risk-band svg")!.getAttribute("data-glyph")).toBe("cross");
     expect(rows[1]!.querySelector(".risk-band svg")!.getAttribute("data-glyph")).toBe("bang");
     // A scram item has no digest; the decision has a short one.
-    expect(rows[0]!.querySelector(".inbox-digest")).toBeNull();
-    expect(rows[1]!.querySelector(".inbox-digest")!.textContent).toBe("sha256:ab12cd34ef56");
+    expect(rows[0]!.querySelector(".inbox-more")?.textContent ?? "").not.toContain("sha256:");
+    expect(rows[1]!.querySelector(".inbox-more")!.textContent).toContain("sha256:ab12cd34ef56");
   });
 
   it("shows the digest lines in words and marks them seen, on this person's own cursor", async () => {
@@ -529,6 +530,24 @@ describe("runs that need the owner", () => {
     await renderPage(<RunCard packageId="WP-9" run={run} />);
     expect(canRequeue(run)).toBe(false);
     expect(screen.queryByRole("button",{name:"Requeue this run"})).toBeNull();
+  });
+
+  it("opens the full log: plain summary first, every line numbered, and a filter for problem lines", async () => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
+    server.use(http.get("*/packages/WP-9/runs/R-lost/log", () => HttpResponse.json({ lines: ["starting", "error: could not read the file", "done"] })));
+    await renderPage(<RunCard packageId="WP-9" run={lostRun} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Open full log" }));
+    const dlg = screen.getByRole("dialog", { name: /Author log, round 1/ });
+    expect(within(dlg).getByText("Runner lost: no heartbeat from the daemon.")).toBeTruthy();
+    const log = within(dlg).getByRole("log");
+    await waitFor(() => expect(log.querySelectorAll("li").length).toBe(3));
+    await user.click(within(dlg).getByLabelText(/Only problem lines \(1\)/));
+    expect([...log.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["error: could not read the file"]);
+    expect(log.querySelector("li")!.getAttribute("value")).toBe("2");
+    await user.click(within(dlg).getByRole("button", { name: "Close full log" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("shows a lost run plainly and lets the owner requeue it once", async () => {
@@ -637,7 +656,7 @@ describe("pre-check independence", () => {
     await renderPage(<RunCard packageId="WP-7" run={held} passkeys={passkeys} />);
     expect(screen.getByText(held.waiting_reason as string)).toBeTruthy();
     const button = screen.getByRole("button", { name: "Sign with passkey and proceed" });
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect((button as HTMLButtonElement).disabled).toBe(false);
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Why may this pre-check run on the author's runtime?"), "No Codex yet");
     await user.click(button);
@@ -699,7 +718,7 @@ describe("runtime readiness in the office", () => {
       ),
     );
     await renderPage(<Inbox />);
-    expect(await screen.findByText("codex is not ready and is not offered for work.")).toBeTruthy();
+    expect(await screen.findByText("Codex can't take work right now.")).toBeTruthy();
     expect(screen.getByText(/not signed in/)).toBeTruthy();
     expect(screen.queryByText(/claude is not ready/)).toBeNull();
   });

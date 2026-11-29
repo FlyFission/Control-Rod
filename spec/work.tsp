@@ -11,7 +11,10 @@ using JsonSchema;
 @id("https://controlrod.dev/schemas/v0")
 namespace ControlRod.Records;
 
-/** Who acted. Agents and the system can never hold a human decision right. */
+/**
+ * Who acted. Agents can never hold a human decision right. The system acts only under the owner's
+ * passkey-signed signing policy, and then only to release or to accept a pre-check that passed.
+ */
 @extension("unevaluatedProperties", false)
 model Actor {
   kind: "human" | "agent" | "system";
@@ -73,6 +76,24 @@ enum RunRole {
   technical_preparer: "technical-preparer",
 }
 
+/**
+ * Why a run failed, as the daemon placed it from its own error values, never from agent output.
+ * shutdown: the daemon stopped it while restarting; timeout: it ran past its time limit; lost: the
+ * control plane no longer held it; out-of-contact: the daemon lost contact for a whole lease and
+ * stopped it; stopped: the owner stopped it; breaker: the runaway breaker tripped; unfinished-turn:
+ * the runtime reported a failed result and did not exit; exited: the agent exited with an error status.
+ */
+enum FailureKind {
+  shutdown: "shutdown",
+  timeout: "timeout",
+  lost: "lost",
+  `out-of-contact`: "out-of-contact",
+  stopped: "stopped",
+  breaker: "breaker",
+  `unfinished-turn`: "unfinished-turn",
+  exited: "exited",
+}
+
 enum RunStatus {
   queued: "queued",
   running: "running",
@@ -128,6 +149,8 @@ model Run {
   label?: string;
 
   error?: string;
+  /** Why the run failed, when the daemon could place it. Absent for older runs and errors it could not place. */
+  failure_kind?: FailureKind;
   trace?: ExecutionTrace;
 
   /** While running: when the claim lapses unless the daemon renews it with a log post. */
@@ -176,7 +199,7 @@ model Run {
   waiting_reason?: string;
 
   /** The kind of hold, so it reaches whoever may resolve it (the Inbox routes on it). */
-  waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox";
+  waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit";
 
   /**
    * What the hold waits on, where one decision resolves it for every run that names it: a lane's
@@ -527,7 +550,57 @@ model Decision {
   @pattern("^[0-9a-f]{32}$")
   challenge_nonce?: string;
 
+  /**
+   * Present when the step went through under the owner's signing policy instead of a passkey of
+   * its own: a copy of the signed policy it relied on. `assertion` is then the policy's assertion.
+   */
+  signing_policy?: SigningPolicyRef;
+
   decided_at: utcDateTime;
+}
+
+/** How each step on a routine card is taken: by Control Rod itself, by a press, or signed with a passkey. */
+union SigningStepMode {
+  "auto",
+  "click",
+  "passkey",
+}
+
+/** The owner's choice of what needs a passkey on a project's routine cards. */
+@extension("unevaluatedProperties", false)
+model SigningSteps {
+  release: SigningStepMode;
+  accept: SigningStepMode;
+  `return`: "click" | "passkey";
+  reject: "click" | "passkey";
+}
+
+/** The signed policy a decision relied on, without its assertion (the decision carries that). */
+@extension("unevaluatedProperties", false)
+model SigningPolicyRef {
+  @pattern("^SP-[0-9a-f]{8}$")
+  id: string;
+
+  @minValue(1)
+  version: int32;
+
+  preset: "light" | "balanced" | "everything" | "custom";
+  steps: SigningSteps;
+  signed_by: string;
+  signed_at: utcDateTime;
+
+  /** The digest the owner's passkey signed: the command, the member and this exact choice. */
+  subject_digest: string;
+
+  @pattern("^[0-9a-f]{32}$")
+  challenge_nonce?: string;
+}
+
+/** The signing policy as stored on its project: the reference plus the owner's passkey assertion. */
+@extension("unevaluatedProperties", false)
+model SigningPolicy {
+  ...SigningPolicyRef;
+  assertion: PasskeyAssertion;
 }
 
 /** One entry in the append-only event log. Each entry carries the digest of the one before. */

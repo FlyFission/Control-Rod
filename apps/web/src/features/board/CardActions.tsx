@@ -1,5 +1,7 @@
 import { useRef, useState } from "react";
+import { noteSigned } from "../../lib/signing.js";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { api, explain } from "../../api/client.js";
 import type { DecisionKind } from "../../api/types.js";
 import { needsIndependentCheck } from "../../lib/board.js";
@@ -10,9 +12,9 @@ import { MoveMenu } from "./MoveMenu.js";
 import type { BoardCard } from "./useBoardData.js";
 
 const REASON_PROMPT: Partial<Record<DecisionKind, string>> = {
-  return: "Direction for the next revision",
-  reject: "Why reject this work",
-  "accept-with-findings": "Why accept with these findings",
+  return: "What should change in the next revision?",
+  reject: "Why reject this work?",
+  "accept-with-findings": "Why accept with these findings?",
 };
 
 /**
@@ -26,7 +28,7 @@ export function CardActions({ card, passkeys = browserPasskeys }: { card: BoardC
   const scramLock = useActionLock(card.pkg.project);
   const [pending, setPending] = useState<DecisionKind | null>(null);
   const [reason, setReason] = useState("");
-  const [busyWith, setBusyWith] = useState<"sign" | "stop" | null>(null);
+  const [busyWith, setBusyWith] = useState<"sign" | "stop" | "requeue" | null>(null);
   const busy = busyWith !== null;
   // One outstanding operation per card: a ref so a second click in the same tick is refused too.
   const inFlight = useRef(false);
@@ -35,7 +37,7 @@ export function CardActions({ card, passkeys = browserPasskeys }: { card: BoardC
 
   if (card.offered === undefined || card.digest === undefined) return null;
   const base = menuItems(card.offered, card.activeRunId !== undefined);
-  if (base.length === 0) return null;
+  if (base.length === 0 && card.requeueRunId === undefined && card.settleRunId === undefined && !card.openChecks) return null;
   // Under a SCRAM or drill every decision is held, so each is shown refused with the lock's reason; Stop stays open.
   const items: MenuItem[] = scramLock.locked ? base.map((i) => (i.id === "stop" ? i : { ...i, enabled: false, ...(scramLock.why ? { reason: scramLock.why } : {}) })) : base;
   const primary = primaryItem(base);
@@ -61,9 +63,13 @@ export function CardActions({ card, passkeys = browserPasskeys }: { card: BoardC
     setDone(null);
     try {
       const { decision } = await decide(
-        { packageId: pkg.id, revision: pkg.revision, kind, shownDigest: digest, independentCheck: needsIndependentCheck(pkg), ...(why ? { reason: why } : {}) },
+        {
+          packageId: pkg.id, revision: pkg.revision, kind, shownDigest: digest, independentCheck: needsIndependentCheck(pkg), ...(why ? { reason: why } : {}),
+          noPasskey: card.offered?.find((a) => a.command === kind)?.signature === "none",
+        },
         passkeys,
       );
+      if (card.offered?.find((a) => a.command === kind)?.signature === "direct") noteSigned(kind);
       setDone(`${DECISION_LABEL[decision.kind]} recorded.`);
       setPending(null);
       setReason("");
@@ -96,6 +102,24 @@ export function CardActions({ card, passkeys = browserPasskeys }: { card: BoardC
     }
   }
 
+  async function requeue() {
+    if (card.requeueRunId === undefined || inFlight.current) return;
+    inFlight.current = true;
+    setBusyWith("requeue");
+    setAlert(null);
+    setDone(null);
+    try {
+      await api.requeueRun(pkg.id, card.requeueRunId);
+      setDone("Queued again. The card moves on when an agent picks it up.");
+      refresh();
+    } catch (e) {
+      setAlert(explain(e, "The run was not queued again."));
+    } finally {
+      inFlight.current = false;
+      setBusyWith(null);
+    }
+  }
+
   function choose(item: MenuItem) {
     if (inFlight.current) return;
     setDone(null);
@@ -119,12 +143,27 @@ export function CardActions({ card, passkeys = browserPasskeys }: { card: BoardC
   return (
     <div className="bd-actions">
       <div className="bd-actions-row">
-        {primary && (
+        {card.requeueRunId !== undefined && (
+          <button type="button" className="btn small primary" disabled={busy || scramLock.locked} title={scramLock.why} onClick={() => void requeue()}>
+            Run again
+          </button>
+        )}
+        {card.settleRunId !== undefined && (
+          <Link to="/packages/$id" params={{ id: pkg.id }} hash={`run-${card.settleRunId}`} className="btn small primary">
+            Open run log
+          </Link>
+        )}
+        {card.openChecks && (
+          <Link to="/packages/$id" params={{ id: pkg.id }} className="btn small primary">
+            Open checks
+          </Link>
+        )}
+        {primary && card.requeueRunId === undefined && card.settleRunId === undefined && !card.openChecks && (
           <button type="button" className="btn small primary" disabled={busy || scramLock.locked} title={scramLock.why} onClick={() => choose(primary)}>
             {primary.label}
           </button>
         )}
-        <MoveMenu items={items} onChoose={choose} cardTitle={pkg.title} disabled={busy} />
+        {items.length > 0 && <MoveMenu items={items} onChoose={choose} cardTitle={pkg.title} disabled={busy} />}
       </div>
       {pending !== null && !pendingOpen && (
         <p role="alert" className="bd-alert small">
@@ -135,10 +174,10 @@ export function CardActions({ card, passkeys = browserPasskeys }: { card: BoardC
         <div className="bd-reason">
           <label className="field">
             <span>{REASON_PROMPT[pending] ?? "Reason"}</span>
-            <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
+            <textarea rows={2} placeholder="Optional" value={reason} onChange={(e) => setReason(e.target.value)} />
           </label>
           <div className="bd-actions-row">
-            <button type="button" className="btn small primary" disabled={busy || scramLock.locked || reason.trim().length === 0} title={scramLock.why} onClick={() => void sign(pending, reason.trim())}>
+            <button type="button" className="btn small primary" disabled={busy || scramLock.locked} title={scramLock.why} onClick={() => void sign(pending, reason.trim())}>
               Sign: {DECISION_LABEL[pending]}
             </button>
             <button type="button" className="btn small ghost" disabled={busy} onClick={() => setPending(null)}>
@@ -149,6 +188,7 @@ export function CardActions({ card, passkeys = browserPasskeys }: { card: BoardC
       )}
       {busyWith === "sign" && <p className="small muted">Waiting for your passkey</p>}
       {busyWith === "stop" && <p className="small muted">Sending the stop request</p>}
+      {busyWith === "requeue" && <p className="small muted">Queuing the run again</p>}
       {alert !== null && (
         <p role="alert" className="bd-alert small">
           {alert}

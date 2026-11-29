@@ -1,6 +1,6 @@
 # Plan: Control Room v2
 
-1. **Wave 1 (Contracts, Postgres & API):** Add additive history, pause, summary, expanded providers, cost summary, and local inference schemas to `spec/api.tsp`, regenerate via `pnpm spec`, add Postgres migration `029-control-room-v2.ts`, and implement handlers in `services/api/src/usage-limits.ts`, `app.ts`, and `auth.ts`.
+1. **Wave 1 (Contracts, Postgres & API):** Add additive history, pause, summary, expanded providers, cost summary, and local inference schemas to `spec/api.tsp`, regenerate via `pnpm spec`, add Postgres migration `030-control-room-v2.ts`, and implement handlers in `services/api/src/usage-limits.ts`, `app.ts`, and `auth.ts`.
 2. **Wave 2 (Web Control Room):** Upgrade `/control-room` to a 7-module customizable rack with Shift Presets, High-Contrast Instrument Mode, Tide Guide SVG burndown curves, Flighty refueling & wake-up timeline, Local Inference ("On-Site Generator") telemetry & degradation lamp, Hold Queue, Live Runs, and inline burn-rate pause/shift controls.
 3. **Wave 3 (Desktop Tray & SwiftBar):** Add machined mini fuel-rod tray icon + Quick View popover + smart quiet alerts in `apps/desktop`, plus Apache-2.0 SwiftBar plugin in `tools/swiftbar/control-rod.30s.sh`.
 4. **Wave 4 (Daemon Probes):** Expand CodexBar provider map, add 3-reading `regressionGuard` and opt-in `codexbar cost` allowlist reader in `daemon/internal/runner/usage_codexbar.go`, and add read-only loopback oMLX/Ollama probe in `daemon/internal/runner/local_inference.go`.

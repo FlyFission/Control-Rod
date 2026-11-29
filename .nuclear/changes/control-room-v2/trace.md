@@ -3,7 +3,7 @@
 | Claim | Where | Check |
 |---|---|---|
 | Expanded providers, cost summary & local inference strictly allowlisted | `services/api/src/usage-limits.ts`, `daemon/internal/runner/usage_codexbar.go`, `local_inference.go` | `services/api/test/usage-limits.test.ts`, `usage_codexbar_test.go`, `local_inference_test.go` |
-| Postgres snapshot dedup, 30-day pruning, and `/usage/limits/history` | `services/api/src/db/migrations/029-control-room-v2.ts`, `usage-limits.ts` | `services/api/test/usage-limits.test.ts` |
+| Postgres snapshot dedup, 30-day pruning, and `/usage/limits/history` | `services/api/src/db/migrations/030-control-room-v2.ts`, `usage-limits.ts` | `services/api/test/usage-limits.test.ts` |
 | Provider pause & auto-resume at reset | `services/api/src/usage-limits.ts`, `apps/web/src/components/UsageLimits.tsx` | `usage-limits.test.ts`, `control-room.test.tsx` |
 | 3-reading regression guard & loopback-only oMLX/Ollama probe | `daemon/internal/runner/usage_codexbar.go`, `local_inference.go` | `usage_codexbar_test.go`, `local_inference_test.go` |
 | 7-module rack, presets, High-Contrast tokens, burndown SVG, and axe clean | `apps/web/src/pages/ControlRoom.tsx`, `components/control-room/*`, `design/tokens.css` | `control-room.test.tsx`, `contrast.test.ts`, `usage-limits.test.ts` |

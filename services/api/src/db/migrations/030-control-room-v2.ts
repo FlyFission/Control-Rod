@@ -23,9 +23,9 @@ create table provider_pauses (
 );
 `;
 
-/** Reverses 029 for migration preservation tests. */
+/** Reverses 030 for migration preservation tests. */
 export const CONTROL_ROOM_V2_DOWN_SQL = `
 drop table if exists provider_pauses;
 drop table if exists usage_limit_snapshots;
-delete from schema_migrations where version = '029-control-room-v2';
+delete from schema_migrations where version = '030-control-room-v2';
 `;

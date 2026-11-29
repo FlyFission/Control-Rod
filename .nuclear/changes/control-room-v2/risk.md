@@ -3,7 +3,7 @@
 - **Mode:** Standard
 - Execution owner: authoring agent.
 - Decision owner: Ben Huffer. No trust-surface file (`policies/`, `tests/redteam/`, `.github/`, `kernel/`, `docs/adr/`) is edited.
-- Scope: additive TypeSpec endpoints in `spec/api.tsp` + regenerated artifacts, Postgres migration `029-control-room-v2.ts`, API usage/summary routes, Web `/control-room` modular instruments & High-Contrast tokens, Desktop tray/Quick View & SwiftBar plugin, and Daemon CodexBar/oMLX read-only probes.
+- Scope: additive TypeSpec endpoints in `spec/api.tsp` + regenerated artifacts, Postgres migration `030-control-room-v2.ts`, API usage/summary routes, Web `/control-room` modular instruments & High-Contrast tokens, Desktop tray/Quick View & SwiftBar plugin, and Daemon CodexBar/oMLX read-only probes.
 
 | ID | Risk | Control | Stop condition |
 |---|---|---|---|

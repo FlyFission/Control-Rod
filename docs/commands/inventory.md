@@ -67,6 +67,8 @@ checks the static rules and that this catalog matches the commands executed.
 | `grant.begin-use` | agent-via-daemon | none | Grant begin use | `preparation/grants.ts` beginGrantUse | `POST /runner/preparation-grants/:id/begin` |
 | `grant.finish-use` | agent-via-daemon | none | Grant finalize use | `preparation/grants.ts` finishGrantUse | `POST /runner/preparation-grants/:id/finalize` |
 | `grant.revoke` | member-or-system | none | Grant revoke | `preparation/grants.ts` revokePreparationGrant | `POST /packages/:packageId/preparation-grants/:id/revoke` |
+| `workflow.spec-save` | member | none | Save declarative workflow spec | `workflow-routes.ts` saveWorkflowSpecRow | `POST /workflows/lanes/resolve-conflict`, `POST /workflows/lanes/rollback`, `POST /workflows/lanes/update-check`, `PUT /workflows/spec` |
+| `workflow.pack-save` | member | none | Save custom workflow pack | `workflow-routes.ts` saveCustomPackRow | `POST /workflows/lanes/import`, `POST /workflows/packs/import`, `POST /workflows/packs` |
 
 ## Migrations and startup
 

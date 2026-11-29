@@ -9,7 +9,7 @@ Non-trust. Open a pull request for CI verification and owner merge decision.
 
 ## Rollback
 
-Revert the squash merge. Migration `029-control-room-v2.ts` includes `CONTROL_ROOM_V2_DOWN_SQL` to drop `usage_limit_snapshots` and `provider_pauses`.
+Revert the squash merge. Migration `030-control-room-v2.ts` includes `CONTROL_ROOM_V2_DOWN_SQL` to drop `usage_limit_snapshots` and `provider_pauses`.
 
 ## Monitoring
 

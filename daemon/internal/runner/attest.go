@@ -47,7 +47,11 @@ type ModelEntry struct {
 
 // ModelRegistry is the admission list. An id that is not here is not a vendor.
 type ModelRegistry struct {
-	Models []ModelEntry `json:"models"`
+	// Families maps a runtime name to the vendor family its models come from. It is the one
+	// vendor-family table: the daemon's checker-independence check reads it, and the control
+	// plane passes it to the kernel with every pre-check.
+	Families map[string]string `json:"families"`
+	Models   []ModelEntry      `json:"models"`
 }
 
 //go:embed models.json
@@ -101,6 +105,23 @@ func (r *ModelRegistry) Admit(model, harness, grade string) (ModelEntry, error) 
 	return e, nil
 }
 
+// DatedSnapshot reports whether name is the pinned id with a release date appended
+// (<id>-YYYYMMDD). The vendor's stream names the dated snapshot that the pinned name serves:
+// a Claude Code check pinned to claude-haiku-4-5 reports claude-haiku-4-5 in its init line and
+// claude-haiku-4-5-20251001 on every message. A shorter alias or another model never matches.
+func (e ModelEntry) DatedSnapshot(name string) bool {
+	rest, ok := strings.CutPrefix(name, e.ID+"-")
+	if !ok || len(rest) != 8 {
+		return false
+	}
+	for _, r := range rest {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // AcceptObserved requires every stream model to be one of the entry's names,
 // and requires the pinned id itself to appear. An alias or a second model is
 // provenance unknown.
@@ -114,7 +135,7 @@ func (e ModelEntry) AcceptObserved(observed []string) error {
 	}
 	seen := false
 	for _, n := range observed {
-		if !allowed[n] {
+		if !allowed[n] && !e.DatedSnapshot(n) {
 			return fmt.Errorf("the stream named %q, which is outside the pinned model, so provenance is unknown and the check cannot count", n)
 		}
 		if n == e.ID {
@@ -149,6 +170,9 @@ func CheckerAdmissionJob(job *Job, cmd *exec.Cmd, artifact *Digest) error {
 		return err
 	}
 	if err := delegationDisabled(harness, cmd.Args); err != nil {
+		return err
+	}
+	if err := ephemeralOrIsolated(harness, cmd.Args, cmd.Env); err != nil {
 		return err
 	}
 	reg, err := DefaultModels()
@@ -372,6 +396,36 @@ func delegationDisabled(harness string, args []string) error {
 		}
 		if !slices.Contains(args, "--ignore-user-config") {
 			return errors.New("a counted check must ignore user config")
+		}
+	}
+	return nil
+}
+
+// ephemeralOrIsolated: a counted Codex check records no session (--ephemeral) unless it runs with
+// its own disposable CODEX_HOME, which is never the user's real login folder. A check that records
+// a session in the real one cannot count.
+func ephemeralOrIsolated(harness string, args, env []string) error {
+	a, ok := AdapterFor(harness)
+	if !ok || !slices.Contains(a.Capabilities().ConfigIsolation, "--ephemeral") || slices.Contains(args, "--ephemeral") {
+		return nil
+	}
+	name := isolatedLoginHomeEnv(harness)
+	home := ""
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == name && name != "" {
+			home = v
+		}
+	}
+	if home == "" || !filepath.IsAbs(home) {
+		return errors.New("a counted check without --ephemeral needs its own disposable login home, so the check cannot count")
+	}
+	if u, err := os.UserHomeDir(); err == nil {
+		if real, ok := a.(interface {
+			LoginDir(string, func(string) string) string
+		}); ok {
+			if within(home, real.LoginDir(u, os.Getenv)) {
+				return errors.New("a counted check without --ephemeral would record its session in the real login folder, so the check cannot count")
+			}
 		}
 	}
 	return nil

@@ -74,6 +74,14 @@ type Workspace struct {
 	// RunHome is a per-run home folder a runtime starts with (HOME), outside the workspace and
 	// so not writable by its agent. The daemon removes it after the run.
 	RunHome string
+	// IsolatedLoginHome is a per-run, disposable copy of a self-confined checker's login home
+	// (macOS Codex: CODEX_HOME), in a private folder outside every path the agent may write.
+	// It holds only a copy of the credential file and what the CLI records during the run (its
+	// session rollout, which names the model). The agent's commands are denied its whole folder, and the
+	// daemon removes it after the run.
+	IsolatedLoginHome string
+	// CredentialCopy records the host sign-in file copied into IsolatedLoginHome.
+	CredentialCopy *credentialCopy
 	// RunRoot is a per-run folder a runtime's workspace was made in (workspaceRooter). It holds
 	// only this run's workspace and run home, and the daemon removes it after the run.
 	RunRoot string
@@ -83,6 +91,11 @@ type Workspace struct {
 	// Seccomp is the Unix-socket filter passed to bubblewrap. The daemon closes
 	// it after the run. It is nil when the platform has no seccomp filter.
 	Seccomp *os.File
+	// ownDir is the run folder this daemon made for the run (WorkspaceDir under the daemon home
+	// or the checker root). Only Prepare and prepareCheckerIn set it, and never for a checkout,
+	// so it never names a user's own folder. The daemon removes it once the completion is in
+	// the outbox.
+	ownDir string
 }
 
 // WorkspaceDir returns <root>/work/<package_id>/r<rev>/<role>-<round>-<runid>. Every segment
@@ -197,6 +210,7 @@ func Prepare(root string, job *Job) (*Workspace, error) {
 		if err := os.RemoveAll(dir); err != nil {
 			return nil, fmt.Errorf("clear workspace: %w", err)
 		}
+		ws.ownDir = dir
 	}
 	prepared := false
 	defer func() {

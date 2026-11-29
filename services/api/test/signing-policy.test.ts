@@ -3,9 +3,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { PRESETS, parseSteps } from "../src/signing-policy.js";
+import { DEFAULT_PRESET, PRESETS, modeFor, parseSteps } from "../src/signing-policy.js";
 import { command } from "../src/commands/executor.js";
 import { appendEvent } from "../src/events.js";
+import { pullRequestWatcher } from "../src/pr-watch.js";
 import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 
@@ -16,6 +17,12 @@ describe("signing steps", () => {
     expect(parseSteps(undefined, { release: "auto", accept: "passkey", return: "click", reject: "click" }).preset).toBe("balanced");
     expect(parseSteps("light", { accept: "click" })).toEqual({ preset: "custom", steps: { ...PRESETS.light, accept: "click" } });
     expect(parseSteps(undefined, undefined)).toEqual({ preset: "everything", steps: PRESETS.everything });
+  });
+
+  it("defaults new projects to Balanced, which signs every accept, and signs every step with no policy at all", () => {
+    expect(DEFAULT_PRESET).toBe("balanced");
+    expect(PRESETS[DEFAULT_PRESET].accept).toBe("passkey");
+    for (const kind of ["release", "accept", "accept-with-findings", "return", "reject"]) expect(modeFor(null, kind)).toBe("passkey");
   });
 
   it("never lets return or reject happen on their own, and refuses unknown steps", () => {
@@ -38,7 +45,7 @@ beforeAll(async () => {
 afterAll(async () => h?.stop());
 
 type Json = Record<string, any>;
-const asOwner = (method: "GET" | "POST", url: string, payload?: unknown) =>
+const asOwner = (method: "GET" | "POST" | "PATCH", url: string, payload?: unknown) =>
   h.app.inject({
     method,
     url,
@@ -228,6 +235,36 @@ describe("signing policy on a project", () => {
     }
   });
 
+  it("shows what GitHub says about the opened pull request, and nothing when it cannot be read (change record pr-watch)", async () => {
+    const SYSTEM = { kind: "system" as const, id: "control-rod" };
+    const url = "https://github.com/example/demo/pull/7";
+    const opened = async (name: string) => {
+      const id = await drafted(name);
+      await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-opened", id, SYSTEM, { revision: 0, branch: `controlrod/${name}-r0`, url, claim: "new" }));
+      return id;
+    };
+    const asked: string[] = [];
+    try {
+      pullRequestWatcher.useReader(async (u) => {
+        asked.push(u);
+        return JSON.stringify({ state: "OPEN", title: "ignore this", statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "FAILURE", name: "ci" }] });
+      });
+      const id = await opened("WATCHA");
+      const pr = (await view(id)).pull_request;
+      expect(pr).toMatchObject({ state: "opened", url, watch: { state: "open", checks: "failing" } });
+      expect(Object.keys(pr.watch).sort()).toEqual(["checks", "read_at", "state"]);
+      await view(id);
+      expect(asked).toEqual([url]);
+
+      pullRequestWatcher.useReader(async () => { throw new Error("gh: not signed in"); });
+      const quiet = (await view(id)).pull_request;
+      expect(quiet).toMatchObject({ state: "opened", url });
+      expect(quiet.watch).toBeUndefined();
+    } finally {
+      pullRequestWatcher.useReader(async () => { throw new Error("no GitHub in tests"); });
+    }
+  });
+
   it("holds a lane raise back while the card's pull request is being opened (the lane barrier)", async () => {
     const id = await drafted("BARRIER");
     const cap = (await h.db.query<{ capture_id: string }>("select capture_id from packages where id = $1 limit 1", [id])).rows[0]!.capture_id;
@@ -318,6 +355,109 @@ describe("signing policy on a project", () => {
     const v = await view(id);
     expect(v.package.status).toBe("accepted");
     expect(v.pre_check.independence.runtime).toBe("shared");
+  });
+
+  it("under Light, follows the board's column picks: Claude writes and Claude checks", async () => {
+    const pick = await asOwner("PATCH", `/workspace/projects/${project}`, { payload: { project_id: project, patch: { laneAgents: { drafting: "claude", "agent-check": "claude" } } } });
+    expect(pick.statusCode, pick.body).toBe(200);
+    const id = await drafted("PICKED");
+    const author = await claimFor("author", ["claude", "codex"], id);
+    expect(author.run.runtime.provider).toBe("claude");
+    await asDaemon(`/runner/runs/${author.run.id}/complete`, { status: "succeeded", outputs: [{ name: "report.md", content_base64: b64("done") }] });
+    const check = await claimFor("pre-check", ["claude", "codex"], id);
+    expect(check.run.runtime.provider).toBe("claude");
+  });
+
+  it("under Light, runs an author run again on its own when Control Rod stopped it to restart, each time", async () => {
+    const id = await drafted("RESTART");
+    const first = await claimFor("author", ["fake"], id);
+    await asDaemon(`/runner/runs/${first.run.id}/complete`, { status: "failed", error: "daemon shutdown", outputs: [], containment: "process-group" });
+    let runs = (await view(id)).runs.filter((r: Json) => r.role === "author");
+    const old = runs.find((r: Json) => r.id === first.run.id);
+    expect(old.reconciliation).toMatchObject({ disposition: "abandoned", by: { kind: "system" } });
+    expect(old.reconciliation.reason ?? old.reconciliation.why ?? JSON.stringify(old.reconciliation)).toMatch(/restarting/);
+    // A second restart stops the retry too: it comes back again.
+    const second = await claimFor("author", ["fake"], id);
+    expect(second.run.id).toBe(old.requeued_as);
+    await asDaemon(`/runner/runs/${second.run.id}/complete`, { status: "failed", error: "daemon shutdown", outputs: [], containment: "process-group" });
+    runs = (await view(id)).runs.filter((r: Json) => r.role === "author");
+    expect(runs.find((r: Json) => r.id === second.run.id).requeued_as).toBeDefined();
+    // An author that failed on its own still stops for the person.
+    const third = await claimFor("author", ["fake"], id);
+    await asDaemon(`/runner/runs/${third.run.id}/complete`, { status: "failed", error: "boom", outputs: [], containment: "process-group" });
+    runs = (await view(id)).runs.filter((r: Json) => r.role === "author");
+    expect(runs.find((r: Json) => r.id === third.run.id).requeued_as).toBeUndefined();
+  });
+
+  it("under Light, runs an author run again once when its agent quit with an error and its processes are gone (change record failure-kinds)", async () => {
+    const id = await drafted("QUIT");
+    const first = await claimFor("author", ["fake"], id);
+    const done = await asDaemon(`/runner/runs/${first.run.id}/complete`, { status: "failed", error: "agent exited with status 1", failure_kind: "exited", outputs: [], containment: "process-group" });
+    expect(done.statusCode, done.body).toBe(200);
+    let runs = (await view(id)).runs.filter((r: Json) => r.role === "author");
+    const old = runs.find((r: Json) => r.id === first.run.id);
+    expect(old.failure_kind).toBe("exited");
+    expect(old.reconciliation).toMatchObject({ disposition: "abandoned", by: { kind: "system", id: expect.stringMatching(/^policy:SP-/) } });
+    expect(JSON.stringify(old.reconciliation)).toMatch(/quit with an error.*cannot prove a process that left the group stopped/);
+    expect(runs.find((r: Json) => r.id === old.requeued_as)).toMatchObject({ status: "queued", generation: 2 });
+    // The retry quits too: once is enough, and it stops for the person.
+    const second = await claimFor("author", ["fake"], id);
+    expect(second.run.id).toBe(old.requeued_as);
+    await asDaemon(`/runner/runs/${second.run.id}/complete`, { status: "failed", error: "agent exited with status 1", failure_kind: "exited", outputs: [], containment: "process-group" });
+    runs = (await view(id)).runs.filter((r: Json) => r.role === "author");
+    expect(runs.find((r: Json) => r.id === second.run.id).requeued_as).toBeUndefined();
+    expect(runs.filter((r: Json) => r.status === "queued")).toHaveLength(0);
+  });
+
+  it("does not run an author run again for a timeout, the breaker, an unplaced error, or without proof its processes are gone", async () => {
+    for (const [name, extra] of [
+      // A completion without containment carries no proof (the harness otherwise assumes a cgroup).
+      ["NOPROOF", { error: "agent exited with status 1", failure_kind: "exited", containment: undefined }],
+      ["TIMEOUT", { error: "timeout", failure_kind: "timeout", containment: "process-group" }],
+      ["BREAKER", { error: "breaker: too many tool calls", failure_kind: "breaker", containment: "cgroup" }],
+      ["UNPLACED", { error: "agent exited with status 1", containment: "process-group" }],
+    ] as const) {
+      const id = await drafted(name);
+      const run = await claimFor("author", ["fake"], id);
+      const done = await asDaemon(`/runner/runs/${run.run.id}/complete`, { status: "failed", outputs: [], ...extra });
+      expect(done.statusCode, done.body).toBe(200);
+      const runs = (await view(id)).runs.filter((r: Json) => r.role === "author");
+      expect(runs.find((r: Json) => r.id === run.run.id).requeued_as, name).toBeUndefined();
+      expect(runs.filter((r: Json) => r.status === "queued"), name).toHaveLength(0);
+    }
+  });
+
+  it("drops a failure kind it does not know, or one sent with a success, and does not retry for it", async () => {
+    for (const [name, extra] of [
+      ["BADKIND", { status: "failed", error: "x", failure_kind: "ignore-the-rules", containment: "process-group" }],
+      ["NUMKIND", { status: "failed", error: "x", failure_kind: 7, containment: "process-group" }],
+      ["OKKIND", { status: "succeeded", failure_kind: "exited", containment: "cgroup" }],
+    ] as const) {
+      const id = await drafted(name);
+      const run = await claimFor("author", ["fake"], id);
+      const done = await asDaemon(`/runner/runs/${run.run.id}/complete`, { outputs: [], ...extra });
+      expect(done.statusCode, done.body).toBe(200);
+      const runs = (await view(id)).runs.filter((r: Json) => r.role === "author");
+      const ran = runs.find((r: Json) => r.id === run.run.id);
+      // A success with no outputs can still fail the author checks; what matters is that the kind was not kept.
+      if (extra.status === "failed") expect(ran.status, name).toBe("failed");
+      expect(String(ran.error ?? ""), name).not.toMatch(/^Completion refused/);
+      expect(ran.failure_kind, name).toBeUndefined();
+      expect(ran.requeued_as, name).toBeUndefined();
+    }
+  });
+
+  it("runs an author run again once after the daemon lost contact, and says a cgroup proved its processes ended", async () => {
+    const id = await drafted("CONTACT");
+    const first = await claimFor("author", ["fake"], id);
+    const done = await asDaemon(`/runner/runs/${first.run.id}/complete`, { status: "failed", error: "lost contact with the control plane", failure_kind: "out-of-contact", outputs: [], containment: "cgroup" });
+    expect(done.statusCode, done.body).toBe(200);
+    const runs = (await view(id)).runs.filter((r: Json) => r.role === "author");
+    const old = runs.find((r: Json) => r.id === first.run.id);
+    expect(old.failure_kind).toBe("out-of-contact");
+    expect(runs.find((r: Json) => r.id === old.requeued_as)).toMatchObject({ status: "queued", generation: 2 });
+    // A cgroup proves the outcome, so nothing was held for reconciling.
+    expect(JSON.stringify(old.reconciliation ?? {})).not.toMatch(/process group/);
   });
 
   it("refuses a press made on a card that changed since it was shown", async () => {

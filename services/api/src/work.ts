@@ -19,20 +19,27 @@ import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScramm
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
 import { bindingSentence } from "./binding.js";
-import { RULES, briefHeader, composeBrief, nuclearProStageSkillsSection } from "./brief.js";
-import { loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
+import { FOCUS_WRITING, RULES, briefHeader, composeBrief, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
+import { type NuclearPack, loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
 import { type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
+import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, diffLaneFromUpstream, mergeLaneUpdate, syncStageSkillsFromLaneUpdate, validateWorkflowSpec } from "./workflow-spec.js";
+import { loadSavedWorkflowSpec } from "./workflow-routes.js";
 import { Refusal } from "./refusal.js";
-import { bindCheckout, publishCheckout } from "./repos.js";
+import { bindCheckout, publishCheckout, readPullRequestHead } from "./repos.js";
+import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
+import { CHANGE_PATCH, changePatches, changedRepoFiles, patchFiles } from "./change-files.js";
+import { pullRequestWatcher } from "./pr-watch.js";
 import { ACTION_ROLES, type SignerAction, highConsequence, holdsHardwareKey, lockSigner, needsOf, requireAuthority, requireHardwareKey, signingGaps } from "./authority.js";
 import { teach } from "./refusals.js";
 import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, RUNNABLE, activePin, recordProbes } from "./runtimes.js";
-import { benchedRuntimes } from "./setup.js";
+import { exhaustedAgents, usageHoldReason } from "./usage-limits.js";
+import { benchedRuntimes, setupView } from "./setup.js";
 import { projectDefaultLane, projectRuntimePrefs } from "./workspace-projects.js";
 import { currentCredential, ownerOf } from "./tenancy.js";
 import { type SigningPolicy, governingPolicy, modeFor, policyRef } from "./signing-policy.js";
 import { checkerModelAdmitted, countedProvider, defaultCheckerModel, verifyCountedAttestation } from "./run-attestation.js";
+import { mayBeSameRuntime, vendorFamilies } from "./vendor-families.js";
 import { type Action, type KernelOutcome, type RuntimeIdentity, type Status, decide, digest } from "./kernel.js";
 import {
   PACKAGE_ATTEMPT_LIMIT,
@@ -68,6 +75,10 @@ export interface WorkConfig {
    * that do not set it open nothing.
    */
   publish?: (packageId: string, revision: number) => void;
+  /**
+   * Called after a commit that changes sign-off. The app sets it; tests that do not set it post nothing.
+   */
+  signOff?: (packageId: string, revision: number, reason: "reject" | "return" | "in-work" | "pre-check" | "head", sha: string) => void;
   ajv: Ajv2020;
   /** Seconds a claim lasts without a heartbeat before the sweep marks the run lost. */
   leaseSeconds?: number;
@@ -348,7 +359,7 @@ async function provenanceLane(c: Tx, cfg: WorkConfig, ref: Ref, seen = new Set<s
 
 /** Records once, on the run and in the log, why a run waits; repeated scans add nothing. */
 /** Why a queued run is held, as a code, so the Inbox can route it to whoever may resolve it. */
-type WaitingCause = "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox";
+type WaitingCause = "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit";
 
 /**
  * Clears a hold whose cause no longer applies, so a stale reason never masks the next one (or
@@ -465,17 +476,7 @@ function findingDetail(f: Json): Json {
   return out;
 }
 
-/** The files a unified diff touches, in order, from its `diff --git` and `+++`/`---` headers. */
-export function patchFiles(patch: string): string[] {
-  const seen = new Set<string>();
-  for (const line of patch.split(/\r?\n/)) {
-    const git = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
-    if (git) { seen.add(git[2]!); if (git[1] !== git[2]) seen.add(git[1]!); continue; }
-    const hdr = /^(?:\+\+\+|---) [ab]\/(.+?)(?:\t.*)?$/.exec(line);
-    if (hdr) seen.add(hdr[1]!);
-  }
-  return [...seen];
-}
+export { CHANGE_PATCH, changePatches, patchFiles } from "./change-files.js";
 
 /**
  * For a card on a repository checkout, the pull request is built from the bound commit plus the
@@ -484,13 +485,15 @@ export function patchFiles(patch: string): string[] {
  * coming back inconclusive.
  */
 async function wholeChangeSection(c: Tx, captureId: string | null | undefined, delivered: { name: string; bytes: Buffer }[]): Promise<string | null> {
-  const patches = delivered.filter((o) => /\.(patch|diff)$/i.test(o.name));
-  if (patches.length !== 1 || !captureId) return null;
+  const picked = changePatches(delivered, (o) => patchFiles(o.bytes.toString("utf8")));
+  if (!("use" in picked) || picked.use.length === 0 || !captureId) return null;
+  const patches = picked.use;
   const cap = await c.query<{ checkout: boolean }>("select (body ? 'checkout') as checkout from captures where id = $1", [captureId]);
   if (!cap.rows[0]?.checkout) return null;
-  const files = patchFiles(patches[0]!.bytes.toString("utf8"));
+  const files = [...new Set(patches.flatMap((p) => patchFiles(p.bytes.toString("utf8"))))];
   const list = files.length ? files.map((f) => `- \`${f}\``).join("\n") : "- (no files)";
-  return `## The whole change\n\nControl Rod opens the pull request from the checked-out commit plus inputs/deliverables/${patches[0]!.name} and nothing else, so that patch is the complete change to the repository. Every file and line it does not touch stays exactly as it is. It touches:\n\n${list}\n\nJudge any criterion about other files or lines staying unchanged from this: it is met when the patch touches nothing beyond what the card asked for.\n`;
+  const named = patches.map((p) => `inputs/deliverables/${p.name}`).join(" and ");
+  return `## The whole change\n\nControl Rod opens the pull request from the checked-out commit plus ${named} and nothing else, so ${patches.length > 1 ? "those patches are" : "that patch is"} the complete change to the repository. Every file and line it does not touch stays exactly as it is. It touches:\n\n${list}\n\nJudge any criterion about other files or lines staying unchanged from this: it is met when the patch touches nothing beyond what the card asked for.\n`;
 }
 
 /** The union of the files a fix may change, from the findings that name any. Sorted. */
@@ -538,7 +541,9 @@ async function scopeDrift(q: Db | Tx, id: string, rev: number, round: number, au
   const prev = await succeededAuthorRun(q, id, rev, round - 1);
   const cur = authorRunId ? { id: authorRunId } : await succeededAuthorRun(q, id, rev, round);
   if (!prev || !cur) return null;
-  const outside = outsideScope(changedPaths(await outputDigestsOf(q, prev.id), await outputDigestsOf(q, cur.id)), scope);
+  // Compare what each round changed in the repository: per file of the patch on a checkout card,
+  // otherwise by output name (change-files.ts).
+  const outside = outsideScope(changedRepoFiles(await outputsOf(q, prev.id), await outputsOf(q, cur.id)), scope);
   return { round, scope_paths: scope, outside };
 }
 
@@ -803,6 +808,11 @@ async function queueRun(c: Tx, cfg: WorkConfig, packageId: string, revision: num
   }
   if (queuedDigest) await c.query("insert into checker_queued_digests (run_id, deliverable_digest) values ($1, $2)", [run.id, queuedDigest]);
   await appendEvent(c, "run.queued", run.id, SYSTEM, { package: packageId, role, round });
+  if (cfg.signOff && (role === "author" || role === "pre-check")) {
+    const signOff = cfg.signOff;
+    const reason = role === "author" ? "in-work" : "pre-check";
+    afterCommit(c, () => signOff(packageId, revision, reason, checkout && typeof checkout === "object" && "head" in checkout && typeof checkout.head === "string" ? checkout.head : ""));
+  }
   return run;
 }
 
@@ -890,9 +900,9 @@ function identityOf(run: Json, trace?: Json): RuntimeIdentity {
   };
 }
 
-/** Same rule as the kernel's: the same provider is the same runtime, whatever the models. For the record only. */
-function mayBeSameRuntime(a: RuntimeIdentity, b: RuntimeIdentity): boolean {
-  return a.provider.trim().toLowerCase() === b.provider.trim().toLowerCase();
+/** The kernel's rule: the same provider or vendor family may be the same runtime, whatever the models. For the record only. */
+function sharesRuntime(a: RuntimeIdentity, b: RuntimeIdentity): boolean {
+  return mayBeSameRuntime(a.provider, b.provider);
 }
 
 type ProjectRuntimePrefs = {
@@ -1194,7 +1204,17 @@ async function resolveNuclear(c: Tx, cfg: WorkConfig, run: Json, body: Json): Pr
   const project = typeof body.project === "string"
     ? (await c.query<{ body: Json }>("select body from projects where id = $1", [body.project])).rows[0]?.body ?? null
     : null;
-  const resolved = resolveContextProfile(body, project);
+  let resolved = resolveContextProfile(body, project);
+  if (resolved.profile !== "nuclear") {
+    const spec = await resolveSavedWorkflowSpec(c, run, body);
+    if (spec?.contextDepth === "nuclear") {
+      resolved = {
+        profile: "nuclear",
+        locked: false,
+        reason: `Workflow spec "${spec.name}" sets Nuclear context depth`,
+      };
+    }
+  }
   if (resolved.profile !== "nuclear") return { resolved, clusters: [], pack: null };
   const asked = readRoleTools(roleToolText(cfg, run, body));
   const clusters = selectClusters({
@@ -1250,18 +1270,81 @@ async function nuclearContext(c: Tx, cfg: WorkConfig, run: Json, body: Json): Pr
   return { ...nuclearBriefSections(n.pack, n.clusters, run.role, body.rigor_mode, n.resolved.reason), profile: "nuclear" };
 }
 
+type SkillVersionRecord = {
+  lane: string;
+  skill: string;
+  commit: string;
+  digest: string;
+  forked: boolean;
+  agent: string | null;
+};
+
 type WorkflowResolution = {
   resolved: ReturnType<typeof resolveWorkflow>;
   packs: WorkflowPacks;
   problem?: string;
+  spec?: WorkflowSpecV1;
+  nuclearPack?: NuclearPack | null;
+  stageSkills?: SkillBlockSpec[];
+  skillVersions?: SkillVersionRecord[];
+  nuclearLaneModified?: { modified: boolean; diff?: LaneDiff };
+  autoUpdatedLanes?: { laneId: string; summary: string }[];
 };
 
-/**
- * The workflow a run resolves to and, for a pack workflow, the loaded and verified packs, or why
- * they could not be loaded. A package run reads its card and project; an intake run reads only the
- * tag line in its capture (`body` is undefined), because no agent has drafted anything yet. The
- * playbook reads no pack.
- */
+function specStagesForRole(spec: WorkflowSpecV1, role: string) {
+  if (role === "intake") return spec.stages.filter((s) => s.role === "intake");
+  if (role === "author") return spec.stages.filter((s) => s.role === "author");
+  if (role === "pre-check" || role === "checker") {
+    return spec.stages.filter((s) => s.role === "pre-check" || s.isBlindChecker === true);
+  }
+  return [];
+}
+
+function specStageAgent(spec: WorkflowSpecV1 | null, role: string): string | undefined {
+  if (!spec) return undefined;
+  for (const st of specStagesForRole(spec, role)) {
+    for (const block of st.skills) {
+      if (typeof block.agent === "string" && block.agent.trim()) {
+        return block.agent.trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+async function resolveSavedWorkflowSpec(c: Tx, run: Json, body: Json | undefined): Promise<WorkflowSpecV1 | null> {
+  if (run.role === "intake") {
+    const capOwner = await ownerOf(c, "capture", String(run.package_id));
+    const cap = (await c.query<{ body: Json }>("select body from captures where id = $1", [run.package_id])).rows[0]?.body;
+    const named = captureProject(cap?.text);
+    if (named) {
+      const all = (await c.query<{ id: string; org_id: string }>(
+        `select p.id, p.org_id from projects p
+           join object_owners o on o.object_kind = 'capture' and o.object_id = $1 and o.org_id = p.org_id
+          where p.id = $2 or p.body->>'name' = $2`, [run.package_id, named])).rows;
+      const byId = all.filter((r) => r.id === named);
+      const rows = byId.length ? byId : all;
+      if (rows.length === 1) {
+        const projSpec = await loadSavedWorkflowSpec(c, rows[0]!.org_id, "project", rows[0]!.id);
+        if (projSpec) return projSpec;
+      }
+    }
+    if (capOwner) {
+      return loadSavedWorkflowSpec(c, capOwner.org_id, "default", "default");
+    }
+    return null;
+  }
+  const owner = await ownerOf(c, "package", String(run.package_id));
+  if (!owner) return null;
+  const pkgSpec = await loadSavedWorkflowSpec(c, owner.org_id, "package", String(run.package_id));
+  if (pkgSpec) return pkgSpec;
+  if (typeof body?.project === "string" && body.project) {
+    const projSpec = await loadSavedWorkflowSpec(c, owner.org_id, "project", body.project);
+    if (projSpec) return projSpec;
+  }
+  return loadSavedWorkflowSpec(c, owner.org_id, "default", "default");
+}
+
 /**
  * The workflow an intake run follows: the request's own `[workflow:...]` tag; else the default of the
  * project its tag line names, found in the capture's own organization by id or exact name; else the
@@ -1287,6 +1370,137 @@ async function intakeWorkflow(c: Tx, captureId: string, text: unknown): Promise<
 }
 
 async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json | undefined): Promise<WorkflowResolution> {
+  // Check for a saved declarative WorkflowSpecV1 first (package -> project -> default scope).
+  const rawSpec = await resolveSavedWorkflowSpec(c, run, body);
+  if (rawSpec) {
+    let spec = rawSpec;
+    const resolved: ReturnType<typeof resolveWorkflow> = {
+      workflow: spec.preset === "custom" ? "playbook" : spec.preset,
+      reason: `Workflow spec "${spec.name}" (v${spec.schema_version})`,
+    };
+
+    // On-start check for lanes with auto-update policy (never background timers/cron).
+    const autoUpdatedLanes: { laneId: string; summary: string }[] = [];
+    const autoBuiltinLanes = spec.lanes.filter((l) => l.enabled && l.updatePolicy === "auto" && l.source.type === "builtin");
+    if (autoBuiltinLanes.length > 0) {
+      const diskCatalog = buildCatalog(cfg.root);
+      const byId = new Map([...diskCatalog.workflowLanes, ...diskCatalog.contextLanes].map((l) => [l.id, l]));
+      const nextLanes = [...spec.lanes];
+      let nextStages = spec.stages;
+      for (let i = 0; i < nextLanes.length; i++) {
+        const lane = nextLanes[i]!;
+        if (!lane.enabled || lane.updatePolicy !== "auto" || lane.source.type !== "builtin") continue;
+        const cat = byId.get(lane.id);
+        if (!cat || cat.packError) continue;
+        if (cat.source.commit === lane.source.commit && cat.source.digest === lane.source.digest) continue;
+        const merged = mergeLaneUpdate(lane, {
+          commit: cat.source.commit,
+          digest: cat.source.digest,
+          skills: cat.nativeSkills,
+        });
+        if (merged.status === "conflict_paused") {
+          return {
+            resolved,
+            packs: {},
+            spec,
+            problem: `auto-update paused for review on forked lane "${lane.name}": ${merged.summary}`,
+          };
+        }
+        if (merged.status === "updated") {
+          nextLanes[i] = merged.lane;
+          nextStages = syncStageSkillsFromLaneUpdate(nextStages, merged.lane);
+          autoUpdatedLanes.push({ laneId: lane.id, summary: merged.summary });
+        }
+      }
+      if (autoUpdatedLanes.length > 0) {
+        spec = { ...spec, lanes: nextLanes, stages: nextStages };
+      }
+    }
+
+    const setup = await setupView(c);
+    const seated = setup.seats.filter((s) => s.seated).map((s) => s.runtime);
+    const councilAuthor = seated[0] ?? null;
+    const councilChecker = councilAuthor ? (seated.find((r) => r !== councilAuthor) ?? null) : null;
+    const specCheck = validateWorkflowSpec(spec, { author: councilAuthor, checker: councilChecker, intake: councilAuthor });
+    if (!specCheck.valid) {
+      return {
+        resolved,
+        packs: {},
+        spec,
+        problem: specCheck.errors.map((e) => e.message).join("; "),
+      };
+    }
+
+    const laneById = new Map(spec.lanes.map((l) => [l.id, l]));
+    const stageSkills = specStagesForRole(spec, String(run.role)).flatMap((s) => s.skills);
+    const skillVersions: SkillVersionRecord[] = stageSkills.map((block) => {
+      const lane = laneById.get(block.packId);
+      const bare = block.skill.includes(":") ? block.skill.slice(block.skill.indexOf(":") + 1) : block.skill;
+      const entry = lane?.skills.find((e) => e.skill === block.skill || e.skill === bare);
+      return {
+        lane: block.packId,
+        skill: block.skill,
+        commit: lane?.source.commit ?? "unknown",
+        digest: entry?.digest ?? lane?.source.digest ?? "unknown",
+        forked: lane?.forked ?? false,
+        agent: block.agent ?? null,
+      };
+    });
+
+    // Check Nuclear lane modification status (both lane edits and stage-canvas edits)
+    const nuclearLane = spec.lanes.find((l) => l.id === "nuclear-grade" || l.nuclearRequired === true);
+    const stageNuclearModified = specCheck.warnings.some((w) => w.code === "nuclear_lane_modified");
+    let nuclearLaneModified: { modified: boolean; diff?: LaneDiff } = { modified: false };
+    if (nuclearLane && (spec.contextDepth === "nuclear" || nuclearLane.enabled)) {
+      const diff = diffLaneFromUpstream(nuclearLane);
+      nuclearLaneModified = {
+        modified: nuclearLane.forked || diff.modified || stageNuclearModified,
+        ...(diff.modified ? { diff } : {}),
+      };
+    } else if (stageNuclearModified) {
+      nuclearLaneModified = { modified: true };
+    }
+
+    // Validate Nuclear pack integrity when spec.contextDepth === "nuclear"
+    let nuclearPack: NuclearPack | null = null;
+    const needsNuclear = spec.contextDepth === "nuclear" || stageSkills.some((b) => b.packId === "nuclear-grade");
+    if (needsNuclear) {
+      if (nuclearLane?.packError) {
+        return { resolved, packs: {}, spec, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: `required Nuclear pack failed verification: ${nuclearLane.packError}` };
+      }
+      try {
+        nuclearPack = loadNuclearPack(join(cfg.root, "packs", "nuclear-grade"));
+        if (!nuclearPack) {
+          return { resolved, packs: {}, spec, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: "the nuclear-grade pack is not installed on this control plane" };
+        }
+      } catch (e) {
+        return { resolved, packs: {}, spec, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: (e as Error).message };
+      }
+    }
+
+    // Load any built-in workflow packs referenced by this stage's ordered skills
+    const packs: WorkflowPacks = {};
+    const neededBasePacks = new Set<PackWorkflow>();
+    for (const block of stageSkills) {
+      if (block.packId === "superpowers" || block.packId === "pocock") {
+        neededBasePacks.add(block.packId);
+      }
+    }
+    for (const packId of neededBasePacks) {
+      try {
+        const loaded = loadWorkflowPacks(join(cfg.root, "packs", "workflows"), packId);
+        if (!loaded[packId]) {
+          return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: `the ${packId} workflow pack is not installed on this control plane` };
+        }
+        packs[packId] = loaded[packId];
+      } catch (e) {
+        return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: (e as Error).message };
+      }
+    }
+
+    return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes };
+  }
+
   let resolved: ReturnType<typeof resolveWorkflow>;
   if (run.role === "intake") {
     const cap = (await c.query<{ body: Json }>("select body from captures where id = $1", [run.package_id])).rows[0]?.body;
@@ -1315,6 +1529,12 @@ async function workflowEvent(c: Tx, run: Json, n: WorkflowResolution) {
     package: run.package_id, role: run.role, workflow: n.resolved.workflow,
     ...(n.resolved.reason ? { reason: n.resolved.reason } : {}),
     pack_commits: workflowPackCommits(n.packs, n.resolved.workflow),
+    ...(n.spec ? {
+      spec_version: n.spec.schema_version,
+      skill_versions: n.skillVersions ?? [],
+      nuclear_lane_modified: n.nuclearLaneModified ?? { modified: false },
+      ...(n.autoUpdatedLanes?.length ? { auto_updated_lanes: n.autoUpdatedLanes } : {}),
+    } : {}),
     ...(n.problem ? { problem: n.problem } : {}),
   });
 }
@@ -1327,22 +1547,88 @@ async function workflowEvent(c: Tx, run: Json, n: WorkflowResolution) {
 async function blockedByWorkflowPack(c: Tx, cfg: WorkConfig, row: RunLike, body: Json | undefined): Promise<boolean> {
   const run = { ...row.body, id: row.id, package_id: row.package_id, role: row.role };
   const n = await resolveRunWorkflow(c, cfg, run, body);
-  if (n.resolved.workflow === "playbook" || !n.problem) return false;
+  if ((!n.spec && n.resolved.workflow === "playbook") || !n.problem) return false;
   await workflowEvent(c, run, n);
   await failQueuedRun(c, cfg, row,
-    `Not started: this ${row.role === "intake" ? "request" : "package"} runs the ${n.resolved.workflow} workflow${n.resolved.reason ? ` (${n.resolved.reason})` : ""}, but its pack could not be loaded: ${n.problem}`.slice(0, 2000));
+    `Not started: this ${row.role === "intake" ? "request" : "package"} runs the ${n.spec ? `workflow spec "${n.spec.name}"` : `${n.resolved.workflow} workflow`}${n.resolved.reason ? ` (${n.resolved.reason})` : ""}, but its pack could not be loaded: ${n.problem}`.slice(0, 2000));
   return true;
 }
 
 /**
+ * Composes brief sections and skill input files from a declarative WorkflowSpecV1's exact ordered
+ * stage skills (supporting built-in workflow packs, Nuclear pack skills, and custom/git-url lanes).
+ */
+function specWorkflowBriefSections(n: WorkflowResolution, role: string): { sections: string[]; inputs: Input[] } {
+  const spec = n.spec!;
+  const ordered = n.stageSkills ?? [];
+  const laneById = new Map(spec.lanes.map((l) => [l.id, l]));
+  const lines = [
+    `## Workflow Spec: ${spec.name} (v${spec.schema_version})`,
+    `Preset: ${spec.preset} | Context depth: ${spec.contextDepth} | Stage role: ${role}`,
+    "",
+  ];
+  if (ordered.length > 0) {
+    lines.push("Ordered stage skills (read from `inputs/workflow/<pack>/<skill>/`):");
+    ordered.forEach((b, i) => {
+      const lane = laneById.get(b.packId);
+      const commit = lane?.source.commit ? ` (${lane.source.commit.slice(0, 12)})` : "";
+      lines.push(`${i + 1}. \`${b.packId}:${b.skill}\`${b.label ? ` — ${b.label}` : ""}${commit}${b.agent ? ` [agent: ${b.agent}]` : ""}`);
+    });
+    lines.push("");
+  }
+  if (n.nuclearLaneModified?.modified) {
+    lines.push("> Note: The Nuclear-Grade lane in this workflow spec was modified from upstream; this run records the diff.");
+    lines.push("");
+  }
+
+  const inputs: Input[] = [];
+  const addedPaths = new Set<string>();
+  const pushInput = (name: string, bytes: Buffer) => {
+    if (addedPaths.has(name)) return;
+    addedPaths.add(name);
+    inputs.push({ name, content_base64: bytes.toString("base64") });
+  };
+
+  for (const block of ordered) {
+    const bareSkill = block.skill.includes(":") ? block.skill.slice(block.skill.indexOf(":") + 1) : block.skill;
+    if (block.packId === "superpowers" || block.packId === "pocock") {
+      const files = n.packs[block.packId]?.skills[block.skill] ?? n.packs[block.packId]?.skills[bareSkill];
+      if (files) {
+        for (const f of files) pushInput(`workflow/${block.packId}/${bareSkill}/${f.name}`, f.bytes);
+      }
+    } else if (block.packId === "nuclear-grade") {
+      const bytes = n.nuclearPack?.skills[block.skill] ?? n.nuclearPack?.skills[bareSkill];
+      if (bytes) pushInput(`workflow/nuclear-grade/${bareSkill}/SKILL.md`, bytes);
+    } else {
+      const lane = laneById.get(block.packId);
+      const entry = lane?.skills.find((e) => e.skill === block.skill || e.skill === bareSkill);
+      const descriptor = [
+        `# ${block.label ?? block.skill}`,
+        `Pack: ${lane?.name ?? block.packId} (${block.packId})`,
+        `Commit: ${lane?.source.commit ?? "custom"}`,
+        `Digest: ${entry?.digest ?? lane?.source.digest ?? "unknown"}`,
+        ...(lane?.source.url ? [`Source: ${lane.source.url}`] : []),
+      ].join("\n") + "\n";
+      pushInput(`workflow/${block.packId}/${bareSkill}/SKILL.md`, Buffer.from(descriptor, "utf8"));
+    }
+  }
+
+  return { sections: [lines.join("\n")], inputs };
+}
+
+/**
  * The workflow context a run's brief carries: nothing at all under the playbook, so a playbook brief
- * is byte for byte what it was before workflows existed. For a pack workflow, the stage card goes in
- * the brief, the skills it names go in as inputs, and the choice is recorded on the run as a
- * run.workflow event. The claim already refused a run without a good pack; one that fails here (the
- * pack changed in between) throws, so the claim rolls back rather than launch without its card.
+ * is byte for byte what it was before workflows existed. For a pack workflow or saved WorkflowSpecV1,
+ * the stage card/ordered skills go in the brief, the skills go in as inputs, and the choice is
+ * recorded on the run as a run.workflow event.
  */
 async function workflowContext(c: Tx, cfg: WorkConfig, run: Json, body: Json | undefined): Promise<{ sections: string[]; inputs: Input[] }> {
   const n = await resolveRunWorkflow(c, cfg, run, body);
+  if (n.spec) {
+    if (n.problem) throw new Error(`workflow pack unavailable at launch: ${n.problem}`);
+    await workflowEvent(c, run, n);
+    return specWorkflowBriefSections(n, String(run.role));
+  }
   if (n.resolved.workflow === "playbook") return { sections: [], inputs: [] };
   if (n.problem) throw new Error(`workflow pack unavailable at launch: ${n.problem}`);
   await workflowEvent(c, run, n);
@@ -1364,6 +1650,8 @@ async function projectSetupOn(c: Tx, pkg: { id: string; body: Json }): Promise<b
 async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, hosts: string[]) {
   const inputs: Input[] = fakeScript(run, runtime);
   const header = briefHeader(run);
+  // The install's writing preference (Setup): Focus unless the person chose Standard.
+  const { writing } = await setupView(c);
   if (run.role === "intake") {
     const cap = await c.query<{ body: Json }>("select body from captures where id = $1", [run.package_id]);
     const capture = cap.rows[0] ? { ...cap.rows[0].body } : undefined;
@@ -1379,6 +1667,7 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
       ...workflow.sections,
       `## The request\n\n${capture?.text ?? ""}\n`,
       ...(isNuclearCapture ? [nuclearProStageSkillsSection("intake")] : []),
+      ...(writing === "standard" ? [] : [FOCUS_WRITING]),
       RULES,
     ].join("\n");
     inputs.push(...workflow.inputs);
@@ -1435,11 +1724,12 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
     if (run.round > 1) {
       const prevVer = await latestVerification(c, pkg.id, pkg.revision, run.round - 1);
       findings = prevVer?.body.findings ?? [];
-      extra.push(`## Findings to fix from the pre-check\n\n${JSON.stringify(findings, null, 2)}\n`);
+      inputs.push(file("findings.json", Buffer.from(JSON.stringify(findings, null, 2))));
+      extra.push(findingsSection(findings ?? []));
       const scope = fixScope(findings);
       if (scope.length)
         extra.push(
-          `## Scope of this fix\n\nChange only these files:\n\n${scope.map((p) => `- \`${p}\``).join("\n")}\n\nKeep every other file as it is in previous/. If the fix truly needs another file, change it and say why. Control Rod reports any file changed outside this list to the checker and on the card.\n`,
+          `## Scope of this fix\n\nChange only these files:\n\n${scope.map(scopePathItem).join("\n")}\n\nKeep every other file as it is in previous/. If the fix truly needs another file, change it and say why. Control Rod reports any file changed outside this list to the checker and on the card.\n`,
         );
       const prev = await c.query<{ id: string }>(
         "select id from runs where package_id = $1 and package_revision = $2 and role = 'author' and round = $3 and status = 'succeeded' order by created_at desc, id desc limit 1",
@@ -1467,6 +1757,7 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
     mode: typeof pkg.body.mode === "string" ? pkg.body.mode : undefined,
     contextProfile: nuclear.profile,
     role: run.role,
+    writing,
   });
   inputs.push(file("BRIEF.md", brief));
   // The role's qualified tools, and its network line only with the hosts the run's sandbox policy
@@ -1518,6 +1809,14 @@ export async function claim(
     // runtime can only make work wait; pickChecker still refuses the author's runtime.
     const benched = await benchedRuntimes(c);
     const runtimes = offered.filter((r) => !benched.has(r));
+    // Agents whose subscription limit is used up, until it resets (change record usage-hold). A run
+    // whose seat names one waits for the reset; a run whose pick was only the default order goes to
+    // an agent that is not used up, when one is offered. `honoured` says the person's seat decided it.
+    const spent = await exhaustedAgents(c);
+    const spareOf = (pick: string | null, honoured: boolean, repick: (left: string[]) => string | null, list: string[]) => {
+      if (!pick || !spent.has(pick) || honoured) return pick;
+      return repick(list.filter((r) => !spent.has(r))) ?? pick;
+    };
     // Scan the whole queue in pages, so work queued behind blocked or held runs is still found.
     // Keyset paging: rows this loop stops leave the queue, so an offset would skip work.
     let cursor: { at: string; id: string } | null = null;
@@ -1615,6 +1914,7 @@ export async function claim(
             ? ((await c.query<{ text: string | null }>("select body->>'text' as text from captures where id = $1", [pkg.capture_id])).rows[0]?.text ?? null)
             : null;
           const capPrefs = parseCaptureRuntimeTags(capText);
+          const pkgSpec = await resolveSavedWorkflowSpec(c, { package_id: row.package_id, role: row.role }, pkg.body);
           let runtime: string | null;
           let model: string | undefined;
           if (row.role === "pre-check") {
@@ -1622,9 +1922,15 @@ export async function claim(
             const a = await latestAuthorRun(c, pkg.id, pkg.revision);
             const authorRuntime = runtimeName(a?.body.runtime?.provider);
             const preferredChecker =
-              capPrefs.checker?.ecosystem ?? projPrefs?.laneAgents?.["agent-check"] ?? projPrefs?.checker;
+              capPrefs.checker?.ecosystem ??
+              specStageAgent(pkgSpec, "pre-check") ??
+              projPrefs?.laneAgents?.["agent-check"] ??
+              projPrefs?.checker;
             const samePicked = Boolean(preferredChecker) && runtimeName(preferredChecker) === authorRuntime && (await policySameAgentCheck(c, pkg)) !== null;
             runtime = pickChecker(offer, authorRuntime, verifiedOverride(row.body), preferredChecker, samePicked);
+            // Another independent agent only: a spent one is never swapped for the author's own.
+            runtime = spareOf(runtime, Boolean(preferredChecker) && runtimeName(preferredChecker) === runtime,
+              (left) => pickChecker(left, authorRuntime, false, preferredChecker, samePicked), offer);
             if (runtime) {
               model = resolveRunModel(runtime, capPrefs.checker, projPrefs?.checker, projPrefs?.checkerModel);
             }
@@ -1634,7 +1940,10 @@ export async function claim(
             }
           } else {
             const preferredAuthor =
-              capPrefs.author?.ecosystem ?? projPrefs?.laneAgents?.drafting ?? projPrefs?.author;
+              capPrefs.author?.ecosystem ??
+              specStageAgent(pkgSpec, "author") ??
+              projPrefs?.laneAgents?.drafting ??
+              projPrefs?.author;
             // A checkout run goes only to a runtime that can author in a checkout.
             const authors = row.body.checkout ? offer.filter((r) => CHECKOUT_AUTHORS.includes(r)) : offer;
             if (!authors.length && offer.length) {
@@ -1644,11 +1953,21 @@ export async function claim(
             }
             if (row.body.waiting_key === CHECKOUT_RUNTIME_KEY) await releaseHold(c, cfg, row, "sandbox");
             runtime = pickRuntime(authors, preferredAuthor);
+            runtime = spareOf(runtime, Boolean(preferredAuthor) && runtimeName(preferredAuthor) === runtime, (left) => pickRuntime(left), authors);
             if (runtime) {
               model = resolveRunModel(runtime, capPrefs.author, projPrefs?.author, projPrefs?.authorModel);
             }
           }
-          if (!runtime) continue;
+          if (!runtime) {
+            await releaseHold(c, cfg, row, "usage-limit");
+            continue;
+          }
+          const resets = spent.get(runtime);
+          if (resets) {
+            await holdRun(c, cfg, row, pkg.id, usageHoldReason(runtime, resets), "usage-limit", `usage-limit:${runtime}`);
+            continue;
+          }
+          await releaseHold(c, cfg, row, "usage-limit");
           if (row.role === "pre-check") {
             if (!model && countedProvider(runtime)) {
               model = defaultCheckerModel(runtime, needsOf(pkg.body).grade, reportedModels.get(runtime));
@@ -1731,8 +2050,16 @@ export async function claim(
           await holdRun(c, cfg, row, row.package_id, netIntake.held.slice(0, 300), "sandbox", `sandbox:intake:${capLane}`);
           continue;
         }
-        const runtime = pickRuntime(netIntake.offer);
+        const intakeSpec = await resolveSavedWorkflowSpec(c, { package_id: row.package_id, role: "intake" }, undefined);
+        const preferredIntake = specStageAgent(intakeSpec, "intake");
+        const runtime = spareOf(pickRuntime(netIntake.offer, preferredIntake), Boolean(preferredIntake), (left) => pickRuntime(left), netIntake.offer);
         if (!runtime) continue;
+        const intakeResets = spent.get(runtime);
+        if (intakeResets) {
+          await holdRun(c, cfg, row, row.package_id, usageHoldReason(runtime, intakeResets), "usage-limit", `usage-limit:${runtime}`);
+          continue;
+        }
+        await releaseHold(c, cfg, row, "usage-limit");
         // An intake run whose capture is tagged for a workflow needs that pack, or it fails here.
         if (await blockedByWorkflowPack(c, cfg, row, undefined)) continue;
         const budget = await reserveForRun(c, row, `intake-${runtime}`, ceiling);
@@ -2403,13 +2730,38 @@ async function policySameAgentCheck(c: Tx, pkg: Json): Promise<SigningPolicy | n
 /** The daemon's own words when it stops a run because it is shutting down (daemon/internal/runner errShutdown). */
 const DAEMON_SHUTDOWN = "daemon shutdown";
 
-async function retryFailedRun(c: Tx, cfg: WorkConfig, runId: string): Promise<void> {
+/**
+ * Failure kinds after which an author run gets one more try on its own, with what happened in
+ * words. Each is usually passing: the agent CLI quit with an error status (a dropped connection, a
+ * crash), or the daemon lost contact with the control plane and stopped the run. A timeout, the
+ * runaway breaker, a lost run, a failed result and the owner's stop are not retried: running again
+ * would likely end the same way, or the person chose it. Product default (change record failure-kinds).
+ */
+/** The FailureKind enum in spec/work.tsp. */
+const FAILURE_KINDS: ReadonlySet<unknown> = new Set(["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited"]);
+
+const AUTHOR_RETRY_KINDS: ReadonlyMap<string, string> = new Map([
+  ["exited", "quit with an error"],
+  ["out-of-contact", "was stopped when the daemon lost contact with Control Rod"],
+]);
+
+async function retryFailedRun(c: Tx, cfg: WorkConfig, runId: string, containment?: string): Promise<void> {
   const row = (await c.query<RunRow>("select * from runs where id = $1", [runId])).rows[0];
   if (!row || row.status !== "failed") return;
   // A check that failed, or any agent run Control Rod stopped itself while restarting (an update):
   // neither is the work's fault, so it runs again once on its own.
-  const shutdown = String(row.body.error ?? "").startsWith(DAEMON_SHUTDOWN);
-  if (row.role !== "pre-check" && !(row.role === "author" && shutdown)) return;
+  const kind: string | undefined = row.body.failure_kind;
+  const shutdown = kind === "shutdown" || String(row.body.error ?? "").startsWith(DAEMON_SHUTDOWN);
+  // An author whose agent failed in a way that is usually passing gets one more try too, but only
+  // when the daemon accounted for the run's processes (its group or scope is gone, or none started).
+  // A cgroup (cross-checked with the receipt on record) or no process proves every process ended. A
+  // process group cannot see a process that left it; the retry still runs (macOS has no stronger
+  // boundary) and its record says so.
+  const proven = provesEnded(row, { containment });
+  const grouped = !proven && (containment ?? row.body.receipt?.containment) === "process-group";
+  const passing = row.role === "author" && !shutdown && kind !== undefined && AUTHOR_RETRY_KINDS.has(kind)
+    && containment !== undefined && (proven || grouped);
+  if (row.role !== "pre-check" && !(row.role === "author" && (shutdown || passing))) return;
   // Once per run chain for a failure; every time for a restart, which is never the run's doing.
   if (row.body.requeued_as || row.body.stop_requested_at) return;
   if (!shutdown && ((row.body.generation ?? 1) !== 1 || row.body.requeue_of)) return;
@@ -2433,7 +2785,9 @@ async function retryFailedRun(c: Tx, cfg: WorkConfig, runId: string): Promise<vo
     await reconcileTx(c, cfg, row, "abandoned",
       shutdown
         ? `Control Rod stopped this run itself while restarting and ran it again once, under signing policy ${policy.id} v${policy.version}.`
-        : `Control Rod ran this failed check again once, under signing policy ${policy.id} v${policy.version}; a checker works read-only in its sandbox.`, by);
+        : passing
+          ? `The agent ${AUTHOR_RETRY_KINDS.get(kind!)}, and the daemon ${proven ? "proved every process of the run ended" : "stopped the run's process group (which cannot prove a process that left the group stopped)"}, so Control Rod ran it again once, under signing policy ${policy.id} v${policy.version}.`
+          : `Control Rod ran this failed check again once, under signing policy ${policy.id} v${policy.version}; a checker works read-only in its sandbox.`, by);
   }
   const fresh = (await c.query<RunRow>("select * from runs where id = $1", [runId])).rows[0]!;
   try {
@@ -2893,11 +3247,20 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
       if (final.branch !== row.body.checkout.branch) {
         throw new Refusal(400, "invalid-trace", "The checkout the daemon found after the run is on a different branch than the one frozen into the run");
       }
+      if (final.head !== row.body.checkout.head && cfg.signOff) {
+        const signOff = cfg.signOff;
+        const packageId = row.package_id;
+        const revision = row.package_revision;
+        afterCommit(c, () => signOff(packageId, revision, "head", typeof final.head === "string" ? final.head : ""));
+      }
     }
   }
   const finished = { ...row.body, status: body.status === "succeeded" ? "succeeded" : "failed", finished_at: now(), label: "Done" };
   delete finished.lease_expires_at;
   if (body.error) finished.error = String(body.error).slice(0, 2000);
+  // The daemon's own placing of the failure (spec FailureKind), never read from agent output.
+  // A kind this server does not know (a newer daemon) is dropped, never a reason to refuse the run.
+  if (FAILURE_KINDS.has(body.failure_kind) && body.status !== "succeeded") finished.failure_kind = body.failure_kind;
   if (body.status === "stopped") {
     if (row.body.stop_requested_at) {
       finished.status = "stopped";
@@ -2997,7 +3360,7 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
     else throw new Refusal(409,"unsupported-run-role","Unsupported completion role");
   }
   await recordCheckerAttempt(c, cfg.ajv, { ...row, status: finished.status, body: finished });
-  if (finished.status === "failed") await retryFailedRun(c, cfg, runId);
+  if (finished.status === "failed") await retryFailedRun(c, cfg, runId, body?.containment);
   const receipt = receiptOf(runId, key, finished.status, outputs);
   await c.query("update runs set completion_key = $2, receipt = $3 where id = $1", [runId, key, receipt]);
   return receipt;
@@ -3201,7 +3564,11 @@ async function finishAuthor(c: Tx, cfg: WorkConfig, row: Json, agent: Actor) {
   const pkg = await currentPackage(c, row.package_id, true);
   if (!pkg || pkg.revision !== row.package_revision) return;
   const preparation=await preparedExecutionGuard(c,cfg,pkg,row.body);
-  const next = kernel(decide({ status: pkg.status, action: "submit-output", actor_kind: "agent", actor_id: agent.id, ...(preparation?{preparation}:{}) }), "submit output");
+  // The claim on this round's work is held by the author run the server dispatched for it: the
+  // latest author run of this revision. Any other run, or none, holds no claim.
+  const holder = await latestAuthorRun(c, pkg.id, pkg.revision);
+  const claimed_by = holder && holder.id === row.id ? String(holder.body.agent_baseline) : undefined;
+  const next = kernel(decide({ status: pkg.status, action: "submit-output", actor_kind: "agent", actor_id: agent.id, ...(claimed_by ? { claimed_by } : {}), ...(preparation?{preparation}:{}) }), "submit output");
   await c.query("update packages set status = $3, updated_at = now() where id = $1 and revision = $2", [pkg.id, pkg.revision, next]);
   await appendEvent(c, "package.output", pkg.id, agent, { revision: pkg.revision, round: row.round, status: next });
   const drift = await scopeDrift(c, pkg.id, pkg.revision, Number(row.round), row.id);
@@ -3238,7 +3605,7 @@ async function finishPreCheck(c: Tx, cfg: WorkConfig, row: Json, body: Json, out
   const authorOutputs = author ? await outputsOf(c, author.id) : [];
   const authorRuntime = identityOf(author?.body, author?.body.trace);
   const checkerRuntime = identityOf(row.body, body.trace);
-  const sharedRuntime = mayBeSameRuntime(authorRuntime, checkerRuntime);
+  const sharedRuntime = sharesRuntime(authorRuntime, checkerRuntime);
   const override = verifiedOverride(row.body) ? row.body.independence_override : undefined;
   // One agent checking its own vendor's work stands only where the owner's signed policy covers the
   // card; the record still says the runtime was shared, and names the policy.
@@ -3304,6 +3671,7 @@ async function finishPreCheck(c: Tx, cfg: WorkConfig, row: Json, body: Json, out
       checker_baseline: agent.id,
       author_runtime: authorRuntime,
       checker_runtime: checkerRuntime,
+      vendor_families: vendorFamilies(),
       owner_override_verified: Boolean(override) || samePolicy !== null,
       ...(preparation?{preparation}:{}),
     }),
@@ -3325,7 +3693,7 @@ async function finishPreCheck(c: Tx, cfg: WorkConfig, row: Json, body: Json, out
   });
   if (record.outcome !== "pass" && row.round < MAX_ROUNDS) {
     const next = kernel(
-      decide({ status: pkg.status, action: "revise", actor_kind: "agent", actor_id: author?.body.agent_baseline ?? "author", pre_check: record.outcome, ...(preparation?{preparation}:{}) }),
+      decide({ status: pkg.status, action: "revise", actor_kind: "agent", actor_id: author?.body.agent_baseline ?? "author", claimed_by: author?.body.agent_baseline, pre_check: record.outcome, ...(preparation?{preparation}:{}) }),
       "revise",
     );
     await c.query("update packages set status = $3, updated_at = now() where id = $1 and revision = $2", [pkg.id, pkg.revision, next]);
@@ -3616,6 +3984,11 @@ async function decideTx(
         await stopQueuedRuns(c, cfg, pkg.id, undefined, "Stopped because the package was rejected.");
       }
     }
+    if (cfg.signOff && (req.kind === "reject" || req.kind === "return")) {
+      const signOff = cfg.signOff;
+      const reason = req.kind;
+      afterCommit(c, () => signOff(pkg.id, pkg.revision, reason, ""));
+    }
     await appendEvent(c, `decision.${req.kind}`, pkg.id, actor, {
       revision: pkg.revision,
       decision: decision.id,
@@ -3897,7 +4270,9 @@ export async function runtimeStatus(db: Db, orgId: string): Promise<{ reported_a
 /* ---------- pull request out ---------- */
 
 /** Outcomes after which this revision never tries again. A failed attempt may be retried. */
-const PR_FINAL = new Set(["no-changes", "not-github", "lane", "shared", "changed", "no-checkout"]);
+// "not-github" is tried again when the server starts: a card on a local clone whose origin is on
+// GitHub was refused this way before its origin was read, and the check costs one git call.
+const PR_FINAL = new Set(["no-changes", "lane", "shared", "changed", "no-checkout"]);
 /** When this server started: a claim made before it cannot belong to an attempt that is still running. */
 const STARTED_AT = Date.now();
 
@@ -3974,18 +4349,22 @@ export async function publishAccepted(db: Db, id: string, revision: number, atSt
     return;
   }
   const finalHead = String(s.author.body?.trace?.checkout_final?.head ?? checkout.head ?? "");
-  const patches = s.outputs.filter((o) => /\.(patch|diff)$/i.test(o.name));
-  if (patches.length > 1) {
-    await notOpened("failed", `The accepted work has ${patches.length} patch files, so Control Rod cannot tell which one to open a pull request for.`);
+  const read: { name: string; bytes: Buffer }[] = [];
+  for (const o of s.outputs.filter((o) => /\.(patch|diff)$/i.test(o.name))) {
+    const out = (await db.query<{ bytes: Buffer; sha256: string }>("select bytes, sha256 from outputs where run_id = $1 and name = $2", [s.author.id, o.name])).rows[0];
+    if (!out) { await notOpened("failed", "The accepted patch could not be read."); return; }
+    await verifyRecordedOutput(db, { packageId: id, revision, runId: s.author.id, path: o.name }, out);
+    read.push({ name: o.name, bytes: out.bytes });
+  }
+  const picked = changePatches(read, (o) => patchFiles(o.bytes.toString("utf8")));
+  if (!("use" in picked)) {
+    await notOpened("failed", picked.refused);
     return;
   }
-  let patch: Buffer | null = null;
-  if (patches[0]) {
-    const out = (await db.query<{ bytes: Buffer; sha256: string }>("select bytes, sha256 from outputs where run_id = $1 and name = $2", [s.author.id, patches[0].name])).rows[0];
-    if (!out) { await notOpened("failed", "The accepted patch could not be read."); return; }
-    await verifyRecordedOutput(db, { packageId: id, revision, runId: s.author.id, path: patches[0].name }, out);
-    patch = out.bytes;
-  }
+  // Disjoint patches together; each ends with a newline so the next one's header starts a line.
+  const patch: Buffer | null = picked.use.length
+    ? Buffer.concat(picked.use.flatMap((p) => (p.bytes.at(-1) === 0x0a ? [p.bytes] : [p.bytes, Buffer.from("\n")])))
+    : null;
   const result = await publishCheckout({
     repo: String(checkout.repo ?? ""), root: String(checkout.root ?? ""), path: String(checkout.path ?? ""),
     boundHead: String(checkout.head ?? ""), finalHead, patch, publishBranch: publishBranchOf(id, revision),
@@ -4002,6 +4381,7 @@ export async function publishAccepted(db: Db, id: string, revision: number, atSt
       await appendEvent(c, "package.pr-not-opened", id, SYSTEM, { revision, reason: result.reason, detail: result.detail, claim });
     }
   });
+  if (result.opened) void notifySignOff(db, id, revision, "accept", result.head).catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
 }
 
 /** The branch only this package revision publishes to. */
@@ -4047,7 +4427,12 @@ async function pullRequestOf(db: Db, id: string, revision: number) {
        and (body->'data'->>'revision')::int = $2 order by seq desc limit 1`, [id, revision]);
   const e = r.rows[0]?.body;
   if (!e) return {};
-  if (e.type === "package.pr-opened") return { pull_request: { state: "opened", url: e.data.url, branch: e.data.branch, at: e.at } };
+  if (e.type === "package.pr-opened") {
+    // What GitHub says now, read-only; left out when it cannot be read, so the line is as before.
+    const watch = typeof e.data.url === "string" ? await pullRequestWatcher.watch(e.data.url) : undefined;
+    void notifySignOff(db, id, revision, "accept", "").catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
+    return { pull_request: { state: "opened", url: e.data.url, branch: e.data.branch, at: e.at, ...(watch ? { watch } : {}) } };
+  }
   if (e.type === "package.pr-not-opened") return { pull_request: { state: e.data.reason === "no-changes" ? "no-changes" : "not-opened", detail: e.data.detail, at: e.at } };
   return { pull_request: { state: "opening", branch: e.data.branch, at: e.at } };
 }

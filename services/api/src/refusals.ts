@@ -213,6 +213,7 @@ export const REASONS: Record<string, Reason> = {
   "invalid-clearance": r("Clearance requires target and authorizer_id.", "Provide a valid target and retry."),
   "invalid-application": r("Application requires external_ref and artifact_digest.", "Provide external_ref and artifact_digest."),
   "verdict-not-accepted": r("Outfall clearance cannot be issued for a rejected verdict.", "Submit an accepted verdict before issuing clearance."),
+  "invalid-scope": r("The workflow scope or target id is not valid.", "Use project, package, or default as the scope with a matching non-empty id."),
 
   // The server itself.
   error: r("Something went wrong on the server.", "The cause is in the server log; try again once it is fixed."),

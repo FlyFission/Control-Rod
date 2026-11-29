@@ -17,7 +17,7 @@ test("agentChecks fallback message is not a plain double-quoted string with lite
   assert.equal(
     src.includes(BROKEN),
     false,
-    "Found the unfixed double-quoted agentChecks message in scripts/cr.mjs — use a template literal",
+    "Found the unfixed double-quoted agentChecks message in scripts/cr.mjs; use a template literal",
   );
 });
 

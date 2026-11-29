@@ -1869,6 +1869,11 @@ export async function readPullRequestHead(url: string, timeout = 8_000): Promise
   return typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
 }
 
+/** `gh pr list --head` takes a branch name. `owner:branch` is unsupported and returns nothing. */
+export function existingPullRequestListArgs(owner: string, repo: string, branch: string): string[] {
+  return ["pr", "list", "--repo", `${owner}/${repo}`, "--head", branch, "--state", "open", "--json", "url,headRefOid,isCrossRepository,headRefName,headRepositoryOwner"];
+}
+
 /**
  * The one open pull request already on this branch, if a second read of its head matches the list.
  * This is the binding for a card that has not been accepted, so Control Rod has not opened one.
@@ -1878,7 +1883,7 @@ export async function findVerifiedPullRequest(owner: string, repo: string, branc
   if (!branch || branch.startsWith("-") || branch.includes("..")) return null;
   let raw: string;
   try {
-    raw = await gh(["pr", "list", "--repo", `${owner}/${repo}`, "--head", `${owner}:${branch}`, "--state", "open", "--json", "url,headRefOid,isCrossRepository,headRefName,headRepositoryOwner"], { timeout: 8_000, host: "github.com" });
+    raw = await gh(existingPullRequestListArgs(owner, repo, branch), { timeout: 8_000, host: "github.com" });
   } catch {
     return null;
   }

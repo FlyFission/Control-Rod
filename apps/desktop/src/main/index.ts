@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DesktopLifecycle, type LifecycleState } from "./lifecycle.js";
 import { DesktopNotifier, type DesktopNotificationPayload } from "./notifications.js";
+import { DesktopTrayController } from "./tray.js";
 
 const mainDir = dirname(fileURLToPath(import.meta.url));
 const desktopPkgDir = resolve(mainDir, "..", "..");
@@ -49,18 +50,23 @@ if (!gotSingleInstanceLock) {
   let isQuitting = false;
 
   const focusWindow = (route?: string): void => {
+    const safeRoute = route && route.startsWith("/") ? route : undefined;
     if (!mainWindow || mainWindow.isDestroyed()) {
       mainWindow = createMainWindow();
       if (currentUrl) {
-        void mainWindow.loadURL(route ? new URL(route, currentUrl).toString() : currentUrl);
+        void mainWindow.loadURL(safeRoute ? new URL(safeRoute, currentUrl).toString() : currentUrl);
       }
       return;
     }
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
-    if (route) {
-      mainWindow.webContents.send("cr:open-inbox", route);
+    if (safeRoute) {
+      if (safeRoute === "/inbox") {
+        mainWindow.webContents.send("cr:open-inbox", safeRoute);
+      } else if (currentUrl) {
+        void mainWindow.loadURL(new URL(safeRoute, currentUrl).toString());
+      }
     }
   };
 
@@ -71,6 +77,12 @@ if (!gotSingleInstanceLock) {
     },
     (route) => focusWindow(route),
   );
+
+  const trayController = new DesktopTrayController({
+    getControlPlaneUrl: () => currentUrl,
+    onOpenRoute: (route) => focusWindow(route),
+    notifier,
+  });
 
   const pushState = (state: LifecycleState): void => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -89,6 +101,10 @@ if (!gotSingleInstanceLock) {
         if (mainWindow && !mainWindow.isDestroyed()) {
           void mainWindow.loadURL(state.url);
         }
+        void trayController.refresh();
+      } else if (state.phase === "stopping" || state.phase === "error") {
+        currentUrl = null;
+        void trayController.refresh();
       }
     },
   });
@@ -244,6 +260,12 @@ if (!gotSingleInstanceLock) {
   ipcMain.handle("cr:close-notification", () => {
     notifier.close();
   });
+  ipcMain.handle("cr:tray-get-state", () => trayController.getState());
+  ipcMain.handle("cr:tray-refresh", () => trayController.refresh());
+  ipcMain.handle("cr:tray-open-route", (_event, route: unknown) => {
+    const safeRoute = typeof route === "string" && route.startsWith("/") ? route : "/control-room";
+    trayController.openRouteFromPopover(safeRoute);
+  });
 
   app.on("second-instance", () => {
     focusWindow();
@@ -290,6 +312,7 @@ if (!gotSingleInstanceLock) {
     if (isQuitting) return;
     isQuitting = true;
     notifier.close();
+    trayController.dispose();
     if (!lifecycle.ownsServices()) return;
     event.preventDefault();
     beginStop();
@@ -299,6 +322,7 @@ if (!gotSingleInstanceLock) {
     if (stopInProgress || isQuitting) return;
     isQuitting = true;
     notifier.close();
+    trayController.dispose();
     beginStop();
   };
   process.on("SIGINT", handleSignal);
@@ -314,6 +338,7 @@ if (!gotSingleInstanceLock) {
     }
 
     buildAppMenu();
+    trayController.start();
     mainWindow = createMainWindow();
     await mainWindow.loadFile(resolveLoadingHtml());
     void lifecycle.start();

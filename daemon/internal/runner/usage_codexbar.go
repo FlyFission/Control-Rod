@@ -63,6 +63,8 @@ var codexbarIDs = map[string]string{
 	"copilot": "copilot", "opencode": "opencode", "opencodego": "opencode-go", "grok": "grok",
 	"amp": "amp", "kiro": "kiro", "factory": "factory", "windsurf": "windsurf", "kilo": "kilo",
 	"warp": "warp", "mistral": "mistral", "zed": "zed", "devin": "devin",
+	"openrouter": "openrouter", "vertexai": "vertexai", "bedrock": "bedrock", "deepseek": "deepseek",
+	"qwen": "qwen", "kimi": "kimi", "ollama": "ollama", "perplexity": "perplexity",
 }
 
 // ---- parsing ----
@@ -80,11 +82,13 @@ type cbWindow struct {
 type cbEntry struct {
 	Provider string `json:"provider"`
 	Usage    *struct {
-		Primary   *cbWindow       `json:"primary"`
-		Secondary *cbWindow       `json:"secondary"`
-		Tertiary  *cbWindow       `json:"tertiary"`
-		UpdatedAt json.RawMessage `json:"updatedAt"`
+		Primary     *cbWindow       `json:"primary"`
+		Secondary   *cbWindow       `json:"secondary"`
+		Tertiary    *cbWindow       `json:"tertiary"`
+		UpdatedAt   json.RawMessage `json:"updatedAt"`
+		LoginMethod string          `json:"loginMethod"`
 	} `json:"usage"`
+	Plan  string          `json:"plan"`
 	Error json.RawMessage `json:"error"`
 }
 
@@ -125,6 +129,11 @@ func parseCodexbarEntry(raw []byte, fetched time.Time) (UsageProvider, bool) {
 		return UsageProvider{}, false
 	}
 	p := UsageProvider{ID: id, Source: usageSourceCodexbar, Windows: []UsageWindow{}}
+	if plan := usagePlan(e.Plan); plan != "" {
+		p.Plan = plan
+	} else if plan := usagePlan(e.Usage.LoginMethod); plan != "" {
+		p.Plan = plan
+	}
 	used := map[string]bool{}
 	slots := []struct {
 		name string
@@ -191,6 +200,229 @@ func parseCodexbarUsage(out []byte, fetched time.Time) []UsageProvider {
 		res = append(res, p)
 	}
 	return res
+}
+
+// ---- regression guard ----
+
+const (
+	regressionDropThreshold = 5.0
+	regressionConfirmCount  = 3
+)
+
+type regressionKey struct {
+	providerID string
+	windowID   string
+}
+
+type regressionEntry struct {
+	window  UsageWindow
+	plan    string
+	pending int
+}
+
+// regressionGuard debounces suspicious downward drops (>5 percentage points) in used_percent
+// when resets_at has not advanced and plan has not changed. A genuine drop must persist across
+// 3 consecutive readings before replacing the held reading.
+type regressionGuard struct {
+	mu      sync.Mutex
+	entries map[regressionKey]regressionEntry
+}
+
+func newRegressionGuard() *regressionGuard {
+	return &regressionGuard{entries: map[regressionKey]regressionEntry{}}
+}
+
+func (g *regressionGuard) apply(p UsageProvider) UsageProvider {
+	if g == nil {
+		return p
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.entries == nil {
+		g.entries = map[regressionKey]regressionEntry{}
+	}
+	out := p
+	out.Windows = make([]UsageWindow, len(p.Windows))
+	for i, w := range p.Windows {
+		out.Windows[i] = g.applyWindowLocked(p.ID, p.Plan, w)
+	}
+	return out
+}
+
+func (g *regressionGuard) applyWindowLocked(providerID, plan string, w UsageWindow) UsageWindow {
+	key := regressionKey{providerID: providerID, windowID: w.ID}
+	prev, ok := g.entries[key]
+	if !ok {
+		g.entries[key] = regressionEntry{window: w, plan: plan}
+		return w
+	}
+	if plan != prev.plan || resetsAdvanced(prev.window.ResetsAt, w.ResetsAt) {
+		g.entries[key] = regressionEntry{window: w, plan: plan}
+		return w
+	}
+	if prev.window.UsedPercent-w.UsedPercent > regressionDropThreshold {
+		prev.pending++
+		if prev.pending < regressionConfirmCount {
+			g.entries[key] = prev
+			return prev.window
+		}
+	}
+	g.entries[key] = regressionEntry{window: w, plan: plan}
+	return w
+}
+
+func resetsAdvanced(prevResets, nextResets string) bool {
+	if nextResets == "" {
+		return false
+	}
+	if prevResets == "" {
+		return true
+	}
+	prevT, err1 := time.Parse(time.RFC3339, prevResets)
+	nextT, err2 := time.Parse(time.RFC3339, nextResets)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return nextT.After(prevT)
+}
+
+// ---- cost summary allowlist reader ----
+
+const codexbarCostEnv = "CONTROLROD_CODEXBAR_COST"
+
+type cbCostFields struct {
+	TodayUSD          *float64 `json:"today_usd"`
+	TodayCostUSD      *float64 `json:"todayCostUSD"`
+	Last30dUSD        *float64 `json:"last_30d_usd"`
+	Last30DaysCostUSD *float64 `json:"last30DaysCostUSD"`
+	Last30dCostUSD    *float64 `json:"last_30d_cost_usd"`
+	CacheReadRatio    *float64 `json:"cache_read_ratio"`
+	CacheRatioCamel   *float64 `json:"cacheReadRatio"`
+	ObservedAt        string   `json:"observed_at"`
+	UpdatedAt         string   `json:"updatedAt"`
+	Totals            *struct {
+		TodayUSD          *float64 `json:"today_usd"`
+		TodayCostUSD      *float64 `json:"todayCostUSD"`
+		Last30dUSD        *float64 `json:"last_30d_usd"`
+		Last30DaysCostUSD *float64 `json:"last30DaysCostUSD"`
+		CacheReadRatio    *float64 `json:"cache_read_ratio"`
+		CacheRatioCamel   *float64 `json:"cacheReadRatio"`
+	} `json:"totals"`
+}
+
+func firstNonNegFloat(vals ...*float64) *float64 {
+	for _, v := range vals {
+		if v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) && *v >= 0 {
+			n := *v
+			return &n
+		}
+	}
+	return nil
+}
+
+func firstClampedRatio(vals ...*float64) *float64 {
+	for _, v := range vals {
+		if v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) {
+			n := *v
+			if n < 0 {
+				n = 0
+			} else if n > 1 {
+				n = 1
+			}
+			return &n
+		}
+	}
+	return nil
+}
+
+// parseCodexbarCost decodes ONLY safe numeric spend fields from `codexbar cost --format json`.
+// Account names, session paths, prompts, and free text are never decoded or retained (ADR 0025).
+func parseCodexbarCost(raw []byte, fetched time.Time) (*UsageCostSummary, bool) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return nil, false
+	}
+	var entries []cbCostFields
+	switch {
+	case bytes.HasPrefix(raw, []byte("[")):
+		if json.Unmarshal(raw, &entries) != nil {
+			return nil, false
+		}
+	case bytes.HasPrefix(raw, []byte("{")):
+		var single cbCostFields
+		if json.Unmarshal(raw, &single) != nil {
+			return nil, false
+		}
+		entries = []cbCostFields{single}
+	default:
+		return nil, false
+	}
+	var (
+		hasToday   bool
+		sumToday   float64
+		has30d     bool
+		sum30d     float64
+		cacheSum   float64
+		cacheCount int
+		obs        time.Time
+	)
+	for _, e := range entries {
+		var tPtr, mPtr, cPtr *float64
+		if e.Totals != nil {
+			tPtr = firstNonNegFloat(e.TodayUSD, e.TodayCostUSD, e.Totals.TodayUSD, e.Totals.TodayCostUSD)
+			mPtr = firstNonNegFloat(e.Last30dUSD, e.Last30DaysCostUSD, e.Last30dCostUSD, e.Totals.Last30dUSD, e.Totals.Last30DaysCostUSD)
+			cPtr = firstClampedRatio(e.CacheReadRatio, e.CacheRatioCamel, e.Totals.CacheReadRatio, e.Totals.CacheRatioCamel)
+		} else {
+			tPtr = firstNonNegFloat(e.TodayUSD, e.TodayCostUSD)
+			mPtr = firstNonNegFloat(e.Last30dUSD, e.Last30DaysCostUSD, e.Last30dCostUSD)
+			cPtr = firstClampedRatio(e.CacheReadRatio, e.CacheRatioCamel)
+		}
+		if tPtr != nil {
+			sumToday += *tPtr
+			hasToday = true
+		}
+		if mPtr != nil {
+			sum30d += *mPtr
+			has30d = true
+		}
+		if cPtr != nil {
+			cacheSum += *cPtr
+			cacheCount++
+		}
+		for _, ts := range []string{e.ObservedAt, e.UpdatedAt} {
+			if parsed := parseCBTime(ts); parsed != "" {
+				if t := observedTime(parsed); !t.IsZero() && (obs.IsZero() || t.After(obs)) {
+					obs = t
+				}
+			}
+		}
+	}
+	if !hasToday && !has30d && cacheCount == 0 {
+		return nil, false
+	}
+	out := &UsageCostSummary{
+		Source:   usageSourceCodexbar,
+		Currency: "USD",
+	}
+	if hasToday {
+		v := sumToday
+		out.TodayUSD = &v
+	}
+	if has30d {
+		v := sum30d
+		out.Last30dUSD = &v
+	}
+	if cacheCount > 0 {
+		v := cacheSum / float64(cacheCount)
+		out.CacheReadRatio = &v
+	}
+	switch {
+	case !obs.IsZero() && (fetched.IsZero() || !obs.After(fetched)):
+		out.ObservedAt = obs.UTC().Format(time.RFC3339)
+	case !fetched.IsZero():
+		out.ObservedAt = fetched.UTC().Format(time.RFC3339)
+	}
+	return out, true
 }
 
 // ---- running ----
@@ -335,22 +567,26 @@ type codexbarEngine struct {
 	initialDelay time.Duration
 	now          func() time.Time
 
-	rot       int // where the next refresh starts in the provider order
-	mu        sync.Mutex
-	located   bool
-	disabled  bool
-	found     bool
-	path      string
-	version   string
-	providers []UsageProvider
-	expiry    map[string]time.Time // provider id -> local time the cached reading stops being published
+	guard *regressionGuard
+
+	rot         int // where the next refresh starts in the provider order
+	mu          sync.Mutex
+	located     bool
+	disabled    bool
+	found       bool
+	path        string
+	version     string
+	providers   []UsageProvider
+	expiry      map[string]time.Time // provider id -> local time the cached reading stops being published
+	costSummary *UsageCostSummary
+	costExpiry  time.Time
 }
 
 func newCodexbarEngine() *codexbarEngine {
 	return &codexbarEngine{
 		getenv: os.Getenv, lookPath: exec.LookPath, fixed: codexbarFixedPaths,
 		timeout: codexbarRunTimeout, probeTimeout: codexbarProbeTimeout, interval: codexbarInterval, initialDelay: codexbarInitialDelay,
-		now: time.Now,
+		now: time.Now, guard: newRegressionGuard(),
 	}
 }
 
@@ -475,6 +711,10 @@ func cbExpired(exp map[string]time.Time, id string, now time.Time) bool {
 	return ok && !now.Before(t)
 }
 
+func (e *codexbarEngine) costEnabled() bool {
+	return !strings.EqualFold(strings.TrimSpace(e.getenv(codexbarCostEnv)), "off")
+}
+
 // refreshCtx is refresh under ctx: every subprocess launch checks ctx first, and a cancel while one
 // runs kills its process group (runCodexbarCtx) and ends the refresh without replacing the cache.
 func (e *codexbarEngine) refreshCtx(ctx context.Context) {
@@ -487,6 +727,7 @@ func (e *codexbarEngine) refreshCtx(ctx context.Context) {
 	}
 	if !found {
 		e.providers, e.path = nil, ""
+		e.costSummary, e.costExpiry = nil, time.Time{}
 		e.mu.Unlock()
 		return
 	}
@@ -509,6 +750,7 @@ func (e *codexbarEngine) refreshCtx(ctx context.Context) {
 	if err != nil {
 		e.mu.Lock()
 		e.providers = nil
+		e.costSummary, e.costExpiry = nil, time.Time{}
 		e.mu.Unlock()
 		return
 	}
@@ -521,6 +763,8 @@ func (e *codexbarEngine) refreshCtx(ctx context.Context) {
 	for k, v := range e.expiry {
 		prevExp[k] = v
 	}
+	prevCost := e.costSummary
+	prevCostExp := e.costExpiry
 	start := 0
 	if len(ids) > 0 {
 		start = e.rot % len(ids)
@@ -544,11 +788,31 @@ func (e *codexbarEngine) refreshCtx(ctx context.Context) {
 			// Only the asked-for provider is kept, and never claude or codex.
 			if p.ID == ours && !codexbarNeverFetch[p.ID] {
 				p := p
+				if e.guard != nil {
+					p = e.guard.apply(p)
+				}
 				got[ours] = &p
 				gotExp[ours] = cbExpiry(p, fetch)
 			}
 		}
 	}
+
+	var nextCost *UsageCostSummary
+	var nextCostExp time.Time
+	if e.costEnabled() {
+		if out, err := e.run(ctx, deadline, e.probeTimeout, path, codexbarMaxOutput, "cost", "--format", "json"); err == nil {
+			fetch := e.now()
+			if cs, ok := parseCodexbarCost(out, fetch); ok {
+				nextCost = cs
+				nextCostExp = fetch.Add(codexbarKeepPrevious)
+			}
+		} else if prevCost != nil && (prevCostExp.IsZero() || e.now().Before(prevCostExp)) {
+			cp := *prevCost
+			nextCost = &cp
+			nextCostExp = prevCostExp
+		}
+	}
+
 	if ctx.Err() != nil {
 		return // shutting down: keep the cache as it was
 	}
@@ -572,6 +836,7 @@ func (e *codexbarEngine) refreshCtx(ctx context.Context) {
 	}
 	e.mu.Lock()
 	e.providers, e.expiry = provs, exp
+	e.costSummary, e.costExpiry = nextCost, nextCostExp
 	e.mu.Unlock()
 }
 
@@ -616,6 +881,31 @@ func (e *codexbarEngine) snapshot() (*UsageEngine, []UsageProvider) {
 		out = append(out, p)
 	}
 	return eng, out
+}
+
+func (e *codexbarEngine) snapshotCost() *UsageCostSummary {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.located || e.disabled || e.costSummary == nil {
+		return nil
+	}
+	if !e.costExpiry.IsZero() && !e.now().Before(e.costExpiry) {
+		return nil
+	}
+	cp := *e.costSummary
+	if e.costSummary.TodayUSD != nil {
+		v := *e.costSummary.TodayUSD
+		cp.TodayUSD = &v
+	}
+	if e.costSummary.Last30dUSD != nil {
+		v := *e.costSummary.Last30dUSD
+		cp.Last30dUSD = &v
+	}
+	if e.costSummary.CacheReadRatio != nil {
+		v := *e.costSummary.CacheReadRatio
+		cp.CacheReadRatio = &v
+	}
+	return &cp
 }
 
 // startEngine starts the background reader once. Nothing on the caller's path touches a file: the

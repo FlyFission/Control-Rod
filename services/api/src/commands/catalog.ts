@@ -53,6 +53,8 @@ export const COMMANDS = {
   "check.recheck-override": entry("member", "direct", "Override a sticky checker fail"),
   "runtime.report-status": entry("agent-via-daemon", "none", "Probe runtime"),
   "runtime.report-agent-updates": entry("agent-via-daemon", "none", "Probe runtime (agent updates)"),
+  "usage.pause-provider": entry("member", "none", "Pause new runs on a provider"),
+  "usage.unpause-provider": entry("member", "none", "Resume a paused provider"),
   "setup.record": entry("member", "none", "Record agent setup (seats and check-in)"),
   "decision.apply": entry("member", "direct", "Release; Verdict", "write"),
   "package.open-pr": entry("system", "none", "Record a draft pull request attempt for accepted work", "read"),

@@ -38,7 +38,7 @@ import { adminRegistry, isAdministrator } from "./registry.js";
 import { usageView } from "./budgets.js";
 import { recordSubscriptionReport, subscriptionView } from "./subscriptions.js";
 import { RUNNABLE } from "./runtimes.js";
-import { recordUsageLimits, usageLimitsView } from "./usage-limits.js";
+import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { listWorkspaceProjects } from "./workspace-projects.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
@@ -156,11 +156,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   if (resumePullRequests) app.addHook("onReady", async () => { void resumePublishing(db).catch((e) => console.error("[control-rod] pull request:", e)); });
   const parseJson = app.getDefaultJsonParser("error", "error");
   app.removeContentTypeParser("application/json");
-  app.addContentTypeParser("application/json", { parseAs: "buffer" }, (_req, body, done) => {
+  app.addContentTypeParser("application/json", { parseAs: "buffer" }, (req, body, done) => {
     try {
       const raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body as Buffer);
-      validateRawJson(raw);
-      parseJson(_req, raw, done);
+      // Telemetry reports on /runner/claim carry non-integer measurements (float64 percentages, USD,
+      // tok/s, ratios) from external tools like CodexBar and oMLX.
+      if (req.url !== "/runner/claim") validateRawJson(raw);
+      parseJson(req, raw, done);
     } catch {
       done(Object.assign(new Error("JSON violates the canonical record profile"), { statusCode: 400 }));
     }
@@ -773,6 +775,38 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get("/usage/limits", async (req) => {
     await callerFor(db, await person(req));
     return usageLimitsView(db);
+  });
+  app.get<{ Querystring: { provider?: string; window?: string; hours?: string } }>("/usage/limits/history", async (req) => {
+    await callerFor(db, await person(req));
+    return usageLimitsHistory(db, req.query);
+  });
+  app.post<{ Params: { id: string }; Body: { auto_resume_at_reset?: boolean; resets_at?: string } }>("/usage/limits/providers/:id/pause", async (req) => {
+    await callerFor(db, await person(req));
+    return pauseUsageProvider(db, req.params.id, req.body);
+  });
+  app.delete<{ Params: { id: string } }>("/usage/limits/providers/:id/pause", async (req) => {
+    await callerFor(db, await person(req));
+    return unpauseUsageProvider(db, req.params.id);
+  });
+  app.get("/control-room/summary", async (req) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    await sweep();
+    const [scrams, box, runs] = await Promise.all([
+      activeScramsFor(db, caller.orgId, false),
+      inbox(db, cfg, user),
+      activeRunSummaries(db, caller.orgId),
+    ]);
+    const firstScram = scrams.scrams[0]?.scram as { scope?: string; drill?: boolean } | undefined;
+    return controlRoomSummary(db, caller.orgId, {
+      waitingOnYou: box.items.length,
+      activeRunsCount: runs.length,
+      scram: {
+        active: scrams.scrams.length > 0,
+        drill: Boolean(firstScram?.drill),
+        ...(firstScram?.scope ? { scope: firstScram.scope } : {}),
+      },
+    });
   });
   app.get("/runs", async (req) => {
     const caller = await callerFor(db, await person(req));

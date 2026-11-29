@@ -8,11 +8,11 @@
 
 ## Mission / need
 
-Dependabot proposes moving the `jdx/mise-action` pin to v5.3.0 (`924e7c58`). The upstream notes add a `mise_env` input that exports `MISE_ENV` to later steps; the workflows here do not use it. On `main` the pin is v5.2.9 (`236a21c3`) in seven lines and still v5.2.7 (`b44d12e7`) in the two `platforms.yml` lines that the v5.2.9 bump left out of scope, so after this change every workflow uses one version. The branch also carries a screenshot refresh of four files in `docs/assets/readme/app/` committed by the readme-shots workflow; the refreshed Inbox shot matches the current `Inbox.tsx` ("Most urgent first."), where the one on `main` shows the older layout.
+Dependabot proposes moving the `jdx/mise-action` pin to v5.3.0 (`924e7c58`). The upstream notes add a `mise_env` input that exports `MISE_ENV` to later steps; the workflows here do not use it. On `main` the pin is v5.2.9 (`236a21c3`) in seven lines and still v5.2.7 (`b44d12e7`) in the two `platforms.yml` lines that the v5.2.9 bump left out of scope, so after this change every workflow uses one version. The branch also carries screenshot refreshes in `docs/assets/readme/app/` committed by the readme-shots workflow (four files at first, five after `main` was merged in); the refreshed Inbox shot matches the current `Inbox.tsx` ("Most urgent first."), where the one on `main` shows the older layout.
 
 ## Scope
 
-In scope: the six pin lines in `.github/workflows/ci.yml`, two in `.github/workflows/platforms.yml`, one in `.github/workflows/readme-shots.yml`, the four screenshots, and this packet. Out of scope: any other workflow change.
+In scope: the six pin lines in `.github/workflows/ci.yml`, two in `.github/workflows/platforms.yml`, one in `.github/workflows/readme-shots.yml`, the screenshots the readme-shots workflow refreshes on this branch, and this packet. Out of scope: any other workflow change.
 
 ## Fixed inputs
 

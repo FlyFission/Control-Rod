@@ -15,7 +15,7 @@ Recorded under [sole-maintainer sign-off](../../../docs/collaboration.md#sole-ma
 | Trust-surface files | `.github/workflows/ci.yml`, `.github/workflows/platforms.yml`, `.github/workflows/readme-shots.yml` |
 | Question | The paragraph quoted word for word below, asked in the owner's OpenCode session for working through the open pull requests on 2026-11-29 at about 02:05 UTC (9:05 PM EST on 2026-11-28) |
 | Answer | "Yes", Ben Huffer, project owner and sole maintainer, in the same session, 2026-11-29 02:07 UTC (9:07 PM EST on 2026-11-28, America/New_York) |
-| Head when asked | `f3c147e3`, the Dependabot head `ab888955` with `main` (`cab93de5`) merged in, not yet pushed. After the yes, only this record was added. The PR's diff in `.github/` against `main` is unchanged: the same nine pin lines (E-02) |
+| Head when asked | `f3c147e3`, the Dependabot head `ab888955` with `main` (`cab93de5`) merged in, not yet pushed. After the yes, this record was added (`b5c13a15`), and the readme-shots workflow then committed a second screenshot refresh (`0308b388`) that touches five files in `docs/assets/readme/app/` (board, inbox, office, packages, workflow) and nothing in `.github/`. The PR's diff in `.github/` against `main` is unchanged: the same nine pin lines (E-02) |
 | Recorded by | An agent working for the owner in that session, from the owner's answer. Ben Huffer did not write this entry, and no signature or initials were typed for him |
 
 The question, word for word:

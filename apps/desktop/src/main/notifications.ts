@@ -6,6 +6,7 @@ export interface DesktopNotificationPayload {
   title: string;
   body: string;
   route?: string;
+  key?: string;
 }
 
 export interface NativeNotificationHandle {
@@ -157,8 +158,17 @@ export function evaluateQuotaAlerts(
   return alerts;
 }
 
+function safeClose(handle: NativeNotificationHandle): void {
+  try {
+    handle.close();
+  } catch {
+    // Ignore OS notification close errors.
+  }
+}
+
 export class DesktopNotifier {
   private active: NativeNotificationHandle | null = null;
+  private readonly keyed = new Map<string, NativeNotificationHandle>();
   private readonly factory: NotificationFactory;
   private readonly onActivate: (route: string) => void;
 
@@ -173,25 +183,58 @@ export class DesktopNotifier {
     const body = payload.body.trim();
     if (!title) return false;
 
-    this.close();
     const route = payload.route && payload.route.startsWith("/") ? payload.route : "/inbox";
+    const key = payload.key?.trim() || undefined;
+
+    if (key !== undefined) {
+      this.retract(key);
+      const handle = this.factory.create({ title, body });
+      this.keyed.set(key, handle);
+      handle.on("click", () => {
+        this.onActivate(route);
+        if (this.keyed.get(key) === handle) {
+          this.retract(key);
+        }
+      });
+      handle.show();
+      return true;
+    }
+
+    this.closeUnkeyed();
     const handle = this.factory.create({ title, body });
     this.active = handle;
     handle.on("click", () => {
       this.onActivate(route);
-      this.close();
+      if (this.active === handle) {
+        this.closeUnkeyed();
+      }
     });
     handle.show();
     return true;
   }
 
+  retract(key: string): boolean {
+    const normalized = key.trim();
+    if (!normalized) return false;
+    const handle = this.keyed.get(normalized);
+    if (!handle) return false;
+    this.keyed.delete(normalized);
+    safeClose(handle);
+    return true;
+  }
+
   close(): void {
-    if (!this.active) return;
-    try {
-      this.active.close();
-    } catch {
-      // Ignore OS notification close errors.
+    this.closeUnkeyed();
+    for (const handle of this.keyed.values()) {
+      safeClose(handle);
     }
+    this.keyed.clear();
+  }
+
+  private closeUnkeyed(): void {
+    if (!this.active) return;
+    const handle = this.active;
     this.active = null;
+    safeClose(handle);
   }
 }

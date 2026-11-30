@@ -1,6 +1,14 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { attentionItem as item } from "../test/fixtures.js";
-import { attentionKey, newArrivals, notificationText, readNotifyChoice, titleWithCount, writeNotifyChoice } from "./attention.js";
+import {
+  attentionKey,
+  createAttentionRetractionChannel,
+  newArrivals,
+  notificationText,
+  readNotifyChoice,
+  titleWithCount,
+  writeNotifyChoice,
+} from "./attention.js";
 
 describe("tab title count", () => {
   it("puts a known count above zero in front of the title", () => {
@@ -69,5 +77,88 @@ describe("notify choice", () => {
     expect(readNotifyChoice("dora")).toBe(false);
     writeNotifyChoice("ben", false);
     expect(readNotifyChoice("ben")).toBe(false);
+  });
+});
+
+describe("cross-tab attention retraction channel", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("broadcasts retraction keys to sibling tabs and stops delivering after close", () => {
+    const channels = new Map<string, Set<FakeBroadcastChannel>>();
+
+    class FakeBroadcastChannel {
+      readonly name: string;
+      private readonly listeners = new Set<(event: MessageEvent) => void>();
+
+      constructor(name: string) {
+        this.name = name;
+        let peers = channels.get(name);
+        if (!peers) {
+          peers = new Set();
+          channels.set(name, peers);
+        }
+        peers.add(this);
+      }
+
+      addEventListener(type: string, listener: (event: MessageEvent) => void) {
+        if (type === "message") this.listeners.add(listener);
+      }
+
+      removeEventListener(type: string, listener: (event: MessageEvent) => void) {
+        if (type === "message") this.listeners.delete(listener);
+      }
+
+      postMessage(data: unknown) {
+        const peers = channels.get(this.name);
+        if (!peers) return;
+        for (const peer of peers) {
+          if (peer === this) continue;
+          for (const listener of peer.listeners) {
+            listener({ data } as MessageEvent);
+          }
+        }
+      }
+
+      close() {
+        channels.get(this.name)?.delete(this);
+        this.listeners.clear();
+      }
+    }
+
+    vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
+
+    const onRetractTabA = vi.fn();
+    const onRetractTabB = vi.fn();
+    const tabA = createAttentionRetractionChannel(onRetractTabA);
+    const tabB = createAttentionRetractionChannel(onRetractTabB);
+
+    tabA.retract("accept-WP-1---1");
+    expect(onRetractTabB).toHaveBeenCalledWith("accept-WP-1---1");
+    expect(onRetractTabA).not.toHaveBeenCalled();
+
+    // Whitespace-only keys are ignored.
+    tabA.retract("   ");
+    expect(onRetractTabB).toHaveBeenCalledTimes(1);
+
+    // After closing tabB, it no longer receives retractions.
+    tabB.close();
+    tabA.retract("dispute-WP-2---1");
+    expect(onRetractTabB).toHaveBeenCalledTimes(1);
+
+    // Closing tabA makes subsequent retract calls safe no-ops.
+    tabA.close();
+    expect(() => tabA.retract("accept-WP-3---1")).not.toThrow();
+  });
+
+  it("degrades to a safe no-op when BroadcastChannel is unavailable", () => {
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const onRetract = vi.fn();
+    const channel = createAttentionRetractionChannel(onRetract);
+
+    expect(() => channel.retract("accept-WP-1---1")).not.toThrow();
+    expect(() => channel.close()).not.toThrow();
+    expect(onRetract).not.toHaveBeenCalled();
   });
 });

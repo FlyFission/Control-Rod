@@ -27,7 +27,7 @@
 - Fresh-context code review audited the full diff against `feat/omp-ecosystem-tier1`:
   - Trust surfaces: **PASS** (zero edits to `policies/`, `tests/redteam/`, `.github/`, `spec/`, `kernel/`, `docs/adr/`, `package.json`, or `go.mod`).
   - Fixed Medium security finding (`MarkdownView.tsx`): resolved `isRemoteImageSrc` against sentinel base `"https://x.invalid/"` so WHATWG backslash and embedded-newline protocol-relative URLs are blocked, guarded whitespace-only `src`, and added regression tests.
-  - Fixed minor edge case (`signed-artifact.ts`): tightened `isStrictlyInsideDir` so legitimate filenames starting with `..foo` are not false-positived as `PATH_ESCAPE`.
+  - Fixed minor edge case (`signed-artifact.ts`): tightened `isStrictlyInsideDir` so legitimate double-dot prefixed filenames are not false-positived as `PATH_ESCAPE`.
 
 ## Remaining Human-Signed Trust-Surface Follow-Ups (Not Touched Here)
 

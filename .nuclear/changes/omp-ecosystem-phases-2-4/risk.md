@@ -39,7 +39,7 @@
 - `pnpm --filter @control-rod/desktop test`, `typecheck`, `build`
 - `pnpm --filter @control-rod/api exec vitest run src/host-guard.test.ts`, `typecheck`, `build`
 - `pnpm --filter @control-rod/web typecheck`, `test`, `build`
-- `go -C daemon test ./internal/runner/...`, `vet`, `-race`
+- `go -C daemon test ./internal/runner`, `vet`, `-race`
 - Fresh-context code review of the full diff verifying zero trust-surface edits and security invariants.
 
 ## Exit criteria

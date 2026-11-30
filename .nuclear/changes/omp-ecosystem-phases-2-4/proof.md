@@ -17,8 +17,8 @@
 | `pnpm --filter @control-rod/web exec vitest run src/components/viewers/markdown-view.test.tsx` | Exit 0 | Exit 0 — 5 tests passed (including WHATWG backslash/newline regression tests) |
 | `pnpm --filter @control-rod/web typecheck` | Exit 0 | Exit 0 |
 | `pnpm --filter @control-rod/web build` | Exit 0 | Exit 0 (`check:themes`, `check:office` 41/41 tests, `tsc --noEmit`, `vite build`) |
-| `go -C daemon test ./internal/runner/...` | Exit 0 | Exit 0 (`48.898s`) |
-| `go -C daemon vet ./internal/runner/...` | Exit 0 | Exit 0 |
+| `go -C daemon test ./internal/runner` | Exit 0 | Exit 0 (`48.898s`) |
+| `go -C daemon vet ./internal/runner` | Exit 0 | Exit 0 |
 | `go -C daemon test -race` (targeted runner tests) | Exit 0 | Exit 0 (`1.202s`) |
 | GitHub Actions CI & platforms (runs `46468203450`, `46468203610`) | Pass | All 10 code/platform checks passed |
 

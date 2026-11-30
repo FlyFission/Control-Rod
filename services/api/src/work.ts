@@ -14,7 +14,7 @@ import { command } from "./commands/executor.js";
 import { type DataLane, admitted, hasLaneAuthority, isLane, laneHoldReason, raises } from "./disclosure.js";
 import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
-import { type Actor, afterCommit, appendEvent } from "./events.js";
+import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
@@ -2149,7 +2149,7 @@ const PG_INT_MAX = 2147483647;
  * a run.waiting event naming the tool and the digest of its input (plan task 2.9), and a breaker
  * notice becomes run.breaker, so both reach the office and the stream.
  */
-async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown): Promise<void> {
+async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown): Promise<number | undefined> {
   if (!Array.isArray(raw)) throw new Refusal(400, "invalid", "events must be a list");
   if (raw.length > 500) throw new Refusal(400, "too-many-lines", "Send at most 500 events per batch");
   for (const e of raw) validate(cfg, "NormalizedEvent.json", e);
@@ -2199,6 +2199,7 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
     if (e.kind === "notice" && typeof e.text === "string" && e.text.startsWith("Breaker"))
       await appendEvent(c, "run.breaker", row.id, agent, { package: row.package_id, role: row.role, text: e.text });
   }
+  return seq > last.n ? seq : undefined;
 }
 
 /** At most this many lease renewals without a heartbeat; a heartbeat resets the count. */
@@ -2508,7 +2509,7 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
       }
     }
     validate(cfg, "Run.json", body);
-    if (events !== undefined) await recordRunEvents(c, cfg, row, events, eventsFrom);
+    const maxSeq = events !== undefined ? await recordRunEvents(c, cfg, row, events, eventsFrom) : undefined;
     await c.query("update runs set log = log || $2::text[], body = $3, lease_expires_at = $4 where id = $1", [
       runId,
       lines.map((l) => l.slice(0, 4000)),
@@ -2517,6 +2518,12 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
     ]);
     if (label && label !== row.body.label) {
       await appendEvent(c, "run.label", runId, { kind: "agent", id: row.body.agent_baseline }, { label: body.label, package: row.body.package_id });
+    }
+    if (maxSeq !== undefined) {
+      const owner = await ownerOf(c, "run", row.id);
+      if (owner) {
+        notifyRunActivity(c, { orgId: owner.org_id, runId: row.id, packageId: row.package_id, maxSeq });
+      }
     }
     return { stop: Boolean(row.body.stop_requested_at), lease_expires_at: lease };
   });

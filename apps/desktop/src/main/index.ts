@@ -1,12 +1,21 @@
 // Control Rod desktop shell entrypoint (Electron main process).
 // Patterned on anomalyco/opencode (MIT) desktop shell architecture.
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, shell, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, screen, shell, type MenuItemConstructorOptions } from "electron";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crashRecoveryAction } from "./crash-recovery.js";
+import { installIpcSenderGuard } from "./ipc-guard.js";
 import { DesktopLifecycle, type LifecycleState } from "./lifecycle.js";
 import { DesktopNotifier, type DesktopNotificationPayload } from "./notifications.js";
 import { DesktopTrayController } from "./tray.js";
+import {
+  attachWindowBoundsPersistence,
+  loadWindowBounds,
+  MIN_WINDOW_HEIGHT,
+  MIN_WINDOW_WIDTH,
+  WINDOW_BOUNDS_FILENAME,
+} from "./window-bounds.js";
 
 const mainDir = dirname(fileURLToPath(import.meta.url));
 const desktopPkgDir = resolve(mainDir, "..", "..");
@@ -109,12 +118,38 @@ if (!gotSingleInstanceLock) {
     },
   });
 
+  let lastCrashReloadAt: number | null = null;
+
   function isLocalControlRodUrl(target: string): boolean {
     if (!currentUrl) return false;
     try {
-      const targetOrigin = new URL(target).origin;
-      const appOrigin = new URL(currentUrl).origin;
-      return targetOrigin === appOrigin;
+      const targetUrl = new URL(target);
+      if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") return false;
+      const appUrl = new URL(currentUrl);
+      return targetUrl.origin === appUrl.origin;
+    } catch {
+      return false;
+    }
+  }
+
+  function isLoadingHtmlUrl(target: string): boolean {
+    try {
+      const parsed = new URL(target);
+      if (parsed.protocol !== "file:") return false;
+      return resolve(fileURLToPath(parsed)) === resolve(resolveLoadingHtml());
+    } catch {
+      return false;
+    }
+  }
+
+  function isAllowedAppUrl(target: string): boolean {
+    return isLocalControlRodUrl(target) || isLoadingHtmlUrl(target);
+  }
+
+  function isExternalHttpUrl(target: string): boolean {
+    try {
+      const parsed = new URL(target);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
     } catch {
       return false;
     }
@@ -122,12 +157,17 @@ if (!gotSingleInstanceLock) {
 
   function createMainWindow(): BrowserWindow {
     const iconPath = resolveIconPath();
+    const boundsFile = join(app.getPath("userData"), WINDOW_BOUNDS_FILENAME);
+    const initialBounds = loadWindowBounds(boundsFile, screen.getAllDisplays(), screen.getPrimaryDisplay());
     const win = new BrowserWindow({
       title: "Control Rod",
-      width: 1440,
-      height: 920,
-      minWidth: 960,
-      minHeight: 640,
+      width: initialBounds.width,
+      height: initialBounds.height,
+      ...(initialBounds.x !== undefined && initialBounds.y !== undefined
+        ? { x: initialBounds.x, y: initialBounds.y }
+        : {}),
+      minWidth: MIN_WINDOW_WIDTH,
+      minHeight: MIN_WINDOW_HEIGHT,
       backgroundColor: "#0A0A0C",
       show: false,
       ...(existsSync(iconPath) ? { icon: iconPath } : {}),
@@ -139,26 +179,85 @@ if (!gotSingleInstanceLock) {
       },
     });
 
+    const disposeBounds = attachWindowBoundsPersistence(win, { filePath: boundsFile });
+
     win.once("ready-to-show", () => {
       win.show();
     });
 
     win.webContents.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith("http://") || url.startsWith("https://")) {
+      if (isExternalHttpUrl(url)) {
         void shell.openExternal(url);
       }
       return { action: "deny" };
     });
 
+    win.webContents.on("will-attach-webview", (event) => {
+      event.preventDefault();
+    });
+
     win.webContents.on("will-navigate", (event, url) => {
-      if (url.startsWith("file://") || isLocalControlRodUrl(url)) return;
-      if (url.startsWith("http://") || url.startsWith("https://")) {
-        event.preventDefault();
+      if (isAllowedAppUrl(url)) return;
+      event.preventDefault();
+      if (isExternalHttpUrl(url)) {
         void shell.openExternal(url);
       }
     });
 
+    win.webContents.on("will-redirect", (details) => {
+      if (isAllowedAppUrl(details.url)) return;
+      details.preventDefault();
+      if (details.isMainFrame && isExternalHttpUrl(details.url)) {
+        void shell.openExternal(details.url);
+      }
+    });
+
+    win.webContents.on("will-frame-navigate", (details) => {
+      if (isAllowedAppUrl(details.url)) return;
+      details.preventDefault();
+      if (details.isMainFrame && isExternalHttpUrl(details.url)) {
+        void shell.openExternal(details.url);
+      }
+    });
+
+    win.webContents.on("render-process-gone", (_event, details) => {
+      const now = Date.now();
+      const action = crashRecoveryAction(details.reason, now, lastCrashReloadAt);
+      if (action === "ignore") return;
+      if (action === "reload") {
+        lastCrashReloadAt = now;
+        if (!win.isDestroyed()) {
+          win.webContents.reload();
+        }
+        return;
+      }
+      void dialog
+        .showMessageBox(win, {
+          type: "error",
+          title: "Control Rod Renderer Crashed",
+          message: "The Control Rod window stopped responding repeatedly.",
+          detail: `Renderer exited (${details.reason}). Reload the window or quit Control Rod.`,
+          buttons: ["Reload", "Quit"],
+          defaultId: 0,
+          cancelId: 1,
+        })
+        .then(({ response }) => {
+          if (response === 0) {
+            lastCrashReloadAt = Date.now();
+            if (!win.isDestroyed()) {
+              win.webContents.reload();
+            }
+          } else {
+            app.quit();
+          }
+        })
+        .catch(() => {
+          app.quit();
+        });
+    });
+
     win.on("closed", () => {
+      disposeBounds();
       if (mainWindow === win) {
         mainWindow = null;
       }
@@ -243,6 +342,14 @@ if (!gotSingleInstanceLock) {
     ];
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
   }
+
+  installIpcSenderGuard(ipcMain, {
+    getActiveWebContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
+    isAllowedUrl: (url) => isAllowedAppUrl(url),
+    onRejected: (channel, reason) => {
+      console.warn(`[desktop] rejected IPC on "${channel}": ${reason}`);
+    },
+  });
 
   ipcMain.handle("cr:get-status", () => lifecycle.getState());
   ipcMain.handle("cr:retry-start", async () => {

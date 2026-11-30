@@ -16,13 +16,25 @@ interface DesktopNotifyInput {
   route?: string;
 }
 
+function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
+  const wrapped = (_event: Electron.IpcRendererEvent, payload: T) => {
+    try {
+      listener(payload);
+    } catch (err) {
+      console.error(`[controlrodDesktop] listener error on "${channel}":`, err);
+    }
+  };
+  ipcRenderer.on(channel, wrapped);
+  return () => {
+    ipcRenderer.removeListener(channel, wrapped);
+  };
+}
+
 const api = {
   isDesktop: true as const,
   platform: process.platform,
   onStatus(listener: (status: DesktopStatusPayload) => void): () => void {
-    const wrapped = (_event: Electron.IpcRendererEvent, status: DesktopStatusPayload) => listener(status);
-    ipcRenderer.on("cr:status", wrapped);
-    return () => ipcRenderer.removeListener("cr:status", wrapped);
+    return subscribe("cr:status", listener);
   },
   requestStatus(): Promise<DesktopStatusPayload> {
     return ipcRenderer.invoke("cr:get-status") as Promise<DesktopStatusPayload>;
@@ -37,9 +49,7 @@ const api = {
     return ipcRenderer.invoke("cr:close-notification") as Promise<void>;
   },
   onOpenInbox(listener: (route: string) => void): () => void {
-    const wrapped = (_event: Electron.IpcRendererEvent, route: string) => listener(route);
-    ipcRenderer.on("cr:open-inbox", wrapped);
-    return () => ipcRenderer.removeListener("cr:open-inbox", wrapped);
+    return subscribe("cr:open-inbox", listener);
   },
   getTrayState(): Promise<unknown> {
     return ipcRenderer.invoke("cr:tray-get-state");

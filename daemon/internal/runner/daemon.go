@@ -620,6 +620,7 @@ func (d *Daemon) usageReport() *UsageLimitsReport {
 	}
 	d.usage.startStore() // reads the Claude cache file in the background; Report reads memory only
 	d.usage.startEngine(ctx)
+	d.usage.startLocalInference(ctx)
 	home, _ := os.UserHomeDir()
 	d.usage.startLogs(ctx, home, os.Getenv) // reads the CLI logs in the background; Report reads the last snapshot
 	return d.usage.Report(time.Now(), home, os.Getenv)

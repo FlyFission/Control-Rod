@@ -17,6 +17,7 @@ checks the static rules and that this catalog matches the commands executed.
 | `output.record-mismatch` | system | none | Submit output (integrity record) | `run-outputs.ts` verifyRecordedOutput | `GET /packages/:id/outputs/*`, `GET /packages/:id/runs/:runId/outputs/preview` |
 | `run.log` | agent-via-daemon | none | Submit output (run log) | `work.ts` runLog | `POST /runner/runs/:id/log` |
 | `run.record-refused` | agent-via-daemon | none | Submit output (refused completion record) | `work.ts` recordRefused | `POST /runner/runs/:id/complete` |
+| `daemon.enroll-first-key` | agent-via-daemon | none | Enroll daemon signing key (first use) | `app.ts` executeAdminCommand | `POST /admin/commands/:name/options`, `POST /admin/commands/:name`, `POST /workspace/projects/:id/archive`, `POST /workspace/projects` |
 | `run.sweep-lost` | system | none | Sweep lost | `work.ts` sweepLost | timer (lease sweep) |
 | `run.reconcile-evidence` | agent-via-daemon | none | Reconcile (daemon restart evidence) | `work.ts` runEvidence | `POST /runner/runs/:id/evidence` |
 | `run.reconcile` | member | direct | Reconcile | `work.ts` reconcileRun | `POST /packages/:id/runs/:runId/reconcile` |
@@ -26,6 +27,8 @@ checks the static rules and that this catalog matches the commands executed.
 | `check.recheck-override` | member | direct | Override a sticky checker fail | `work.ts` recordRecheckOverride | `POST /packages/:id/recheck-overrides` |
 | `runtime.report-status` | agent-via-daemon | none | Probe runtime | `subscriptions.ts` recordSubscriptionReport<br>`usage-limits.ts` recordUsageLimits<br>`work.ts` recordRuntimeStatus | `POST /runner/claim` |
 | `runtime.report-agent-updates` | agent-via-daemon | none | Probe runtime (agent updates) | `agent-updates.ts` recordAgentUpdates | `POST /runner/claim` |
+| `usage.pause-provider` | member | none | Pause new runs on a provider | `usage-limits.ts` pauseUsageProvider | `POST /usage/limits/providers/:id/pause` |
+| `usage.unpause-provider` | member | none | Resume a paused provider | `usage-limits.ts` unpauseUsageProvider | `DELETE /usage/limits/providers/:id/pause` |
 | `setup.record` | member | none | Record agent setup (seats and check-in) | `setup.ts` recordSeat<br>`setup.ts` recordSetup | `PUT /setup/seats/:runtime`, `PUT /setup` |
 | `verification.record-person` | member | direct | Record person verification | `person-verification.ts` recordPersonVerification | `POST /packages/:id/person-verifications` |
 | `preparation.confirm` | member | direct | Confirm requirements | `preparation/subjects.ts` confirmRequirements | `POST /packages/:id/preparation/confirm` |
@@ -64,6 +67,8 @@ checks the static rules and that this catalog matches the commands executed.
 | `grant.begin-use` | agent-via-daemon | none | Grant begin use | `preparation/grants.ts` beginGrantUse | `POST /runner/preparation-grants/:id/begin` |
 | `grant.finish-use` | agent-via-daemon | none | Grant finalize use | `preparation/grants.ts` finishGrantUse | `POST /runner/preparation-grants/:id/finalize` |
 | `grant.revoke` | member-or-system | none | Grant revoke | `preparation/grants.ts` revokePreparationGrant | `POST /packages/:packageId/preparation-grants/:id/revoke` |
+| `workflow.spec-save` | member | none | Save declarative workflow spec | `workflow-routes.ts` saveWorkflowSpecRow | `POST /workflows/lanes/resolve-conflict`, `POST /workflows/lanes/rollback`, `POST /workflows/lanes/update-check`, `PUT /workflows/spec` |
+| `workflow.pack-save` | member | none | Save custom workflow pack | `workflow-routes.ts` saveCustomPackRow | `POST /workflows/lanes/import`, `POST /workflows/packs/import`, `POST /workflows/packs` |
 
 ## Migrations and startup
 

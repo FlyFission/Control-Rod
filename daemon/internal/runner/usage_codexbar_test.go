@@ -51,19 +51,19 @@ func cbByID(ps []UsageProvider) map[string]UsageProvider {
 func TestCodexbarParse(t *testing.T) {
 	got := parseCodexbarUsage([]byte(cbFixture), cbFetched)
 	by := cbByID(got)
-	for _, id := range []string{"claude", "agy", "opencode-go", "grok"} {
+	for _, id := range []string{"claude", "agy", "opencode-go", "grok", "openrouter"} {
 		if _, ok := by[id]; !ok {
 			t.Fatalf("missing %s in %+v", id, got)
 		}
 	}
-	// Error entries, placeholders, ids that are not mapped (xai, openrouter) and the unmapped
+	// Error entries, placeholders, ids that are not mapped (xai) and the unmapped
 	// antigravity name produce nothing.
-	for _, id := range []string{"cursor", "gemini", "copilot", "xai", "openrouter", "antigravity", "opencodego"} {
+	for _, id := range []string{"cursor", "gemini", "copilot", "xai", "antigravity", "opencodego"} {
 		if _, ok := by[id]; ok {
 			t.Fatalf("%s must not be reported", id)
 		}
 	}
-	if len(got) != 4 {
+	if len(got) != 5 {
 		t.Fatalf("providers %d: %+v", len(got), got)
 	}
 	c := by["claude"]
@@ -96,6 +96,8 @@ func TestCodexbarIDMap(t *testing.T) {
 		"copilot": "copilot", "opencode": "opencode", "opencodego": "opencode-go", "grok": "grok", "amp": "amp",
 		"kiro": "kiro", "factory": "factory", "windsurf": "windsurf", "kilo": "kilo", "warp": "warp",
 		"mistral": "mistral", "zed": "zed", "devin": "devin",
+		"openrouter": "openrouter", "vertexai": "vertexai", "bedrock": "bedrock", "deepseek": "deepseek",
+		"qwen": "qwen", "kimi": "kimi", "ollama": "ollama", "perplexity": "perplexity",
 	}
 	if len(codexbarIDs) != len(want) {
 		t.Fatalf("map has %d ids", len(codexbarIDs))
@@ -109,7 +111,7 @@ func TestCodexbarIDMap(t *testing.T) {
 			t.Fatalf("%s parsed %+v", cb, p)
 		}
 	}
-	for _, other := range []string{"xai", "openai", "openrouter", "zai", "", "agy", "opencode-go"} {
+	for _, other := range []string{"xai", "openai", "zai", "", "agy", "opencode-go"} {
 		raw := `[{"provider":"` + other + `","usage":{"primary":{"usedPercent":1}}}]`
 		if p := parseCodexbarUsage([]byte(raw), cbFetched); len(p) != 0 {
 			t.Fatalf("%q reported: %+v", other, p)
@@ -267,6 +269,7 @@ func fakeCodexbar(t *testing.T, usageJSON string) string {
 		"case \"$1\" in\n--version) echo 'CodexBar 0.85.1';;\n" +
 		"config) [ \"$2\" = providers ] && [ \"$3\" = --format ] && [ \"$4\" = json ] || exit 2; cat \"$D/providers.json\";;\n" +
 		"usage) [ \"$2\" = --provider ] && [ \"$4\" = --format ] && [ \"$5\" = json ] || exit 2; cat \"$D/usage-$3.json\" || exit 4;;\n" +
+		"cost) [ \"$2\" = --format ] && [ \"$3\" = json ] || exit 2; if [ -f \"$D/cost.json\" ]; then cat \"$D/cost.json\"; else echo '[]'; fi;;\n" +
 		"*) exit 2;;\nesac\n"
 	p := filepath.Join(dir, "codexbar")
 	if err := os.WriteFile(p, []byte(script), 0o700); err != nil {
@@ -303,7 +306,7 @@ func TestCodexbarEngineRunsBinary(t *testing.T) {
 	if eng == nil || !eng.Found || eng.Version != "0.85.1" || eng.ID != "codexbar" {
 		t.Fatalf("engine %+v", eng)
 	}
-	if len(provs) != 3 {
+	if len(provs) != 4 {
 		t.Fatalf("providers %+v", provs)
 	}
 	// The no-prompt environment and arguments reached the child (the fake exits 3 otherwise).
@@ -312,18 +315,18 @@ func TestCodexbarEngineRunsBinary(t *testing.T) {
 			t.Fatalf("%+v", p)
 		}
 	}
-	assertCBArgs(t, bin, []string{"antigravity", "opencodego", "grok", "cursor", "gemini", "copilot"})
+	assertCBArgs(t, bin, []string{"antigravity", "opencodego", "grok", "cursor", "gemini", "copilot", "openrouter"})
 }
 
 // assertCBArgs checks every call the engine made: --version, the listing, and one explicit
 // `usage --provider <id> --format json` per allowed id. No call names claude, codex, an unmapped
-// id (xai, openrouter), a disabled id (kilo) or "all"/"both"; no call is a bare `usage`.
+// id (xai), a disabled id (kilo) or "all"/"both"; no call is a bare `usage`.
 func assertCBArgs(t *testing.T, bin string, wantIDs []string) {
 	t.Helper()
 	lines := cbArgs(t, bin)
 	var usage []string
 	for _, l := range lines {
-		for _, bad := range []string{"claude", "codex", "xai", "openrouter", "kilo", "all", "both", ","} {
+		for _, bad := range []string{"claude", "codex", "xai", "kilo", "all", "both", ","} {
 			for _, f := range strings.Fields(l) {
 				if f == bad || (bad == "," && strings.Contains(f, ",")) {
 					t.Fatalf("argument %q in call %q", bad, l)
@@ -342,6 +345,10 @@ func assertCBArgs(t *testing.T, bin string, wantIDs []string) {
 				t.Fatalf("usage call %q", l)
 			}
 			usage = append(usage, f[2])
+		case "cost":
+			if l != "cost --format json" {
+				t.Fatalf("cost call %q", l)
+			}
 		default:
 			t.Fatalf("unexpected call %q", l)
 		}
@@ -670,7 +677,7 @@ func TestCodexbarMerge(t *testing.T) {
 func TestCodexbarMergeCaps(t *testing.T) {
 	var sb strings.Builder
 	sb.WriteString("[")
-	ids := []string{"gemini", "cursor", "copilot", "opencode-go", "amp", "kiro", "factory", "windsurf", "kilo", "warp", "mistral", "zed", "devin"}
+	ids := []string{"gemini", "cursor", "copilot", "opencode-go", "amp", "kiro", "factory", "windsurf", "kilo", "warp", "mistral", "zed", "devin", "openrouter", "vertexai", "bedrock"}
 	for i, id := range ids {
 		if i > 0 {
 			sb.WriteString(",")
@@ -990,5 +997,149 @@ func TestCodexbarOldUpstreamTimeOnlyShortensExpiry(t *testing.T) {
 	p.ObservedAt = cbFetched.Add(time.Hour).Format(time.RFC3339)
 	if got, want := cbExpiry(p, cbFetched), cbFetched.Add(30*time.Minute); !got.Equal(want) {
 		t.Fatalf("%v want %v", got, want)
+	}
+}
+
+func TestCodexbarRegressionGuard3ReadingDebounce(t *testing.T) {
+	g := newRegressionGuard()
+	reset1 := "2026-11-24T15:00:00Z"
+	reset2 := "2026-11-24T20:00:00Z"
+	mk := func(pct float64, resets, plan string) UsageProvider {
+		return UsageProvider{
+			ID:     "cursor",
+			Source: "codexbar",
+			Plan:   plan,
+			Windows: []UsageWindow{{
+				ID:          "five_hour",
+				UsedPercent: pct,
+				ResetsAt:    resets,
+			}},
+		}
+	}
+
+	// Initial reading accepted.
+	if got := g.apply(mk(80, reset1, "pro")); got.Windows[0].UsedPercent != 80 {
+		t.Fatalf("initial reading = %v, want 80", got.Windows[0].UsedPercent)
+	}
+	// Small drop (<= 5pp) is accepted immediately.
+	if got := g.apply(mk(76, reset1, "pro")); got.Windows[0].UsedPercent != 76 {
+		t.Fatalf("small drop = %v, want 76", got.Windows[0].UsedPercent)
+	}
+	// Suspicious drop (> 5pp) without reset advancing or plan changing is held for readings 1 and 2.
+	if got := g.apply(mk(20, reset1, "pro")); got.Windows[0].UsedPercent != 76 {
+		t.Fatalf("1st drop reading = %v, want held 76", got.Windows[0].UsedPercent)
+	}
+	if got := g.apply(mk(22, reset1, "pro")); got.Windows[0].UsedPercent != 76 {
+		t.Fatalf("2nd drop reading = %v, want held 76", got.Windows[0].UsedPercent)
+	}
+	// 3rd consecutive lower reading confirms the drop.
+	if got := g.apply(mk(25, reset1, "pro")); got.Windows[0].UsedPercent != 25 {
+		t.Fatalf("3rd drop reading = %v, want 25", got.Windows[0].UsedPercent)
+	}
+
+	// Bounce back up, then test instant acceptance when resets_at advances.
+	if got := g.apply(mk(90, reset1, "pro")); got.Windows[0].UsedPercent != 90 {
+		t.Fatalf("upward reading = %v, want 90", got.Windows[0].UsedPercent)
+	}
+	if got := g.apply(mk(0, reset2, "pro")); got.Windows[0].UsedPercent != 0 || got.Windows[0].ResetsAt != reset2 {
+		t.Fatalf("reset advance not accepted immediately: %+v", got.Windows[0])
+	}
+
+	// Raise again, then test instant acceptance when plan changes (and pending counter resets).
+	if got := g.apply(mk(85, reset2, "pro")); got.Windows[0].UsedPercent != 85 {
+		t.Fatalf("upward reading = %v, want 85", got.Windows[0].UsedPercent)
+	}
+	// One suspicious drop held...
+	if got := g.apply(mk(10, reset2, "pro")); got.Windows[0].UsedPercent != 85 {
+		t.Fatalf("expected hold at 85, got %v", got.Windows[0].UsedPercent)
+	}
+	// Plan change accepts immediately and resets pending.
+	if got := g.apply(mk(12, reset2, "max")); got.Windows[0].UsedPercent != 12 {
+		t.Fatalf("plan change not accepted immediately: %v", got.Windows[0].UsedPercent)
+	}
+	// Next suspicious drop starts a fresh 3-reading window.
+	if got := g.apply(mk(100, reset2, "max")); got.Windows[0].UsedPercent != 100 {
+		t.Fatalf("expected 100, got %v", got.Windows[0].UsedPercent)
+	}
+	if got := g.apply(mk(10, reset2, "max")); got.Windows[0].UsedPercent != 100 {
+		t.Fatalf("fresh drop 1st reading should hold 100, got %v", got.Windows[0].UsedPercent)
+	}
+}
+
+func TestParseCodexbarCostAllowlist(t *testing.T) {
+	raw := []byte(`{
+		"account": "planted.person@example.com",
+		"session_path": "/Users/alice/.claude/projects/secret.jsonl",
+		"prompt": "PLANTED-PROMPT-TEXT",
+		"error": "PLANTED-ERROR",
+		"todayCostUSD": 4.25,
+		"last30DaysCostUSD": 82.10,
+		"cacheReadRatio": 1.4,
+		"updatedAt": "2026-11-24T12:03:00Z"
+	}`)
+	cs, ok := parseCodexbarCost(raw, cbFetched)
+	if !ok || cs == nil {
+		t.Fatalf("expected ok cost summary, got %+v %v", cs, ok)
+	}
+	if cs.Source != "codexbar" || cs.Currency != "USD" || cs.ObservedAt != "2026-11-24T12:03:00Z" {
+		t.Fatalf("unexpected metadata: %+v", cs)
+	}
+	if cs.TodayUSD == nil || *cs.TodayUSD != 4.25 {
+		t.Fatalf("today_usd = %v, want 4.25", cs.TodayUSD)
+	}
+	if cs.Last30dUSD == nil || *cs.Last30dUSD != 82.10 {
+		t.Fatalf("last_30d_usd = %v, want 82.10", cs.Last30dUSD)
+	}
+	if cs.CacheReadRatio == nil || *cs.CacheReadRatio != 1 {
+		t.Fatalf("cache_read_ratio = %v, want clamped 1", cs.CacheReadRatio)
+	}
+	b, _ := json.Marshal(cs)
+	for _, bad := range []string{"PLANTED", "example.com", "alice", "secret", "account", "session_path", "prompt"} {
+		if strings.Contains(string(b), bad) {
+			t.Fatalf("%q leaked into cost summary JSON: %s", bad, b)
+		}
+	}
+
+	// Negative ratio clamps to 0; array aggregates providers; invalid inputs fail closed.
+	arrRaw := []byte(`[
+		{"provider":"codex","totals":{"today_usd":1.5,"last_30d_usd":10.0,"cache_read_ratio":-0.5}},
+		{"provider":"claude","totals":{"today_usd":2.5,"last_30d_usd":20.0,"cache_read_ratio":0.5}}
+	]`)
+	cs2, ok := parseCodexbarCost(arrRaw, cbFetched)
+	if !ok || cs2 == nil || *cs2.TodayUSD != 4.0 || *cs2.Last30dUSD != 30.0 || *cs2.CacheReadRatio != 0.25 {
+		t.Fatalf("aggregated array = %+v, ok=%v", cs2, ok)
+	}
+	for _, bad := range []string{"", "null", "[]", `{"account":"a@b.com"}`, `{"today_usd":-1}`} {
+		if got, ok := parseCodexbarCost([]byte(bad), cbFetched); ok || got != nil {
+			t.Fatalf("bad input %q parsed as %+v", bad, got)
+		}
+	}
+}
+
+func TestCodexbarCostOptInAndOff(t *testing.T) {
+	bin := fakeCodexbar(t, `[{"provider":"warp","usage":{"primary":{"usedPercent":12}}}]`)
+	costPath := filepath.Join(filepath.Dir(bin), "cost.json")
+	if err := os.WriteFile(costPath, []byte(`{"today_usd":3.5,"last_30d_usd":40,"cache_read_ratio":0.6,"account":"secret@example.com"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	e := testEngine(map[string]string{codexbarEnv: bin})
+	e.refresh()
+	u := newUsageSources(t.TempDir())
+	u.cb.Store(e)
+	rep := u.Report(cbFetched, t.TempDir(), func(string) string { return "" })
+	if rep.CostSummary == nil || *rep.CostSummary.TodayUSD != 3.5 || *rep.CostSummary.Last30dUSD != 40 || *rep.CostSummary.CacheReadRatio != 0.6 {
+		t.Fatalf("expected cost summary in report, got %+v", rep.CostSummary)
+	}
+	b, _ := json.Marshal(rep)
+	if strings.Contains(string(b), "secret@example.com") {
+		t.Fatalf("leaked account into report: %s", b)
+	}
+
+	// Turning CONTROLROD_CODEXBAR_COST=off skips cost polling and leaves CostSummary nil.
+	eOff := testEngine(map[string]string{codexbarEnv: bin, codexbarCostEnv: "off"})
+	eOff.refresh()
+	if cs := eOff.snapshotCost(); cs != nil {
+		t.Fatalf("expected nil cost summary when off, got %+v", cs)
 	}
 }

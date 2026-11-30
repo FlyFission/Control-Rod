@@ -1,8 +1,43 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "../api/client.js";
+import { HoldQueueModule } from "../components/control-room/HoldQueueModule.js";
+import { LiveRunsModule } from "../components/control-room/LiveRunsModule.js";
+import { LocalInferenceModule } from "../components/control-room/LocalInferenceModule.js";
+import { RefuelTimeline } from "../components/control-room/RefuelTimeline.js";
+import { ShiftAnnunciator } from "../components/control-room/ShiftAnnunciator.js";
 import { UsageLimits } from "../components/UsageLimits.js";
-import { loadLayout, moveTo, saveLayout, type Layout } from "../lib/control-room-layout.js";
+import { useScrams } from "../features/office/Scram.js";
+import {
+  applyPreset,
+  loadLayout,
+  moveTo,
+  saveLayout,
+  SHIFT_PRESETS,
+  type Layout,
+  type ModuleWidth,
+} from "../lib/control-room-layout.js";
+import { usePresenting } from "../lib/presenting.js";
+import { OPEN_MODAL, useSingleKeysOn } from "../lib/singleKeys.js";
 import { MetricsPanel } from "./Usage.js";
 import "./control-room.css";
+
+interface ModuleContext {
+  now: number;
+  summary: ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.controlRoomSummary>>>>;
+  limits: ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.usageLimits>>>>;
+  activeRuns: ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.activeRuns>>>>;
+  scrams: ReturnType<typeof useScrams>;
+}
 
 /** One entry per module. Adding a module is adding an entry here. */
 interface ModuleDef {
@@ -11,17 +46,112 @@ interface ModuleDef {
   /** Nameplate text on the instrument frame. */
   caption: string;
   /** Columns of 12 on a wide screen; a phone always shows one column. */
-  width: 12 | 6;
-  render: () => ReactNode;
+  width: ModuleWidth;
+  render: (ctx: ModuleContext) => ReactNode;
 }
 
 export const MODULES: ModuleDef[] = [
-  { id: "usage-limits", title: "Usage limits", caption: "Agent subscriptions", width: 12, render: () => <UsageLimits /> },
-  { id: "earning-its-place", title: "Is it earning its place?", caption: "Work metrics", width: 6, render: () => <MetricsPanel bare /> },
+  {
+    id: "annunciator",
+    title: "Shift annunciator",
+    caption: "Plant status & council readiness",
+    width: 12,
+    render: ({ now, summary, limits, scrams }) => (
+      <ShiftAnnunciator
+        summary={summary.data}
+        summaryError={summary.isError}
+        limits={limits.data}
+        scrams={scrams.data}
+        scramsError={scrams.isError}
+        now={now}
+      />
+    ),
+  },
+  {
+    id: "usage-limits",
+    title: "Usage limits",
+    caption: "Fuel reserves & burndown",
+    width: 12,
+    render: () => <UsageLimits />,
+  },
+  {
+    id: "refuel-timeline",
+    title: "Refueling timeline",
+    caption: "Resets & auto-resumes",
+    width: 12,
+    render: ({ now, limits, summary, activeRuns }) => (
+      <RefuelTimeline
+        providers={limits.data?.providers ?? summary.data?.providers ?? []}
+        activeRuns={activeRuns.data}
+        now={now}
+        readAt={limits.data?.read_at ?? summary.data?.read_at ?? null}
+      />
+    ),
+  },
+  {
+    id: "local-inference",
+    title: "On-site generator",
+    caption: "Local oMLX & Ollama",
+    width: 6,
+    render: ({ now, limits, summary }) => (
+      <LocalInferenceModule report={limits.data?.local_inference ?? summary.data?.local_inference} now={now} />
+    ),
+  },
+  {
+    id: "hold-queue",
+    title: "Hold queue",
+    caption: "Paused on limits",
+    width: 6,
+    render: ({ now, activeRuns, limits, summary }) => (
+      <HoldQueueModule
+        activeRuns={activeRuns.data}
+        isError={activeRuns.isError}
+        providers={limits.data?.providers ?? summary.data?.providers ?? []}
+        now={now}
+        readAt={limits.data?.read_at ?? summary.data?.read_at ?? null}
+      />
+    ),
+  },
+  {
+    id: "live-runs",
+    title: "Live runs",
+    caption: "Active author & checker",
+    width: 6,
+    render: ({ activeRuns }) => <LiveRunsModule activeRuns={activeRuns.data} isError={activeRuns.isError} />,
+  },
+  {
+    id: "earning-its-place",
+    title: "Is it earning its place?",
+    caption: "Work metrics",
+    width: 6,
+    render: () => <MetricsPanel bare />,
+  },
 ];
+
 const IDS = MODULES.map((m) => m.id);
 
-function Grip(props: { title: string; onKey: (e: KeyboardEvent<HTMLButtonElement>) => void; onDown: (e: PointerEvent<HTMLButtonElement>) => void; gripRef: (el: HTMLButtonElement | null) => void }) {
+function useClock(ms: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = () => {
+      if (!document.hidden) setNow(Date.now());
+    };
+    const id = window.setInterval(tick, ms);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [ms]);
+  return now;
+}
+
+function Grip(props: {
+  title: string;
+  onKey: (e: ReactKeyboardEvent<HTMLButtonElement>) => void;
+  onDown: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  gripRef: (el: HTMLButtonElement | null) => void;
+}) {
   return (
     <button
       type="button"
@@ -39,16 +169,45 @@ function Grip(props: { title: string; onKey: (e: KeyboardEvent<HTMLButtonElement
 }
 
 export function ControlRoom() {
+  const qc = useQueryClient();
   const [layout, setLayout] = useState<Layout>(() => loadLayout(IDS));
   const [announce, setAnnounce] = useState("");
   const [dragging, setDragging] = useState<string | null>(null);
+  const [modulesOpen, setModulesOpen] = useState(false);
+
   const grid = useRef<HTMLDivElement>(null);
+  const popoverWrap = useRef<HTMLDivElement>(null);
+  const modulesBtn = useRef<HTMLButtonElement>(null);
   /** The pointer that owns the current drag; every other pointer is ignored. */
   const dragPointer = useRef<number | null>(null);
   const els = useRef(new Map<string, HTMLElement>());
   const grips = useRef(new Map<string, HTMLButtonElement>());
   const nudges = useRef(new Map<string, HTMLButtonElement>());
   const refocus = useRef<{ id: string; target: "grip" | "earlier" | "later" } | null>(null);
+
+  const now = useClock(30_000);
+  const presenting = usePresenting();
+  const singleKeys = useSingleKeysOn();
+
+  const summary = useQuery({
+    queryKey: ["control-room-summary"],
+    queryFn: api.controlRoomSummary,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+  });
+  const limits = useQuery({
+    queryKey: ["usage-limits"],
+    queryFn: api.usageLimits,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
+  const activeRuns = useQuery({
+    queryKey: ["active-runs"],
+    queryFn: api.activeRuns,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
+  });
+  const scrams = useScrams(presenting);
 
   useEffect(() => saveLayout(layout), [layout]);
 
@@ -63,44 +222,120 @@ export function ControlRoom() {
     }
   }, [layout.order]);
 
+  // Close the Modules popover on Escape or outside click.
+  useEffect(() => {
+    if (!modulesOpen) return;
+    const onDocDown = (e: globalThis.MouseEvent) => {
+      if (popoverWrap.current && !popoverWrap.current.contains(e.target as Node)) {
+        setModulesOpen(false);
+      }
+    };
+    const onDocKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setModulesOpen(false);
+        modulesBtn.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", onDocDown);
+    document.addEventListener("keydown", onDocKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocDown);
+      document.removeEventListener("keydown", onDocKey);
+    };
+  }, [modulesOpen]);
+
   const byId = useMemo(() => new Map(MODULES.map((m) => [m.id, m])), []);
+  const visibleOrder = useMemo(
+    () => layout.order.filter((id) => !layout.hidden.includes(id) && byId.has(id)),
+    [layout.order, layout.hidden, byId],
+  );
+
+  const selectPreset = (presetId: (typeof SHIFT_PRESETS)[number]["id"]) => {
+    setLayout((cur) => applyPreset(IDS, presetId, cur.highContrast));
+    const label = SHIFT_PRESETS.find((p) => p.id === presetId)?.label ?? presetId;
+    setAnnounce(`Applied ${label} preset`);
+  };
+
+  const refreshAll = () => {
+    void qc.invalidateQueries({ queryKey: ["control-room-summary"] });
+    void qc.invalidateQueries({ queryKey: ["usage-limits"] });
+    void qc.invalidateQueries({ queryKey: ["usage-limits-history"] });
+    void qc.invalidateQueries({ queryKey: ["active-runs"] });
+    void qc.invalidateQueries({ queryKey: ["metrics"] });
+    setAnnounce("Refreshing control room telemetry");
+  };
+
+  // Single-key shortcuts: r refresh, 1-4 presets (respecting user preference & open modals/inputs).
+  useEffect(() => {
+    if (!singleKeys) return;
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
+        return;
+      }
+      if (document.querySelector(OPEN_MODAL)) return;
+      if (e.key === "r") {
+        e.preventDefault();
+        refreshAll();
+        return;
+      }
+      const idx = ["1", "2", "3", "4"].indexOf(e.key);
+      if (idx >= 0) {
+        const preset = SHIFT_PRESETS[idx];
+        if (preset) {
+          e.preventDefault();
+          selectPreset(preset.id);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   const move = (id: string, index: number) => {
     const order = moveTo(layout.order, id, index);
     if (order === layout.order) return;
-    setLayout({ ...layout, order });
+    setLayout({ ...layout, order, preset: "custom" });
     setAnnounce(`${byId.get(id)?.title} moved to position ${order.indexOf(id) + 1} of ${order.length}`);
   };
 
-  const onKey = (id: string) => (e: KeyboardEvent<HTMLButtonElement>) => {
+  const onKey = (id: string) => (e: ReactKeyboardEvent<HTMLButtonElement>) => {
     const dir = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
     if (dir === 0) return;
     e.preventDefault();
-    const at = layout.order.indexOf(id);
+    const at = visibleOrder.indexOf(id);
     const to = at + dir;
-    if (to < 0 || to >= layout.order.length) {
+    if (to < 0 || to >= visibleOrder.length) {
       setAnnounce(`${byId.get(id)?.title} is already ${dir < 0 ? "first" : "last"}`);
       return;
     }
+    const targetId = visibleOrder[to]!;
+    const rawTo = layout.order.indexOf(targetId);
     refocus.current = { id, target: "grip" };
-    move(id, to);
+    move(id, rawTo);
   };
 
   const nudge = (id: string, dir: -1 | 1) => () => {
+    const at = visibleOrder.indexOf(id);
+    const to = at + dir;
+    if (to < 0 || to >= visibleOrder.length) return;
+    const targetId = visibleOrder[to]!;
+    const rawTo = layout.order.indexOf(targetId);
     refocus.current = { id, target: dir < 0 ? "earlier" : "later" };
-    move(id, layout.order.indexOf(id) + dir);
+    move(id, rawTo);
   };
 
   // The grip moves in the DOM when the order changes, which can drop its pointer capture. So the
   // stable grid container holds the capture and receives the moves; the drag ends when the
   // pointer is released, cancelled, or the capture is lost.
-  const onDown = (id: string) => (e: PointerEvent<HTMLButtonElement>) => {
+  const onDown = (id: string) => (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 || dragPointer.current !== null) return;
     dragPointer.current = e.pointerId;
     grid.current?.setPointerCapture?.(e.pointerId);
     setDragging(id);
   };
-  const onMove = (e: PointerEvent<HTMLDivElement>) => {
+  const onMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (dragging === null || e.pointerId !== dragPointer.current) return;
     for (const [other, el] of els.current) {
       if (other === dragging) continue;
@@ -112,89 +347,212 @@ export function ControlRoom() {
       }
     }
   };
-  const onEnd = (e: PointerEvent<HTMLDivElement>) => {
+  const onEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== dragPointer.current) return;
     dragPointer.current = null;
     setDragging(null);
   };
 
-  const toggle = (id: string) =>
-    setLayout((cur) => ({ ...cur, collapsed: cur.collapsed.includes(id) ? cur.collapsed.filter((c) => c !== id) : [...cur.collapsed, id] }));
+  const toggleCollapse = (id: string) =>
+    setLayout((cur) => ({
+      ...cur,
+      collapsed: cur.collapsed.includes(id) ? cur.collapsed.filter((c) => c !== id) : [...cur.collapsed, id],
+    }));
+
+  const toggleHidden = (id: string) =>
+    setLayout((cur) => {
+      const hidden = cur.hidden.includes(id) ? cur.hidden.filter((h) => h !== id) : [...cur.hidden, id];
+      return { ...cur, hidden, preset: "custom" };
+    });
+
+  const toggleWidth = (id: string, currentWidth: ModuleWidth) => {
+    const nextWidth: ModuleWidth = currentWidth === 12 ? 6 : 12;
+    setLayout((cur) => ({
+      ...cur,
+      widths: { ...cur.widths, [id]: nextWidth },
+      preset: "custom",
+    }));
+    setAnnounce(`${byId.get(id)?.title} set to ${nextWidth === 12 ? "full" : "half"} width`);
+  };
+
+  const toggleContrast = () => {
+    setLayout((cur) => {
+      const next = !cur.highContrast;
+      setAnnounce(next ? "High-contrast instrument mode enabled" : "High-contrast instrument mode disabled");
+      return { ...cur, highContrast: next };
+    });
+  };
+
+  const ctx: ModuleContext = { now, summary, limits, activeRuns, scrams };
 
   return (
-    <div className="place control-room">
-      <header className="place-head">
-        <h1>Control room</h1>
-        <p className="muted">Instruments you can arrange: agent usage limits and how the work is going.</p>
+    <div className="place control-room" data-contrast={layout.highContrast ? "high" : undefined}>
+      <header className="place-head cr-head">
+        <div>
+          <h1>Control room</h1>
+          <p className="muted">Modular plant telemetry: fuel reserves, refueling schedule, on-site generator, and live runs.</p>
+        </div>
       </header>
-      <div className="cr-grid" ref={grid} onPointerMove={onMove} onPointerUp={onEnd} onPointerCancel={onEnd} onLostPointerCapture={onEnd}>
-        {layout.order.map((id) => {
-          const m = byId.get(id);
-          if (!m) return null;
-          const closed = layout.collapsed.includes(id);
-          return (
-            <section
-              key={id}
-              ref={(el) => {
-                if (el) els.current.set(id, el);
-                else els.current.delete(id);
-              }}
-              className={`cr-module w-${m.width}${dragging === id ? " is-dragging" : ""}${closed ? " is-collapsed" : ""}`}
-              aria-labelledby={`cr-${id}-title`}
+
+      <div className="cr-toolbar" role="region" aria-label="Control room rack controls">
+        <div className="cr-presets" role="group" aria-label="Shift presets">
+          {SHIFT_PRESETS.map((p, idx) => (
+            <button
+              key={p.id}
+              type="button"
+              className={`cr-tool-btn${layout.preset === p.id ? " active" : ""}`}
+              aria-pressed={layout.preset === p.id}
+              onClick={() => selectPreset(p.id)}
+              title={`Preset ${idx + 1}: ${p.label}`}
             >
-              <header className="cr-strip">
-                <Grip
-                  title={m.title}
-                  gripRef={(el) => {
-                    if (el) grips.current.set(id, el);
-                    else grips.current.delete(id);
-                  }}
-                  onKey={onKey(id)}
-                  onDown={onDown(id)}
-                />
-                <h2 id={`cr-${id}-title`}>{m.title}</h2>
-                <span className="cr-nudges">
-                  <button
-                    type="button"
-                    className="cr-nudge"
-                    ref={(el) => {
-                      if (el) nudges.current.set(`${id}:earlier`, el);
-                      else nudges.current.delete(`${id}:earlier`);
-                    }}
-                    aria-label={`Move ${m.title} earlier`}
-                    title="Move earlier"
-                    disabled={layout.order.indexOf(id) === 0}
-                    onClick={nudge(id, -1)}
-                  >
-                    <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2 8 L6 4 L10 8" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
-                  </button>
-                  <button
-                    type="button"
-                    className="cr-nudge"
-                    ref={(el) => {
-                      if (el) nudges.current.set(`${id}:later`, el);
-                      else nudges.current.delete(`${id}:later`);
-                    }}
-                    aria-label={`Move ${m.title} later`}
-                    title="Move later"
-                    disabled={layout.order.indexOf(id) === layout.order.length - 1}
-                    onClick={nudge(id, 1)}
-                  >
-                    <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2 4 L6 8 L10 4" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
-                  </button>
-                </span>
-                <span className="cr-caption" aria-hidden="true">{m.caption}</span>
-                <button type="button" className="cr-fold" aria-expanded={!closed} aria-controls={`cr-${id}-body`} aria-label={`${closed ? "Expand" : "Collapse"} ${m.title}`} onClick={() => toggle(id)}>
-                  {closed ? "Expand" : "Collapse"}
-                </button>
-              </header>
-              <div className="cr-body" id={`cr-${id}-body`} hidden={closed}>
-                {m.render()}
+              <span className="cr-keycap mono" aria-hidden="true">{idx + 1}</span>
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="cr-toolbar-right">
+          <div className="cr-popover-wrap" ref={popoverWrap}>
+            <button
+              ref={modulesBtn}
+              type="button"
+              className="cr-tool-btn"
+              aria-expanded={modulesOpen}
+              aria-haspopup="true"
+              onClick={() => setModulesOpen((o) => !o)}
+            >
+              Modules ({visibleOrder.length}/{MODULES.length})
+            </button>
+            {modulesOpen && (
+              <div className="cr-popover" role="dialog" aria-label="Show or hide modules">
+                <p className="cr-popover-title mono">RACK MODULES</p>
+                <ul className="cr-popover-list">
+                  {MODULES.map((m) => {
+                    const shown = !layout.hidden.includes(m.id);
+                    return (
+                      <li key={m.id}>
+                        <label className="cr-popover-check">
+                          <input
+                            type="checkbox"
+                            checked={shown}
+                            onChange={() => toggleHidden(m.id)}
+                          />
+                          <span>{m.title}</span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
-            </section>
-          );
-        })}
+            )}
+          </div>
+
+          <button
+            type="button"
+            className={`cr-tool-btn${layout.highContrast ? " active" : ""}`}
+            aria-pressed={layout.highContrast}
+            onClick={toggleContrast}
+          >
+            High contrast
+          </button>
+
+          <button type="button" className="cr-tool-btn" onClick={refreshAll} title="Refresh telemetry (r)">
+            Refresh
+          </button>
+        </div>
       </div>
+
+      {visibleOrder.length === 0 ? (
+        <div className="cr-empty-rack">
+          <p className="muted">All modules are hidden. Open Modules above or choose a Shift preset to restore instruments.</p>
+        </div>
+      ) : (
+        <div className="cr-grid" ref={grid} onPointerMove={onMove} onPointerUp={onEnd} onPointerCancel={onEnd} onLostPointerCapture={onEnd}>
+          {visibleOrder.map((id, visIdx) => {
+            const m = byId.get(id);
+            if (!m) return null;
+            const closed = layout.collapsed.includes(id);
+            const width = layout.widths[id] ?? m.width;
+            return (
+              <section
+                key={id}
+                ref={(el) => {
+                  if (el) els.current.set(id, el);
+                  else els.current.delete(id);
+                }}
+                className={`cr-module w-${width}${dragging === id ? " is-dragging" : ""}${closed ? " is-collapsed" : ""}`}
+                aria-labelledby={`cr-${id}-title`}
+              >
+                <header className="cr-strip">
+                  <Grip
+                    title={m.title}
+                    gripRef={(el) => {
+                      if (el) grips.current.set(id, el);
+                      else grips.current.delete(id);
+                    }}
+                    onKey={onKey(id)}
+                    onDown={onDown(id)}
+                  />
+                  <h2 id={`cr-${id}-title`}>{m.title}</h2>
+                  <span className="cr-nudges">
+                    <button
+                      type="button"
+                      className="cr-nudge"
+                      ref={(el) => {
+                        if (el) nudges.current.set(`${id}:earlier`, el);
+                        else nudges.current.delete(`${id}:earlier`);
+                      }}
+                      aria-label={`Move ${m.title} earlier`}
+                      title="Move earlier"
+                      disabled={visIdx === 0}
+                      onClick={nudge(id, -1)}
+                    >
+                      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2 8 L6 4 L10 8" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
+                    </button>
+                    <button
+                      type="button"
+                      className="cr-nudge"
+                      ref={(el) => {
+                        if (el) nudges.current.set(`${id}:later`, el);
+                        else nudges.current.delete(`${id}:later`);
+                      }}
+                      aria-label={`Move ${m.title} later`}
+                      title="Move later"
+                      disabled={visIdx === visibleOrder.length - 1}
+                      onClick={nudge(id, 1)}
+                    >
+                      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2 4 L6 8 L10 4" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
+                    </button>
+                  </span>
+                  <span className="cr-caption" aria-hidden="true">{m.caption}</span>
+                  <button
+                    type="button"
+                    className="cr-width-btn mono"
+                    aria-label={`${width} columns — Set ${m.title} width (${width === 12 ? "full" : "half"})`}
+                    onClick={() => toggleWidth(id, width)}
+                    title={width === 12 ? "Switch to half width (6 cols)" : "Switch to full width (12 cols)"}
+                  >
+                    {width === 12 ? "12" : "6"}
+                  </button>
+                  <button
+                    type="button"
+                    className="cr-fold"
+                    aria-expanded={!closed}
+                    aria-controls={`cr-${id}-body`}
+                    aria-label={`${closed ? "Expand" : "Collapse"} ${m.title}`}
+                    onClick={() => toggleCollapse(id)}
+                  >
+                    {closed ? "Expand" : "Collapse"}
+                  </button>
+                </header>
+                <div className="cr-body" id={`cr-${id}-body`} hidden={closed}>
+                  {m.render(ctx)}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
       <div className="sr-only" role="status" aria-live="polite">
         {announce}
       </div>

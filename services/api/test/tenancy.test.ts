@@ -22,6 +22,7 @@ import { DEFAULT_WORKFLOW_DOWN_SQL } from "../src/db/migrations/026-default-work
 import { WORK_LANES_DOWN_SQL } from "../src/db/migrations/027-work-lanes.js";
 import { SIGNING_POLICY_DOWN_SQL } from "../src/db/migrations/028-signing-policy.js";
 import { WORKFLOW_SPECS_DOWN_SQL } from "../src/db/migrations/029-workflow-specs.js";
+import { CONTROL_ROOM_V2_DOWN_SQL } from "../src/db/migrations/030-control-room-v2.js";
 import { verifyChain } from "../src/events.js";
 import { digest } from "../src/kernel.js";
 import {
@@ -69,6 +70,7 @@ describe("migration 009", () => {
     expect((await verifyChain(h.db)).ok).toBe(true);
 
     // Migrations reverse newest first: the workbench tables depend on tenancy.
+    await h.admin.query(CONTROL_ROOM_V2_DOWN_SQL);
     await h.admin.query(WORKFLOW_SPECS_DOWN_SQL);
     await h.admin.query(SIGNING_POLICY_DOWN_SQL);
     await h.admin.query(WORK_LANES_DOWN_SQL);

@@ -165,7 +165,7 @@ describe("control room: usage limits", () => {
     expect(screen.getByText("window has reset since this reading")).toBeTruthy();
     expect(screen.getByText("was 10% left")).toBeTruthy();
     expect(container.querySelector(".cr-pace")).toBeNull();
-    expect(screen.queryByText(/Lowest reserve/)).toBeNull();
+    expect(screen.queryByText(/^Lowest reserve:/)).toBeNull();
   });
 
   it("gives providers with no source no bars, and one quiet line", async () => {
@@ -379,43 +379,51 @@ describe("control room: per-window freshness", () => {
 
 describe("control room: arranging modules", () => {
   const titles = () => screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+  const DEFAULT_TITLES = [
+    "Shift annunciator",
+    "Usage limits",
+    "Refueling timeline",
+    "On-site generator",
+    "Hold queue",
+    "Live runs",
+    "Is it earning its place?",
+  ];
 
   it("moves a module with the arrow keys, announces it, and keeps the order", async () => {
     serve(view());
     await renderPage(<ControlRoom />);
     await screen.findByRole("meter", { name: "Codex 5-hour window" });
-    expect(titles()).toEqual(["Usage limits", "Is it earning its place?"]);
-    const grip = screen.getByRole("button", { name: /^Move Usage limits\./ });
+    expect(titles()).toEqual(DEFAULT_TITLES);
+    const grip = screen.getByRole("button", { name: /^Move Shift annunciator\./ });
     grip.focus();
     fireEvent.keyDown(grip, { key: "ArrowDown" });
-    expect(titles()).toEqual(["Is it earning its place?", "Usage limits"]);
-    expect(screen.getByRole("status").textContent).toBe("Usage limits moved to position 2 of 2");
-    expect(JSON.parse(window.localStorage.getItem(LAYOUT_KEY) ?? "{}").order).toEqual(["earning-its-place", "usage-limits"]);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Move Usage limits\./ }));
-    fireEvent.keyDown(screen.getByRole("button", { name: /^Move Usage limits\./ }), { key: "ArrowUp", altKey: true });
-    expect(titles()).toEqual(["Usage limits", "Is it earning its place?"]);
-    expect(screen.getByRole("status").textContent).toBe("Usage limits moved to position 1 of 2");
+    expect(titles().slice(0, 2)).toEqual(["Usage limits", "Shift annunciator"]);
+    expect(screen.getByRole("status").textContent).toBe("Shift annunciator moved to position 2 of 7");
+    expect(JSON.parse(window.localStorage.getItem(LAYOUT_KEY) ?? "{}").order.slice(0, 2)).toEqual(["usage-limits", "annunciator"]);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Move Shift annunciator\./ }));
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Move Shift annunciator\./ }), { key: "ArrowUp", altKey: true });
+    expect(titles()).toEqual(DEFAULT_TITLES);
+    expect(screen.getByRole("status").textContent).toBe("Shift annunciator moved to position 1 of 7");
   });
 
   it("moves a module with the earlier and later buttons, keeps focus and announces it", async () => {
     serve(view());
     await renderPage(<ControlRoom />);
     await screen.findByRole("meter", { name: "Codex 5-hour window" });
-    const earlier = () => screen.getByRole("button", { name: "Move Usage limits earlier" }) as HTMLButtonElement;
-    const later = () => screen.getByRole("button", { name: "Move Usage limits later" }) as HTMLButtonElement;
+    const earlier = () => screen.getByRole("button", { name: "Move Shift annunciator earlier" }) as HTMLButtonElement;
+    const later = () => screen.getByRole("button", { name: "Move Shift annunciator later" }) as HTMLButtonElement;
     expect(earlier().disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Move Is it earning its place? later" }) as HTMLButtonElement).disabled).toBe(true);
     later().focus();
     fireEvent.click(later());
-    expect(titles()).toEqual(["Is it earning its place?", "Usage limits"]);
-    expect(screen.getByRole("status").textContent).toBe("Usage limits moved to position 2 of 2");
-    expect(later().disabled).toBe(true);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Move Usage limits\./ }));
+    expect(titles().slice(0, 2)).toEqual(["Usage limits", "Shift annunciator"]);
+    expect(screen.getByRole("status").textContent).toBe("Shift annunciator moved to position 2 of 7");
     expect(earlier().disabled).toBe(false);
+    expect(document.activeElement).toBe(later());
     earlier().focus();
     fireEvent.click(earlier());
-    expect(titles()).toEqual(["Usage limits", "Is it earning its place?"]);
-    expect(screen.getByRole("status").textContent).toBe("Usage limits moved to position 1 of 2");
+    expect(titles()).toEqual(DEFAULT_TITLES);
+    expect(screen.getByRole("status").textContent).toBe("Shift annunciator moved to position 1 of 7");
   });
 
   it("restores a saved order, ignores unknown ids and appends new modules", async () => {
@@ -423,7 +431,15 @@ describe("control room: arranging modules", () => {
     serve(view());
     await renderPage(<ControlRoom />);
     await screen.findByRole("meter", { name: "Codex 5-hour window" });
-    expect(titles()).toEqual(["Is it earning its place?", "Usage limits"]);
+    expect(titles()).toEqual([
+      "Is it earning its place?",
+      "Shift annunciator",
+      "Usage limits",
+      "Refueling timeline",
+      "On-site generator",
+      "Hold queue",
+      "Live runs",
+    ]);
   });
 
   it("survives unreadable storage", async () => {
@@ -431,7 +447,7 @@ describe("control room: arranging modules", () => {
     serve(view());
     await renderPage(<ControlRoom />);
     await screen.findByRole("meter", { name: "Codex 5-hour window" });
-    expect(titles()).toEqual(["Usage limits", "Is it earning its place?"]);
+    expect(titles()).toEqual(DEFAULT_TITLES);
   });
 
   it("collapses a module and remembers it", async () => {
@@ -475,5 +491,213 @@ describe("control room: arranging modules", () => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     expect(screen.getByText("resets in 1h 59m")).toBeTruthy();
+  });
+});
+
+describe("control room v2: rack presets, contrast, burndown, pause, and local inference", () => {
+  const titles = () => screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+
+  it("switches shift presets, toggles high contrast, hides/shows modules, and toggles width", async () => {
+    serve(view());
+    const { container } = await renderPage(<ControlRoom />);
+    await screen.findByRole("meter", { name: "Codex 5-hour window" });
+
+    // Switch to Quota Watch preset
+    fireEvent.click(screen.getByRole("button", { name: /Quota Watch/ }));
+    expect(titles()).toEqual(["Shift annunciator", "Usage limits", "Refueling timeline", "Hold queue", "On-site generator"]);
+
+    // Toggle High-Contrast Instrument Mode
+    const hcBtn = screen.getByRole("button", { name: "High contrast" });
+    expect(hcBtn.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(hcBtn);
+    expect(hcBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector(".control-room")?.getAttribute("data-contrast")).toBe("high");
+
+    // Toggle width on On-site generator (6 -> 12)
+    const widthBtn = screen.getByRole("button", { name: /Set On-site generator width/ });
+    expect(widthBtn.textContent).toBe("6");
+    fireEvent.click(widthBtn);
+    expect(screen.getByRole("button", { name: /Set On-site generator width/ }).textContent).toBe("12");
+    expect(widthBtn.closest("section")?.className).toContain("w-12");
+
+    // Hide a module via Modules popover
+    fireEvent.click(screen.getByRole("button", { name: /Modules \(/ }));
+    const checkbox = screen.getByRole("checkbox", { name: "Hold queue" });
+    fireEvent.click(checkbox);
+    expect(screen.queryByRole("heading", { level: 2, name: "Hold queue" })).toBeNull();
+
+    // Keyboard shortcut '1' returns to Operator preset
+    fireEvent.keyDown(window, { key: "1" });
+    expect(titles()).toHaveLength(7);
+    await expectClean(container);
+  });
+
+  it("expands the Tide Guide SVG burndown curve from usage/limits/history", async () => {
+    serve(view());
+    server.use(
+      http.get("*/usage/limits/history", () =>
+        HttpResponse.json({
+          points: [
+            { provider_id: "codex", window_id: "seven_day", used_percent: 20, window_minutes: 10080, resets_at: at(4 * 24 * HOUR), recorded_at: at(-48 * HOUR) },
+            { provider_id: "codex", window_id: "seven_day", used_percent: 55, window_minutes: 10080, resets_at: at(4 * 24 * HOUR), recorded_at: at(-24 * HOUR) },
+            { provider_id: "codex", window_id: "seven_day", used_percent: 88, window_minutes: 10080, resets_at: at(4 * 24 * HOUR), recorded_at: at(-MIN) },
+          ],
+        }),
+      ),
+    );
+    const { container } = await renderPage(<ControlRoom />);
+    await screen.findByRole("meter", { name: "Codex 7-day window" });
+    const toggle = screen.getByRole("button", { name: "Burndown curve (Codex 7-day window)" });
+    fireEvent.click(toggle);
+    const svgTitle = await screen.findByText(/Codex 7-day window fuel reserve burndown curve/);
+    expect(svgTitle).toBeTruthy();
+    expect(container.querySelector(".cr-burndown-svg")).toBeTruthy();
+    expect(container.querySelector(".cr-bd-now")).toBeTruthy();
+    await expectClean(container);
+  });
+
+  it("pauses and resumes new runs on a provider burning ahead of pace", async () => {
+    let paused = false;
+    serve(view());
+    server.use(
+      http.get("*/usage/limits", () =>
+        HttpResponse.json(
+          view(
+            paused
+              ? {
+                  paused_providers: [
+                    { provider_id: "codex", paused: true, paused_at: at(0), auto_resume_at_reset: true, resets_at: at(2 * HOUR) },
+                  ],
+                }
+              : {},
+          ),
+        ),
+      ),
+      http.post("*/usage/limits/providers/codex/pause", () => {
+        paused = true;
+        return HttpResponse.json({ provider_id: "codex", paused: true, paused_at: at(0), auto_resume_at_reset: true, resets_at: at(2 * HOUR) });
+      }),
+      http.delete("*/usage/limits/providers/codex/pause", () => {
+        paused = false;
+        return HttpResponse.json({ provider_id: "codex", paused: false });
+      }),
+    );
+
+    await renderPage(<ControlRoom />);
+    const codexRegion = await screen.findByRole("region", { name: "Codex limits" });
+    const pauseBtn = within(codexRegion).getByRole("button", { name: "Pause new runs" });
+    fireEvent.click(pauseBtn);
+    await within(codexRegion).findByRole("button", { name: "Resume new runs" });
+    expect(within(codexRegion).getByText("Paused")).toBeTruthy();
+
+    fireEvent.click(within(codexRegion).getByRole("button", { name: "Resume new runs" }));
+    await within(codexRegion).findByRole("button", { name: "Pause new runs" });
+  });
+
+  it("renders local oMLX telemetry, degradation lamp, hints, hold queue, live runs, and depleted banner", async () => {
+    const depletedView = view({
+      providers: [
+        {
+          id: "claude",
+          source: "cli-stream",
+          observed_at: at(-MIN),
+          windows: [{ id: "five_hour", used_percent: 100, status: "rejected", resets_at: at(2 * HOUR) }],
+        },
+        {
+          id: "codex",
+          source: "cli-log",
+          observed_at: at(-MIN),
+          windows: [{ id: "five_hour", used_percent: 100, resets_at: at(3 * HOUR) }],
+        },
+      ],
+      cost_summary: { source: "codexbar", currency: "USD", today_usd: 4.25, last_30d_usd: 82.1, cache_read_ratio: 0.72 },
+      local_inference: {
+        read_at: at(-MIN),
+        nodes: [
+          {
+            engine: "omlx",
+            status: "degraded",
+            model_id: "mlx-community/Qwen2.5-Coder-32B-4bit",
+            tg_tps: 18.4,
+            pp_tps: 310,
+            ttft_ms: 420,
+            kv_cache_hit_ratio: 0.22,
+            memory_mb: 16384,
+            active_streams: 2,
+            baseline_tg_tps: 44.0,
+          },
+        ],
+      },
+    });
+    serve(depletedView);
+    server.use(
+      http.get("*/control-room/summary", () =>
+        HttpResponse.json({
+          read_at: at(0),
+          scram: { active: false, drill: false },
+          waiting_on_you: 2,
+          active_runs: 1,
+          held_cards: 1,
+          providers: depletedView.providers,
+          local_inference: depletedView.local_inference,
+        }),
+      ),
+      http.get("*/runs/active", () =>
+        HttpResponse.json([
+          {
+            id: "RUN-1",
+            package_id: "WP-1",
+            package_revision: 1,
+            role: "author",
+            runtime: { provider: "claude", model: "default" },
+            status: "queued",
+            waiting_cause: "usage-limit",
+            waiting_reason: "Claude Code's usage limit is used up.",
+            title: "Valve datasheet review",
+          },
+          {
+            id: "RUN-2",
+            package_id: "WP-2",
+            package_revision: 1,
+            role: "pre-check",
+            runtime: { provider: "codex", model: "gpt-5-codex" },
+            status: "running",
+            label: "Checking acceptance criteria",
+            title: "Pump curve check",
+          },
+        ]),
+      ),
+    );
+
+    const { container } = await renderPage(<ControlRoom />);
+    await screen.findByText("ALL RESERVES DEPLETED");
+    expect(screen.getByText("All reserves depleted")).toBeTruthy();
+    expect(screen.getByText("Open Inbox")).toBeTruthy();
+    expect(screen.getByText(/Today: \$4\.25/)).toBeTruthy();
+    expect(screen.getByText("Throughput degraded")).toBeTruthy();
+    expect(screen.getByText("18.4 tok/s")).toBeTruthy();
+    expect(screen.getByText(/Decode speed dropped 58%/)).toBeTruthy();
+    expect(screen.getByText(/KV \/ prefix cache hit is 22%/)).toBeTruthy();
+    expect(screen.getByText("Valve datasheet review")).toBeTruthy();
+    expect(screen.getByText("Pump curve check")).toBeTruthy();
+    await expectClean(container);
+  });
+
+  it("shows waiting-on-you headline when reserves are healthy and inbox items wait", async () => {
+    serve(view({ providers: [{ id: "codex", source: "cli-log", windows: [{ id: "five_hour", used_percent: 10, resets_at: at(HOUR) }] }] }));
+    server.use(
+      http.get("*/control-room/summary", () =>
+        HttpResponse.json({
+          read_at: at(0),
+          scram: { active: false, drill: false },
+          waiting_on_you: 2,
+          active_runs: 1,
+          held_cards: 0,
+          providers: [],
+        }),
+      ),
+    );
+    await renderPage(<ControlRoom />);
+    await screen.findByText("2 items wait on you");
   });
 });

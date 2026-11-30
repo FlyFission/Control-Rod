@@ -51,6 +51,12 @@ const config = {
     hardenedRuntime: false,
     // Follow-up (notarization): configure `notarize: true` (or an `afterSign` hook) with
     // APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, and APPLE_TEAM_ID in release CI.
+    extendInfo: {
+      NSAppTransportSecurity: {
+        NSAllowsArbitraryLoads: false,
+        NSAllowsLocalNetworking: true,
+      },
+    },
   },
   dmg: {
     title: "Control Rod",
@@ -70,10 +76,14 @@ const config = {
   // Follow-up (Linux): flip CI target to `--linux AppImage deb` and stage the Linux Go daemon +
   // @embedded-postgres/linux-* in scripts/build-desktop.mjs.
   linux: {
+    executableName: "control-rod",
     icon: "assets/icon.png",
     category: "Development",
     target: ["AppImage", "deb"],
     artifactName: "Control-Rod-${version}-${arch}.${ext}",
+  },
+  appImage: {
+    compression: "gzip",
   },
   // Follow-up (auto-update): enable `publish: [{ provider: "github" }]` and wire
   // `electron-updater` once release signing and notarization are in place.

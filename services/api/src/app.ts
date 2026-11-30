@@ -20,7 +20,7 @@ import {
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
 import { command } from "./commands/executor.js";
-import { bus, eventPosition, listEvents, verifyOrganizationEvents } from "./events.js";
+import { RUN_ACTIVITY_EVENT, type RunActivityNotice, bus, eventPosition, listEvents, verifyOrganizationEvents } from "./events.js";
 import { verificationEvidence } from "./preparation/results.js";
 import { grantRoutes } from "./preparation/grant-routes.js";
 import { preparationRoutes } from "./preparation/routes.js";
@@ -893,7 +893,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     // Subscribe before reading the head, so nothing committed meanwhile is missed: any wakeup that
     // arrives before the head is known is honoured by the first drain.
     const onEvent = () => void drain();
+    const onRunActivity = (notice: RunActivityNotice) => {
+      if (!ready || closed || res.destroyed) return;
+      if (notice.orgId !== caller.orgId) return;
+      const payload = { runId: notice.runId, packageId: notice.packageId, maxSeq: notice.maxSeq };
+      res.write(`event: ${RUN_ACTIVITY_EVENT}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
     bus.on("event", onEvent);
+    bus.on(RUN_ACTIVITY_EVENT, onRunActivity);
     const ping = setInterval(() => {
       if (closed || res.destroyed) return;
       res.write(`event: heartbeat\ndata: ${JSON.stringify({ at: new Date().toISOString() })}\n\n`);
@@ -902,6 +909,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       closed = true;
       clearInterval(ping);
       bus.off("event", onEvent);
+      bus.off(RUN_ACTIVITY_EVENT, onRunActivity);
     };
     req.raw.on("close", cleanup);
     try {

@@ -227,4 +227,60 @@ describe("DiffView", () => {
     // Does not retry in a loop after rejection.
     expect(highlightLinesMock).toHaveBeenCalledTimes(1);
   });
+
+  it("filters multi-file diffs case-insensitively without losing full summary counts or breaking Split/Shiki", async () => {
+    highlightLinesMock.mockResolvedValue([
+      [{ content: "oldB", color: "#ff7b72" }],
+      [{ content: "newB", color: "#7ee787" }],
+    ]);
+    const user = userEvent.setup();
+    const multi = [
+      "diff --git a/src/Alpha.ts b/src/Alpha.ts",
+      "--- a/src/Alpha.ts",
+      "+++ b/src/Alpha.ts",
+      "@@ -1 +1 @@",
+      "-oldA",
+      "+newA",
+      "diff --git a/pkg/Beta.ts b/pkg/Beta.ts",
+      "--- a/pkg/Beta.ts",
+      "+++ b/pkg/Beta.ts",
+      "@@ -1 +1 @@",
+      "-oldB",
+      "+newB",
+    ].join("\n");
+
+    // Single-file diff does not show the file filter input.
+    const { unmount } = render(<DiffView text={PATCH} />);
+    expect(screen.queryByRole("searchbox", { name: "Filter files" })).toBeNull();
+    unmount();
+
+    // Multi-file diff shows the filter input and supports case-insensitive substring matching.
+    const { container } = render(<DiffView text={multi} fileFilter="BETA" />);
+    const filterInput = screen.getByRole("searchbox", { name: "Filter files" }) as HTMLInputElement;
+    expect(filterInput.value).toBe("BETA");
+
+    // Full diff summary counts remain intact (2 files, +2, -2).
+    expect(screen.getByLabelText("2 files, 2 lines added, 2 lines removed")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "pkg/Beta.ts" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "src/Alpha.ts" })).toBeNull();
+
+    // Shiki highlighting still renders for the matching file, and Split mode works.
+    await waitFor(() => {
+      const spans = [...container.querySelectorAll(".diff-code span")];
+      expect(spans.some((s) => s.textContent === "newB")).toBe(true);
+    });
+    await user.click(screen.getByRole("button", { name: "Split" }));
+    expect(container.querySelectorAll(".diff-split-row")).toHaveLength(1);
+
+    // Interactive typing to a non-matching query shows empty status while preserving summary.
+    await user.clear(filterInput);
+    await user.type(filterInput, "nonexistent");
+    expect(screen.getByRole("status").textContent).toContain("nonexistent");
+    expect(screen.getByLabelText("2 files, 2 lines added, 2 lines removed")).toBeTruthy();
+
+    // Clearing the filter restores both files.
+    await user.clear(filterInput);
+    expect(screen.getByRole("region", { name: "src/Alpha.ts" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "pkg/Beta.ts" })).toBeTruthy();
+  });
 });

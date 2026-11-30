@@ -19,6 +19,7 @@ import {
 } from "./auth.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
+import { extractAllowedHosts, isAllowedHostHeader } from "./host-guard.js";
 import { command } from "./commands/executor.js";
 import { RUN_ACTIVITY_EVENT, type RunActivityNotice, bus, eventPosition, listEvents, verifyOrganizationEvents } from "./events.js";
 import { verificationEvidence } from "./preparation/results.js";
@@ -192,6 +193,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // (same-site), so every state-changing request must show it came from this app. Runner routes
   // use the daemon's bearer token, which a browser never sends on its own, and skip the check.
   const allowedOrigins = new Set(auth.origins);
+  const allowedHosts = extractAllowedHosts(allowedOrigins, process.env.CONTROLROD_ALLOWED_HOSTS);
   const secureSessionCookie = auth.origins.some((o) => {
     try {
       const u = new URL(o);
@@ -204,6 +206,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (!reply.hasHeader("x-content-type-options")) reply.header("x-content-type-options", "nosniff");
     if (!reply.hasHeader("x-frame-options")) reply.header("x-frame-options", "DENY");
     if (!reply.hasHeader("referrer-policy")) reply.header("referrer-policy", "no-referrer");
+  });
+  app.addHook("onRequest", async (req) => {
+    const rawHost = req.headers.host;
+    const hostHeader = Array.isArray(rawHost) ? undefined : rawHost;
+    if (!isAllowedHostHeader(hostHeader, allowedHosts)) {
+      throw new Refusal(403, "invalid-host", "Refused: the Host header is not allowed for this Control Rod server");
+    }
   });
   app.addHook("onRequest", async (req) => {
     if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return;

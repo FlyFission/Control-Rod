@@ -78,8 +78,9 @@ export type NotifySupport = "unsupported" | "default" | "granted" | "denied";
 
 export interface ControlRodDesktopBridge {
   readonly isDesktop: true;
-  notify?: (input: { title: string; body: string; route?: string }) => Promise<boolean>;
+  notify?: (input: { title: string; body: string; route?: string; key?: string }) => Promise<boolean>;
   closeNotification?: () => Promise<void>;
+  retractNotification?: (key: string) => Promise<void>;
   onOpenInbox?: (listener: (route: string) => void) => () => void;
 }
 
@@ -93,4 +94,72 @@ export function notifySupport(): NotifySupport {
   if (desktopBridge()?.notify) return "granted";
   if (typeof window === "undefined" || typeof window.Notification === "undefined") return "unsupported";
   return window.Notification.permission;
+}
+
+/** BroadcastChannel name used to retract resolved/signed Inbox notifications across sibling tabs. */
+export const ATTENTION_RETRACT_CHANNEL = "cr:attention-retract";
+
+export interface AttentionRetractionChannel {
+  /** Broadcast that an Inbox item was resolved/signed so sibling tabs can dismiss its notification. */
+  retract(key: string): void;
+  /** Detach listeners and close the underlying BroadcastChannel, if any. */
+  close(): void;
+}
+
+const NOOP_RETRACTION_CHANNEL: AttentionRetractionChannel = {
+  retract: () => undefined,
+  close: () => undefined,
+};
+
+/**
+ * Create a cross-tab retraction channel backed by BroadcastChannel.
+ * Returns a graceful no-op handle when BroadcastChannel is unavailable or blocked.
+ */
+export function createAttentionRetractionChannel(
+  onRetract: (key: string) => void,
+  channelName: string = ATTENTION_RETRACT_CHANNEL,
+): AttentionRetractionChannel {
+  if (typeof BroadcastChannel === "undefined") {
+    return NOOP_RETRACTION_CHANNEL;
+  }
+
+  let channel: BroadcastChannel;
+  try {
+    channel = new BroadcastChannel(channelName);
+  } catch {
+    return NOOP_RETRACTION_CHANNEL;
+  }
+
+  let closed = false;
+  const handleMessage = (event: MessageEvent) => {
+    const data = event.data as { type?: unknown; key?: unknown } | null | undefined;
+    if (data && data.type === "retract" && typeof data.key === "string") {
+      const key = data.key.trim();
+      if (key) onRetract(key);
+    }
+  };
+  channel.addEventListener("message", handleMessage);
+
+  return {
+    retract(key: string) {
+      if (closed) return;
+      const trimmed = key.trim();
+      if (!trimmed) return;
+      try {
+        channel.postMessage({ type: "retract", key: trimmed });
+      } catch {
+        // Ignore post errors if the channel was closed or unavailable.
+      }
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      channel.removeEventListener("message", handleMessage);
+      try {
+        channel.close();
+      } catch {
+        // Ignore close errors.
+      }
+    },
+  };
 }

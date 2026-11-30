@@ -247,6 +247,9 @@ type sandboxedBase struct{ streamBase }
 
 func (sandboxedBase) SandboxRequired() bool { return true }
 
+// RuntimeOMP is the runtime identifier for the Oh My Pi (omp) CLI adapter.
+const RuntimeOMP = "omp"
+
 // registry is the runtime list, in the order Detect offers them. It is not exported: callers
 // use RegisteredAdapters, which returns a copy.
 var registry = []Adapter{
@@ -256,6 +259,7 @@ var registry = []Adapter{
 	opencodeAdapter{},
 	agyAdapter{},
 	ollamaAdapter{},
+	ompAdapter{},
 	fakeAdapter{},
 }
 

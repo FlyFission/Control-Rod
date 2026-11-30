@@ -90,10 +90,19 @@ function renderSplitSide(line: DiffLine | undefined, side: "left" | "right", tok
  * carries a minus sign on a hatched tint; neither depends on colour alone. Text that is not a diff
  * is drawn as plain text.
  */
-export function DiffView({ text, parsed }: { text: string; parsed?: ParsedDiff | null }) {
+export function DiffView({
+  text,
+  parsed,
+  fileFilter,
+}: {
+  text: string;
+  parsed?: ParsedDiff | null;
+  fileFilter?: string;
+}) {
   const diff = useMemo(() => (parsed !== undefined ? parsed : parseUnifiedDiff(text)), [text, parsed]);
   const [all, setAll] = useState(false);
   const [layout, setLayout] = useState<DiffLayout>("unified");
+  const [query, setQuery] = useState(fileFilter ?? "");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [tokenState, setTokenState] = useState<TokenState>({ diff: null, all: false, byFile: new Map() });
   const baseId = useId();
@@ -105,6 +114,12 @@ export function DiffView({ text, parsed }: { text: string; parsed?: ParsedDiff |
   });
   const fileRefs = useRef(new Map<number, HTMLElement>());
   const unmountedRef = useRef(false);
+
+  useEffect(() => {
+    if (fileFilter !== undefined) {
+      setQuery(fileFilter);
+    }
+  }, [fileFilter]);
 
   useEffect(() => {
     unmountedRef.current = false;
@@ -144,6 +159,12 @@ export function DiffView({ text, parsed }: { text: string; parsed?: ParsedDiff |
     return out;
   }, [diff, all]);
 
+  const normalizedFilter = query.trim().toLowerCase();
+  const filteredFiles = useMemo<VisibleFile[]>(() => {
+    if (!normalizedFilter) return visibleFiles;
+    return visibleFiles.filter((vf) => vf.file.path.toLowerCase().includes(normalizedFilter));
+  }, [visibleFiles, normalizedFilter]);
+
   useEffect(() => {
     if (!diff) {
       genRef.current += 1;
@@ -155,7 +176,7 @@ export function DiffView({ text, parsed }: { text: string; parsed?: ParsedDiff |
       attemptedRef.current = { diff, all, files: new Set() };
     }
     const gen = genRef.current;
-    const targets = visibleFiles.filter(
+    const targets = filteredFiles.filter(
       (vf) =>
         !collapsed.has(vf.key) &&
         vf.lang !== undefined &&
@@ -183,7 +204,7 @@ export function DiffView({ text, parsed }: { text: string; parsed?: ParsedDiff |
         }
       })
       .catch(() => undefined);
-  }, [diff, all, visibleFiles, collapsed]);
+  }, [diff, all, filteredFiles, collapsed]);
 
   if (diff === null) return <pre className="preview-text">{text}</pre>;
 
@@ -237,9 +258,27 @@ export function DiffView({ text, parsed }: { text: string; parsed?: ParsedDiff |
         </div>
       </div>
 
-      {visibleFiles.length > 1 && (
+      {diff.files.length > 1 && (
+        <div className="diff-filter">
+          <input
+            type="search"
+            className="diff-filter-input mono small"
+            aria-label="Filter files"
+            placeholder="Filter files…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {normalizedFilter !== "" && (
+            <span className="diff-filter-count mono small" aria-live="polite">
+              {filteredFiles.length} / {diff.files.length}
+            </span>
+          )}
+        </div>
+      )}
+
+      {filteredFiles.length > 1 && (
         <nav className="diff-jump-bar" aria-label="Changed files">
-          {visibleFiles.map((vf) => (
+          {filteredFiles.map((vf) => (
             <button
               key={vf.key}
               type="button"
@@ -257,7 +296,13 @@ export function DiffView({ text, parsed }: { text: string; parsed?: ParsedDiff |
         </nav>
       )}
 
-      {visibleFiles.map((vf) => {
+      {normalizedFilter !== "" && filteredFiles.length === 0 && (
+        <p className="diff-filter-empty mono small" role="status">
+          No files match &ldquo;{query.trim()}&rdquo;.
+        </p>
+      )}
+
+      {filteredFiles.map((vf) => {
         const { file: f, fileIndex: fi, key } = vf;
         const isCollapsed = collapsed.has(key);
         const bodyId = `${baseId}-file-${fi}`;

@@ -1,25 +1,38 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { api } from "../api/client.js";
-import type { SubscriptionView, UsageLimitsView, UsageProvider, UsageWindow } from "../api/types.js";
+import { Link } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, explain } from "../api/client.js";
+import type {
+  ProviderPause,
+  SubscriptionView,
+  UsageCostSummary,
+  UsageLimitsView,
+  UsageProvider,
+  UsageWindow,
+} from "../api/types.js";
 import {
   ago,
+  allReservesDepleted,
+  burnRateRatio,
   lowestReserve,
-  ownAge,
-  windowObservedAt,
   orderProviders,
+  ownAge,
   providerName,
-  windowLabel,
   readWindow,
   runsOutBefore,
   shortDuration,
+  sortBySoonestToRunOut,
   sourceWords,
   spokenDuration,
+  windowLabel,
+  windowObservedAt,
   type Reading,
 } from "../lib/usage-limits.js";
+import { BurndownChart } from "./control-room/BurndownChart.js";
 import { VendorBadge } from "./VendorBadge.js";
 
 type SubscriptionProbe = SubscriptionView["probes"][number];
+type SortMode = "lowest" | "soonest";
 
 /** A clock that ticks every `ms` while the tab is visible, and catches up when it becomes visible again. */
 function useNow(ms: number): number {
@@ -55,11 +68,64 @@ function resetText(r: Reading): string {
   return r.resetsInMs === null ? "reset time not reported" : `resets in ${shortDuration(r.resetsInMs)}`;
 }
 
+function ExpandableBurndown({
+  provider,
+  w,
+  now,
+  observedAt,
+}: {
+  provider: UsageProvider;
+  w: UsageWindow;
+  now: number;
+  observedAt?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const hours = w.window_minutes && w.window_minutes > 24 * 60 ? 168 : 24;
+  const history = useQuery({
+    queryKey: ["usage-limits-history", provider.id, w.id, hours],
+    queryFn: () => api.usageLimitsHistory({ provider: provider.id, window: w.id, hours }),
+    enabled: open,
+  });
+
+  const label = windowLabel(w);
+  const name = providerName(provider.id);
+
+  return (
+    <div className="cr-bd-wrap">
+      <button
+        type="button"
+        className="cr-bd-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {open ? "Hide burndown curve" : `Burndown curve (${name} ${label})`}
+      </button>
+      {open && (
+        <div className="cr-bd-panel">
+          {history.isError ? (
+            <p className="muted small">History unavailable — showing live point.</p>
+          ) : null}
+          <BurndownChart
+            providerName={name}
+            windowLabel={label}
+            window={w}
+            points={history.data?.points ?? []}
+            now={now}
+            observedAt={observedAt ?? null}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Meter({ provider, w, now, readAt }: { provider: UsageProvider; w: UsageWindow; now: number; readAt: string | undefined }) {
-  const r = readWindow(w, now, windowObservedAt(w, provider, readAt));
+  const observedAt = windowObservedAt(w, provider, readAt);
+  const r = readWindow(w, now, observedAt);
   const own = ownAge(w, provider, readAt, now);
   const label = windowLabel(w);
   const early = runsOutBefore(w, r);
+  const rate = burnRateRatio(w, r);
   const paceAhead = early !== null;
   const word = stateWord(r);
   const spoken =
@@ -96,31 +162,109 @@ function Meter({ provider, w, now, readAt }: { provider: UsageProvider; w: Usage
       <div className="cr-readout">
         <span className="cr-big mono">{readoutWords(r)}</span>
         <span className="cr-reset mono">{resetText(r)}</span>
+        {rate !== null && rate >= 1.1 && !r.stale && (
+          <span className="cr-burn-rate mono">Burn rate {rate.toFixed(1)}×</span>
+        )}
         {own && <span className="cr-reset mono cr-own-age">{own}</span>}
       </div>
       {paceAhead && r.tone !== "stuck" && (
         <p className="cr-pace-note">ahead of pace: runs out about {shortDuration(early)} before reset</p>
       )}
+      {!r.stale && <ExpandableBurndown provider={provider} w={w} now={now} {...(observedAt ? { observedAt } : {})} />}
     </div>
   );
 }
 
-function ProviderGroup({ p, now, readAt }: { p: UsageProvider; now: number; readAt: string | undefined }) {
+function ProviderGroup({
+  p,
+  now,
+  readAt,
+  pauseInfo,
+  onTogglePause,
+  pausePending,
+  pauseError,
+}: {
+  p: UsageProvider;
+  now: number;
+  readAt: string | undefined;
+  pauseInfo: ProviderPause | undefined;
+  onTogglePause: (p: UsageProvider, currentlyPaused: boolean, nextResetIso?: string) => void;
+  pausePending: boolean;
+  pauseError: string | null;
+}) {
   const name = providerName(p.id);
   const when = p.observed_at ? ago(p.observed_at, now) : null;
   const fresh = p.source === "codexbar" && !when ? "from CodexBar" : `${when ? `as of ${when}, ` : ""}from ${sourceWords(p)}`;
+
+  // Determine whether any live window is burning ahead of pace or running low/stuck, plus soonest future reset.
+  let burningAhead = false;
+  let soonestResetIso: string | undefined;
+  let soonestResetMs = Infinity;
+  let needsAttention = false;
+
+  for (const w of p.windows) {
+    const r = readWindow(w, now, windowObservedAt(w, p, readAt));
+    if (r.stale) continue;
+    if (runsOutBefore(w, r) !== null) burningAhead = true;
+    if (r.tone !== "ok") needsAttention = true;
+    if (w.resets_at) {
+      const ms = Date.parse(w.resets_at);
+      if (Number.isFinite(ms) && ms > now && ms < soonestResetMs) {
+        soonestResetMs = ms;
+        soonestResetIso = w.resets_at;
+      }
+    }
+  }
+
+  const isPaused = Boolean(pauseInfo?.paused);
+  const showPaceControls = isPaused || burningAhead || needsAttention;
+
   return (
-    <section className="cr-provider" aria-label={`${name} limits`}>
+    <section className={`cr-provider${isPaused ? " is-paused" : ""}`} aria-label={`${name} limits`}>
       <header className="cr-provider-head">
         <h3>{name}</h3>
         <VendorBadge provider={p.id} />
         {p.plan && <span className="mono cr-plan">{p.plan}</span>}
+        {isPaused && <span className="tag cr-paused-tag">Paused</span>}
         <span className="muted small cr-fresh">{fresh}</span>
       </header>
       {p.windows.length === 0 ? (
         <p className="muted small">No windows reported.</p>
       ) : (
         p.windows.map((w, i) => <Meter key={`${w.id}-${i}`} provider={p} w={w} now={now} readAt={readAt} />)
+      )}
+      {showPaceControls && (
+        <div className="cr-pace-actions">
+          {burningAhead && !isPaused && (
+            <span className="cr-burn-flag small">Burn rate ahead of refueling schedule</span>
+          )}
+          {isPaused && (
+            <span className="cr-burn-flag small">
+              New runs paused
+              {pauseInfo?.resets_at && Number.isFinite(Date.parse(pauseInfo.resets_at))
+                ? ` until refueling (${shortDuration(Math.max(0, Date.parse(pauseInfo.resets_at) - now))})`
+                : ""}
+            </span>
+          )}
+          <div className="cr-pace-buttons">
+            <button
+              type="button"
+              className="btn small"
+              disabled={pausePending}
+              onClick={() => onTogglePause(p, isPaused, soonestResetIso)}
+            >
+              {isPaused ? "Resume new runs" : "Pause new runs"}
+            </button>
+            <Link to="/agents" className="btn small">
+              Shift seat
+            </Link>
+          </div>
+          {pauseError && (
+            <p className="error small" role="alert">
+              {pauseError}
+            </p>
+          )}
+        </div>
       )}
     </section>
   );
@@ -157,6 +301,23 @@ function WaitingGroup({ id, probe }: { id: NativeId; probe: SubscriptionProbe | 
   );
 }
 
+function CostSummaryStrip({ cost }: { cost: UsageCostSummary }) {
+  return (
+    <div className="cr-cost-strip" aria-label="CodexBar spend summary">
+      <span className="cr-cost-title mono">CODEXBAR SPEND</span>
+      {cost.today_usd !== undefined && (
+        <span className="mono small">Today: ${cost.today_usd.toFixed(2)}</span>
+      )}
+      {cost.last_30d_usd !== undefined && (
+        <span className="mono small">30d: ${cost.last_30d_usd.toFixed(2)}</span>
+      )}
+      {cost.cache_read_ratio !== undefined && (
+        <span className="mono small">Cache read: {Math.round(cost.cache_read_ratio * 100)}%</span>
+      )}
+    </div>
+  );
+}
+
 const CODEXBAR_URL = "https://github.com/steipete/CodexBar";
 
 /** Whether this browser runs on macOS, where CodexBar runs. Control Rod runs locally, so this is usually the daemon's machine too. */
@@ -183,8 +344,12 @@ function EngineLine({ engine, silent }: { engine: UsageLimitsView["engine"]; sil
   );
 }
 
-/** The usage-limits module: each agent subscription's windows as reserve gauges, with a pace marker. */
+/** The usage-limits module: each agent subscription's windows as fuel reserve gauges, with pace & burndown. */
 export function UsageLimits() {
+  const qc = useQueryClient();
+  const [sortMode, setSortMode] = useState<SortMode>("lowest");
+  const [pauseErrors, setPauseErrors] = useState<Record<string, string>>({});
+
   const q = useQuery({ queryKey: ["usage-limits"], queryFn: api.usageLimits, refetchInterval: 60_000, refetchIntervalInBackground: false });
   // Shared with the agents roster. Fetched only while a built-in harness has no reading, to say whether it was found and signed in.
   const needsProbe =
@@ -192,6 +357,34 @@ export function UsageLimits() {
     NATIVE.some((id) => !q.data.providers.some((p) => p.id === id && p.source !== "none" && p.windows.length > 0));
   const subs = useQuery<SubscriptionView>({ queryKey: ["subscriptions"], queryFn: api.subscriptions, enabled: needsProbe });
   const now = useNow(30_000);
+
+  const pauseMutation = useMutation({
+    mutationFn: async ({ providerId, pause, resetsAt }: { providerId: string; pause: boolean; resetsAt?: string }) => {
+      if (pause) {
+        return api.pauseUsageProvider(providerId, {
+          auto_resume_at_reset: true,
+          ...(resetsAt ? { resets_at: resetsAt } : {}),
+        });
+      }
+      return api.unpauseUsageProvider(providerId);
+    },
+    onSuccess: (_res, vars) => {
+      setPauseErrors((prev) => {
+        const next = { ...prev };
+        delete next[vars.providerId];
+        return next;
+      });
+      void qc.invalidateQueries({ queryKey: ["usage-limits"] });
+      void qc.invalidateQueries({ queryKey: ["control-room-summary"] });
+    },
+    onError: (err, vars) => {
+      setPauseErrors((prev) => ({
+        ...prev,
+        [vars.providerId]: explain(err, "Could not update provider pause state."),
+      }));
+    },
+  });
+
   if (q.isError) {
     return (
       <p className="error" role="alert">
@@ -200,43 +393,105 @@ export function UsageLimits() {
     );
   }
   if (q.data === undefined) return <p className="muted">Loading</p>;
+
   // A built-in harness counts as reporting only with at least one window; otherwise it gets a waiting card.
   const isNative = (id: string) => (NATIVE as readonly string[]).includes(id);
-  const reporting = orderProviders(
-    q.data.providers.filter((p) => p.source !== "none" && !(isNative(p.id) && p.windows.length === 0)),
-    now,
-  );
+  const reportingRaw = q.data.providers.filter((p) => p.source !== "none" && !(isNative(p.id) && p.windows.length === 0));
+  const reporting =
+    sortMode === "soonest"
+      ? sortBySoonestToRunOut(reportingRaw, now, q.data.read_at)
+      : orderProviders(reportingRaw, now);
+
   const readingIds = new Set(reporting.map((p) => p.id));
   const waiting = NATIVE.filter((id) => !readingIds.has(id));
   const silent = q.data.providers.filter((p) => p.source === "none" && !isNative(p.id));
   const probeOf = (id: string) => subs.data?.probes.find((p) => p.id === id);
   const hasReadings = q.data.reported && reporting.some((p) => p.windows.length > 0);
   const lowest = hasReadings ? lowestReserve(reporting, now) : null;
+  const depletedAll = hasReadings && allReservesDepleted(reporting, now);
   const warm = lowest !== null && lowest.reading.tone !== "ok";
+  const pausesByProvider = new Map((q.data.paused_providers ?? []).map((p) => [p.provider_id, p]));
+
+  const onTogglePause = (p: UsageProvider, currentlyPaused: boolean, nextResetIso?: string) => {
+    pauseMutation.mutate({
+      providerId: p.id,
+      pause: !currentlyPaused,
+      ...(nextResetIso ? { resetsAt: nextResetIso } : {}),
+    });
+  };
+
   return (
     <div className="cr-usage">
-      {hasReadings ? (
-        <p className={`cr-summary${warm ? " warm" : ""}${lowest === null ? " muted" : ""}`}>
-          {lowest === null
-            ? "No current readings: every window has reset since it was read."
-            : warm
-            ? `Lowest reserve: ${providerName(lowest.provider.id)} ${lowerFirst(windowLabel(lowest.window))}, ${readoutWords(lowest.reading)}${
-                lowest.reading.resetsInMs === null ? "" : `, resets in ${shortDuration(lowest.reading.resetsInMs)}`
-              }`
-            : "All reserves above 20%"}
-        </p>
-      ) : (
-        <p className="cr-summary">No readings yet.</p>
+      <div className="cr-usage-head">
+        {hasReadings ? (
+          <p className={`cr-summary${warm ? " warm" : ""}${lowest === null ? " muted" : ""}`}>
+            {lowest === null
+              ? "No current readings: every window has reset since it was read."
+              : warm
+                ? `Lowest reserve: ${providerName(lowest.provider.id)} ${lowerFirst(windowLabel(lowest.window))}, ${readoutWords(lowest.reading)}${
+                    lowest.reading.resetsInMs === null ? "" : `, resets in ${shortDuration(lowest.reading.resetsInMs)}`
+                  }`
+                : "All reserves above 20%"}
+          </p>
+        ) : (
+          <p className="cr-summary">No readings yet.</p>
+        )}
+        {hasReadings && (
+          <div className="cr-seg" role="group" aria-label="Sort providers">
+            <button
+              type="button"
+              className={`cr-seg-btn${sortMode === "lowest" ? " active" : ""}`}
+              aria-pressed={sortMode === "lowest"}
+              onClick={() => setSortMode("lowest")}
+            >
+              Lowest reserve
+            </button>
+            <button
+              type="button"
+              className={`cr-seg-btn${sortMode === "soonest" ? " active" : ""}`}
+              aria-pressed={sortMode === "soonest"}
+              onClick={() => setSortMode("soonest")}
+            >
+              Soonest to run out
+            </button>
+          </div>
+        )}
+      </div>
+
+      {depletedAll && (
+        <div className="cr-depleted-banner" role="alert">
+          <p className="cr-depleted-title mono">ALL RESERVES DEPLETED</p>
+          <p className="small">
+            Every reporting cloud provider is at 0% fuel reserve or rejecting runs. New cloud work is held until refueling, or{" "}
+            <Link to="/agents">shift a seat</Link> to an on-site generator.
+          </p>
+        </div>
       )}
+
+      {q.data.cost_summary && <CostSummaryStrip cost={q.data.cost_summary} />}
+
       <div className="cr-providers">
         {reporting.map((p) => (
-          <ProviderGroup key={p.id} p={p} now={now} readAt={q.data.read_at} />
+          <ProviderGroup
+            key={p.id}
+            p={p}
+            now={now}
+            readAt={q.data.read_at}
+            pauseInfo={pausesByProvider.get(p.id)}
+            onTogglePause={onTogglePause}
+            pausePending={pauseMutation.isPending && pauseMutation.variables?.providerId === p.id}
+            pauseError={pauseErrors[p.id] ?? null}
+          />
         ))}
         {waiting.map((id) => (
           <WaitingGroup key={id} id={id} probe={probeOf(id)} />
         ))}
       </div>
-      {hasReadings && <p className="muted small cr-key">Bar: reserve left. Line: share of the window still to come.</p>}
+      {hasReadings && (
+        <p className="muted small cr-key">
+          Fuel reserve bar: reserve left. Pace line: share of the window still to come before refueling.
+        </p>
+      )}
       <EngineLine engine={q.data.engine} silent={silent} />
     </div>
   );

@@ -21,7 +21,6 @@ import { SignIn } from "./pages/SignIn.js";
  * the Plant's scenes, the file viewers or the admin pages (each becomes its own chunk in the build).
  */
 const ControlRoom = lazyRouteComponent(() => import("./pages/ControlRoom.js"), "ControlRoom");
-const Compare = lazyRouteComponent(() => import("./pages/Compare.js"), "Compare");
 const Explore = lazyRouteComponent(() => import("./pages/Explore.js"), "Explore");
 const PackagePage = lazyRouteComponent(() => import("./pages/PackagePage.js"), "PackagePage");
 const Packages = lazyRouteComponent(() => import("./pages/Packages.js"), "Packages");
@@ -103,7 +102,6 @@ const routes = [
   createRoute({ getParentRoute: () => rootRoute, path: "/registers", component: Registers }),
   createRoute({ getParentRoute: () => rootRoute, path: "/snapshots", component: Explore }),
   createRoute({ getParentRoute: () => rootRoute, path: "/explore", beforeLoad: () => { throw redirect({ to: "/snapshots" }); } }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/compare", component: Compare }),
   createRoute({ getParentRoute: () => rootRoute, path: "/today", component: Today }),
   createRoute({ getParentRoute: () => rootRoute, path: "/setup", component: Setup }),
   createRoute({ getParentRoute: () => rootRoute, path: "/workflow", component: Workflow }),

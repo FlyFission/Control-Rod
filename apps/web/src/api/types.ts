@@ -122,12 +122,55 @@ export type CrEvent = S["ControlRod.Records.Event"];
 export type Metrics = S["Metrics"];
 /** Agent subscription limit readings (control room). */
 export type UsageWindow = S["UsageWindow"];
-export type UsageProvider = S["UsageProvider"];
-export type UsageLimitsView = S["UsageLimitsView"];
+export type UsageProviderId =
+  | "claude"
+  | "codex"
+  | "gemini"
+  | "agy"
+  | "cursor"
+  | "copilot"
+  | "opencode"
+  | "opencode-go"
+  | "grok"
+  | "amp"
+  | "kiro"
+  | "factory"
+  | "windsurf"
+  | "kilo"
+  | "warp"
+  | "mistral"
+  | "zed"
+  | "devin"
+  | "openrouter"
+  | "vertexai"
+  | "bedrock"
+  | "deepseek"
+  | "qwen"
+  | "kimi"
+  | "ollama"
+  | "perplexity";
+export type UsageProvider = Omit<S["UsageProvider"], "id"> & { id: UsageProviderId };
+export type UsageCostSummary = S["UsageCostSummary"];
+export type LocalInferenceNode = S["LocalInferenceNode"];
+export type LocalInferenceReport = S["LocalInferenceReport"];
+export type ProviderPause = S["ProviderPause"];
+export type ProviderPauseRequest = S["ProviderPauseRequest"];
+export type ProviderUnpauseResponse = S["ProviderUnpauseResponse"];
+export type UsageLimitSnapshotPoint = S["UsageLimitSnapshotPoint"];
+export interface UsageLimitsHistoryView {
+  points: UsageLimitSnapshotPoint[];
+}
+export type ControlRoomSummary = Omit<S["ControlRoomSummary"], "providers"> & {
+  providers: UsageProvider[];
+};
+export type UsageLimitsView = Omit<S["UsageLimitsView"], "providers"> & {
+  providers: UsageProvider[];
+};
 export type ApiErrorBody = S["ApiError"];
 export type RuntimeStatus = S["Runner.RuntimeStatus"];
 export type AgentUpdate = S["Runner.AgentUpdate"];
 export type WorkspaceProject = S["WorkspaceProjects.WorkspaceProject"];
+export type PracticeCard = S["Practice.PracticeCard"];
 export type WorkLaneSet = S["ControlRod.Records.WorkLaneSet"];
 export type WorkLane = S["ControlRod.Records.WorkLane"];
 export type WorkLaneChoice = S["ControlRod.Records.WorkLaneChoice"];

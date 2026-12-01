@@ -11,7 +11,8 @@ import { closeDb, openDb } from "./db/index.js";
 import { localRoleSecrets, privateDir, privateFile } from "./db/roles.js";
 import { loadTrustAnchors } from "./attestation.js";
 import { PgLogTail, pgStartFailure } from "./pg-start-error.js";
-import { updateNoticeFor } from "./update-notice.js";
+import { choosePgPort } from "./pg-port.js";
+import { checkAtStart, updateNoticeFor } from "./update-notice.js";
 
 /**
  * Starts Control Rod on this machine: an embedded Postgres in ~/.controlrod/pg, the control
@@ -42,8 +43,16 @@ if (Number.isInteger(launcher) && launcher > 1) {
 let dbUrl = process.env.CONTROLROD_DATABASE_URL ?? "";
 if (!dbUrl) {
   const pgPassword = privateFile(join(home, "pg.password"), () => randomBytes(24).toString("hex"));
-  const pgPort = Number(process.env.CONTROLROD_PG_PORT ?? 7301);
   const pgDir = join(home, "pg");
+  let pgPort: number;
+  try {
+    const choice = choosePgPort({ home, webPort: port, env: process.env.CONTROLROD_PG_PORT, dataExists: existsSync(join(pgDir, "PG_VERSION")) });
+    pgPort = choice.port;
+    if (choice.moved) console.log(choice.moved);
+  } catch (error) {
+    console.error(`\n${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  }
   // Kept so a failed start can say what PostgreSQL said, not just that it stopped.
   const pgLog = new PgLogTail();
   pgServer = new EmbeddedPostgres({
@@ -135,6 +144,8 @@ const app = buildApp({
   db,
   root,
   webDir: join(root, "apps", "web", "dist"),
+  // The practice project's sample copy lives in Control Rod's own data folder, never in a repository.
+  practiceDir: join(home, "practice"),
   updateNotice,
   ...(setupCode ? { setupCode, onSetupDone: () => rmSync(setupCodePath, { force: true }) } : {}),
   guidedPreparation: process.env.CONTROLROD_GUIDED_PREPARATION === "1",
@@ -166,6 +177,6 @@ process.on("SIGTERM", stop);
 onLauncherGone = stop;
 
 await app.listen({ host: "127.0.0.1", port });
-void updateNotice?.check();
+void checkAtStart(updateNotice);
 console.log(`Control Rod is running at ${origin}`);
 if (setupCode) console.log(`To set it up, open it and type this setup code: ${setupCode} (also saved in ${setupCodePath})`);

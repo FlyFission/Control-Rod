@@ -24,7 +24,7 @@ class FakeSource {
 }
 
 describe("live events", () => {
-  it("refreshes the package a run event names in its data, not only its subject", async () => {
+  it("scopes run.label invalidations to the affected run/package and falls back broadly on unknown events", async () => {
     vi.stubGlobal("EventSource", FakeSource);
     try {
       const qc = new QueryClient();
@@ -33,10 +33,16 @@ describe("live events", () => {
       renderHook(() => useLiveEvents(true), { wrapper });
       FakeSource.last?.emit("event", { seq: 9, type: "run.label", subject: "R-1234", data: { package: "WP-9", label: "Run: python3" } });
       await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["package", "WP-9"] }));
-      expect(spy).toHaveBeenCalledWith({ queryKey: ["package", "R-1234"] });
-      // Preparation lives on its own key, edited and confirmed elsewhere; it is refreshed too.
-      expect(spy).toHaveBeenCalledWith({ queryKey: ["preparation", "WP-9"] });
-      // What the viewer may do is refreshed too, so the palette never offers a stale command.
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["run-events", "WP-9", "R-1234"] });
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["run-transcript", "WP-9", "R-1234"] });
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["active-runs"] });
+      for (const key of ["admin", "roster", "subscriptions", "records-head"]) {
+        expect(spy).not.toHaveBeenCalledWith({ queryKey: [key] });
+      }
+      spy.mockClear();
+      // Unmapped/unknown event types conservatively refresh everything including preparation and actions.
+      FakeSource.last?.emit("event", { seq: 10, type: "future.unmapped", subject: "WP-9", data: {} });
+      await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["preparation", "WP-9"] }));
       for (const key of ["actions", "admin", "runtimes"]) expect(spy).toHaveBeenCalledWith({ queryKey: [key] });
     } finally {
       vi.unstubAllGlobals();

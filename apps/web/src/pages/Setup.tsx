@@ -5,12 +5,16 @@ import type { CheckIn, Writing } from "../api/types.js";
 import { InstrumentFrame } from "../design/instruments/InstrumentFrame.js";
 import { AgentList } from "../components/AgentList.js";
 import { SigningSettings } from "../components/SigningSettings.js";
+import { ProjectModal } from "../components/ProjectModal.js";
+import { useMode } from "../lib/mode.js";
+import { PracticeStart } from "../components/PracticeStart.js";
 import { useActiveProject, useProjects } from "../lib/projects.js";
 import { ControlRodVersion } from "../components/UpdateNotice.js";
 import { WorkflowDiagram } from "../components/WorkflowDiagram.js";
-import { CHECK_IN_CHOICES, CHECK_IN_LATER, WRITING_CHOICES, readBack } from "../lib/agents.js";
+import { CHECK_IN_CHOICES, CHECK_IN_LATER, WRITING_CHOICES, readBack, seatable } from "../lib/agents.js";
 import { buildCouncilFlow } from "../lib/councilFlow.js";
 import { SETUP_SKIPPED_KEY } from "../lib/firstRun.js";
+import { DEFAULT_SIGNING_PRESET, projectSteps, signingPreset } from "../lib/signing.js";
 import { writeSession } from "../lib/storage.js";
 import { setupRequest, useAgents } from "../lib/useAgents.js";
 import "./screens.css";
@@ -31,16 +35,22 @@ export function Setup() {
   const active = useActiveProject();
   const projects = useProjects();
   const signingProject = active ?? projects[0] ?? null;
+  const mode = useMode();
+  const [projectOpen, setProjectOpen] = useState(false);
 
-  const chosenCheckIn: CheckIn = checkIn ?? agents.setup?.check_in ?? "start-and-merge";
-  const rows = agents.rows.map((r) => (r.info.runnable ? { ...r, seated: changed[r.info.id] ?? r.seated } : r));
-  const found = rows.filter((r) => r.info.runnable && r.state !== "not-found").length;
+  // Only check-in points that are built are offered (WEB-14). A saved choice that is not built yet
+  // reads as the built one, and Looks right saves that, so the page never claims what does not happen.
+  const savedCheckIn = agents.setup?.check_in;
+  const savedBuilt = CHECK_IN_CHOICES.some((c) => c.id === savedCheckIn && c.today);
+  const chosenCheckIn: CheckIn = checkIn ?? (savedBuilt ? savedCheckIn! : "start-and-merge");
+  const rows = agents.rows.map((r) => (seatable(r) ? { ...r, seated: changed[r.info.id] ?? r.seated } : r));
+  const found = rows.filter((r) => r.installed).length;
   const choice = CHECK_IN_CHOICES.find((c) => c.id === chosenCheckIn)!;
   const chosenWriting: Writing = writing ?? agents.setup?.writing ?? "focus";
   const writingChoice = WRITING_CHOICES.find((c) => c.id === chosenWriting)!;
 
   const confirm = () =>
-    agents.save.mutate(setupRequest(changed, checkIn, writing), {
+    agents.save.mutate(setupRequest(changed, checkIn ?? (savedCheckIn && !savedBuilt ? chosenCheckIn : null), writing), {
       onSuccess: () => void navigate({ to: "/" }),
     });
 
@@ -53,6 +63,16 @@ export function Setup() {
         <p className="muted">Which agents sit at the table, when we check with you, how they write to you, and what needs your passkey. You can change these any time.</p>
       </header>
 
+      <section className="panel" aria-labelledby="setup-practice-title">
+        <h2 id="setup-practice-title">New here? Try a practice run</h2>
+        <p className="muted small">
+          See the whole loop in a few minutes, with no agent account. Control Rod makes a practice project with a tiny sample program and one card.
+          A fixed script built into Control Rod plans it, does the work and checks it. You release the plan and accept the work with your passkey, as you
+          would for real work. No model runs, nothing leaves this computer, and none of your repositories is touched.
+        </p>
+        <PracticeStart />
+      </section>
+
       <section className="seat-panel" aria-labelledby="setup-agents-title">
         <div className="panel-head">
           <h2 id="setup-agents-title">1. Agents on this computer</h2>
@@ -63,7 +83,7 @@ export function Setup() {
             Check again
           </button>
         </div>
-        <p className="muted small">Here's what we found. Leave an agent at the table, bench it, or fix what's missing.</p>
+        <p className="muted small">Here's what we found. Only an agent installed on this computer sits at the table. Leave one there, bench it, or fix what's missing.</p>
         {agents.loading && <p className="muted">Looking for agents</p>}
         {agents.error && (
           <p role="alert" className="error">
@@ -80,19 +100,17 @@ export function Setup() {
       <section className="panel" aria-labelledby="setup-checkin-title">
         <h2 id="setup-checkin-title">2. When should we check with you?</h2>
         <div className="checkin-choices" role="radiogroup" aria-labelledby="setup-checkin-title">
-          {CHECK_IN_CHOICES.map((c) => (
+          {CHECK_IN_CHOICES.filter((c) => c.today).map((c) => (
             <label key={c.id} className={`checkin-choice${c.id === chosenCheckIn ? " chosen" : ""}`}>
               <input type="radio" name="check-in" value={c.id} checked={c.id === chosenCheckIn} disabled={agents.save.isPending} onChange={() => setCheckIn(c.id)} />
               <span>
                 <strong>{c.label}</strong>
-                {c.id === "start-and-merge" && <span className="tag">Recommended</span>}
-                {!c.today && <span className="tag">Coming soon</span>}
                 <span className="muted small block">{c.detail}</span>
               </span>
             </label>
           ))}
         </div>
-        {!choice.today && <p className="muted small">{CHECK_IN_LATER}</p>}
+        <p className="muted small">{CHECK_IN_LATER}</p>
       </section>
 
       <section className="panel" aria-labelledby="setup-writing-title">
@@ -116,7 +134,15 @@ export function Setup() {
         {signingProject ? (
           <SigningSettings key={`${signingProject.id}:${signingProject.signing?.version ?? 0}`} project={signingProject} />
         ) : (
-          <p className="muted small">Create a project first. Its signing settings start at Light: cards start and finish on their own.</p>
+          <>
+            <p className="muted small">
+              Create a project first. New projects start at {signingPreset(DEFAULT_SIGNING_PRESET).label}. {signingPreset(DEFAULT_SIGNING_PRESET).detail}
+            </p>
+            <button type="button" className="btn small" onClick={() => setProjectOpen(true)}>
+              New project
+            </button>
+            {projectOpen && <ProjectModal open={projectOpen} defaultMode={mode} onClose={() => setProjectOpen(false)} />}
+          </>
         )}
       </section>
 
@@ -128,7 +154,7 @@ export function Setup() {
           {!choice.today && " What actually stops a card for you is set under What needs your passkey."}
         </p>
         <p>Agents write to you: {writingChoice.label}.</p>
-        {!agents.loading && <WorkflowDiagram flow={buildCouncilFlow(rows, chosenCheckIn)} />}
+        {!agents.loading && <WorkflowDiagram flow={buildCouncilFlow(rows, chosenCheckIn, undefined, signingProject ? projectSteps(signingProject) : undefined)} />}
         {agents.save.error && (
           <p role="alert" className="error">
             {explain(agents.save.error, "Could not save setup.")}

@@ -26,7 +26,7 @@ function request(row) {
     actor_kind: row.actor,
     actor_id: "actor-1",
     author_baseline: "author-1",
-    checker_baseline: "checker-1",
+    checker_baseline: "actor-1",
     author_runtime: { provider: "claude", model: "default" },
     checker_runtime: { provider: "codex", model: "default" },
     owner_override_verified: false,
@@ -36,6 +36,8 @@ function request(row) {
     policy_signed: row.signature === "policy",
     reason_given: true,
     preparation: null,
+    claimed_by: "actor-1",
+    vendor_families: { claude: "Anthropic", codex: "OpenAI" },
   };
 }
 

@@ -16,16 +16,18 @@ Elevate Control Rod's `/control-room` from two static modules into a best-in-cla
 
 ## Owner decisions (2026-11-28 interview)
 
-| # | Decision | Choice |
-|---|---|---|
-| D1 | Scope | Full 3-phase plan (Web + Desktop/SwiftBar + Daemon) executed in clean phases. |
-| D2 | Visual discipline & terminology | Strict ISA-101 calm + optional High-Contrast Instrument Mode; authentic & understated nuclear terms paired with plain English (*Fuel reserve*, *Refueling in X*, *Burn rate*, *Margin low*, *All reserves depleted*). |
-| D3 | Burn-rate actionability | Inline burn-rate flag + 1-click "Pause new runs on this provider" (pace down) + quick "Switch model / shift seat" action. |
-| D4 | History storage | Control plane Postgres (`usage_limit_snapshots`), bounded 30-day retention. |
-| D5 | Place boundaries | Keep `/plant` and `/today` distinct; `/control-room` is the modular telemetry & quota cockpit. |
-| D6 | Desktop & macOS menu bar | Native Electron tray icon + Quick View popover + SwiftBar macOS plugin (`tools/swiftbar/control-rod.30s.sh`) sharing `GET /control-room/summary`. |
-| D7 | Local inference & daemon | Deeper CodexBar (`codexbar cost`, expanded provider map, 3-reading regression guard) + read-only oMLX/Ollama `tok/s` & KV cache probe + token-rate optimization diagnostics. |
-| D8 | Execution & PR | Subagent-driven implementation with orchestrator verification, then open PR towards a clean merge. |
+The interview's exact words were not kept, so each row is marked as the authoring agent's reading and stays open to the owner.
+
+| # | Decision | Owner's words | Given | Reading | Out of scope |
+|---|---|---|---|---|---|
+| D1 | Scope | none: authoring agent's choice, open to the owner | 2026-11-28, owner interview; the record kept no exact words | Full 3-phase plan (Web + Desktop/SwiftBar + Daemon) executed in clean phases. | Anything beyond this row's reading |
+| D2 | Visual discipline & terminology | none: authoring agent's choice, open to the owner | 2026-11-28, owner interview; the record kept no exact words | Strict ISA-101 calm + optional High-Contrast Instrument Mode; authentic & understated nuclear terms paired with plain English (*Fuel reserve*, *Refueling in X*, *Burn rate*, *Margin low*, *All reserves depleted*). | Anything beyond this row's reading |
+| D3 | Burn-rate actionability | none: authoring agent's choice, open to the owner | 2026-11-28, owner interview; the record kept no exact words | Inline burn-rate flag + 1-click "Pause new runs on this provider" (pace down) + quick "Switch model / shift seat" action. | Anything beyond this row's reading |
+| D4 | History storage | none: authoring agent's choice, open to the owner | 2026-11-28, owner interview; the record kept no exact words | Control plane Postgres (`usage_limit_snapshots`), bounded 30-day retention. | Anything beyond this row's reading |
+| D5 | Place boundaries | none: authoring agent's choice, open to the owner | 2026-11-28, owner interview; the record kept no exact words | Keep `/plant` and `/today` distinct; `/control-room` is the modular telemetry & quota cockpit. | Anything beyond this row's reading |
+| D6 | Desktop & macOS menu bar | none: authoring agent's choice, open to the owner | 2026-11-28, owner interview; the record kept no exact words | Native Electron tray icon + Quick View popover + SwiftBar macOS plugin (`tools/swiftbar/control-rod.30s.sh`) sharing `GET /control-room/summary`. | Anything beyond this row's reading |
+| D7 | Local inference & daemon | none: authoring agent's choice, open to the owner | 2026-11-28, owner interview; the record kept no exact words | Deeper CodexBar (`codexbar cost`, expanded provider map, 3-reading regression guard) + read-only oMLX/Ollama `tok/s` & KV cache probe + token-rate optimization diagnostics. | Anything beyond this row's reading |
+| D8 | Execution & PR | none: authoring agent's choice, open to the owner | 2026-11-28, owner interview; the record kept no exact words | Subagent-driven implementation with orchestrator verification, then open PR towards a clean merge. | Anything beyond this row's reading |
 
 ## Required links
 

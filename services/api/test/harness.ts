@@ -91,7 +91,7 @@ export interface Harness {
 
 /** A real Postgres per test file and the real app. Nothing is mocked but the authenticator and the daemon. */
 export async function startHarness(
-  given: Pick<AppOptions,"guidedPreparation"|"preparedRelease"|"preparationSources"|"preparationRepositories"|"preparationLanes"|"streamReplayMax"|"publishPullRequests"|"updateNotice"|"practiceDir"> & { root?: string; trustAnchors?: string[] } = {},
+  given: Pick<AppOptions,"guidedPreparation"|"preparedRelease"|"preparationSources"|"preparationRepositories"|"preparationLanes"|"streamReplayMax"|"publishPullRequests"|"updateNotice"|"setupCode"|"onSetupDone"|"streamMax"|"practiceDir"> & { root?: string; trustAnchors?: string[] } = {},
 ): Promise<Harness> {
   const { trustAnchors, ...rest } = given;
   // Never the person's own ~/.controlrod: each harness gets its own practice folder.

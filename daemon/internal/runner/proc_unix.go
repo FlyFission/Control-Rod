@@ -14,8 +14,13 @@ import (
 	"time"
 )
 
+// setProcessGroup starts cmd as the leader of a new session, which also makes it the leader of
+// a new process group (group id == pid), so the whole group can be signalled. The new session
+// has no controlling terminal, so the child cannot read from or inject input into the terminal
+// the daemon was started from (review DMN-21). Setpgid must not be set as well: setpgid on a
+// session leader fails with EPERM. A nil cmd.Stdin already reads from /dev/null.
 func setProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
 
 // errNotRunning means the process exists only as a zombie: it has exited and waits to be reaped.
@@ -163,10 +168,11 @@ func (r SpawnReceipt) signal(sig syscall.Signal) error {
 	if r.pinned {
 		return syscall.Kill(-r.PGID, sig)
 	}
-	// Not held by this daemon (an orphan after a restart): only the leader is signalled, through a
-	// pidfd. What it left in its group cannot be reached safely by number; it stays alive in the
-	// receipt's eyes (Alive), so the run's outcome stays unknown for a person to reconcile.
-	return signalLeaderPinned(r.PID, r.Matches, sig)
+	// Not held by this daemon (an orphan after a restart): never by group number. On Linux the
+	// leader and, while it is proven in its group, each member through its own pidfd (signalOrphan).
+	// What cannot be reached stays alive in the receipt's eyes (Alive), so the run's outcome stays
+	// unknown for a person to reconcile.
+	return signalOrphan(r, sig)
 }
 
 // freeze freezes or thaws the run, confirmed: in cgroup mode by the kernel's frozen state, in

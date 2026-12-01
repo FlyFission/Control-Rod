@@ -26,6 +26,10 @@ import { Refusal } from "./refusal.js";
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * How a local workspace is prepared. Only "worktree" can be bound to a card's run (bindCheckout); the
+ * other two still prepare a folder but are not offered in the app until they can be bound (API-1).
+ */
 export type MaterializeStrategy = "worktree" | "fresh-clone" | "branch";
 export type WorkspaceMode = "software" | "capital-projects";
 
@@ -451,6 +455,9 @@ function safeSlug(branch: string): string {
   return branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "work";
 }
 
+/** The most text one git or gh call may print. Past it the call stops and gives a plain refusal. */
+const GIT_OUTPUT_LIMIT = 16 * 1024 * 1024;
+
 interface GitOptions {
   cwd?: string | undefined;
   timeout?: number | undefined;
@@ -464,6 +471,7 @@ async function git(args: string[], options: GitOptions = {}): Promise<string> {
   const { stdout } = await execFileAsync("git", [...HOST_GIT_ARGS, ...args], {
     ...(cwd ? { cwd } : {}),
     timeout,
+    maxBuffer: GIT_OUTPUT_LIMIT,
     env: hostGitEnv(ceilingDir, extraEnv),
   });
   return stdout.trim();
@@ -516,7 +524,7 @@ async function gh(args: string[], options: GhOptions = {}): Promise<string> {
     delete env.GH_ENTERPRISE_TOKEN;
     delete env.GITHUB_ENTERPRISE_TOKEN;
   }
-  const { stdout } = await execFileAsync("gh", args, { timeout, env });
+  const { stdout } = await execFileAsync("gh", args, { timeout, maxBuffer: GIT_OUTPUT_LIMIT, env });
   return stdout.trim();
 }
 
@@ -599,8 +607,7 @@ async function assertSafeGitConfigFile(configPath: string, workspaceRoot: string
       { timeout: 10_000, env: hostGitEnv(workspaceRoot) },
     ));
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new Refusal(400, "invalid-workspace-root", `Unreadable repository git config ${configPath}: ${detail}`);
+    throw new Refusal(400, "invalid-workspace-root", `Unreadable repository git config ${configPath}: ${gitProblem(err)}`);
   }
 
   for (const entry of stdout.split("\0")) {
@@ -697,8 +704,7 @@ async function assertSafeWorkingTree(repoDir: string, workspaceRoot: string): Pr
       workspaceRoot,
     });
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new Refusal(400, "invalid-workspace-root", `Invalid git working tree at ${repoDir}: ${detail}`);
+    throw new Refusal(400, "invalid-workspace-root", `Invalid git working tree at ${repoDir}: ${gitProblem(err)}`);
   }
 
   const lines = out.split(/\r?\n/);
@@ -926,9 +932,31 @@ async function listGithubRepos(ceilingDir?: string): Promise<{ repos: GithubRepo
       error: null,
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Could not query GitHub CLI";
-    return { repos: [], error: msg };
+    return { repos: [], error: githubListError(err) };
   }
+}
+
+/**
+ * Why `gh repo list` failed, in plain words with the fix. The common cases (gh missing, not signed
+ * in, no network) get a sentence of their own; anything else keeps gh's first line, after a plain lead.
+ */
+export function githubListError(err: unknown): string {
+  const e = (err ?? {}) as { code?: unknown; killed?: unknown; signal?: unknown; stderr?: unknown; message?: unknown };
+  const text = `${typeof e.stderr === "string" ? e.stderr : ""}\n${typeof e.message === "string" ? e.message : ""}`;
+  if (e.code === "ENOENT") {
+    return "GitHub repositories can't be listed because the GitHub CLI (gh) isn't installed. Install it from https://cli.github.com, then run gh auth login.";
+  }
+  if (/gh auth login|not logged in|authentication required|HTTP 401|bad credentials|no oauth token/i.test(text)) {
+    return "GitHub repositories can't be listed because the GitHub CLI isn't signed in. Run gh auth login in a terminal, then open this again.";
+  }
+  if (e.killed === true || e.signal === "SIGTERM" || /could not resolve|dial tcp|connection refused|network is unreachable|i\/o timeout|timed out|ENOTFOUND|EAI_AGAIN|ECONNRESET|error connecting to/i.test(text)) {
+    return "GitHub couldn't be reached to list your repositories. Check your internet connection, then open this again.";
+  }
+  const said = (typeof e.stderr === "string" && e.stderr.trim() ? e.stderr : typeof e.message === "string" ? e.message.replace(/^Command failed:[^\n]*\n?/, "") : "")
+    .trim()
+    .split("\n")[0]
+    ?.slice(0, 200);
+  return said ? `GitHub repositories can't be listed. The GitHub CLI said: ${said}` : "GitHub repositories can't be listed right now.";
 }
 
 function resolveSafeRemovalTarget(
@@ -1025,11 +1053,16 @@ async function hasInitializedSubmodule(
   return false;
 }
 
+/** A checkout a queued or running run is bound to: the run's id and the checkout's path. */
+export type HeldCheckout = { run: string; path: string };
+
 export async function removeWorktreeSafely(opts: {
   worktreePath: string;
   repoPath: string;
   workspaceRoot?: string;
   force?: boolean;
+  /** The checkouts runs hold now; a worktree that is one of them, or holds one, is not removed. */
+  held?: () => Promise<HeldCheckout[]>;
 }): Promise<{ removed: string }> {
   const workspaceRoot = resolveSafeWorkspaceRoot(opts.workspaceRoot);
   if (isDangerousWorktreeRemovalPath(opts.worktreePath, opts.repoPath, workspaceRoot)) {
@@ -1043,6 +1076,19 @@ export async function removeWorktreeSafely(opts: {
   const resolvedWt = resolveSafeRemovalTarget(opts.worktreePath, home, workspaceRoot)!;
   const resolvedRepo = resolveSafeRemovalTarget(opts.repoPath, home, workspaceRoot)!;
   const force = opts.force === true;
+  // A run's agent works in its checkout: removing it mid-run loses the work and fails the run
+  // without a clear reason, so the worktree waits until no queued or running run holds it.
+  if (opts.held) {
+    const target = canonicalPathOrResolve(resolvedWt);
+    const holder = (await opts.held()).find((h) => isWithinOrEqual(target, canonicalPathOrResolve(h.path)) !== null);
+    if (holder) {
+      throw new Refusal(
+        409,
+        "worktree-in-use",
+        `Run ${holder.run} is working in this worktree, so it was not removed. Wait for the run to finish, or stop it, then remove the worktree.`,
+      );
+    }
+  }
 
   if (!pathExistsAny(resolvedRepo)) {
     throw new Refusal(404, "repo-not-found", `Repository not found at ${resolvedRepo}`);
@@ -1447,8 +1493,11 @@ export async function bindCheckout(selection: unknown) {
   }
   // The author gets write access to the checkout. A base or fresh clone keeps .git inside it, so
   // hooks and config would be writable; only a linked worktree keeps Git administration outside.
+  // The fresh-clone and branch strategies are therefore not offered in the app (API-1). Binding a fresh
+  // clone would need its Git folder kept outside the checkout (for example --separate-git-dir) and the
+  // daemon's custody checks qualified for it; that is a follow-up, not done here.
   if (path !== linked) {
-    throw new Refusal(409, "checkout-not-linked-worktree", "Only a linked worktree can be bound to a run; a base or fresh clone would give the author writable Git administration.");
+    throw new Refusal(409, "checkout-not-linked-worktree", "A card can only work in its own git worktree. A fresh clone or a branch in your main clone keeps Git's own files inside the folder, where the agent could change them.");
   }
   return withGitRefusal(async () => {
     await validateExistingRepoDir(path, root, isGithub);
@@ -1602,11 +1651,25 @@ async function checkoutOrCreateBranch(
   await git(args, { cwd: repoDir, workspaceRoot, extraEnv: filterEnv });
 }
 
+/**
+ * Why a checkout folder cannot be made. Folder names come from the branch name with symbols turned
+ * into dashes, so "feat/a" and "feat-a" share one folder, and a fresh clone "app-web" can meet a
+ * repository named "app-web". The folder is never reused; the refusal says what holds it.
+ */
+async function folderTaken(dir: string, branch: string, workspaceRoot: string): Promise<string> {
+  const held = await git(["symbolic-ref", "--short", "HEAD"], { cwd: dir, workspaceRoot, timeout: 5_000 }).catch(() => "");
+  if (held && held !== branch) {
+    return `The folder ${dir} already holds branch ${held}. Branch names that differ only in symbols share one folder. Use another branch name, or remove that checkout first.`;
+  }
+  if (held) return `Branch ${branch} is already checked out at ${dir}. Use that checkout, or remove it first.`;
+  return `The folder ${dir} already exists and is not a checkout of ${branch}. Move it away, or use another branch name.`;
+}
+
 async function materializeFreshClone(ctx: MaterializeContext): Promise<string> {
   const targetDir = join(ctx.workspaceRoot, `${ctx.repoName}-${safeSlug(ctx.branch)}`);
   assertContainedIn(ctx.workspaceRoot, targetDir, "Target path must stay inside workspace root.");
   if (pathExistsAny(targetDir)) {
-    throw new Refusal(409, "workspace-exists", `Target folder already exists: ${targetDir}`);
+    throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
   }
   if (ctx.isGithub) {
     await gh(["repo", "clone", ctx.repo, targetDir], { timeout: 60_000, ceilingDir: ctx.workspaceRoot });
@@ -1664,7 +1727,7 @@ async function materializeWorktree(ctx: MaterializeContext): Promise<string> {
   const targetDir = join(worktreesRoot, safeSlug(ctx.branch));
   assertContainedIn(ctx.workspaceRoot, targetDir, "Worktree target must stay inside workspace root.");
   if (pathExistsAny(targetDir)) {
-    throw new Refusal(409, "workspace-exists", `Worktree already exists at ${targetDir}`);
+    throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
   }
   ensureDirectorySafe(worktreesRoot, "Worktree directory");
 
@@ -1675,13 +1738,34 @@ async function materializeWorktree(ctx: MaterializeContext): Promise<string> {
   return targetDir;
 }
 
+/**
+ * A plain sentence for a failed git or gh call. Node's own message starts "Command failed:" with the
+ * whole command line, which carries internal -c settings and paths, so it is never shown. Git's own
+ * error line is kept, since it says what went wrong.
+ */
+export function gitProblem(err: unknown, tool = "Git"): string {
+  const e = (err ?? {}) as { code?: unknown; killed?: boolean; signal?: unknown; stderr?: unknown; message?: unknown };
+  if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return `${tool} printed more output than this step can read`;
+  if (e.code === "ENOENT") return `${tool} is not installed on this machine, or is not on the PATH`;
+  if (e.killed || e.signal === "SIGTERM") return `${tool} took too long and was stopped`;
+  const stderr = Buffer.isBuffer(e.stderr) ? e.stderr.toString("utf8") : typeof e.stderr === "string" ? e.stderr : "";
+  const lines = stderr.split("\n").map((l) => l.trim()).filter(Boolean);
+  const line = lines.find((l) => /^(fatal|error):/i.test(l)) ?? lines[0];
+  if (line) {
+    const text = line.replace(/^(fatal|error):\s*/i, "");
+    return `${tool} refused: ${text.length > 300 ? `${text.slice(0, 300)}...` : text}`;
+  }
+  const message = typeof e.message === "string" ? e.message : "";
+  if (message && !message.startsWith("Command failed")) return message.slice(0, 300);
+  return `${tool} could not finish this step`;
+}
+
 async function withGitRefusal<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (err) {
     if (err instanceof Refusal) throw err;
-    const msg = err instanceof Error ? err.message : "Git operation failed";
-    throw new Refusal(400, "git-failed", msg);
+    throw new Refusal(400, "git-failed", gitProblem(err));
   }
 }
 
@@ -1704,6 +1788,7 @@ function parseRepoSnapshotRequest(rawBody: unknown): {
 export function repoRoutes(
   app: FastifyInstance,
   person: (req: FastifyRequest) => Promise<string>,
+  held?: () => Promise<HeldCheckout[]>,
 ): void {
   app.get<{ Querystring: { workspace_root?: unknown } }>("/repos", async (req) => {
     await person(req);
@@ -1819,6 +1904,7 @@ export function repoRoutes(
         repoPath,
         ...(workspaceRootInput !== undefined ? { workspaceRoot: workspaceRootInput } : {}),
         force,
+        ...(held ? { held } : {}),
       });
       return { ok: true, ...result };
     });
@@ -1834,6 +1920,56 @@ export async function readPullRequestFacts(url: string, timeout = 8_000): Promis
   const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/[1-9][0-9]*$/.exec(url);
   if (!m || /^\.+$/.test(m[1]!) || /^\.+$/.test(m[2]!)) throw new Error("not a GitHub pull request link");
   return gh(["pr", "view", url, "--json", "state,statusCheckRollup"], { timeout, host: "github.com" });
+}
+
+/** The commit GitHub currently has as this pull request's head. Read-only. Not the status token. */
+export async function readPullRequestHead(url: string, timeout = 8_000): Promise<string | null> {
+  const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/[1-9][0-9]*$/.exec(url);
+  if (!m || /^\.+$/.test(m[1]!) || /^\.+$/.test(m[2]!)) return null;
+  const raw = await gh(["pr", "view", url, "--json", "headRefOid"], { timeout, host: "github.com" });
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || !("headRefOid" in parsed)) return null;
+  const sha = parsed.headRefOid;
+  return typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+}
+
+/** `gh pr list --head` takes a branch name. `owner:branch` is unsupported and returns nothing. */
+export function existingPullRequestListArgs(owner: string, repo: string, branch: string): string[] {
+  return ["pr", "list", "--repo", `${owner}/${repo}`, "--head", branch, "--state", "open", "--json", "url,headRefOid,isCrossRepository,headRefName,headRepositoryOwner"];
+}
+
+/**
+ * The one open pull request already on this branch, if a second read of its head matches the list.
+ * This is the binding for a card that has not been accepted, so Control Rod has not opened one.
+ */
+export async function findVerifiedPullRequest(owner: string, repo: string, branch: string): Promise<{ url: string; head: string } | null> {
+  if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) return null;
+  if (!branch || branch.startsWith("-") || branch.includes("..")) return null;
+  let raw: string;
+  try {
+    raw = await gh(existingPullRequestListArgs(owner, repo, branch), { timeout: 8_000, host: "github.com" });
+  } catch {
+    return null;
+  }
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) return null;
+  const matches: { url: string; head: string }[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== "object") continue;
+    if (!("url" in item) || !("headRefOid" in item) || !("headRefName" in item)) continue;
+    const url = item.url;
+    const listed = item.headRefOid;
+    const ref = item.headRefName;
+    if (typeof url !== "string" || typeof listed !== "string" || typeof ref !== "string") continue;
+    if (ref !== branch) continue;
+    if ("isCrossRepository" in item && item.isCrossRepository === true) continue;
+    const ownerField = "headRepositoryOwner" in item ? item.headRepositoryOwner : undefined;
+    const login = ownerField && typeof ownerField === "object" && "login" in ownerField ? ownerField.login : "";
+    if (typeof login === "string" && login !== "" && login.toLowerCase() !== owner.toLowerCase()) continue;
+    const verified = await readPullRequestHead(url);
+    if (verified === listed) matches.push({ url, head: verified });
+  }
+  return matches.length === 1 ? matches[0]! : null;
 }
 
 export type PublishResult =

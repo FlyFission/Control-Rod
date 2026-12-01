@@ -31,6 +31,10 @@ const openDbRaw = async (url: string) => {
   return c;
 };
 
+// The API offers the test-only fake runtime only where this is set, as the daemon does (API-19).
+// Tests that check the production behaviour unset it for their own case.
+process.env.CONTROLROD_ALLOW_FAKE ??= "1";
+
 export const ORIGIN = "http://localhost:7300";
 export const RP_ID = "localhost";
 export const DAEMON_TOKEN = "test-daemon-token-0123456789";
@@ -87,10 +91,11 @@ export interface Harness {
 
 /** A real Postgres per test file and the real app. Nothing is mocked but the authenticator and the daemon. */
 export async function startHarness(
-  given: Pick<AppOptions,"guidedPreparation"|"preparedRelease"|"preparationSources"|"preparationRepositories"|"preparationLanes"|"streamReplayMax"|"publishPullRequests"|"updateNotice"> & { root?: string; trustAnchors?: string[] } = {},
+  given: Pick<AppOptions,"guidedPreparation"|"preparedRelease"|"preparationSources"|"preparationRepositories"|"preparationLanes"|"streamReplayMax"|"publishPullRequests"|"updateNotice"|"practiceDir"> & { root?: string; trustAnchors?: string[] } = {},
 ): Promise<Harness> {
   const { trustAnchors, ...rest } = given;
-  const options = { ...rest, root: rest.root ?? repoRoot };
+  // Never the person's own ~/.controlrod: each harness gets its own practice folder.
+  const options = { ...rest, root: rest.root ?? repoRoot, practiceDir: rest.practiceDir ?? mkdtempSync(join(tmpdir(), "cr-practice-")) };
   const external = process.env.TEST_DATABASE_URL;
   if (external) {
     // A fresh database per test file on a Postgres the caller provides (CI service or local server).

@@ -1,4 +1,13 @@
 {
+  "families": {
+    "claude": "Anthropic",
+    "codex": "OpenAI",
+    "grok": "xAI",
+    "agy": "Google",
+    "fake": "Test",
+    "practice": "Practice author",
+    "practice-check": "Practice checker"
+  },
   "models": [
     {
       "id": "claude-sonnet-5-5",

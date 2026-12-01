@@ -11,31 +11,38 @@ import { preparationForSubject, preparedReleaseGuard, persistReleaseManifest } f
 import { enrollPreparationTx, advancePreparationRevision } from "./preparation/store.js";
 import { type Db, type Tx, readTx } from "./db/index.js";
 import { command } from "./commands/executor.js";
-import { type DataLane, admitted, hasLaneAuthority, isLane, laneHoldReason, raises } from "./disclosure.js";
+import { type DataLane, LANE_ORDER, admitted, hasLaneAuthority, isLane, laneHoldReason, raises } from "./disclosure.js";
 import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
-import { type Actor, afterCommit, appendEvent } from "./events.js";
+import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
 import { bindingSentence } from "./binding.js";
 import { FOCUS_WRITING, RULES, briefHeader, composeBrief, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
-import { loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
+import { type NuclearPack, loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
 import { type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
+import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, diffLaneFromUpstream, mergeLaneUpdate, syncStageSkillsFromLaneUpdate, validateWorkflowSpec } from "./workflow-spec.js";
+import { loadSavedWorkflowSpec } from "./workflow-routes.js";
 import { Refusal } from "./refusal.js";
-import { bindCheckout, publishCheckout } from "./repos.js";
+import { strictBase64 } from "./base64.js";
+import { captureLimits } from "./schemas.js";
+import { type PublishResult, bindCheckout, publishCheckout, readPullRequestHead } from "./repos.js";
+import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
 import { CHANGE_PATCH, changePatches, changedRepoFiles, patchFiles } from "./change-files.js";
 import { pullRequestWatcher } from "./pr-watch.js";
 import { ACTION_ROLES, type SignerAction, highConsequence, holdsHardwareKey, lockSigner, needsOf, requireAuthority, requireHardwareKey, signingGaps } from "./authority.js";
 import { teach } from "./refusals.js";
-import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, RUNNABLE, activePin, recordProbes } from "./runtimes.js";
+import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, RUNNABLE, activePin, recordProbes, withFake } from "./runtimes.js";
 import { exhaustedAgents, usageHoldReason } from "./usage-limits.js";
 import { benchedRuntimes, setupView } from "./setup.js";
 import { projectDefaultLane, projectRuntimePrefs } from "./workspace-projects.js";
 import { currentCredential, ownerOf } from "./tenancy.js";
 import { type SigningPolicy, governingPolicy, modeFor, policyRef } from "./signing-policy.js";
+import { PRACTICE_AUTHOR, PRACTICE_CHECKER, PRACTICE_RUNTIME_HOLD, captureProjectId, guardPracticeCapture, isPracticeProject, isPracticeRuntime, practiceOffer } from "./practice.js";
 import { checkerModelAdmitted, countedProvider, defaultCheckerModel, verifyCountedAttestation } from "./run-attestation.js";
+import { mayBeSameRuntime, vendorFamilies } from "./vendor-families.js";
 import { type Action, type KernelOutcome, type RuntimeIdentity, type Status, decide, digest } from "./kernel.js";
 import {
   PACKAGE_ATTEMPT_LIMIT,
@@ -71,6 +78,10 @@ export interface WorkConfig {
    * that do not set it open nothing.
    */
   publish?: (packageId: string, revision: number) => void;
+  /**
+   * Called after a commit that changes sign-off. The app sets it; tests that do not set it post nothing.
+   */
+  signOff?: (packageId: string, revision: number, reason: "reject" | "return" | "in-work" | "pre-check" | "head", sha: string) => void;
   ajv: Ajv2020;
   /** Seconds a claim lasts without a heartbeat before the sweep marks the run lost. */
   leaseSeconds?: number;
@@ -81,6 +92,8 @@ export interface WorkConfig {
   supervision?: { startedAt: number; sweepSeconds: number; lastSweepAt?: number; outage?: boolean; outageUntil?: number; issued?: Set<string> };
   guidedPreparation?: boolean;
   preparedRelease?: boolean;
+  /** Control Rod's own folder for the practice project's sample copy. Default ~/.controlrod/practice. */
+  practiceDir?: string;
   preparationSources?: Record<string,{kind:"document"|"policy";revision:string;path:string}>;
   preparationRepositories?: Record<string,string>;
   /** The data lane the owner classified each configured document, policy and repository source as. */
@@ -101,9 +114,19 @@ function validate(cfg: WorkConfig, schema: string, value: unknown): void {
   }
 }
 
+/**
+ * The HTTP status for a kernel denial. Forbidden stays 403; a request that is fine but early or late
+ * for the work's state is a conflict (409); a request missing something it must carry is 422.
+ */
+const KERNEL_STATUS: Readonly<Record<string, 409 | 422>> = {
+  "wrong-state": 409,
+  "missing-pre-check": 409,
+  "reason-required": 422,
+};
+
 function kernel(outcome: KernelOutcome, what: string): Status {
   if (!outcome.allowed || outcome.next === null) {
-    throw new Refusal(403, outcome.reason, `${what}: ${teach(outcome.reason).sentence}`);
+    throw new Refusal(KERNEL_STATUS[outcome.reason] ?? 403, outcome.reason, `${what}: ${teach(outcome.reason).sentence}`);
   }
   return outcome.next;
 }
@@ -111,7 +134,9 @@ function kernel(outcome: KernelOutcome, what: string): Status {
 /* ---------- captures and attachments ---------- */
 
 const FENCE = /```attachment name="([^"\n]{1,200})" encoding="base64"\n([A-Za-z0-9+/=\s]+?)\n```/g;
-const MAX_ATTACHMENT = 5 * 1024 * 1024;
+/** The page reads the same generated limits, so neither side accepts what the other refuses. */
+export const CAPTURE_LIMITS = captureLimits();
+const CAPTURE_SOURCES = ["web", "cli", "voice", "chat"] as const;
 
 function safeName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? "";
@@ -119,27 +144,58 @@ function safeName(name: string): string {
   return base;
 }
 
+function megabytes(bytes: number): string {
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+export type CaptureRequest = { text: string; source: string; lane?: DataLane; checkout?: unknown };
+
+/**
+ * Reads a POST /captures body against the shared CaptureRequest schema. A lane that is sent must be a
+ * real lane: a misspelt one is refused, so a capture is never left unclassified by a typo.
+ */
+export function captureRequest(cfg: WorkConfig, body: unknown, fromCli: boolean): CaptureRequest {
+  const b = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  if (typeof b.text !== "string" || !b.text.trim()) throw new Refusal(400, "invalid", "Say what needs doing");
+  if (b.lane !== undefined && !isLane(b.lane)) {
+    throw new Refusal(400, "invalid", `${JSON.stringify(b.lane)} is not a data lane. Choose one of: ${LANE_ORDER.join(", ")}`);
+  }
+  if (b.source !== undefined && !(CAPTURE_SOURCES as readonly unknown[]).includes(b.source)) {
+    throw new Refusal(400, "invalid", `${JSON.stringify(b.source)} is not a capture source. Use one of: ${CAPTURE_SOURCES.join(", ")}`);
+  }
+  validate(cfg, "CaptureRequest.json", b);
+  const source = fromCli ? "cli" : typeof b.source === "string" ? b.source : "web";
+  return { text: b.text, source, ...(b.lane !== undefined ? { lane: b.lane as DataLane } : {}), ...(b.checkout !== undefined ? { checkout: b.checkout } : {}) };
+}
+
 export async function createCapture(db: Db, cfg: WorkConfig, user: string, text: string, source: string, sent?: unknown, checkoutSelection?: unknown) {
   let lane: DataLane | undefined = isLane(sent) ? sent : undefined;
-  const checkout = checkoutSelection === undefined ? undefined : await bindCheckout(checkoutSelection);
+  const limits = CAPTURE_LIMITS;
   const files: { name: string; bytes: Buffer }[] = [];
   const names = new Set<string>();
   const visible = text
     .replace(FENCE, (_m, name: string, b64: string) => {
       const safe = safeName(name);
       if (names.has(safe)) throw new Refusal(400, "invalid", `Duplicate attachment name: ${safe}`);
-      const bytes = Buffer.from(b64.replace(/\s+/g, ""), "base64");
-      if (bytes.length > MAX_ATTACHMENT) throw new Refusal(400, "too-large", `${name} is over 5 MB`);
+      if (files.length >= limits.attachments) {
+        throw new Refusal(400, "too-many-attachments", `A capture can carry up to ${limits.attachments} files`);
+      }
+      const bytes = strictBase64(b64.replace(/\s+/g, ""), safe);
+      if (bytes.length > limits.attachment_bytes) throw new Refusal(400, "too-large", `${safe} is over ${megabytes(limits.attachment_bytes)}`);
       names.add(safe);
       files.push({ name: safe, bytes });
       return `[attachment: ${safe}]`;
     })
     .trim();
   if (!visible) throw new Refusal(400, "invalid", "Say what needs doing");
+  if (visible.length > limits.visible_text) {
+    throw new Refusal(400, "too-large", `The text is ${visible.length.toLocaleString("en-US")} characters. A capture holds up to ${limits.visible_text.toLocaleString("en-US")}, not counting attachments`);
+  }
+  const checkout = checkoutSelection === undefined ? undefined : await bindCheckout(checkoutSelection);
   const capture = {
     schema_version: "0.1.0",
     id: `C-${randomUUID().slice(0, 8)}`,
-    text: visible.slice(0, 20000),
+    text: visible,
     source,
     ...(checkout ? { checkout } : {}),
     created_at: now(),
@@ -148,6 +204,7 @@ export async function createCapture(db: Db, cfg: WorkConfig, user: string, text:
   return command(db, "capture.create", async (c) => {
     // The disclosure gate: only a classified capture goes on to intake, and only a person with lane
     // authority classifies. Anyone else's capture waits, unclassified, for someone who can.
+    await guardPracticeCapture(c, user, visible, checkout);
     const classified = lane !== undefined && (await hasLaneAuthority(c, user));
     // Never below the lane the named project sets for new cards, read here rather than from the browser.
     if (classified) lane = await atLeastProjectLane(c, user, visible, lane!);
@@ -800,6 +857,11 @@ async function queueRun(c: Tx, cfg: WorkConfig, packageId: string, revision: num
   }
   if (queuedDigest) await c.query("insert into checker_queued_digests (run_id, deliverable_digest) values ($1, $2)", [run.id, queuedDigest]);
   await appendEvent(c, "run.queued", run.id, SYSTEM, { package: packageId, role, round });
+  if (cfg.signOff && (role === "author" || role === "pre-check")) {
+    const signOff = cfg.signOff;
+    const reason = role === "author" ? "in-work" : "pre-check";
+    afterCommit(c, () => signOff(packageId, revision, reason, checkout && typeof checkout === "object" && "head" in checkout && typeof checkout.head === "string" ? checkout.head : ""));
+  }
   return run;
 }
 
@@ -858,7 +920,8 @@ function runtimeName(provider: unknown): string {
 function pickRuntime(have: string[], preferred?: string): string | null {
   const pref = preferred ? runtimeName(preferred) : "";
   if (pref && have.includes(pref)) return pref;
-  return [...RUNNABLE, "fake"].find((r) => have.includes(r)) ?? null;
+  // The practice author is last: the claim offers it only on the practice project, and only it there.
+  return [...withFake(RUNNABLE), PRACTICE_AUTHOR].find((r) => have.includes(r)) ?? null;
 }
 
 /**
@@ -871,7 +934,7 @@ function pickChecker(have: string[], authorRuntime: string, override: boolean, p
   if (pref && pref !== authorRuntime && have.includes(pref)) return pref;
   // The owner picked the author's own agent to check, under a signed policy: honour it as picked.
   if (pref && pref === authorRuntime && sameAllowed && have.includes(pref)) return pref;
-  const other = [...CHECKER_ORDER, "fake"].find((r) => have.includes(r) && r !== authorRuntime);
+  const other = [...withFake(CHECKER_ORDER), PRACTICE_CHECKER].find((r) => have.includes(r) && r !== authorRuntime);
   if (other) return other;
   return override && have.includes(authorRuntime) ? authorRuntime : null;
 }
@@ -887,9 +950,9 @@ function identityOf(run: Json, trace?: Json): RuntimeIdentity {
   };
 }
 
-/** Same rule as the kernel's: the same provider is the same runtime, whatever the models. For the record only. */
-function mayBeSameRuntime(a: RuntimeIdentity, b: RuntimeIdentity): boolean {
-  return a.provider.trim().toLowerCase() === b.provider.trim().toLowerCase();
+/** The kernel's rule: the same provider or vendor family may be the same runtime, whatever the models. For the record only. */
+function sharesRuntime(a: RuntimeIdentity, b: RuntimeIdentity): boolean {
+  return mayBeSameRuntime(a.provider, b.provider);
 }
 
 type ProjectRuntimePrefs = {
@@ -897,6 +960,8 @@ type ProjectRuntimePrefs = {
   checker?: string;
   authorModel?: string;
   checkerModel?: string;
+  authorReasoning?: string;
+  checkerReasoning?: string;
   laneAgents?: Record<string, string>;
   setup?: boolean;
 };
@@ -913,7 +978,12 @@ function concreteModel(m: unknown): string | undefined {
   return trimmed && trimmed !== "default" && trimmed !== "any" ? trimmed : undefined;
 }
 
-/** Normalizes shorthand UI/capture model aliases to registered IDs in daemon/internal/runner/models.json. */
+/**
+ * Expands a family shorthand (sonnet, opus, haiku, codex) to its registered ID in
+ * daemon/internal/runner/models.json. Only shorthands are here. A real model name, such as o3 or
+ * gpt-5.4, is a different model and passes through unchanged, so a person never gets another model
+ * than the one they named.
+ */
 const MODEL_ALIASES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   claude: {
     sonnet: "claude-sonnet-4-6",
@@ -924,15 +994,11 @@ const MODEL_ALIASES: Readonly<Record<string, Readonly<Record<string, string>>>> 
     "claude-haiku": "claude-haiku-4-5",
   },
   codex: {
-    "gpt-5.4": "gpt-5-codex",
-    "gpt-5": "gpt-5-codex",
     codex: "gpt-5-codex",
-    o3: "gpt-5-codex",
-    "o4-mini": "gpt-5-codex",
   },
 };
 
-function normalizeRunModel(runtime: string, model: string | undefined): string | undefined {
+export function normalizeRunModel(runtime: string, model: string | undefined): string | undefined {
   const m = concreteModel(model);
   if (!m) return undefined;
   return MODEL_ALIASES[runtime]?.[m.toLowerCase()] ?? m;
@@ -983,8 +1049,28 @@ function resolveRunModel(
   return undefined;
 }
 
+/** The reasoning efforts a job may carry (spec/api.tsp ReasoningEffort). "default" and "off" are none. */
+const REASONING_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
+
+/**
+ * The reasoning effort for a run, picked the way its model is: a capture tag for the runtime that
+ * runs it, else the project's pick when the project's agent is that runtime. Undefined leaves the
+ * agent CLI on its own default; the daemon passes it only to a CLI with a flag for it.
+ */
+function resolveRunEffort(runtime: string, capTag?: CaptureRuntimeTag, projEco?: string, projReasoning?: string): string | undefined {
+  const pick = (r: string | undefined) => {
+    const v = r?.trim().toLowerCase();
+    return v && REASONING_EFFORTS.has(v) ? v : undefined;
+  };
+  if (capTag && runtimeName(capTag.ecosystem) === runtime) return pick(capTag.reasoning);
+  if (!projEco || runtimeName(projEco) === runtime) return pick(projReasoning);
+  return undefined;
+}
+
 function runtimeRef(name: string, model?: string) {
   if (name === "fake") return { kind: "local", provider: "fake", model: "fake" };
+  // A practice runtime is a fixed routine in the daemon: no model, so it names itself.
+  if (isPracticeRuntime(name)) return { kind: "local", provider: name, model: name };
   return { kind: "subscription", provider: name, model: concreteModel(model) ?? "default" };
 }
 
@@ -1191,7 +1277,17 @@ async function resolveNuclear(c: Tx, cfg: WorkConfig, run: Json, body: Json): Pr
   const project = typeof body.project === "string"
     ? (await c.query<{ body: Json }>("select body from projects where id = $1", [body.project])).rows[0]?.body ?? null
     : null;
-  const resolved = resolveContextProfile(body, project);
+  let resolved = resolveContextProfile(body, project);
+  if (resolved.profile !== "nuclear") {
+    const spec = await resolveSavedWorkflowSpec(c, run, body);
+    if (spec?.contextDepth === "nuclear") {
+      resolved = {
+        profile: "nuclear",
+        locked: false,
+        reason: `Workflow spec "${spec.name}" sets Nuclear context depth`,
+      };
+    }
+  }
   if (resolved.profile !== "nuclear") return { resolved, clusters: [], pack: null };
   const asked = readRoleTools(roleToolText(cfg, run, body));
   const clusters = selectClusters({
@@ -1247,18 +1343,81 @@ async function nuclearContext(c: Tx, cfg: WorkConfig, run: Json, body: Json): Pr
   return { ...nuclearBriefSections(n.pack, n.clusters, run.role, body.rigor_mode, n.resolved.reason), profile: "nuclear" };
 }
 
+type SkillVersionRecord = {
+  lane: string;
+  skill: string;
+  commit: string;
+  digest: string;
+  forked: boolean;
+  agent: string | null;
+};
+
 type WorkflowResolution = {
   resolved: ReturnType<typeof resolveWorkflow>;
   packs: WorkflowPacks;
   problem?: string;
+  spec?: WorkflowSpecV1;
+  nuclearPack?: NuclearPack | null;
+  stageSkills?: SkillBlockSpec[];
+  skillVersions?: SkillVersionRecord[];
+  nuclearLaneModified?: { modified: boolean; diff?: LaneDiff };
+  autoUpdatedLanes?: { laneId: string; summary: string }[];
 };
 
-/**
- * The workflow a run resolves to and, for a pack workflow, the loaded and verified packs, or why
- * they could not be loaded. A package run reads its card and project; an intake run reads only the
- * tag line in its capture (`body` is undefined), because no agent has drafted anything yet. The
- * playbook reads no pack.
- */
+function specStagesForRole(spec: WorkflowSpecV1, role: string) {
+  if (role === "intake") return spec.stages.filter((s) => s.role === "intake");
+  if (role === "author") return spec.stages.filter((s) => s.role === "author");
+  if (role === "pre-check" || role === "checker") {
+    return spec.stages.filter((s) => s.role === "pre-check" || s.isBlindChecker === true);
+  }
+  return [];
+}
+
+function specStageAgent(spec: WorkflowSpecV1 | null, role: string): string | undefined {
+  if (!spec) return undefined;
+  for (const st of specStagesForRole(spec, role)) {
+    for (const block of st.skills) {
+      if (typeof block.agent === "string" && block.agent.trim()) {
+        return block.agent.trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+async function resolveSavedWorkflowSpec(c: Tx, run: Json, body: Json | undefined): Promise<WorkflowSpecV1 | null> {
+  if (run.role === "intake") {
+    const capOwner = await ownerOf(c, "capture", String(run.package_id));
+    const cap = (await c.query<{ body: Json }>("select body from captures where id = $1", [run.package_id])).rows[0]?.body;
+    const named = captureProject(cap?.text);
+    if (named) {
+      const all = (await c.query<{ id: string; org_id: string }>(
+        `select p.id, p.org_id from projects p
+           join object_owners o on o.object_kind = 'capture' and o.object_id = $1 and o.org_id = p.org_id
+          where p.id = $2 or p.body->>'name' = $2`, [run.package_id, named])).rows;
+      const byId = all.filter((r) => r.id === named);
+      const rows = byId.length ? byId : all;
+      if (rows.length === 1) {
+        const projSpec = await loadSavedWorkflowSpec(c, rows[0]!.org_id, "project", rows[0]!.id);
+        if (projSpec) return projSpec;
+      }
+    }
+    if (capOwner) {
+      return loadSavedWorkflowSpec(c, capOwner.org_id, "default", "default");
+    }
+    return null;
+  }
+  const owner = await ownerOf(c, "package", String(run.package_id));
+  if (!owner) return null;
+  const pkgSpec = await loadSavedWorkflowSpec(c, owner.org_id, "package", String(run.package_id));
+  if (pkgSpec) return pkgSpec;
+  if (typeof body?.project === "string" && body.project) {
+    const projSpec = await loadSavedWorkflowSpec(c, owner.org_id, "project", body.project);
+    if (projSpec) return projSpec;
+  }
+  return loadSavedWorkflowSpec(c, owner.org_id, "default", "default");
+}
+
 /**
  * The workflow an intake run follows: the request's own `[workflow:...]` tag; else the default of the
  * project its tag line names, found in the capture's own organization by id or exact name; else the
@@ -1284,6 +1443,137 @@ async function intakeWorkflow(c: Tx, captureId: string, text: unknown): Promise<
 }
 
 async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json | undefined): Promise<WorkflowResolution> {
+  // Check for a saved declarative WorkflowSpecV1 first (package -> project -> default scope).
+  const rawSpec = await resolveSavedWorkflowSpec(c, run, body);
+  if (rawSpec) {
+    let spec = rawSpec;
+    const resolved: ReturnType<typeof resolveWorkflow> = {
+      workflow: spec.preset === "custom" ? "playbook" : spec.preset,
+      reason: `Workflow spec "${spec.name}" (v${spec.schema_version})`,
+    };
+
+    // On-start check for lanes with auto-update policy (never background timers/cron).
+    const autoUpdatedLanes: { laneId: string; summary: string }[] = [];
+    const autoBuiltinLanes = spec.lanes.filter((l) => l.enabled && l.updatePolicy === "auto" && l.source.type === "builtin");
+    if (autoBuiltinLanes.length > 0) {
+      const diskCatalog = buildCatalog(cfg.root);
+      const byId = new Map([...diskCatalog.workflowLanes, ...diskCatalog.contextLanes].map((l) => [l.id, l]));
+      const nextLanes = [...spec.lanes];
+      let nextStages = spec.stages;
+      for (let i = 0; i < nextLanes.length; i++) {
+        const lane = nextLanes[i]!;
+        if (!lane.enabled || lane.updatePolicy !== "auto" || lane.source.type !== "builtin") continue;
+        const cat = byId.get(lane.id);
+        if (!cat || cat.packError) continue;
+        if (cat.source.commit === lane.source.commit && cat.source.digest === lane.source.digest) continue;
+        const merged = mergeLaneUpdate(lane, {
+          commit: cat.source.commit,
+          digest: cat.source.digest,
+          skills: cat.nativeSkills,
+        });
+        if (merged.status === "conflict_paused") {
+          return {
+            resolved,
+            packs: {},
+            spec,
+            problem: `auto-update paused for review on forked lane "${lane.name}": ${merged.summary}`,
+          };
+        }
+        if (merged.status === "updated") {
+          nextLanes[i] = merged.lane;
+          nextStages = syncStageSkillsFromLaneUpdate(nextStages, merged.lane);
+          autoUpdatedLanes.push({ laneId: lane.id, summary: merged.summary });
+        }
+      }
+      if (autoUpdatedLanes.length > 0) {
+        spec = { ...spec, lanes: nextLanes, stages: nextStages };
+      }
+    }
+
+    const setup = await setupView(c);
+    const seated = setup.seats.filter((s) => s.seated).map((s) => s.runtime);
+    const councilAuthor = seated[0] ?? null;
+    const councilChecker = councilAuthor ? (seated.find((r) => r !== councilAuthor) ?? null) : null;
+    const specCheck = validateWorkflowSpec(spec, { author: councilAuthor, checker: councilChecker, intake: councilAuthor });
+    if (!specCheck.valid) {
+      return {
+        resolved,
+        packs: {},
+        spec,
+        problem: specCheck.errors.map((e) => e.message).join("; "),
+      };
+    }
+
+    const laneById = new Map(spec.lanes.map((l) => [l.id, l]));
+    const stageSkills = specStagesForRole(spec, String(run.role)).flatMap((s) => s.skills);
+    const skillVersions: SkillVersionRecord[] = stageSkills.map((block) => {
+      const lane = laneById.get(block.packId);
+      const bare = block.skill.includes(":") ? block.skill.slice(block.skill.indexOf(":") + 1) : block.skill;
+      const entry = lane?.skills.find((e) => e.skill === block.skill || e.skill === bare);
+      return {
+        lane: block.packId,
+        skill: block.skill,
+        commit: lane?.source.commit ?? "unknown",
+        digest: entry?.digest ?? lane?.source.digest ?? "unknown",
+        forked: lane?.forked ?? false,
+        agent: block.agent ?? null,
+      };
+    });
+
+    // Check Nuclear lane modification status (both lane edits and stage-canvas edits)
+    const nuclearLane = spec.lanes.find((l) => l.id === "nuclear-grade" || l.nuclearRequired === true);
+    const stageNuclearModified = specCheck.warnings.some((w) => w.code === "nuclear_lane_modified");
+    let nuclearLaneModified: { modified: boolean; diff?: LaneDiff } = { modified: false };
+    if (nuclearLane && (spec.contextDepth === "nuclear" || nuclearLane.enabled)) {
+      const diff = diffLaneFromUpstream(nuclearLane);
+      nuclearLaneModified = {
+        modified: nuclearLane.forked || diff.modified || stageNuclearModified,
+        ...(diff.modified ? { diff } : {}),
+      };
+    } else if (stageNuclearModified) {
+      nuclearLaneModified = { modified: true };
+    }
+
+    // Validate Nuclear pack integrity when spec.contextDepth === "nuclear"
+    let nuclearPack: NuclearPack | null = null;
+    const needsNuclear = spec.contextDepth === "nuclear" || stageSkills.some((b) => b.packId === "nuclear-grade");
+    if (needsNuclear) {
+      if (nuclearLane?.packError) {
+        return { resolved, packs: {}, spec, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: `required Nuclear pack failed verification: ${nuclearLane.packError}` };
+      }
+      try {
+        nuclearPack = loadNuclearPack(join(cfg.root, "packs", "nuclear-grade"));
+        if (!nuclearPack) {
+          return { resolved, packs: {}, spec, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: "the nuclear-grade pack is not installed on this control plane" };
+        }
+      } catch (e) {
+        return { resolved, packs: {}, spec, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: (e as Error).message };
+      }
+    }
+
+    // Load any built-in workflow packs referenced by this stage's ordered skills
+    const packs: WorkflowPacks = {};
+    const neededBasePacks = new Set<PackWorkflow>();
+    for (const block of stageSkills) {
+      if (block.packId === "superpowers" || block.packId === "pocock") {
+        neededBasePacks.add(block.packId);
+      }
+    }
+    for (const packId of neededBasePacks) {
+      try {
+        const loaded = loadWorkflowPacks(join(cfg.root, "packs", "workflows"), packId);
+        if (!loaded[packId]) {
+          return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: `the ${packId} workflow pack is not installed on this control plane` };
+        }
+        packs[packId] = loaded[packId];
+      } catch (e) {
+        return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: (e as Error).message };
+      }
+    }
+
+    return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes };
+  }
+
   let resolved: ReturnType<typeof resolveWorkflow>;
   if (run.role === "intake") {
     const cap = (await c.query<{ body: Json }>("select body from captures where id = $1", [run.package_id])).rows[0]?.body;
@@ -1312,6 +1602,12 @@ async function workflowEvent(c: Tx, run: Json, n: WorkflowResolution) {
     package: run.package_id, role: run.role, workflow: n.resolved.workflow,
     ...(n.resolved.reason ? { reason: n.resolved.reason } : {}),
     pack_commits: workflowPackCommits(n.packs, n.resolved.workflow),
+    ...(n.spec ? {
+      spec_version: n.spec.schema_version,
+      skill_versions: n.skillVersions ?? [],
+      nuclear_lane_modified: n.nuclearLaneModified ?? { modified: false },
+      ...(n.autoUpdatedLanes?.length ? { auto_updated_lanes: n.autoUpdatedLanes } : {}),
+    } : {}),
     ...(n.problem ? { problem: n.problem } : {}),
   });
 }
@@ -1324,22 +1620,88 @@ async function workflowEvent(c: Tx, run: Json, n: WorkflowResolution) {
 async function blockedByWorkflowPack(c: Tx, cfg: WorkConfig, row: RunLike, body: Json | undefined): Promise<boolean> {
   const run = { ...row.body, id: row.id, package_id: row.package_id, role: row.role };
   const n = await resolveRunWorkflow(c, cfg, run, body);
-  if (n.resolved.workflow === "playbook" || !n.problem) return false;
+  if ((!n.spec && n.resolved.workflow === "playbook") || !n.problem) return false;
   await workflowEvent(c, run, n);
   await failQueuedRun(c, cfg, row,
-    `Not started: this ${row.role === "intake" ? "request" : "package"} runs the ${n.resolved.workflow} workflow${n.resolved.reason ? ` (${n.resolved.reason})` : ""}, but its pack could not be loaded: ${n.problem}`.slice(0, 2000));
+    `Not started: this ${row.role === "intake" ? "request" : "package"} runs the ${n.spec ? `workflow spec "${n.spec.name}"` : `${n.resolved.workflow} workflow`}${n.resolved.reason ? ` (${n.resolved.reason})` : ""}, but its pack could not be loaded: ${n.problem}`.slice(0, 2000));
   return true;
 }
 
 /**
+ * Composes brief sections and skill input files from a declarative WorkflowSpecV1's exact ordered
+ * stage skills (supporting built-in workflow packs, Nuclear pack skills, and custom/git-url lanes).
+ */
+function specWorkflowBriefSections(n: WorkflowResolution, role: string): { sections: string[]; inputs: Input[] } {
+  const spec = n.spec!;
+  const ordered = n.stageSkills ?? [];
+  const laneById = new Map(spec.lanes.map((l) => [l.id, l]));
+  const lines = [
+    `## Workflow Spec: ${spec.name} (v${spec.schema_version})`,
+    `Preset: ${spec.preset} | Context depth: ${spec.contextDepth} | Stage role: ${role}`,
+    "",
+  ];
+  if (ordered.length > 0) {
+    lines.push("Ordered stage skills (read from `inputs/workflow/<pack>/<skill>/`):");
+    ordered.forEach((b, i) => {
+      const lane = laneById.get(b.packId);
+      const commit = lane?.source.commit ? ` (${lane.source.commit.slice(0, 12)})` : "";
+      lines.push(`${i + 1}. \`${b.packId}:${b.skill}\`${b.label ? ` — ${b.label}` : ""}${commit}${b.agent ? ` [agent: ${b.agent}]` : ""}`);
+    });
+    lines.push("");
+  }
+  if (n.nuclearLaneModified?.modified) {
+    lines.push("> Note: The Nuclear-Grade lane in this workflow spec was modified from upstream; this run records the diff.");
+    lines.push("");
+  }
+
+  const inputs: Input[] = [];
+  const addedPaths = new Set<string>();
+  const pushInput = (name: string, bytes: Buffer) => {
+    if (addedPaths.has(name)) return;
+    addedPaths.add(name);
+    inputs.push({ name, content_base64: bytes.toString("base64") });
+  };
+
+  for (const block of ordered) {
+    const bareSkill = block.skill.includes(":") ? block.skill.slice(block.skill.indexOf(":") + 1) : block.skill;
+    if (block.packId === "superpowers" || block.packId === "pocock") {
+      const files = n.packs[block.packId]?.skills[block.skill] ?? n.packs[block.packId]?.skills[bareSkill];
+      if (files) {
+        for (const f of files) pushInput(`workflow/${block.packId}/${bareSkill}/${f.name}`, f.bytes);
+      }
+    } else if (block.packId === "nuclear-grade") {
+      const bytes = n.nuclearPack?.skills[block.skill] ?? n.nuclearPack?.skills[bareSkill];
+      if (bytes) pushInput(`workflow/nuclear-grade/${bareSkill}/SKILL.md`, bytes);
+    } else {
+      const lane = laneById.get(block.packId);
+      const entry = lane?.skills.find((e) => e.skill === block.skill || e.skill === bareSkill);
+      const descriptor = [
+        `# ${block.label ?? block.skill}`,
+        `Pack: ${lane?.name ?? block.packId} (${block.packId})`,
+        `Commit: ${lane?.source.commit ?? "custom"}`,
+        `Digest: ${entry?.digest ?? lane?.source.digest ?? "unknown"}`,
+        ...(lane?.source.url ? [`Source: ${lane.source.url}`] : []),
+      ].join("\n") + "\n";
+      pushInput(`workflow/${block.packId}/${bareSkill}/SKILL.md`, Buffer.from(descriptor, "utf8"));
+    }
+  }
+
+  return { sections: [lines.join("\n")], inputs };
+}
+
+/**
  * The workflow context a run's brief carries: nothing at all under the playbook, so a playbook brief
- * is byte for byte what it was before workflows existed. For a pack workflow, the stage card goes in
- * the brief, the skills it names go in as inputs, and the choice is recorded on the run as a
- * run.workflow event. The claim already refused a run without a good pack; one that fails here (the
- * pack changed in between) throws, so the claim rolls back rather than launch without its card.
+ * is byte for byte what it was before workflows existed. For a pack workflow or saved WorkflowSpecV1,
+ * the stage card/ordered skills go in the brief, the skills go in as inputs, and the choice is
+ * recorded on the run as a run.workflow event.
  */
 async function workflowContext(c: Tx, cfg: WorkConfig, run: Json, body: Json | undefined): Promise<{ sections: string[]; inputs: Input[] }> {
   const n = await resolveRunWorkflow(c, cfg, run, body);
+  if (n.spec) {
+    if (n.problem) throw new Error(`workflow pack unavailable at launch: ${n.problem}`);
+    await workflowEvent(c, run, n);
+    return specWorkflowBriefSections(n, String(run.role));
+  }
   if (n.resolved.workflow === "playbook") return { sections: [], inputs: [] };
   if (n.problem) throw new Error(`workflow pack unavailable at launch: ${n.problem}`);
   await workflowEvent(c, run, n);
@@ -1478,6 +1840,23 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
   return { run, package: run.preparation_manifest_digest?pkg.body:{ ...pkg.body, status: pkg.status }, inputs, ...(findings ? { findings } : {}) };
 }
 
+/**
+ * The version of the claim exchange this server speaks: the Job a daemon must be able to read. Raise
+ * it when a daemon of the version before could get a job it cannot read (the daemon's Job schema
+ * refuses fields it does not know), together with ClaimProtocol in daemon/internal/runner/client.go.
+ * A test pins the Job schema's digest to this number, so a changed Job is looked at (review DMN-4).
+ */
+export const CLAIM_PROTOCOL = 1;
+
+/** The refusal for a daemon older than the jobs this server hands out; null when it may claim. */
+export function claimProtocolRefusal(sent: unknown): Refusal | null {
+  // A daemon from before the version was sent speaks version 1.
+  const speaks = sent === undefined ? 1 : sent;
+  if (Number.isInteger(speaks) && (speaks as number) >= CLAIM_PROTOCOL) return null;
+  return new Refusal(409, "daemon-outdated",
+    "The daemon on this computer is older than Control Rod and could not read the work it would be handed, so nothing was handed out. Restart Control Rod so its daemon is the same version; the waiting work then starts.");
+}
+
 const CLAIM_PAGE = 50;
 const MAX_LOG_LINES = 500;
 
@@ -1498,6 +1877,7 @@ async function pinnedOffer(c: Tx, offer: string[], role: string, artifacts: Map<
 }
 
 const CHECKOUT_DAEMON_KEY = "checkout-daemon";
+const PRACTICE_HOLD_KEY = "practice-runtime";
 const CHECKOUT_RUNTIME_HOLD = "This run is bound to a checkout and waits for Claude Code or Codex on a connected daemon: the runtimes offered here cannot author in a checkout yet.";
 const CHECKOUT_RUNTIME_KEY = "checkout-runtime";
 const CHECKOUT_DAEMON_HOLD = "This run is bound to a checkout and waits for a connected daemon that can hold exclusive custody of it. The daemon that asked cannot (older version or a host without custody).";
@@ -1505,11 +1885,69 @@ const CHECKOUT_DAEMON_HOLD = "This run is bound to a checkout and waits for a co
 export async function claim(
   db: Db, cfg: WorkConfig, offered: string[], artifacts: Map<string, string> = new Map(),
   runCeilingSeconds?: number, reportedModels: ReadonlyMap<string, readonly string[]> = new Map(),
-  supportsCheckouts = false,
+  supportsCheckouts = false, supportsReasoningEffort = false,
 ) {
   // A run's reservation: the daemon's ceiling, plus one heartbeat (when the run learns of a stop) and
   // one lease (when a completion that never comes makes it lost), from the claim to the recorded finish.
   const ceiling = runCeilingSeconds === undefined ? undefined : { runSeconds: runCeilingSeconds, marginSeconds: heartbeatSeconds(cfg) + leaseSeconds(cfg) };
+  // One queued run that cannot be handed out (its job cannot be built, a record it reads is broken)
+  // fails with its reason, and the claim goes on to the next run, so it never stops all work
+  // (review API-3). The failing claim rolled back, so the run is failed in its own command.
+  const skip = new Set<string>();
+  for (let tries = 0; ; tries++) {
+    try {
+      return await claimOnce(db, cfg, offered, artifacts, ceiling, reportedModels, supportsCheckouts, supportsReasoningEffort, skip);
+    } catch (e) {
+      if (!(e instanceof BadQueuedRun) || tries >= MAX_BAD_RUNS_PER_CLAIM) throw e instanceof BadQueuedRun ? e.cause : e;
+      skip.add(e.runId);
+      await failBadQueuedRun(db, cfg, e.runId, e.cause);
+    }
+  }
+}
+
+/** At most this many broken queued runs are failed in one claim; the next claim goes on from there. */
+const MAX_BAD_RUNS_PER_CLAIM = 10;
+
+/** A queued run whose claim threw: the claim rolled back, and this names the run and why. */
+class BadQueuedRun extends Error {
+  constructor(readonly runId: string, override readonly cause: unknown) {
+    super(`queued run ${runId} could not be handed out: ${cause instanceof Error ? cause.message : String(cause)}`);
+  }
+}
+
+/**
+ * Whether an error that stopped a claim belongs to the server, not to the run being claimed: the
+ * database lost its connection, cancelled the statement, found a deadlock or a serialization
+ * conflict, or ran out of room. Such a claim is tried again later; the run is not failed for it.
+ */
+function serverFault(e: unknown): boolean {
+  const code = (e as { code?: unknown })?.code;
+  if (typeof code !== "string" || code.length !== 5) return false;
+  return ["08", "40", "53", "57", "58", "XX"].includes(code.slice(0, 2)) || code === "55P03";
+}
+
+/** Fails a queued run whose claim threw, with the reason in words. Logged when even that fails. */
+async function failBadQueuedRun(db: Db, cfg: WorkConfig, runId: string, cause: unknown): Promise<void> {
+  const why = (cause instanceof Error ? cause.message : String(cause)).replace(/\s+/g, " ").slice(0, 600);
+  try {
+    await command(db, "run.claim-failed", async (c) => {
+      const owner = (await c.query<{ package_id: string; role: string }>("select package_id, role from runs where id = $1", [runId])).rows[0];
+      if (owner && owner.role !== "intake") await currentPackage(c, owner.package_id, true);
+      const row = (await c.query<RunLike & { status: string }>("select id, package_id, package_revision, role, round, body, status from runs where id = $1 for update", [runId])).rows[0];
+      if (!row || row.status !== "queued") return;
+      await failQueuedRun(c, cfg, row,
+        `Not started: Control Rod could not hand this run to the daemon. ${why}. Fix what that names, then run the card again.`.slice(0, 2000));
+    });
+  } catch (e) {
+    console.error(`[control-rod] claim: queued run ${runId} could not be handed out, and could not be failed either; it is skipped:`, cause, e);
+  }
+}
+
+async function claimOnce(
+  db: Db, cfg: WorkConfig, offered: string[], artifacts: Map<string, string>,
+  ceiling: { runSeconds: number; marginSeconds: number } | undefined, reportedModels: ReadonlyMap<string, readonly string[]>,
+  supportsCheckouts: boolean, supportsReasoningEffort: boolean, skip: ReadonlySet<string>,
+) {
   return command(db, "run.claim", async (c) => {
     await enterScramGate(c);
     // The budget lock, before any event is written here: every claim takes it in this order, so two
@@ -1544,6 +1982,8 @@ export async function claim(
       // The key is the timestamp as text, at full microsecond precision; a JS Date would round it.
       if (last) cursor = { at: last.created_key, id: last.id };
       for (const candidate of queued.rows) {
+       if (skip.has(candidate.id)) continue;
+       try {
         let row=candidate;
         if(!legacyRun(row)) continue;
         // SCRAM holds everything in its scope: nothing there is handed out until a restart lifts it.
@@ -1583,13 +2023,27 @@ export async function claim(
           // The disclosure gate: only runtimes that every transmitted source's lane admits may see the
           // job. The claim holds the marking lock shared (command catalog), so no raise lands before it
           // and its job commit.
+          // Practice and real work never meet: a practice project's runs go only to the practice
+          // runtimes, and those get no other project's runs (change record practice-agent).
+          const pkgOwner = await ownerOf(c, "package", pkg.id);
+          const practice = await isPracticeProject(c, pkg.body?.project, pkgOwner?.org_id);
+          const forProject = practiceOffer(runtimes, practice, row.role);
+          if (practice && !forProject.length) {
+            await holdRun(c, cfg, row, pkg.id, PRACTICE_RUNTIME_HOLD, "runtime-pin", PRACTICE_HOLD_KEY);
+            continue;
+          }
+          if (practice && row.body.checkout) {
+            await stopQueuedRun(c, cfg, row, "Stopped because practice work never touches a repository checkout.");
+            continue;
+          }
+          if (row.body.waiting_key === PRACTICE_HOLD_KEY) await releaseHold(c, cfg, row, "runtime-pin");
           const gate = await dispatchLane(c, cfg, pkg, row.body);
           if (!gate.lane) {
             await holdRun(c, cfg, row, pkg.id, gate.reason, "lane");
             continue;
           }
           const lane = gate.lane;
-          const admittedHere = admitted(lane, runtimes);
+          const admittedHere = admitted(lane, forProject);
           if (admittedHere.length === 0) {
             await holdRun(c, cfg, row, pkg.id, laneHoldReason(lane), "lane", `lane-admission:${lane}`);
             continue;
@@ -1625,14 +2079,19 @@ export async function claim(
             ? ((await c.query<{ text: string | null }>("select body->>'text' as text from captures where id = $1", [pkg.capture_id])).rows[0]?.text ?? null)
             : null;
           const capPrefs = parseCaptureRuntimeTags(capText);
+          const pkgSpec = await resolveSavedWorkflowSpec(c, { package_id: row.package_id, role: row.role }, pkg.body);
           let runtime: string | null;
           let model: string | undefined;
+          let effort: string | undefined;
           if (row.role === "pre-check") {
             if (pkg.status !== "in-verification") continue;
             const a = await latestAuthorRun(c, pkg.id, pkg.revision);
             const authorRuntime = runtimeName(a?.body.runtime?.provider);
             const preferredChecker =
-              capPrefs.checker?.ecosystem ?? projPrefs?.laneAgents?.["agent-check"] ?? projPrefs?.checker;
+              capPrefs.checker?.ecosystem ??
+              specStageAgent(pkgSpec, "pre-check") ??
+              projPrefs?.laneAgents?.["agent-check"] ??
+              projPrefs?.checker;
             const samePicked = Boolean(preferredChecker) && runtimeName(preferredChecker) === authorRuntime && (await policySameAgentCheck(c, pkg)) !== null;
             runtime = pickChecker(offer, authorRuntime, verifiedOverride(row.body), preferredChecker, samePicked);
             // Another independent agent only: a spent one is never swapped for the author's own.
@@ -1640,6 +2099,7 @@ export async function claim(
               (left) => pickChecker(left, authorRuntime, false, preferredChecker, samePicked), offer);
             if (runtime) {
               model = resolveRunModel(runtime, capPrefs.checker, projPrefs?.checker, projPrefs?.checkerModel);
+              effort = resolveRunEffort(runtime, capPrefs.checker, projPrefs?.checker, projPrefs?.checkerReasoning);
             }
             if (!runtime && offer.includes(authorRuntime)) {
               // Held, not skipped silently: say why on the run and in the office, replacing any older hold.
@@ -1647,7 +2107,10 @@ export async function claim(
             }
           } else {
             const preferredAuthor =
-              capPrefs.author?.ecosystem ?? projPrefs?.laneAgents?.drafting ?? projPrefs?.author;
+              capPrefs.author?.ecosystem ??
+              specStageAgent(pkgSpec, "author") ??
+              projPrefs?.laneAgents?.drafting ??
+              projPrefs?.author;
             // A checkout run goes only to a runtime that can author in a checkout.
             const authors = row.body.checkout ? offer.filter((r) => CHECKOUT_AUTHORS.includes(r)) : offer;
             if (!authors.length && offer.length) {
@@ -1660,6 +2123,7 @@ export async function claim(
             runtime = spareOf(runtime, Boolean(preferredAuthor) && runtimeName(preferredAuthor) === runtime, (left) => pickRuntime(left), authors);
             if (runtime) {
               model = resolveRunModel(runtime, capPrefs.author, projPrefs?.author, projPrefs?.authorModel);
+              effort = resolveRunEffort(runtime, capPrefs.author, projPrefs?.author, projPrefs?.authorReasoning);
             }
           }
           if (!runtime) {
@@ -1719,7 +2183,9 @@ export async function claim(
             await c.query("update packages set status = $3, updated_at = now() where id = $1 and revision = $2", [pkg.id, pkg.revision, next]);
             await appendEvent(c, "package.claimed", pkg.id, { kind: "agent", id: baseline }, { revision: pkg.revision, status: next });
           }
-          const started = await startRun(c, cfg, row, runtime, baseline, net.hosts, budget.reservedSeconds, ceiling ? minutesUp(ceiling.runSeconds + ceiling.marginSeconds) : null, model);
+          const started = await startRun(c, cfg, row, runtime, baseline, net.hosts, budget.reservedSeconds, ceiling ? minutesUp(ceiling.runSeconds + ceiling.marginSeconds) : null, model,
+            // Only a daemon that said it reads the field is sent it: an older one refuses a job with a field it does not know.
+            supportsReasoningEffort ? effort : undefined);
           if (row.role === "pre-check") {
             await pinDispatchedDigest(c, row.package_id, row.package_revision, row.id);
             await consumeClaimedOverride(c, row.package_id, row.package_revision, row.id);
@@ -1737,8 +2203,16 @@ export async function claim(
           await stopQueuedRun(c, cfg, row, "Stopped because the capture is no longer pending.");
           continue;
         }
+        const capOwner = await ownerOf(c, "capture", row.package_id);
+        const practiceIntake = await isPracticeProject(c, captureProjectId(capture.text), capOwner?.org_id);
+        const intakeOffer = practiceOffer(runtimes, practiceIntake, "intake");
+        if (practiceIntake && !intakeOffer.length) {
+          await holdRun(c, cfg, row, row.package_id, PRACTICE_RUNTIME_HOLD, "runtime-pin", PRACTICE_HOLD_KEY);
+          continue;
+        }
+        if (row.body.waiting_key === PRACTICE_HOLD_KEY) await releaseHold(c, cfg, row, "runtime-pin");
         const capLane = await laneOf(c, "capture", row.package_id, capture.lane);
-        const admittedIntake = admitted(capLane, runtimes);
+        const admittedIntake = admitted(capLane, intakeOffer);
         if (admittedIntake.length === 0) {
           // An unclassified capture has no lane to be admitted to: its hold is its own.
           await holdRun(c, cfg, row, row.package_id, laneHoldReason(capLane), "lane", capLane ? `lane-admission:${capLane}` : undefined);
@@ -1754,7 +2228,9 @@ export async function claim(
           await holdRun(c, cfg, row, row.package_id, netIntake.held.slice(0, 300), "sandbox", `sandbox:intake:${capLane}`);
           continue;
         }
-        const runtime = spareOf(pickRuntime(netIntake.offer), false, (left) => pickRuntime(left), netIntake.offer);
+        const intakeSpec = await resolveSavedWorkflowSpec(c, { package_id: row.package_id, role: "intake" }, undefined);
+        const preferredIntake = specStageAgent(intakeSpec, "intake");
+        const runtime = spareOf(pickRuntime(netIntake.offer, preferredIntake), Boolean(preferredIntake), (left) => pickRuntime(left), netIntake.offer);
         if (!runtime) continue;
         const intakeResets = spent.get(runtime);
         if (intakeResets) {
@@ -1771,7 +2247,12 @@ export async function claim(
         }
         await releaseHold(c, cfg, row, "budget");
         await releaseHold(c, cfg, row, "sandbox");
-        return startRun(c, cfg, row, runtime, `intake-${runtime}`, netIntake.hosts, budget.reservedSeconds, ceiling ? minutesUp(ceiling.runSeconds + ceiling.marginSeconds) : null);
+        return await startRun(c, cfg, row, runtime, `intake-${runtime}`, netIntake.hosts, budget.reservedSeconds, ceiling ? minutesUp(ceiling.runSeconds + ceiling.marginSeconds) : null);
+       } catch (e) {
+        // The claim rolls back; the caller fails this run in its own command and claims again.
+        if (e instanceof BadQueuedRun || serverFault(e)) throw e;
+        throw new BadQueuedRun(candidate.id, e);
+       }
       }
     }
     return null;
@@ -1851,7 +2332,29 @@ const PG_INT_MAX = 2147483647;
  * a run.waiting event naming the tool and the digest of its input (plan task 2.9), and a breaker
  * notice becomes run.breaker, so both reach the office and the stream.
  */
-async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown): Promise<void> {
+/**
+ * Text from a run with every U+0000 replaced by U+FFFD. PostgreSQL stores no U+0000 in text or jsonb,
+ * so one in an agent's output would fail every log post after it and the run would lose its lease
+ * (review API-10). Applies to strings inside arrays and objects too.
+ */
+export function withoutNul<T>(v: T): T {
+  if (typeof v === "string") return (v.includes("\u0000") ? v.replace(/\u0000/g, "\uFFFD") : v) as T;
+  if (Array.isArray(v)) return v.map(withoutNul) as T;
+  if (v && typeof v === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) out[withoutNul(k)] = withoutNul(x);
+    return out as T;
+  }
+  return v;
+}
+
+/** At most this many raw log lines are kept for a run; past it, the oldest go and a marker says so. */
+export const MAX_RUN_LOG_LINES = 5000;
+/** The first line of a run log that reached MAX_RUN_LOG_LINES. */
+export const LOG_TRIMMED = `[Control Rod kept only the last ${MAX_RUN_LOG_LINES - 1} lines of this log. The run's events are all kept.]`;
+
+async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown): Promise<number | undefined> {
+  raw = withoutNul(raw);
   if (!Array.isArray(raw)) throw new Refusal(400, "invalid", "events must be a list");
   if (raw.length > 500) throw new Refusal(400, "too-many-lines", "Send at most 500 events per batch");
   for (const e of raw) validate(cfg, "NormalizedEvent.json", e);
@@ -1901,6 +2404,7 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
     if (e.kind === "notice" && typeof e.text === "string" && e.text.startsWith("Breaker"))
       await appendEvent(c, "run.breaker", row.id, agent, { package: row.package_id, role: row.role, text: e.text });
   }
+  return seq > last.n ? seq : undefined;
 }
 
 /** At most this many lease renewals without a heartbeat; a heartbeat resets the count. */
@@ -1981,7 +2485,8 @@ async function reconcileTx(c: Tx, cfg: WorkConfig, row: RunRow, disposition: "co
  * as lost and settled at once; a lost run's unknown outcome is settled.
  */
 export async function runEvidence(db: Db, cfg: WorkConfig, runId: string, body: Json) {
-  if (body?.observation !== "process-gone") throw new Refusal(400, "invalid", "observation must be process-gone");
+  const observation = body?.observation;
+  if (observation !== "process-gone" && observation !== "processes-remain") throw new Refusal(400, "invalid", "observation must be process-gone or processes-remain");
   validate(cfg, "OwnershipReceipt.json", body?.receipt);
   return command(db, "run.reconcile-evidence", async (c) => {
     await enterScramGate(c);
@@ -1992,6 +2497,26 @@ export async function runEvidence(db: Db, cfg: WorkConfig, runId: string, body: 
     if (r.generation !== (row.body.generation ?? 1)) throw new Refusal(409, "receipt-mismatch", "The receipt names another attempt of this run");
     if (row.body.receipt && !sameReceipt(row.body.receipt, r)) throw new Refusal(409, "receipt-mismatch", "The receipt does not match the one on record for this run");
     const agent: Actor = { kind: "agent", id: row.body.agent_baseline };
+    if (observation === "processes-remain") {
+      // The daemon could not stop what an earlier daemon left of this run (issue #178): say so on the
+      // run, so a person sees it and can end those processes. The outcome stays unknown.
+      const said = `Processes of this run are still running after the daemon restarted, and the daemon could not stop them (leader ${r.pid}, process group ${r.pgid}). Stop them yourself, then reconcile the run.`;
+      if (row.status === "running" || (row.body.outcome_unknown && !row.body.reconciliation)) {
+        const next = { ...row.body, error: said,
+          ...(row.status === "running" ? { status: "lost", finished_at: now(), label: "Lost",
+            outcome_unknown: { since: now(), reason: "the daemon restarted and could not stop the run's processes" } } : {}) };
+        delete next.lease_expires_at;
+        validate(cfg, "Run.json", next);
+        await c.query("update runs set status = $3, body = $2 where id = $1", [row.id, next, row.status === "running" ? "lost" : row.status]);
+        if (row.status === "running") {
+          await appendEvent(c, "run.lost", row.id, SYSTEM, { package: row.package_id, role: row.role, round: row.round });
+          await recordCheckerAttempt(c, cfg.ajv, { ...row, status: "lost", body: next });
+          await scramRunEnded(c, row.id);
+        }
+      }
+      await appendEvent(c, "run.evidence", row.id, agent, { package: row.package_id, observation, containment: r.containment, evidence: said });
+      return { run_id: runId, reconciled: false };
+    }
     // Only a cgroup proves every process of the run gone; process group evidence cannot see a
     // process that left the group, so it is recorded but leaves the outcome unknown for a person.
     const whole = r.containment === "cgroup";
@@ -2106,7 +2631,7 @@ function sandboxNetwork(cfg: WorkConfig, run: Json, pkgBody: Json | undefined, l
 }
 
 async function startRun(c: Tx, cfg: WorkConfig, row: Json, runtime: string, baseline: string, hosts: string[], budgetCeilingSeconds: number | null = null,
-  reserveMinutes: string | null = null, model?: string) {
+  reserveMinutes: string | null = null, model?: string, reasoningEffort?: string) {
   requireLegacyRun(row as {role:string;body:Json});
   const token = randomBytes(32).toString("base64url");
   const lease = leaseFromNow(cfg);
@@ -2114,6 +2639,14 @@ async function startRun(c: Tx, cfg: WorkConfig, row: Json, runtime: string, base
   const owner = (await c.query<{ org_id: string }>("select org_id from object_owners where object_kind = $1 and object_id = $2",
     [row.role === "intake" ? "capture" : "package", row.package_id])).rows[0];
   if (!owner) throw new Error(`run ${row.id} has no owning organization`);
+  // The last word before a practice runtime gets a run: only work on the practice project.
+  if (isPracticeRuntime(runtime)) {
+    const projectRef = row.role === "intake"
+      ? captureProjectId((await c.query<{ text: string | null }>("select body->>'text' as text from captures where id = $1", [row.package_id])).rows[0]?.text)
+      : (await c.query<{ project: string | null }>("select body->>'project' as project from packages where id = $1 and revision = $2",
+        [row.package_id, row.package_revision])).rows[0]?.project;
+    if (!(await isPracticeProject(c, projectRef, owner.org_id))) throw new Error(`run ${row.id} is not practice work, so no practice runtime may take it`);
+  }
   const sandbox = await resolveSandboxPolicy(c, owner.org_id, hosts);
   const body = {
     ...row.body,
@@ -2147,7 +2680,8 @@ async function startRun(c: Tx, cfg: WorkConfig, row: Json, runtime: string, base
   const pin = await activePin(c, runtime, row.role);
   return { ...job, sandbox_policy: sandbox.body, sandbox_policy_digest: sandbox.ref.digest,
     claim: { token, lease_expires_at: lease, heartbeat_seconds: heartbeatSeconds(cfg) },
-    ...(pin ? { runtime_pin: { runtime, digest: pin.artifact_digest } } : {}) };
+    ...(pin ? { runtime_pin: { runtime, digest: pin.artifact_digest } } : {}),
+    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) };
 }
 
 type RunRow = {
@@ -2195,7 +2729,7 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
       throw new Refusal(400, "too-many-lines", `Send at most ${MAX_LOG_LINES} lines per batch`);
     }
     const lease = leaseFromNow(cfg);
-    const body = { ...row.body, lease_expires_at: lease, ...(label ? { label: label.slice(0, LABEL_MAX) } : {}) };
+    const body = { ...row.body, lease_expires_at: lease, ...(label ? { label: withoutNul(label).slice(0, LABEL_MAX) } : {}) };
     issuedLease(c, cfg, runId);
     // A heartbeat proves the run alive: the grace bound starts over.
     delete body.grace_renewals;
@@ -2210,15 +2744,26 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
       }
     }
     validate(cfg, "Run.json", body);
-    if (events !== undefined) await recordRunEvents(c, cfg, row, events, eventsFrom);
-    await c.query("update runs set log = log || $2::text[], body = $3, lease_expires_at = $4 where id = $1", [
+    const maxSeq = events !== undefined ? await recordRunEvents(c, cfg, row, events, eventsFrom) : undefined;
+    // Bounded: past MAX_RUN_LOG_LINES the oldest lines go, and the first line says so (review API-10).
+    await c.query(`update runs set log = case when cardinality(log) + cardinality($2::text[]) <= $5 then log || $2::text[]
+        else array[$6::text] || (log || $2::text[])[cardinality(log) + cardinality($2::text[]) - $5 + 2:] end,
+      body = $3, lease_expires_at = $4 where id = $1`, [
       runId,
-      lines.map((l) => l.slice(0, 4000)),
+      lines.map((l) => withoutNul(l).slice(0, 4000)),
       body,
       lease,
+      MAX_RUN_LOG_LINES,
+      LOG_TRIMMED,
     ]);
     if (label && label !== row.body.label) {
       await appendEvent(c, "run.label", runId, { kind: "agent", id: row.body.agent_baseline }, { label: body.label, package: row.body.package_id });
+    }
+    if (maxSeq !== undefined) {
+      const owner = await ownerOf(c, "run", row.id);
+      if (owner) {
+        notifyRunActivity(c, { orgId: owner.org_id, runId: row.id, packageId: row.package_id, maxSeq });
+      }
     }
     return { stop: Boolean(row.body.stop_requested_at), lease_expires_at: lease };
   });
@@ -2924,7 +3469,7 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
       throw new Refusal(400, "invalid", "An output name is not a plain relative path");
     }
     if(outputs.some(v=>v.name===o.name)) throw new Refusal(400,"duplicate-output","Output names must be unique");
-    outputs.push({ name: o.name, bytes: Buffer.from(String(o.content_base64 ?? ""), "base64") });
+    outputs.push({ name: o.name, bytes: strictBase64(o.content_base64, `The output ${o.name}`) });
   }
   // A bound run's success is evidence only with the trace that names its checkout.
   if (row.body.checkout && body.status === "succeeded" && body.trace === undefined) {
@@ -2949,11 +3494,17 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
       if (final.branch !== row.body.checkout.branch) {
         throw new Refusal(400, "invalid-trace", "The checkout the daemon found after the run is on a different branch than the one frozen into the run");
       }
+      if (final.head !== row.body.checkout.head && cfg.signOff) {
+        const signOff = cfg.signOff;
+        const packageId = row.package_id;
+        const revision = row.package_revision;
+        afterCommit(c, () => signOff(packageId, revision, "head", typeof final.head === "string" ? final.head : ""));
+      }
     }
   }
   const finished = { ...row.body, status: body.status === "succeeded" ? "succeeded" : "failed", finished_at: now(), label: "Done" };
   delete finished.lease_expires_at;
-  if (body.error) finished.error = String(body.error).slice(0, 2000);
+  if (body.error) finished.error = withoutNul(String(body.error)).slice(0, 2000);
   // The daemon's own placing of the failure (spec FailureKind), never read from agent output.
   // A kind this server does not know (a newer daemon) is dropped, never a reason to refuse the run.
   if (FAILURE_KINDS.has(body.failure_kind) && body.status !== "succeeded") finished.failure_kind = body.failure_kind;
@@ -3134,14 +3685,20 @@ async function finishIntake(c: Tx, cfg: WorkConfig, row: Json, outputs: { name: 
   if (!pendingIntake(capture)) throw new Refusal(409, "stopped", "The capture is no longer pending; the intake result was not applied");
   const answer = outputs.find((o) => o.name === "answer.md");
   const drafts: Json[] = [];
+  const unreadable: string[] = [];
   for (const o of outputs) {
     if (o.name === "package.json" || /^packages\/[^/]+\.json$/.test(o.name)) {
       try {
         drafts.push(JSON.parse(o.bytes.toString("utf8")));
-      } catch {
-        /* an unparseable draft is reported below */
+      } catch (e) {
+        unreadable.push(`${o.name} (${(e as Error).message.slice(0, 120)})`);
       }
     }
+  }
+  // A card file that is not JSON is never dropped quietly (review API-15): the whole result is
+  // refused with the file named, so the request is not answered with fewer cards than were drafted.
+  if (unreadable.length) {
+    throw new Refusal(400, "invalid", `Intake wrote a card file that is not valid JSON, so no card was made: ${unreadable.slice(0, 5).join("; ")}. Run the request again.`);
   }
   // The daemon also sends out/package.json as body.package; use it only when no output file
   // already carried a draft, so one draft is never inserted twice.
@@ -3260,7 +3817,11 @@ async function finishAuthor(c: Tx, cfg: WorkConfig, row: Json, agent: Actor) {
   const pkg = await currentPackage(c, row.package_id, true);
   if (!pkg || pkg.revision !== row.package_revision) return;
   const preparation=await preparedExecutionGuard(c,cfg,pkg,row.body);
-  const next = kernel(decide({ status: pkg.status, action: "submit-output", actor_kind: "agent", actor_id: agent.id, ...(preparation?{preparation}:{}) }), "submit output");
+  // The claim on this round's work is held by the author run the server dispatched for it: the
+  // latest author run of this revision. Any other run, or none, holds no claim.
+  const holder = await latestAuthorRun(c, pkg.id, pkg.revision);
+  const claimed_by = holder && holder.id === row.id ? String(holder.body.agent_baseline) : undefined;
+  const next = kernel(decide({ status: pkg.status, action: "submit-output", actor_kind: "agent", actor_id: agent.id, ...(claimed_by ? { claimed_by } : {}), ...(preparation?{preparation}:{}) }), "submit output");
   await c.query("update packages set status = $3, updated_at = now() where id = $1 and revision = $2", [pkg.id, pkg.revision, next]);
   await appendEvent(c, "package.output", pkg.id, agent, { revision: pkg.revision, round: row.round, status: next });
   const drift = await scopeDrift(c, pkg.id, pkg.revision, Number(row.round), row.id);
@@ -3297,7 +3858,7 @@ async function finishPreCheck(c: Tx, cfg: WorkConfig, row: Json, body: Json, out
   const authorOutputs = author ? await outputsOf(c, author.id) : [];
   const authorRuntime = identityOf(author?.body, author?.body.trace);
   const checkerRuntime = identityOf(row.body, body.trace);
-  const sharedRuntime = mayBeSameRuntime(authorRuntime, checkerRuntime);
+  const sharedRuntime = sharesRuntime(authorRuntime, checkerRuntime);
   const override = verifiedOverride(row.body) ? row.body.independence_override : undefined;
   // One agent checking its own vendor's work stands only where the owner's signed policy covers the
   // card; the record still says the runtime was shared, and names the policy.
@@ -3363,6 +3924,7 @@ async function finishPreCheck(c: Tx, cfg: WorkConfig, row: Json, body: Json, out
       checker_baseline: agent.id,
       author_runtime: authorRuntime,
       checker_runtime: checkerRuntime,
+      vendor_families: vendorFamilies(),
       owner_override_verified: Boolean(override) || samePolicy !== null,
       ...(preparation?{preparation}:{}),
     }),
@@ -3384,7 +3946,7 @@ async function finishPreCheck(c: Tx, cfg: WorkConfig, row: Json, body: Json, out
   });
   if (record.outcome !== "pass" && row.round < MAX_ROUNDS) {
     const next = kernel(
-      decide({ status: pkg.status, action: "revise", actor_kind: "agent", actor_id: author?.body.agent_baseline ?? "author", pre_check: record.outcome, ...(preparation?{preparation}:{}) }),
+      decide({ status: pkg.status, action: "revise", actor_kind: "agent", actor_id: author?.body.agent_baseline ?? "author", claimed_by: author?.body.agent_baseline, pre_check: record.outcome, ...(preparation?{preparation}:{}) }),
       "revise",
     );
     await c.query("update packages set status = $3, updated_at = now() where id = $1 and revision = $2", [pkg.id, pkg.revision, next]);
@@ -3675,6 +4237,11 @@ async function decideTx(
         await stopQueuedRuns(c, cfg, pkg.id, undefined, "Stopped because the package was rejected.");
       }
     }
+    if (cfg.signOff && (req.kind === "reject" || req.kind === "return")) {
+      const signOff = cfg.signOff;
+      const reason = req.kind;
+      afterCommit(c, () => signOff(pkg.id, pkg.revision, reason, ""));
+    }
     await appendEvent(c, `decision.${req.kind}`, pkg.id, actor, {
       revision: pkg.revision,
       decision: decision.id,
@@ -3920,6 +4487,17 @@ function cleanModels(raw: unknown): string[] | undefined {
 
 /** Keeps the daemon's latest probe of each runtime, cleaned to plain short fields. */
 export async function recordRuntimeStatus(db: Db, raw: unknown): Promise<RuntimeStatus[]> {
+  const list = parseRuntimeStatus(raw);
+  const value = JSON.stringify({ reported_at: now(), runtimes: list });
+  await command(db, "runtime.report-status", async (c) => {
+    await c.query("insert into settings (key, value) values ('runtime_status', $1) on conflict (key) do update set value = excluded.value", [value]);
+    await recordProbes(c, list);
+  });
+  return list;
+}
+
+/** The runtime status a daemon reported, read and bounded, without storing it. */
+export function parseRuntimeStatus(raw: unknown): RuntimeStatus[] {
   if (!Array.isArray(raw)) return [];
   const list: RuntimeStatus[] = [];
   for (const r of raw.slice(0, 10)) {
@@ -3936,11 +4514,6 @@ export async function recordRuntimeStatus(db: Db, raw: unknown): Promise<Runtime
       ...(models ? { models } : {}),
     });
   }
-  const value = JSON.stringify({ reported_at: now(), runtimes: list });
-  await command(db, "runtime.report-status", async (c) => {
-    await c.query("insert into settings (key, value) values ('runtime_status', $1) on conflict (key) do update set value = excluded.value", [value]);
-    await recordProbes(c, list);
-  });
   return list;
 }
 
@@ -3972,13 +4545,12 @@ const STARTED_AT = Date.now();
  * while the attempt may still send. A failed attempt (or one that never reported in 15 minutes) may be
  * tried again; the publisher then finds the branch and pull request it already made.
  */
-export async function publishAccepted(db: Db, id: string, revision: number, atStart = false): Promise<void> {
+export async function publishAccepted(db: Db, id: string, revision: number, atStart = false, testing: PublishTesting = {}): Promise<void> {
   const r = await db.query<{ body: Json; status: string; capture_id: string | null; checkout: Json | null }>(
     `select p.body, p.status, p.capture_id, c.body->'checkout' as checkout from packages p join captures c on c.id = p.capture_id
       where p.id = $1 and p.revision = $2`, [id, revision]);
   const row = r.rows[0];
   if (!row || row.status !== "accepted" || !row.checkout) return;
-  const checkout = row.checkout;
   // Pushing to GitHub discloses the work, so only the public and internal lanes go out on their own.
   const routine = async (q: Db | Tx = db) => {
     const lane = await laneOf(q, "package", id, row.body.data_lane);
@@ -4012,10 +4584,37 @@ export async function publishAccepted(db: Db, id: string, revision: number, atSt
   });
   if (!first) return;
   const { claim } = first;
-  // The send budget counts from the claim's own time, the same clock the barrier measures.
-  const sendBy = new Date(first.at).getTime() + PUBLISH_SEND_BY_MS;
   const notOpened = (reason: string, detail: string) =>
     command(db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM, { revision, reason, detail, claim }));
+  // Every attempt ends with an outcome, so the card never stays at "opening": a thrown error or an
+  // attempt still going when its claim runs out is recorded as not opened, with the reason in plain words.
+  try {
+    await publishClaimed(db, id, revision, row, claim, first.at, routine, notOpened, testing);
+  } catch (e) {
+    const why = oneLineReason(e);
+    console.error("[control-rod] pull request:", e);
+    await notOpened("failed", `Control Rod could not open the pull request: ${why}. It tries again the next time it starts.`)
+      .catch((e2) => console.error("[control-rod] pull request: the failure could not be recorded:", e2));
+  }
+}
+
+/** Test seams for publishAccepted: the publisher, and how long an attempt may take. */
+export type PublishTesting = { publish?: typeof publishCheckout; attemptMs?: number };
+
+/** An error's message on one short line, for a person to read. */
+function oneLineReason(e: unknown): string {
+  const text = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim().replace(/[.\s]+$/, "");
+  return (text.length > 200 ? `${text.slice(0, 200)}…` : text) || "an unexpected error";
+}
+
+/** What an attempt does once it holds its claim (publishAccepted). */
+async function publishClaimed(
+  db: Db, id: string, revision: number, row: { body: Json; capture_id: string | null; checkout: Json | null }, claim: string, claimedAt: string,
+  routine: () => Promise<{ ok: boolean }>, notOpened: (reason: string, detail: string) => Promise<unknown>, testing: PublishTesting,
+): Promise<void> {
+  const checkout = row.checkout!;
+  // The send budget counts from the claim's own time, the same clock the barrier measures.
+  const sendBy = new Date(claimedAt).getTime() + PUBLISH_SEND_BY_MS;
   // Cards drafted from one request share its checkout, so one card's pull request could carry another's unaccepted work.
   const siblings = (await db.query<{ n: number }>("select count(distinct id)::int as n from packages where capture_id = $1", [row.capture_id])).rows[0]?.n ?? 0;
   if (siblings > 1) {
@@ -4051,22 +4650,49 @@ export async function publishAccepted(db: Db, id: string, revision: number, atSt
   const patch: Buffer | null = picked.use.length
     ? Buffer.concat(picked.use.flatMap((p) => (p.bytes.at(-1) === 0x0a ? [p.bytes] : [p.bytes, Buffer.from("\n")])))
     : null;
-  const result = await publishCheckout({
+  const attempt = (testing.publish ?? publishCheckout)({
     repo: String(checkout.repo ?? ""), root: String(checkout.root ?? ""), path: String(checkout.path ?? ""),
     boundHead: String(checkout.head ?? ""), finalHead, patch, publishBranch: publishBranchOf(id, revision),
     title: String(pkg.body.title ?? id), body: prBody(pkg.body, s.verification ?? undefined), acceptedAt: String(accepted.decided_at),
     stillAllowed: async () => (await routine()).ok, deadline: sendBy,
   });
-  await command(db, "package.open-pr", async (c) => {
-    // A late failure from an overlapping attempt never hides a pull request already opened.
-    const opened = await c.query("select 1 from events where body->>'subject' = $1 and body->>'type' = 'package.pr-opened' and (body->'data'->>'revision')::int = $2 limit 1", [id, revision]);
-    if (!result.opened && opened.rowCount) return;
-    if (result.opened) {
-      await appendEvent(c, "package.pr-opened", id, SYSTEM, { revision, url: result.url, branch: result.branch, head: result.head, reused: result.reused, claim });
-    } else {
-      await appendEvent(c, "package.pr-not-opened", id, SYSTEM, { revision, reason: result.reason, detail: result.detail, claim });
-    }
-  });
+  const record = async (result: PublishResult) => {
+    await command(db, "package.open-pr", async (c) => {
+      // A late failure from an overlapping attempt never hides a pull request already opened.
+      const opened = await c.query("select 1 from events where body->>'subject' = $1 and body->>'type' = 'package.pr-opened' and (body->'data'->>'revision')::int = $2 limit 1", [id, revision]);
+      if (!result.opened && opened.rowCount) return;
+      if (result.opened) {
+        await appendEvent(c, "package.pr-opened", id, SYSTEM, { revision, url: result.url, branch: result.branch, head: result.head, reused: result.reused, claim });
+      } else {
+        await appendEvent(c, "package.pr-not-opened", id, SYSTEM, { revision, reason: result.reason, detail: result.detail, claim });
+      }
+    });
+    if (result.opened) void notifySignOff(db, id, revision, "accept", result.head).catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
+  };
+  // The attempt may run until its claim runs out and no longer: a git or GitHub call that never
+  // answers would otherwise leave the card at "opening" for good.
+  const budget = testing.attemptMs ?? Math.max(0, new Date(claimedAt).getTime() + PR_CLAIM_MS - Date.now());
+  let timer: NodeJS.Timeout | undefined;
+  const late = Symbol("late");
+  const result = await Promise.race([
+    attempt,
+    new Promise<typeof late>((resolve) => { timer = setTimeout(() => resolve(late), budget); timer.unref?.(); }),
+  ]).finally(() => clearTimeout(timer));
+  if (result === late) {
+    await notOpened("failed", `Opening the pull request took longer than ${Math.round(PR_CLAIM_MS / 60_000)} minutes, so Control Rod stopped waiting for it. It tries again the next time it starts.`);
+    // Should the attempt still open it, the card shows the pull request it opened.
+    void attempt.then((r) => (r.opened ? record(r) : undefined)).catch(() => undefined);
+    return;
+  }
+  await record(result);
+}
+
+/** The checkouts queued and running runs are bound to, so a worktree a run holds is not removed (review API-11). */
+export async function checkoutsHeld(db: Db): Promise<{ run: string; path: string }[]> {
+  const r = await db.query<{ id: string; path: string }>(
+    `select id, body->'checkout'->>'path' as path from runs
+      where status in ('queued', 'running') and body->'checkout'->>'path' is not null`);
+  return r.rows.map((row) => ({ run: row.id, path: row.path }));
 }
 
 /** The branch only this package revision publishes to. */
@@ -4115,9 +4741,14 @@ async function pullRequestOf(db: Db, id: string, revision: number) {
   if (e.type === "package.pr-opened") {
     // What GitHub says now, read-only; left out when it cannot be read, so the line is as before.
     const watch = typeof e.data.url === "string" ? await pullRequestWatcher.watch(e.data.url) : undefined;
+    void notifySignOff(db, id, revision, "accept", "").catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
     return { pull_request: { state: "opened", url: e.data.url, branch: e.data.branch, at: e.at, ...(watch ? { watch } : {}) } };
   }
   if (e.type === "package.pr-not-opened") return { pull_request: { state: e.data.reason === "no-changes" ? "no-changes" : "not-opened", detail: e.data.detail, at: e.at } };
+  // An attempt whose claim ran out with no outcome stopped without an answer (the server stopped mid-way).
+  if (Date.now() - new Date(String(e.at)).getTime() >= PR_CLAIM_MS) {
+    return { pull_request: { state: "not-opened", detail: "Opening the pull request stopped without an answer. Control Rod tries again the next time it starts.", at: e.at } };
+  }
   return { pull_request: { state: "opening", branch: e.data.branch, at: e.at } };
 }
 

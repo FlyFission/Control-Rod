@@ -1,4 +1,19 @@
+import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 
-/** Mock control plane. Each test installs the handlers it needs. */
-export const server = setupServer();
+/** Mock control plane. Default handlers provide quiet fallbacks; each test overrides what it needs. */
+export const server = setupServer(
+  http.get("*/control-room/summary", () =>
+    HttpResponse.json({
+      read_at: new Date().toISOString(),
+      scram: { active: false, drill: false },
+      waiting_on_you: 0,
+      active_runs: 0,
+      held_cards: 0,
+      providers: [],
+    }),
+  ),
+  http.get("*/usage/limits/history", () => HttpResponse.json({ points: [] })),
+  http.get("*/runs/active", () => HttpResponse.json([])),
+  http.get("*/scrams", () => HttpResponse.json({ scrams: [] })),
+);

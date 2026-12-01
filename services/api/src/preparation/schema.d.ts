@@ -202,6 +202,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/control-room/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["controlRoomSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/events": {
         parameters: {
             query?: never;
@@ -902,6 +918,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/practice/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Adds a practice card to the practice project, with the sample project's files attached. */
+        post: operations["Practice_card"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/records/export": {
         parameters: {
             query?: never;
@@ -1349,6 +1382,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/usage/limits/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Historical usage-limit snapshot series for burndown charts (1..720 hours, default 24). */
+        get: operations["usageLimitsHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/limits/providers/{id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Pause new runs on a provider until manually resumed or until its limit resets. */
+        post: operations["pauseUsageProvider"];
+        /** @description Resume a paused provider immediately. */
+        delete: operations["unpauseUsageProvider"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspace/projects": {
         parameters: {
             query?: never;
@@ -1716,8 +1784,9 @@ export interface components {
             status: components["schemas"]["ControlRod.Records.RunStatus"];
             error?: string;
         };
+        /** @description The capture request and its limits are defined once, in work.tsp (CaptureRequest, CaptureLimits). */
         "Captures.NewCapture": {
-            /** @description Typed text plus any attachment fences; the visible text is capped at 20,000 characters. */
+            /** @description Typed text plus any attachment fences. The visible text is capped by CaptureLimits. */
             text: string;
             /** @enum {string} */
             source?: "web" | "cli" | "voice" | "chat";
@@ -1728,7 +1797,7 @@ export interface components {
                 branch: string;
                 workspace_root?: string;
             };
-            /** @description Classifies the capture at once when the sender holds lane authority; otherwise it waits unclassified. */
+            /** @description Classifies the capture at once when the sender holds lane authority. A lane that is not one of these is refused. */
             lane?: components["schemas"]["ControlRod.Records.DataLane"];
         };
         /**
@@ -2398,10 +2467,11 @@ export interface components {
             finished_at: string;
             /**
              * @description How the runtime was driven. "print" is a headless, one-prompt run (`claude -p`, `codex exec`)
-             *     where no ACP permission binding is in force; "acp" is reserved for ACP sessions.
+             *     where no ACP permission binding is in force; "acp" is reserved for ACP sessions. "practice" is
+             *     the bundled practice runtime: a fixed routine inside the daemon, with no process and no model.
              * @enum {string}
              */
-            runtime_mode?: "print" | "acp" | "fake";
+            runtime_mode?: "print" | "acp" | "fake" | "practice";
             /** @description The model the run asked for, or "default" when it left the choice to the runtime. */
             requested_model?: string;
             /** @description The model the runtime said it used, read from its own event stream. Absent when it did not say. */
@@ -2681,6 +2751,11 @@ export interface components {
             autonomy_level: number;
             /** @description What needs the owner's passkey on this project's routine cards. Absent means every step is signed. */
             signing_policy?: components["schemas"]["ControlRod.Records.SigningPolicy"];
+            /**
+             * @description True for the practice project, set only when Control Rod makes it from its bundled sample. Its
+             *     cards run only on the practice agents, and the practice agents run nothing else.
+             */
+            practice?: boolean;
             status: components["schemas"]["ControlRod.Records.LifecycleStatus"];
         };
         /** @description An engineering quantity. The value is a decimal string so no precision is lost. */
@@ -3226,6 +3301,32 @@ export interface components {
             verification: components["schemas"]["ControlRod.Records.VerificationPlan"];
             revalidation_triggers?: string[];
         };
+        /** @description Control Room v2 unified summary for Web, Desktop Tray, and SwiftBar. */
+        ControlRoomSummary: {
+            /** Format: date-time */
+            read_at: string;
+            scram: {
+                active: boolean;
+                drill: boolean;
+                scope?: string;
+            };
+            /** Format: int32 */
+            waiting_on_you: number;
+            /** Format: int32 */
+            active_runs: number;
+            /** Format: int32 */
+            held_cards: number;
+            lowest_reserve?: {
+                provider_id: string;
+                window_id: string;
+                /** Format: double */
+                remaining_percent: number;
+                /** Format: date-time */
+                resets_at?: string;
+            };
+            providers: components["schemas"]["UsageProvider"][];
+            local_inference?: components["schemas"]["LocalInferenceReport"];
+        };
         /** @description A line of the "since you last looked" digest, in words. */
         DigestLine: {
             /** @enum {string} */
@@ -3266,6 +3367,36 @@ export interface components {
             /** @enum {string} */
             status: "ok";
             version: string;
+        };
+        /** @description One local inference node probe (oMLX / Ollama / OpenAI-compatible localhost). */
+        LocalInferenceNode: {
+            /** @enum {string} */
+            engine: "omlx" | "ollama" | "openai-compat";
+            /** @enum {string} */
+            status: "online" | "degraded" | "offline";
+            model_id?: string;
+            /** Format: double */
+            tg_tps?: number;
+            /** Format: double */
+            pp_tps?: number;
+            /** Format: double */
+            ttft_ms?: number;
+            /** Format: double */
+            kv_cache_hit_ratio?: number;
+            /** Format: double */
+            memory_mb?: number;
+            /** Format: int32 */
+            active_streams?: number;
+            /** Format: double */
+            baseline_tg_tps?: number;
+            /** Format: date-time */
+            observed_at?: string;
+        };
+        /** @description Local inference telemetry across discovered localhost nodes. */
+        LocalInferenceReport: {
+            /** Format: date-time */
+            read_at: string;
+            nodes: components["schemas"]["LocalInferenceNode"][];
         };
         /** @description Whether Control Rod earns its place: measured per accepted package. */
         Metrics: {
@@ -3423,6 +3554,32 @@ export interface components {
              *     a pass that covers the current subject counts as verified.
              */
             covers_current_subject: boolean;
+        };
+        "Practice.PracticeCard": {
+            project_id: string;
+            /** @description Where Control Rod copied the bundled sample project, inside its own data folder. */
+            sample_dir: string;
+            capture: components["schemas"]["ControlRod.Records.Capture"];
+        };
+        ProviderPause: {
+            provider_id: string;
+            /** @enum {boolean} */
+            paused: true;
+            /** Format: date-time */
+            paused_at: string;
+            auto_resume_at_reset: boolean;
+            /** Format: date-time */
+            resets_at?: string;
+        };
+        ProviderPauseRequest: {
+            auto_resume_at_reset?: boolean;
+            /** Format: date-time */
+            resets_at?: string;
+        };
+        ProviderUnpauseResponse: {
+            provider_id: string;
+            /** @enum {boolean} */
+            paused: false;
         };
         /**
          * @description An opened pull request as GitHub last reported it. Only these fixed words are read, never any text
@@ -3673,6 +3830,14 @@ export interface components {
              */
             sandbox_policy?: components["schemas"]["ControlRod.Records.SandboxPolicy"];
             sandbox_policy_digest?: components["schemas"]["ControlRod.Records.Digest"];
+            /**
+             * @description How hard the agent should think, as the person chose it for this run's role in New Work or the
+             *     project's settings. Sent only to a daemon that sets `supports_reasoning_effort` on its claim.
+             *     The daemon passes it to an agent CLI that has a flag for it, and ignores it for any other.
+             *     Absent: the agent CLI's own default.
+             * @enum {string}
+             */
+            reasoning_effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
         };
         "Runner.LogReply": {
             /** @description End the agent process when the owner has requested a stop. */
@@ -3856,11 +4021,41 @@ export interface components {
             local_rule: string;
             pins: components["schemas"]["SubscriptionPin"][];
         };
+        /** @description Numeric spend summary reported by CodexBar cost probe; never includes prompts or tokens. */
+        UsageCostSummary: {
+            /** @enum {string} */
+            source: "codexbar";
+            /** @enum {string} */
+            currency: "USD";
+            /** Format: double */
+            today_usd?: number;
+            /** Format: double */
+            last_30d_usd?: number;
+            /** Format: double */
+            cache_read_ratio?: number;
+            /** Format: date-time */
+            observed_at?: string;
+        };
         UsageEngine: {
             /** @enum {string} */
             id: "codexbar";
             found: boolean;
             version?: string;
+        };
+        UsageLimitSnapshotPoint: {
+            provider_id: string;
+            /** @enum {string} */
+            window_id: "five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet" | "daily" | "weekly" | "monthly" | "primary" | "secondary" | "tertiary";
+            /** Format: double */
+            used_percent: number;
+            /** Format: int32 */
+            window_minutes?: number;
+            /** Format: date-time */
+            resets_at?: string;
+            /** Format: date-time */
+            observed_at?: string;
+            /** Format: date-time */
+            recorded_at: string;
         };
         /** @description The claim payload for usage limits. */
         UsageLimitsReport: {
@@ -3869,6 +4064,8 @@ export interface components {
             /** @description Whether the CodexBar usage engine was found on this machine, and its version. */
             engine?: components["schemas"]["UsageEngine"];
             providers: components["schemas"]["UsageProvider"][];
+            cost_summary?: components["schemas"]["UsageCostSummary"];
+            local_inference?: components["schemas"]["LocalInferenceReport"];
         };
         UsageLimitsView: {
             reported: boolean;
@@ -3876,10 +4073,13 @@ export interface components {
             read_at?: string;
             engine?: components["schemas"]["UsageEngine"];
             providers: components["schemas"]["UsageProvider"][];
+            cost_summary?: components["schemas"]["UsageCostSummary"];
+            local_inference?: components["schemas"]["LocalInferenceReport"];
+            paused_providers?: components["schemas"]["ProviderPause"][];
         };
         /** @description One provider CLI's last limit reading. */
         UsageProvider: {
-            /** @description A harness id from the API's allowlist (Claude Code, Codex, Gemini CLI, Antigravity, Cursor, Copilot, opencode, Grok, Amp, Kiro, Factory Droid, Windsurf, Kilo, Warp, and others). */
+            /** @description A harness id from the API's allowlist (Claude Code, Codex, Gemini CLI, Antigravity, Cursor, Copilot, opencode, Grok, Amp, Kiro, Factory Droid, Windsurf, Kilo, Warp, OpenRouter, Vertex AI, Bedrock, DeepSeek, Qwen, Kimi, Ollama, Perplexity, and others). */
             id: string;
             /**
              * @description cli-log: the CLI's own session log. cli-stream: the CLI's run output. codexbar: the CodexBar
@@ -4016,6 +4216,8 @@ export interface components {
             work_lanes?: components["schemas"]["ControlRod.Records.WorkLaneSet"];
             /** @description What needs a passkey on this project's routine cards, once the owner has chosen. Absent: every step is signed. */
             signing?: components["schemas"]["WorkspaceProjects.WorkspaceSigning"];
+            /** @description True for the practice project: its cards run only on the bundled practice agents, and nothing else does. */
+            practice?: boolean;
             /** Format: date-time */
             createdAt: string;
         };
@@ -4817,6 +5019,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControlRod.Records.Capture"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    controlRoomSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControlRoomSummary"];
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */
@@ -7925,6 +8201,80 @@ export interface operations {
             };
         };
     };
+    Practice_card: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Practice.PracticeCard"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     recordsExport: {
         parameters: {
             query: {
@@ -8449,9 +8799,17 @@ export interface operations {
                 "application/json": {
                     /** @description Runtimes ready for work. The control plane picks only from these. */
                     runtimes: string[];
+                    /**
+                     * Format: int32
+                     * @description The claim exchange version the daemon speaks: the Job it can read. Absent means 1. The control
+                     *     plane refuses a daemon older than the jobs it hands out (409 daemon-outdated) and says what to do.
+                     */
+                    claim_protocol?: number;
                     runtime_status?: components["schemas"]["Runner.RuntimeStatus"][];
                     /** @description Required to claim an author run with a checkout binding; omitted means unsupported. */
                     supports_checkouts?: boolean;
+                    /** @description The daemon reads `reasoning_effort` on a job; omitted means it does not, and none is sent. */
+                    supports_reasoning_effort?: boolean;
                     /** @description Provider CLI probes for Settings. Output of a status command is not included. */
                     subscription_report?: components["schemas"]["SubscriptionReport"];
                     /** @description Usage-limit readings the agent CLIs reported. No token is read to get them. */
@@ -8803,8 +9161,11 @@ export interface operations {
                 "application/json": {
                     claim_token: string;
                     receipt: components["schemas"]["ControlRod.Records.OwnershipReceipt"];
-                    /** @enum {string} */
-                    observation: "process-gone";
+                    /**
+                     * @description process-gone: the run's processes are gone. processes-remain: some are still running and would not stop.
+                     * @enum {string}
+                     */
+                    observation: "process-gone" | "processes-remain";
                 };
             };
         };
@@ -9486,6 +9847,242 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageLimitsView"];
+                };
+            };
+        };
+    };
+    usageLimitsHistory: {
+        parameters: {
+            query?: {
+                provider?: string;
+                window?: string;
+                hours?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        points: components["schemas"]["UsageLimitSnapshotPoint"][];
+                    };
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    pauseUsageProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ProviderPauseRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderPause"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    unpauseUsageProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderUnpauseResponse"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };

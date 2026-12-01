@@ -128,6 +128,10 @@ namespace WorkspaceProjects {
 
     /** What needs a passkey on this project's routine cards, once the owner has chosen. Absent: every step is signed. */
     signing?: WorkspaceSigning;
+
+    /** True for the practice project: its cards run only on the bundled practice agents, and nothing else does. */
+    practice?: boolean;
+
     createdAt: utcDateTime;
   }
 
@@ -213,25 +217,8 @@ namespace WorkspaceProjects {
 
 @route("/captures")
 namespace Captures {
-  model NewCapture {
-    /** Typed text plus any attachment fences; the visible text is capped at 20,000 characters. */
-    @minLength(1)
-    @maxLength(30000000)
-    text: string;
-
-    source?: "web" | "cli" | "voice" | "chat";
-
-    /** An explicitly prepared checkout. The API validates it and records its Git identity. */
-    checkout?: {
-      repo: string;
-      local_path: string;
-      branch: string;
-      workspace_root?: string;
-    };
-
-    /** Classifies the capture at once when the sender holds lane authority; otherwise it waits unclassified. */
-    lane?: ControlRod.Records.DataLane;
-  }
+  /** The capture request and its limits are defined once, in work.tsp (CaptureRequest, CaptureLimits). */
+  model NewCapture is ControlRod.Records.CaptureRequest;
 
   /** Classifies a capture's data lane. Needs lane authority; a capture's lane can be raised, never lowered here. */
   model Classification {
@@ -263,6 +250,29 @@ namespace Captures {
 
   /** Dismiss a pending capture and stop its queued intake work. The capture record is retained. */
   @route("/{id}/dismiss") @post op dismiss(@path id: string): Capture | Refused;
+}
+
+/**
+ * The practice project: a bundled sample project and two practice agents (a fixed routine inside the
+ * daemon, with no model), so anyone can watch the whole loop without an account. The project itself is
+ * made once with the signed project.practice-start command.
+ */
+@route("/practice")
+namespace Practice {
+  model PracticeCard {
+    project_id: string;
+
+    /** Where Control Rod copied the bundled sample project, inside its own data folder. */
+    sample_dir: string;
+
+    capture: Capture;
+  }
+
+  /** Adds a practice card to the practice project, with the sample project's files attached. */
+  @route("/cards") @post op card(): {
+    @statusCode _: 201;
+    @body card: PracticeCard;
+  } | Refused;
 }
 
 /** The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout. */
@@ -1037,7 +1047,7 @@ model UsageWindow {
 /** One provider CLI's last limit reading. */
 @extension("unevaluatedProperties", false)
 model UsageProvider {
-  /** A harness id from the API's allowlist (Claude Code, Codex, Gemini CLI, Antigravity, Cursor, Copilot, opencode, Grok, Amp, Kiro, Factory Droid, Windsurf, Kilo, Warp, and others). */
+  /** A harness id from the API's allowlist (Claude Code, Codex, Gemini CLI, Antigravity, Cursor, Copilot, opencode, Grok, Amp, Kiro, Factory Droid, Windsurf, Kilo, Warp, OpenRouter, Vertex AI, Bedrock, DeepSeek, Qwen, Kimi, Ollama, Perplexity, and others). */
   @pattern("^[a-z0-9-]{1,32}$")
   id: string;
 
@@ -1057,6 +1067,66 @@ model UsageProvider {
   windows: UsageWindow[];
 }
 
+/** Numeric spend summary reported by CodexBar cost probe; never includes prompts or tokens. */
+@extension("unevaluatedProperties", false)
+model UsageCostSummary {
+  source: "codexbar";
+  currency: "USD";
+
+  @minValue(0)
+  today_usd?: float64;
+
+  @minValue(0)
+  last_30d_usd?: float64;
+
+  @minValue(0) @maxValue(1)
+  cache_read_ratio?: float64;
+
+  observed_at?: utcDateTime;
+}
+
+/** One local inference node probe (oMLX / Ollama / OpenAI-compatible localhost). */
+@extension("unevaluatedProperties", false)
+model LocalInferenceNode {
+  engine: "omlx" | "ollama" | "openai-compat";
+  status: "online" | "degraded" | "offline";
+
+  @minLength(1) @maxLength(120) @pattern("^[a-zA-Z0-9._:/@-]+$")
+  model_id?: string;
+
+  @minValue(0)
+  tg_tps?: float64;
+
+  @minValue(0)
+  pp_tps?: float64;
+
+  @minValue(0)
+  ttft_ms?: float64;
+
+  @minValue(0) @maxValue(1)
+  kv_cache_hit_ratio?: float64;
+
+  @minValue(0)
+  memory_mb?: float64;
+
+  @minValue(0)
+  active_streams?: int32;
+
+  @minValue(0)
+  baseline_tg_tps?: float64;
+
+  observed_at?: utcDateTime;
+}
+
+/** Local inference telemetry across discovered localhost nodes. */
+@extension("unevaluatedProperties", false)
+model LocalInferenceReport {
+  read_at: utcDateTime;
+
+  @maxItems(16)
+  nodes: LocalInferenceNode[];
+}
+
 /** The claim payload for usage limits. */
 @extension("unevaluatedProperties", false)
 model UsageLimitsReport {
@@ -1065,8 +1135,11 @@ model UsageLimitsReport {
   /** Whether the CodexBar usage engine was found on this machine, and its version. */
   engine?: UsageEngine;
 
-  @maxItems(24)
+  @maxItems(32)
   providers: UsageProvider[];
+
+  cost_summary?: UsageCostSummary;
+  local_inference?: LocalInferenceReport;
 }
 
 @extension("unevaluatedProperties", false)
@@ -1078,12 +1151,89 @@ model UsageEngine {
   version?: string;
 }
 
+model ProviderPause {
+  provider_id: string;
+  paused: true;
+  paused_at: utcDateTime;
+  auto_resume_at_reset: boolean;
+  resets_at?: utcDateTime;
+}
+
+model ProviderPauseRequest {
+  auto_resume_at_reset?: boolean;
+  resets_at?: utcDateTime;
+}
+
+model ProviderUnpauseResponse {
+  provider_id: string;
+  paused: false;
+}
+
+model UsageLimitSnapshotPoint {
+  provider_id: string;
+  window_id: UsageWindow.id;
+  used_percent: float64;
+  window_minutes?: int32;
+  resets_at?: utcDateTime;
+  observed_at?: utcDateTime;
+  recorded_at: utcDateTime;
+}
+
 model UsageLimitsView {
   reported: boolean;
   read_at?: utcDateTime;
   engine?: UsageEngine;
   providers: UsageProvider[];
+  cost_summary?: UsageCostSummary;
+  local_inference?: LocalInferenceReport;
+  paused_providers?: ProviderPause[];
 }
+
+/** Historical usage-limit snapshot series for burndown charts (1..720 hours, default 24). */
+@route("/usage/limits/history")
+@get
+op usageLimitsHistory(
+  @query provider?: string,
+  @query window?: string,
+  @query @minValue(1) @maxValue(720) hours?: int32,
+): {
+  points: UsageLimitSnapshotPoint[];
+} | Refused;
+
+/** Pause new runs on a provider until manually resumed or until its limit resets. */
+@route("/usage/limits/providers/{id}/pause")
+@post
+op pauseUsageProvider(@path id: string, @body body?: ProviderPauseRequest): ProviderPause | Refused;
+
+/** Resume a paused provider immediately. */
+@route("/usage/limits/providers/{id}/pause")
+@delete
+op unpauseUsageProvider(@path id: string): ProviderUnpauseResponse | Refused;
+
+/** Control Room v2 unified summary for Web, Desktop Tray, and SwiftBar. */
+model ControlRoomSummary {
+  read_at: utcDateTime;
+  scram: {
+    active: boolean;
+    drill: boolean;
+    scope?: string;
+  };
+  @minValue(0) waiting_on_you: int32;
+  @minValue(0) active_runs: int32;
+  @minValue(0) held_cards: int32;
+  lowest_reserve?: {
+    provider_id: string;
+    window_id: string;
+    remaining_percent: float64;
+    resets_at?: utcDateTime;
+  };
+  providers: UsageProvider[];
+  local_inference?: LocalInferenceReport;
+}
+
+@route("/control-room/summary")
+@get
+op controlRoomSummary(): ControlRoomSummary | Refused;
 
 /** The claim payload. The same probe models the settings page returns. */
 @extension("unevaluatedProperties", false)
@@ -1582,7 +1732,18 @@ namespace Runner {
     sandbox_policy?: SandboxPolicy;
 
     sandbox_policy_digest?: Digest;
+
+    /**
+     * How hard the agent should think, as the person chose it for this run's role in New Work or the
+     * project's settings. Sent only to a daemon that sets `supports_reasoning_effort` on its claim.
+     * The daemon passes it to an agent CLI that has a flag for it, and ignores it for any other.
+     * Absent: the agent CLI's own default.
+     */
+    reasoning_effort?: ReasoningEffort;
   }
+
+  /** A reasoning effort an agent CLI can be asked for. Each CLI takes the levels it knows. */
+  alias ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
   /** A claim on one run. Log posts renew the lease; a lapsed lease marks the run lost. */
   @extension("unevaluatedProperties", false)
@@ -1697,10 +1858,19 @@ namespace Runner {
     /** Runtimes ready for work. The control plane picks only from these. */
     runtimes: string[];
 
+    /**
+     * The claim exchange version the daemon speaks: the Job it can read. Absent means 1. The control
+     * plane refuses a daemon older than the jobs it hands out (409 daemon-outdated) and says what to do.
+     */
+    @minValue(1) claim_protocol?: int32;
+
     runtime_status?: RuntimeStatus[];
 
     /** Required to claim an author run with a checkout binding; omitted means unsupported. */
     supports_checkouts?: boolean;
+
+    /** The daemon reads `reasoning_effort` on a job; omitted means it does not, and none is sent. */
+    supports_reasoning_effort?: boolean;
 
     /** Provider CLI probes for Settings. Output of a status command is not included. */
     subscription_report?: ControlRod.Api.SubscriptionReport;
@@ -1750,7 +1920,9 @@ namespace Runner {
   @route("/runs/{id}/evidence") @post op evidence(@path id: string, @body body: {
     claim_token: string;
     receipt: OwnershipReceipt;
-    observation: "process-gone";
+
+    /** process-gone: the run's processes are gone. processes-remain: some are still running and would not stop. */
+    observation: "process-gone" | "processes-remain";
   }): {
     run_id: string;
     reconciled: boolean;

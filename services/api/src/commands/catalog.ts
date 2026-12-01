@@ -39,6 +39,7 @@ export const COMMANDS = {
   "draft.edit": entry("member", "none", "Edit draft", "write"),
   "output.record-mismatch": entry("system", "none", "Submit output (integrity record)"),
   "run.claim": entry("agent-via-daemon", "none", "Claim", "read"),
+  "run.claim-failed": entry("agent-via-daemon", "none", "Claim (a queued run that cannot be handed out fails with its reason)", "read"),
   "run.log": entry("agent-via-daemon", "none", "Submit output (run log)"),
   "run.complete": entry("agent-via-daemon", "none", "Submit output, submit pre-check", "write"),
   "run.record-refused": entry("agent-via-daemon", "none", "Submit output (refused completion record)"),
@@ -53,6 +54,8 @@ export const COMMANDS = {
   "check.recheck-override": entry("member", "direct", "Override a sticky checker fail"),
   "runtime.report-status": entry("agent-via-daemon", "none", "Probe runtime"),
   "runtime.report-agent-updates": entry("agent-via-daemon", "none", "Probe runtime (agent updates)"),
+  "usage.pause-provider": entry("member", "none", "Pause new runs on a provider"),
+  "usage.unpause-provider": entry("member", "none", "Resume a paused provider"),
   "setup.record": entry("member", "none", "Record agent setup (seats and check-in)"),
   "decision.apply": entry("member", "direct", "Release; Verdict", "write"),
   "package.open-pr": entry("system", "none", "Record a draft pull request attempt for accepted work", "read"),
@@ -107,6 +110,10 @@ export const COMMANDS = {
   "grant.begin-use": entry("agent-via-daemon", "none", "Grant begin use"),
   "grant.finish-use": entry("agent-via-daemon", "none", "Grant finalize use"),
   "grant.revoke": entry("member-or-system", "none", "Grant revoke"),
+
+  // Declarative workflow specs & custom packs.
+  "workflow.spec-save": entry("member", "none", "Save declarative workflow spec"),
+  "workflow.pack-save": entry("member", "none", "Save custom workflow pack"),
 } as const satisfies Record<string, Entry>;
 
 export type CommandName = keyof typeof COMMANDS;

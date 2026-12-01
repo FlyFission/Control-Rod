@@ -47,7 +47,11 @@ type ModelEntry struct {
 
 // ModelRegistry is the admission list. An id that is not here is not a vendor.
 type ModelRegistry struct {
-	Models []ModelEntry `json:"models"`
+	// Families maps a runtime name to the vendor family its models come from. It is the one
+	// vendor-family table: the daemon's checker-independence check reads it, and the control
+	// plane passes it to the kernel with every pre-check.
+	Families map[string]string `json:"families"`
+	Models   []ModelEntry      `json:"models"`
 }
 
 //go:embed models.json
@@ -242,7 +246,7 @@ func looksLikeFlag(token string) bool {
 
 func valuedFlag(name string) bool {
 	switch name {
-	case "-c", "-m", "--settings", "--config", "--fallback-model", "--disable", "--model", "--disallowedTools", "--setting-sources":
+	case "-c", "-m", "--settings", "--config", "--fallback-model", "--disable", "--model", "--disallowedTools", "--setting-sources", "--effort":
 		return true
 	}
 	return false
@@ -786,6 +790,7 @@ func configMaterial(harness string, args []string) ([]string, error) {
 	valued := map[string]bool{
 		"--setting-sources": true, "--disable": true, "--disallowedTools": true,
 		"-c": true, "-m": true, "--settings": true, "--config": true, "--model": true,
+		"--effort": true,
 	}
 	var out []string
 	err := walkCountedArgs(harness, args, func(name, value string) error {

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Db, Tx } from "./db/index.js";
 import type { Actor } from "./events.js";
 import { Refusal } from "./refusal.js";
+import { mayBeSameRuntime, vendorFamilies } from "./vendor-families.js";
 import { getObject, recordObject, transition } from "./workbench.js";
 
 /**
@@ -32,6 +33,20 @@ export const RUNNABLE = ["claude", "codex", "agy", "grok"];
 export const CHECKER_ORDER = ["codex", "claude", "agy", "grok"];
 
 /**
+ * The test-only fake runtime is claimed and picked only where CONTROLROD_ALLOW_FAKE=1, the switch
+ * the daemon already needs before it offers it. Read on each call, so a test can turn it on or off.
+ * Only the runtime named "fake" is gated: every other name is judged by the lists above.
+ */
+export function fakeAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.CONTROLROD_ALLOW_FAKE === "1";
+}
+
+/** The list, with the fake runtime after it only where it is switched on. */
+export function withFake(list: readonly string[]): string[] {
+  return fakeAllowed() ? [...list, "fake"] : [...list];
+}
+
+/**
  * Runtimes that can author in a repository checkout. Antigravity cannot yet: its file tools can
  * only be fenced for a workspace outside the home folder (change record agy-seat). Grok CLI cannot
  * yet either: its commands are fenced to the workspace folder (change record grok-seat).
@@ -39,22 +54,15 @@ export const CHECKER_ORDER = ["codex", "claude", "agy", "grok"];
 export const CHECKOUT_AUTHORS = ["claude", "codex", "fake"];
 
 /**
- * The model vendor each runtime always reaches. OpenCode and Ollama are absent on purpose: either can
- * serve any vendor's model, so the runtime alone does not name a family.
+ * The model vendor each runtime always reaches, from the one table in models.json
+ * (vendor-families.ts). OpenCode and Ollama are absent on purpose: either can serve any vendor's
+ * model, so the runtime alone does not name a family.
  */
-export const RUNTIME_FAMILIES: Record<string, string> = {
-  claude: "Anthropic",
-  codex: "OpenAI",
-  grok: "xAI",
-  agy: "Google",
-  fake: "Test",
-};
+export const RUNTIME_FAMILIES: Readonly<Record<string, string>> = vendorFamilies();
 
-/** True only when both runtimes have a known family and the families differ. Unknown fails closed. */
+/** True only when both runtimes have a known family and the families differ: the kernel's rule. Unknown fails closed. */
 export function distinctFamily(authorRuntime: string, checkerRuntime: string): boolean {
-  const aFam = RUNTIME_FAMILIES[authorRuntime];
-  const cFam = RUNTIME_FAMILIES[checkerRuntime];
-  return aFam !== undefined && cFam !== undefined && aFam !== cFam;
+  return !mayBeSameRuntime(authorRuntime, checkerRuntime);
 }
 
 /**

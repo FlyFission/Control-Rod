@@ -41,9 +41,11 @@ var usageProviderIDs = map[string]bool{
 	RuntimeClaude: true, RuntimeCodex: true, RuntimeGrok: true, RuntimeOpenCode: true, RuntimeAgy: true,
 	"gemini": true, "cursor": true, "copilot": true, "opencode-go": true, "amp": true, "kiro": true,
 	"factory": true, "windsurf": true, "kilo": true, "warp": true, "mistral": true, "zed": true, "devin": true,
+	"openrouter": true, "vertexai": true, "bedrock": true, "deepseek": true, "qwen": true, "kimi": true,
+	"ollama": true, "perplexity": true,
 }
 
-const usageMaxProviders = 24
+const usageMaxProviders = 32
 
 // usagePlans is the contract's plan enum (spec/api.tsp UsageProvider.plan). A plan value is
 // reported only on an exact lowercase match after trimming; anything else is omitted. Codex's own
@@ -95,11 +97,24 @@ type UsageProvider struct {
 	Windows    []UsageWindow `json:"windows"`
 }
 
+// UsageCostSummary is the numeric spend summary from CodexBar cost probe (spec/api.tsp UsageCostSummary).
+// Account names, session paths, prompts, and free text are never decoded or retained.
+type UsageCostSummary struct {
+	Source         string   `json:"source"`
+	Currency       string   `json:"currency"`
+	TodayUSD       *float64 `json:"today_usd,omitempty"`
+	Last30dUSD     *float64 `json:"last_30d_usd,omitempty"`
+	CacheReadRatio *float64 `json:"cache_read_ratio,omitempty"`
+	ObservedAt     string   `json:"observed_at,omitempty"`
+}
+
 // UsageLimitsReport is what a claim sends as usage_limits.
 type UsageLimitsReport struct {
-	ReadAt    string          `json:"read_at"`
-	Engine    *UsageEngine    `json:"engine,omitempty"`
-	Providers []UsageProvider `json:"providers"`
+	ReadAt         string                `json:"read_at"`
+	Engine         *UsageEngine          `json:"engine,omitempty"`
+	Providers      []UsageProvider       `json:"providers"`
+	CostSummary    *UsageCostSummary     `json:"cost_summary,omitempty"`
+	LocalInference *LocalInferenceReport `json:"local_inference,omitempty"`
 }
 
 // UsageEngine says whether the CodexBar usage engine was found on this machine (usage_codexbar.go).
@@ -754,6 +769,10 @@ type usageSources struct {
 	// cb is the CodexBar engine's cache, set by startEngine. Report only reads it.
 	cb         atomic.Pointer[codexbarEngine]
 	engineOnce sync.Once
+
+	// local is the local inference prober (oMLX / Ollama), set by startLocalInference.
+	local     atomic.Pointer[localInferenceProber]
+	localOnce sync.Once
 }
 
 func newUsageSources(home string) *usageSources {
@@ -845,6 +864,8 @@ func (u *usageSources) Report(now time.Time, _ string, _ func(string) string) *U
 	}
 	if e := u.cb.Load(); e != nil {
 		rep.Engine, rep.Providers = mergeCodexbar(rep.Providers, e)
+		rep.CostSummary = e.snapshotCost()
 	}
+	rep.LocalInference = mergeLocalInference(u)
 	return rep
 }

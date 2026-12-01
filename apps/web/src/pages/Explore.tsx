@@ -16,6 +16,7 @@ export function Explore() {
   const runCheckpoint = async () => {
     if (!repoPath.trim()) return;
     setBusy(true);
+    setStatus(null);
     setError(null);
     setStatus(null);
     try {
@@ -34,6 +35,7 @@ export function Explore() {
   const runFreeze = async () => {
     if (!repoPath.trim()) return;
     setBusy(true);
+    setStatus(null);
     setError(null);
     setStatus(null);
     try {

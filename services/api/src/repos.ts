@@ -930,9 +930,31 @@ async function listGithubRepos(ceilingDir?: string): Promise<{ repos: GithubRepo
       error: null,
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Could not query GitHub CLI";
-    return { repos: [], error: msg };
+    return { repos: [], error: githubListError(err) };
   }
+}
+
+/**
+ * Why `gh repo list` failed, in plain words with the fix. The common cases (gh missing, not signed
+ * in, no network) get a sentence of their own; anything else keeps gh's first line, after a plain lead.
+ */
+export function githubListError(err: unknown): string {
+  const e = (err ?? {}) as { code?: unknown; killed?: unknown; signal?: unknown; stderr?: unknown; message?: unknown };
+  const text = `${typeof e.stderr === "string" ? e.stderr : ""}\n${typeof e.message === "string" ? e.message : ""}`;
+  if (e.code === "ENOENT") {
+    return "GitHub repositories can't be listed because the GitHub CLI (gh) isn't installed. Install it from https://cli.github.com, then run gh auth login.";
+  }
+  if (/gh auth login|not logged in|authentication required|HTTP 401|bad credentials|no oauth token/i.test(text)) {
+    return "GitHub repositories can't be listed because the GitHub CLI isn't signed in. Run gh auth login in a terminal, then open this again.";
+  }
+  if (e.killed === true || e.signal === "SIGTERM" || /could not resolve|dial tcp|connection refused|network is unreachable|i\/o timeout|timed out|ENOTFOUND|EAI_AGAIN|ECONNRESET|error connecting to/i.test(text)) {
+    return "GitHub couldn't be reached to list your repositories. Check your internet connection, then open this again.";
+  }
+  const said = (typeof e.stderr === "string" && e.stderr.trim() ? e.stderr : typeof e.message === "string" ? e.message.replace(/^Command failed:[^\n]*\n?/, "") : "")
+    .trim()
+    .split("\n")[0]
+    ?.slice(0, 200);
+  return said ? `GitHub repositories can't be listed. The GitHub CLI said: ${said}` : "GitHub repositories can't be listed right now.";
 }
 
 function resolveSafeRemovalTarget(
@@ -1841,6 +1863,56 @@ export async function readPullRequestFacts(url: string, timeout = 8_000): Promis
   const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/[1-9][0-9]*$/.exec(url);
   if (!m || /^\.+$/.test(m[1]!) || /^\.+$/.test(m[2]!)) throw new Error("not a GitHub pull request link");
   return gh(["pr", "view", url, "--json", "state,statusCheckRollup"], { timeout, host: "github.com" });
+}
+
+/** The commit GitHub currently has as this pull request's head. Read-only. Not the status token. */
+export async function readPullRequestHead(url: string, timeout = 8_000): Promise<string | null> {
+  const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/[1-9][0-9]*$/.exec(url);
+  if (!m || /^\.+$/.test(m[1]!) || /^\.+$/.test(m[2]!)) return null;
+  const raw = await gh(["pr", "view", url, "--json", "headRefOid"], { timeout, host: "github.com" });
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || !("headRefOid" in parsed)) return null;
+  const sha = parsed.headRefOid;
+  return typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+}
+
+/** `gh pr list --head` takes a branch name. `owner:branch` is unsupported and returns nothing. */
+export function existingPullRequestListArgs(owner: string, repo: string, branch: string): string[] {
+  return ["pr", "list", "--repo", `${owner}/${repo}`, "--head", branch, "--state", "open", "--json", "url,headRefOid,isCrossRepository,headRefName,headRepositoryOwner"];
+}
+
+/**
+ * The one open pull request already on this branch, if a second read of its head matches the list.
+ * This is the binding for a card that has not been accepted, so Control Rod has not opened one.
+ */
+export async function findVerifiedPullRequest(owner: string, repo: string, branch: string): Promise<{ url: string; head: string } | null> {
+  if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) return null;
+  if (!branch || branch.startsWith("-") || branch.includes("..")) return null;
+  let raw: string;
+  try {
+    raw = await gh(existingPullRequestListArgs(owner, repo, branch), { timeout: 8_000, host: "github.com" });
+  } catch {
+    return null;
+  }
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) return null;
+  const matches: { url: string; head: string }[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== "object") continue;
+    if (!("url" in item) || !("headRefOid" in item) || !("headRefName" in item)) continue;
+    const url = item.url;
+    const listed = item.headRefOid;
+    const ref = item.headRefName;
+    if (typeof url !== "string" || typeof listed !== "string" || typeof ref !== "string") continue;
+    if (ref !== branch) continue;
+    if ("isCrossRepository" in item && item.isCrossRepository === true) continue;
+    const ownerField = "headRepositoryOwner" in item ? item.headRepositoryOwner : undefined;
+    const login = ownerField && typeof ownerField === "object" && "login" in ownerField ? ownerField.login : "";
+    if (typeof login === "string" && login !== "" && login.toLowerCase() !== owner.toLowerCase()) continue;
+    const verified = await readPullRequestHead(url);
+    if (verified === listed) matches.push({ url, head: verified });
+  }
+  return matches.length === 1 ? matches[0]! : null;
 }
 
 export type PublishResult =

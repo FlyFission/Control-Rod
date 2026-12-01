@@ -26,7 +26,7 @@ var runtimeNamePattern = regexp.MustCompile(`case\s+Runtime(Claude|Codex|Fake)\b
 
 func TestRegistry(t *testing.T) {
 	regs := RegisteredAdapters()
-	wantOrder := []string{RuntimeClaude, RuntimeCodex, RuntimeGrok, RuntimeOpenCode, RuntimeAgy, RuntimeOllama, RuntimeFake}
+	wantOrder := []string{RuntimeClaude, RuntimeCodex, RuntimeGrok, RuntimeOpenCode, RuntimeAgy, RuntimeOllama, RuntimeOMP, RuntimeFake}
 	if len(regs) != len(wantOrder) {
 		t.Fatalf("registry %d", len(regs))
 	}
@@ -198,6 +198,7 @@ func TestExtraEnvDropsProviderProvenance(t *testing.T) {
 		"ANTHROPIC_MODEL=claude-x",
 		"MODEL=hidden",
 		"CLAUDE_CODE_OAUTH_TOKEN=oauth",
+		"CONTROLROD_GITHUB_STATUS_TOKEN=status-token",
 		"OPENAI_API_KEY=sk",
 		"SAFE_FLAG=1",
 	}
@@ -387,7 +388,7 @@ func TestNoRuntimeNameSwitch(t *testing.T) {
 // preflight (so they show as not ready, with the gap as the reason) and by Command itself.
 func TestAwaitingConfinementIsRefused(t *testing.T) {
 	look := func(string) (string, error) { return "/usr/bin/x", nil }
-	awaiting := []string{RuntimeOpenCode, RuntimeOllama}
+	awaiting := []string{RuntimeOpenCode, RuntimeOllama, RuntimeOMP}
 	if runtime.GOOS != "darwin" {
 		// Antigravity's sandbox and Grok's bridge are measured on macOS only (change records
 		// agy-seat and grok-seat).

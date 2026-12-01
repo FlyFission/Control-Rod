@@ -18,7 +18,6 @@ export function Explore() {
     setBusy(true);
     setStatus(null);
     setError(null);
-    setStatus(null);
     try {
       const res = await api.checkpointRepo({
         repo_path: repoPath.trim(),
@@ -37,7 +36,6 @@ export function Explore() {
     setBusy(true);
     setStatus(null);
     setError(null);
-    setStatus(null);
     try {
       const res = await api.freezeRepo({
         repo_path: repoPath.trim(),

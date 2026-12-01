@@ -22,6 +22,27 @@ export interface EventRecord {
 export const bus = new EventEmitter();
 bus.setMaxListeners(100);
 
+/**
+ * Ephemeral live-transcript notification carried only on the in-process SSE bus (never written to
+ * the sealed audit `events` table). `orgId` is required internally so `/events/stream` filters
+ * strictly against `caller.orgId` and strips `orgId` before writing to the client.
+ */
+export interface RunActivityNotice {
+  orgId: string;
+  runId: string;
+  packageId: string;
+  maxSeq: number;
+}
+
+export const RUN_ACTIVITY_EVENT = "run-activity";
+
+/** Schedules an ephemeral `run-activity` notification on the in-process bus once the transaction commits. */
+export function notifyRunActivity(c: Tx, notice: RunActivityNotice): void {
+  afterCommit(c, () => {
+    bus.emit(RUN_ACTIVITY_EVENT, notice);
+  });
+}
+
 const PENDING = Symbol("pendingEvents");
 
 /** Events appended in a transaction are announced only after it commits. */

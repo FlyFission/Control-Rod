@@ -161,4 +161,272 @@ describe("usage limits", () => {
     await at("9999-12-31T23:59:59-01:00");
     expect((await get()).json().read_at).toBe("0099-06-01T00:00:00.000Z");
   });
+
+  it("accepts the expanded provider allowlist, cost_summary, and local_inference while dropping unsafe extras", async () => {
+    const claimRes = await claim({
+      runtimes: [],
+      usage_limits: {
+        read_at: "2026-11-28T10:00:00Z",
+        providers: [
+          { id: "openrouter", source: "codexbar", windows: [{ id: "daily", used_percent: 12 }] },
+          { id: "vertexai", source: "codexbar", windows: [{ id: "monthly", used_percent: 33 }] },
+          { id: "bedrock", source: "codexbar", windows: [{ id: "monthly", used_percent: 21 }] },
+          { id: "deepseek", source: "codexbar", windows: [{ id: "daily", used_percent: 45 }] },
+          { id: "qwen", source: "codexbar", windows: [{ id: "daily", used_percent: 15 }] },
+          { id: "kimi", source: "codexbar", windows: [{ id: "daily", used_percent: 8 }] },
+          { id: "ollama", source: "codexbar", windows: [{ id: "primary", used_percent: 5 }] },
+          { id: "perplexity", source: "codexbar", windows: [{ id: "monthly", used_percent: 60 }] },
+        ],
+        cost_summary: {
+          source: "codexbar",
+          currency: "USD",
+          today_usd: 4.25,
+          last_30d_usd: 82.1,
+          cache_read_ratio: 0.72,
+          observed_at: "2026-11-28T09:59:00Z",
+          prompt: secret,
+          tokens_text: secret,
+        },
+        local_inference: {
+          read_at: "2026-11-28T10:00:00Z",
+          nodes: [
+            {
+              engine: "omlx",
+              status: "online",
+              model_id: "mlx-community/Qwen2.5-Coder-32B-4bit",
+              tg_tps: 68.4,
+              pp_tps: 412.5,
+              ttft_ms: 42.1,
+              kv_cache_hit_ratio: 0.89,
+              memory_mb: 18432,
+              active_streams: 2,
+              baseline_tg_tps: 75,
+              observed_at: "2026-11-28T09:59:55Z",
+              raw_prompt: secret,
+            },
+            {
+              engine: "ollama",
+              status: "degraded",
+              model_id: "bad model name with spaces",
+              tg_tps: -5,
+              kv_cache_hit_ratio: 1.5,
+              active_streams: -1,
+            },
+            {
+              engine: "unknown-engine",
+              status: "online",
+            },
+          ],
+        },
+      },
+    });
+    expect(claimRes.statusCode, claimRes.body).toBe(204);
+    const body = (await get()).json();
+    expect(body.providers.map((p: { id: string }) => p.id)).toEqual([
+      "openrouter", "vertexai", "bedrock", "deepseek", "qwen", "kimi", "ollama", "perplexity",
+    ]);
+    expect(body.cost_summary).toEqual({
+      source: "codexbar",
+      currency: "USD",
+      today_usd: 4.25,
+      last_30d_usd: 82.1,
+      cache_read_ratio: 0.72,
+      observed_at: "2026-11-28T09:59:00.000Z",
+    });
+    expect(body.local_inference).toEqual({
+      read_at: "2026-11-28T10:00:00.000Z",
+      nodes: [
+        {
+          engine: "omlx",
+          status: "online",
+          model_id: "mlx-community/Qwen2.5-Coder-32B-4bit",
+          tg_tps: 68.4,
+          pp_tps: 412.5,
+          ttft_ms: 42.1,
+          kv_cache_hit_ratio: 0.89,
+          memory_mb: 18432,
+          active_streams: 2,
+          baseline_tg_tps: 75,
+          observed_at: "2026-11-28T09:59:55.000Z",
+        },
+        {
+          engine: "ollama",
+          status: "degraded",
+        },
+      ],
+    });
+    expect(JSON.stringify(body)).not.toContain(secret);
+    expect(JSON.stringify(body)).not.toContain("raw_prompt");
+  });
+
+  it("records snapshot history on change or >=5m elapsed, prunes >30d, and queries /usage/limits/history", async () => {
+    await h.admin.query("delete from usage_limit_snapshots");
+
+    // Seed an old snapshot (>30 days) and a recent one (6 minutes ago, same used_percent).
+    await h.admin.query(
+      `insert into usage_limit_snapshots (provider_id, window_id, used_percent, recorded_at)
+       values
+         ('claude', 'five_hour', 10, now() - interval '31 days'),
+         ('claude', 'five_hour', 25, now() - interval '6 minutes')`,
+    );
+
+    // Same used_percent (25) with >=5m elapsed -> appends a snapshot & prunes the 31d row.
+    await claim({
+      runtimes: [],
+      usage_limits: {
+        read_at: "2026-11-28T11:00:00Z",
+        providers: [{ id: "claude", source: "cli-stream", windows: [{ id: "five_hour", used_percent: 25, window_minutes: 300 }] }],
+      },
+    });
+
+    // Immediate repeat with same used_percent (25) -> does NOT append a duplicate snapshot.
+    await claim({
+      runtimes: [],
+      usage_limits: {
+        read_at: "2026-11-28T11:01:00Z",
+        providers: [{ id: "claude", source: "cli-stream", windows: [{ id: "five_hour", used_percent: 25, window_minutes: 300 }] }],
+      },
+    });
+
+    // Immediate repeat with changed used_percent (40) -> DOES append a snapshot.
+    await claim({
+      runtimes: [],
+      usage_limits: {
+        read_at: "2026-11-28T11:02:00Z",
+        providers: [{ id: "claude", source: "cli-stream", windows: [{ id: "five_hour", used_percent: 40, window_minutes: 300 }] }],
+      },
+    });
+
+    const hist = await h.app.inject({
+      method: "GET",
+      url: "/usage/limits/history?provider=claude&window=five_hour&hours=24",
+      headers: { cookie },
+    });
+    expect(hist.statusCode).toBe(200);
+    const points = hist.json().points as { provider_id: string; window_id: string; used_percent: number }[];
+    expect(points.map((p) => p.used_percent)).toEqual([25, 25, 40]);
+
+    // 31-day-old row was pruned.
+    const oldCount = (await h.admin.query<{ n: number }>("select count(*)::int as n from usage_limit_snapshots where recorded_at < now() - interval '30 days'")).rows[0]!.n;
+    expect(oldCount).toBe(0);
+
+    // Clamps hours to 1..720 and rejects unknown providers.
+    const badProvider = await h.app.inject({
+      method: "GET",
+      url: "/usage/limits/history?provider=unknown",
+      headers: { cookie },
+    });
+    expect(badProvider.statusCode).toBe(400);
+  });
+
+  it("pauses and resumes providers, exposes paused_providers on GET /usage/limits, and auto-resumes on reset", async () => {
+    const pastReset = new Date(Date.now() - 60_000).toISOString();
+    const futureReset = new Date(Date.now() + 3_600_000).toISOString();
+
+    const pauseRes = await h.app.inject({
+      method: "POST",
+      url: "/usage/limits/providers/claude/pause",
+      headers: { cookie, origin: "http://localhost:7300" },
+      payload: { auto_resume_at_reset: true, resets_at: futureReset },
+    });
+    expect(pauseRes.statusCode).toBe(200);
+    expect(pauseRes.json()).toMatchObject({
+      provider_id: "claude",
+      paused: true,
+      auto_resume_at_reset: true,
+      resets_at: futureReset,
+    });
+
+    const limitsWithPause = (await get()).json();
+    expect(limitsWithPause.paused_providers).toEqual([
+      expect.objectContaining({ provider_id: "claude", paused: true, auto_resume_at_reset: true }),
+    ]);
+
+    const unpauseRes = await h.app.inject({
+      method: "DELETE",
+      url: "/usage/limits/providers/claude/pause",
+      headers: { cookie, origin: "http://localhost:7300" },
+    });
+    expect(unpauseRes.statusCode).toBe(200);
+    expect(unpauseRes.json()).toEqual({ provider_id: "claude", paused: false });
+    expect((await get()).json().paused_providers).toBeUndefined();
+
+    // Auto-resume at reset clears expired pauses when recordUsageLimits runs.
+    await h.app.inject({
+      method: "POST",
+      url: "/usage/limits/providers/codex/pause",
+      headers: { cookie, origin: "http://localhost:7300" },
+      payload: { auto_resume_at_reset: true, resets_at: pastReset },
+    });
+    await claim({ runtimes: [], usage_limits: { read_at: new Date().toISOString(), providers: [] } });
+    const rowsAfter = (await h.admin.query<{ n: number }>("select count(*)::int as n from provider_pauses where provider_id = 'codex'")).rows[0]!.n;
+    expect(rowsAfter).toBe(0);
+  });
+
+  it("returns /control-room/summary with scram, counts, lowest_reserve, providers, and local_inference", async () => {
+    await claim({
+      runtimes: [],
+      usage_limits: {
+        read_at: "2026-11-28T12:00:00Z",
+        providers: [
+          {
+            id: "claude",
+            source: "cli-stream",
+            windows: [
+              { id: "five_hour", used_percent: 30, resets_at: "2026-11-28T15:00:00Z" },
+              { id: "seven_day", used_percent: 82, resets_at: "2026-12-01T00:00:00Z" },
+            ],
+          },
+          {
+            id: "codex",
+            source: "cli-log",
+            windows: [{ id: "five_hour", used_percent: 15, resets_at: "2026-11-28T16:00:00Z" }],
+          },
+        ],
+        local_inference: {
+          read_at: "2026-11-28T12:00:00Z",
+          nodes: [{ engine: "omlx", status: "online", model_id: "qwen3-30b", tg_tps: 72.1 }],
+        },
+      },
+    });
+
+    const summaryRes = await h.app.inject({
+      method: "GET",
+      url: "/control-room/summary",
+      headers: { cookie },
+    });
+    expect(summaryRes.statusCode).toBe(200);
+    expect(summaryRes.json()).toEqual({
+      read_at: "2026-11-28T12:00:00.000Z",
+      scram: { active: false, drill: false },
+      waiting_on_you: 0,
+      active_runs: 0,
+      held_cards: 0,
+      lowest_reserve: {
+        provider_id: "claude",
+        window_id: "seven_day",
+        remaining_percent: 18,
+        resets_at: "2026-12-01T00:00:00.000Z",
+      },
+      providers: [
+        {
+          id: "claude",
+          source: "cli-stream",
+          windows: [
+            { id: "five_hour", used_percent: 30, resets_at: "2026-11-28T15:00:00.000Z" },
+            { id: "seven_day", used_percent: 82, resets_at: "2026-12-01T00:00:00.000Z" },
+          ],
+        },
+        {
+          id: "codex",
+          source: "cli-log",
+          windows: [{ id: "five_hour", used_percent: 15, resets_at: "2026-11-28T16:00:00.000Z" }],
+        },
+      ],
+      local_inference: {
+        read_at: "2026-11-28T12:00:00.000Z",
+        nodes: [{ engine: "omlx", status: "online", model_id: "qwen3-30b", tg_tps: 72.1 }],
+      },
+    });
+  });
 });

@@ -1044,6 +1044,84 @@
         }
       }
     },
+    "/control-room/summary": {
+      "get": {
+        "operationId": "controlRoomSummary",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControlRoomSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/events": {
       "get": {
         "operationId": "Events_list",
@@ -7695,6 +7773,311 @@
         }
       }
     },
+    "/usage/limits/history": {
+      "get": {
+        "operationId": "usageLimitsHistory",
+        "description": "Historical usage-limit snapshot series for burndown charts (1..720 hours, default 24).",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "explode": false
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "explode": false
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1,
+              "maximum": 720
+            },
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "points": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/UsageLimitSnapshotPoint"
+                      }
+                    }
+                  },
+                  "required": [
+                    "points"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/usage/limits/providers/{id}/pause": {
+      "post": {
+        "operationId": "pauseUsageProvider",
+        "description": "Pause new runs on a provider until manually resumed or until its limit resets.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderPause"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderPauseRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "unpauseUsageProvider",
+        "description": "Resume a paused provider immediately.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderUnpauseResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/workspace/projects": {
       "get": {
         "operationId": "WorkspaceProjects_list",
@@ -13457,6 +13840,90 @@
         },
         "description": "The only unit of work an agent may start."
       },
+      "ControlRoomSummary": {
+        "type": "object",
+        "required": [
+          "read_at",
+          "scram",
+          "waiting_on_you",
+          "active_runs",
+          "held_cards",
+          "providers"
+        ],
+        "properties": {
+          "read_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scram": {
+            "type": "object",
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "drill": {
+                "type": "boolean"
+              },
+              "scope": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "active",
+              "drill"
+            ]
+          },
+          "waiting_on_you": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "active_runs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "held_cards": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "lowest_reserve": {
+            "type": "object",
+            "properties": {
+              "provider_id": {
+                "type": "string"
+              },
+              "window_id": {
+                "type": "string"
+              },
+              "remaining_percent": {
+                "type": "number",
+                "format": "double"
+              },
+              "resets_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "provider_id",
+              "window_id",
+              "remaining_percent"
+            ]
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageProvider"
+            }
+          },
+          "local_inference": {
+            "$ref": "#/components/schemas/LocalInferenceReport"
+          }
+        },
+        "description": "Control Room v2 unified summary for Web, Desktop Tray, and SwiftBar."
+      },
       "DigestLine": {
         "type": "object",
         "required": [
@@ -13581,6 +14048,99 @@
             "type": "string"
           }
         }
+      },
+      "LocalInferenceNode": {
+        "type": "object",
+        "required": [
+          "engine",
+          "status"
+        ],
+        "properties": {
+          "engine": {
+            "type": "string",
+            "enum": [
+              "omlx",
+              "ollama",
+              "openai-compat"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "online",
+              "degraded",
+              "offline"
+            ]
+          },
+          "model_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[a-zA-Z0-9._:/@-]+$"
+          },
+          "tg_tps": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0
+          },
+          "pp_tps": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0
+          },
+          "ttft_ms": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0
+          },
+          "kv_cache_hit_ratio": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "memory_mb": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0
+          },
+          "active_streams": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "baseline_tg_tps": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "One local inference node probe (oMLX / Ollama / OpenAI-compatible localhost)."
+      },
+      "LocalInferenceReport": {
+        "type": "object",
+        "required": [
+          "read_at",
+          "nodes"
+        ],
+        "properties": {
+          "read_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalInferenceNode"
+            },
+            "maxItems": 16
+          }
+        },
+        "description": "Local inference telemetry across discovered localhost nodes."
       },
       "Metrics": {
         "type": "object",
@@ -13986,6 +14546,67 @@
           },
           "capture": {
             "$ref": "#/components/schemas/ControlRod.Records.Capture"
+          }
+        }
+      },
+      "ProviderPause": {
+        "type": "object",
+        "required": [
+          "provider_id",
+          "paused",
+          "paused_at",
+          "auto_resume_at_reset"
+        ],
+        "properties": {
+          "provider_id": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "paused_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "auto_resume_at_reset": {
+            "type": "boolean"
+          },
+          "resets_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ProviderPauseRequest": {
+        "type": "object",
+        "properties": {
+          "auto_resume_at_reset": {
+            "type": "boolean"
+          },
+          "resets_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ProviderUnpauseResponse": {
+        "type": "object",
+        "required": [
+          "provider_id",
+          "paused"
+        ],
+        "properties": {
+          "provider_id": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
           }
         }
       },
@@ -15325,6 +15946,48 @@
           }
         }
       },
+      "UsageCostSummary": {
+        "type": "object",
+        "required": [
+          "source",
+          "currency"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "codexbar"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD"
+            ]
+          },
+          "today_usd": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0
+          },
+          "last_30d_usd": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0
+          },
+          "cache_read_ratio": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "Numeric spend summary reported by CodexBar cost probe; never includes prompts or tokens."
+      },
       "UsageEngine": {
         "type": "object",
         "required": [
@@ -15344,6 +16007,55 @@
           "version": {
             "type": "string",
             "pattern": "^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$"
+          }
+        }
+      },
+      "UsageLimitSnapshotPoint": {
+        "type": "object",
+        "required": [
+          "provider_id",
+          "window_id",
+          "used_percent",
+          "recorded_at"
+        ],
+        "properties": {
+          "provider_id": {
+            "type": "string"
+          },
+          "window_id": {
+            "type": "string",
+            "enum": [
+              "five_hour",
+              "seven_day",
+              "seven_day_opus",
+              "seven_day_sonnet",
+              "daily",
+              "weekly",
+              "monthly",
+              "primary",
+              "secondary",
+              "tertiary"
+            ]
+          },
+          "used_percent": {
+            "type": "number",
+            "format": "double"
+          },
+          "window_minutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "resets_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -15367,7 +16079,13 @@
             "items": {
               "$ref": "#/components/schemas/UsageProvider"
             },
-            "maxItems": 24
+            "maxItems": 32
+          },
+          "cost_summary": {
+            "$ref": "#/components/schemas/UsageCostSummary"
+          },
+          "local_inference": {
+            "$ref": "#/components/schemas/LocalInferenceReport"
           }
         },
         "description": "The claim payload for usage limits."
@@ -15394,6 +16112,18 @@
             "items": {
               "$ref": "#/components/schemas/UsageProvider"
             }
+          },
+          "cost_summary": {
+            "$ref": "#/components/schemas/UsageCostSummary"
+          },
+          "local_inference": {
+            "$ref": "#/components/schemas/LocalInferenceReport"
+          },
+          "paused_providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderPause"
+            }
           }
         }
       },
@@ -15408,7 +16138,7 @@
           "id": {
             "type": "string",
             "pattern": "^[a-z0-9-]{1,32}$",
-            "description": "A harness id from the API's allowlist (Claude Code, Codex, Gemini CLI, Antigravity, Cursor, Copilot, opencode, Grok, Amp, Kiro, Factory Droid, Windsurf, Kilo, Warp, and others)."
+            "description": "A harness id from the API's allowlist (Claude Code, Codex, Gemini CLI, Antigravity, Cursor, Copilot, opencode, Grok, Amp, Kiro, Factory Droid, Windsurf, Kilo, Warp, OpenRouter, Vertex AI, Bedrock, DeepSeek, Qwen, Kimi, Ollama, Perplexity, and others)."
           },
           "source": {
             "type": "string",

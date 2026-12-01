@@ -15,8 +15,11 @@ export async function renderPage(node: ReactNode) {
   const root = createRootRoute();
   const page = createRoute({ getParentRoute: () => root, path: "/", component: () => <>{node}</> });
   const pkg = createRoute({ getParentRoute: () => root, path: "/packages/$id", component: () => <p>package</p> });
+  const inbox = createRoute({ getParentRoute: () => root, path: "/inbox", component: () => <p>inbox</p> });
+  const agents = createRoute({ getParentRoute: () => root, path: "/agents", component: () => <p>agents</p> });
+  const plant = createRoute({ getParentRoute: () => root, path: "/plant", component: () => <p>plant</p> });
   const router = createRouter({
-    routeTree: root.addChildren([page, pkg]),
+    routeTree: root.addChildren([page, pkg, inbox, agents, plant]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
   await router.load();

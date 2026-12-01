@@ -313,6 +313,7 @@ export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "POST /captures",
   "GET /repos",
   "POST /repos/materialize",
+  "GET /control-room/summary",
 ]);
 
 /** True when the request carries the command-line token and asks for a route it opens. */

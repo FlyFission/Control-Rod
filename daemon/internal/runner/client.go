@@ -144,12 +144,15 @@ func (e *OutdatedError) Error() string { return e.Message }
 // stop ladder), from which the control plane sizes budget reservations.
 type ClaimRequest struct {
 	// ClaimProtocol is the claim exchange version this daemon speaks.
-	ClaimProtocol      int                 `json:"claim_protocol"`
-	SupportsCheckouts  bool                `json:"supports_checkouts"`
-	Runtimes           []string            `json:"runtimes"`
-	RuntimeStatus      []RuntimeStatus     `json:"runtime_status,omitempty"`
-	RunCeilingSeconds  int                 `json:"run_ceiling_seconds,omitempty"`
-	SubscriptionReport *SubscriptionReport `json:"subscription_report,omitempty"`
+	ClaimProtocol     int  `json:"claim_protocol"`
+	SupportsCheckouts bool `json:"supports_checkouts"`
+	// SupportsReasoningEffort says this daemon reads a job's reasoning_effort, so the control
+	// plane may send it. An older daemon leaves it out and is sent none.
+	SupportsReasoningEffort bool                `json:"supports_reasoning_effort"`
+	Runtimes                []string            `json:"runtimes"`
+	RuntimeStatus           []RuntimeStatus     `json:"runtime_status,omitempty"`
+	RunCeilingSeconds       int                 `json:"run_ceiling_seconds,omitempty"`
+	SubscriptionReport      *SubscriptionReport `json:"subscription_report,omitempty"`
 	// UsageLimits is what each CLI reports about its subscription windows. It never holds a token.
 	UsageLimits *UsageLimitsReport `json:"usage_limits,omitempty"`
 	// AgentUpdates is nil until the startup update check finishes; then always sent, even empty.
@@ -169,7 +172,7 @@ func (c *Client) ClaimWithUsage(ctx context.Context, runtimes []string, status [
 	if runtimes == nil {
 		runtimes = []string{}
 	}
-	req := ClaimRequest{ClaimProtocol: ClaimProtocol, SupportsCheckouts: checkoutCustodySupported(), Runtimes: runtimes, RuntimeStatus: status, RunCeilingSeconds: int((runCeiling + time.Second - 1) / time.Second), SubscriptionReport: report, UsageLimits: usage}
+	req := ClaimRequest{ClaimProtocol: ClaimProtocol, SupportsCheckouts: checkoutCustodySupported(), SupportsReasoningEffort: true, Runtimes: runtimes, RuntimeStatus: status, RunCeilingSeconds: int((runCeiling + time.Second - 1) / time.Second), SubscriptionReport: report, UsageLimits: usage}
 	if len(updates) > 0 {
 		list := append([]AgentUpdate{}, updates[0].List...)
 		req.AgentUpdates = &list
@@ -204,6 +207,7 @@ func (c *Client) ClaimWithUsage(ctx context.Context, runtimes []string, status [
 			_ = json.Unmarshal(raw, &ids)
 			return nil, &UndecodableJobError{RunID: ids.Run.ID, ClaimToken: ids.Claim.Token, Err: err}
 		}
+		job.Run.ReasoningEffort = job.ReasoningEffort
 		return &job, nil
 	case http.StatusConflict:
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

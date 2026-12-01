@@ -30,7 +30,10 @@ function jobSchemaDigest(): string {
  * daemon/internal/runner/client.go together. Either way, record the new digest here.
  */
 const PINNED: Record<number, string> = {
-  1: "adf3b6f63938be44cb8ef44f57d60eff6daba878c0e1e41fcab47962daf937a2",
+  // Repinned after main added reasoning_effort and the practice fields to the Job. Version 1 stays:
+  // reasoning_effort goes only to a daemon that sends supports_reasoning_effort, and practice work
+  // only to a daemon that offers a practice runtime, so a version 1 daemon never sees either.
+  1: "b92fcebcd8a5121bfc2d7f8a15fa7c877336f98bfcf0169ae852f4423bb46a25",
 };
 
 describe("claim protocol", () => {

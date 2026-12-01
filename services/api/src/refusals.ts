@@ -41,6 +41,7 @@ export const REASONS: Record<string, Reason> = {
   "signed-out": r("You are not signed in.", "Sign in with your passkey."),
   unauthorized: r("This route is for the runner daemon and needs its token.", "Call it from the daemon, which holds the token."),
   "cross-origin": r("The request did not come from the Control Rod app, so it was refused to protect your session.", "Make the change from the Control Rod app itself."),
+  "invalid-host": r("The request Host header is not an allowed local or configured Control Rod host, so it was refused to guard against DNS rebinding.", "Open Control Rod on localhost or add your host to CONTROLROD_ALLOWED_HOSTS."),
   "not-a-member": r("This passkey belongs to no member of the organization.", "Ask an administrator to enroll you, then register with their invitation."),
   "not-registered": r("No passkey is registered yet.", "Register a passkey first."),
   "registration-refused": r("The passkey registration was refused.", "Register again with an administrator's invitation, or add a passkey to your own account by signing with one you hold."),
@@ -90,6 +91,9 @@ export const REASONS: Record<string, Reason> = {
   // Workspace project preferences and archive.
   "mode-immutable": r("The project's engineering mode is fixed after creation.", "Create a project in the engineering mode you need."),
   "pending-signatures": r("Work in this project is waiting for verification or signature.", "Resolve the outstanding reviews before archiving the project."),
+  "practice-only": r("The practice agents work only on the practice project.", "Pick a real agent for this project, or try the practice run from Setup."),
+  "practice-fixed": r("The practice project keeps its sample, its agents and its settings.", "Make a project of your own for real work."),
+  "practice-not-started": r("There is no practice project yet.", "Start the practice run from Setup. It needs your passkey, as any new project does."),
 
   // Markings and disclosure.
   "lowering-needs-change-request": r("Lowering a data lane is a declassification.", "Propose a declassification; a person with lane authority approves it with a passkey."),
@@ -215,6 +219,7 @@ export const REASONS: Record<string, Reason> = {
   "invalid-clearance": r("Clearance requires target and authorizer_id.", "Provide a valid target and retry."),
   "invalid-application": r("Application requires external_ref and artifact_digest.", "Provide external_ref and artifact_digest."),
   "verdict-not-accepted": r("Outfall clearance cannot be issued for a rejected verdict.", "Submit an accepted verdict before issuing clearance."),
+  "invalid-scope": r("The workflow scope or target id is not valid.", "Use project, package, or default as the scope with a matching non-empty id."),
 
   // The server itself.
   error: r("Something went wrong on the server.", "The cause is in the server log; try again once it is fixed."),

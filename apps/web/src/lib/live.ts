@@ -2,8 +2,175 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client.js";
 import type { CrEvent } from "../api/types.js";
+import { createEventCoalescer } from "./eventCoalescer.js";
 import { isScramEvent, markScram } from "./scramTiming.js";
 export const LIVE_GAP_EVENT = "cr:live-gap";
+
+/**
+ * Full set of top-level TanStack Query keys invalidated on unknown/unmapped event types so new
+ * backend events never silently go stale.
+ */
+export const ALL_LIVE_QUERY_KEYS = [
+  "packages",
+  "office",
+  "inbox",
+  "metrics",
+  "events",
+  "captures",
+  "views",
+  // What the viewer may do changes with decisions, qualifications and pins.
+  "actions",
+  "admin",
+  "runtimes",
+  "subscriptions",
+  "roster",
+  "usage",
+  "active-runs",
+  "run-events",
+  "office-figures",
+  "scrams",
+  "scram",
+  "person-verifications",
+  "records-head",
+  "scram-preview",
+] as const;
+
+export interface RunActivityFrame {
+  runId: string;
+  packageId: string;
+  maxSeq: number;
+}
+
+const RUN_TERMINAL_EVENTS = new Set([
+  "run.finished",
+  "run.failed",
+  "run.stopped",
+  "run.lost",
+  "run.reconciled",
+  "run.late-completion",
+]);
+
+/**
+ * Maps a committed SSE event to the minimal set of TanStack Query keys it affects.
+ * Unknown or unmapped event types fall back to the full key list so screens never silently go stale.
+ */
+export function scopedInvalidationKeys(ev: CrEvent): readonly (readonly unknown[])[] {
+  const keys: (readonly unknown[])[] = [];
+  const type = typeof ev.type === "string" ? ev.type : "";
+  const subject = typeof ev.subject === "string" ? (ev.subject.split("/")[0] ?? ev.subject) : undefined;
+  const pkg = typeof (ev.data as { package?: unknown } | undefined)?.package === "string"
+    ? ((ev.data as { package: string }).package)
+    : undefined;
+
+  if (type === "run.label") {
+    if (pkg) {
+      keys.push(["package", pkg]);
+      if (subject) {
+        keys.push(["run-events", pkg, subject]);
+        keys.push(["run-transcript", pkg, subject]);
+      }
+    } else if (subject) {
+      keys.push(["package", subject]);
+    }
+    keys.push(["active-runs"], ["office"], ["office-figures"]);
+    return keys;
+  }
+
+  if (type.startsWith("scram.")) {
+    if (pkg) keys.push(["package", pkg]);
+    for (const k of ["scrams", "scram", "scram-preview", "packages", "office", "office-figures", "inbox", "actions", "active-runs", "events", "records-head"]) {
+      keys.push([k]);
+    }
+    return keys;
+  }
+
+  if (type.startsWith("run.")) {
+    if (pkg) {
+      keys.push(["package", pkg], ["preparation", pkg]);
+      if (subject) {
+        keys.push(["run", pkg, subject], ["run-events", pkg, subject], ["run-transcript", pkg, subject]);
+      }
+    } else if (subject) {
+      keys.push(["package", subject]);
+    }
+    for (const k of ["packages", "office", "office-figures", "inbox", "active-runs", "actions", "events", "metrics", "usage", "records-head"]) {
+      keys.push([k]);
+    }
+    return keys;
+  }
+
+  if (type.startsWith("package.") || type.startsWith("decision.") || type === "output.mismatch") {
+    if (subject) keys.push(["package", subject], ["preparation", subject]);
+    for (const k of ["packages", "office", "office-figures", "inbox", "actions", "events", "metrics", "active-runs", "records-head", "views"]) {
+      keys.push([k]);
+    }
+    return keys;
+  }
+
+  if (type.startsWith("preparation.")) {
+    if (subject) keys.push(["package", subject], ["preparation", subject]);
+    for (const k of ["packages", "office", "office-figures", "inbox", "actions", "events", "records-head"]) {
+      keys.push([k]);
+    }
+    return keys;
+  }
+
+  if (type.startsWith("capture.")) {
+    for (const k of ["captures", "packages", "office", "office-figures", "inbox", "actions", "events", "records-head"]) {
+      keys.push([k]);
+    }
+    return keys;
+  }
+
+  if (type.startsWith("budget.")) {
+    for (const k of ["usage", "office", "office-figures", "inbox", "actions", "admin", "events", "records-head"]) {
+      keys.push([k]);
+    }
+    return keys;
+  }
+
+  if (type.startsWith("chain.")) {
+    keys.push(["records-head"], ["events"]);
+    return keys;
+  }
+
+  if (
+    type.startsWith("member.") ||
+    type.startsWith("signer-qualification.") ||
+    type.startsWith("delegation.") ||
+    type.startsWith("authenticator-credential.") ||
+    type.startsWith("person-verification.")
+  ) {
+    for (const k of ["roster", "admin", "actions", "person-verifications", "events", "records-head"]) {
+      keys.push([k]);
+    }
+    return keys;
+  }
+
+  if (
+    type.startsWith("project.") ||
+    type.startsWith("repo-binding.") ||
+    type.startsWith("policy-set.") ||
+    type.startsWith("sandbox-policy.") ||
+    type.startsWith("machine.") ||
+    type.startsWith("organization.") ||
+    type.startsWith("setup.") ||
+    type.startsWith("admin.") ||
+    type.startsWith("runs.") ||
+    type.startsWith("marking.")
+  ) {
+    for (const k of ["admin", "actions", "runtimes", "subscriptions", "packages", "office", "views", "events", "records-head"]) {
+      keys.push([k]);
+    }
+    return keys;
+  }
+
+  // Conservative fallback for unknown/unmapped event types.
+  if (subject) keys.push(["package", subject], ["preparation", subject]);
+  if (pkg && pkg !== subject) keys.push(["package", pkg], ["preparation", pkg]);
+  for (const k of ALL_LIVE_QUERY_KEYS) keys.push([k]);
+  return keys;
+}
 
 /**
  * What the page knows about the event stream. "connecting" is before the first open: nothing is claimed
@@ -71,7 +238,7 @@ export function useLiveEvents(enabled: boolean): void {
   useEffect(() => {
     if (!enabled || typeof EventSource === "undefined") return;
     const source = new EventSource(api.streamUrl(lastEventId));
-    const subjects = new Set<string>();
+    const pendingKeys = new Map<string, readonly unknown[]>();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stall: ReturnType<typeof setTimeout> | undefined;
     let recovering = false;
@@ -133,41 +300,38 @@ export function useLiveEvents(enabled: boolean): void {
       if (!recovering) void recover();
     };
 
+    const queueKey = (queryKey: readonly unknown[]) => {
+      pendingKeys.set(JSON.stringify(queryKey), queryKey);
+    };
+
     const flush = () => {
       timer = undefined;
-      for (const s of subjects) {
-        void qc.invalidateQueries({ queryKey: ["package", s] });
-        // Preparation is edited and confirmed on its own key; nothing else refreshes it.
-        void qc.invalidateQueries({ queryKey: ["preparation", s] });
-      }
-      subjects.clear();
-      for (const key of [
-        "packages",
-        "office",
-        "inbox",
-        "metrics",
-        "events",
-        "captures",
-        "views",
-        // What the viewer may do changes with decisions, qualifications and pins.
-        "actions",
-        "admin",
-        "runtimes",
-        "subscriptions",
-        "roster",
-        "usage",
-        "active-runs",
-        "run-events",
-        "office-figures",
-        "scrams",
-        "scram",
-        "person-verifications",
-        "records-head",
-        "scram-preview",
-      ]) {
-        void qc.invalidateQueries({ queryKey: [key] });
+      const batch = [...pendingKeys.values()];
+      pendingKeys.clear();
+      for (const queryKey of batch) {
+        void qc.invalidateQueries({ queryKey });
       }
     };
+
+    const activityCoalescer = createEventCoalescer<RunActivityFrame>({
+      onFlush: (frames) => {
+        const seen = new Map<string, { packageId: string; runId: string }>();
+        for (const frame of frames) {
+          seen.set(`${frame.packageId}\0${frame.runId}`, { packageId: frame.packageId, runId: frame.runId });
+        }
+        for (const { packageId, runId } of seen.values()) {
+          void qc.invalidateQueries({ queryKey: ["run-transcript", packageId, runId] });
+          void qc.invalidateQueries({ queryKey: ["run-events", packageId, runId] });
+          void qc.invalidateQueries({ queryKey: ["package", packageId] });
+        }
+        void qc.invalidateQueries({ queryKey: ["active-runs"] });
+        void qc.invalidateQueries({ queryKey: ["office"] });
+        void qc.invalidateQueries({ queryKey: ["office-figures"] });
+      },
+      onOverflow: () => {
+        void qc.invalidateQueries();
+      },
+    });
 
     const onMessage = (msg: MessageEvent<string>) => {
       alive(msg);
@@ -175,15 +339,30 @@ export function useLiveEvents(enabled: boolean): void {
         const ev = JSON.parse(msg.data) as CrEvent;
         // The 1 s SCRAM budget starts here (dev builds log it; see lib/scramTiming.ts).
         if (isScramEvent(ev.type)) markScram("received");
-        if (typeof ev.subject === "string")
-          subjects.add(ev.subject.split("/")[0] ?? ev.subject);
-        // Run events name the run as their subject and carry the package in their data.
-        const pkg = (ev.data as { package?: unknown } | undefined)?.package;
-        if (typeof pkg === "string") subjects.add(pkg);
+        if (typeof ev.type === "string" && RUN_TERMINAL_EVENTS.has(ev.type)) {
+          // Drain any pending run-activity batch before/alongside terminal invalidation so final state
+          // is never overwritten by an older in-flight transcript fetch.
+          activityCoalescer.flushNow();
+        }
+        for (const queryKey of scopedInvalidationKeys(ev)) queueKey(queryKey);
       } catch {
-        // A message that is not an event still means something changed.
+        // A message that is not an event still means something changed: fall back conservatively.
+        for (const key of ALL_LIVE_QUERY_KEYS) queueKey([key]);
       }
       if (timer === undefined) timer = setTimeout(flush, 300);
+    };
+
+    const onRunActivity = (msg: MessageEvent<string>) => {
+      // Ephemeral frame: keep stream alive without touching lastEventId.
+      alive();
+      try {
+        const frame = JSON.parse(msg.data) as Partial<RunActivityFrame>;
+        if (typeof frame.runId === "string" && typeof frame.packageId === "string" && typeof frame.maxSeq === "number") {
+          activityCoalescer.push({ runId: frame.runId, packageId: frame.packageId, maxSeq: frame.maxSeq });
+        }
+      } catch {
+        // Ignore malformed ephemeral frame; safety-net polling covers it.
+      }
     };
 
     // The browser's own retry sends the last event id, and a Reconnect opens a new stream with
@@ -211,8 +390,10 @@ export function useLiveEvents(enabled: boolean): void {
     source.addEventListener("error", onError);
     source.addEventListener("message", onMessage);
     source.addEventListener("event", onMessage as EventListener);
+    source.addEventListener("run-activity", onRunActivity as EventListener);
     return () => {
       closed = true;
+      activityCoalescer.dispose();
       if (timer !== undefined) clearTimeout(timer);
       if (stall !== undefined) clearTimeout(stall);
       source.close();

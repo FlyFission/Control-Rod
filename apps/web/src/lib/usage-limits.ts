@@ -1,4 +1,5 @@
-import type { UsageProvider, UsageWindow } from "../api/types.js";
+import type { LocalInferenceReport, UsageProvider, UsageWindow } from "../api/types.js";
+import { vendorFamily } from "./vendor.js";
 
 /** Plain words for the control room's usage module. Pure functions: the clock is always passed in. */
 
@@ -21,6 +22,14 @@ export const PROVIDER_NAMES: Record<UsageProvider["id"], string> = {
   mistral: "Mistral Vibe",
   zed: "Zed",
   devin: "Devin",
+  openrouter: "OpenRouter",
+  vertexai: "Vertex AI",
+  bedrock: "Bedrock",
+  deepseek: "DeepSeek",
+  qwen: "Qwen",
+  kimi: "Kimi",
+  ollama: "Ollama",
+  perplexity: "Perplexity",
 };
 
 /** The display name of any provider id; an id this table does not know is shown as sent. */
@@ -157,6 +166,34 @@ export function runsOutBefore(w: UsageWindow, r: Reading): number | null {
   return early >= 60_000 ? early : null;
 }
 
+/**
+ * Projected milliseconds until exhaustion from now (or null if depleted / unknown / not burning).
+ * When a window is already refused or 0% left, returns 0.
+ */
+export function projectedExhaustionMs(w: UsageWindow, r: Reading): number | null {
+  if (r.stale) return null;
+  if (r.state === "rejected" || r.left <= 0) return 0;
+  if (r.timeLeft === null || r.paceLeftMs === null || !w.window_minutes) return null;
+  const windowMs = w.window_minutes * 60_000;
+  const elapsed = windowMs - r.paceLeftMs;
+  if (elapsed < windowMs * 0.05 || w.used_percent <= 0) return null;
+  return Math.max(0, (r.left / w.used_percent) * elapsed);
+}
+
+/**
+ * Burn-rate multiplier relative to an even-pace budget (1.0x = on pace, >1.0x = burning faster than time).
+ * Null when window length or elapsed time is too short to estimate.
+ */
+export function burnRateRatio(w: UsageWindow, r: Reading): number | null {
+  if (r.stale || r.timeLeft === null || r.paceLeftMs === null || !w.window_minutes) return null;
+  const windowMs = w.window_minutes * 60_000;
+  const elapsed = windowMs - r.paceLeftMs;
+  const elapsedFrac = elapsed / windowMs;
+  if (elapsedFrac < 0.05 || w.used_percent <= 0) return null;
+  const usedFrac = w.used_percent / 100;
+  return usedFrac / elapsedFrac;
+}
+
 export interface Lowest {
   provider: UsageProvider;
   window: UsageWindow;
@@ -206,3 +243,138 @@ export function orderProviders(providers: UsageProvider[], now: number): UsagePr
   });
   return keyed.map((k) => k.p);
 }
+
+/**
+ * Soonest to run out: orders providers by shortest projected time to exhaustion (already-depleted
+ * first, then shortest projected exhaustion ms among ahead-of-pace or active windows, then lowest
+ * reserve, then name).
+ */
+export function sortBySoonestToRunOut(providers: UsageProvider[], now: number, readAt?: string | null): UsageProvider[] {
+  const soonestFor = (p: UsageProvider): number => {
+    let best = Infinity;
+    for (const w of p.windows) {
+      const r = readWindow(w, now, windowObservedAt(w, p, readAt));
+      if (r.stale) continue;
+      if (r.state === "rejected" || r.left <= 0) return 0;
+      const proj = projectedExhaustionMs(w, r);
+      if (proj !== null && proj < best) best = proj;
+    }
+    return best;
+  };
+  const keyed = providers.map((p) => ({
+    p,
+    soonest: soonestFor(p),
+    ...providerReserve(p, now),
+    name: providerName(p.id),
+  }));
+  keyed.sort((a, b) => {
+    if (a.soonest !== b.soonest) return a.soonest - b.soonest;
+    const la = a.left ?? Infinity;
+    const lb = b.left ?? Infinity;
+    if (la !== lb) return la - lb;
+    return a.name.localeCompare(b.name);
+  });
+  return keyed.map((k) => k.p);
+}
+
+export interface CouncilReadiness {
+  /** Distinct vendor families (or standalone providers when no family alias) with live, non-exhausted, unpaused capacity. */
+  readyFamilies: string[];
+  /** Distinct vendor families among reporting providers. */
+  totalFamilies: number;
+  /** Whether two independent vendor families are available (required for independent author/checker verification). */
+  independentReady: boolean;
+  /** Whether an on-site local generator (oMLX / Ollama) is online. */
+  localOnline: boolean;
+  /** Plain-English summary of council readiness. */
+  summary: string;
+}
+
+const PROVIDER_FAMILY_EXT: Record<string, string> = {
+  gemini: "Google",
+  agy: "Google",
+  vertexai: "Google",
+  grok: "xAI",
+  copilot: "GitHub",
+  cursor: "Cursor",
+  deepseek: "DeepSeek",
+  qwen: "Qwen",
+  kimi: "Moonshot",
+  mistral: "Mistral",
+  ollama: "Local",
+};
+
+function familyOf(id: string): string {
+  return vendorFamily(id) ?? PROVIDER_FAMILY_EXT[id] ?? id;
+}
+
+/**
+ * Evaluates independent vendor-family margin across reporting providers (plus paused state) and local generator status.
+ */
+export function councilReadiness(
+  providers: UsageProvider[],
+  now: number,
+  options?: { pausedIds?: ReadonlySet<string>; localInference?: LocalInferenceReport | null },
+): CouncilReadiness {
+  const paused = options?.pausedIds ?? new Set<string>();
+  const reporting = providers.filter((p) => p.source !== "none" && p.windows.length > 0);
+  const allFamilies = new Set<string>();
+  const readySet = new Set<string>();
+
+  for (const p of reporting) {
+    const fam = familyOf(p.id);
+    allFamilies.add(fam);
+    if (paused.has(p.id)) continue;
+    const live = p.windows.map((w) => readWindow(w, now, windowObservedAt(w, p))).filter((r) => !r.stale);
+    if (live.length === 0) continue;
+    const depleted = live.some((r) => r.state === "rejected" || r.left <= 0);
+    if (!depleted) readySet.add(fam);
+  }
+
+  const localOnline = (options?.localInference?.nodes ?? []).some((n) => n.status === "online");
+  const readyFamilies = [...readySet];
+  const independentReady = readyFamilies.length >= 2;
+
+  let summary: string;
+  if (reporting.length === 0) {
+    summary = localOnline
+      ? "Awaiting provider telemetry; on-site generator online"
+      : "Awaiting provider readings";
+  } else if (readyFamilies.length === 0) {
+    summary = localOnline
+      ? "All cloud reserves depleted — on-site generator online"
+      : "No independent cloud family has reserve left";
+  } else if (readyFamilies.length === 1) {
+    summary = localOnline
+      ? `Single family (${readyFamilies[0]}) + local generator online`
+      : `Margin low: only ${readyFamilies[0]} has reserve (need 2 families for independent check)`;
+  } else {
+    summary = `${readyFamilies.length} independent families ready${localOnline ? " + local generator online" : ""}`;
+  }
+
+  return {
+    readyFamilies,
+    totalFamilies: allFamilies.size,
+    independentReady,
+    localOnline,
+    summary,
+  };
+}
+
+/**
+ * True when at least one reporting provider has live readings and EVERY live provider is depleted
+ * (either rejected or 0% remaining on at least one live window).
+ */
+export function allReservesDepleted(providers: UsageProvider[], now: number): boolean {
+  const reporting = providers.filter((p) => p.source !== "none" && p.windows.length > 0);
+  let sawLive = false;
+  for (const p of reporting) {
+    const live = p.windows.map((w) => readWindow(w, now, windowObservedAt(w, p))).filter((r) => !r.stale);
+    if (live.length === 0) continue;
+    sawLive = true;
+    const depleted = live.some((r) => r.state === "rejected" || r.left <= 0);
+    if (!depleted) return false;
+  }
+  return sawLive;
+}
+

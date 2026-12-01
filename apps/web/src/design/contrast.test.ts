@@ -15,6 +15,7 @@ const files = {
   "office.css": read("../features/office/office.css"),
   "board.css": read("../features/board/board.css"),
   "screens.css": read("../pages/screens.css"),
+  "control-room.css": read("../pages/control-room.css"),
   "agents.css": read("../components/agents.css"),
   "shell.css": read("../components/shell.css"),
 };
@@ -44,6 +45,26 @@ describe("text contrast", () => {
 
   it("keeps text on its own fill at AA", () => {
     expect(ratio(tokens["accent-ink"]!, tokens["accent"]!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps [data-contrast=\"high\"] tokens at AAA for text and AA+ for states", () => {
+    const hcMatch = /\[data-contrast="high"\]\s*\{([^{}]*)\}/.exec(tokensCss);
+    expect(hcMatch).not.toBeNull();
+    const hc: Record<string, string> = { ...tokens };
+    for (const m of hcMatch![1]!.matchAll(/--([a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{3,6})\s*;/g)) {
+      hc[m[1]!] = m[2]!;
+    }
+    for (const name of ["text", "text-2", "muted", "needs", "stuck"]) {
+      for (const g of GROUNDS) {
+        expect(ratio(hc[name]!, hc[g]!), `high-contrast --${name} on --${g}`).toBeGreaterThanOrEqual(7);
+      }
+    }
+    for (const name of ["accent", "changed", "done", "idle"]) {
+      for (const g of GROUNDS) {
+        expect(ratio(hc[name]!, hc[g]!), `high-contrast --${name} on --${g}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    expect(ratio(hc["accent-ink"]!, hc["accent"]!)).toBeGreaterThanOrEqual(7);
   });
 
   const grounds = GROUNDS.map((g) => tokens[g]!);

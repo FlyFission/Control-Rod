@@ -31,6 +31,7 @@ import { WORK_LANES_SQL } from "./migrations/027-work-lanes.js";
 import { SIGNING_POLICY_SQL } from "./migrations/028-signing-policy.js";
 import { WORKFLOW_SPECS_SQL } from "./migrations/029-workflow-specs.js";
 import { CONTROL_ROOM_V2_SQL } from "./migrations/030-control-room-v2.js";
+import { EVENT_SUBJECT_INDEX_SQL } from "./migrations/031-event-subject-index.js";
 export const MIGRATIONS = [
   { version: "000-legacy-baseline", sql: SCHEMA },
   { version: "001-preparation", sql: PREPARATION_SQL },
@@ -63,6 +64,7 @@ export const MIGRATIONS = [
   { version: "028-signing-policy", sql: SIGNING_POLICY_SQL },
   { version: "029-workflow-specs", sql: WORKFLOW_SPECS_SQL },
   { version: "030-control-room-v2", sql: CONTROL_ROOM_V2_SQL },
+  { version: "031-event-subject-index", sql: EVENT_SUBJECT_INDEX_SQL },
 ] as const;
 
 /** Transactional, ordered and checksum-locked. Unknown newer migrations refuse startup. */

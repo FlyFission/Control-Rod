@@ -14,7 +14,8 @@ it("binds a reported eligible model without weakening the grade gate", () => {
   const reported = ["default", "gpt-5-codex", "claude-haiku-4-5", "claude-opus-4-6"];
   expect(defaultCheckerModel("claude", "general-service", reported)).toBe("claude-haiku-4-5");
   expect(defaultCheckerModel("claude", "safety", reported)).toBe("claude-opus-4-6");
-  expect(defaultCheckerModel("opencode", "general-service", reported)).toBeUndefined();
+  expect(defaultCheckerModel("opencode", "general-service", reported)).toBe("opencode-go/glm-5.3");
+  expect(defaultCheckerModel("ollama", "general-service", reported)).toBeUndefined();
 });
 
 it("admits a chosen checker model only through the same registry and grade filter as the default", () => {
@@ -174,6 +175,10 @@ describe("spoofed checks", () => {
       "gemini-4-neon-high", "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-xhigh",
       "gpt-5-codex", "gpt-5.6-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol",
       "grok-4.5", "grok-4.6", "grok-4.7", "grok-4.7-build-fast",
+      "opencode-go/deepseek-v4-pro", "opencode-go/deepseek-v4.1-flash",
+      "opencode-go/glm-5.2", "opencode-go/glm-5.3", "opencode-go/glm-5.3-flash",
+      "opencode-go/kimi-k3", "opencode-go/mimo-v2.6-pro",
+      "opencode-go/minimax-m3", "opencode-go/minimax-m3.1-flash", "opencode-go/qwen3.8-max",
     ]);
   });
 });

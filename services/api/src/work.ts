@@ -913,6 +913,7 @@ function runtimeName(provider: unknown): string {
   if (p === "openai" || p === "codex") return "codex";
   if (p === "agy" || p === "antigravity" || p === "gemini-cli") return "agy";
   if (p === "grok" || p === "xai" || p === "grok-cli") return "grok";
+  if (p === "opencode" || p === "opencode-go") return "opencode";
   return p;
 }
 

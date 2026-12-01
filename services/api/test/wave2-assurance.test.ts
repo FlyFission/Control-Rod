@@ -31,11 +31,12 @@ describe("Wave 2 multi-CLI assurance and O6 quorum", () => {
   it("verifyO6CheckerQuorum enforces distinct vendor families and 2-of-2 for safety", () => {
     expect(distinctFamily("claude", "claude")).toBe(false);
     expect(distinctFamily("claude", "grok")).toBe(true);
-    // OpenCode and Ollama can serve any vendor's model, so they never count as a distinct family.
-    expect(distinctFamily("claude", "opencode")).toBe(false);
+    expect(distinctFamily("claude", "opencode")).toBe(true);
+    // Ollama can serve any vendor's model, so it never counts as a distinct family.
     expect(distinctFamily("claude", "ollama")).toBe(false);
     expect(distinctFamily("unknown-cli", "codex")).toBe(false);
-    expect(verifyO6CheckerQuorum("claude", ["codex", "opencode"], "safety").ok).toBe(false);
+    expect(verifyO6CheckerQuorum("claude", ["codex", "ollama"], "safety").ok).toBe(false);
+    expect(verifyO6CheckerQuorum("claude", ["codex", "opencode"], "safety").ok).toBe(true);
     expect(verifyO6CheckerQuorum("claude", ["claude"], "standard").ok).toBe(false);
     expect(verifyO6CheckerQuorum("claude", ["codex"], "standard").ok).toBe(true);
     expect(verifyO6CheckerQuorum("claude", ["codex"], "safety").ok).toBe(false);
@@ -43,14 +44,14 @@ describe("Wave 2 multi-CLI assurance and O6 quorum", () => {
   });
 
   it("harnessName names the Wave 2 runtimes, which do not count until they can run", () => {
-    for (const r of ["opencode", "ollama"]) {
-      expect(harnessName(r)).toBe(r);
-      expect(countedProvider(r)).toBe(false);
-    }
-    // Antigravity and Grok CLI run confined on macOS, so their pre-checks count.
+    expect(harnessName("ollama")).toBe("ollama");
+    expect(countedProvider("ollama")).toBe(false);
+    // Antigravity, Grok CLI, and OpenCode Go run confined on macOS, so their pre-checks count.
     expect(harnessName("antigravity")).toBe("agy");
     expect(countedProvider("agy")).toBe(true);
     expect(harnessName("xai")).toBe("grok");
     expect(countedProvider("grok")).toBe(true);
+    expect(harnessName("opencode-go")).toBe("opencode");
+    expect(countedProvider("opencode")).toBe(true);
   });
 });

@@ -87,6 +87,8 @@ const PROVIDER_ALIASES: Record<string, string> = {
   google: "agy",
   antigravity: "agy",
   agy: "agy",
+  opencode: "opencode",
+  "opencode-go": "opencode",
   fake: "fake",
 };
 

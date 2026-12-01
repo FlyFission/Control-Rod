@@ -17,20 +17,20 @@ import { getObject, recordObject, transition } from "./workbench.js";
 
 const ROLES = ["intake", "author", "pre-check"] as const;
 /**
- * Runtimes an organization can pin. OpenCode and Ollama join this list when the daemon can confine
- * them; until then the daemon lists them as not ready and starts none. Antigravity and Grok CLI
- * joined with their confinement on macOS (change records agy-seat, grok-seat).
+ * Runtimes an organization can pin. Ollama joins this list when the daemon can confine it; until
+ * then the daemon lists it as not ready and starts none. Antigravity, Grok CLI, and OpenCode Go
+ * joined with their confinement on macOS (change records agy-seat, grok-seat, opencode-go-seat).
  */
-export const PINNABLE = ["claude", "codex", "agy", "grok"];
+export const PINNABLE = ["claude", "codex", "agy", "grok", "opencode"];
 
 /**
  * Runtimes the daemon can start confined, in the order an unspecified author seat is filled. The
  * claim offers no other runtime a daemon lists. The fake runtime is added where tests use it.
  */
-export const RUNNABLE = ["claude", "codex", "agy", "grok"];
+export const RUNNABLE = ["claude", "codex", "agy", "grok", "opencode"];
 
 /** Order for an unspecified checker seat. */
-export const CHECKER_ORDER = ["codex", "claude", "agy", "grok"];
+export const CHECKER_ORDER = ["codex", "claude", "agy", "grok", "opencode"];
 
 /**
  * The test-only fake runtime is claimed and picked only where CONTROLROD_ALLOW_FAKE=1, the switch

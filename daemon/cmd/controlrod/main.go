@@ -59,6 +59,9 @@ func main() {
 	case "grok-bridge":
 		// Hidden: the daemon starts it for a Grok CLI run (change record grok-seat).
 		os.Exit(runner.GrokBridgeMain(os.Args[2:], os.Stdout, os.Stderr))
+	case "opencode-bridge":
+		// Hidden: the daemon starts it for an OpenCode Go run (change record opencode-go-seat).
+		os.Exit(runner.OpenCodeBridgeMain(os.Args[2:], os.Stdout, os.Stderr))
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)

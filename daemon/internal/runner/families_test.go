@@ -28,7 +28,7 @@ func TestModelsJSONHoldsTheOneVendorFamilyTable(t *testing.T) {
 			t.Errorf("model %s runs on %s, which has no family in models.json", m.ID, m.Harness)
 		}
 	}
-	for _, multi := range []string{RuntimeOpenCode, RuntimeOllama} {
+	for _, multi := range []string{RuntimeOllama} {
 		if _, ok := reg.Families[multi]; ok {
 			t.Errorf("%s can serve any vendor's model and must have no fixed family", multi)
 		}
@@ -38,7 +38,7 @@ func TestModelsJSONHoldsTheOneVendorFamilyTable(t *testing.T) {
 func TestRuntimeFamilyResolvesAliasesThroughTheTable(t *testing.T) {
 	for alias, want := range map[string]string{
 		"anthropic": "Anthropic", " Claude ": "Anthropic", "openai": "OpenAI",
-		"codex": "OpenAI", "opencode": "", "ollama": "", "nobody": "",
+		"codex": "OpenAI", "opencode": "OpenCode-Go", "opencode-go": "OpenCode-Go", "ollama": "", "nobody": "",
 	} {
 		if got := RuntimeFamily(alias); got != want {
 			t.Errorf("RuntimeFamily(%q) = %q, want %q", alias, got, want)

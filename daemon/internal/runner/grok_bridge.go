@@ -83,10 +83,10 @@ type grokBridgeConfig struct {
 
 func (c *grokBridgeConfig) termHome() string { return filepath.Join(c.RunHome, grokTermDir) }
 
-// bridgeExeIndex is where launch by digest puts the verified grok path in a bridge command: just
+// bridgeExeIndex is where launch by digest puts the verified CLI path in a bridge command: just
 // after the "--" that ends the bridge's own arguments. It is 0 for any other command.
 func bridgeExeIndex(args []string) int {
-	if len(args) < 4 || args[1] != grokBridgeCommand {
+	if len(args) < 4 || (args[1] != grokBridgeCommand && args[1] != opencodeBridgeCommand) {
 		return 0
 	}
 	if i := slices.Index(args, "--"); i > 0 && i+1 < len(args) {

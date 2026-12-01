@@ -47,7 +47,7 @@ export function harnessName(provider: string): string {
   if (p === "anthropic" || p === "claude" || p === "claude-code") return "claude";
   if (p === "openai" || p === "codex") return "codex";
   if (p === "xai" || p === "grok" || p === "grok-cli") return "grok";
-  if (p === "opencode") return "opencode";
+  if (p === "opencode" || p === "opencode-go") return "opencode";
   if (p === "agy" || p === "antigravity" || p === "gemini-cli") return "agy";
   if (p === "ollama" || p === "local-ollama") return "ollama";
   return p;
@@ -55,10 +55,11 @@ export function harnessName(provider: string): string {
 
 export function countedProvider(provider: unknown): boolean {
   const n = harnessName(String(provider ?? ""));
-  // OpenCode and Ollama are named above but not counted: they have no registered models and the
-  // daemon does not start them yet, so a pre-check on one cannot count. Antigravity and Grok CLI
-  // count with the models models.json registers for them (change records agy-seat, grok-seat).
-  return n === "claude" || n === "codex" || n === "agy" || n === "grok";
+  // Ollama is named above but not counted: it has no registered models and the daemon does not
+  // start it yet, so a pre-check on one cannot count. Antigravity, Grok CLI, and OpenCode Go
+  // count with the models models.json registers for them (change records agy-seat, grok-seat,
+  // opencode-go-seat).
+  return n === "claude" || n === "codex" || n === "agy" || n === "grok" || n === "opencode";
 }
 
 /** A probe can order eligible checker models. The registry remains the admission authority. */

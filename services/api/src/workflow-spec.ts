@@ -221,6 +221,7 @@ export function normalizeAgentVendor(agent: string | null | undefined): string |
   if (trimmed === "openai" || trimmed === "codex") return "codex";
   if (trimmed === "xai" || trimmed === "grok") return "grok";
   if (trimmed === "google" || trimmed === "gemini" || trimmed === "agy" || trimmed === "antigravity") return "agy";
+  if (trimmed === "opencode" || trimmed === "opencode-go") return "opencode";
   return trimmed;
 }
 

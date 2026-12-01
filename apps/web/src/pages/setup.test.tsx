@@ -70,7 +70,7 @@ describe("agent rows", () => {
     expect(codex.status).toBe("Installed and signed in, but Control Rod won't give it work yet. Codex 0.171.0 is not a qualified version.");
     expect(rows.find((r) => r.info.id === "claude")!.state).toBe("ready");
     expect(rows.find((r) => r.info.id === "grok")!.state).toBe("not-found");
-    expect(rows.find((r) => r.info.id === "opencode")!.state).toBe("not-yet");
+    expect(rows.find((r) => r.info.id === "opencode")!.state).toBe("not-found");
   });
 
   it("does not repeat \"installed\" when the daemon's reason already opens with it", () => {
@@ -236,9 +236,9 @@ describe("first-run setup", () => {
     api();
     await renderPage(<Setup />);
     const later = await screen.findByText(/^Not available yet:/);
-    for (const name of ["OpenCode", "Local model (Ollama)"]) expect(later.textContent).toContain(name);
-    for (const name of ["Antigravity", "Grok CLI"]) expect(later.textContent).not.toContain(name);
-    expect(screen.queryByText("OpenCode", { selector: "li *" })).toBeNull();
+    expect(later.textContent).toContain("Local model (Ollama)");
+    for (const name of ["Antigravity", "Grok CLI", "OpenCode Go"]) expect(later.textContent).not.toContain(name);
+    expect(screen.queryByText("Local model (Ollama)", { selector: "li *" })).toBeNull();
   });
 
   it("shows agents that are not installed without a seat switch, with the install step (RUN-2)", async () => {

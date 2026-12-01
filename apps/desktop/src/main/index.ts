@@ -1,0 +1,453 @@
+// Control Rod desktop shell entrypoint (Electron main process).
+// Patterned on anomalyco/opencode (MIT) desktop shell architecture.
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, screen, shell, type MenuItemConstructorOptions } from "electron";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { crashRecoveryAction } from "./crash-recovery.js";
+import { installIpcSenderGuard } from "./ipc-guard.js";
+import { DesktopLifecycle, type LifecycleState } from "./lifecycle.js";
+import { DesktopNotifier, type DesktopNotificationPayload } from "./notifications.js";
+import { DesktopTrayController } from "./tray.js";
+import {
+  attachWindowBoundsPersistence,
+  loadWindowBounds,
+  MIN_WINDOW_HEIGHT,
+  MIN_WINDOW_WIDTH,
+  WINDOW_BOUNDS_FILENAME,
+} from "./window-bounds.js";
+
+const mainDir = dirname(fileURLToPath(import.meta.url));
+const desktopPkgDir = resolve(mainDir, "..", "..");
+
+function resolveRuntimeRoot(): string {
+  if (app.isPackaged) {
+    return join(process.resourcesPath, "app-runtime");
+  }
+  return resolve(desktopPkgDir, "..", "..");
+}
+
+function resolveDaemonBin(runtimeRoot: string): string | undefined {
+  if (!app.isPackaged) return undefined;
+  const binName = process.platform === "win32" ? "controlrod.exe" : "controlrod";
+  const candidate = join(runtimeRoot, "bin", binName);
+  return existsSync(candidate) ? candidate : undefined;
+}
+
+function resolveLoadingHtml(): string {
+  return join(desktopPkgDir, "renderer", "loading.html");
+}
+
+function resolvePreloadScript(): string {
+  return join(mainDir, "..", "preload", "index.cjs");
+}
+
+function resolveIconPath(): string {
+  return join(desktopPkgDir, "assets", "icon.png");
+}
+
+app.setName("Control Rod");
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  const runtimeRoot = resolveRuntimeRoot();
+  const daemonBin = resolveDaemonBin(runtimeRoot);
+  let mainWindow: BrowserWindow | null = null;
+  let currentUrl: string | null = null;
+  let isQuitting = false;
+
+  const focusWindow = (route?: string): void => {
+    const safeRoute = route && route.startsWith("/") ? route : undefined;
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      mainWindow = createMainWindow();
+      if (currentUrl) {
+        void mainWindow.loadURL(safeRoute ? new URL(safeRoute, currentUrl).toString() : currentUrl);
+      }
+      return;
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    if (safeRoute) {
+      if (safeRoute === "/inbox") {
+        mainWindow.webContents.send("cr:open-inbox", safeRoute);
+      } else if (currentUrl) {
+        void mainWindow.loadURL(new URL(safeRoute, currentUrl).toString());
+      }
+    }
+  };
+
+  const notifier = new DesktopNotifier(
+    {
+      isSupported: () => Notification.isSupported(),
+      create: (opts) => new Notification(opts),
+    },
+    (route) => focusWindow(route),
+  );
+
+  const trayController = new DesktopTrayController({
+    getControlPlaneUrl: () => currentUrl,
+    onOpenRoute: (route) => focusWindow(route),
+    notifier,
+  });
+
+  const pushState = (state: LifecycleState): void => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send("cr:status", state);
+  };
+
+  const lifecycle = new DesktopLifecycle({
+    runtimeRoot,
+    packaged: app.isPackaged,
+    nodeExecPath: app.isPackaged ? process.execPath : "node",
+    ...(daemonBin ? { daemonBin } : {}),
+    onStateChange: (state) => {
+      pushState(state);
+      if (state.phase === "ready") {
+        currentUrl = state.url;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          void mainWindow.loadURL(state.url);
+        }
+        void trayController.refresh();
+      } else if (state.phase === "stopping" || state.phase === "error") {
+        currentUrl = null;
+        void trayController.refresh();
+      }
+    },
+  });
+
+  let lastCrashReloadAt: number | null = null;
+
+  function isLocalControlRodUrl(target: string): boolean {
+    if (!currentUrl) return false;
+    try {
+      const targetUrl = new URL(target);
+      if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") return false;
+      const appUrl = new URL(currentUrl);
+      return targetUrl.origin === appUrl.origin;
+    } catch {
+      return false;
+    }
+  }
+
+  function isLoadingHtmlUrl(target: string): boolean {
+    try {
+      const parsed = new URL(target);
+      if (parsed.protocol !== "file:") return false;
+      return resolve(fileURLToPath(parsed)) === resolve(resolveLoadingHtml());
+    } catch {
+      return false;
+    }
+  }
+
+  function isAllowedAppUrl(target: string): boolean {
+    return isLocalControlRodUrl(target) || isLoadingHtmlUrl(target);
+  }
+
+  function isExternalHttpUrl(target: string): boolean {
+    try {
+      const parsed = new URL(target);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+
+  function createMainWindow(): BrowserWindow {
+    const iconPath = resolveIconPath();
+    const boundsFile = join(app.getPath("userData"), WINDOW_BOUNDS_FILENAME);
+    const initialBounds = loadWindowBounds(boundsFile, screen.getAllDisplays(), screen.getPrimaryDisplay());
+    const win = new BrowserWindow({
+      title: "Control Rod",
+      width: initialBounds.width,
+      height: initialBounds.height,
+      ...(initialBounds.x !== undefined && initialBounds.y !== undefined
+        ? { x: initialBounds.x, y: initialBounds.y }
+        : {}),
+      minWidth: MIN_WINDOW_WIDTH,
+      minHeight: MIN_WINDOW_HEIGHT,
+      backgroundColor: "#0A0A0C",
+      show: false,
+      ...(existsSync(iconPath) ? { icon: iconPath } : {}),
+      webPreferences: {
+        preload: resolvePreloadScript(),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+
+    const disposeBounds = attachWindowBoundsPersistence(win, { filePath: boundsFile });
+
+    win.once("ready-to-show", () => {
+      win.show();
+    });
+
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (isExternalHttpUrl(url)) {
+        void shell.openExternal(url);
+      }
+      return { action: "deny" };
+    });
+
+    win.webContents.on("will-attach-webview", (event) => {
+      event.preventDefault();
+    });
+
+    win.webContents.on("will-navigate", (event, url) => {
+      if (isAllowedAppUrl(url)) return;
+      event.preventDefault();
+      if (isExternalHttpUrl(url)) {
+        void shell.openExternal(url);
+      }
+    });
+
+    win.webContents.on("will-redirect", (details) => {
+      if (isAllowedAppUrl(details.url)) return;
+      details.preventDefault();
+      if (details.isMainFrame && isExternalHttpUrl(details.url)) {
+        void shell.openExternal(details.url);
+      }
+    });
+
+    win.webContents.on("will-frame-navigate", (details) => {
+      if (isAllowedAppUrl(details.url)) return;
+      details.preventDefault();
+      if (details.isMainFrame && isExternalHttpUrl(details.url)) {
+        void shell.openExternal(details.url);
+      }
+    });
+
+    win.webContents.on("render-process-gone", (_event, details) => {
+      const now = Date.now();
+      const action = crashRecoveryAction(details.reason, now, lastCrashReloadAt);
+      if (action === "ignore") return;
+      if (action === "reload") {
+        lastCrashReloadAt = now;
+        if (!win.isDestroyed()) {
+          win.webContents.reload();
+        }
+        return;
+      }
+      void dialog
+        .showMessageBox(win, {
+          type: "error",
+          title: "Control Rod Renderer Crashed",
+          message: "The Control Rod window stopped responding repeatedly.",
+          detail: `Renderer exited (${details.reason}). Reload the window or quit Control Rod.`,
+          buttons: ["Reload", "Quit"],
+          defaultId: 0,
+          cancelId: 1,
+        })
+        .then(({ response }) => {
+          if (response === 0) {
+            lastCrashReloadAt = Date.now();
+            if (!win.isDestroyed()) {
+              win.webContents.reload();
+            }
+          } else {
+            app.quit();
+          }
+        })
+        .catch(() => {
+          app.quit();
+        });
+    });
+
+    win.on("closed", () => {
+      disposeBounds();
+      if (mainWindow === win) {
+        mainWindow = null;
+      }
+    });
+
+    return win;
+  }
+
+  function buildAppMenu(): void {
+    const isMac = process.platform === "darwin";
+    const template: MenuItemConstructorOptions[] = [
+      ...(isMac
+        ? [
+            {
+              label: app.name,
+              submenu: [
+                { role: "about" as const },
+                { type: "separator" as const },
+                {
+                  label: "Open in Browser",
+                  accelerator: "CmdOrCtrl+Shift+O",
+                  click: () => {
+                    if (currentUrl) void shell.openExternal(currentUrl);
+                  },
+                },
+                { type: "separator" as const },
+                { role: "hide" as const },
+                { role: "hideOthers" as const },
+                { role: "unhide" as const },
+                { type: "separator" as const },
+                { role: "quit" as const },
+              ],
+            },
+          ]
+        : []),
+      {
+        label: "Edit",
+        submenu: [
+          { role: "undo" },
+          { role: "redo" },
+          { type: "separator" },
+          { role: "cut" },
+          { role: "copy" },
+          { role: "paste" },
+          { role: "selectAll" },
+        ],
+      },
+      {
+        label: "View",
+        submenu: [
+          { role: "reload" },
+          { role: "forceReload" },
+          { role: "toggleDevTools" },
+          { type: "separator" },
+          { role: "resetZoom" },
+          { role: "zoomIn" },
+          { role: "zoomOut" },
+          { type: "separator" },
+          { role: "togglefullscreen" },
+        ],
+      },
+      {
+        label: "Window",
+        submenu: [
+          { role: "minimize" },
+          { role: "zoom" },
+          ...(!isMac
+            ? [
+                { type: "separator" as const },
+                {
+                  label: "Open in Browser",
+                  accelerator: "CmdOrCtrl+Shift+O",
+                  click: () => {
+                    if (currentUrl) void shell.openExternal(currentUrl);
+                  },
+                },
+              ]
+            : []),
+          { role: "close" },
+        ],
+      },
+    ];
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  }
+
+  installIpcSenderGuard(ipcMain, {
+    getActiveWebContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
+    isAllowedUrl: (url) => isAllowedAppUrl(url),
+    onRejected: (channel, reason) => {
+      console.warn(`[desktop] rejected IPC on "${channel}": ${reason}`);
+    },
+  });
+
+  ipcMain.handle("cr:get-status", () => lifecycle.getState());
+  ipcMain.handle("cr:retry-start", async () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      await mainWindow.loadFile(resolveLoadingHtml());
+    }
+    void lifecycle.start();
+  });
+  ipcMain.handle("cr:notify", (_event, payload: DesktopNotificationPayload) => {
+    if (!payload || typeof payload.title !== "string" || typeof payload.body !== "string") {
+      return false;
+    }
+    return notifier.notify(payload);
+  });
+  ipcMain.handle("cr:close-notification", () => {
+    notifier.close();
+  });
+  ipcMain.handle("cr:tray-get-state", () => trayController.getState());
+  ipcMain.handle("cr:tray-refresh", () => trayController.refresh());
+  ipcMain.handle("cr:tray-open-route", (_event, route: unknown) => {
+    const safeRoute = typeof route === "string" && route.startsWith("/") ? route : "/control-room";
+    trayController.openRouteFromPopover(safeRoute);
+  });
+
+  app.on("second-instance", () => {
+    focusWindow();
+  });
+
+  app.on("activate", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      mainWindow = createMainWindow();
+      if (currentUrl) {
+        void mainWindow.loadURL(currentUrl);
+      } else {
+        void mainWindow.loadFile(resolveLoadingHtml());
+      }
+    } else {
+      focusWindow();
+    }
+  });
+
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin") {
+      app.quit();
+    }
+  });
+
+  // While an owned stop is in progress every further quit (a second Cmd+Q, Dock > Quit, a signal)
+  // is held, so the stop always finishes, including the forced step and the shared-memory cleanup.
+  // Only the app.exit(0) after the stop ends the app. The window shows the calm stopping screen
+  // meanwhile, since the daemon may take a while to let running agents save their results.
+  let stopInProgress = false;
+  const beginStop = (): void => {
+    stopInProgress = true;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      void mainWindow.loadFile(resolveLoadingHtml()).catch(() => undefined);
+    }
+    void lifecycle.stop().finally(() => {
+      app.exit(0);
+    });
+  };
+  app.on("before-quit", (event) => {
+    if (stopInProgress) {
+      event.preventDefault();
+      return;
+    }
+    if (isQuitting) return;
+    isQuitting = true;
+    notifier.close();
+    trayController.dispose();
+    if (!lifecycle.ownsServices()) return;
+    event.preventDefault();
+    beginStop();
+  });
+
+  const handleSignal = () => {
+    if (stopInProgress || isQuitting) return;
+    isQuitting = true;
+    notifier.close();
+    trayController.dispose();
+    beginStop();
+  };
+  process.on("SIGINT", handleSignal);
+  process.on("SIGTERM", handleSignal);
+
+  void app.whenReady().then(async () => {
+    if (process.platform === "darwin" && app.dock) {
+      const iconPath = resolveIconPath();
+      if (existsSync(iconPath)) {
+        const icon = nativeImage.createFromPath(iconPath);
+        if (!icon.isEmpty()) app.dock.setIcon(icon);
+      }
+    }
+
+    buildAppMenu();
+    trayController.start();
+    mainWindow = createMainWindow();
+    await mainWindow.loadFile(resolveLoadingHtml());
+    void lifecycle.start();
+  });
+}

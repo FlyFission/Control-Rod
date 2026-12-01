@@ -6,7 +6,7 @@
 - R-04: a capture that used to pass is now refused (bad lane, bad source, text over 20,000, more than 20 files, damaged base64). Each refusal says what to change; before, such captures were silently changed.
 - R-05: accepting a seal's own origin lets a forged seal through. The origin must be https on the RP ID or one of its subdomains, or http on localhost; the signed authenticator data still binds the RP ID, and the seal must still be recorded in the chain with its key.
 - R-06: page reads skip a needed sweep. The read-only check mirrors each step of `sweepLost`, and the timer sweep is unchanged.
-- R-07: migration 029 may collide with another branch's 029. Whoever merges second renumbers.
+- R-07: migration 029 may collide with another branch's 029. Whoever merges second renumbers. Main took 029 (workflow specs) and 030 (Control Room v2) first, so this index is migration 031.
 - Trust surface: `spec/` gains additive models only, no major version. No kernel, policy, workflow or ADR file changes.
 
 ## Selected mode

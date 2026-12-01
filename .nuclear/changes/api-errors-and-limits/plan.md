@@ -4,7 +4,7 @@
 2. Body limits and preauth hooks in `app.ts`; plain size and JSON refusals; new refusal codes in `refusals.ts`.
 3. Shared capture contract in `spec/work.tsp`, `pnpm spec`, `captureRequest` and `createCapture` in `work.ts`, page limits from the generated JSON.
 4. Kernel status map in `work.ts`; fake runtime gate in `runtimes.ts`, test harness and live e2e stack set `CONTROLROD_ALLOW_FAKE=1`.
-5. Smaller fixes: `base64.ts`, model aliases, `repos.ts` git errors and collisions, `seals.ts` origin, `sweep-check.ts`, migration 029 and lock, `workspace-projects.ts` backup, web `passkeyErrors.ts`, `scripts/lib/cards.mjs`.
+5. Smaller fixes: `base64.ts`, model aliases, `repos.ts` git errors and collisions, `seals.ts` origin, `sweep-check.ts`, migration 031 and lock, `workspace-projects.ts` backup, web `passkeyErrors.ts`, `scripts/lib/cards.mjs`.
 6. Update tests whose expected codes changed on purpose; add `test/api-errors-limits.test.ts`, web and script tests.
 7. Typecheck, related API suites, the full API suite once, web and script tests, repo gates. The owner decides on merge.
 

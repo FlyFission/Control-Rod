@@ -12,7 +12,7 @@
 | Slug collisions refused with what holds the folder (API-13) | `repos.ts` folderTaken | `repos-materialize.test.ts` |
 | Seals verify after a port change (API-14) | `seals.ts` sealedOrigin | "still verifies a seal once the app answers at another port" |
 | Page reads do not take sweep locks needlessly (API-16) | `sweep-check.ts`, `app.ts` sweepForRead | `budgets.test.ts`, `supervision.test.ts`, `office.test.ts` |
-| Event subject index (API-17) | migration 029 | "indexes events by subject and type", migration lock and preservation tests |
+| Event subject index (API-17) | migration 031 | "indexes events by subject and type", migration lock and preservation tests |
 | Kernel denials as 409 or 422 (API-18) | `work.ts` KERNEL_STATUS | updated status expectations in the suites |
 | Fake runtime gated (API-19) | `runtimes.ts` fakeAllowed, withFake | "the test-only fake runtime" |
 | Strict completion base64 (API-21) | `base64.ts`, `work.ts` applyCompletion | "decodes only canonical base64" |

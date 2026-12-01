@@ -5,8 +5,8 @@ export const EVENT_SUBJECT_INDEX_SQL = `
 create index if not exists events_subject_type on events ((body->>'subject'), (body->>'type'), seq);
 `;
 
-/** Reverses 029 for the migration preservation tests. */
+/** Reverses 031 for the migration preservation tests. */
 export const EVENT_SUBJECT_INDEX_DOWN_SQL = `
 drop index if exists events_subject_type;
-delete from schema_migrations where version = '029-event-subject-index';
+delete from schema_migrations where version = '031-event-subject-index';
 `;

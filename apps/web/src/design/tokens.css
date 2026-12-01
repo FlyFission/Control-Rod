@@ -90,3 +90,26 @@
  * must then reach 4.5:1 on every surface (--line included) in that look, which
  * apps/web/scripts/check-contrast.mjs computes and src/design/contrast.test.ts enforces.
  */
+
+/*
+ * High-Contrast Instrument Mode: terminal-inspired crisp black surfaces, sharp 1px rules,
+ * and WCAG AAA text/amber/red tokens scoped to the control room container.
+ */
+[data-contrast="high"] {
+  --ground: #020408;
+  --surface: #05080f;
+  --panel: #0a101c;
+  --line: #2a3b52;
+  --line-2: #5a7496;
+  --text: #ffffff;
+  --text-2: #eef6ff;
+  --muted: #c8daee;
+  --accent: #38f7ff;
+  --accent-ink: #001417;
+  --accent-dim: #1cd6e4;
+  --needs: #ffd059;
+  --stuck: #ff9494;
+  --changed: #ffd070;
+  --done: #5effba;
+  --idle: #b4c6d8;
+}

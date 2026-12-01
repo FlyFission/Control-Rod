@@ -22,8 +22,9 @@ import {
 } from "./auth.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
+import { extractAllowedHosts, isAllowedHostHeader } from "./host-guard.js";
 import { command } from "./commands/executor.js";
-import { bus, eventPosition, listEvents, verifyOrganizationEvents } from "./events.js";
+import { RUN_ACTIVITY_EVENT, type RunActivityNotice, bus, eventPosition, listEvents, verifyOrganizationEvents } from "./events.js";
 import { verificationEvidence } from "./preparation/results.js";
 import { grantRoutes } from "./preparation/grant-routes.js";
 import { preparationRoutes } from "./preparation/routes.js";
@@ -42,9 +43,10 @@ import { usageView } from "./budgets.js";
 import { recordSubscriptionReport, subscriptionView } from "./subscriptions.js";
 import { RUNNABLE, withFake } from "./runtimes.js";
 import { sweepNeeded } from "./sweep-check.js";
-import { recordUsageLimits, usageLimitsView } from "./usage-limits.js";
+import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { listWorkspaceProjects } from "./workspace-projects.js";
+import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
 import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, bundledThemes, callerFor, needsBootstrap, runAdmin } from "./admin.js";
 import { DEFAULT_HARDWARE_FORMATS, currentPolicySet, currentQualification } from "./tenancy.js";
@@ -90,6 +92,7 @@ import {
   publishAccepted,
   resumePublishing,
 } from "./work.js";
+import { notifySignOff } from "./sign-off-status.js";
 import { activeRuns, activeRunSummaries, requireOwnedRun, runDetail, runEvents, runLogLines, type RunEventQuery } from "./run-reads.js";
 import { runOutputPreview, runOutputs } from "./run-outputs.js";
 import type { updateNoticeFor } from "./update-notice.js";
@@ -188,6 +191,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // Accepted work bound to a repository checkout opens its draft pull request after the accept commits.
   const resumePullRequests = opts.publishPullRequests ?? process.env.CONTROLROD_PUBLISH_PULL_REQUESTS !== "0";
   if (resumePullRequests) cfg.publish = (id, revision) => void publishAccepted(db, id, revision).catch((e) => console.error("[control-rod] pull request:", e));
+  cfg.signOff = (id, revision, reason, sha) => void notifySignOff(db, id, revision, reason, sha).catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
   const { db, auth } = opts;
   // A small body limit everywhere, so a request nobody signed in for is never read past 1 MB. The
   // few routes that take large bodies raise it for themselves and check who is asking in onRequest,
@@ -197,7 +201,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   if (resumePullRequests) app.addHook("onReady", async () => { void resumePublishing(db).catch((e) => console.error("[control-rod] pull request:", e)); });
   const parseJson = app.getDefaultJsonParser("error", "error");
   app.removeContentTypeParser("application/json");
-  app.addContentTypeParser("application/json", { parseAs: "buffer" }, (_req, body, done) => {
+  app.addContentTypeParser("application/json", { parseAs: "buffer" }, (req, body, done) => {
     let raw: string;
     try {
       raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body as Buffer);
@@ -205,13 +209,17 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       done(Object.assign(new Error("The request body is not valid UTF-8 text"), { statusCode: 400, refusalCode: "not-json" }));
       return;
     }
-    try {
-      validateRawJson(raw);
-    } catch (e) {
-      done(Object.assign(new Error(canonicalJsonProblem(e)), { statusCode: 400, refusalCode: "not-json" }));
-      return;
+    // Telemetry reports on /runner/claim carry non-integer measurements (float64 percentages, USD,
+    // tok/s, ratios) from external tools like CodexBar and oMLX.
+    if (req.url !== "/runner/claim") {
+      try {
+        validateRawJson(raw);
+      } catch (e) {
+        done(Object.assign(new Error(canonicalJsonProblem(e)), { statusCode: 400, refusalCode: "not-json" }));
+        return;
+      }
     }
-    parseJson(_req, raw, done);
+    parseJson(req, raw, done);
   });
   app.register(cookie);
   app.setValidatorCompiler(({ schema }) => ajv.compile(schema));
@@ -245,6 +253,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // (same-site), so every state-changing request must show it came from this app. Runner routes
   // use the daemon's bearer token, which a browser never sends on its own, and skip the check.
   const allowedOrigins = new Set(auth.origins);
+  const allowedHosts = extractAllowedHosts(allowedOrigins, process.env.CONTROLROD_ALLOWED_HOSTS);
   const secureSessionCookie = auth.origins.some((o) => {
     try {
       const u = new URL(o);
@@ -257,6 +266,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (!reply.hasHeader("x-content-type-options")) reply.header("x-content-type-options", "nosniff");
     if (!reply.hasHeader("x-frame-options")) reply.header("x-frame-options", "DENY");
     if (!reply.hasHeader("referrer-policy")) reply.header("referrer-policy", "no-referrer");
+  });
+  app.addHook("onRequest", async (req) => {
+    const rawHost = req.headers.host;
+    const hostHeader = Array.isArray(rawHost) ? undefined : rawHost;
+    if (!isAllowedHostHeader(hostHeader, allowedHosts)) {
+      throw new Refusal(403, "invalid-host", "Refused: the Host header is not allowed for this Control Rod server");
+    }
   });
   app.addHook("onRequest", async (req) => {
     if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return;
@@ -448,6 +464,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   preparationRoutes(app, db, cfg, (req) => packageUser(req, (req.params as { id: string }).id), auth);
   repoRoutes(app, person);
   grantRoutes(app, db, cfg, (req) => packageUser(req, (req.params as { packageId: string }).packageId));
+  workflowRoutes(app, db, cfg.root, async (req) => callerFor(db, await person(req)));
 
   /* ---- workspace projects (audited project defaults & soft-archive) ---- */
   app.get("/workspace/projects", async (req) => {
@@ -839,6 +856,38 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     await callerFor(db, await person(req));
     return usageLimitsView(db);
   });
+  app.get<{ Querystring: { provider?: string; window?: string; hours?: string } }>("/usage/limits/history", async (req) => {
+    await callerFor(db, await person(req));
+    return usageLimitsHistory(db, req.query);
+  });
+  app.post<{ Params: { id: string }; Body: { auto_resume_at_reset?: boolean; resets_at?: string } }>("/usage/limits/providers/:id/pause", async (req) => {
+    await callerFor(db, await person(req));
+    return pauseUsageProvider(db, req.params.id, req.body);
+  });
+  app.delete<{ Params: { id: string } }>("/usage/limits/providers/:id/pause", async (req) => {
+    await callerFor(db, await person(req));
+    return unpauseUsageProvider(db, req.params.id);
+  });
+  app.get("/control-room/summary", async (req) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    await sweep();
+    const [scrams, box, runs] = await Promise.all([
+      activeScramsFor(db, caller.orgId, false),
+      inbox(db, cfg, user),
+      activeRunSummaries(db, caller.orgId),
+    ]);
+    const firstScram = scrams.scrams[0]?.scram as { scope?: string; drill?: boolean } | undefined;
+    return controlRoomSummary(db, caller.orgId, {
+      waitingOnYou: box.items.length,
+      activeRunsCount: runs.length,
+      scram: {
+        active: scrams.scrams.length > 0,
+        drill: Boolean(firstScram?.drill),
+        ...(firstScram?.scope ? { scope: firstScram.scope } : {}),
+      },
+    });
+  });
   app.get("/runs", async (req) => {
     const caller = await callerFor(db, await person(req));
     return activeRuns(db, caller.orgId);
@@ -922,7 +971,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     // Subscribe before reading the head, so nothing committed meanwhile is missed: any wakeup that
     // arrives before the head is known is honoured by the first drain.
     const onEvent = () => void drain();
+    const onRunActivity = (notice: RunActivityNotice) => {
+      if (!ready || closed || res.destroyed) return;
+      if (notice.orgId !== caller.orgId) return;
+      const payload = { runId: notice.runId, packageId: notice.packageId, maxSeq: notice.maxSeq };
+      res.write(`event: ${RUN_ACTIVITY_EVENT}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
     bus.on("event", onEvent);
+    bus.on(RUN_ACTIVITY_EVENT, onRunActivity);
     const ping = setInterval(() => {
       if (closed || res.destroyed) return;
       res.write(`event: heartbeat\ndata: ${JSON.stringify({ at: new Date().toISOString() })}\n\n`);
@@ -931,6 +987,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       closed = true;
       clearInterval(ping);
       bus.off("event", onEvent);
+      bus.off(RUN_ACTIVITY_EVENT, onRunActivity);
     };
     req.raw.on("close", cleanup);
     try {

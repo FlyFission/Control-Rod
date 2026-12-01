@@ -46,14 +46,37 @@ export function LogViewer({ title, summary, lines, onClose, live = false }: { ti
   );
 }
 
+/** Initial number of tail lines rendered in LogBody, and step size for "Show earlier lines". */
+export const LOG_TAIL_WINDOW = 500;
+
 /** The log itself, for the modal and for the side panel. */
 export function LogBody({ title, summary, lines, live = false }: { title: string; summary: React.ReactNode; lines: readonly string[]; live?: boolean }) {
   const endRef = useRef<HTMLDivElement>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [windowSize, setWindowSize] = useState(LOG_TAIL_WINDOW);
+  const [showAll, setShowAll] = useState(false);
   const problems = useMemo(() => problemLines(lines), [lines]);
   const problemSet = useMemo(() => new Set(problems), [problems]);
-  const shown = onlyProblems ? problems : lines.map((_, i) => i);
+
+  const { visible, hiddenCount } = useMemo(() => {
+    if (onlyProblems) {
+      if (showAll || problems.length <= windowSize) {
+        return { visible: problems, hiddenCount: 0 };
+      }
+      const start = problems.length - windowSize;
+      return { visible: problems.slice(start), hiddenCount: start };
+    }
+    if (showAll || lines.length <= windowSize) {
+      const all: number[] = new Array(lines.length);
+      for (let i = 0; i < lines.length; i++) all[i] = i;
+      return { visible: all, hiddenCount: 0 };
+    }
+    const start = lines.length - windowSize;
+    const tail: number[] = new Array(windowSize);
+    for (let i = 0; i < windowSize; i++) tail[i] = start + i;
+    return { visible: tail, hiddenCount: start };
+  }, [lines.length, onlyProblems, problems, showAll, windowSize]);
 
   const copy = async () => {
     try {
@@ -70,7 +93,17 @@ export function LogBody({ title, summary, lines, live = false }: { title: string
       <div className="log-viewer-summary">{summary}</div>
       <div className="log-viewer-bar">
         <label className="small">
-          <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} disabled={problems.length === 0} /> Only problem lines ({problems.length})
+          <input
+            type="checkbox"
+            checked={onlyProblems}
+            onChange={(e) => {
+              setOnlyProblems(e.target.checked);
+              setWindowSize(LOG_TAIL_WINDOW);
+              setShowAll(false);
+            }}
+            disabled={problems.length === 0}
+          />{" "}
+          Only problem lines ({problems.length})
         </label>
         <button type="button" className="btn ghost small" onClick={() => void copy()} disabled={lines.length === 0}>
           {copied ? "Copied" : "Copy log"}
@@ -87,13 +120,33 @@ export function LogBody({ title, summary, lines, live = false }: { title: string
         {lines.length === 0 ? (
           <p className="muted">No log lines yet.</p>
         ) : (
-          <ol className="log-viewer-lines">
-            {shown.map((i) => (
-              <li key={i} value={i + 1} data-problem={problemSet.has(i) || undefined}>
-                {lines[i]}
-              </li>
-            ))}
-          </ol>
+          <>
+            {hiddenCount > 0 && (
+              <div className="log-viewer-window-bar">
+                <button
+                  type="button"
+                  className="btn ghost small"
+                  onClick={() => setWindowSize((n) => n + LOG_TAIL_WINDOW)}
+                >
+                  Show earlier lines ({hiddenCount} remaining)
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost small"
+                  onClick={() => setShowAll(true)}
+                >
+                  Show all
+                </button>
+              </div>
+            )}
+            <ol className="log-viewer-lines">
+              {visible.map((i) => (
+                <li key={i} value={i + 1} data-problem={problemSet.has(i) || undefined}>
+                  {lines[i]}
+                </li>
+              ))}
+            </ol>
+          </>
         )}
         <div ref={endRef} />
       </div>

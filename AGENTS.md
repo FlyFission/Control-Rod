@@ -4,7 +4,7 @@ The short brief for anyone working here, agent or person. Load the files it poin
 
 ## Rules
 
-1. Start from a change record. Every change has one under `.nuclear/changes/<slug>/`; read it and the files it names first.
+1. Keep process to what protects approval. A change record under `.nuclear/changes/<slug>/` (and, for trust surfaces, the signature in rule 2) is needed only when a change touches how work gets approved, signed or trusted: trust surfaces, sign-in, decisions, signing policy, or what an agent may do on its own. Everything else is a normal pull request that merges on green CI. When a record exists for the area, read it first.
 2. Never edit trust surfaces without a human signature: the paths in `.github/CODEOWNERS`, listed in [docs/collaboration.md](docs/collaboration.md#who-reviews-what). While CODEOWNERS names one maintainer, that maintainer's recorded yes is the signature, on the terms in [docs/collaboration.md](docs/collaboration.md#sole-maintainer-sign-off).
 3. Contracts in `spec/` are the source of truth. Regenerate; never hand-edit generated code.
 4. Shipped code uses permissive licenses only. Never copy code from AGPL, GPL, SSPL, BSL, Elastic or source-available projects; port ideas from pattern notes.

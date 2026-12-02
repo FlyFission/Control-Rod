@@ -3665,8 +3665,8 @@ export interface components {
         PromptResult: {
             card_id: string;
             project_id: string;
-            /** @description True when the project's signed policy released the card on its own. */
-            started: boolean;
+            /** @description True when the project's signed policy is set to start cards on its own with a current signing passkey, and the card's lane is routine. Intake can still hold it for a person. */
+            expected_to_start: boolean;
         };
         ProviderPause: {
             provider_id: string;

@@ -4,8 +4,7 @@ import type { Db } from "./db/index.js";
 import { Refusal } from "./refusal.js";
 import { repoFolders } from "./repo-folders.js";
 import { localRepoName, materializeCheckout, removeWorktreeSafely, resolveSafeWorkspaceRoot, type HeldCheckout } from "./repos.js";
-import { policyOf, modeFor, ROUTINE_LANES } from "./signing-policy.js";
-import { currentCredential } from "./tenancy.js";
+import { policyOf, policyReleasesNow, ROUTINE_LANES } from "./signing-policy.js";
 import { createCapture, type WorkConfig } from "./work.js";
 import { type WorkspaceProjectView, listWorkspaceProjects, resolveWorkspaceMode } from "./workspace-projects.js";
 
@@ -125,7 +124,7 @@ export async function listLocalRepos(db: Db, orgId: string): Promise<LocalRepoVi
   return out.map(({ sort: _s, ...r }) => r);
 }
 
-export interface PromptResult { card_id: string; project_id: string; started: boolean }
+export interface PromptResult { card_id: string; project_id: string; expected_to_start: boolean }
 
 export interface PromptDeps {
   db: Db;
@@ -165,20 +164,18 @@ function locate(repoPath: unknown): { name: string; root: string } {
 }
 
 /**
- * Whether the card will go on its own once intake drafts it: the project has a signed policy that
- * releases cards, the passkey that signed it is still valid, the project is not Nuclear-grade, and
- * its lane is a routine one. These are the rules the release path itself applies (autoDecide,
- * governingPolicy, decideTx). A draft that intake finds high-consequence or Nuclear-grade is still
- * held for a person; that cannot be known before intake runs.
+ * A forecast, not a promise: the project's signed policy starts cards on its own with a current
+ * signing passkey (the shared rule the release path uses), and the project and lane pass a pre-screen
+ * for routine work (not Nuclear-grade, routine lane). The release itself happens after intake drafts
+ * the card and also looks at the draft's markings, consequence, the SCRAM gate and the kernel, so
+ * intake can still hold it for a person.
  */
-async function willRelease(db: Db, project: WorkspaceProjectView): Promise<boolean> {
+async function expectedToStart(db: Db, project: WorkspaceProjectView): Promise<boolean> {
   const r = await db.query<{ body: Record<string, unknown> }>("select body from projects where id = $1", [project.id]);
   const body = r.rows[0]?.body;
-  const policy = policyOf(body);
-  if (!policy || modeFor(policy, "release") !== "auto") return false;
+  // Pre-screen only (the real check is routinePackage on the drafted card).
   if (resolveWorkspaceMode(body ?? {}) === "nuclear-grade" || !ROUTINE_LANES.has(project.lane)) return false;
-  const cred = await currentCredential(db, policy.assertion.credential_id);
-  return Boolean(cred && !cred.revoked);
+  return policyReleasesNow(db, policyOf(body));
 }
 
 /** Adds a card for a task in a repository: its project, its own worktree and branch, and the capture. */
@@ -205,8 +202,8 @@ export async function submitPrompt(deps: PromptDeps, body: unknown): Promise<Pro
   try {
     const capture = await createCapture(deps.db, deps.cfg, deps.user, `${header}${text}`, deps.source, project.lane, checkout);
     // Cards go on their own only when the owner's signed policy releases them, and only once classified.
-    const started = capture.lane !== undefined && (await willRelease(deps.db, project));
-    return { card_id: capture.id, project_id: project.id, started };
+    const expected_to_start = capture.lane !== undefined && (await expectedToStart(deps.db, project));
+    return { card_id: capture.id, project_id: project.id, expected_to_start };
   } catch (e) {
     // Only a clear refusal means nothing owns the worktree just made; after a server error the card may exist.
     if (e instanceof Refusal && e.status >= 400 && e.status < 500) {

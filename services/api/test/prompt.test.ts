@@ -144,7 +144,7 @@ describe("POST /prompt", () => {
     expect(r.statusCode, r.body).toBe(201);
     const b = r.json();
     expect(b.project_id).toBe(projectId);
-    expect(b.started).toBe(true);
+    expect(b.expected_to_start).toBe(true);
     const cap = (await captures()).find((c) => c.id === b.card_id)!;
     expect(cap.text).toContain(`[project-id:${projectId}]`);
     expect(cap.text).toContain("Add a health check");
@@ -224,15 +224,15 @@ describe("POST /prompt", () => {
     expect(none.json().code).toBe("project-needs-passkey");
   });
 
-  it("started is false when the passkey that signed the project's policy is no longer valid", async () => {
+  it("expected_to_start is false when the passkey that signed the project's policy is no longer valid", async () => {
     gitRepo(join(drive, "app"));
     await saveFolders([drive]);
     const projectId = await makeProject("app", drive);
-    expect((await prompt(join(drive, "app"), "first")).json().started).toBe(true);
+    expect((await prompt(join(drive, "app"), "first")).json().expected_to_start).toBe(true);
     await h.admin.query("update projects set body = jsonb_set(body, '{signing_policy,assertion,credential_id}', '\"gone\"') where id = $1", [projectId]);
     const r = await prompt(join(drive, "app"), "second");
     expect(r.statusCode, r.body).toBe(201);
-    expect(r.json().started).toBe(false);
+    expect(r.json().expected_to_start).toBe(false);
   });
 
   it("a plain file called .git does not make a repository", async () => {

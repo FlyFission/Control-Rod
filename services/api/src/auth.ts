@@ -382,12 +382,14 @@ export function refreshSessionCookie(request: FastifyRequest, reply: FastifyRepl
 }
 
 /** Ends every session of the person this request signed in as, on every browser. Never anyone else's. */
-export async function endAllSessions(db: Db, user: string, reply: FastifyReply) {
+export async function endAllSessions(db: Db, request: FastifyRequest, user: string, reply: FastifyReply) {
+  touchedSessions.delete(request); // the reply clears the cookie; never set it again on the way out
   await command(db, "auth.session-end-all", (c) => c.query("delete from sessions where user_name = $1", [user]));
   reply.clearCookie(SESSION_COOKIE, { path: "/" });
 }
 
 export async function endSession(db: Db, request: FastifyRequest, reply: FastifyReply) {
+  touchedSessions.delete(request);
   const token = request.cookies[SESSION_COOKIE];
   if (token) await command(db, "auth.session-end", (c) => c.query("delete from sessions where token_hash = $1", [sha256(token)]));
   reply.clearCookie(SESSION_COOKIE, { path: "/" });
@@ -410,7 +412,12 @@ export async function sessionUser(db: Db, request: FastifyRequest): Promise<stri
   if (row.stale) {
     // Sliding expiry: a use pushes the end out. A failed write never fails the request.
     const pushed = await command(db, "auth.session-touch", (c) =>
-      c.query(`update sessions set expires_at = now() + interval '${SESSION_DAYS} days' where token_hash = $1 and expires_at > now()`, [sha256(token)]),
+      // The staleness test is repeated here, in the write itself, so concurrent requests write once an hour at most.
+      c.query(
+        `update sessions set expires_at = now() + interval '${SESSION_DAYS} days'
+          where token_hash = $1 and expires_at > now() and expires_at < now() + interval '${SESSION_DAYS} days' - interval '${SESSION_TOUCH_MINUTES} minutes'`,
+        [sha256(token)],
+      ),
     ).catch(() => null);
     if (pushed?.rowCount) touchedSessions.add(request);
   }

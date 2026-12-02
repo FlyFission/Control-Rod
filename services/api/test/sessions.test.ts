@@ -74,6 +74,20 @@ describe("sign out everywhere", () => {
     expect((await h.app.inject({ method: "GET", url: "/auth/session", headers: { cookie: carol } })).json()).toMatchObject({ signed_in: true, user: "carol" });
   });
 
+  it("clears the cookie, and does not set it again, when a stale session signs out (one or everywhere)", async () => {
+    for (const url of ["/auth/logout-all", "/auth/logout"]) {
+      const c = await logIn(h.app, benKey);
+      await setExpiry(c, new Date(Date.now() + 10 * DAY)); // stale: this use would push it out
+      const out = await h.app.inject({ method: "POST", url, headers: { cookie: c, origin: ORIGIN } });
+      expect(out.statusCode, out.body).toBe(200);
+      const cookies = out.cookies.filter((x) => x.name === "cr_session");
+      expect(cookies, url).toHaveLength(1);
+      expect(cookies[0]!.value, url).toBe("");
+      expect(String(out.headers["set-cookie"]), url).not.toMatch(/Max-Age=7776000/);
+      expect(await status(c), url).toBe(401);
+    }
+  });
+
   it("needs a session", async () => {
     const out = await h.app.inject({ method: "POST", url: "/auth/logout-all", headers: { origin: ORIGIN } });
     expect(out.statusCode).toBe(401);

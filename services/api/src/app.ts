@@ -469,7 +469,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return { registered: true, signed_in: true, user: ok.user };
   });
   app.post("/auth/logout-all", async (req, reply) => {
-    await endAllSessions(db, await person(req), reply);
+    await endAllSessions(db, req, await person(req), reply);
     return { registered: await isRegistered(db), signed_in: false };
   });
   app.post("/auth/logout", async (req, reply) => {

@@ -1,0 +1,14 @@
+document CSP header: default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+page text: Skip to content Control Rod + New change C PROJECTS + All Software WORK Today Board Inbox Plant Control room Packages AUDIT ▸ CONTROL / SETUP ▾ Setup Workflow Agents roster Policies O Owner Shortcuts
+preview buttons: 4
+viewer checks: {"docxText":"Styled heading\n\nBold blue italic text.\n\nCell A\n\n\t\n\nCell B","docxStyleElements":2,"docxHeadingColor":"rgb(17, 17, 17)","docxHeadingSize":"15px","pdfCanvases":2,"pdfTextLayer":"Hello PDF viewer","codeTokens":28,"leafletTiles":0,"leafletMap":true}
+tile responses: [] count 0
+violations: ["style-src-elem | inline | http://localhost:7391/assets/docx-preview-DaDgRjAT.js:21","style-src-elem | inline | http://localhost:7391/assets/docx-preview-DaDgRjAT.js:21","style-src-elem | inline | http://localhost:7391/assets/DocxView-CwlZMFfC.js:2","style-src-elem | inline | http://localhost:7391/assets/DocxView-CwlZMFfC.js:2","style-src-elem | inline | http://localhost:7391/assets/DocxView-CwlZMFfC.js:2","style-src-elem | inline | http://localhost:7391/assets/DocxView-CwlZMFfC.js:2"]
+console CSP messages: 6 [
+  "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-SSPP2Zs355HXyG7eVt0A+02S5WtNNIdyfK80k59Btkk='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+  "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-f2NV1Ok7vOH/NvjX3ljbvUCQ1V5kyfUig6pnjEyPNAU='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+  "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+  "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-SSPP2Zs355HXyG7eVt0A+02S5WtNNIdyfK80k59Btkk='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+  "Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked."
+]
+failed requests: []

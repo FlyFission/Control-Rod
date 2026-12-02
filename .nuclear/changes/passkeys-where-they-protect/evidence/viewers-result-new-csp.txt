@@ -1,0 +1,6 @@
+document CSP header: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.tile.openstreetmap.org; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+preview buttons: 4 (styled.docx, hello.pdf, sample.ts, place.geojson with OpenStreetMap tiles switched on)
+viewer checks: {"docxText":"Styled heading / Bold blue italic text. / Cell A Cell B","docxStyleElements":2,"pdfCanvases":2,"pdfTextLayer":"Hello PDF viewer","codeTokens":28,"leafletTiles":9,"leafletTilesLoaded":9,"leafletMap":true}
+violations: []
+console CSP messages: 0 []
+failed requests: []

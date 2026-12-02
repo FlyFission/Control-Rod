@@ -1,7 +1,7 @@
 document CSP header: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
 first page text: CONTROL ROOM ACCESS // PASSKEY AUTH | Control Rod | Set up this machine | Control Rod runs here for one person. Register a passkey; it signs every decision you make. | Your name | Setup code | Control Rod printed it in the terminal when it started. It is also in the file setup-code in Control Rod's folder (~
 after register: Skip to content | Control Rod | + New change | PROJECTS | + | All Software | WORK | Today | Board | Inbox | Plant | Control room | Packages | AUDIT | ▸ | CONTROL / SETUP | ▾ | Setup | Workflow | Age
-/              violations: 0  | text: Skip to content Control Rod + New change PROJECTS + All Software WORK 
+/              violations: 0  | text: Skip to content Control Rod + New change PROJECTS + All Software WORK
 /inbox         violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
 /plant         violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
 /floor         violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR

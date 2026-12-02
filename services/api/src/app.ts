@@ -161,15 +161,16 @@ const OUTPUT_PATH = /^\/packages\/[^/?#]+\/(?:outputs\/|verification-evidence\/[
 /**
  * The Content-Security-Policy on the app's own HTML. Only scripts from this server run (no inline
  * script, no eval), nothing is embedded as an object, the page cannot be framed, and it fetches only
- * from this server. Style attributes the interface sets from script need 'unsafe-inline' for
- * attributes alone; style elements and sheets stay 'self'.
+ * from this server. Styles may be inline: the DOCX viewer (docx-preview) writes a <style> element
+ * for a document's styles and the code viewer writes style attributes, so style-src allows
+ * 'unsafe-inline'. That only styles; script-src stays 'self', which is what stops injected code.
+ * Map tiles come from OpenStreetMap (the one outside host, images only).
  */
 export const APP_CSP = [
   "default-src 'self'",
   "script-src 'self'",
-  "style-src 'self'",
-  "style-src-attr 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://*.tile.openstreetmap.org",
   "font-src 'self'",
   "connect-src 'self'",
   "object-src 'none'",

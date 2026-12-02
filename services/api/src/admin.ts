@@ -26,6 +26,7 @@ import { enterScramGate } from "./scram.js";
 import { archiveWorkspaceProject, createWorkspaceProject, updateWorkspaceProject } from "./workspace-projects.js";
 import { defaultPracticeDir, startPracticeProject } from "./practice.js";
 import { resolveChoice } from "./work-lanes.js";
+import { saveRepoFolders } from "./repo-folders.js";
 
 /**
  * Administrative commands (specification 10.2; workbench plan task 1.5). Each declares how it is
@@ -448,6 +449,15 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
         ...(p.default_workflow !== undefined ? { default_workflow: str(p, "default_workflow")! as never } : {}),
         ...(p.work_lanes !== undefined ? { work_lanes: resolveChoice(p.work_lanes) } : {}),
       }, actorOf(caller));
+    },
+  },
+
+  "settings.repo-folders": {
+    label: "Choose your Repo folders",
+    // Agents only ever work inside these folders, so widening them takes the passkey.
+    catalog: "admin.repo-folders", signature: "direct", need: "administrator",
+    async run(c, _caller, p) {
+      return { folders: await saveRepoFolders(c, p.folders) };
     },
   },
 

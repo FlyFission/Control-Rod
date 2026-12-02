@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { firstAvailableRepoFolder, namedFolderHolding, relativeWithin } from "./repo-folders.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -231,10 +232,13 @@ function ensureDirectorySafe(dir: string, label = "Directory"): void {
 }
 
 /**
- * Default workspace root (`CONTROLROD_WORKSPACE_ROOT` or `~/projects`), resolving `$HOME`
+ * Default workspace root: the first Repo folder the owner named that can be read, else
+ * (`CONTROLROD_WORKSPACE_ROOT` or `~/projects`), resolving `$HOME`
  * canonically when it exists so symlinked ancestors above `$HOME` do not break containment checks.
  */
 export function defaultWorkspaceRoot(): string {
+  const named = firstAvailableRepoFolder();
+  if (named) return named;
   const home = canonicalPathOrResolve(homedir());
   const envRoot = process.env.CONTROLROD_WORKSPACE_ROOT?.trim();
   if (!envRoot) {
@@ -281,9 +285,18 @@ export function resolveSafeWorkspaceRoot(requested?: unknown): string {
   } else {
     expanded = defaultWorkspaceRoot();
   }
-  const candidate = resolveWithoutSymlinks(expanded, rawHome);
+  let candidate: string;
+  try {
+    candidate = resolveWithoutSymlinks(expanded, rawHome);
+  } catch (err) {
+    const inFolder = resolveInNamedFolder(expanded);
+    if (inFolder !== null) return inFolder;
+    throw err;
+  }
   const rel = relative(home, candidate);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+    const inFolder = resolveInNamedFolder(expanded);
+    if (inFolder !== null) return inFolder;
     throw new Refusal(400, "invalid-workspace-root", `Workspace root must stay inside a folder under ${home}`);
   }
   const firstSegment = rel.split(sep)[0];
@@ -295,6 +308,22 @@ export function resolveSafeWorkspaceRoot(requested?: unknown): string {
     );
   }
   return candidate;
+}
+
+/**
+ * A path inside a Repo folder the owner named, as its real path, or null when it is in none. The
+ * folder may be given by its real path or the way the owner typed it (`~/dev/repos` linking to a
+ * drive); below the folder no symbolic link is followed, so a link that leaves it is refused.
+ */
+function resolveInNamedFolder(expanded: string): string | null {
+  const target = resolve(expanded);
+  const folder = namedFolderHolding(target);
+  if (!folder) return null;
+  const rel = relativeWithin(folder.real, target) ?? relativeWithin(resolve(folder.typed), target) ?? "";
+  if (rel.split(sep).some((seg) => seg.startsWith("."))) {
+    throw new Refusal(400, "invalid-workspace-root", "Workspace root cannot point to a hidden dot-folder.");
+  }
+  return resolveWithoutSymlinks(join(folder.real, rel), folder.real);
 }
 
 function normalizeGithubOwnerRepoPath(rawPath: string): string | null {
@@ -983,7 +1012,7 @@ export function isDangerousWorktreeRemovalPath(
   const expandedRoot = expandHomePath(workspaceRoot, home);
   if (!expandedRoot) return true;
   try {
-    const resolvedRoot = resolveWithoutSymlinks(expandedRoot, homedir());
+    const resolvedRoot = resolveWithoutSymlinks(expandedRoot, namedFolderHolding(expandedRoot)?.real ?? homedir());
     const resolvedWt = resolveSafeRemovalTarget(worktreePath, home, resolvedRoot);
     const resolvedRepo = resolveSafeRemovalTarget(repoPath, home, resolvedRoot);
     if (!resolvedWt || !resolvedRepo) return true;

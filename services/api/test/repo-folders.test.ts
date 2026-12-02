@@ -1,0 +1,158 @@
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { ADMIN_COMMANDS } from "../src/admin.js";
+import { Refusal } from "../src/refusal.js";
+import { checkRepoFolderEntry, clearRepoFolders, loadRepoFolders, repoFolders } from "../src/repo-folders.js";
+import { defaultWorkspaceRoot, isDangerousWorktreeRemovalPath, resolveSafeWorkspaceRoot } from "../src/repos.js";
+import { type Harness, ORIGIN, VirtualAuthenticator, signIn, startHarness } from "./harness.js";
+
+/** Repo folders: the folders the owner names as where their repositories live (the repo-first prompt, task 1). */
+let h: Harness;
+let ben: string;
+const key = new VirtualAuthenticator();
+
+const post = (url: string, payload: unknown) => h.app.inject({ method: "POST", url, headers: { cookie: ben, origin: ORIGIN }, payload: payload as object });
+async function saveFolders(folders: string[]) {
+  const payload = { folders };
+  const o = await post("/admin/commands/settings.repo-folders/options", { payload });
+  expect(o.statusCode, o.body).toBe(200);
+  return post("/admin/commands/settings.repo-folders", { payload, assertion: key.assert(o.json().options) });
+}
+const listed = async () => (await h.app.inject({ method: "GET", url: "/repo-folders", headers: { cookie: ben } })).json() as { typed: string; real: string; available: boolean }[];
+
+let scratch: string; // stands in for the external drive: outside the (fake) home
+let home: string;
+const saved = new Map<string, string | undefined>();
+
+beforeAll(async () => {
+  h = await startHarness();
+  ben = await signIn(h.app, key);
+}, 120_000);
+afterAll(async () => h?.stop());
+
+beforeEach(async () => {
+  for (const k of ["HOME", "CONTROLROD_WORKSPACE_ROOT"]) saved.set(k, process.env[k]);
+  scratch = realpathSync(mkdtempSync(join(tmpdir(), "cr-drive-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "cr-home-")));
+  process.env.HOME = home;
+  delete process.env.CONTROLROD_WORKSPACE_ROOT;
+  await h.db.query("delete from settings where key = 'repo_folders'").catch(() => undefined);
+  clearRepoFolders();
+});
+afterEach(() => {
+  for (const [k, v] of saved) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  rmSync(scratch, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
+  clearRepoFolders();
+});
+
+describe("repo folders", () => {
+  it("accepts ~/dev/repos when it links to an outside folder the owner named", async () => {
+    const drive = join(scratch, "dev", "repos");
+    mkdirSync(join(drive, "app"), { recursive: true });
+    mkdirSync(join(home, "dev"));
+    symlinkSync(join(scratch, "dev"), join(home, "dev", "link")); // ~/dev/link -> drive
+    symlinkSync(join(scratch, "dev"), join(home, "devlink"));
+    // Before it is named, the link is refused.
+    expect(() => resolveSafeWorkspaceRoot(join(home, "devlink", "repos", "app"))).toThrow(Refusal);
+
+    const r = await saveFolders([join(home, "devlink", "repos")]);
+    expect(r.statusCode, r.body).toBe(200);
+    expect(await listed()).toEqual([{ typed: join(home, "devlink", "repos"), real: drive, available: true }]);
+
+    // A child, asked for through the link or by its real path, comes back as the real path.
+    expect(resolveSafeWorkspaceRoot(join(home, "devlink", "repos", "app"))).toBe(join(drive, "app"));
+    expect(resolveSafeWorkspaceRoot(join(drive, "app"))).toBe(join(drive, "app"));
+    expect(resolveSafeWorkspaceRoot(drive)).toBe(drive);
+    expect(defaultWorkspaceRoot()).toBe(drive);
+    // Elsewhere stays refused.
+    expect(() => resolveSafeWorkspaceRoot(scratch)).toThrow(Refusal);
+    expect(() => resolveSafeWorkspaceRoot(join(scratch, "dev"))).toThrow(Refusal);
+    expect(() => resolveSafeWorkspaceRoot("/etc")).toThrow(Refusal);
+  });
+
+  it("lets a worktree under a named folder be removed, but not the folder or the repo", async () => {
+    const drive = join(scratch, "repos");
+    mkdirSync(join(drive, "app", "wt"), { recursive: true });
+    expect((await saveFolders([drive])).statusCode).toBe(200);
+    expect(isDangerousWorktreeRemovalPath(join(drive, "app", "wt"), join(drive, "app"), drive)).toBe(false);
+    expect(isDangerousWorktreeRemovalPath(drive, join(drive, "app"), drive)).toBe(true);
+    expect(isDangerousWorktreeRemovalPath(join(drive, "app"), join(drive, "app"), drive)).toBe(true);
+  });
+
+  it("keeps the plain in-home rule for folders under home", async () => {
+    mkdirSync(join(home, "code", "app"), { recursive: true });
+    expect(resolveSafeWorkspaceRoot(join(home, "code", "app"))).toBe(join(home, "code", "app"));
+    expect(() => resolveSafeWorkspaceRoot(home)).toThrow(Refusal);
+  });
+
+  it("refuses a symlink inside a named folder that escapes it", async () => {
+    const drive = join(scratch, "repos");
+    mkdirSync(drive);
+    mkdirSync(join(scratch, "elsewhere", "secret"), { recursive: true });
+    symlinkSync(join(scratch, "elsewhere"), join(drive, "x"));
+    symlinkSync("/etc", join(drive, "etc"));
+    expect((await saveFolders([drive])).statusCode).toBe(200);
+    expect(() => resolveSafeWorkspaceRoot(join(drive, "x"))).toThrow(/symbolic link/);
+    expect(() => resolveSafeWorkspaceRoot(join(drive, "x", "secret"))).toThrow(Refusal);
+    expect(() => resolveSafeWorkspaceRoot(join(drive, "etc"))).toThrow(Refusal);
+    // A hidden folder below the named folder is not a workspace root either.
+    mkdirSync(join(drive, ".hidden"));
+    expect(() => resolveSafeWorkspaceRoot(join(drive, ".hidden"))).toThrow(Refusal);
+  });
+
+  it("refuses /, $HOME, hidden and system folders as entries", async () => {
+    mkdirSync(join(home, ".config"), { recursive: true });
+    mkdirSync(join(home, "dev", ".cache"), { recursive: true });
+    const hiddenLink = join(scratch, "plain");
+    mkdirSync(join(scratch, ".secret"));
+    symlinkSync(join(scratch, ".secret"), hiddenLink);
+    const entries = ["/", home, "~", join(home, ".config"), join(home, "dev", ".cache"), hiddenLink, "/System", "/usr", "/usr/local", "/bin", "/sbin", "/etc", "/private/etc", "/Library", "/Library/Caches", join(scratch, "missing")];
+    for (const e of entries) {
+      expect(() => checkRepoFolderEntry(e), e).toThrow(Refusal);
+      try { checkRepoFolderEntry(e); } catch (err) { expect((err as Refusal).code, e).toBe("invalid-repo-folder"); }
+    }
+    // Over the API: the whole list is refused and nothing is saved.
+    const r = await saveFolders([scratch, "/"]);
+    expect(r.statusCode).toBe(400);
+    expect(r.json().code).toBe("invalid-repo-folder");
+    expect(await listed()).toHaveLength(1); // still the default folder only
+    expect((await listed())[0]!.real).not.toBe(scratch);
+  });
+
+  it("an unmounted folder is listed unavailable and does not throw at startup", async () => {
+    const drive = join(scratch, "repos");
+    mkdirSync(drive);
+    expect((await saveFolders([drive])).statusCode).toBe(200);
+    const away = `${drive}-away`;
+    renameSync(drive, away); // the drive is unplugged
+    clearRepoFolders();
+    await expect(loadRepoFolders(h.db)).resolves.toBeUndefined();
+    expect(repoFolders()).toEqual([{ typed: drive, real: drive, available: false }]);
+    expect((await listed())[0]).toMatchObject({ real: drive, available: false });
+    // Nothing is allowed through an unavailable folder, and the default falls back.
+    expect(() => resolveSafeWorkspaceRoot(join(drive, "app"))).toThrow(Refusal);
+    expect(defaultWorkspaceRoot()).not.toBe(drive);
+    renameSync(away, drive); // plugged back in
+    expect(repoFolders()[0]!.available).toBe(true);
+  });
+
+  it("changing repo folders needs a passkey", async () => {
+    expect(ADMIN_COMMANDS["settings.repo-folders"]).toMatchObject({ signature: "direct", need: "administrator" });
+    const r = await post("/admin/commands/settings.repo-folders", { payload: { folders: [scratch] } });
+    expect(r.statusCode).toBe(403);
+    expect(await listed()).toHaveLength(1);
+    expect((await listed())[0]!.real).not.toBe(scratch);
+  });
+
+  it("with nothing saved, defaults to CONTROLROD_WORKSPACE_ROOT then ~/projects", async () => {
+    expect(await listed()).toEqual([{ typed: join(home, "projects"), real: join(home, "projects"), available: false }]);
+    expect(defaultWorkspaceRoot()).toBe(join(home, "projects"));
+    mkdirSync(join(home, "work"));
+    process.env.CONTROLROD_WORKSPACE_ROOT = join(home, "work");
+    expect(await listed()).toEqual([{ typed: join(home, "work"), real: join(home, "work"), available: true }]);
+    expect(defaultWorkspaceRoot()).toBe(join(home, "work"));
+  });
+});

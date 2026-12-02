@@ -46,6 +46,7 @@ import { sweepNeeded } from "./sweep-check.js";
 import { PRACTICE_RUNTIMES, practiceCardText, startPracticeProject, activePracticeProject, defaultPracticeDir } from "./practice.js";
 import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
+import { loadRepoFolders, repoFolders } from "./repo-folders.js";
 import { listWorkspaceProjects } from "./workspace-projects.js";
 import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
@@ -222,6 +223,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const app = Fastify({ logger: false, bodyLimit: DEFAULT_BODY_LIMIT });
   // Accepted work whose pull request never got an outcome is picked up once at start, not on a timer.
   if (resumePullRequests) app.addHook("onReady", async () => { void resumePublishing(db).catch((e) => console.error("[control-rod] pull request:", e)); });
+  // A drive that is not connected leaves its folder listed as unavailable; it never stops the API starting.
+  app.addHook("onReady", async () => { await loadRepoFolders(db).catch((e) => console.error("[control-rod] repo folders:", e instanceof Error ? e.message : "failed")); });
   const parseJson = app.getDefaultJsonParser("error", "error");
   app.removeContentTypeParser("application/json");
   app.addContentTypeParser("application/json", { parseAs: "buffer" }, (req, body, done) => {
@@ -877,6 +880,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post("/update-notice/check", async (req) => {
     await callerFor(db, await person(req));
     return (await opts.updateNotice?.check()) ?? null;
+  });
+  /** Repo folders: where the owner keeps git repositories, each by its real path, and whether it can be read now. */
+  app.get("/repo-folders", async (req) => {
+    await callerFor(db, await person(req));
+    return repoFolders();
   });
   /** First-run setup: which agents are seated and when to check with the person. */
   app.get("/setup", async (req) => {

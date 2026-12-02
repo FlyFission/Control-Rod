@@ -995,6 +995,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/repo-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The Repo folders: agents only work inside these (plus a plain folder under the home folder). Changed with the signed command settings.repo-folders. */
+        get: operations["repoFolders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/repos": {
         parameters: {
             query?: never;
@@ -3640,6 +3657,13 @@ export interface components {
             grades: string[];
             disciplines: string[];
             revoked: boolean;
+        };
+        /** @description A folder the owner named as where their git repositories live, by the path they typed and its real path. */
+        RepoFolder: {
+            typed: string;
+            real: string;
+            /** @description False when the folder cannot be read right now, for example an external drive that is not connected. */
+            available: boolean;
         };
         "Repos.CheckpointRequest": {
             repo_path: string;
@@ -8421,6 +8445,26 @@ export interface operations {
                         /** @enum {string} */
                         statement: "Local chain, not witnessed";
                     } | components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    repoFolders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepoFolder"][];
                 };
             };
         };

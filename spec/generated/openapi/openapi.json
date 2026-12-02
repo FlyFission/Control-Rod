@@ -5700,6 +5700,28 @@
         }
       }
     },
+    "/repo-folders": {
+      "get": {
+        "operationId": "repoFolders",
+        "description": "The Repo folders: agents only work inside these (plus a plain folder under the home folder). Changed with the signed command settings.repo-folders.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RepoFolder"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/repos": {
       "get": {
         "operationId": "Repos_list",
@@ -14813,6 +14835,27 @@
           }
         },
         "description": "A Member's current qualification as the forms show it: no license numbers and no reasons."
+      },
+      "RepoFolder": {
+        "type": "object",
+        "required": [
+          "typed",
+          "real",
+          "available"
+        ],
+        "properties": {
+          "typed": {
+            "type": "string"
+          },
+          "real": {
+            "type": "string"
+          },
+          "available": {
+            "type": "boolean",
+            "description": "False when the folder cannot be read right now, for example an external drive that is not connected."
+          }
+        },
+        "description": "A folder the owner named as where their git repositories live, by the path they typed and its real path."
       },
       "Repos.CheckpointRequest": {
         "type": "object",

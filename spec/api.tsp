@@ -959,6 +959,19 @@ op recordSetup(@body body: AgentSetupRequest): AgentSetupView | Refused;
 @put
 op recordSeat(@path runtime: string, @body body: { seated: boolean }): AgentSetupView | Refused;
 
+/** A folder the owner named as where their git repositories live, by the path they typed and its real path. */
+model RepoFolder {
+  typed: string;
+  real: string;
+  /** False when the folder cannot be read right now, for example an external drive that is not connected. */
+  available: boolean;
+}
+
+/** The Repo folders: agents only work inside these (plus a plain folder under the home folder). Changed with the signed command settings.repo-folders. */
+@route("/repo-folders")
+@get
+op repoFolders(): RepoFolder[];
+
 /**
  * When Control Rod should stop and check with the person (ADR 0024 decision 7). The middle answer is
  * the default and matches today's stops: a passkey to release and to accept.

@@ -1,0 +1,143 @@
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { Db, Tx } from "./db/index.js";
+import { afterCommit } from "./events.js";
+import { Refusal } from "./refusal.js";
+
+/**
+ * Repo folders: the folders the owner named as where their git repositories live. Agents only work
+ * inside them (plus the older rule: a plain folder under $HOME). A folder is stored by its real path,
+ * so `~/dev/repos` that links to an external drive is allowed as the drive's path and nothing else
+ * the link might later point to.
+ */
+export interface RepoFolder { typed: string; real: string; available: boolean }
+
+const KEY = "repo_folders";
+const MAX_FOLDERS = 20;
+
+/** What is saved: the typed path and its real path. Availability is worked out on each read. */
+let saved: { typed: string; real: string }[] = [];
+
+const SYSTEM = ["/System", "/usr", "/bin", "/sbin", "/etc", "/private/etc", "/Library"];
+
+function canonical(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+}
+
+/** The relative path when `target` is `base` or inside it, else null. */
+export function relativeWithin(base: string, target: string): string | null {
+  const rel = relative(base, target);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)) ? rel : null;
+}
+
+/** Reads the saved folders into the cache. A missing or unreadable setting means none are saved. */
+export async function loadRepoFolders(db: Db | Tx): Promise<void> {
+  const r = await db.query<{ value: string }>("select value from settings where key = $1", [KEY]);
+  saved = parse(r.rows[0]?.value);
+}
+
+function parse(value: string | undefined): { typed: string; real: string }[] {
+  if (!value) return [];
+  try {
+    const v = JSON.parse(value) as unknown;
+    if (!Array.isArray(v)) return [];
+    return v
+      .filter((f): f is { typed: string; real: string } => typeof f?.typed === "string" && typeof f?.real === "string" && isAbsolute(f.real))
+      .map((f) => ({ typed: f.typed, real: f.real }));
+  } catch {
+    return [];
+  }
+}
+
+/** Where repos live when the owner has named none: CONTROLROD_WORKSPACE_ROOT, else ~/projects. */
+function defaultFolder(): RepoFolder {
+  const home = canonical(homedir());
+  const env = process.env.CONTROLROD_WORKSPACE_ROOT?.trim();
+  const path = env ? resolve(env.replace(/^~(?=\/|$)/, home)) : join(home, "projects");
+  return { typed: path, real: canonical(path), available: existsSync(path) };
+}
+
+/** The folders as of now, in order. Availability is looked up on every call, so a drive coming back shows at once. */
+export function repoFolders(): RepoFolder[] {
+  if (saved.length === 0) return [defaultFolder()];
+  return saved.map((f) => ({ ...f, available: existsSync(f.real) }));
+}
+
+/** The folders the owner named that can be read right now. The default folder is not one: it keeps today's in-home rule. */
+export function namedRepoFolders(): RepoFolder[] {
+  return saved.length === 0 ? [] : repoFolders().filter((f) => f.available);
+}
+
+/** The first available folder's real path, or null when none can be read. */
+export function firstAvailableRepoFolder(): string | null {
+  return namedRepoFolders()[0]?.real ?? null;
+}
+
+/** The named folder holding `path` (by its real path, or by the way the owner typed it), or null. */
+export function namedFolderHolding(path: string): RepoFolder | null {
+  const target = resolve(path);
+  for (const f of namedRepoFolders()) {
+    if (relativeWithin(f.real, target) !== null || relativeWithin(resolve(f.typed), target) !== null) return f;
+  }
+  return null;
+}
+
+function refuse(message: string): never {
+  throw new Refusal(400, "invalid-repo-folder", message);
+}
+
+/**
+ * Checks one typed folder and returns its real path. The folder must exist, be a directory, and not be
+ * `/`, your home folder (or a folder that holds it), a hidden folder, or a system folder.
+ */
+export function checkRepoFolderEntry(typed: string): string {
+  if (typeof typed !== "string" || !typed.trim()) refuse("Type the path of a folder, such as ~/projects.");
+  const rawHome = homedir();
+  const homes = new Set([resolve(rawHome), canonical(rawHome)]);
+  const text = typed.trim();
+  if (text !== "~" && text.startsWith("~") && !text.startsWith("~/")) refuse("Type the path from your home folder (~/…) or from the top (/…).");
+  const expanded = resolve(text.replace(/^~(?=\/|$)/, canonical(rawHome)));
+  if (!isAbsolute(expanded)) refuse("Type the full path of the folder.");
+  if (!existsSync(expanded)) refuse(`${expanded} was not found. If it is on an external drive, connect the drive first.`);
+  const real = canonical(expanded);
+  try {
+    if (!statSync(real).isDirectory()) refuse(`${real} is a file. Choose the folder that holds your repositories.`);
+  } catch (e) {
+    if (e instanceof Refusal) throw e;
+    refuse(`${real} could not be read.`);
+  }
+  for (const p of new Set([expanded, real])) {
+    if (p === "/") refuse("A Repo folder cannot be the whole disk. Choose the folder that holds your repositories.");
+    if (p.split(sep).some((s) => s.startsWith("."))) refuse(`${p} is a hidden folder. Choose a folder whose name does not start with a dot.`);
+    for (const home of homes) {
+      if (p === home) refuse("A Repo folder cannot be your whole home folder. Choose a folder inside it, such as ~/projects.");
+      if (relativeWithin(p, home) !== null) refuse(`${p} holds your home folder. Choose a folder that only holds repositories.`);
+    }
+    for (const s of SYSTEM) if (relativeWithin(s, p) !== null) refuse(`${p} is a system folder. Choose a folder that holds your repositories.`);
+  }
+  return real;
+}
+
+/** Validates the whole list, saves it and, once the write commits, makes it the one the API uses. */
+export async function saveRepoFolders(c: Tx, typedList: unknown): Promise<RepoFolder[]> {
+  if (!Array.isArray(typedList) || typedList.length > MAX_FOLDERS) refuse(`Give a list of at most ${MAX_FOLDERS} folders.`);
+  const next: { typed: string; real: string }[] = [];
+  for (const typed of typedList as unknown[]) {
+    const real = checkRepoFolderEntry(typed as string);
+    if (next.some((f) => f.real === real)) continue;
+    next.push({ typed: (typed as string).trim(), real });
+  }
+  await c.query("insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value", [KEY, JSON.stringify(next)]);
+  afterCommit(c, () => { saved = next; });
+  return next.map((f) => ({ ...f, available: true }));
+}
+
+/** Test seam: forget what was loaded. */
+export function clearRepoFolders(): void {
+  saved = [];
+}

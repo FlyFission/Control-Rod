@@ -83,6 +83,9 @@ namespace Auth {
 
     /** True before the first passkey when registering it needs the one-time setup code the server printed. */
     setup_code_required?: boolean;
+
+    /** "off" while passkeys are deferred: a press by the signed-in person stands in for them (CONTROLROD_PASSKEYS). */
+    passkeys?: "on" | "off";
   }
 
   /** WebAuthn options as JSON, passed straight to the browser API. */

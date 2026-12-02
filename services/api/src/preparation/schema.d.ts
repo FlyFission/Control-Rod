@@ -1860,6 +1860,11 @@ export interface components {
             user?: string;
             /** @description True before the first passkey when registering it needs the one-time setup code the server printed. */
             setup_code_required?: boolean;
+            /**
+             * @description "off" while passkeys are deferred: a press by the signed-in person stands in for them (CONTROLROD_PASSKEYS).
+             * @enum {string}
+             */
+            passkeys?: "on" | "off";
         };
         /** @description One budget and what it has used in its current rolling window. */
         BudgetStatus: {

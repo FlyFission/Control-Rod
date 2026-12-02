@@ -26,7 +26,7 @@ Claims: SC-01 the listed commands take a press and the rest still need a passkey
 
 ## Exit criteria
 
-An agent on this Mac can never approve its own work or change what counts as approval, and the owner's approval can be proven later; everything else is a press by the signed-in owner. The listed commands take a session press with no passkey; every other command still refuses without one; one signed default policy governs projects with none of their own (never Nuclear-grade); sessions last 90 days, sliding, and can be ended everywhere; `http://localhost:5173` is accepted only in development; the app's HTML loads under a strict Content-Security-Policy with no violations. API, web and typecheck gates pass.
+An agent on this Mac can never approve its own work or change what counts as approval, and the owner's approval can be proven later; everything else is a press by the signed-in owner. The listed commands take a session press with no passkey; every other command still refuses without one; one signed default policy governs projects with none of their own (never Nuclear-grade); sessions last 90 days, sliding, and can be ended everywhere; `http://localhost:5173` is accepted only in development; the app's HTML loads under a strict Content-Security-Policy with no violations. API, web and typecheck gates pass. While passkeys are deferred (`CONTROLROD_PASSKEYS` not `on`, the default from 2026-12-02), a press by the signed-in owner stands in for the passkey on decisions and administrative commands, and that first guarantee rests on no agent reaching a session or the terminal token; with `CONTROLROD_PASSKEYS=on` every rule above holds as written.
 
 ## Source-lineage note
 

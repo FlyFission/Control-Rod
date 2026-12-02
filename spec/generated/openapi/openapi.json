@@ -9660,6 +9660,14 @@
           "setup_code_required": {
             "type": "boolean",
             "description": "True before the first passkey when registering it needs the one-time setup code the server printed."
+          },
+          "passkeys": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off"
+            ],
+            "description": "\"off\" while passkeys are deferred: a press by the signed-in person stands in for them (CONTROLROD_PASSKEYS)."
           }
         }
       },

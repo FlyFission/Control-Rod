@@ -8,6 +8,7 @@ import { crashRecoveryAction } from "./crash-recovery.js";
 import { installIpcSenderGuard } from "./ipc-guard.js";
 import { DesktopLifecycle, type LifecycleState } from "./lifecycle.js";
 import { DesktopNotifier, type DesktopNotificationPayload } from "./notifications.js";
+import { hasSession, safeRoute as routeInside, signInUrl } from "./sign-in.js";
 import { DesktopTrayController } from "./tray.js";
 import {
   attachWindowBoundsPersistence,
@@ -58,12 +59,44 @@ if (!gotSingleInstanceLock) {
   let currentUrl: string | null = null;
   let isQuitting = false;
 
+  /** Loads `route` signed in: the window's own session when it is live, else a fresh one-time sign-in link. */
+  const loadSignedIn = async (win: BrowserWindow, route?: string): Promise<void> => {
+    const base = currentUrl;
+    if (!base) return;
+    const plain = new URL(routeInside(route), base).toString();
+    let target = plain;
+    try {
+      const cookies = await win.webContents.session.cookies.get({ url: base });
+      const header = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+      if (!(await hasSession(base, header))) target = (await signInUrl(base, route)) ?? plain;
+    } catch {
+      // The plain address still works: the page offers its own sign-in.
+    }
+    if (!win.isDestroyed()) await win.loadURL(target).catch(() => undefined);
+  };
+
+  /** Opens the page the window shows in the default browser, signed in, for the steps that need a passkey. */
+  const openInBrowser = async (): Promise<void> => {
+    const base = currentUrl;
+    if (!base) return;
+    let route = "/";
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const shown = new URL(mainWindow.webContents.getURL());
+        if (shown.origin === new URL(base).origin) route = shown.pathname + shown.search;
+      }
+    } catch {
+      // Not on a Control Rod page yet: the home page.
+    }
+    await shell.openExternal((await signInUrl(base, route)) ?? new URL(route, base).toString());
+  };
+
   const focusWindow = (route?: string): void => {
     const safeRoute = route && route.startsWith("/") ? route : undefined;
     if (!mainWindow || mainWindow.isDestroyed()) {
       mainWindow = createMainWindow();
       if (currentUrl) {
-        void mainWindow.loadURL(safeRoute ? new URL(safeRoute, currentUrl).toString() : currentUrl);
+        void loadSignedIn(mainWindow, safeRoute);
       }
       return;
     }
@@ -108,7 +141,7 @@ if (!gotSingleInstanceLock) {
       if (state.phase === "ready") {
         currentUrl = state.url;
         if (mainWindow && !mainWindow.isDestroyed()) {
-          void mainWindow.loadURL(state.url);
+          void loadSignedIn(mainWindow);
         }
         void trayController.refresh();
       } else if (state.phase === "stopping" || state.phase === "error") {
@@ -280,7 +313,7 @@ if (!gotSingleInstanceLock) {
                   label: "Open in Browser",
                   accelerator: "CmdOrCtrl+Shift+O",
                   click: () => {
-                    if (currentUrl) void shell.openExternal(currentUrl);
+                    void openInBrowser();
                   },
                 },
                 { type: "separator" as const },
@@ -331,7 +364,7 @@ if (!gotSingleInstanceLock) {
                   label: "Open in Browser",
                   accelerator: "CmdOrCtrl+Shift+O",
                   click: () => {
-                    if (currentUrl) void shell.openExternal(currentUrl);
+                    void openInBrowser();
                   },
                 },
               ]
@@ -382,7 +415,7 @@ if (!gotSingleInstanceLock) {
     if (!mainWindow || mainWindow.isDestroyed()) {
       mainWindow = createMainWindow();
       if (currentUrl) {
-        void mainWindow.loadURL(currentUrl);
+        void loadSignedIn(mainWindow);
       } else {
         void mainWindow.loadFile(resolveLoadingHtml());
       }

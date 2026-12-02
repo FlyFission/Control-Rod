@@ -17,6 +17,7 @@ import { configuredClosure, covers, declassify, downstreamOf, effectiveLane, ens
 import { teach } from "./refusals.js";
 import { pinRuntime, rollbackRuntime } from "./runtimes.js";
 import { enrollDaemonKey, retireDaemonKey } from "./run-attestation.js";
+import { passkeysOn } from "./passkeys.js";
 import { pullScram, restartAfterScram, reviewQuarantine } from "./scram.js";
 import { sealChain } from "./seals.js";
 import { checkBudget } from "./budgets.js";
@@ -480,7 +481,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
       if (!ctx.assertion && p.signing_preset !== undefined) throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
       // A project made below the starting lane widens where its data may go, like lowering one.
       const lane = laneOf(p.lane);
-      if (!ctx.assertion && lane && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(FLOOR_LANE)) throw new Refusal(403, "signature-required", LOWERING);
+      if (!ctx.assertion && passkeysOn() && lane && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(FLOOR_LANE)) throw new Refusal(403, "signature-required", LOWERING);
       return createWorkspaceProject(c, caller, p, ctx.assertion
       ? { subject: adminSubject("project.workspace-create", caller, p), assertion: ctx.assertion, ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}) }
       : undefined);
@@ -515,7 +516,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
       // Lowering the default data lane widens where new cards' data may go: a passkey over the request.
       // An unknown lane is refused outright, never read as the default. Compared with the stored lane in this transaction.
       const lane = laneOf((patch as Record<string, unknown>).lane);
-      if (!ctx.assertion && lane) {
+      if (!ctx.assertion && passkeysOn() && lane) {
         const current = await projectDefaultLane(c, caller.orgId, id);
         if (current && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(current)) throw new Refusal(403, "signature-required", LOWERING);
       }
@@ -906,7 +907,8 @@ export async function runAdmin(db: Db, ctx: AdminContext, name: string, caller: 
   }
   const cmd = ADMIN_COMMANDS[name];
   if (!cmd) throw new Refusal(404, "not-found", "No such administrative command");
-  if (cmd.signature === "direct") {
+  // Passkeys deferred (passkeys.ts): a Direct command takes a press, and a passkey that comes is still checked.
+  if (cmd.signature === "direct" && (passkeysOn() || signed !== null)) {
     if (signed === null) throw new Refusal(403, "signature-required", "This command needs your passkey");
     if (signed.subject !== adminSubject(name, caller, payload)) throw new Refusal(403, "signature-mismatch", "The signature does not cover this exact request");
   }
@@ -938,7 +940,7 @@ export async function runAdmin(db: Db, ctx: AdminContext, name: string, caller: 
     }
     const result = await cmd.run(c, caller, payload, ctx);
     await appendEvent(c, "admin.command", name, actorOf(caller), {
-      signature: cmd.signature === "press-or-sign" ? (signedSubject ? "direct" : "none") : cmd.signature, ...(signedSubject ? { subject_digest: signedSubject, credential_id: signed!.credentialId } : {}), ...(bootstrap ? { bootstrap: true } : {}),
+      signature: cmd.signature === "none" ? "none" : signedSubject ? "direct" : "none", ...(signedSubject ? { subject_digest: signedSubject, credential_id: signed!.credentialId } : {}), ...(bootstrap ? { bootstrap: true } : {}),
     });
     return result;
   }).catch((e) => { throw translate(e); });
@@ -953,7 +955,7 @@ export async function adminActions(db: Db, caller: Caller) {
   const me = await member(db, caller.memberId, caller.orgId);
   const held = new Set<string>((await currentQualification(db, caller.memberId))?.authorities ?? []);
   return Object.entries(ADMIN_COMMANDS).map(([name, cmd]) => {
-    const base = { command: name, label: cmd.label, signature: cmd.signature === "press-or-sign" ? "none" : cmd.signature, ...(cmd.need === "member" ? {} : { authority: cmd.need.split("+") }) };
+    const base = { command: name, label: cmd.label, signature: cmd.signature === "direct" && passkeysOn() ? "direct" : "none", ...(cmd.need === "member" ? {} : { authority: cmd.need.split("+") }) };
     if (me.status !== "active") return { ...base, allowed: false, reason_code: "member-inactive", reason: teach("member-inactive").sentence, change: teach("member-inactive").change };
     // Refused for everyone, whatever their authority: say so rather than offer it.
     if (cmd.unavailable) {

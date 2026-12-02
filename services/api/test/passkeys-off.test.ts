@@ -1,0 +1,141 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
+import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
+
+/**
+ * Passkeys deferred (services/api/src/passkeys.ts): with CONTROLROD_PASSKEYS unset, a signed-in
+ * person's press stands in wherever a passkey was asked for. Who they are, their authority and the
+ * version they saw are still checked.
+ */
+let h: Harness;
+let cookie: string;
+const passkey = new VirtualAuthenticator();
+let project = "";
+const before = process.env.CONTROLROD_PASSKEYS;
+
+beforeAll(async () => {
+  delete process.env.CONTROLROD_PASSKEYS;
+  h = await startHarness();
+  cookie = await signIn(h.app, passkey);
+}, 120_000);
+afterAll(async () => {
+  if (before === undefined) delete process.env.CONTROLROD_PASSKEYS;
+  else process.env.CONTROLROD_PASSKEYS = before;
+  await h?.stop();
+});
+
+type Json = Record<string, any>;
+const asOwner = (method: "GET" | "POST" | "PATCH", url: string, payload?: unknown) =>
+  h.app.inject({
+    method,
+    url,
+    headers: { cookie, ...(method === "GET" ? {} : { origin: ORIGIN }) },
+    ...(payload !== undefined ? { payload: payload as object } : {}),
+  });
+const asDaemon = async (url: string, payload: unknown): Promise<DaemonReply> => {
+  const body = await sealDaemonPayload(h.admin, url, withClaim(url, payload as Record<string, unknown>));
+  return (await h.app.inject({ method: "POST", url, headers: daemonHeaders, payload: body })) as DaemonReply;
+};
+async function claim(runtimes = ["fake"]) {
+  const r = await asDaemon("/runner/claim", { runtimes, supports_checkouts: true });
+  if (r.statusCode === 204) return null;
+  const job = r.json();
+  claims.set(job.run.id, job.claim.token);
+  return job;
+}
+/**
+ * Claims until a run of this role and package comes up. Cards released on their own leave author
+ * runs queued; the ones a test does not follow are claimed and left running.
+ */
+async function claimFor(role: string, runtimes = ["fake"], pkg?: string) {
+  for (let i = 0; i < 10; i++) {
+    const job = await claim(runtimes);
+    if (!job) return null;
+    if (job.run.role === role && (pkg === undefined || job.run.package_id === pkg)) return job;
+  }
+  return null;
+}
+
+function draft(id: string, extra: Json = {}) {
+  return {
+    schema_version: "0.1.0",
+    id,
+    revision: 0,
+    title: `Package ${id}`,
+    project,
+    mode: "capital-projects",
+    status: "draft",
+    rigor_mode: "standard",
+    data_lane: "internal",
+    objective: `Produce ${id}`,
+    deliverables: [{ id: `${id}-D1`, type: "report", format: ["md"] }],
+    design_inputs: [],
+    agent_assignment: [{ role: "general-author", agent_baseline: "author", baseline_revision: 0 }],
+    acceptance_criteria: ["The report exists"],
+    verification: {
+      method: "agent-pre-check",
+      verifier: "checker",
+      verifier_receives: ["deliverables"],
+      required_custody: { decisive_evidence_generated_by: "verifier", preparer_may_present: false },
+    },
+    ...extra,
+  };
+}
+
+/** Captures a request and has intake draft it into one package; returns the package id. */
+async function drafted(id: string, extra: Json = {}, lane = "internal"): Promise<string> {
+  expect((await asOwner("POST", "/captures", { lane, text: `[project-id:${project}]\n\nDraft ${id}` })).statusCode).toBe(201);
+  const intake = await claimFor("intake");
+  const done = await asDaemon(`/runner/runs/${intake.run.id}/complete`, {
+    status: "succeeded",
+    outputs: [{ name: `packages/${id}.json`, content_base64: b64(JSON.stringify(draft(id, extra))) }],
+  });
+  expect(done.statusCode, done.body).toBe(200);
+  return (await asOwner("GET", "/packages")).json().find((p: { id: string }) => p.id.endsWith(`-${id}`)).id;
+}
+
+const view = async (id: string) => (await asOwner("GET", `/packages/${id}`)).json();
+const actions = async (id: string) => (await asOwner("GET", `/packages/${id}/actions`)).json() as Json[];
+
+describe("passkeys deferred", () => {
+  it("says so in the session, and offers every administrative command as a press", async () => {
+    expect((await asOwner("GET", "/auth/session")).json()).toMatchObject({ signed_in: true, passkeys: "off" });
+    const admin = (await asOwner("GET", "/admin")).json() as Json;
+    const offered = (admin.actions ?? []) as Json[];
+    expect(offered.length).toBeGreaterThan(0);
+    expect(offered.filter((a) => a.signature === "direct")).toEqual([]);
+  });
+
+  it("runs a Direct command on a press, and records it as unsigned", async () => {
+    const made = await asOwner("POST", "/admin/commands/project.create", { payload: { name: "Pressed", mode: "capital-projects", default_rigor: "standard", lanes: ["internal", "public"], qa_overlays: [] } });
+    expect(made.statusCode, made.body).toBe(200);
+    project = made.json().id;
+    const r = await asOwner("POST", "/admin/commands/project.update", { payload: { project_id: project, name: "Pressed again" } });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().name).toBe("Pressed again");
+  });
+
+  it("releases a card on a press, bound to the version the person saw", async () => {
+    const id = await drafted("PRESSED");
+    const release = (await actions(id)).find((a) => a.command === "release")!;
+    expect(release).toMatchObject({ signature: "none" });
+    const blind = await asOwner("POST", `/packages/${id}/decisions`, { kind: "release", package_revision: 0 });
+    expect(blind.statusCode).toBe(400);
+    const stale = await asOwner("POST", `/packages/${id}/decisions`, { kind: "release", package_revision: 0, expected_subject_digest: { algorithm: "sha256", value: "0".repeat(64) } });
+    expect(stale.statusCode, stale.body).toBe(409);
+    const v = await view(id);
+    const r = await asOwner("POST", `/packages/${id}/decisions`, { kind: "release", package_revision: 0, expected_subject_digest: v.subject_digest });
+    expect(r.statusCode, r.body).toBe(201);
+    const after = await view(id);
+    expect(after.package.status).not.toBe("draft");
+    const d = after.decisions.find((x: Json) => x.kind === "release");
+    expect(d.actor).toMatchObject({ kind: "human" });
+    expect(d.assertion.signature).toBe("");
+    expect(d.signing_policy).toBeUndefined();
+  });
+
+  it("still refuses a press from someone who is not signed in", async () => {
+    const r = await h.app.inject({ method: "POST", url: "/admin/commands/project.update", headers: { origin: ORIGIN }, payload: { payload: { project_id: project, name: "Nobody" } } });
+    expect(r.statusCode).toBe(401);
+  });
+});

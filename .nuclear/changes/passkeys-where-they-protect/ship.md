@@ -7,7 +7,8 @@ Release decision: **approved by the owner** on 2026-12-02 (see Signature below);
 - Limits: the CSP was checked on 15 pages and the DOCX, PDF (text only), code and map viewers, not on every state (a SCRAM drill, a PDF with JPEG 2000 images). Sessions already open keep their old end until used once.
 - Limits (owner rulings 2026-12-02): `policy.propose` and `marking.propose-declassification` stay `none` (proposals); the design's rule 3 says so, and the approve commands are the signed ones. Signing the default does not release drafts already waiting; drafts that were waiting before the default was first signed need one manual start. A project made by a press has no policy until the default is signed, so every step asks for a passkey meanwhile.
 - Limits: A repository's lane is not tracked across projects or captures: a press can put a repository that a higher-lane project uses into an internal project, and a capture can name any allowed repository (this second path is also true before this change). The passkey covers lowering a project's own lane and creating a project below internal.
-- Trust surfaces changed: `services/api/src/auth.ts`, `spec/api.tsp` and `spec/generated/`, `scripts/lib/cards.mjs` and `scripts/test/prompt-cli.test.mjs`.
+- Trust surfaces changed: `services/api/src/auth.ts`, `spec/api.tsp` and `spec/generated/`, `scripts/lib/cards.mjs` and `scripts/test/prompt-cli.test.mjs`; after `254f3a59` also `scripts/cr.mjs` and further changes to `auth.ts` and `spec/` (terminal sign-in, the `passkeys` session field). Those later changes need the owner's sign-off again before merge.
+- Passkeys deferred: to ask for passkeys again, start Control Rod with `CONTROLROD_PASSKEYS=on`. Limits while off: an agent that can read `~/.controlrod/cli.token` can sign in and accept work; overrides, lost-run settles and chain seals still need the passkey in a browser.
 
 ## Signature
 
@@ -25,7 +26,7 @@ Release decision: **approved by the owner** on 2026-12-02 (see Signature below);
 
 ## Exit criteria
 
-An agent on this Mac can never approve its own work or change what counts as approval, and the owner's approval can be proven later; everything else is a press by the signed-in owner. The listed commands take a session press with no passkey; every other command still refuses without one; one signed default policy governs projects with none of their own (never Nuclear-grade); sessions last 90 days, sliding, and can be ended everywhere; `http://localhost:5173` is accepted only in development; the app's HTML loads under a strict Content-Security-Policy with no violations. API, web and typecheck gates pass.
+An agent on this Mac can never approve its own work or change what counts as approval, and the owner's approval can be proven later; everything else is a press by the signed-in owner. The listed commands take a session press with no passkey; every other command still refuses without one; one signed default policy governs projects with none of their own (never Nuclear-grade); sessions last 90 days, sliding, and can be ended everywhere; `http://localhost:5173` is accepted only in development; the app's HTML loads under a strict Content-Security-Policy with no violations. API, web and typecheck gates pass. While passkeys are deferred (`CONTROLROD_PASSKEYS` not `on`, the default from 2026-12-02), a press by the signed-in owner stands in for the passkey on decisions and administrative commands, and that first guarantee rests on no agent reaching a session or the terminal token; with `CONTROLROD_PASSKEYS=on` every rule above holds as written.
 
 ## Source-lineage note
 

@@ -4,6 +4,7 @@ import type {
   PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
 import { api, type Api } from "../api/client.js";
+import { desktopBridge } from "./attention.js";
 import type { Decision, DecisionKind, Digest } from "../api/types.js";
 import { ACCEPT_COMMANDS, ACCEPT_WAITS_FOR_VERIFICATION } from "./board.js";
 import { asPasskeyError } from "./passkeyErrors.js";
@@ -87,15 +88,21 @@ export function withPasskeyPatience<T>(
   });
 }
 
+/** The desktop window cannot reach this Mac's passkeys (it is not signed by Apple), so it says where to go at once. */
+export const DESKTOP_PASSKEY_MESSAGE =
+  "This step needs your passkey, which works in your browser rather than this window. Choose Control Rod > Open in Browser (Cmd+Shift+O) and do it there.";
+
 // A failed passkey call is said in plain words (passkeyErrors.ts), never as the browser's error code.
 export const browserPasskeys: Passkeys = {
   async get(options) {
+    if (desktopBridge()) throw new Error(DESKTOP_PASSKEY_MESSAGE);
     const res = await withPasskeyPatience(() =>
       startAuthentication({ optionsJSON: options as unknown as PublicKeyCredentialRequestOptionsJSON }),
     ).catch((e: unknown) => Promise.reject(asPasskeyError(e)));
     return res as unknown as Record<string, unknown>;
   },
   async create(options) {
+    if (desktopBridge()) throw new Error(DESKTOP_PASSKEY_MESSAGE);
     const res = await withPasskeyPatience(() =>
       startRegistration({ optionsJSON: options as unknown as PublicKeyCredentialCreationOptionsJSON }),
     ).catch((e: unknown) => Promise.reject(asPasskeyError(e)));
@@ -229,9 +236,29 @@ export async function signOverride(
   return { signed: opts.subject_digest };
 }
 
+let deferred: Promise<boolean> | undefined;
+
+/** Whether this Control Rod takes a press where a passkey was asked for: its session says passkeys "off". */
+export function passkeysDeferred(client: Api = api): Promise<boolean> {
+  if (!deferred) {
+    let asked: Promise<boolean>;
+    try {
+      asked = client.session().then((s) => (s as { passkeys?: string }).passkeys === "off");
+    } catch {
+      asked = Promise.resolve(false);
+    }
+    deferred = asked.catch(() => {
+      deferred = undefined;
+      return false;
+    });
+  }
+  return deferred;
+}
+
 /**
- * Runs a signed administrative command: ask for the challenge over exactly this payload, sign it
- * with the person's passkey, send the same payload with the assertion. The server decides.
+ * Runs an administrative command: as a press while passkeys are deferred, otherwise ask for the
+ * challenge over exactly this payload, sign it with the person's passkey, and send the same payload
+ * with the assertion. The server decides.
  */
 export async function signAdmin<T = Record<string, unknown>>(
   name: string,
@@ -239,6 +266,7 @@ export async function signAdmin<T = Record<string, unknown>>(
   passkeys: Passkeys = browserPasskeys,
   client: Api = api,
 ): Promise<T> {
+  if (await passkeysDeferred(client)) return client.adminUnsigned<T>(name, payload);
   const opts = await client.adminCommandOptions(name, payload);
   const assertion = await passkeys.get(opts.options);
   return client.adminCommand<T>(name, payload, assertion);

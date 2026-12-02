@@ -34,6 +34,8 @@ const openDbRaw = async (url: string) => {
 // The API offers the test-only fake runtime only where this is set, as the daemon does (API-19).
 // Tests that check the production behaviour unset it for their own case.
 process.env.CONTROLROD_ALLOW_FAKE ??= "1";
+// The suite proves the passkey rules; passkeys-off.test.ts proves the deferred mode.
+process.env.CONTROLROD_PASSKEYS ??= "on";
 
 export const ORIGIN = "http://localhost:7300";
 export const RP_ID = "localhost";

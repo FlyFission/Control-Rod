@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { passkeysOn } from "./passkeys.js";
 import { existsSync } from "node:fs";
 import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
@@ -416,7 +417,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get("/auth/session", async (req) => {
     const user = await sessionUser(db, req);
     const registered = await isRegistered(db);
-    return { registered, signed_in: user !== null, ...(user ? { user } : {}), ...(!registered && opts.setupCode ? { setup_code_required: true } : {}) };
+    return { registered, signed_in: user !== null, ...(user ? { user } : {}), ...(!registered && opts.setupCode ? { setup_code_required: true } : {}), passkeys: passkeysOn() ? "on" : "off" };
   });
   /** Proves a signed-in person holds one of their passkeys right now, before they add another. */
   app.post("/auth/step-up/options", async (req) => {

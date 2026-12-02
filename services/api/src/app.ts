@@ -46,6 +46,7 @@ import { sweepNeeded } from "./sweep-check.js";
 import { PRACTICE_RUNTIMES, practiceCardText, startPracticeProject, activePracticeProject, defaultPracticeDir } from "./practice.js";
 import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
+import { isCliPrompt, listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
 import { loadRepoFolders, repoFolders, syncRepoFoldersFile } from "./repo-folders.js";
 import { listWorkspaceProjects, projectRepairs } from "./workspace-projects.js";
 import { workflowRoutes } from "./workflow-routes.js";
@@ -309,7 +310,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return;
     if (req.url.startsWith("/runner/")) return;
     // The command line's bearer token, like the daemon's, is never sent by a browser on its own.
-    if (isCli(auth, req)) return;
+    if (isCli(auth, req) || isCliPrompt(auth, req)) return;
     const origin = req.headers.origin;
     if (origin !== undefined) {
       if (allowedOrigins.has(origin)) return;
@@ -322,7 +323,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   const person = async (req: FastifyRequest): Promise<string> => {
     if (isDaemon(auth, req)) throw new Refusal(403, "forbidden", "The daemon cannot act for a person");
-    if (isCli(auth, req)) {
+    if (isCli(auth, req) || isCliPrompt(auth, req)) {
       const owner = await cliUser(db);
       if (!owner) throw new Refusal(401, "signed-out", "Set up Control Rod in the browser first");
       return owner;
@@ -531,6 +532,26 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const { text, sample_dir } = practiceCardText(cfg.root, cfg.practiceDir ?? defaultPracticeDir(), projectId);
     const capture = await createCapture(db, cfg, user, text, "web", "public");
     return reply.code(201).send({ project_id: projectId, sample_dir, capture });
+  });
+
+  /** The repositories under the Repo folders, most recently used first. */
+  app.get("/repos/local", async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return listLocalRepos(db, caller.orgId);
+  });
+  /** One task in one repository: its project's card in its own worktree. A repo with no project answers 409 so the browser can make it with a passkey and ask again. */
+  app.post<{ Body: Record<string, unknown> }>("/prompt", { ...asPerson, bodyLimit: CAPTURE_BODY_LIMIT }, async (req, reply) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    try {
+      const done = await submitPrompt({ db, cfg, user, orgId: caller.orgId, source: isCliPrompt(auth, req) ? "cli" : "web", held: () => checkoutsHeld(db) }, req.body);
+      return reply.code(201).send(done);
+    } catch (e) {
+      if (e instanceof ProjectNeedsPasskey) {
+        return reply.code(409).send({ code: e.code, message: e.message, change: teach(e.code).change, ...e.detail });
+      }
+      throw e;
+    }
   });
 
   /* ---- captures ---- */

@@ -985,6 +985,51 @@ model RepoFolder {
 @get
 op repoFolders(): RepoFolder[];
 
+/** A git repository under a Repo folder, with the project last used for it. */
+model LocalRepo {
+  name: string;
+  /** The repository's real path. */
+  path: string;
+  /** The Repo folder holding it, as the owner typed it. */
+  folder: string;
+  available: boolean;
+  last_used_at?: string;
+  project_id?: string;
+  project_name?: string;
+  /** The runtime that writes this project's work. */
+  author?: string;
+  /** The runtime that checks it. */
+  checker?: string;
+}
+
+/** Git repositories one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
+@route("/repos/local")
+@get
+op localRepos(): LocalRepo[];
+
+model PromptRequest {
+  /** A path from the local repo list. */
+  repo_path: string;
+  text: string;
+}
+
+model PromptResult {
+  card_id: string;
+  project_id: string;
+  /** True when the project's signed policy released the card on its own. */
+  started: boolean;
+}
+
+/**
+ * One task in one repository: a card in that repository's most recently used project, in its own
+ * worktree. A repository with no project answers 409 project-needs-passkey with the project to make
+ * (repo_name, workspace_root, suggested); the browser makes it with the signed project.workspace-create
+ * and asks again.
+ */
+@route("/prompt")
+@post
+op prompt(@body body: PromptRequest): PromptResult | Refused;
+
 /**
  * When Control Rod should stop and check with the person (ADR 0024 decision 7). The middle answer is
  * the default and matches today's stops: a passkey to release and to accept.

@@ -939,6 +939,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/prompt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description One task in one repository: a card in that repository's most recently used project, in its own
+         *     worktree. A repository with no project answers 409 project-needs-passkey with the project to make
+         *     (repo_name, workspace_root, suggested); the browser makes it with the signed project.workspace-create
+         *     and asks again.
+         */
+        post: operations["prompt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/records/export": {
         parameters: {
             query?: never;
@@ -1038,6 +1060,23 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["Repos_checkpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repos/local": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Git repositories one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
+        get: operations["localRepos"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3438,6 +3477,22 @@ export interface components {
             read_at: string;
             nodes: components["schemas"]["LocalInferenceNode"][];
         };
+        /** @description A git repository under a Repo folder, with the project last used for it. */
+        LocalRepo: {
+            name: string;
+            /** @description The repository's real path. */
+            path: string;
+            /** @description The Repo folder holding it, as the owner typed it. */
+            folder: string;
+            available: boolean;
+            last_used_at?: string;
+            project_id?: string;
+            project_name?: string;
+            /** @description The runtime that writes this project's work. */
+            author?: string;
+            /** @description The runtime that checks it. */
+            checker?: string;
+        };
         /** @description Whether Control Rod earns its place: measured per accepted package. */
         Metrics: {
             /** Format: int32 */
@@ -3600,6 +3655,17 @@ export interface components {
             /** @description Where Control Rod copied the bundled sample project, inside its own data folder. */
             sample_dir: string;
             capture: components["schemas"]["ControlRod.Records.Capture"];
+        };
+        PromptRequest: {
+            /** @description A path from the local repo list. */
+            repo_path: string;
+            text: string;
+        };
+        PromptResult: {
+            card_id: string;
+            project_id: string;
+            /** @description True when the project's signed policy released the card on its own. */
+            started: boolean;
         };
         ProviderPause: {
             provider_id: string;
@@ -8334,6 +8400,84 @@ export interface operations {
             };
         };
     };
+    prompt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptResult"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     recordsExport: {
         parameters: {
             query: {
@@ -8646,6 +8790,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    localRepos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRepo"][];
                 };
             };
         };

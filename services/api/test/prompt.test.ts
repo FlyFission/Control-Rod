@@ -1,0 +1,226 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { clearRepoFolders } from "../src/repo-folders.js";
+import { CLI_TOKEN, type Harness, ORIGIN, VirtualAuthenticator, signIn, startHarness } from "./harness.js";
+
+/** POST /prompt and GET /repos/local: pick a repo, type a task, it runs (the repo-first prompt, task 3). */
+let h: Harness;
+let ben: string;
+const key = new VirtualAuthenticator();
+const cli = { authorization: `Bearer ${CLI_TOKEN}` };
+
+const post = (url: string, payload: unknown) => h.app.inject({ method: "POST", url, headers: { cookie: ben, origin: ORIGIN }, payload: payload as object });
+async function signed(name: string, payload: Record<string, unknown>) {
+  const o = await post(`/admin/commands/${name}/options`, { payload });
+  expect(o.statusCode, o.body).toBe(200);
+  return post(`/admin/commands/${name}`, { payload, assertion: key.assert(o.json().options) });
+}
+const saveFolders = async (folders: string[]) => expect((await signed("settings.repo-folders", { folders })).statusCode).toBe(200);
+const prompt = (repo_path: string, text: string) => post("/prompt", { repo_path, text });
+const captures = async () => (await h.app.inject({ method: "GET", url: "/captures", headers: { cookie: ben } })).json() as { id: string; text: string; lane?: string; source: string; checkout?: { path: string; branch: string } }[];
+const local = async () => (await h.app.inject({ method: "GET", url: "/repos/local", headers: { cookie: ben } })).json() as { name: string; path: string; folder: string; available: boolean; last_used_at?: string; project_id?: string; project_name?: string; author?: string; checker?: string }[];
+/** What the browser does after the 409: the signed create, then retry. */
+async function makeProject(repo: string, workspaceRoot: string, name = repo): Promise<string> {
+  const r = await signed("project.workspace-create", { name, repo, workspaceRoot, signing_preset: "balanced" });
+  expect(r.statusCode, r.body).toBeLessThan(300);
+  return r.json().id as string;
+}
+function gitRepo(dir: string, remote?: string) {
+  mkdirSync(dir, { recursive: true });
+  const g = (...a: string[]) => execFileSync("git", ["-C", dir, ...a], { stdio: "pipe" });
+  g("init", "-q", "-b", "main");
+  g("config", "user.email", "t@example.com");
+  g("config", "user.name", "T");
+  writeFileSync(join(dir, "README.md"), "hello\n");
+  g("add", ".");
+  g("commit", "-q", "-m", "first");
+  if (remote) {
+    g("remote", "add", "origin", remote);
+  }
+}
+
+let scratch: string;
+let home: string;
+let drive: string;
+const saved = new Map<string, string | undefined>();
+
+beforeAll(async () => {
+  h = await startHarness();
+  ben = await signIn(h.app, key);
+}, 120_000);
+afterAll(async () => h?.stop());
+
+beforeEach(async () => {
+  for (const k of ["HOME", "CONTROLROD_HOME", "CONTROLROD_WORKSPACE_ROOT"]) saved.set(k, process.env[k]);
+  scratch = realpathSync(mkdtempSync(join(tmpdir(), "cr-prompt-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "cr-prompt-home-")));
+  process.env.HOME = home;
+  process.env.CONTROLROD_HOME = join(scratch, "crhome");
+  delete process.env.CONTROLROD_WORKSPACE_ROOT;
+  drive = join(scratch, "repos");
+  mkdirSync(drive);
+  await h.db.query("delete from settings where key = 'repo_folders'").catch(() => undefined);
+  clearRepoFolders();
+});
+afterEach(() => {
+  for (const [k, v] of saved) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  rmSync(scratch, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
+  clearRepoFolders();
+});
+
+describe("repos/local", () => {
+  it("lists git repos under each named folder, most recently used first", async () => {
+    const second = join(scratch, "more");
+    mkdirSync(second);
+    gitRepo(join(drive, "alpha"));
+    gitRepo(join(drive, "beta"));
+    gitRepo(join(second, "gamma"));
+    mkdirSync(join(drive, "not-a-repo"));
+    mkdirSync(join(drive, ".hidden"));
+    await saveFolders([drive, second]);
+    // Prompting into beta makes it the most recently used.
+    await makeProject("beta", drive);
+    expect((await prompt(join(drive, "beta"), "Fix the readme")).statusCode).toBe(201);
+    const repos = await local();
+    expect(repos.map((r) => r.name)).toEqual(["beta", "alpha", "gamma"]);
+    expect(repos[0]).toMatchObject({ path: join(drive, "beta"), folder: drive, available: true, project_name: "beta", author: "claude", checker: "codex" });
+    expect(repos[0]!.last_used_at).toBeTruthy();
+    expect(repos[1]).toMatchObject({ path: join(drive, "alpha"), folder: drive, available: true });
+    expect(repos[1]!.project_id).toBeUndefined();
+  });
+
+  it("skips an unavailable folder without failing", async () => {
+    const gone = join(scratch, "gone");
+    mkdirSync(gone);
+    gitRepo(join(gone, "lost"));
+    gitRepo(join(drive, "here"));
+    await saveFolders([drive, gone]);
+    renameSync(gone, `${gone}-away`);
+    const r = await h.app.inject({ method: "GET", url: "/repos/local", headers: { cookie: ben } });
+    expect(r.statusCode).toBe(200);
+    expect((r.json() as { name: string }[]).map((x) => x.name)).toEqual(["here"]);
+    // And a prompt into it says why.
+    const p = await prompt(join(gone, "lost"), "Do it");
+    expect(p.statusCode).toBe(409);
+    expect(p.json().code).toBe("repo-folder-unavailable");
+  });
+
+  it("works for the command line token", async () => {
+    gitRepo(join(drive, "alpha"));
+    await saveFolders([drive]);
+    const r = await h.app.inject({ method: "GET", url: "/repos/local", headers: cli });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toHaveLength(1);
+  });
+});
+
+describe("POST /prompt", () => {
+  it("a prompt in a repo with no project answers 409 project-needs-passkey with the suggested balanced project", async () => {
+    gitRepo(join(drive, "app"));
+    await saveFolders([drive]);
+    const before = (await captures()).length;
+    const r = await prompt(join(drive, "app"), "Add a health check");
+    expect(r.statusCode).toBe(409);
+    const b = r.json();
+    expect(b.code).toBe("project-needs-passkey");
+    expect(b.message).toMatch(/passkey/);
+    expect(b.repo_name).toBe("app");
+    expect(b.workspace_root).toBe(drive);
+    expect(b.suggested).toEqual({ name: "app", preset: "balanced", author: "claude", checker: "codex" });
+    // Nothing was made: no project, no worktree, no capture.
+    expect(existsSync(join(drive, ".worktrees"))).toBe(false);
+    expect((await captures()).length).toBe(before);
+  });
+
+  it("after the project is made, a prompt adds the card in its own worktree and it starts under the balanced policy", async () => {
+    gitRepo(join(drive, "app"));
+    await saveFolders([drive]);
+    const projectId = await makeProject("app", drive);
+    const r = await prompt(join(drive, "app"), "Add a health check");
+    expect(r.statusCode, r.body).toBe(201);
+    const b = r.json();
+    expect(b.project_id).toBe(projectId);
+    expect(b.started).toBe(true);
+    const cap = (await captures()).find((c) => c.id === b.card_id)!;
+    expect(cap.text).toContain(`[project-id:${projectId}]`);
+    expect(cap.text).toContain("Add a health check");
+    expect(cap.lane).toBe("internal");
+    expect(cap.checkout!.branch).toMatch(/^cr\/add-a-health-check-[0-9a-f]{6}$/);
+    expect(cap.checkout!.path.startsWith(join(drive, ".worktrees", "app"))).toBe(true);
+    expect(existsSync(cap.checkout!.path)).toBe(true);
+  });
+
+  it("a repo bound as owner/name is matched by its folder name", async () => {
+    gitRepo(join(drive, "Control-Rod"), "https://github.com/FlyFission/Control-Rod.git");
+    await saveFolders([drive]);
+    const projectId = await makeProject("FlyFission/Control-Rod", drive);
+    // The prompt and the list find a project by the same rule (the folder name and the folder it sits in).
+    // A prompt here would fetch origin on github.com, so the rule is read from the list.
+    const l = (await local()).find((x) => x.name === "Control-Rod")!;
+    expect(l.project_id).toBe(projectId);
+    expect(l.project_name).toBe("FlyFission/Control-Rod");
+  });
+
+  it("with two projects on one repo, uses the most recently used", async () => {
+    gitRepo(join(drive, "app"));
+    await saveFolders([drive]);
+    const first = await makeProject("app", drive, "First");
+    const second = await makeProject("app", drive, "Second");
+    // The newest project is used until the older one has the later capture.
+    expect((await prompt(join(drive, "app"), "one")).json().project_id).toBe(second);
+    // A card captured into the first project makes it the most recently used.
+    const cap = await post("/captures", { text: `[mode:software] [project-id:${first}]\n\nby hand`, lane: "internal" });
+    expect(cap.statusCode, cap.body).toBe(201);
+    const r = await prompt(join(drive, "app"), "two");
+    expect(r.json().project_id).toBe(first);
+  });
+
+  it("refuses a repo_path outside the named folders", async () => {
+    const outside = join(scratch, "outside");
+    gitRepo(join(outside, "app"));
+    gitRepo(join(drive, "app"));
+    await saveFolders([drive]);
+    for (const p of [join(outside, "app"), drive, join(drive, "app", "src"), "relative/app", "/etc"]) {
+      const r = await prompt(p, "x");
+      expect(r.statusCode, p).toBe(400);
+      expect(r.json().code, p).toBe("repo-not-in-folders");
+    }
+    mkdirSync(join(drive, "plain"));
+    const plain = await prompt(join(drive, "plain"), "x");
+    expect(plain.statusCode).toBe(404);
+    expect(plain.json().code).toBe("repo-not-found");
+  });
+
+  it("refuses empty text and text over the capture limit, removing the worktree it made", async () => {
+    gitRepo(join(drive, "app"));
+    await saveFolders([drive]);
+    await makeProject("app", drive);
+    const empty = await prompt(join(drive, "app"), "   ");
+    expect(empty.statusCode).toBe(400);
+    expect(existsSync(join(drive, ".worktrees"))).toBe(false);
+    const huge = await prompt(join(drive, "app"), "x".repeat(200_000));
+    expect(huge.statusCode).toBe(400);
+    expect(huge.json().code).toBe("too-large");
+    // The worktree it made for the refused card is gone again.
+    const wt = join(drive, ".worktrees", "app");
+    expect(!existsSync(wt) || execFileSync("ls", [wt]).toString().trim() === "").toBe(true);
+    expect(execFileSync("git", ["-C", join(drive, "app"), "worktree", "list"]).toString().trim().split("\n")).toHaveLength(1);
+  });
+
+  it("the CLI token can prompt into a repo with a project and gets 409 without one", async () => {
+    gitRepo(join(drive, "app"));
+    gitRepo(join(drive, "other"));
+    await saveFolders([drive]);
+    await makeProject("app", drive);
+    const ok = await h.app.inject({ method: "POST", url: "/prompt", headers: cli, payload: { repo_path: join(drive, "app"), text: "From the terminal" } });
+    expect(ok.statusCode, ok.body).toBe(201);
+    expect((await captures()).find((c) => c.id === ok.json().card_id)!.source).toBe("cli");
+    const none = await h.app.inject({ method: "POST", url: "/prompt", headers: cli, payload: { repo_path: join(drive, "other"), text: "x" } });
+    expect(none.statusCode).toBe(409);
+    expect(none.json().code).toBe("project-needs-passkey");
+  });
+});

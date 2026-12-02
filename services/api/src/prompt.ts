@@ -1,0 +1,205 @@
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { timingSafeEqual } from "node:crypto";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import type { FastifyRequest } from "fastify";
+import { type AuthConfig, hashToken } from "./auth.js";
+import type { Db } from "./db/index.js";
+import { Refusal } from "./refusal.js";
+import { repoFolders } from "./repo-folders.js";
+import { localRepoName, materializeCheckout, removeWorktreeSafely, resolveSafeWorkspaceRoot, type HeldCheckout } from "./repos.js";
+import { createCapture, type WorkConfig } from "./work.js";
+import { type WorkspaceProjectView, listWorkspaceProjects } from "./workspace-projects.js";
+
+/**
+ * The repo-first prompt: pick a repository, type a task, and it becomes a card in that repository's
+ * project with its own worktree. The project is never made here: making one is signed with a passkey
+ * (project.workspace-create), so a repo with no project answers 409 and the browser runs that signed
+ * create, then asks again.
+ */
+
+/** The two routes the command-line token may also call, beside the ones in auth.ts. The token still cannot make a project. */
+const CLI_PROMPT_ROUTES: ReadonlySet<string> = new Set(["POST /prompt", "GET /repos/local"]);
+
+/** True when the request carries the command-line token and asks for one of the prompt routes. */
+export function isCliPrompt(cfg: AuthConfig, req: FastifyRequest): boolean {
+  if (!cfg.cliTokenHash) return false;
+  if (!CLI_PROMPT_ROUTES.has(`${req.method} ${req.routeOptions?.url ?? ""}`)) return false;
+  const h = req.headers.authorization ?? "";
+  if (!h.startsWith("Bearer ")) return false;
+  const got = Buffer.from(hashToken(h.slice(7)), "hex");
+  const want = Buffer.from(cfg.cliTokenHash, "hex");
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+
+export interface LocalRepoView {
+  name: string;
+  path: string;
+  folder: string;
+  available: boolean;
+  last_used_at?: string;
+  project_id?: string;
+  project_name?: string;
+  author?: string;
+  checker?: string;
+}
+
+/** A branch name from what the card asks for: cr/<words>. Same as apps/web/src/lib/branch.ts. */
+function suggestBranchName(text: string): string {
+  const slug = text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 36)
+    .replace(/-+$/g, "");
+  return slug ? `cr/${slug}` : "cr/work-package";
+}
+
+/** A branch of its own for one card, so two cards with the same words never share one. */
+export function cardBranchName(text: string, rand: () => number = Math.random): string {
+  const tag = Math.floor(rand() * 0xffffff).toString(16).padStart(6, "0");
+  return `${suggestBranchName(text)}-${tag}`;
+}
+
+const real = (p: string): string | null => {
+  try { return realpathSync.native(p); } catch { return null; }
+};
+
+const isGitRepo = (dir: string): boolean => existsSync(join(dir, ".git"));
+
+/** A project with where its repository sits: the folder that holds it, as a real path. */
+interface BoundProject { project: WorkspaceProjectView; folder: string; lastUsed: string }
+
+/** When a card was last put into each project, by the project-id tag in the capture's text. */
+async function lastUsedByProject(db: Db, orgId: string, ids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const id of ids) {
+    const r = await db.query<{ at: Date | null }>(
+      `select max(c.created_at) as at from captures c
+         join object_owners o on o.object_kind = 'capture' and o.object_id = c.id and o.org_id = $2
+        where position($1 in c.body->>'text') > 0`,
+      [`[project-id:${id}]`, orgId],
+    );
+    const at = r.rows[0]?.at;
+    if (at) out.set(id, at instanceof Date ? at.toISOString() : String(at));
+  }
+  return out;
+}
+
+/** Active projects bound to a repository, with their folder resolved. A project whose folder is not allowed now is left out. */
+async function boundProjects(db: Db, orgId: string): Promise<Map<string, BoundProject[]>> {
+  const projects = (await listWorkspaceProjects(db, orgId)).filter((p) => p.repo && !p.practice);
+  const used = await lastUsedByProject(db, orgId, projects.map((p) => p.id));
+  const byRepo = new Map<string, BoundProject[]>();
+  for (const project of projects) {
+    let folder: string;
+    try { folder = resolveSafeWorkspaceRoot(project.workspaceRoot || undefined); } catch { continue; }
+    const key = `${folder}\u0000${localRepoName(project.repo)}`;
+    const list = byRepo.get(key) ?? [];
+    list.push({ project, folder, lastUsed: used.get(project.id) ?? project.createdAt });
+    byRepo.set(key, list);
+  }
+  for (const list of byRepo.values()) list.sort((a, b) => (a.lastUsed < b.lastUsed ? 1 : a.lastUsed > b.lastUsed ? -1 : b.project.createdAt.localeCompare(a.project.createdAt)));
+  return byRepo;
+}
+
+/** Git repos one level under each Repo folder, most recently used first. An unavailable folder gives nothing. */
+export async function listLocalRepos(db: Db, orgId: string): Promise<LocalRepoView[]> {
+  const bound = await boundProjects(db, orgId);
+  const out: (LocalRepoView & { sort: string })[] = [];
+  for (const f of repoFolders()) {
+    if (!f.available) continue;
+    let names: string[];
+    try {
+      names = readdirSync(f.real, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name);
+    } catch { continue; }
+    for (const name of names) {
+      const path = join(f.real, name);
+      if (!isGitRepo(path)) continue;
+      const top = bound.get(`${f.real}\u0000${name}`)?.[0];
+      out.push({
+        name, path, folder: f.typed, available: true,
+        ...(top ? {
+          last_used_at: top.lastUsed, project_id: top.project.id, project_name: top.project.name,
+          author: top.project.author.ecosystem, checker: top.project.checker.ecosystem,
+        } : {}),
+        sort: top?.lastUsed ?? "",
+      });
+    }
+  }
+  out.sort((a, b) => (a.sort < b.sort ? 1 : a.sort > b.sort ? -1 : a.name.localeCompare(b.name)));
+  return out.map(({ sort: _s, ...r }) => r);
+}
+
+export interface PromptResult { card_id: string; project_id: string; started: boolean }
+
+export interface PromptDeps {
+  db: Db;
+  cfg: WorkConfig;
+  user: string;
+  orgId: string;
+  /** "cli" when the command-line token sent it. */
+  source: "web" | "cli";
+  held?: () => Promise<HeldCheckout[]>;
+}
+
+/** The detail the browser needs to make the project with one passkey tap, then ask again. */
+export class ProjectNeedsPasskey extends Refusal {
+  constructor(readonly detail: { repo_name: string; workspace_root: string; suggested: { name: string; preset: "balanced"; author: string; checker: string } }) {
+    super(409, "project-needs-passkey", `${detail.repo_name} has no project yet. Making one takes your passkey, once; after that, prompts in this repo need no passkey.`);
+  }
+}
+
+/** Where a repo_path is: its repo folder name and the (real) Repo folder that holds it. */
+function locate(repoPath: unknown): { name: string; root: string } {
+  const outside = () => new Refusal(400, "repo-not-in-folders", "That repository is not inside one of your Repo folders. Choose a repository from the list, or add its folder under Repo folders in Setup.");
+  if (typeof repoPath !== "string" || !repoPath.trim() || !isAbsolute(repoPath.trim())) throw outside();
+  const wanted = resolve(repoPath.trim());
+  const folders = repoFolders();
+  const asked = real(wanted);
+  if (asked === null) {
+    // Nothing there: a repository on a drive that is not connected says so.
+    const away = folders.find((f) => !f.available && (dirname(wanted) === f.real || dirname(wanted) === resolve(f.typed)));
+    if (away) throw new Refusal(409, "repo-folder-unavailable", `The folder ${away.typed} cannot be read right now. If it is on an external drive, connect the drive and try again.`);
+    throw outside();
+  }
+  const root = dirname(asked);
+  if (!folders.some((f) => f.available && f.real === root)) throw outside();
+  if (!statSync(asked).isDirectory() || basename(asked).startsWith(".")) throw outside();
+  if (!isGitRepo(asked)) throw new Refusal(404, "repo-not-found", `${basename(asked)} is not a git repository. Run git init there, or choose another folder.`);
+  return { name: basename(asked), root };
+}
+
+/** Adds a card for a task in a repository: its project, its own worktree and branch, and the capture. */
+export async function submitPrompt(deps: PromptDeps, body: unknown): Promise<PromptResult> {
+  const b = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  if (typeof b.text !== "string" || !b.text.trim()) throw new Refusal(400, "invalid", "Say what needs doing");
+  const text = b.text.trim();
+  const { name, root } = locate(b.repo_path);
+  const top = (await boundProjects(deps.db, deps.orgId)).get(`${root}\u0000${name}`)?.[0];
+  if (!top) {
+    throw new ProjectNeedsPasskey({
+      repo_name: name, workspace_root: root,
+      suggested: { name, preset: "balanced", author: "claude", checker: "codex" },
+    });
+  }
+  const { project } = top;
+  const title = text.split(/\r?\n/).find((l) => l.trim())?.trim() ?? text;
+  const mode = project.mode === "capital-projects" ? "capital-projects" : "software";
+  const made = await materializeCheckout({
+    repo: project.repo, branch: cardBranchName(title), strategy: "worktree", mode, workspace_root: root,
+  });
+  const checkout = { repo: project.repo, local_path: made.local_path, branch: made.branch, workspace_root: root };
+  const header = `[mode:${mode}] [project-id:${project.id}] [repo:${project.repo}]\n\n`;
+  try {
+    const capture = await createCapture(deps.db, deps.cfg, deps.user, `${header}${text}`, deps.source, project.lane, checkout);
+    // Cards go on their own only when the owner's signed policy releases them, and only once classified.
+    const started = capture.lane !== undefined && project.signing?.steps.release === "auto";
+    return { card_id: capture.id, project_id: project.id, started };
+  } catch (e) {
+    // Only a clear refusal means nothing owns the worktree just made; after a server error the card may exist.
+    if (e instanceof Refusal && e.status >= 400 && e.status < 500) {
+      await removeWorktreeSafely({ worktreePath: made.local_path, repoPath: made.repo_path, workspaceRoot: root, ...(deps.held ? { held: deps.held } : {}) }).catch(() => undefined);
+    }
+    throw e;
+  }
+}

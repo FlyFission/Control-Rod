@@ -1826,6 +1826,36 @@ function parseRepoSnapshotRequest(rawBody: unknown): {
   return { workspaceRoot, repoPath: body.repo_path, label: body.label };
 }
 
+/** Prepares a repository checkout (usually a worktree on a new branch) from a /repos/materialize body. */
+export async function materializeCheckout(body: unknown) {
+  const ctx = parseMaterializeRequest(body);
+  ensureDirectorySafe(ctx.workspaceRoot, "Workspace root");
+  assertContainedIn(ctx.workspaceRoot, ctx.baseCloneDir, "Repository path must stay inside workspace root.");
+
+  return withGitRefusal(async () => {
+    const localPath =
+      ctx.strategy === "fresh-clone"
+        ? await materializeFreshClone(ctx)
+        : ctx.strategy === "branch"
+          ? await materializeBranch(ctx)
+          : await materializeWorktree(ctx);
+
+    const scaffoldedDirs =
+      ctx.mode === "capital-projects" ? scaffoldCapitalProjectDirs(localPath) : [];
+
+    return {
+      ok: true,
+      strategy: ctx.strategy,
+      mode: ctx.mode,
+      repo: ctx.repo,
+      branch: ctx.branch,
+      local_path: localPath,
+      repo_path: ctx.baseCloneDir,
+      scaffolded_dirs: scaffoldedDirs,
+    };
+  });
+}
+
 export function repoRoutes(
   app: FastifyInstance,
   person: (req: FastifyRequest) => Promise<string>,
@@ -1858,32 +1888,7 @@ export function repoRoutes(
     };
   }>("/repos/materialize", async (req) => {
     await person(req);
-    const ctx = parseMaterializeRequest(req.body);
-    ensureDirectorySafe(ctx.workspaceRoot, "Workspace root");
-    assertContainedIn(ctx.workspaceRoot, ctx.baseCloneDir, "Repository path must stay inside workspace root.");
-
-    return withGitRefusal(async () => {
-      const localPath =
-        ctx.strategy === "fresh-clone"
-          ? await materializeFreshClone(ctx)
-          : ctx.strategy === "branch"
-            ? await materializeBranch(ctx)
-            : await materializeWorktree(ctx);
-
-      const scaffoldedDirs =
-        ctx.mode === "capital-projects" ? scaffoldCapitalProjectDirs(localPath) : [];
-
-      return {
-        ok: true,
-        strategy: ctx.strategy,
-        mode: ctx.mode,
-        repo: ctx.repo,
-        branch: ctx.branch,
-        local_path: localPath,
-        repo_path: ctx.baseCloneDir,
-        scaffolded_dirs: scaffoldedDirs,
-      };
-    });
+    return materializeCheckout(req.body);
   });
 
   app.post<{

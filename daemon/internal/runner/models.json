@@ -4,6 +4,7 @@
     "codex": "OpenAI",
     "grok": "xAI",
     "agy": "Google",
+    "opencode": "OpenCode-Go",
     "fake": "Test",
     "practice": "Practice author",
     "practice-check": "Practice checker"
@@ -287,6 +288,86 @@
       "names": ["grok-4.5"],
       "hosts": ["grok.com", "cli-chat-proxy.grok.com", "api.x.ai"],
       "deciding": true,
+      "local": false
+    },
+    {
+      "id": "opencode-go/glm-5.3",
+      "harness": "opencode",
+      "names": ["opencode-go/glm-5.3", "glm-5.3"],
+      "hosts": ["opencode.ai"],
+      "deciding": true,
+      "local": false
+    },
+    {
+      "id": "opencode-go/kimi-k3",
+      "harness": "opencode",
+      "names": ["opencode-go/kimi-k3", "kimi-k3"],
+      "hosts": ["opencode.ai"],
+      "deciding": true,
+      "local": false
+    },
+    {
+      "id": "opencode-go/deepseek-v4-pro",
+      "harness": "opencode",
+      "names": ["opencode-go/deepseek-v4-pro", "deepseek-v4-pro"],
+      "hosts": ["opencode.ai"],
+      "deciding": true,
+      "local": false
+    },
+    {
+      "id": "opencode-go/qwen3.8-max",
+      "harness": "opencode",
+      "names": ["opencode-go/qwen3.8-max", "qwen3.8-max"],
+      "hosts": ["opencode.ai"],
+      "deciding": true,
+      "local": false
+    },
+    {
+      "id": "opencode-go/minimax-m3",
+      "harness": "opencode",
+      "names": ["opencode-go/minimax-m3", "minimax-m3"],
+      "hosts": ["opencode.ai"],
+      "deciding": true,
+      "local": false
+    },
+    {
+      "id": "opencode-go/glm-5.2",
+      "harness": "opencode",
+      "names": ["opencode-go/glm-5.2", "glm-5.2"],
+      "hosts": ["opencode.ai"],
+      "deciding": true,
+      "local": false
+    },
+    {
+      "id": "opencode-go/mimo-v2.6-pro",
+      "harness": "opencode",
+      "names": ["opencode-go/mimo-v2.6-pro", "mimo-v2.6-pro"],
+      "hosts": ["opencode.ai"],
+      "deciding": true,
+      "local": false
+    },
+    {
+      "id": "opencode-go/glm-5.3-flash",
+      "harness": "opencode",
+      "names": ["opencode-go/glm-5.3-flash", "glm-5.3-flash"],
+      "hosts": ["opencode.ai"],
+      "deciding": false,
+      "local": false
+    },
+    {
+      "id": "opencode-go/deepseek-v4.1-flash",
+      "harness": "opencode",
+      "names": ["opencode-go/deepseek-v4.1-flash", "deepseek-v4.1-flash"],
+      "hosts": ["opencode.ai"],
+      "deciding": false,
+      "local": false
+    },
+    {
+      "id": "opencode-go/minimax-m3.1-flash",
+      "harness": "opencode",
+      "names": ["opencode-go/minimax-m3.1-flash", "minimax-m3.1-flash"],
+      "hosts": ["opencode.ai"],
+      "deciding": false,
       "local": false
     }
   ]

@@ -153,16 +153,16 @@ describe("PR receipt", () => {
     expect(md).toContain("Local chain, not witnessed");
   });
 
-  it("fails closed on canClaimBlind for aliases, unknown, opencode, ollama, and empty providers", () => {
+  it("fails closed on canClaimBlind for aliases, unknown, ollama, and empty providers", () => {
     expect(normalizeProvider("Anthropic")).toBe("claude");
     expect(normalizeProvider("OpenAI")).toBe("codex");
+    expect(normalizeProvider("opencode-go")).toBe("opencode");
     const pairs: [string, string][] = [
       ["claude", "claude"],
       ["Anthropic", "claude-code"],
+      ["opencode", "opencode-go"],
       ["unknown", "codex"],
       ["claude", "unknown"],
-      ["opencode", "codex"],
-      ["claude", "opencode"],
       ["ollama", "codex"],
       ["claude", "ollama"],
       ["", "codex"],
@@ -419,7 +419,7 @@ describe("PR receipt", () => {
 
     const unknownPrefix = makeSealedBundle("WP-PREF-2", [
       { type: "package.created", subject: "WP-PREF-2" },
-      { type: "run.succeeded", subject: "R-1", actor: { kind: "agent", id: "author-opencode" }, data: { package: "WP-PREF-2", role: "author", round: 1, outputs: ["diff.patch"] } },
+      { type: "run.succeeded", subject: "R-1", actor: { kind: "agent", id: "author-ollama" }, data: { package: "WP-PREF-2", role: "author", round: 1, outputs: ["diff.patch"] } },
       { type: "package.pre-checked", subject: "WP-PREF-2", actor: { kind: "agent", id: "checker-codex" }, data: { revision: 1, round: 1, outcome: "pass", findings: 0, shared_runtime: false } },
     ]);
     const resUnknown = await prReceiptFromBundleText(JSON.stringify(unknownPrefix), "pref-unknown.json");

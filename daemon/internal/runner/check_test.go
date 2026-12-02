@@ -29,9 +29,10 @@ func TestDistinctFamilyEnforcesIndependentVendors(t *testing.T) {
 		{"claude", "claude", false},
 		{"claude", "anthropic", false},
 		{"codex", "openai", false},
-		{"claude", "opencode", false},
+		{"claude", "opencode", true},
 		{"claude", "ollama", false},
-		{"opencode", "codex", false},
+		{"opencode", "codex", true},
+		{"opencode", "opencode-go", false},
 		{"ollama", "claude", false},
 		{"unknown", "codex", false},
 		{"", "codex", false},
@@ -251,7 +252,7 @@ func TestRunCheckRefusesSymlinkedParentsAndBadInputs(t *testing.T) {
 		},
 		{
 			name: "unknown author family",
-			cfg:  CheckConfig{AuthorRuntime: "opencode", CheckerRuntime: "fake", DiffFile: diffPath, CriteriaText: "1. ok"},
+			cfg:  CheckConfig{AuthorRuntime: "ollama", CheckerRuntime: "fake", DiffFile: diffPath, CriteriaText: "1. ok"},
 			want: "fixed vendor family",
 		},
 		{

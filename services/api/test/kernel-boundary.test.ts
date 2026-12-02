@@ -25,18 +25,18 @@ const preCheck = (author: string, checker: string, extra: Partial<KernelRequest>
 });
 
 describe("the one vendor-family table", () => {
-  it("comes from models.json and names no family for OpenCode or Ollama", () => {
+  it("comes from models.json and names no family for Ollama", () => {
     const families = vendorFamilies();
-    expect(families).toMatchObject({ claude: "Anthropic", codex: "OpenAI", grok: "xAI", agy: "Google" });
-    expect(families).not.toHaveProperty("opencode");
+    expect(families).toMatchObject({ claude: "Anthropic", codex: "OpenAI", grok: "xAI", agy: "Google", opencode: "OpenCode-Go" });
     expect(families).not.toHaveProperty("ollama");
     expect(RUNTIME_FAMILIES).toBe(families);
     expect(familyOf(" Claude ")).toBe("Anthropic");
-    expect(familyOf("opencode")).toBeUndefined();
+    expect(familyOf("opencode")).toBe("OpenCode-Go");
+    expect(familyOf("ollama")).toBeUndefined();
   });
 
   it("gives the API and the kernel the same answer for every pair of runtimes", () => {
-    const providers = ["claude", " Codex", "grok", "agy", "fake", "opencode", "ollama", "anthropic", "", "unknown-cli"];
+    const providers = ["claude", " Codex", "grok", "agy", "opencode", "fake", "ollama", "anthropic", "", "unknown-cli"];
     for (const a of providers) {
       for (const b of providers) {
         if (!a.trim() || !b.trim()) continue;
@@ -52,12 +52,13 @@ describe("the one vendor-family table", () => {
   it("counts two providers of one family as the same runtime, and an unknown family too, until the owner overrides", () => {
     const families = { ...vendorFamilies(), "anthropic-api": "Anthropic" };
     expect(decide(preCheck("claude", "anthropic-api", { vendor_families: families })).reason).toBe("not-independent");
-    expect(decide(preCheck("claude", "opencode")).reason).toBe("not-independent");
+    expect(decide(preCheck("claude", "ollama")).reason).toBe("not-independent");
     expect(decide(preCheck("claude", "codex", { vendor_families: {} })).reason).toBe("not-independent");
     const { vendor_families: _omitted, ...withoutTable } = preCheck("claude", "codex");
     expect(decide(withoutTable).reason).toBe("not-independent");
-    expect(decide(preCheck("claude", "opencode", { owner_override_verified: true })).allowed).toBe(true);
+    expect(decide(preCheck("claude", "ollama", { owner_override_verified: true })).allowed).toBe(true);
     expect(decide(preCheck("claude", "codex")).allowed).toBe(true);
+    expect(decide(preCheck("claude", "opencode")).allowed).toBe(true);
   });
 
   it("refuses a pre-check submitted by an agent other than the checker it names", () => {

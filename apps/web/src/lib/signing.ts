@@ -62,12 +62,32 @@ export function cardFlowLine(steps: SigningSteps): string {
   return `${RELEASE_WORDS[steps.release]}, and ${ACCEPT_WORDS[steps.accept]}.`;
 }
 
+/** The slice of a workspace project these helpers read. */
+type SigningProject = {
+  mode?: string;
+  signing?: { steps: SigningSteps } | undefined;
+  effective_signing?: { source: "own" | "default" | "none"; steps?: SigningSteps | undefined; signer_valid?: boolean | undefined } | undefined;
+};
+
 /**
- * The signing steps the server applies to a project's routine cards: its saved settings, or every
- * step signed when it has none or is Nuclear-grade.
+ * Which signed policy governs the project's routine cards: its own, the owner's default for every
+ * project without one, or none. The server says (effective_signing); a project listed without it
+ * (an older server) counts only its own saved settings.
  */
-export function projectSteps(project: { mode?: string; signing?: { steps: SigningSteps } | undefined }): SigningSteps {
+export function signingSource(project: SigningProject): "own" | "default" | "none" {
+  if (project.mode === "nuclear-grade") return "none";
+  return project.effective_signing?.source ?? (project.signing ? "own" : "none");
+}
+
+/**
+ * The signing steps the server applies to a project's routine cards: the governing policy's (its
+ * own, else the owner's default), or every step signed when none governs, its signer's passkey was
+ * revoked, or the project is Nuclear-grade.
+ */
+export function projectSteps(project: SigningProject): SigningSteps {
   if (project.mode === "nuclear-grade") return ALL_SIGNED;
+  const e = project.effective_signing;
+  if (e) return e.source !== "none" && e.signer_valid !== false && e.steps ? e.steps : ALL_SIGNED;
   return project.signing?.steps ?? ALL_SIGNED;
 }
 

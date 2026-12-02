@@ -5,7 +5,7 @@ Release decision: **pending the owner's sign-off** (see Signature below). Do not
 - Rollback: revert the merge. No migration. A signed default policy stays as a `settings` row (`default_signing_policy:<org>`) and is ignored by the older code.
 - Monitoring after merge: the first week of use. A step that asks for a passkey where a press was expected, or the reverse, is the signal.
 - Limits: the CSP was checked on 15 pages and the DOCX, PDF (text only), code and map viewers, not on every state (a SCRAM drill, a PDF with JPEG 2000 images). Sessions already open keep their old end until used once.
-- Limits (owner rulings 2026-12-02): `policy.propose` and `marking.propose-declassification` stay `none` (proposals), though the design lists them under the passkey; the approve commands are the signed ones. Signing a default that releases on its own starts the drafts already waiting in the organization's projects (fix round 2). A project made by a press has no policy until the default is signed, so every step asks for a passkey meanwhile.
+- Limits (owner rulings 2026-12-02): `policy.propose` and `marking.propose-declassification` stay `none` (proposals); the design's rule 3 says so, and the approve commands are the signed ones. Signing the default does not release drafts already waiting; drafts that were waiting before the default was first signed need one manual start. A project made by a press has no policy until the default is signed, so every step asks for a passkey meanwhile.
 - Trust surfaces changed: `services/api/src/auth.ts`, `spec/api.tsp` and `spec/generated/`, `scripts/lib/cards.mjs` and `scripts/test/prompt-cli.test.mjs`.
 
 ## Signature

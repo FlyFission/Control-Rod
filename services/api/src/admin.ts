@@ -578,24 +578,12 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
       const key = defaultPolicyKey(caller.orgId);
       await c.query("insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value", [key, JSON.stringify(policy)]);
       // Every signed version is kept with the exact request the passkey signed, so a later reader can
-      // check the steps against the signature; the live row above only ever holds the latest.
-      await c.query("insert into settings (key, value) values ($1, $2)", [`${key}:v${policy.version}`, JSON.stringify({ policy, request: { preset: p.preset, steps: p.steps }, prior: prior ? { id: prior.id, version: prior.version, subject_digest: prior.subject_digest } : null })]);
+      // recompute the signed subject from the stored payload (adminSubject) and match it; the live row above only ever holds the latest.
+      await c.query("insert into settings (key, value) values ($1, $2)", [`${key}:${policy.id}:v${policy.version}`, JSON.stringify({ policy, request: p, prior: prior ? { id: prior.id, version: prior.version, subject_digest: prior.subject_digest } : null })]);
       await appendEvent(c, "settings.default-signing-policy-set", caller.orgId, actorOf(caller), {
         policy: policy.id, version: policy.version, preset, steps, subject_digest: policy.subject_digest, credential_id: ctx.assertion.credential_id,
         ...(prior ? { from: prior.steps, prior_version: prior.version } : {}),
       });
-      // Drafts already waiting in the organization's projects start now when the default releases on its
-      // own, as they would had it been there when intake drafted them. autoDecide checks that the policy
-      // covers each one (a project's own policy, Nuclear-grade work and higher lanes are left alone).
-      if (ctx.work && steps.release === "auto") {
-        await enterScramGate(c);
-        const drafts = await c.query<{ id: string; revision: number }>(
-          `select p.id, p.revision from packages p
-            where p.status = 'draft' and p.body->>'project' in (select id from projects where org_id = $1)
-              and p.revision = (select max(q.revision) from packages q where q.id = p.id)
-            order by p.created_at, p.id`, [caller.orgId]);
-        for (const d of drafts.rows) await autoDecide(c, ctx.work, d.id, d.revision, "release");
-      }
       return policyRef(policy);
     },
   },

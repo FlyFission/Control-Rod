@@ -52,8 +52,55 @@ export function relativeWithin(base: string, target: string): string | null {
 export async function loadRepoFolders(db: Db | Tx): Promise<void> {
   const r = await db.query<{ value: string }>("select value from settings where key = $1", [KEY]);
   saved = parse(r.rows[0]?.value);
+  stamp = null;
+  // The file, once it exists, is the source of truth: a terminal edit is never overwritten by the stored copy.
+  refreshFromFile();
 }
 
+/** Where the last read of the file left off, so a change (by `controlrod folders`) is noticed. */
+let stamp: string | null = null;
+const filePath = (): string => join(controlRodHome(), "repo-folders.json");
+const stampOf = (): string | null => {
+  try {
+    const st = statSync(filePath());
+    return `${filePath()}:${st.mtimeMs}:${st.size}:${st.ino}`;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * When the file changed since the last look, reads it again, checks every entry with the entry rules
+ * (an entry that fails is dropped and logged), and uses the result. The stored setting is only a copy
+ * (it catches up at the next signed save), because the file is the source of truth. A missing or
+ * unreadable file changes nothing. Cheap: one stat per call.
+ */
+function refreshFromFile(): void {
+  const now = stampOf();
+  if (now === null || now === stamp) return;
+  stamp = now;
+  let list: { typed: string; real: string }[];
+  try {
+    const v = JSON.parse(readFileSync(filePath(), "utf8")) as { folders?: unknown };
+    list = parse(JSON.stringify(v?.folders));
+  } catch (e) {
+    console.error("[control-rod] repo folders file could not be read:", e instanceof Error ? e.message : "failed");
+    return;
+  }
+  const next: { typed: string; real: string }[] = [];
+  for (const f of list) {
+    try {
+      // A folder on a drive that is not connected stays in the list (shown unavailable, granting nothing).
+      const real = checkRepoFolderEntry(f.typed, { allowMissing: true, savedReal: f.real });
+      if (!next.some((n) => n.real === real)) next.push({ typed: f.typed.trim(), real });
+    } catch (e) {
+      console.error(`[control-rod] repo folders file: ignored ${f.typed}: ${e instanceof Refusal ? e.message : "failed"}`);
+    }
+  }
+  const same = next.length === saved.length && next.every((f, i) => f.real === saved[i]!.real && f.typed === saved[i]!.typed);
+  if (same) return;
+  saved = next.slice(0, MAX_FOLDERS);
+}
 function parse(value: string | undefined): { typed: string; real: string }[] {
   if (!value) return [];
   try {
@@ -77,12 +124,14 @@ function defaultFolder(): RepoFolder {
 
 /** The folders as of now, in order. Availability is looked up on every call, so a drive coming back shows at once. */
 export function repoFolders(): RepoFolder[] {
+  refreshFromFile();
   if (saved.length === 0) return [defaultFolder()];
   return saved.map((f) => ({ ...f, available: stillReal(f.real) }));
 }
 
 /** The folders the owner named that can be read right now. The default folder is not one: it keeps today's in-home rule. */
 export function namedRepoFolders(): RepoFolder[] {
+  refreshFromFile();
   return saved.length === 0 ? [] : repoFolders().filter((f) => f.available);
 }
 
@@ -108,7 +157,7 @@ function refuse(message: string): never {
  * Checks one typed folder and returns its real path. The folder must exist, be a directory, and not be
  * `/`, your home folder (or a folder that holds it), a hidden folder, or a system folder.
  */
-export function checkRepoFolderEntry(typed: string): string {
+export function checkRepoFolderEntry(typed: string, opts: { allowMissing?: boolean; savedReal?: string } = {}): string {
   if (typeof typed !== "string" || !typed.trim()) refuse("Type the path of a folder, such as ~/projects.");
   const rawHome = homedir();
   const homes = new Set([resolve(rawHome), canonical(rawHome)]);
@@ -116,10 +165,11 @@ export function checkRepoFolderEntry(typed: string): string {
   if (text !== "~" && text.startsWith("~") && !text.startsWith("~/")) refuse("Type the path from your home folder (~/…) or from the top (/…).");
   const expanded = resolve(text.replace(/^~(?=\/|$)/, canonical(rawHome)));
   if (!isAbsolute(expanded)) refuse("Type the full path of the folder.");
-  if (!existsSync(expanded)) refuse(`${expanded} was not found. If it is on an external drive, connect the drive first.`);
-  const real = canonical(expanded);
+  const missing = !existsSync(expanded);
+  if (missing && !(opts.allowMissing && opts.savedReal && isAbsolute(opts.savedReal))) refuse(`${expanded} was not found. If it is on an external drive, connect the drive first.`);
+  const real = missing ? resolve(opts.savedReal!) : canonical(expanded);
   try {
-    if (!statSync(real).isDirectory()) refuse(`${real} is a file. Choose the folder that holds your repositories.`);
+    if (!missing && !statSync(real).isDirectory()) refuse(`${real} is a file. Choose the folder that holds your repositories.`);
   } catch (e) {
     if (e instanceof Refusal) throw e;
     refuse(`${real} could not be read.`);
@@ -148,7 +198,7 @@ export async function saveRepoFolders(c: Tx, typedList: unknown): Promise<RepoFo
   await c.query("insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value", [KEY, JSON.stringify(next)]);
   afterCommit(c, () => {
     saved = next;
-    try { writeRepoFoldersFile(next); } catch (e) { console.error("[control-rod] repo folders file:", e instanceof Error ? e.message : "failed"); }
+    try { writeRepoFoldersFile(next); stamp = stampOf(); } catch (e) { console.error("[control-rod] repo folders file:", e instanceof Error ? e.message : "failed"); }
   });
   return next.map((f) => ({ ...f, available: true }));
 }
@@ -156,6 +206,7 @@ export async function saveRepoFolders(c: Tx, typedList: unknown): Promise<RepoFo
 /** Test seam: forget what was loaded. */
 export function clearRepoFolders(): void {
   saved = [];
+  stamp = null;
 }
 
 /** Control Rod's own folder, as the server resolves it. */
@@ -178,10 +229,10 @@ function writeRepoFoldersFile(list: { typed: string; real: string }[]): void {
 export function syncRepoFoldersFile(): void {
   if (saved.length === 0) return;
   try {
-    const path = join(controlRodHome(), "repo-folders.json");
+    const path = filePath();
     let current = "";
     try { current = readFileSync(path, "utf8"); } catch { /* missing */ }
-    if (current !== fileBody(saved)) writeRepoFoldersFile(saved);
+    if (current !== fileBody(saved)) { writeRepoFoldersFile(saved); stamp = stampOf(); }
   } catch (e) {
     console.error("[control-rod] repo folders file:", e instanceof Error ? e.message : "failed");
   }

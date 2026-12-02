@@ -268,6 +268,33 @@ function doctor({ agents = false, fix = false } = {}) {
  * qualified. So doctor says what the daemon will refuse before anything starts. Uses the built
  * daemon when there is one; otherwise compiles it once with `go run`.
  */
+/**
+ * With Control Rod running, warns about each project whose repository folder is missing. Quietly does
+ * nothing when it is not running: those rows need the app's list of projects. A warning, never a failure.
+ */
+async function projectRepoWarnings() {
+  try {
+    const m = await import("./lib/cards.mjs");
+    const call = m.client({ home, port, me });
+    const projects = (await call("GET", "/workspace/projects")) ?? [];
+    const defaultRoot = (await call("GET", "/repos"))?.workspace_root;
+    const rows = (await import("./lib/doctor.mjs")).projectRepoRows(projects, {
+      defaultRoot,
+      isDir: (p) => {
+        try {
+          return statSync(p).isDirectory();
+        } catch {
+          return false;
+        }
+      },
+      me,
+    });
+    for (const r of rows) console.log(r);
+  } catch {
+    // Not running, or the app answered something unexpected: the machine rows above stand alone.
+  }
+}
+
 function agentChecks() {
   const built = join(bin, "controlrod");
   const r = existsSync(built)
@@ -787,6 +814,29 @@ async function cardsCommand(run) {
   }
 }
 
+async function foldersCommand(run) {
+  const m = await import("./lib/folders.mjs");
+  try {
+    await run(m);
+    return 0;
+  } catch (e) {
+    if (e instanceof m.FolderError) {
+      console.error(e.message);
+      return 1;
+    }
+    throw e;
+  }
+}
+
+async function promptCommand(text) {
+  const m = await import("./lib/cards.mjs");
+  return cardsCommand(async (call) => {
+    const top = m.gitTop(process.cwd());
+    if (!top) throw new m.CardError("This folder isn't in a git repository.");
+    console.log(await m.sendPrompt(call, top, text, { me }));
+  });
+}
+
 async function updateCommand(flags) {
   const pnpmCmd = which("pnpm");
   try {
@@ -953,12 +1003,28 @@ program.command("cards").description("list cards and where each one is")
     const lines = await m.listCards(call, { project: o.project });
     console.log(lines.length ? lines.join("\n") : "No cards yet.");
   })));
+const folders = program.command("folders").description("the folders your git repositories live in (Repo folders); lists them")
+  .action(async () => exit(await foldersCommand(async (m) => {
+    const list = m.listFolders(home);
+    if (!list.length) return console.log(`No Repo folders saved yet, so Control Rod uses ${process.env.CONTROLROD_WORKSPACE_ROOT || "~/projects"}. Add one with: ${me} folders add <path>`);
+    for (const f of list) console.log(`${f.typed}${f.typed === f.real ? "" : ` -> ${f.real}`}  ${f.available ? "available" : "not available (is the drive connected?)"}`);
+  })));
+folders.command("add").description("add a folder that holds your repositories").argument("<path>")
+  .action(async (path) => exit(await foldersCommand(async (m) => {
+    const f = m.addFolder(home, path);
+    console.log(`Added ${f.typed}${f.typed === f.real ? "" : ` (${f.real})`}. A running Control Rod picks it up on its own.`);
+  })));
+folders.command("remove").description("stop using a folder (by the path you typed or its real path)").argument("<path>")
+  .action(async (path) => exit(await foldersCommand(async (m) => {
+    for (const f of m.removeFolder(home, path)) console.log(`Removed ${f.typed}.`);
+  })));
 program.command("version").description("show which version this is").action(() => console.log(versionLine()));
 program.command("doctor").description("check this machine and say what to fix")
   .option("--fix", "free shared memory left behind by stopped databases (macOS)")
   .option("--strict", "also exit 1 when agent runs can't start on this machine")
-  .action((o) => {
+  .action(async (o) => {
     const r = doctor({ agents: true, fix: o.fix });
+    await projectRepoWarnings();
     exit(r.ok && !r.blocking && (!o.strict || r.agentsOk) ? 0 : 1);
   });
 program.command("setup").description("build without starting").action(() => setup());
@@ -978,6 +1044,7 @@ program.command("bench").description(`Control Rod's own cross-vendor checking be
 
 const DAEMON_COMMANDS = new Set(["agents", "check", "runtimes", "sandbox-args", "attestation-public", "daemon"]);
 const args = process.argv.slice(2);
+const { taskFromArgs } = await import("./lib/cards.mjs");
 const known = new Set(program.commands.flatMap((c) => [c.name(), ...c.aliases()]));
 // These pass their own flags through untouched, so they skip the parser.
 const raw = { bench: (rest) => exit(bench(rest)), verify: (rest) => verify(resolveCliArgs(rest)), receipt: (rest) => receipt(resolveCliArgs(rest)) };
@@ -991,6 +1058,9 @@ if (args.length === 0 && cli) {
 } else if (DAEMON_COMMANDS.has(args[0]) && !known.has(args[0])) {
   // The run daemon's own commands (daemon/cmd/controlrod/main.go).
   exit(daemonCommand(args));
+} else if (taskFromArgs(args, known)) {
+  // A quoted sentence that is not a command: a task for the repository this folder is in.
+  exit(await promptCommand(taskFromArgs(args, known)));
 } else {
   await program.parseAsync(args, { from: "user" });
 }

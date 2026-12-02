@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -202,6 +202,41 @@ describe("repo folders", () => {
     await loadRepoFolders(h.db);
     syncRepoFoldersFile();
     expect(JSON.parse(readFileSync(file, "utf8")).folders).toEqual([{ typed: drive, real: drive }]);
+  });
+
+  const writeFile = (folders: { typed: string; real: string }[]) => {
+    mkdirSync(crHome, { recursive: true });
+    writeFileSync(join(crHome, "repo-folders.json"), JSON.stringify({ version: 1, folders }));
+  };
+
+  it("a folder added to the file is picked up without a restart", async () => {
+    const a = join(scratch, "a");
+    const b = join(scratch, "b");
+    mkdirSync(a); mkdirSync(b);
+    expect((await saveFolders([a])).statusCode).toBe(200);
+    expect(repoFolders().map((f) => f.real)).toEqual([a]);
+    writeFile([{ typed: a, real: a }, { typed: b, real: b }]);
+    expect(repoFolders().map((f) => f.real)).toEqual([a, b]);
+  });
+
+  it("an entry in the file that breaks the rules grants nothing", async () => {
+    const a = join(scratch, "a");
+    mkdirSync(a);
+    writeFile([{ typed: "/", real: "/" }, { typed: "/etc", real: "/etc" }, { typed: home, real: home }, { typed: a, real: a }]);
+    expect(repoFolders().map((f) => f.real)).toEqual([a]);
+  });
+
+  it("startup keeps the file's list over the stored setting", async () => {
+    const a = join(scratch, "a");
+    const b = join(scratch, "b");
+    mkdirSync(a); mkdirSync(b);
+    expect((await saveFolders([a])).statusCode).toBe(200);
+    writeFile([{ typed: b, real: b }]);
+    clearRepoFolders();
+    await loadRepoFolders(h.db);
+    syncRepoFoldersFile();
+    expect(repoFolders().map((f) => f.real)).toEqual([b]);
+    expect(JSON.parse(readFileSync(join(crHome, "repo-folders.json"), "utf8")).folders).toEqual([{ typed: b, real: b }]);
   });
 });
 

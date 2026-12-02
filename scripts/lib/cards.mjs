@@ -3,8 +3,9 @@
 // writes to <home>/cli.token, which opens only listing and adding cards (services/api/src/auth.ts,
 // CLI_ROUTES). Adding a card does what the board's quick add does: the project's mode, id and repo
 // tags, its default lane, and for a worktree project a worktree and branch of the card's own.
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, basename, join } from "node:path";
 
 // PackageStatus (spec/generated/json-schema/PackageStatus.json) in the board's words.
 const STATUS = {
@@ -34,7 +35,14 @@ export function pickProject(projects, wanted) {
   throw new CardError(byName.length ? `More than one project is called ${wanted}; use its id.` : `No project called ${wanted}. Projects: ${names}.`);
 }
 
-export class CardError extends Error {}
+export class CardError extends Error {
+  /** `status` and `code` are the app's own, when the app answered. */
+  constructor(message, { status, code } = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
 
 /** A small client for the running app. `fetchImpl` is injectable for tests; `me` is the command name its messages use. */
 export function client({ home, port, fetchImpl = fetch, me = "controlrod" }) {
@@ -70,8 +78,9 @@ export function client({ home, port, fetchImpl = fetch, me = "controlrod" }) {
       }
     }
     if (!r.ok) {
-      if (r.status === 401 || r.status === 403) throw new CardError(`${json?.message ?? "Refused"}. If Control Rod was just updated, run \`${me} restart\`.`);
-      throw new CardError(json?.message ?? `The app answered ${r.status}`);
+      const why = { status: r.status, code: json?.code };
+      if (r.status === 401 || r.status === 403) throw new CardError(`${json?.message ?? "Refused"}. If Control Rod was just updated, run \`${me} restart\`.`, why);
+      throw new CardError(json?.message ?? `The app answered ${r.status}`, why);
     }
     return json;
   };
@@ -123,4 +132,46 @@ export async function listCards(call, { project: wanted } = {}) {
     lines.push(`${(STATUS[p.status] ?? p.status).padEnd(15)}  ${p.id}  ${p.title ?? ""}`);
   }
   return lines;
+}
+
+/**
+ * The task when `controlrod "<text>"` was typed: one argument that is not a command, not a flag, and
+ * has more than one word (so a mistyped command name is never added as a card). Otherwise null.
+ */
+export function taskFromArgs(args, known) {
+  if (args.length !== 1) return null;
+  const text = args[0].trim();
+  if (!text || text.startsWith("-") || known.has(args[0]) || !/\s/.test(text)) return null;
+  return text;
+}
+
+/** The top folder of the git repository `cwd` is in, or null. */
+export function gitTop(cwd) {
+  const r = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" });
+  const top = r.status === 0 ? r.stdout.trim() : "";
+  return top || null;
+}
+
+/** Sends a task for the repository at `repoPath`. Returns the one line to print; throws CardError when it did not go. */
+export async function sendPrompt(call, repoPath, text, { me = "controlrod" } = {}) {
+  const name = basename(repoPath);
+  let done;
+  try {
+    done = await call("POST", "/prompt", { repo_path: repoPath, text });
+  } catch (e) {
+    if (e instanceof CardError && e.code === "project-needs-passkey") {
+      throw new CardError(`${name} has no project yet. Type this task once in the board's prompt in your browser to make it (one passkey tap).`, e);
+    }
+    if (e instanceof CardError && e.code === "repo-not-in-folders") {
+      throw new CardError(`${e.message}\nAdd its folder with: ${me} folders add ${dirname(repoPath)}`, e);
+    }
+    throw e;
+  }
+  let project = name;
+  try {
+    project = ((await call("GET", "/workspace/projects")) ?? []).find((p) => p.id === done.project_id)?.name ?? name;
+  } catch {
+    // The card is added either way; the folder's name stands in for the project's.
+  }
+  return `Added to ${project}; ${done.expected_to_start ? "it starts on its own." : "it waits for you to start it."}`;
 }

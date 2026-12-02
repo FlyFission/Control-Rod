@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CLAUDE_NATIVE_INSTALL, agentCliRows, agentRunProblems, checkMachine } from "../lib/doctor.mjs";
+import { CLAUDE_NATIVE_INSTALL, agentCliRows, agentRunProblems, checkMachine, projectRepoRows } from "../lib/doctor.mjs";
 
 const ELF = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
 const SCRIPT = Buffer.from("#!/u");
@@ -115,4 +115,20 @@ test("an old node is MISSING with what was found", () => {
   const r = checkMachine(d);
   assert.equal(r.ok, false);
   assert.ok(r.lines.includes("MISSING  node 22.12+: found v20.1.0, need >= v22.12.0"));
+});
+
+test("warns about a project whose repo folder is missing, naming Repo folders", () => {
+  const projects = [
+    { id: "P1", name: "Lost", repo: "FlyFission/app", workspaceRoot: "" },
+    { id: "P2", name: "Fine", repo: "fine", workspaceRoot: "/work" },
+    { id: "P3", name: "Other root", repo: "gone.git", workspaceRoot: "/elsewhere" },
+    { id: "P4", name: "No repo", repo: "", workspaceRoot: "" },
+  ];
+  const isDir = (p) => p === "/work/fine";
+  const rows = projectRepoRows(projects, { defaultRoot: "/home/me/projects", isDir });
+  assert.deepEqual(rows, [
+    "--    Project Lost: its repository folder /home/me/projects/app is missing. Fix it under Repo folders in Setup, or run: controlrod folders add /home/me/projects",
+    "--    Project Other root: its repository folder /elsewhere/gone.git is missing. Fix it under Repo folders in Setup, or run: controlrod folders add /elsewhere",
+  ]);
+  assert.deepEqual(projectRepoRows(projects, { defaultRoot: "/work", isDir: () => true }), []);
 });

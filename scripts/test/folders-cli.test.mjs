@@ -1,0 +1,66 @@
+// `controlrod folders`: the Repo folders file, edited from a terminal with the same entry rules as the app.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { addFolder, FolderError, listFolders, removeFolder } from "../lib/folders.mjs";
+
+const tmp = (n) => realpathSync(mkdtempSync(join(tmpdir(), `cr-${n}-`)));
+function setup() {
+  const crHome = tmp("crhome");
+  const userHome = tmp("home");
+  const drive = tmp("drive");
+  return { crHome, userHome, drive, opts: { userHome } };
+}
+const file = (crHome) => JSON.parse(readFileSync(join(crHome, "repo-folders.json"), "utf8"));
+
+test("adds a linked folder by its real path", () => {
+  const { crHome, userHome, drive, opts } = setup();
+  mkdirSync(join(drive, "repos"));
+  mkdirSync(join(userHome, "dev"));
+  symlinkSync(join(drive, "repos"), join(userHome, "dev", "repos"));
+  const typed = join(userHome, "dev", "repos");
+  const r = addFolder(crHome, typed, opts);
+  assert.equal(r.real, join(drive, "repos"));
+  assert.deepEqual(file(crHome), { version: 1, folders: [{ typed, real: join(drive, "repos") }] });
+  addFolder(crHome, typed, opts);
+  assert.equal(file(crHome).folders.length, 1, "the same folder is kept once");
+  assert.deepEqual(listFolders(crHome), [{ typed, real: join(drive, "repos"), available: true }]);
+});
+
+test("refuses system, home and hidden folders", () => {
+  const { crHome, userHome, drive, opts } = setup();
+  mkdirSync(join(userHome, ".config"));
+  mkdirSync(join(drive, ".hidden"));
+  for (const p of ["/", "/etc", "/usr/local", "/Library", "/library", userHome, "/private/etc", join(userHome, ".config"), join(drive, ".hidden"), join(drive, "missing"), join(drive, "..")]) {
+    assert.throws(() => addFolder(crHome, p, opts), FolderError, p);
+  }
+  assert.throws(() => addFolder(crHome, "~other/x", opts), /home folder/);
+  assert.throws(() => addFolder(crHome, "", opts), /Type the path/);
+  assert.deepEqual(listFolders(crHome), [], "nothing was written");
+});
+
+test("removes by typed or real path", () => {
+  const { crHome, userHome, drive, opts } = setup();
+  mkdirSync(join(drive, "repos"));
+  mkdirSync(join(drive, "other"));
+  mkdirSync(join(userHome, "dev"));
+  symlinkSync(join(drive, "repos"), join(userHome, "dev", "repos"));
+  const typed = join(userHome, "dev", "repos");
+  addFolder(crHome, typed, opts);
+  addFolder(crHome, join(drive, "other"), opts);
+  removeFolder(crHome, typed, opts);
+  assert.deepEqual(file(crHome).folders.map((f) => f.real), [join(drive, "other")]);
+  addFolder(crHome, typed, opts);
+  removeFolder(crHome, join(drive, "repos"), opts);
+  assert.deepEqual(file(crHome).folders.map((f) => f.real), [join(drive, "other")]);
+  assert.throws(() => removeFolder(crHome, join(drive, "nope"), opts), /is not one of your Repo folders/);
+});
+
+test("writes the file 0600", () => {
+  const { crHome, drive, opts } = setup();
+  addFolder(crHome, drive, opts);
+  assert.equal(statSync(join(crHome, "repo-folders.json")).mode & 0o777, 0o600);
+  assert.equal(statSync(crHome).mode & 0o077, 0, "the folder keeps others out");
+});

@@ -181,3 +181,25 @@ export function checkMachine(d, { me = "controlrod" } = {}) {
   if (!agentsOk) notes.push(`Agent runs can't start on this machine yet (the rows above say why). \`${me} doctor --strict\` exits 1 until they can.`);
   return { lines, agentLines, notes, ok, agentsOk, blocking: problems.some((p) => p.blocking) };
 }
+
+const OWNER_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+/** The folder name a project's repository lives in (services/api/src/repos.ts localRepoName): `owner/name` is `name`. */
+const localRepoName = (repo) => (OWNER_REPO.test(repo) ? repo.split("/")[1].replace(/\.git$/i, "") : repo);
+
+/**
+ * One warning row per project whose repository folder is missing: its workspace root (or the default
+ * one) plus the repository's folder name is not a folder. A warning only; it never changes the exit code.
+ * `projects` is what GET /workspace/projects lists.
+ */
+export function projectRepoRows(projects, { defaultRoot, isDir, me = "controlrod" }) {
+  const rows = [];
+  for (const p of projects) {
+    if (!p.repo) continue;
+    const root = p.workspaceRoot || defaultRoot;
+    if (!root) continue;
+    const path = `${root.replace(/\/+$/, "")}/${localRepoName(p.repo)}`;
+    if (isDir(path)) continue;
+    rows.push(`--    Project ${p.name}: its repository folder ${path} is missing. Fix it under Repo folders in Setup, or run: ${me} folders add ${root.replace(/\/+$/, "")}`);
+  }
+  return rows;
+}

@@ -7,7 +7,7 @@
 5. `services/api/src/host-guard.ts`, `server.ts`: `appOrigins`; `app.ts`: `APP_CSP` on the app's HTML.
 6. Web: press calls for project create, update, archive, Repo folders, repoint and practice start; no `signing_preset` in create; `DefaultSigningSettings` on Setup; notes that point at Setup; **Sign out everywhere**.
 7. `spec/api.tsp` (`pnpm spec`), the command catalog and inventory, `docs/getting-started.md`, `docs/threat-model.md`.
-8. Check the built app in Chrome for CSP violations on 15 pages.
+8. Check the built app in Chrome for CSP violations on 15 pages, and with the DOCX, PDF, code and map viewers open.
 
 ## Required links
 

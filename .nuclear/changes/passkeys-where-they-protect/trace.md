@@ -2,15 +2,18 @@
 
 | Need | Change | Evidence |
 | --- | --- | --- |
-| Fourteen commands take a press | `ADMIN_COMMANDS` in admin.ts | admin.test.ts "keeps the passkey on exactly the commands that protect approval, and takes a press on the rest", "takes a demoted command with a session press and no passkey" |
+| Thirteen commands take a press (`project.update` stays signed) | `ADMIN_COMMANDS` in admin.ts | admin.test.ts "keeps the passkey on exactly the commands that protect approval, and takes a press on the rest", "takes a demoted command with a session press and no passkey" |
 | Kept commands still need a passkey | unchanged `direct` entries | admin.test.ts "refuses a Direct command with no passkey" (member.enroll), and the existing seals, runtimes, scram and daemon-key refusals |
 | A press may not set a policy | `POLICY_KEYS`, create refusal | admin.test.ts "still refuses a press that carries a signing preset, without a valid passkey assertion", "changes workspace settings with a press, and refuses a press that would set a signing policy" |
 | Default policy governs plain projects | `governingPolicy`, `policyForProject` | default-signing-policy.test.ts (before, signed with passkey, governs, Nuclear-grade, own policy wins, revoked passkey); prompt.test.ts "expected_to_start follows the owner's signed default" |
-| Sliding 90-day session | `startSession`, `sessionUser` | sessions.test.ts "session lifetime" |
+| Sliding 90-day session | `startSession`, `sessionUser` | sessions.test.ts "session lifetime", "clears the cookie, and does not set it again, when a stale session signs out" |
 | Sign out everywhere | `/auth/logout-all` | sessions.test.ts "sign out everywhere"; shell.test.tsx |
-| 5173 only in development | `appOrigins` | host-guard.test.ts "appOrigins"; sessions.test.ts "origins" |
-| Strict CSP on the app HTML | `APP_CSP` | static.test.ts; E-02 browser check |
+| 5173 only in development | `permittedOrigins`, `appOrigins` (`CONTROLROD_DEV=1`) | host-guard.test.ts "appOrigins", "the dev origin in a built app"; sessions.test.ts "origins" |
+| Strict CSP on the app HTML | `APP_CSP` | static.test.ts; E-03 browser check of the viewers (E-02 superseded) |
 | The web asks for no passkey where none is needed | PromptBar, ProjectModal, BoardView, RepoFolders, practice | prompt-bar, signing-default, board, newwork, repo-folders and practice web tests |
+| Which policy governs a project is told to the web | `effectiveSigning`, `effective_signing` on the project list; `projectSteps`, `signingSource` | default-signing-policy.test.ts "tells the web which policy governs each project"; signing.test.tsx |
+| The default never lets an agent check its own vendor's work | `governingPolicy` `ownOnly`, `policySameAgentCheck` | default-signing-policy.test.ts "lets a project's own policy beat the install default, and the default never lets an agent check its own vendor's work" |
+| Lowering or creating below the standard lane needs a passkey | `laneOf`, `FLOOR_LANE` | admin.test.ts "refuses an unknown lane outright, and makes a project below the starting lane only with a passkey"; signing-default.test.tsx |
 | Owner sets the default once | `DefaultSigningSettings` | default-signing-settings.test.tsx |
 
 ## Required links

@@ -7,7 +7,7 @@ Release decision: **approved by the owner** on 2026-12-02 (see Signature below);
 - Limits: the CSP was checked on 15 pages and the DOCX, PDF (text only), code and map viewers, not on every state (a SCRAM drill, a PDF with JPEG 2000 images). Sessions already open keep their old end until used once.
 - Limits (owner rulings 2026-12-02): `policy.propose` and `marking.propose-declassification` stay `none` (proposals); the design's rule 3 says so, and the approve commands are the signed ones. Signing the default does not release drafts already waiting; drafts that were waiting before the default was first signed need one manual start. A project made by a press has no policy until the default is signed, so every step asks for a passkey meanwhile.
 - Limits: A repository's lane is not tracked across projects or captures: a press can put a repository that a higher-lane project uses into an internal project, and a capture can name any allowed repository (this second path is also true before this change). The passkey covers lowering a project's own lane and creating a project below internal.
-- Trust surfaces changed: `services/api/src/auth.ts`, `spec/api.tsp` and `spec/generated/`, `scripts/lib/cards.mjs` and `scripts/test/prompt-cli.test.mjs`; after `254f3a59` also `scripts/cr.mjs` and further changes to `auth.ts` and `spec/` (terminal sign-in, the `passkeys` session field). Those later changes need the owner's sign-off again before merge.
+- Trust surfaces changed: `services/api/src/auth.ts`, `spec/api.tsp` and `spec/generated/`, `scripts/lib/cards.mjs` and `scripts/test/prompt-cli.test.mjs`; after `254f3a59` also `scripts/cr.mjs` and further changes to `auth.ts` and `spec/` (terminal sign-in, the `passkeys` session field). The owner signed off on those later changes at `2a4c4aee` (second Signature below).
 - Passkeys deferred: to ask for passkeys again, start Control Rod with `CONTROLROD_PASSKEYS=on`. Limits while off: an agent that can read `~/.controlrod/cli.token` can sign in and accept work; overrides, lost-run settles and chain seals still need the passkey in a browser.
 
 ## Signature
@@ -19,6 +19,16 @@ Release decision: **approved by the owner** on 2026-12-02 (see Signature below);
 | Answer | "Yes, sign off and merge" (option chosen in the owner's chat with the agent) |
 | When and where | 2026-12-02 about 3:26 PM America/New_York (UTC-05:00), the owner's Claude Code session with the agent |
 | Head when asked | `254f3a59` |
+
+## Signature (second, after the terminal sign-in and passkey deferral)
+
+| Field | Entry |
+|---|---|
+| Decision | **Approved.** Merge of pull request #283 at `2a4c4aee`, including its later trust-surface changes, with `--admin` past the GitHub rule. Recorded by the agent (Claude); not the owner's signature. |
+| Question | "Do you sign off on merging PR #283 at head 2a4c4aee, which defers passkeys (a click stands in until CONTROLROD_PASSKEYS=on) and has the desktop app sign itself in? Since your last yes it changes these protected files: services/api/src/auth.ts (one-time sign-in links), scripts/cr.mjs (controlrod open signs you in; controlrod passkey add), and spec/api.tsp plus spec/generated/openapi/openapi.json (sign-in link routes, the passkeys on/off field). GitHub's rules block your account from approving its own PR, so merging means I use --admin to get past them." |
+| Answer | "Yes, sign off and merge with --admin" (option chosen in the owner's chat with the agent) |
+| When and where | 2026-12-02 about 5:07 PM America/New_York (UTC-05:00), the owner's Claude Code session with the agent |
+| Head when asked | `2a4c4aee` (this commit adds only this record) |
 
 ## Required links
 

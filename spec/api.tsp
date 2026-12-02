@@ -311,6 +311,8 @@ model PullRequestWatch {
   state: "open" | "merged" | "closed";
   /** passing: every check finished well; failing: one failed; pending: one is still running; none: the repository runs no checks. */
   checks: "passing" | "failing" | "pending" | "none";
+  /** true when GitHub reports the branch conflicts with its base. Control Rod merges nothing: a person resolves the branch. */
+  conflicts?: boolean;
   read_at: utcDateTime;
 }
 

@@ -14966,6 +14966,10 @@
             ],
             "description": "passing: every check finished well; failing: one failed; pending: one is still running; none: the repository runs no checks."
           },
+          "conflicts": {
+            "type": "boolean",
+            "description": "true when GitHub reports the branch conflicts with its base. Control Rod merges nothing: a person resolves the branch."
+          },
           "read_at": {
             "type": "string",
             "format": "date-time"

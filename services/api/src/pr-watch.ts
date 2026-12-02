@@ -20,12 +20,12 @@ export const WATCH_WAIT_MS = 2_000;
 const FAILED = new Set(["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"]);
 const PASSED = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 
-/** gh's JSON for `pr view --json state,statusCheckRollup`, mapped to fixed words; null if it is not that. */
+/** gh's JSON for `pr view --json state,statusCheckRollup,mergeable`, mapped to fixed words; null if it is not that. */
 export function watchFromFacts(json: string, readAt: Date): PullRequestWatch | null {
   let facts: unknown;
   try { facts = JSON.parse(json); } catch { return null; }
   if (typeof facts !== "object" || facts === null) return null;
-  const { state, statusCheckRollup } = facts as { state?: unknown; statusCheckRollup?: unknown };
+  const { state, statusCheckRollup, mergeable } = facts as { state?: unknown; statusCheckRollup?: unknown; mergeable?: unknown };
   const pr = state === "OPEN" ? "open" : state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : null;
   if (!pr) return null;
   const checks = Array.isArray(statusCheckRollup) ? statusCheckRollup : [];
@@ -39,7 +39,10 @@ export function watchFromFacts(json: string, readAt: Date): PullRequestWatch | n
     if (typeof word === "string" && FAILED.has(word)) failing = true;
     else if (!(typeof word === "string" && PASSED.has(word))) pending = true;
   }
-  return { state: pr, checks: failing ? "failing" : pending ? "pending" : checks.length ? "passing" : "none", read_at: readAt.toISOString() };
+  // A conflict is GitHub's own word, read only while the request is open; unknown (null while it
+  // computes) says nothing and is never shown.
+  const conflicting = pr === "open" && mergeable === "CONFLICTING";
+  return { state: pr, checks: failing ? "failing" : pending ? "pending" : checks.length ? "passing" : "none", ...(conflicting ? { conflicts: true } : {}), read_at: readAt.toISOString() };
 }
 
 type Entry = { watch: PullRequestWatch | null; until: number; inflight?: Promise<void> };

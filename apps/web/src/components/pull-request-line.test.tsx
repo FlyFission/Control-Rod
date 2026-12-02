@@ -4,7 +4,7 @@ import { PullRequestLine } from "./PullRequestLine.js";
 
 /** The pull request line in words (change record pr-watch). */
 const url = "https://github.com/o/r/pull/1";
-const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none" }) => ({
+const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none"; conflicts?: boolean }) => ({
   state: "opened" as const, url, at: "2026-11-28T01:00:00Z",
   ...(watch ? { watch: { ...watch, read_at: "2026-11-28T02:00:00Z" } } : {}),
 });
@@ -19,6 +19,13 @@ describe("PullRequestLine", () => {
     render(<PullRequestLine pr={opened({ state: "open", checks: "failing" })} />);
     const line = screen.getByRole("status");
     expect(line.textContent).toMatch(/^Pull request open, checks failing \(checked .+\): o\/r\/pull\/1$/);
+    expect(screen.getByRole("link").getAttribute("href")).toBe(url);
+  });
+
+  it("says a conflicting branch in plain words, and keeps the link for resolving it", () => {
+    render(<PullRequestLine pr={opened({ state: "open", checks: "passing", conflicts: true })} />);
+    const line = screen.getByRole("status");
+    expect(line.textContent).toMatch(/^Pull request open, conflicting with its base; nothing merges on its own, resolve the branch yourself \(checked .+\): o\/r\/pull\/1$/);
     expect(screen.getByRole("link").getAttribute("href")).toBe(url);
   });
 

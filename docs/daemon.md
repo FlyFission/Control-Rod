@@ -158,6 +158,35 @@ The server checks the signature, then the run id, the attempt id, the requested 
 - **Stop:** the owner can stop a run from the package view. A queued run stops at once. For a running run the request is recorded first (`run.stop-requested`); the daemon learns it from the reply to its next log post or heartbeat, kills the process group, and completes the run as `stopped`. The run shows as stopping until then, which can take up to one heartbeat interval. Asking again changes nothing. A stopped run never moves its package; the owner can requeue it, or return or reject the package.
 - **Refusals while applying a completion** (an unsafe output name, an invalid trace, a pre-check with no outcome, intake with nothing to show, a kernel refusal) leave the run `failed` with the reason on the record, and the receipt says so. An invalid trace is never dropped silently.
 
+## Concurrent runs
+
+Several runs work at once, each bound to its own git worktree. The repeatable qualification is
+`daemon/internal/runner/stress_concurrent_test.go`: seven runs at once across seven worktrees of
+one shared repository, held at one barrier until every one of them is a live process, every run
+editing the same file, every run reading one shared resource, all seven sharing one Git common
+directory, and the third run cancelled mid-flight. It holds that a run reaches only its own
+worktree (the base and every other worktree stay untouched), a cancelled run leaves no process
+behind (asserted by reading the process group, not by stopping it), custody is exclusive under
+load and re-claimable after release, the eighth run on a held checkout is refused, and git itself
+refuses a second worktree on one branch, so two runs can never be handed the same branch silently.
+
+The review gate for overlapping work: Control Rod never merges anything. Accepted work leaves on
+its own branch as a draft pull request; when GitHub reports that branch conflicts with its base,
+the card says so in the pull request line and the person reviewing resolves the branch. Both runs'
+patches stay on their branches as the review artifacts; the stress suite proves the overlap is a
+real conflict (git's three-way merge refuses it, and each run's own patch refuses the other's
+tree) and that neither side was overwritten or merged.
+
+Limits and environments. Checkout custody needs the platform's process handles: the claim
+advertises checkout support only where custody works (Linux and macOS; a platform without it never
+offers checkouts). Concurrent process containment follows the containment mode of the host: a
+systemd user manager on Linux gives each run a cgroup scope; process-group containment (macOS
+always, Linux without a user manager) ends a run's processes as one group, and after a daemon
+restart the orphan limits of the recovery matrix apply. Concurrent runs are qualified where the
+tests run: Linux (this suite, under the race detector) and macOS (the same suite; the group
+containment paths it exercises are the ones `checkout_hardening_test.go` pins per platform).
+Windows runs neither the daemon's unix process groups nor this suite.
+
 ## Recovery matrix
 
 What happens when a fault lands on a run, traced in `daemon/internal/runner/daemon.go` and pinned by a deterministic test (a fake control plane and the fake runtime; a real Postgres behind the API tests). Every lost or recovered run is visibly identified: a lost run carries its reason on the record and in the office, a late or quarantined completion keeps its digests, and no fault path double-records a completion.
@@ -168,7 +197,7 @@ What happens when a fault lands on a run, traced in `daemon/internal/runner/daem
 | A second run binds to the same checkout | Refused outright, nothing staged into the checkout; custody is re-claimable once the first run ends | The custody lock lives in the daemon home, keyed by the checkout's identity; each run gets its own run directory inside the checkout | `daemon/internal/runner/checkout_hardening_test.go` `TestASecondAuthorRunOnTheSameCheckoutIsRefusedNotShared` |
 | Network loss (no contact for a whole lease) | The run is stopped, its processes ended, its completion failed with the reason; held log lines travel with it | The lease watchdog cancels the run; a log post that cannot finish before the lease ends stops the run instead | `daemon/internal/runner/runner_test.go` `TestADaemonOutOfContactForALeaseStopsItsRun`, `TestAHeartbeatLeftHangingCannotKeepARunPastItsLease` |
 | Control plane restarts | Custody survives: the fresh instance honours the existing claim token, renews the lease, and replays a completion receipt by its idempotency key | Claim tokens, leases, idempotency receipts and queued runs are database rows, not process memory | `services/api/test/runs.test.ts` "still holds a claimed run after the control plane restarts on the same database" |
-| Daemon killed with runs alive | Under cgroup containment the next start ends every process in the run's scope and reports it process-gone with its receipt, and ends scopes named for it; another daemon's runs are never touched. Limited in process-group containment: a restarted daemon can safely reach only the leader, so a run with members it cannot prove gone is never reported stopped — its receipt is kept and retried, its lease lapses, and its outcome stays unknown for a person to reconcile (#178) | The sweep reads durable spawn receipts and never signals a group by number, because the process group id may have been reused; an unreached member therefore blocks the process-gone report rather than being killed blindly | `daemon/internal/runner/receipt_test.go` `TestRestartedDaemonStopsOrphansReportsThemAndEndsUnreceiptedScopes`, `TestAnOrphanGroupIsNeverSignalledByNumber` |
+| Daemon killed with runs alive | Under cgroup containment the next start ends every process in the run's scope and reports it process-gone with its receipt, and ends scopes named for it; another daemon's runs are never touched. Limited in process-group containment: on Linux a restarted daemon reaches the leader and, while the leader stays live and proves the group the run's, each member through its own pidfd. A member that cannot be proven (on macOS always, and everywhere once the leader has exited) is never signalled by group number, so a run with such a member is never reported stopped: its receipt is kept and retried with backoff, after three tries the control plane is told its processes remain, its lease lapses, and its outcome stays unknown for a person to reconcile (#178) | The sweep reads durable spawn receipts and never signals a group by number, because the process group id may have been reused; an unreached member therefore blocks the process-gone report rather than being killed blindly | `daemon/internal/runner/receipt_test.go` `TestAnOrphanGroupIsNeverSignalledByNumber`, `TestAnOrphanGroupWithoutItsLeaderIsNeverSignalled`, `TestRestartedDaemonStopsOrphansReportsThemAndEndsUnreceiptedScopes`; `daemon/internal/runner/sweep_uncontained_test.go` |
 | Lease lapse | The run is marked `lost` with the reason, the office shows its unknown outcome, a late log post is refused, a late completion is retained with its digests and never applied, and only the owner requeues (idempotently) | The sweep takes the SCRAM gate and the budget lock in the claim's order; the late path settles the hold only when a cgroup proved the whole run stopped | `services/api/test/runs.test.ts` "marks a run lost when its lease lapses" |
 | Duplicate completion | The same idempotency key replays the stored receipt; a different key is refused; the daemon retries one completion with one key until it is recorded or refused | The run row keeps its completion key; the daemon picks the key once and keeps it through outbox retries | `services/api/test/runs.test.ts` run custody; `daemon/internal/runner/custody_test.go` `TestCompletionIsRetriedWithTheSameKeyAndLeavesTheOutboxWhenRecorded` |
 | Completion cannot be delivered | It persists in the outbox, is replayed at start and on the interval, and is never dropped: only a recorded completion or a final refusal settles it | `deliver` settles only on a recorded or refused reply; a refused completion is kept as evidence | `daemon/internal/runner/custody_test.go` outbox tests |

@@ -1965,7 +1965,7 @@ export function repoRoutes(
 export async function readPullRequestFacts(url: string, timeout = 8_000): Promise<string> {
   const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/[1-9][0-9]*$/.exec(url);
   if (!m || /^\.+$/.test(m[1]!) || /^\.+$/.test(m[2]!)) throw new Error("not a GitHub pull request link");
-  return gh(["pr", "view", url, "--json", "state,statusCheckRollup"], { timeout, host: "github.com" });
+  return gh(["pr", "view", url, "--json", "state,statusCheckRollup,mergeable"], { timeout, host: "github.com" });
 }
 
 /** The commit GitHub currently has as this pull request's head. Read-only. Not the status token. */

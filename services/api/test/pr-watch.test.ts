@@ -19,6 +19,14 @@ describe("watchFromFacts", () => {
     expect(watchFromFacts(facts("CLOSED"), at)?.state).toBe("closed");
   });
 
+  it("says when the branch conflicts with its base, and only then", () => {
+    expect(watchFromFacts(JSON.stringify({ state: "OPEN", statusCheckRollup: [], mergeable: "CONFLICTING" }), at))
+      .toEqual({ state: "open", checks: "none", conflicts: true, read_at: at.toISOString() });
+    expect(watchFromFacts(JSON.stringify({ state: "OPEN", statusCheckRollup: [], mergeable: "MERGEABLE" }), at)?.conflicts).toBeUndefined();
+    expect(watchFromFacts(JSON.stringify({ state: "OPEN", statusCheckRollup: [], mergeable: null }), at)?.conflicts).toBeUndefined();
+    expect(watchFromFacts(JSON.stringify({ state: "MERGED", statusCheckRollup: [], mergeable: "CONFLICTING" }), at)?.conflicts).toBeUndefined();
+  });
+
   it("treats a check it does not know as still running, never as passing", () => {
     expect(watchFromFacts(facts("OPEN", [run("COMPLETED", "STALE")]), at)?.checks).toBe("pending");
     expect(watchFromFacts(facts("OPEN", [null]), at)?.checks).toBe("pending");

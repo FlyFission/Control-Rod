@@ -215,6 +215,8 @@ export interface AdminView {
   members: S["ControlRod.Records.Member"][];
   projects: S["ControlRod.Records.Project"][];
   policy: S["ControlRod.Records.PolicySet"] | null;
+  /** The owner's signed default for what needs a passkey; null until signed. */
+  default_signing_policy: { preset: "light" | "balanced" | "everything" | "custom"; steps: SigningSteps; version: number; signed_by: string; signed_at: string } | null;
   /** The hardware attestation formats signing accepts now, defaults included while no policy is approved. */
   hardware_formats_in_force: string[];
   themes: string[];

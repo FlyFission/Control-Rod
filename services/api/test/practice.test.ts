@@ -96,10 +96,10 @@ describe("starting the practice project", () => {
     expect(r.json().code).toBe("practice-not-started");
   });
 
-  it("needs the passkey, as any new project does", async () => {
+  it("starts with a press, as any new project does", async () => {
     const r = await asOwner("POST", "/admin/commands/project.practice-start", { payload: {} });
-    expect(r.statusCode).toBe(403);
-    expect(r.json().code).toBe("signature-required");
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json()).toMatchObject({ practice: true });
   });
 
   it("makes one practice project on the practice agents, and copies the sample into Control Rod's own folder", async () => {

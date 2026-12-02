@@ -1572,6 +1572,9 @@ op admin(): {
   projects: Project[];
   policy: PolicySet | null;
 
+  /** The owner's signed default for what needs a passkey, which every project without its own is governed by (Nuclear-grade projects never are). Null until signed. */
+  default_signing_policy: WorkspaceProjects.WorkspaceSigning | null;
+
   /**
    * The hardware attestation formats signing accepts now: the approved policy's, or Control Rod's
    * defaults while no policy has been approved, so a first proposal can start from what is in force.

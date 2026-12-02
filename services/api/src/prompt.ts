@@ -4,7 +4,7 @@ import type { Db } from "./db/index.js";
 import { Refusal } from "./refusal.js";
 import { expandTyped, repoFolders } from "./repo-folders.js";
 import { localRepoName, materializeCheckout, removeWorktreeSafely, resolveSafeWorkspaceRoot, type HeldCheckout } from "./repos.js";
-import { policyOf, policyReleasesNow, ROUTINE_LANES } from "./signing-policy.js";
+import { policyForProject, policyReleasesNow, ROUTINE_LANES } from "./signing-policy.js";
 import { createCapture, type WorkConfig } from "./work.js";
 import { type WorkspaceProjectView, listWorkspaceProjects, resolveWorkspaceMode } from "./workspace-projects.js";
 
@@ -188,7 +188,7 @@ async function expectedToStart(db: Db, project: WorkspaceProjectView): Promise<b
   const body = r.rows[0]?.body;
   // Pre-screen only (the real check is routinePackage on the drafted card).
   if (resolveWorkspaceMode(body ?? {}) === "nuclear-grade" || !ROUTINE_LANES.has(project.lane)) return false;
-  return policyReleasesNow(db, policyOf(body));
+  return policyReleasesNow(db, await policyForProject(db, body));
 }
 
 /** Adds a card for a task in a repository: its project, its own worktree and branch, and the capture. */

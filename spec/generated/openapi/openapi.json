@@ -60,6 +60,17 @@
                             }
                           ]
                         },
+                        "default_signing_policy": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/WorkspaceProjects.WorkspaceSigning"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "The owner's signed default for what needs a passkey, which every project without its own is governed by (Nuclear-grade projects never are). Null until signed."
+                        },
                         "hardware_formats_in_force": {
                           "type": "array",
                           "items": {
@@ -120,6 +131,7 @@
                         "members",
                         "projects",
                         "policy",
+                        "default_signing_policy",
                         "hardware_formats_in_force",
                         "themes",
                         "commands",

@@ -49,6 +49,7 @@ import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
 import { loadRepoFolders, repoFolders, syncRepoFoldersFile } from "./repo-folders.js";
 import { listWorkspaceProjects, projectRepairs } from "./workspace-projects.js";
+import { defaultPolicyOf, policySummary } from "./signing-policy.js";
 import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
 import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, bundledThemes, callerFor, needsBootstrap, runAdmin } from "./admin.js";
@@ -448,6 +449,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const caller = await callerFor(db, await person(req));
     const q = await db.query<{ body: unknown }>("select body from members where org_id = $1 order by body->>'user_name'", [caller.orgId]);
     const projects = await db.query<{ body: unknown }>("select body from projects where org_id = $1 order by body->>'name'", [caller.orgId]);
+    const defaultPolicy = await defaultPolicyOf(db, caller.orgId);
+    const defaultSigning = defaultPolicy ? (policySummary({ signing_policy: defaultPolicy }).signing ?? null) : null;
     return {
       me: caller,
       bootstrap: await needsBootstrap(db, caller.orgId),
@@ -455,6 +458,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       members: q.rows.map((r) => r.body),
       projects: projects.rows.map((r) => r.body),
       policy: (await currentPolicySet(db, caller.orgId))?.record ?? null,
+      // The owner's signed default for what needs a passkey: the choice, never the assertion.
+      default_signing_policy: defaultSigning,
       hardware_formats_in_force: [...((await currentPolicySet(db, caller.orgId))?.record.hardware_attestation_formats ?? DEFAULT_HARDWARE_FORMATS)],
       themes: [...bundledThemes(cfg.root).keys()].sort(),
       commands: adminCatalog(),

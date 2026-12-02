@@ -37,22 +37,23 @@ checks the static rules and that this catalog matches the commands executed.
 | `admin.org-create` | member | direct | Create organization | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.member-enroll` | member | direct | Enroll Member | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.member-invite` | member | direct | Enroll Member (new invitation) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.member-suspend` | member | direct | Suspend Member | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.member-suspend` | member | none | Suspend Member | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.member-reactivate` | member | direct | Suspend Member (reversal) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.member-remove` | member | direct | Remove Member | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.member-remove` | member | none | Remove Member | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.credential-revoke` | member | direct | Revoke authenticator credential | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.qualification-issue` | member | direct | Issue SignerQualification | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.qualification-revoke` | member | direct | Revoke SignerQualification | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.delegation-create` | member | direct | Delegate | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.delegation-revoke` | member | direct | Revoke delegation | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.project-create` | member | direct | Create project | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.project-update` | member | direct | Set mode, default rigor, lanes, overlays | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.delegation-revoke` | member | none | Revoke delegation | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.project-create` | member | none | Create project | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.project-update` | member | none | Set mode, default rigor, lanes, overlays | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.project-set-autonomy` | member | direct | Set autonomy level | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.project-set-signing-policy` | member | direct | Choose what needs a passkey | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.project-repoint` | member | direct | Point a project at its repository folder | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.repo-folders` | member | direct | Choose Repo folders | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.repo-bind` | member | direct | Bind repository | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.repo-unbind` | member | direct | Unbind repository | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.default-signing-policy` | member | direct | Choose the default for what needs a passkey | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.project-repoint` | member | none | Point a project at its repository folder | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.repo-folders` | member | none | Choose Repo folders | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.repo-bind` | member | none | Bind repository | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.repo-unbind` | member | none | Unbind repository | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.policy-propose` | member | none | Change policy set (proposal) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.policy-approve` | member | direct | Change policy set | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.runtime-pin` | member | direct | Pin runtime | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
@@ -62,7 +63,7 @@ checks the static rules and that this catalog matches the commands executed.
 | `admin.scram-review` | member | direct | SCRAM (quarantine review) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.scram-restart` | member | direct | SCRAM (staged restart) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.runtime-rollback` | member | direct | Pin runtime (rollback) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.budget-set` | member | direct | Set budget | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.budget-set` | member | none | Set budget | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.theme-select` | member | none | Select office theme | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.chain-seal` | member | direct | Seal chain | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `grant.issue` | system | none | Grant issue | `preparation/grants.ts` issuePreparationGrant | no production caller yet (declared seam) |

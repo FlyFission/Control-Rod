@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { parseSteps, policyOf, policyRef, signPolicy } from "./signing-policy.js";
+import { defaultPolicyKey, defaultPolicyOf, parseSteps, policyOf, policyRef, signPolicy } from "./signing-policy.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { CommandName } from "./commands/catalog.js";
@@ -36,10 +36,10 @@ import { saveRepoFolders } from "./repo-folders.js";
  */
 
 /**
- * Project settings that are a press, no passkey: picking agents, and the switch for the install from
- * the lockfile (it runs no project code, and turning it off only removes work).
+ * Keys a workspace-update press may not carry: they would set or change a signing policy, autonomy or
+ * who may approve. They take a valid passkey assertion or the request is refused.
  */
-const AGENT_PICK_KEYS = new Set(["laneAgents", "author", "checker", "setup"]);
+const POLICY_KEYS = new Set(["signing_preset", "signing_policy", "autonomy_level", "approvers"]);
 
 export interface Caller { userName: string; memberId: string; orgId: string }
 type Need = "administrator" | "policy" | "administrator+policy" | "lane" | "member";
@@ -294,7 +294,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "member.suspend": {
     label: "Suspend a member",
-    catalog: "admin.member-suspend", signature: "direct", need: "administrator",
+    catalog: "admin.member-suspend", signature: "press-or-sign", need: "administrator",
     async run(c, caller, p) {
       const id = str(p, "member_id")!;
       const m = await member(c, id, caller.orgId);
@@ -320,7 +320,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "member.remove": {
     label: "Remove a member",
-    catalog: "admin.member-remove", signature: "direct", need: "administrator",
+    catalog: "admin.member-remove", signature: "press-or-sign", need: "administrator",
     async run(c, caller, p) {
       const id = str(p, "member_id")!, reason = str(p, "reason")!;
       const m = await member(c, id, caller.orgId);
@@ -424,7 +424,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "delegation.revoke": {
     label: "Revoke a delegation",
-    catalog: "admin.delegation-revoke", signature: "direct", need: "member",
+    catalog: "admin.delegation-revoke", signature: "press-or-sign", need: "member",
     async run(c, caller, p) {
       const id = str(p, "delegation_id")!;
       const r = await c.query<{ from_member_id: string }>("select from_member_id from delegations where id = $1 and org_id = $2", [id, caller.orgId]);
@@ -439,7 +439,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "project.create": {
     label: "Create a project",
-    catalog: "admin.project-create", signature: "direct", need: "administrator",
+    catalog: "admin.project-create", signature: "press-or-sign", need: "administrator",
     async run(c, caller, p) {
       return createProject(c, {
         id: idFor("prj"), org_id: caller.orgId, name: str(p, "name")!, mode: str(p, "mode")! as never,
@@ -454,8 +454,9 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "settings.repo-folders": {
     label: "Choose your Repo folders",
-    // Agents only ever work inside these folders, so widening them takes the passkey.
-    catalog: "admin.repo-folders", signature: "direct", need: "administrator",
+    // Agents only work inside these folders. Widening them is the owner's press; an agent on this
+    // Mac cannot take that press, because it holds no session.
+    catalog: "admin.repo-folders", signature: "press-or-sign", need: "administrator",
     async run(c, _caller, p) {
       return { folders: await saveRepoFolders(c, p.folders) };
     },
@@ -463,18 +464,21 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "project.workspace-create": {
     label: "Create a workspace project",
-    catalog: "admin.project-create", signature: "direct", need: "administrator",
-    // The signature over the create also signs the signing preset chosen in the same form.
-    run: (c, caller, p, ctx) => createWorkspaceProject(c, caller, p, ctx.assertion
+    catalog: "admin.project-create", signature: "press-or-sign", need: "administrator",
+    // A press makes the project. A signing preset in the same request is a policy, so it needs the
+    // passkey: the signature over the create also signs the preset.
+    run: (c, caller, p, ctx) => !ctx.assertion && p.signing_preset !== undefined
+      ? Promise.reject(new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey"))
+      : createWorkspaceProject(c, caller, p, ctx.assertion
       ? { subject: adminSubject("project.workspace-create", caller, p), assertion: ctx.assertion, ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}) }
       : undefined),
   },
 
   "project.practice-start": {
     label: "Start the practice project",
-    // Making the practice project makes a project, so it takes the same passkey as any new project.
+    // Making the practice project makes a project, so it is a press like any new project.
     // It runs once: a second start returns the practice project already there.
-    catalog: "admin.project-create", signature: "direct", need: "administrator",
+    catalog: "admin.project-create", signature: "press-or-sign", need: "administrator",
     run: (c, caller, _p, ctx) => startPracticeProject(c, caller, ctx.root, ctx.work?.practiceDir ?? defaultPracticeDir(), ctx.assertion
       ? { subject: adminSubject("project.practice-start", caller, _p), assertion: ctx.assertion, ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}) }
       : undefined),
@@ -482,9 +486,9 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "project.workspace-update": {
     label: "Update workspace project defaults",
-    // Picking which agent works a column is a press, like moving a card: the data lane still decides
-    // which agents may see the work (disclosure.ts), so the pick cannot widen who reads it. Every
-    // other project setting (repository, folder, data lane, work lanes) still needs the passkey.
+    // Every project default here (repository, folder, data lane, work lanes, agent picks) is a press.
+    // What a press may not do is set or change a signing policy, autonomy or who approves: those keys
+    // are refused unless a valid passkey assertion came with the request.
     catalog: "admin.project-update", signature: "press-or-sign", need: "administrator",
     async run(c, caller, p, ctx) {
       const id = str(p, "project_id")!;
@@ -492,8 +496,8 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
         throw new Refusal(400, "invalid", "A workspace project update needs a patch object");
       }
-      if (!ctx.assertion && Object.keys(patch).some((k) => !AGENT_PICK_KEYS.has(k))) {
-        throw new Refusal(403, "signature-required", "This command needs your passkey");
+      if (!ctx.assertion && Object.keys(patch).some((k) => POLICY_KEYS.has(k))) {
+        throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
       }
       return updateWorkspaceProject(c, caller, id, patch as Record<string, unknown>);
     },
@@ -501,7 +505,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "project.workspace-archive": {
     label: "Archive a workspace project",
-    catalog: "admin.project-update", signature: "direct", need: "administrator",
+    catalog: "admin.project-update", signature: "press-or-sign", need: "administrator",
     run: (c, caller, p) => archiveWorkspaceProject(c, caller, str(p, "project_id")!),
   },
 
@@ -538,9 +542,31 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     },
   },
 
+  "settings.default-signing-policy": {
+    label: "Choose the default for what needs your passkey",
+    // The one policy every project without its own is governed by (never a Nuclear-grade project).
+    // Signed like a project's policy, with the same assertion, and checked the same way later.
+    catalog: "admin.default-signing-policy", signature: "direct", need: "administrator",
+    async run(c, caller, p, ctx) {
+      if (!ctx.assertion) throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
+      const { preset, steps } = parseSteps(p.preset, p.steps);
+      await c.query("select 1 from settings where key = $1 for update", [defaultPolicyKey(caller.orgId)]);
+      const prior = await defaultPolicyOf(c, caller.orgId);
+      const policy = signPolicy({
+        prior, preset, steps, signedBy: caller.userName, subject: adminSubject("settings.default-signing-policy", caller, p),
+        ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}), assertion: ctx.assertion,
+      });
+      await c.query("insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value", [defaultPolicyKey(caller.orgId), JSON.stringify(policy)]);
+      await appendEvent(c, "settings.default-signing-policy-set", caller.orgId, actorOf(caller), {
+        policy: policy.id, version: policy.version, preset, steps, ...(prior ? { from: prior.steps } : {}),
+      });
+      return policyRef(policy);
+    },
+  },
+
   "project.update": {
     label: "Update a project",
-    catalog: "admin.project-update", signature: "direct", need: "administrator",
+    catalog: "admin.project-update", signature: "press-or-sign", need: "administrator",
     async run(c, caller, p) {
       const id = str(p, "project_id")!;
       const r = await c.query<{ body: Record<string, unknown> }>("select body from projects where id = $1 and org_id = $2 for update", [id, caller.orgId]);
@@ -557,7 +583,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "project.repoint": {
     label: "Point a project at its repository folder",
-    catalog: "admin.project-repoint", signature: "direct", need: "administrator",
+    catalog: "admin.project-repoint", signature: "press-or-sign", need: "administrator",
     async run(c, caller, p) {
       return repointWorkspaceProject(c, caller, str(p, "project_id")!, p.workspace_root);
     },
@@ -584,7 +610,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "repo.bind": {
     label: "Bind a repository",
-    catalog: "admin.repo-bind", signature: "direct", need: "administrator",
+    catalog: "admin.repo-bind", signature: "press-or-sign", need: "administrator",
     async run(c, caller, p) {
       const prj = await c.query("select 1 from projects where id = $1 and org_id = $2", [str(p, "project_id")!, caller.orgId]);
       if (!prj.rowCount) throw new Refusal(404, "not-found", "No such project");
@@ -595,7 +621,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "repo.unbind": {
     label: "Unbind a repository",
-    catalog: "admin.repo-unbind", signature: "direct", need: "administrator",
+    catalog: "admin.repo-unbind", signature: "press-or-sign", need: "administrator",
     async run(c, caller, p) {
       const id = str(p, "binding_id")!;
       const r = await c.query("select 1 from repo_bindings where id = $1 and org_id = $2", [id, caller.orgId]);
@@ -699,7 +725,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "budget.set": {
     label: "Set a budget",
-    catalog: "admin.budget-set", signature: "direct", need: "policy",
+    catalog: "admin.budget-set", signature: "press-or-sign", need: "policy",
     async run(c, caller, p) {
       const existing = p.budget_id ? await getObject<Record<string, unknown>>(c, "budget", str(p, "budget_id")!) : null;
       if (p.budget_id && (!existing || existing.org_id !== caller.orgId)) throw new Refusal(404, "not-found", "No such budget");

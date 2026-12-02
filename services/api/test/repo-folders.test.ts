@@ -163,12 +163,12 @@ describe("repo folders", () => {
     expect(repoFolders()[0]!.available).toBe(true);
   });
 
-  it("changing repo folders needs a passkey", async () => {
-    expect(ADMIN_COMMANDS["settings.repo-folders"]).toMatchObject({ signature: "direct", need: "administrator" });
-    const r = await post("/admin/commands/settings.repo-folders", { payload: { folders: [scratch] } });
-    expect(r.statusCode).toBe(403);
+  it("changing repo folders is a press: no passkey asked, and a bad folder is refused on its merits", async () => {
+    expect(ADMIN_COMMANDS["settings.repo-folders"]).toMatchObject({ signature: "press-or-sign", need: "administrator" });
+    const r = await post("/admin/commands/settings.repo-folders", { payload: { folders: ["/etc"] } });
+    expect(r.statusCode).toBe(400);
+    expect(r.json().code).not.toBe("signature-required");
     expect(await listed()).toHaveLength(1);
-    expect((await listed())[0]!.real).not.toBe(scratch);
   });
 
   it("with nothing saved, defaults to CONTROLROD_WORKSPACE_ROOT then ~/projects", async () => {
@@ -339,7 +339,7 @@ describe("repairing a project whose repo folder is missing", () => {
     expect(list.find((x) => x.repo === "fine")).toBeUndefined();
   });
 
-  it("project.repoint moves a project to the folder that holds its repo, with a passkey and an event", async () => {
+  it("project.repoint moves a project to the folder that holds its repo, by a press, with an event", async () => {
     const drive = join(scratch, "repos");
     mkdirSync(join(drive, "app", ".git"), { recursive: true });
     mkdirSync(join(scratch, "other"), { recursive: true });
@@ -347,8 +347,8 @@ describe("repairing a project whose repo folder is missing", () => {
     mkdirSync(join(home, "projects"), { recursive: true });
     const id = await projectWith("app", join(home, "projects"));
 
-    expect(ADMIN_COMMANDS["project.repoint"]).toMatchObject({ signature: "direct", need: "administrator" });
-    expect((await post("/admin/commands/project.repoint", { payload: { project_id: id, workspace_root: drive } })).statusCode).toBe(403);
+    expect(ADMIN_COMMANDS["project.repoint"]).toMatchObject({ signature: "press-or-sign", need: "administrator" });
+    expect((await post("/admin/commands/project.repoint", { payload: { project_id: id, workspace_root: "/etc" } })).statusCode).toBe(400);
     // A root that is not allowed, or that lacks the repo, is refused and changes nothing.
     expect((await signed("project.repoint", { project_id: id, workspace_root: "/etc" })).statusCode).toBe(400);
     const lacking = await signed("project.repoint", { project_id: id, workspace_root: join(home, "projects") });

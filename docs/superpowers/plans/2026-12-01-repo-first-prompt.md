@@ -50,6 +50,23 @@
 - [ ] Step 4: Read `daemon/internal/runner` for any home-only check on worktree paths (sandbox profiles, `GIT_CEILING_DIRECTORIES`); report findings, do not edit `daemon/internal/runner/` (trust surface).
 - [ ] Step 5: Tests pass; `pnpm -r run typecheck`; `pnpm spec` shows no drift. Commit.
 
+### Task 1b: The daemon reads the owner's repo folders (trust surface: `daemon/internal/runner/`)
+
+Owner decision 2026-12-01: the daemon learns repo folders from a local file it reads itself, never from the job.
+
+**Files:**
+- Create: `daemon/internal/runner/repofolders.go`, `repofolders_test.go`
+- Modify: `daemon/internal/runner/checkout.go` (`validateCheckoutHost`), its caller in `daemon.go` if it needs the daemon home; `docs/daemon.md` (containment rule)
+
+**Interfaces:**
+- Consumes: `<Control Rod home>/repo-folders.json` written by Task 1: `{"version":1,"folders":[{"typed":string,"real":string}]}`. Control Rod home = `CONTROLROD_HOME` or `~/.controlrod` (match how the daemon already finds it).
+- Produces: `loadRepoFolders(controlrodHome string) ([]string, error)` returning verified real paths; `validateCheckoutHost` accepts `b.Root`/`b.Path` inside home (today) OR inside a verified folder.
+
+- [ ] Step 1: Failing tests in `repofolders_test.go` / `checkout_hardening_test.go`: `a checkout under a listed folder outside home is accepted`; `a listed folder whose real path is now a symlink grants nothing`; `entries that are /, home, a folder holding home, hidden, or a system folder (/System /usr /bin /sbin /etc /private/etc /Library, case-insensitive on darwin) grant nothing`; `a missing or unreadable or malformed file grants nothing and does not error the run beyond today's refusal`; `a file not owned by the daemon's user or writable by group/other grants nothing`; `a checkout under a listed folder that overlaps a login location, the daemon home or a policy-denied path is still refused`; `prefix sibling repos-evil is not inside repos`.
+- [ ] Step 2: `cd daemon && go test ./internal/runner/ -run 'RepoFolder|CheckoutHost'` → FAIL.
+- [ ] Step 3: Implement. Read the file on every check (no cache). A folder counts only when `filepath.EvalSymlinks(real) == real` and it is an existing directory. Keep every existing keep-out check unchanged.
+- [ ] Step 4: Pass; `gofmt -l .` empty; `go vet ./...`; `go test ./internal/... ./cmd/...` (one egress-proxy test fails on main on this Mac; report it). Commit.
+
 ### Task 2: Repo folders in the web app, and repointing broken projects
 
 **Files:**
@@ -98,7 +115,7 @@
 ### Task 5: Terminal command and doctor check (trust surface: `scripts/`)
 
 **Files:**
-- Modify: `scripts/cr.mjs` (default action: a single quoted argument that isn't a command → prompt), `scripts/lib/cards.mjs` (call `POST /prompt` with the cwd's git top-level as `repo_path`), `scripts/lib/doctor.mjs` (warn row per project whose repo path is missing, naming Repo folders in Setup).
+- Modify: `scripts/cr.mjs` (new `folders` command: `controlrod folders` lists, `folders add <path>` / `folders remove <path>` write `<Control Rod home>/repo-folders.json` directly with the same entry rules as Task 1 and then, if Control Rod is running, ask the API to reload (the API side: `services/api/src/repo-folders.ts` treats the file as the source of truth when it exists — at startup and on reload it loads the file, re-checks every entry, and updates the stored setting to match, so a CLI edit is never overwritten by the stored copy); default action: a single quoted argument that isn't a command → prompt), `scripts/lib/cards.mjs` (call `POST /prompt` with the cwd's git top-level as `repo_path`), `scripts/lib/doctor.mjs` (warn row per project whose repo path is missing, naming Repo folders in Setup).
 - Test: `scripts/test/prompt-cli.test.mjs`, `scripts/test/doctor.test.mjs`
 
 - [ ] Step 1: Failing tests: `controlrod "fix x" inside a repo with a project adds and starts the card`; `outside a git repo, says so`; `in a repo with no project, says to type it once in the browser prompt`; `an existing command name is never treated as a task`; doctor `warns about a project whose repo folder is missing, naming Repo folders`.

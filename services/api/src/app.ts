@@ -10,6 +10,7 @@ import {
   endSession,
   isDaemon,
   isCli,
+  terminalOwner,
   issueTerminalCode,
   takeTerminalCode,
   endPasskeyCodes,
@@ -491,8 +492,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
    */
   const terminalLink = async (req: FastifyRequest, purpose: "sign-in" | "passkey") => {
     if (!isCli(auth, req)) throw new Refusal(401, "unauthorized", "Only the controlrod command on this Mac can ask for this");
-    const user = await cliUser(db);
-    if (!user) throw new Refusal(409, "not-registered", "Set up Control Rod in the browser first");
+    const user = await terminalOwner(db);
+    if (!user) throw new Refusal(409, "not-registered", "Set up Control Rod in the browser first, as its owner");
     const code = issueTerminalCode(user, purpose);
     const base = (auth.origins[0] ?? "http://localhost:7300").replace(/\/+$/, "");
     return { url: `${base}/#${purpose === "sign-in" ? "signin" : "invitation"}=${code}`, expires_in_seconds: purpose === "sign-in" ? SIGN_IN_LINK_SECONDS : PASSKEY_CODE_SECONDS };

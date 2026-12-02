@@ -493,15 +493,26 @@ export function issueTerminalCode(user: string, purpose: TerminalCode["purpose"]
   return code;
 }
 
-/** The person a live code of this purpose was issued for. A sign-in code is used up; a passkey code lasts until it expires or a passkey is added. */
+/** The person a live code of this purpose was issued for. Every code works once: a passkey code gives one registration. */
 export function takeTerminalCode(code: unknown, purpose: TerminalCode["purpose"], now = Date.now()): string | null {
   if (typeof code !== "string" || !code) return null;
   const key = sha256(code);
   const v = terminalCodes.get(key);
   if (!v || v.purpose !== purpose) return null;
-  if (v.expires <= now) { terminalCodes.delete(key); return null; }
-  if (purpose === "sign-in") terminalCodes.delete(key);
-  return v.user;
+  terminalCodes.delete(key);
+  return v.expires > now ? v.user : null;
+}
+
+/**
+ * The owner the terminal acts for in a terminal link: the first person who set Control Rod up, and
+ * only while active. Never another member in their place.
+ */
+export async function terminalOwner(db: Db): Promise<string | null> {
+  const r = await db.query<{ user_name: string; active: boolean }>(
+    "select user_name, body->>'status' = 'active' as active from members order by created_at, id limit 1",
+  );
+  const first = r.rows[0];
+  return first?.active ? first.user_name : null;
 }
 
 /** Ends every passkey code issued for this person (after one has been used to add a passkey). */

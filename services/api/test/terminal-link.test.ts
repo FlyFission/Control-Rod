@@ -57,6 +57,13 @@ describe("terminal sign-in link", () => {
 });
 
 describe("terminal passkey code", () => {
+  it("gives one registration only: a second options request with the same code is refused", async () => {
+    const { url } = (await h.app.inject({ method: "POST", url: "/auth/cli/passkey-code", headers: cli })).json() as { url: string };
+    const code = codeOf(url, "invitation");
+    expect((await h.app.inject({ method: "POST", url: "/auth/register/options", headers: browser, payload: { invitation: code } })).statusCode).toBe(200);
+    expect((await h.app.inject({ method: "POST", url: "/auth/register/options", headers: browser, payload: { invitation: code } })).statusCode).toBe(403);
+  });
+
   it("adds a second passkey for the owner through the invitation link, which then signs in", async () => {
     const l = await h.app.inject({ method: "POST", url: "/auth/cli/passkey-code", headers: cli });
     expect(l.statusCode, l.body).toBe(200);
@@ -76,7 +83,7 @@ describe("terminal passkey code", () => {
     const lv = await h.app.inject({ method: "POST", url: "/auth/login/verify", headers: browser, payload: fresh.assert(lo.json().options) });
     expect(lv.statusCode, lv.body).toBe(200);
 
-    // The code is spent once a passkey was added with it.
+    // The code gave one registration and is spent.
     const again = await h.app.inject({ method: "POST", url: "/auth/register/options", headers: browser, payload: { invitation: code } });
     expect(again.statusCode).toBe(403);
   });

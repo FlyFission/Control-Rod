@@ -128,13 +128,14 @@ test("warns about a project whose repo folder is missing: repoint under Repo fol
   const isDir = (p) => p === "/work/fine" || p === "/elsewhere";
   const rows = projectRepoRows(projects, { defaultRoot: "/home/me/projects", isDir });
   assert.deepEqual(rows, [
-    "--    Project Lost: its repository folder /home/me/projects/app is missing. Repoint it under Repo folders in Setup.",
-    "--    Project Other root: its repository folder /elsewhere/gone.git is missing. Repoint it under Repo folders in Setup. (first add the folder that holds it, e.g. controlrod folders add /elsewhere)",
+    "--    Project Lost: its repository folder /home/me/projects/app is missing. Repoint it under Repo folders in Setup. If no Repo folder holds it yet, first run: controlrod folders add <the folder that holds it>",
+    "--    Project Other root: its repository folder /elsewhere/gone.git is missing. Repoint it under Repo folders in Setup. If no Repo folder holds it yet, first run: controlrod folders add <the folder that holds it>",
   ]);
   // A Repo folder already holds a same-named repo: no folders add hint at all.
   const held = projectRepoRows(projects, { defaultRoot: "/home/me/projects", isDir: (p) => isDir(p) || p === "/Volumes/P7/dev/repos/gone.git", folders: ["/Volumes/P7/dev/repos"] });
   assert.equal(held[1], "--    Project Other root: its repository folder /elsewhere/gone.git is missing. Repoint it under Repo folders in Setup.");
-  assert.ok(rows.every((r) => !r.includes("/Users/benhuffer") && !r.includes("/home/me/projects add")));
+  // The hint never names a folder: the project's own root is known not to hold the repository.
+  assert.ok(rows.every((r) => !r.includes("folders add /")));
   assert.deepEqual(projectRepoRows(projects, { defaultRoot: "/work", isDir: () => true }), []);
 });
 

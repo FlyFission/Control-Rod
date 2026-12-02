@@ -9,8 +9,8 @@
 //   node scripts/build-desktop.mjs --dir           # build + stage + unpacked app directory
 //   node scripts/build-desktop.mjs --skip-build    # reuse existing dist/ builds when staging
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -65,9 +65,32 @@ copyRequired(
   join(runtimeDir, "apps", "web", "public", "floor-themes"),
 );
 
+/**
+ * Removes every symlink under `dir` that dangles or leads outside `within`. `pnpm deploy` leaves the
+ * package's link to itself (.pnpm/node_modules/@control-rod/api -> the source tree's services/api); inside
+ * the app bundle that link dangles and code signing stops on it. Nothing in the runtime needs it.
+ */
+function dropOutsideLinks(dir, within) {
+  const inside = realpathSync(within) + sep;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, entry.name);
+    if (entry.isSymbolicLink()) {
+      let real;
+      try { real = realpathSync(p); } catch { real = undefined; }
+      if (!real || !real.startsWith(inside)) {
+        console.log(`  dropping link outside the runtime: ${p.slice(within.length + 1)}`);
+        rmSync(p);
+      }
+    } else if (entry.isDirectory() && !lstatSync(p).isSymbolicLink()) {
+      dropOutsideLinks(p, within);
+    }
+  }
+}
+
 // 3. Built control plane API, WASM kernel, and production node_modules (dereferenced, no external symlinks)
 const apiStage = join(runtimeDir, "services", "api");
 run("pnpm", ["--filter", "@control-rod/api", "deploy", "--prod", "--legacy", apiStage]);
+dropOutsideLinks(apiStage, runtimeDir);
 copyRequired(join(root, "services", "api", "dist"), join(apiStage, "dist"));
 copyRequired(join(root, "services", "api", "kernel"), join(apiStage, "kernel"));
 

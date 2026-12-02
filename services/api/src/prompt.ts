@@ -49,15 +49,25 @@ const real = (p: string): string | null => {
   try { return realpathSync.native(p); } catch { return null; }
 };
 
-/** A git repository: `.git` is a folder, or a file that points to one (`gitdir: ...`, as in a worktree). A plain file called .git is not. */
-function isGitRepo(dir: string): boolean {
+/**
+ * A git repository: `.git` is a folder, or a file that points to one (`gitdir: ...`). A plain file called .git
+ * is not. A linked worktree is "worktree": its gitdir holds a `commondir` file pointing at the main repository's
+ * metadata, wherever that is kept (also with `git init --separate-git-dir`). Cards make their own worktrees from the
+ * main repository, so a worktree is neither listed nor prompted into.
+ */
+function gitRepoKind(dir: string): "repo" | "worktree" | undefined {
   const g = join(dir, ".git");
   try {
     const st = lstatSync(g);
-    if (st.isDirectory()) return true;
-    return st.isFile() && st.size < 4096 && readFileSync(g, "utf8").startsWith("gitdir:");
+    if (st.isDirectory()) return "repo";
+    if (!st.isFile() || st.size >= 4096) return undefined;
+    const text = readFileSync(g, "utf8");
+    if (!text.startsWith("gitdir:")) return undefined;
+    const target = text.slice("gitdir:".length).trim();
+    const gitdir = isAbsolute(target) ? target : resolve(dir, target);
+    return existsSync(join(gitdir, "commondir")) ? "worktree" : "repo";
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -109,7 +119,7 @@ export async function listLocalRepos(db: Db, orgId: string): Promise<LocalRepoVi
     } catch { continue; }
     for (const name of names) {
       const path = join(f.real, name);
-      if (!isGitRepo(path)) continue;
+      if (gitRepoKind(path) !== "repo") continue;
       const top = bound.get(`${f.real}\u0000${name}`)?.[0];
       out.push({
         name, path, folder: f.typed, folder_path: f.real, available: true,
@@ -160,7 +170,9 @@ function locate(repoPath: unknown): { name: string; root: string } {
   const root = dirname(asked);
   if (!folders.some((f) => f.available && f.real === root)) throw outside();
   if (!statSync(asked).isDirectory() || basename(asked).startsWith(".")) throw outside();
-  if (!isGitRepo(asked)) throw new Refusal(404, "repo-not-found", `${basename(asked)} is not a git repository. Run git init there, or choose another folder.`);
+  const kind = gitRepoKind(asked);
+  if (kind === "worktree") throw new Refusal(404, "repo-not-found", `${basename(asked)} is a git worktree. Choose its main repository: each task gets its own worktree from there.`);
+  if (!kind) throw new Refusal(404, "repo-not-found", `${basename(asked)} is not a git repository. Run git init there, or choose another folder.`);
   return { name: basename(asked), root };
 }
 

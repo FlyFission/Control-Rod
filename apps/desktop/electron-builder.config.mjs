@@ -28,6 +28,14 @@ const config = {
       to: "app-runtime",
       filter: ["**/*"],
     },
+    // electron-builder leaves out a node_modules folder at the top of a copied directory, so the
+    // launcher's own dependencies (commander, proper-lockfile, ...) need their own entry. Without it
+    // the app stops at "Cannot find package 'proper-lockfile'".
+    {
+      from: "runtime/node_modules",
+      to: "app-runtime/node_modules",
+      filter: ["**/*"],
+    },
   ],
   mac: {
     category: "public.app-category.developer-tools",

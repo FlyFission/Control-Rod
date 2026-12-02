@@ -195,7 +195,8 @@ const safeRepo = (repo) =>
  * one) plus the repository's folder name is not a folder. A warning only; it never changes the exit code.
  * `projects` is what GET /workspace/projects lists; `folders` is the real paths of the Repo folders that can be read.
  * Repointing a project is done under Repo folders in Setup (`folders add` never repoints); the command is only
- * suggested when no Repo folder holds a same-named repository yet, and then only with a folder that exists.
+ * suggested when no Repo folder holds a same-named repository yet. It names no folder: the project's own root
+ * is known not to hold the repository, and doctor cannot know where it went.
  */
 export function projectRepoRows(projects, { defaultRoot, isDir, home = "", me = "controlrod", folders = [] }) {
   const rows = [];
@@ -206,7 +207,7 @@ export function projectRepoRows(projects, { defaultRoot, isDir, home = "", me = 
     const path = `${root}/${localRepoName(p.repo)}`;
     if (isDir(path)) continue;
     const held = folders.some((f) => isDir(`${f.replace(/(.)\/+$/, "$1")}/${localRepoName(p.repo)}`));
-    const first = !held && isDir(root) ? ` (first add the folder that holds it, e.g. ${me} folders add ${root})` : "";
+    const first = held ? "" : ` If no Repo folder holds it yet, first run: ${me} folders add <the folder that holds it>`;
     rows.push(`--    Project ${p.name}: its repository folder ${path} is missing. Repoint it under Repo folders in Setup.${first}`);
   }
   return rows;

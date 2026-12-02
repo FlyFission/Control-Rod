@@ -100,7 +100,7 @@ function clientChallenge(response: { response: { clientDataJSON: string } }): st
  * invitation for a new person, or a Member adding a passkey to their own account after signing
  * with one they already hold.
  */
-export type RegistrationGrant = { kind: "first" } | { kind: "invitation"; invitation_hash: string } | { kind: "additional"; via: string };
+export type RegistrationGrant = { kind: "first" } | { kind: "invitation"; invitation_hash: string } | { kind: "additional"; via: string } | { kind: "terminal" };
 
 export async function registrationOptions(db: Db, cfg: AuthConfig, name: string, grant: RegistrationGrant) {
   const options = await generateRegistrationOptions({
@@ -145,6 +145,11 @@ export async function registrationVerify(db: Db, cfg: AuthConfig, body: Registra
           returning i.member_id`,
         [String(data.invitation_hash), String(data.name)]);
       if (!used.rowCount) throw new Error("this invitation is no longer valid");
+    }
+    if (data.kind === "terminal") {
+      // A code from `controlrod passkey add`: whoever can run the terminal on this Mac is the owner.
+      const ok = await c.query("select 1 from members m where m.user_name = $1 and m.body->>'status' = 'active'", [String(data.name)]);
+      if (!ok.rowCount) throw new Error("this account is not active");
     }
     if (data.kind === "additional") {
       // Still an active member, and the passkey that authorized this is still valid.
@@ -436,8 +441,9 @@ export function isDaemon(cfg: AuthConfig, request: FastifyRequest): boolean {
 /**
  * The routes the command-line token opens: list projects and cards, and add a card the way the
  * board's quick add does (find the workspace root, make the card's worktree, send the capture),
- * or put a prompt into a repo that already has a project (it never makes a project).
- * Nothing that signs, accepts, releases or changes settings.
+ * or put a prompt into a repo that already has a project (it never makes a project), and ask for a
+ * one-time code that signs this Mac's browser in or lets it add a passkey (whoever runs the terminal
+ * here is the owner). Nothing that signs, accepts, releases or changes settings.
  */
 export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /workspace/projects",
@@ -449,6 +455,8 @@ export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /control-room/summary",
   "GET /repos/local",
   "POST /prompt",
+  "POST /auth/cli/sign-in-link",
+  "POST /auth/cli/passkey-code",
 ]);
 
 /** True when the request carries the command-line token and asks for a route it opens. */
@@ -466,6 +474,51 @@ export function isCli(cfg: AuthConfig, request: FastifyRequest): boolean {
  * Who the command line acts as: the installation's first active member, the person who set this
  * machine up. Only someone who can read the Control Rod home holds the token.
  */
+/**
+ * One-time codes the terminal hands the browser (`controlrod open`, `controlrod passkey add`). Only
+ * the command-line token can ask for one, and that token sits in the Control Rod home, which agent
+ * runs cannot see: whoever can use this Mac's terminal is the owner. Codes live in memory only, are
+ * kept as hashes, expire quickly, and a sign-in code works once.
+ */
+type TerminalCode = { user: string; purpose: "sign-in" | "passkey"; expires: number };
+const terminalCodes = new Map<string, TerminalCode>();
+export const SIGN_IN_LINK_SECONDS = 120;
+export const PASSKEY_CODE_SECONDS = 600;
+
+export function issueTerminalCode(user: string, purpose: TerminalCode["purpose"], now = Date.now()): string {
+  for (const [k, v] of terminalCodes) if (v.expires <= now) terminalCodes.delete(k);
+  const code = b64url(randomBytes(32));
+  const seconds = purpose === "sign-in" ? SIGN_IN_LINK_SECONDS : PASSKEY_CODE_SECONDS;
+  terminalCodes.set(sha256(code), { user, purpose, expires: now + seconds * 1000 });
+  return code;
+}
+
+/** The person a live code of this purpose was issued for. A sign-in code is used up; a passkey code lasts until it expires or a passkey is added. */
+export function takeTerminalCode(code: unknown, purpose: TerminalCode["purpose"], now = Date.now()): string | null {
+  if (typeof code !== "string" || !code) return null;
+  const key = sha256(code);
+  const v = terminalCodes.get(key);
+  if (!v || v.purpose !== purpose) return null;
+  if (v.expires <= now) { terminalCodes.delete(key); return null; }
+  if (purpose === "sign-in") terminalCodes.delete(key);
+  return v.user;
+}
+
+/** Ends every passkey code issued for this person (after one has been used to add a passkey). */
+export function endPasskeyCodes(user: string): void {
+  for (const [k, v] of terminalCodes) if (v.user === user && v.purpose === "passkey") terminalCodes.delete(k);
+}
+
+/** The person's most recent passkey that is not revoked: a session started from the terminal names it, so revoking it still ends the session. */
+export async function usableCredentialOf(db: Db, user: string): Promise<string | null> {
+  const r = await db.query<{ id: string }>(
+    `select cr.id from credentials cr where cr.user_name = $1
+        and not exists (select 1 from authenticator_credentials a where a.credential_id = cr.id and (a.body->>'revoked')::boolean is true
+          and a.version = (select max(version) from authenticator_credentials b where b.credential_id = cr.id))
+      order by cr.created_at desc limit 1`, [user]);
+  return r.rows[0]?.id ?? null;
+}
+
 export async function cliUser(db: Db): Promise<string | null> {
   const r = await db.query<{ user_name: string }>(
     "select user_name from members where body->>'status' = 'active' order by created_at, id limit 1",

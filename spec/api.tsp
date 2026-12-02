@@ -99,6 +99,20 @@ namespace Auth {
 
   /** Ends every session of the signed-in person, on every browser. */
   @route("/logout-all") @post op logoutAll(): Session | Refused;
+
+  /** A one-time link from the terminal (`controlrod open`). Command-line token only. */
+  @route("/cli/sign-in-link") @post op cliSignInLink(): TerminalLink | Refused;
+
+  /** A one-time link that adds a passkey for the owner (`controlrod passkey add`). Command-line token only. */
+  @route("/cli/passkey-code") @post op cliPasskeyCode(): TerminalLink | Refused;
+
+  /** The browser exchanges a terminal sign-in code for a session; the code works once. */
+  @route("/sign-in-link") @post op signInLink(@body body: { code: string }): Session | Refused;
+}
+
+model TerminalLink {
+  url: string;
+  expires_in_seconds: int32;
 }
 
 /** Audited workspace projects and their default outfall, data lane and runtime settings. */

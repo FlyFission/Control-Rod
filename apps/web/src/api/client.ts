@@ -158,6 +158,8 @@ export const api = {
   logout: () => call<Session>("POST", "/auth/logout"),
   /** Ends every session of this person, on every browser. */
   logoutAll: () => call<Session>("POST", "/auth/logout-all"),
+  /** Turns a one-time code from `controlrod open` into a session. */
+  signInLink: (code: string) => call<Session>("POST", "/auth/sign-in-link", { code }),
 
   captures: () => call<CaptureView[]>("GET", "/captures"),
   capture: (body: NewCapture) => call<Capture>("POST", "/captures", body),

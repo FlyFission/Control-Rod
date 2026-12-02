@@ -10,6 +10,12 @@ import {
   endSession,
   isDaemon,
   isCli,
+  issueTerminalCode,
+  takeTerminalCode,
+  endPasskeyCodes,
+  usableCredentialOf,
+  SIGN_IN_LINK_SECONDS,
+  PASSKEY_CODE_SECONDS,
   cliUser,
   isRegistered,
   registrationOptions,
@@ -429,6 +435,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       const name = String(req.body?.name ?? "owner").slice(0, 60) || "owner";
       return { options: await registrationOptions(db, auth, name, { kind: "first" }) };
     }
+    // A code from `controlrod passkey add` arrives through the same invitation link: it adds a passkey for the owner.
+    const terminalUser = takeTerminalCode(req.body?.invitation, "passkey");
+    if (terminalUser) return { options: await registrationOptions(db, auth, terminalUser, { kind: "terminal" }) };
     if (typeof req.body?.invitation === "string") {
       const hash = createHash("sha256").update(req.body.invitation).digest("hex");
       const r = await db.query<{ user_name: string }>(
@@ -458,6 +467,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     }
     if (!registered) throw new Refusal(400, "invalid", "Passkey registration failed");
     const { user, credentialId } = registered;
+    endPasskeyCodes(user);
     opts.onSetupDone?.();
     await startSession(db, reply, user, credentialId, secureSessionCookie).catch(() => { throw new Refusal(403, "member-inactive", "This membership is not active"); });
     return { registered: true, signed_in: true, user };
@@ -474,6 +484,29 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post("/auth/logout-all", async (req, reply) => {
     await endAllSessions(db, req, await person(req), reply);
     return { registered: await isRegistered(db), signed_in: false };
+  });
+  /**
+   * From the terminal (`controlrod open`, `controlrod passkey add`): a one-time link for this Mac's
+   * browser. The code travels in the address's fragment, which the browser never sends to a server.
+   */
+  const terminalLink = async (req: FastifyRequest, purpose: "sign-in" | "passkey") => {
+    if (!isCli(auth, req)) throw new Refusal(401, "unauthorized", "Only the controlrod command on this Mac can ask for this");
+    const user = await cliUser(db);
+    if (!user) throw new Refusal(409, "not-registered", "Set up Control Rod in the browser first");
+    const code = issueTerminalCode(user, purpose);
+    const base = (auth.origins[0] ?? "http://localhost:7300").replace(/\/+$/, "");
+    return { url: `${base}/#${purpose === "sign-in" ? "signin" : "invitation"}=${code}`, expires_in_seconds: purpose === "sign-in" ? SIGN_IN_LINK_SECONDS : PASSKEY_CODE_SECONDS };
+  };
+  app.post("/auth/cli/sign-in-link", async (req) => terminalLink(req, "sign-in"));
+  app.post("/auth/cli/passkey-code", async (req) => terminalLink(req, "passkey"));
+  /** The browser turns a terminal sign-in code into a session. */
+  app.post<{ Body: { code?: string } }>("/auth/sign-in-link", async (req, reply) => {
+    const user = takeTerminalCode(req.body?.code, "sign-in");
+    if (!user) throw new Refusal(401, "sign-in-link-expired", "This sign-in link has expired or was already used. Run controlrod open again.");
+    const credentialId = await usableCredentialOf(db, user);
+    if (!credentialId) throw new Refusal(409, "no-passkey", "Your account has no usable passkey. Run controlrod passkey add to register one.");
+    await startSession(db, reply, user, credentialId, secureSessionCookie).catch(() => { throw new Refusal(403, "member-inactive", "This membership is not active"); });
+    return { registered: true, signed_in: true, user };
   });
   app.post("/auth/logout", async (req, reply) => {
     await endSession(db, req, reply);

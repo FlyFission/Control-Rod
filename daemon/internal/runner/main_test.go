@@ -21,6 +21,8 @@ const helperSleep = "CONTROLROD_TEST_HELPER_SLEEP"
 const (
 	helperFakeGrok = "CONTROLROD_TEST_FAKE_GROK"
 	helperBridge   = "CONTROLROD_TEST_GROK_BRIDGE"
+	// helperOpenCodeBridge makes this test binary the daemon's `opencode-bridge` command.
+	helperOpenCodeBridge = "CONTROLROD_TEST_OPENCODE_BRIDGE"
 )
 
 func TestMain(m *testing.M) {
@@ -29,6 +31,9 @@ func TestMain(m *testing.M) {
 	}
 	if os.Getenv(helperBridge) == "1" && len(os.Args) > 2 && os.Args[1] == grokBridgeCommand {
 		os.Exit(GrokBridgeMain(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if os.Getenv(helperOpenCodeBridge) == "1" && len(os.Args) > 2 && os.Args[1] == opencodeBridgeCommand {
+		os.Exit(OpenCodeBridgeMain(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if os.Getenv(helperSleep) == "1" && len(os.Args) > 1 {
 		if n, err := strconv.Atoi(os.Args[len(os.Args)-1]); err == nil {

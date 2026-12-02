@@ -135,10 +135,23 @@ namespace WorkspaceProjects {
     /** What needs a passkey on this project's routine cards, once the owner has chosen. Absent: every step is signed. */
     signing?: WorkspaceSigning;
 
+    /** Which signed policy governs this project's routine cards: its own, the owner's default, or none (every step is signed). Always present in the project list. */
+    effective_signing?: EffectiveSigning;
+
     /** True for the practice project: its cards run only on the bundled practice agents, and nothing else does. */
     practice?: boolean;
 
     createdAt: utcDateTime;
+  }
+
+  model EffectiveSigning {
+    source: "own" | "default" | "none";
+    preset?: "light" | "balanced" | "everything" | "custom";
+    steps?: ControlRod.Records.SigningSteps;
+    version?: int32;
+
+    /** False when the passkey that signed the governing policy is revoked: nothing then goes through on its own. */
+    signer_valid?: boolean;
   }
 
   model WorkspaceSigning {

@@ -240,3 +240,27 @@ export function policySummary(projectBody: Record<string, unknown> | undefined) 
   const p = policyOf(projectBody);
   return p ? { signing: { preset: p.preset, steps: p.steps, version: p.version, signed_by: p.signed_by, signed_at: p.signed_at } } : {};
 }
+
+/** Which signed policy governs a project's routine cards, in the words the web shows. */
+export interface EffectiveSigning {
+  source: "own" | "default" | "none";
+  preset?: SigningPolicy["preset"];
+  steps?: Record<SigningStep, StepMode>;
+  version?: number;
+  /** False when the passkey that signed the governing policy is revoked or unknown: nothing then goes through on its own. */
+  signer_valid?: boolean;
+}
+
+/**
+ * The policy that governs a project, as one answer for the web: its own signed policy, else the
+ * organization's default, else none (every step is signed). A Nuclear-grade project is never governed
+ * by either. The signing passkey's validity is read here, the same way the release path reads it.
+ */
+export async function effectiveSigning(q: Db | Tx, projectBody: Record<string, unknown>, nuclear: boolean): Promise<EffectiveSigning> {
+  if (nuclear) return { source: "none" };
+  const own = policyOf(projectBody);
+  const policy = own ?? (await defaultPolicyOf(q, projectBody.org_id));
+  if (!policy) return { source: "none" };
+  const cred = await currentCredential(q, policy.assertion.credential_id);
+  return { source: own ? "own" : "default", preset: policy.preset, steps: policy.steps, version: policy.version, signer_valid: Boolean(cred && !cred.revoked) };
+}

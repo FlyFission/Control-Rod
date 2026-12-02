@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PRESETS, governingPolicy } from "../src/signing-policy.js";
 import { policySameAgentCheck } from "../src/work.js";
 import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
-import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
+import { type Harness, ORIGIN, VirtualAuthenticator, addOwnPasskey, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 
 /** The one signed default policy for the install (change record passkeys-where-they-protect). */
 let h: Harness;
@@ -155,13 +155,41 @@ describe("the default signing policy", () => {
     expect(ev.rows[0].d).toMatchObject({ version, subject_digest: signed.json().subject_digest, credential_id: expect.any(String) });
   });
 
-  it("stops applying once the passkey that signed it is no longer valid", async () => {
-    const before = await drafted("LIVE", plain);
-    expect((await view(before)).package.status).toBe("released");
-    const key = `default_signing_policy:${(await asOwner("GET", "/admin")).json().me.orgId}`;
-    await h.admin.query("update settings set value = jsonb_set(value::jsonb, '{assertion,credential_id}', '\"gone\"')::text where key = $1", [key]);
+  it("tells the web which policy governs each project, and whether its signer is still valid", async () => {
+    const listed = async () => (await asOwner("GET", "/workspace/projects")).json() as Json[];
+    const by = async (id: string) => (await listed()).find((p) => p.id === id)!;
+    expect((await by(plain)).effective_signing).toMatchObject({ source: "default", preset: "light", signer_valid: true, steps: PRESETS.light });
+    expect((await by(nuclear)).effective_signing).toEqual({ source: "none" });
+    expect((await by(own)).effective_signing).toMatchObject({ source: "own", preset: "everything", signer_valid: true });
+    // With no default signed, a project with no policy of its own has none.
+    const orgId = (await asOwner("GET", "/admin")).json().me.orgId;
+    const saved = (await h.admin.query("select value from settings where key = $1", [`default_signing_policy:${orgId}`])).rows[0].value;
+    await h.admin.query("delete from settings where key = $1", [`default_signing_policy:${orgId}`]);
+    expect((await by(plain)).effective_signing).toEqual({ source: "none" });
+    await h.admin.query("insert into settings (key, value) values ($1, $2)", [`default_signing_policy:${orgId}`, saved]);
+  });
+
+  it("stops applying once the passkey that signed it is revoked, and says so", async () => {
+    const credentials = async () => (await h.db.query<{ id: string }>("select id from credentials order by id")).rows.map((r) => r.id);
+    const before = await credentials();
+    const spare = new VirtualAuthenticator();
+    expect((await addOwnPasskey(h.app, cookie, passkey, spare)).statusCode).toBe(200);
+    const spareId = (await credentials()).find((id) => !before.includes(id))!;
+    // The owner signs the default with the spare passkey, and drafts go through under it.
+    const o = await asOwner("POST", "/admin/commands/settings.default-signing-policy/options", { payload: { preset: "light" } });
+    const signedBySpare = await asOwner("POST", "/admin/commands/settings.default-signing-policy", { payload: { preset: "light" }, assertion: spare.assert(o.json().options) });
+    expect(signedBySpare.statusCode, signedBySpare.body).toBe(200);
+    expect((await view(await drafted("SPARE", plain))).package.status).toBe("released");
+    // Revoking that passkey ends the default's reach: the next card waits, the web is told, and the sign-off asks for the passkey.
+    const revoked = await signedAdmin("credential.revoke", { credential_id: spareId, reason: "lost" });
+    expect(revoked.statusCode, revoked.body).toBe(200);
     const id = await drafted("REVOKED", plain);
     expect((await view(id)).package.status).toBe("draft");
     expect(await release(id)).toMatchObject({ signature: "direct", step_mode: "passkey" });
+    const eff = ((await asOwner("GET", "/workspace/projects")).json() as Json[]).find((p) => p.id === plain)!.effective_signing;
+    expect(eff).toMatchObject({ source: "default", signer_valid: false });
+    // Signing the default again with a current passkey brings it back, and starts the card that waited.
+    expect((await signedAdmin("settings.default-signing-policy", { preset: "light" })).statusCode).toBe(200);
+    expect((await view(id)).package.status).toBe("released");
   });
 });

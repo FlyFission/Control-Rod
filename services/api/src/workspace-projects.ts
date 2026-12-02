@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type SigningPolicy, parseSteps, policySummary, signPolicy } from "./signing-policy.js";
+import { type EffectiveSigning, type SigningPolicy, effectiveSigning, parseSteps, policySummary, signPolicy } from "./signing-policy.js";
 import type { Db, Tx } from "./db/index.js";
 import { appendEvent } from "./events.js";
 import type { Caller } from "./admin.js";
@@ -53,6 +53,8 @@ export interface WorkspaceProjectView {
   work_lanes: WorkLaneSet;
   /** What needs a passkey on this project's routine cards, when the owner has chosen. */
   signing?: { preset: string; steps: Record<string, string>; version: number; signed_by: string; signed_at: string };
+  /** Which signed policy governs the project's routine cards: its own, the install default, or none. */
+  effective_signing?: EffectiveSigning;
   /** True for the practice project, whose cards run only on the bundled practice agents. */
   practice?: boolean;
   createdAt: string;
@@ -233,10 +235,11 @@ export async function listWorkspaceProjects(db: Db, orgId: string): Promise<Work
     [orgId],
   );
   const prefsMap = await readPrefsMap(db, orgId);
-  return rows.rows.map((r) => {
+  const out: WorkspaceProjectView[] = [];
+  for (const r of rows.rows) {
     const mode = resolveWorkspaceMode(r.body);
     const prefs = mergePrefs(prefsMap[r.id]);
-    return {
+    out.push({
       id: r.id,
       name: String(r.body.name ?? r.id),
       mode,
@@ -244,10 +247,12 @@ export async function listWorkspaceProjects(db: Db, orgId: string): Promise<Work
       ...prefs,
       work_lanes: laneSetOf(r.body.work_lanes),
       ...policySummary(r.body),
+      effective_signing: await effectiveSigning(db, { ...r.body, org_id: orgId }, mode === "nuclear-grade"),
       ...(r.body.practice === true ? { practice: true } : {}),
       createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
-    };
-  });
+    });
+  }
+  return out;
 }
 
 /** Creates a project and stores its defaults inside the signed administrative command. */

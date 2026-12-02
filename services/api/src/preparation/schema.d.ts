@@ -4291,6 +4291,17 @@ export interface components {
              */
             signing_preset?: "light" | "balanced" | "everything";
         };
+        "WorkspaceProjects.EffectiveSigning": {
+            /** @enum {string} */
+            source: "own" | "default" | "none";
+            /** @enum {string} */
+            preset?: "light" | "balanced" | "everything" | "custom";
+            steps?: components["schemas"]["ControlRod.Records.SigningSteps"];
+            /** Format: int32 */
+            version?: number;
+            /** @description False when the passkey that signed the governing policy is revoked: nothing then goes through on its own. */
+            signer_valid?: boolean;
+        };
         /** @description A project whose local repository folder cannot be found, and where a repository of the same name was found under a Repo folder. */
         "WorkspaceProjects.ProjectRepair": {
             project_id: string;
@@ -4363,6 +4374,8 @@ export interface components {
             work_lanes?: components["schemas"]["ControlRod.Records.WorkLaneSet"];
             /** @description What needs a passkey on this project's routine cards, once the owner has chosen. Absent: every step is signed. */
             signing?: components["schemas"]["WorkspaceProjects.WorkspaceSigning"];
+            /** @description Which signed policy governs this project's routine cards: its own, the owner's default, or none (every step is signed). Always present in the project list. */
+            effective_signing?: components["schemas"]["WorkspaceProjects.EffectiveSigning"];
             /** @description True for the practice project: its cards run only on the bundled practice agents, and nothing else does. */
             practice?: boolean;
             /** Format: date-time */

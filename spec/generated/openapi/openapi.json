@@ -16807,6 +16807,42 @@
           }
         }
       },
+      "WorkspaceProjects.EffectiveSigning": {
+        "type": "object",
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "own",
+              "default",
+              "none"
+            ]
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "light",
+              "balanced",
+              "everything",
+              "custom"
+            ]
+          },
+          "steps": {
+            "$ref": "#/components/schemas/ControlRod.Records.SigningSteps"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "signer_valid": {
+            "type": "boolean",
+            "description": "False when the passkey that signed the governing policy is revoked: nothing then goes through on its own."
+          }
+        }
+      },
       "WorkspaceProjects.ProjectRepair": {
         "type": "object",
         "required": [
@@ -17025,6 +17061,10 @@
           "signing": {
             "$ref": "#/components/schemas/WorkspaceProjects.WorkspaceSigning",
             "description": "What needs a passkey on this project's routine cards, once the owner has chosen. Absent: every step is signed."
+          },
+          "effective_signing": {
+            "$ref": "#/components/schemas/WorkspaceProjects.EffectiveSigning",
+            "description": "Which signed policy governs this project's routine cards: its own, the owner's default, or none (every step is signed). Always present in the project list."
           },
           "practice": {
             "type": "boolean",

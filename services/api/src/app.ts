@@ -562,12 +562,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   /* ---- practice (change record practice-agent) ---- */
   // A new practice card on the practice project: the fixed request, with the sample's files attached.
-  // The project itself is made by the signed project.practice-start command.
+  // The project itself is made by the project.practice-start command, which takes a press.
   app.post("/practice/cards", async (req, reply) => {
     const user = await person(req);
     const caller = await callerFor(db, user);
     const projectId = await activePracticeProject(db, caller.orgId);
-    if (!projectId) throw new Refusal(409, "practice-not-started", "Start the practice project first. It needs your passkey, as any new project does.");
+    if (!projectId) throw new Refusal(409, "practice-not-started", "Start the practice project first. It takes one press.");
     const { text, sample_dir } = practiceCardText(cfg.root, cfg.practiceDir ?? defaultPracticeDir(), projectId);
     const capture = await createCapture(db, cfg, user, text, "web", "public");
     return reply.code(201).send({ project_id: projectId, sample_dir, capture });

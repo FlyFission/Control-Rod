@@ -15,7 +15,7 @@ checks the static rules and that this catalog matches the commands executed.
 | `auth.session-start` | member | none | operational | `auth.ts` startSession | `POST /auth/login/verify`, `POST /auth/register/verify` |
 | `auth.session-end` | member | none | operational | `auth.ts` endSession | `POST /auth/logout` |
 | `auth.session-end-all` | member | none | operational | `auth.ts` endAllSessions | `POST /auth/logout-all` |
-| `auth.session-touch` | member | none | operational | `auth.ts` sessionUser | `GET /auth/session`, `POST /auth/register/options`, `POST /auth/step-up/options` |
+| `auth.session-touch` | member | none | operational | `auth.ts` sessionUser | every request that carries a session (the `person` guard in `app.ts`) |
 | `output.record-mismatch` | system | none | Submit output (integrity record) | `run-outputs.ts` verifyRecordedOutput | `GET /packages/:id/outputs/*`, `GET /packages/:id/runs/:runId/outputs/preview` |
 | `run.log` | agent-via-daemon | none | Submit output (run log) | `work.ts` runLog | `POST /runner/runs/:id/log` |
 | `run.record-refused` | agent-via-daemon | none | Submit output (refused completion record) | `work.ts` recordRefused | `POST /runner/runs/:id/complete` |

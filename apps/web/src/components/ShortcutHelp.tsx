@@ -15,6 +15,7 @@ export function shortcuts(mac: boolean): Shortcut[] {
     { keys: ["K"], what: "Previous card", where: "Board" },
     { keys: ["N"], what: "Next card marked Needs you or Blocked", where: "Board" },
     { keys: ["Esc"], what: "Close the open drawer or dialog", where: "Anywhere" },
+    { keys: ["Esc"], what: "Leave the prompt, so single-key shortcuts work", where: "Board" },
     { keys: ["?"], what: "Show this list", where: "Anywhere" },
   ];
 }

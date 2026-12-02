@@ -10,14 +10,15 @@ import { NewWorkContext } from "../../lib/newWork.js";
 import { NewWorkModal } from "../../components/NewWorkModal.js";
 import { saveWorkDefaults, factoryDefaults } from "../../lib/workDefaults.js";
 import { resetSingleKeysForTest } from "../../lib/singleKeys.js";
+import { shortcuts } from "../../components/ShortcutHelp.js";
 import { PromptBar } from "./PromptBar.js";
 
 /** The repo-first prompt bar: pick a repo, type a task, press Enter (spec 2. The prompt). */
 
 const REPOS: LocalRepo[] = [
-  { name: "alpha", path: "/r/alpha", folder: "/r", available: true, project_id: "prj_a", project_name: "alpha", author: "claude", checker: "codex" },
-  { name: "beta", path: "/r/beta", folder: "/r", available: true },
-  { name: "gone", path: "/x/gone", folder: "/x", available: false },
+  { name: "alpha", path: "/r/alpha", folder: "/r", folder_path: "/r", available: true, project_id: "prj_a", project_name: "alpha", author: "claude", checker: "codex" },
+  { name: "beta", path: "/r/beta", folder: "/r", folder_path: "/r", available: true },
+  { name: "gone", path: "/x/gone", folder: "/x", folder_path: "/x", available: false },
 ];
 
 function setup(opts: { repos?: LocalRepo[]; promptStatus?: number; promptBody?: unknown } = {}) {
@@ -130,7 +131,7 @@ describe("PromptBar", () => {
     await renderPage(<PromptBar />);
     const box = await ready();
     await userEvent.setup().type(box, "do it{Enter}");
-    expect(await screen.findByText("Added. It waits for you to start it")).toBeTruthy();
+    expect(await screen.findByText("Added. It waits for you to start it.")).toBeTruthy();
   });
 
   it("a 409 offers Make project and start, signs the create with the saved author and checker, and re-sends the same text once", async () => {
@@ -161,6 +162,8 @@ describe("PromptBar", () => {
     expect(prompts[1]).toEqual(prompts[0]);
     expect(prompts[1]).toEqual({ repo_path: "/r/beta", text: "add a readme" });
     await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(""));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(prompts).toHaveLength(2); // the same text, once
   });
 
   it("a refused passkey keeps the text and says why", async () => {
@@ -233,14 +236,14 @@ describe("PromptBar", () => {
     expect(await screen.findByText("Claude Code → checked by Codex")).toBeTruthy();
   });
 
-  it("⚙ opens New Work with the text and repo filled in", async () => {
-    setup();
+  it("⚙ opens New Work with the text and the folder's real path (the folder is typed with ~)", async () => {
+    setup({ repos: [{ ...REPOS[0]!, folder: "~/dev/repos", folder_path: "/Volumes/P7/dev/repos", path: "/Volumes/P7/dev/repos/alpha" }, REPOS[1]!] });
     const open = vi.fn();
     await renderPage(<NewWorkContext.Provider value={open}><PromptBar /></NewWorkContext.Provider>);
     const box = await ready();
     await userEvent.setup().type(box, "tune the cache");
     await userEvent.setup().click(screen.getByRole("button", { name: "More settings for this task" }));
-    expect(open).toHaveBeenCalledWith({ repo: "alpha", folder: "/r", objective: "tune the cache" });
+    expect(open).toHaveBeenCalledWith({ repo: "alpha", folder: "/Volumes/P7/dev/repos", objective: "tune the cache" });
   });
 
   it("New Work takes a pre-filled repo and objective", async () => {
@@ -269,5 +272,113 @@ describe("PromptBar", () => {
     const box = await screen.findByRole("textbox", { name: "What should it do?" });
     await waitFor(() => expect((box as HTMLTextAreaElement).disabled).toBe(true));
     expect(screen.getByText(/A SCRAM is in force for the whole organization/)).toBeTruthy();
+  });
+});
+
+describe("PromptBar: the same-named repo, the remembered repo, focus and mode", () => {
+  const TWINS: LocalRepo[] = [
+    { name: "foo", path: "/a/foo", folder: "/a", folder_path: "/a", available: true, project_id: "prj_a", project_name: "foo", author: "claude", checker: "codex" },
+    { name: "foo", path: "/b/foo", folder: "/b", folder_path: "/b", available: true },
+  ];
+
+  it("with two repos named foo, the re-send after the 409 goes to the one that was picked", async () => {
+    const { prompts } = setup({ repos: TWINS });
+    let n = 0;
+    server.use(
+      http.post("*/prompt", async ({ request }) => {
+        prompts.push((await request.json()) as { repo_path: string; text: string });
+        return n++ === 0
+          ? HttpResponse.json({ ...NEEDS, repo_name: "foo", workspace_root: "/b" }, { status: 409 })
+          : HttpResponse.json({ card_id: "C-9", project_id: "prj_new", expected_to_start: true }, { status: 201 });
+      }),
+    );
+    vi.spyOn(browserPasskeys, "get").mockResolvedValue({ id: "cred" });
+    window.localStorage.setItem("cr.prompt.repo", "/b/foo");
+    await renderPage(<PromptBar />);
+    const box = await screen.findByRole("textbox", { name: "What should it do?" });
+    const user = userEvent.setup();
+    await user.type(box, "do the thing{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Make project and start" }));
+    await waitFor(() => expect(prompts).toHaveLength(2));
+    expect(prompts).toEqual([{ repo_path: "/b/foo", text: "do the thing" }, { repo_path: "/b/foo", text: "do the thing" }]);
+  });
+
+  it("Enter during the passkey prompt makes no extra request", async () => {
+    const { prompts } = setup({ promptStatus: 409, promptBody: { ...NEEDS, repo_name: "alpha", workspace_root: "/r" } });
+    let release: (v: Record<string, unknown>) => void = () => undefined;
+    vi.spyOn(browserPasskeys, "get").mockImplementation(() => new Promise((r) => { release = r; }));
+    await renderPage(<PromptBar />);
+    const box = await ready();
+    const user = userEvent.setup();
+    await user.type(box, "wait for it{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Make project and start" }));
+    await waitFor(() => expect((box as HTMLTextAreaElement).disabled).toBe(true));
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(prompts).toHaveLength(1);
+    release({ id: "cred" });
+    // The one re-send follows, and nothing more.
+    await waitFor(() => expect(prompts).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(prompts).toHaveLength(2);
+  });
+
+  it("a remembered repo that is not listed (drive unplugged) is not replaced: Choose a repository, and Enter sends nothing", async () => {
+    const { prompts } = setup();
+    window.localStorage.setItem("cr.prompt.repo", "/unplugged/app");
+    await renderPage(<PromptBar />);
+    await screen.findByRole("button", { name: "Repository: none chosen. Choose one" });
+    expect(screen.getByText("Choose a repository")).toBeTruthy();
+    const box = screen.getByRole("textbox", { name: "What should it do?" });
+    await userEvent.setup().type(box, "hello{Enter}");
+    expect(prompts).toHaveLength(0);
+  });
+
+  it("does not focus the box on load on the phone layout", async () => {
+    setup();
+    const original = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q.includes("820px"), media: q, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+    try {
+      await renderPage(<PromptBar />);
+      const box = await ready();
+      expect(document.activeElement).not.toBe(box);
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it("after a send, takes focus back only if focus was on the page body or in the bar", async () => {
+    setup();
+    await renderPage(<><button>other</button><PromptBar /></>);
+    const box = await ready();
+    const user = userEvent.setup();
+    await user.type(box, "one{Enter}");
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(""));
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    // Focus moved elsewhere while the send was out: it stays there.
+    await user.type(box, "two");
+    fireEvent.keyDown(box, { key: "Enter" });
+    screen.getByText("other").focus();
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(""));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(document.activeElement).toBe(screen.getByText("other"));
+  });
+
+  it("the shortcut list says Esc leaves the prompt", () => {
+    expect(shortcuts(true).some((s) => s.keys.includes("Esc") && /leave the prompt/i.test(s.what))).toBe(true);
+  });
+
+  it("uses the board's mode for the agents shown and for the project it makes", async () => {
+    const d = factoryDefaults("capital-projects");
+    saveWorkDefaults("capital-projects", { ...d, author: { ...d.author, ecosystem: "codex" }, checker: { ...d.checker, ecosystem: "claude" } });
+    const { created } = setup({ promptStatus: 409, promptBody: { ...NEEDS, repo_name: "beta", workspace_root: "/r" }, repos: [REPOS[1]!] });
+    vi.spyOn(browserPasskeys, "get").mockResolvedValue({ id: "cred" });
+    await renderPage(<PromptBar mode="capital-projects" />);
+    expect(await screen.findByText("Codex → checked by Claude Code")).toBeTruthy();
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("textbox", { name: "What should it do?" }), "survey{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Make project and start" }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect((created[0] as { payload: { mode: string } }).payload.mode).toBe("capital-projects");
   });
 });

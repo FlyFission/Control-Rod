@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { firstAvailableRepoFolder, namedFolderHolding, relativeWithin } from "./repo-folders.js";
+import { expandTyped, firstAvailableRepoFolder, namedFolderHolding, relativeWithin } from "./repo-folders.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -324,7 +324,7 @@ function resolveInNamedFolder(expanded: string): string | null {
   const target = resolve(expanded);
   const folder = namedFolderHolding(target);
   if (!folder) return null;
-  const rel = relativeWithin(folder.real, target) ?? relativeWithin(resolve(folder.typed), target) ?? "";
+  const rel = relativeWithin(folder.real, target) ?? relativeWithin(expandTyped(folder.typed), target) ?? "";
   if (rel.split(sep).some((seg) => seg.startsWith("."))) {
     throw new Refusal(400, "invalid-workspace-root", "Workspace root cannot point to a hidden dot-folder.");
   }

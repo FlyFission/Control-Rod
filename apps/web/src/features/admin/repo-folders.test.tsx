@@ -55,6 +55,20 @@ describe("Repo folders", () => {
     expect((sent.command as { payload: unknown }).payload).toEqual({ folders: ["~/projects", "~/dev/repos"] });
   });
 
+  it("does not save the default folder: with nothing named, adding one sends only that one", async () => {
+    setup([{ typed: "/Users/b/projects", real: "/Users/b/projects", available: false, default: true }]);
+    const sent = command("settings.repo-folders");
+    await renderPage(<RepoFolders passkeys={keys([])} />);
+    expect(await screen.findByText("Default until you name a folder")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Add a folder"), "~/dev/repos");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Sign and save" }));
+    await waitFor(() => expect(sent.command).toBeTruthy());
+    expect((sent.command as { payload: unknown }).payload).toEqual({ folders: ["~/dev/repos"] });
+  });
+
   it("says what to change when a folder is refused", async () => {
     setup([{ typed: "~/projects", real: "/Users/b/projects", available: true }]);
     server.use(

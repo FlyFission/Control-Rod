@@ -6,8 +6,9 @@ Numbers below are from the task reports of the build session. The build session 
 - E-02: daemon `go test ./internal/... ./cmd/...` passed; the 8 RepoFolder and CheckoutHost tests pass, and with only `checkout.go` reverted 3 of them failed. `gofmt -l .` printed nothing and `go vet ./...` was clean.
 - E-03: API prompt, cli-token, signing-policy, refusals, runs and authority tests: 118 passed. `pnpm spec` regenerated the outputs.
 - E-04: web tests: 1203 passed in 111 files after the prompt bar, `prompt-bar.test.tsx` 17 passed, `repo-folders.test.tsx` 4 passed; `pnpm -r run typecheck` clean and `pnpm --filter @control-rod/web build` ok.
-- E-05: `node --test scripts/test/*.test.mjs`: 122 tests, 118 pass, 0 fail, 4 skipped.
-- E-06: `pnpm -r run typecheck` clean after the last fix round.
+- E-05: `node --test scripts/test/*.test.mjs`: 122 tests, 118 pass, 0 fail, 4 skipped. After the final whole-branch fix round: 123 tests, 119 pass, 0 fail, 4 skipped (doctor advice, linked-worktree CLI).
+- E-06: `pnpm -r run typecheck` clean after the last fix round, and again after the final whole-branch fix round (`pnpm spec` left no drift).
+- E-08: final whole-branch fix round: API `repo-folders.test.ts`, `prompt.test.ts`, `cli-token.test.ts` 43 passed (a folder saved as `~/dev/repos` matches and materializes; an owner/name project materializes through `POST /prompt` against a local bare origin); web `prompt-bar.test.tsx` and `src/features/admin` 29 passed; full web suite 1212 passed in 111 files; `pnpm --filter @control-rod/web build` ok. Red first for each (the new tests failed before the change).
 - E-07: pending. The live check on the owner's Mac: `controlrod update`, save Repo folders `~/dev/repos` with the owner's passkey, type a small task into a scratch repo, and watch it reach needs-you.
 - Not checked: the new screens against `design/references/screens.md` (no browser run in the build session; the owner looks), and the new pull request's CI on GitHub.
 
@@ -21,6 +22,7 @@ Numbers below are from the task reports of the build session. The build session 
 | E-04 | RFP-4 | yes | vitest and build output in the task report | Implementing agent | vitest, vite | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
 | E-05 | RFP-5 | yes | node test output in the task report | Implementing agent | node --test | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
 | E-06 | RFP-6 | no | typecheck output | Implementing agent | tsc | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
+| E-08 | RFP-3 | yes | vitest and node test output of the final fix round | Implementing agent | vitest, node --test | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
 | E-07 | RFP-7 | yes | pending: owner's Mac | Owner | the app | Coordinating session | none yet | Owner's machine | none yet | none yet | none yet |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
@@ -31,6 +33,7 @@ Numbers below are from the task reports of the build session. The build session 
 | E-04 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | no visual pass [Ship limits](ship.md) |
 | E-05 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | stand-in server [Ship limits](ship.md) |
 | E-06 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | types only [Ship limits](ship.md) |
+| E-08 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | one machine [Ship limits](ship.md) |
 | E-07 | separated: owner | separated: owner's own session | separated: the real app and passkey | separated: owner | separated: owner's machine | direct witnessing | pending: not yet run [Ship limits](ship.md) |
 
 ## Required links
@@ -39,7 +42,7 @@ Numbers below are from the task reports of the build session. The build session 
 
 ## Exit criteria
 
-The owner picks a repo on the board (or types `controlrod "<task>"` inside one), writes a task and presses Enter, and the task runs on this computer in its own worktree and branch, including repos on an external drive named in Repo folders. Agents still work only inside the owner's home folder or a folder the owner named with a passkey. The first task in a repo with no project makes one with one passkey tap. Every accept still needs the passkey. The owner signs the trust-surface changes before merge.
+The owner picks a repo on the board (or types `controlrod "<task>"` inside one), writes a task and presses Enter, and the task runs on this computer in its own worktree and branch, including repos on an external drive named in Repo folders. Agents still work only inside the owner's home folder or a folder the owner named: in Setup with a passkey, or with `controlrod folders add` on this machine, which widens the list without a passkey or an audit event (owner decision D4). The first task in a repo with no project makes one with one passkey tap. Every accept still needs the passkey. The owner signs the trust-surface changes before merge.
 
 ## Source-lineage note
 

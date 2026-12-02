@@ -21,7 +21,7 @@ async function signed(name: string, payload: Record<string, unknown>) {
 const saveFolders = async (folders: string[]) => expect((await signed("settings.repo-folders", { folders })).statusCode).toBe(200);
 const prompt = (repo_path: string, text: string) => post("/prompt", { repo_path, text });
 const captures = async () => (await h.app.inject({ method: "GET", url: "/captures", headers: { cookie: ben } })).json() as { id: string; text: string; lane?: string; source: string; checkout?: { path: string; branch: string } }[];
-const local = async () => (await h.app.inject({ method: "GET", url: "/repos/local", headers: { cookie: ben } })).json() as { name: string; path: string; folder: string; available: boolean; last_used_at?: string; project_id?: string; project_name?: string; author?: string; checker?: string }[];
+const local = async () => (await h.app.inject({ method: "GET", url: "/repos/local", headers: { cookie: ben } })).json() as { name: string; path: string; folder: string; folder_path: string; available: boolean; last_used_at?: string; project_id?: string; project_name?: string; author?: string; checker?: string }[];
 /** What the browser does after the 409: the signed create, then retry. */
 async function makeProject(repo: string, workspaceRoot: string, name = repo): Promise<string> {
   const r = await signed("project.workspace-create", { name, repo, workspaceRoot, signing_preset: "balanced" });
@@ -87,7 +87,7 @@ describe("repos/local", () => {
     expect((await prompt(join(drive, "beta"), "Fix the readme")).statusCode).toBe(201);
     const repos = await local();
     expect(repos.map((r) => r.name)).toEqual(["beta", "alpha", "gamma"]);
-    expect(repos[0]).toMatchObject({ path: join(drive, "beta"), folder: drive, available: true, project_name: "beta", author: "claude", checker: "codex" });
+    expect(repos[0]).toMatchObject({ path: join(drive, "beta"), folder: drive, folder_path: drive, available: true, project_name: "beta", author: "claude", checker: "codex" });
     expect(repos[0]!.last_used_at).toBeTruthy();
     expect(repos[1]).toMatchObject({ path: join(drive, "alpha"), folder: drive, available: true });
     expect(repos[1]!.project_id).toBeUndefined();
@@ -163,6 +163,33 @@ describe("POST /prompt", () => {
     const l = (await local()).find((x) => x.name === "Control-Rod")!;
     expect(l.project_id).toBe(projectId);
     expect(l.project_name).toBe("FlyFission/Control-Rod");
+  });
+
+  it("a prompt in a repo bound as owner/name makes its worktree under the real Repo folder and binds the card", async () => {
+    // origin is the GitHub ssh address the identity check wants; a stand-in `ssh` on the PATH serves it from a local bare repository, so the fetch needs no network.
+    const bare = join(scratch, "origin.git");
+    const shim = join(scratch, "bin");
+    mkdirSync(shim);
+    writeFileSync(join(shim, "ssh"), `#!/bin/sh\nfor last; do :; done\nexec sh -c "$(printf %s "$last" | sed "s#'FlyFission/Control-Rod.git'#'${bare}'#")"\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${shim}:${path}`;
+    try {
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    gitRepo(join(drive, "Control-Rod"), "git@github.com:FlyFission/Control-Rod.git");
+    execFileSync("git", ["-C", join(drive, "Control-Rod"), "push", "-q", bare, "main"]);
+    await saveFolders([drive]);
+    const projectId = await makeProject("FlyFission/Control-Rod", drive);
+    const r = await prompt(join(drive, "Control-Rod"), "Add a health check");
+    expect(r.statusCode, r.body).toBe(201);
+    const b = r.json();
+    expect(b.project_id).toBe(projectId);
+    const cap = (await captures()).find((c) => c.id === b.card_id)!;
+    expect(cap.text).toContain(`[project-id:${projectId}]`);
+    expect(cap.checkout!.path.startsWith(join(drive, ".worktrees", "Control-Rod"))).toBe(true);
+    expect(existsSync(cap.checkout!.path)).toBe(true);
+    } finally {
+      process.env.PATH = path;
+    }
   });
 
   it("with two projects on one repo, uses the most recently used", async () => {

@@ -14394,6 +14394,7 @@
           "name",
           "path",
           "folder",
+          "folder_path",
           "available"
         ],
         "properties": {
@@ -14407,6 +14408,10 @@
           "folder": {
             "type": "string",
             "description": "The Repo folder holding it, as the owner typed it."
+          },
+          "folder_path": {
+            "type": "string",
+            "description": "The Repo folder's real path, for a request that must name the folder itself."
           },
           "available": {
             "type": "boolean"
@@ -15125,6 +15130,10 @@
           "available": {
             "type": "boolean",
             "description": "False when the folder cannot be read right now, for example an external drive that is not connected."
+          },
+          "default": {
+            "type": "boolean",
+            "description": "True for the folder used while the owner has named none (CONTROLROD_WORKSPACE_ROOT, else ~/projects). It is not a saved entry."
           }
         },
         "description": "A folder the owner named as where their git repositories live, by the path they typed and its real path."

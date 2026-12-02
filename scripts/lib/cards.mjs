@@ -145,11 +145,19 @@ export function taskFromArgs(args, known) {
   return text;
 }
 
-/** The top folder of the git repository `cwd` is in, or null. */
+/**
+ * The top folder of the git repository `cwd` is in, or null. Inside a linked worktree (a card's own
+ * checkout, say) that is the main repository's top folder, since the task belongs to the repository.
+ */
 export function gitTop(cwd) {
   const r = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" });
   const top = r.status === 0 ? r.stdout.trim() : "";
-  return top || null;
+  if (!top) return null;
+  const d = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], { cwd, encoding: "utf8" });
+  const [dir, common] = d.status === 0 ? d.stdout.trim().split("\n") : [];
+  // A linked worktree's own git dir differs from the shared one; the shared one is <main>/.git.
+  if (dir && common && dir !== common && basename(common) === ".git") return dirname(common);
+  return top;
 }
 
 /** Sends a task for the repository at `repoPath`. Returns the one line to print; throws CardError when it did not go. */

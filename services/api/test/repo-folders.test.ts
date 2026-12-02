@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, writeFileSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { ADMIN_COMMANDS } from "../src/admin.js";
 import { Refusal } from "../src/refusal.js";
 import { checkRepoFolderEntry, clearRepoFolders, loadRepoFolders, repoFolders, syncRepoFoldersFile } from "../src/repo-folders.js";
-import { defaultWorkspaceRoot, isDangerousWorktreeRemovalPath, resolveSafeWorkspaceRoot } from "../src/repos.js";
+import { defaultWorkspaceRoot, isDangerousWorktreeRemovalPath, materializeCheckout, resolveSafeWorkspaceRoot } from "../src/repos.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, signIn, startHarness } from "./harness.js";
 
 /** Repo folders: the folders the owner names as where their repositories live (the repo-first prompt, task 1). */
@@ -74,6 +75,26 @@ describe("repo folders", () => {
     expect(() => resolveSafeWorkspaceRoot(scratch)).toThrow(Refusal);
     expect(() => resolveSafeWorkspaceRoot(join(scratch, "dev"))).toThrow(Refusal);
     expect(() => resolveSafeWorkspaceRoot("/etc")).toThrow(Refusal);
+  });
+
+  it("a folder saved as ~/dev/repos matches however it is asked for, and materializes", async () => {
+    const drive = join(scratch, "dev", "repos");
+    mkdirSync(join(drive, "app"), { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "main", join(drive, "app")]);
+    execFileSync("git", ["-C", join(drive, "app"), "-c", "user.email=t@e.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "first"]);
+    symlinkSync(join(scratch, "dev"), join(home, "dev")); // ~/dev -> the drive, like the owner's machine
+    const r = await saveFolders(["~/dev/repos"]);
+    expect(r.statusCode, r.body).toBe(200);
+    expect(await listed()).toEqual([{ typed: "~/dev/repos", real: drive, available: true }]);
+
+    expect(resolveSafeWorkspaceRoot("~/dev/repos")).toBe(drive);
+    expect(resolveSafeWorkspaceRoot(`${home}/dev/repos`)).toBe(drive);
+    expect(resolveSafeWorkspaceRoot("~/dev/repos/app")).toBe(join(drive, "app"));
+    expect(() => resolveSafeWorkspaceRoot("~/dev/other")).toThrow(Refusal);
+
+    const made = await materializeCheckout({ repo: "app", branch: "cr/x-1", strategy: "worktree", workspace_root: "~/dev/repos" });
+    expect(made.local_path.startsWith(join(drive, ".worktrees", "app"))).toBe(true);
+    expect(existsSync(made.local_path)).toBe(true);
   });
 
   it("lets a worktree under a named folder be removed, but not the folder or the repo", async () => {
@@ -151,11 +172,11 @@ describe("repo folders", () => {
   });
 
   it("with nothing saved, defaults to CONTROLROD_WORKSPACE_ROOT then ~/projects", async () => {
-    expect(await listed()).toEqual([{ typed: join(home, "projects"), real: join(home, "projects"), available: false }]);
+    expect(await listed()).toEqual([{ typed: join(home, "projects"), real: join(home, "projects"), available: false, default: true }]);
     expect(defaultWorkspaceRoot()).toBe(join(home, "projects"));
     mkdirSync(join(home, "work"));
     process.env.CONTROLROD_WORKSPACE_ROOT = join(home, "work");
-    expect(await listed()).toEqual([{ typed: join(home, "work"), real: join(home, "work"), available: true }]);
+    expect(await listed()).toEqual([{ typed: join(home, "work"), real: join(home, "work"), available: true, default: true }]);
     expect(defaultWorkspaceRoot()).toBe(join(home, "work"));
   });
 

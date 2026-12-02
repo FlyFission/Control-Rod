@@ -64,6 +64,19 @@ test('controlrod "fix x" inside a repo with a project adds and starts the card',
   assert.equal(r.out, "Added to app; it starts on its own.");
 });
 
+test("typed inside a linked worktree, the task goes to the main repository", async () => {
+  const a = await app({ "POST /prompt": [201, { card_id: "P-1", project_id: "PRJ-1", expected_to_start: true }], "GET /workspace/projects": [200, [{ id: "PRJ-1", name: "app" }]] });
+  const dir = gitRepo();
+  const g = (...x) => spawnSync("git", ["-c", "user.email=t@e.com", "-c", "user.name=T", ...x], { cwd: dir });
+  g("commit", "-q", "--allow-empty", "-m", "first");
+  const wt = join(tmp("worktrees"), "app-feature");
+  assert.equal(g("worktree", "add", "-q", "-b", "feature", wt).status, 0);
+  const r = await run(["fix x"], { cwd: wt, port: a.port });
+  a.close();
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(a.calls.find((c) => c.method === "POST").body, { repo_path: dir, text: "fix x" });
+});
+
 test("says it waits for you to start it when the project's policy will not start it", async () => {
   const a = await app({ "POST /prompt": [201, { card_id: "P-1", project_id: "PRJ-1", expected_to_start: false }], "GET /workspace/projects": [200, [{ id: "PRJ-1", name: "app" }]] });
   const r = await run(["fix x"], { cwd: gitRepo(), port: a.port });

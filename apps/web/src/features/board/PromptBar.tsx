@@ -3,12 +3,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, explain } from "../../api/client.js";
 import type { LocalRepo, WorkspaceProjectCreatePayload } from "../../api/types.js";
 import { browserPasskeys } from "../../lib/decide.js";
+import type { EngineeringMode } from "../../lib/mode.js";
 import { useOpenNewWork } from "../../lib/newWork.js";
 import { CLI_ECOSYSTEMS } from "../../lib/runtimes.js";
 import { useActionLock } from "../../lib/scramLock.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { OPEN_MODAL, singleKeysOn } from "../../lib/singleKeys.js";
 import { readString, writeString } from "../../lib/storage.js";
+import { PHONE_QUERY, useMedia } from "../../lib/useMedia.js";
 import { loadWorkDefaults } from "../../lib/workDefaults.js";
 import { RepoChip } from "./RepoChip.js";
 import { inTypingContext, splitPaste } from "./QuickAdd.js";
@@ -44,30 +46,36 @@ function asNeedsProject(e: unknown): NeedsProject | null {
  * project takes one passkey tap (the signed project.workspace-create), then goes on its way. Running,
  * checking and needs-you cards stay where the board shows them.
  */
-export function PromptBar() {
+export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
   const qc = useQueryClient();
   const scramLock = useActionLock();
   const openNewWork = useOpenNewWork();
   const lockedRef = useRef(scramLock.locked);
   lockedRef.current = scramLock.locked;
   const box = useRef<HTMLTextAreaElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const phone = useMedia(PHONE_QUERY);
   // Set the moment a send starts, so a second Enter in the same tick finds it taken.
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
   const [many, setMany] = useState<string[] | null>(null);
   const [chosen, setChosen] = useState<string | null>(() => readString(PROMPT_REPO_KEY) ?? null);
-  const [needs, setNeeds] = useState<{ detail: NeedsProject; texts: string[] } | null>(null);
+  const [needs, setNeeds] = useState<{ detail: NeedsProject; texts: string[]; target: LocalRepo } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
   const repos = useQuery({ queryKey: ["local-repos"], queryFn: () => api.localRepos() });
   const list: LocalRepo[] = repos.data ?? [];
+  // The first repository stands in only when none was ever chosen. A remembered one that is not
+  // listed (an unplugged drive) is never swapped for another: the owner picks again.
   const repo: LocalRepo | undefined =
-    list.find((r) => r.path === chosen && r.available) ?? list.find((r) => r.available);
+    chosen === null ? list.find((r) => r.available) : list.find((r) => r.path === chosen && r.available);
 
+  // On a phone, focusing on load would open the keyboard over the board.
   useEffect(() => {
-    box.current?.focus();
+    if (!phone) box.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // `/` from anywhere outside a field, with no modifier and no dialog open, goes to the prompt.
@@ -85,7 +93,7 @@ export function PromptBar() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const saved = loadWorkDefaults("software");
+  const saved = loadWorkDefaults(mode);
   const author = repo?.project_id && repo.author ? repo.author : saved.author.ecosystem;
   const checker = repo?.project_id && repo.checker ? repo.checker : saved.checker.ecosystem;
 
@@ -114,13 +122,13 @@ export function PromptBar() {
       }
       setText("");
       setMany(null);
-      setNote(waits ? "Added. It waits for you to start it" : texts.length > 1 ? `Added ${texts.length} cards.` : "Added.");
+      setNote(waits ? "Added. It waits for you to start it." : texts.length > 1 ? `Added ${texts.length} cards.` : "Added.");
     } catch (e) {
       const remaining = texts.slice(sent);
       setText(remaining.join("\n"));
       setMany(remaining.length > 1 ? remaining : null);
       const detail = asNeedsProject(e);
-      if (detail) setNeeds({ detail, texts: remaining });
+      if (detail) setNeeds({ detail, texts: remaining, target });
       else setError(explain(e, "Could not add the card."));
     } finally {
       if (sent > 0) refresh();
@@ -129,9 +137,15 @@ export function PromptBar() {
     }
   }
 
-  // The box is disabled while a send is out; focus comes back once it is enabled again.
+  // The box is disabled while a send is out. When the send ends, focus comes back only if it was
+  // left on the page body (what a disabled box leaves) or inside the bar, never if the owner moved on.
+  const wasBusy = useRef(false);
   useEffect(() => {
-    if (!busy) box.current?.focus();
+    if (busy) { wasBusy.current = true; return; }
+    if (!wasBusy.current) return;
+    wasBusy.current = false;
+    const at = document.activeElement;
+    if (!at || at === document.body || bar.current?.contains(at)) box.current?.focus();
   }, [busy]);
 
   function submit() {
@@ -142,10 +156,10 @@ export function PromptBar() {
 
   const make = useMutation({
     mutationFn: async ({ detail, startedUnder }: { detail: NeedsProject; startedUnder: number }) => {
-      const defaults = loadWorkDefaults("software");
+      const defaults = loadWorkDefaults(mode);
       const payload: WorkspaceProjectCreatePayload = {
         name: detail.suggested.name,
-        mode: "software",
+        mode,
         repo: detail.repo_name,
         repoStrategy: "worktree",
         workspaceRoot: detail.workspace_root,
@@ -166,9 +180,7 @@ export function PromptBar() {
 
   async function makeProjectAndStart() {
     if (!needs || sending.current || scramLock.locked) return;
-    const { detail, texts } = needs;
-    const target = list.find((r) => r.name === detail.repo_name && r.available) ?? repo;
-    if (!target) return;
+    const { detail, texts, target } = needs;
     sending.current = true;
     setBusy(true);
     setError(null);
@@ -215,7 +227,7 @@ export function PromptBar() {
   const canSend = !locked && !busy && !noRepo && (many !== null || text.trim().length > 0);
 
   return (
-    <div className="bd-prompt" role="group" aria-label="Start a task">
+    <div ref={bar} className="bd-prompt" role="group" aria-label="Start a task">
       <form
         className="bd-prompt-row"
         onSubmit={(e) => {
@@ -270,7 +282,7 @@ export function PromptBar() {
               aria-label="More settings for this task"
               title="Agents, reasoning, lane and workflow for this task"
               disabled={locked || !repo}
-              onClick={() => repo && openNewWork({ repo: repo.name, folder: repo.folder, objective: text })}
+              onClick={() => repo && openNewWork({ repo: repo.name, folder: repo.folder_path, objective: text })}
             >
               ⚙
             </button>

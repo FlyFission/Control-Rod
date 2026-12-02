@@ -193,9 +193,11 @@ const safeRepo = (repo) =>
 /**
  * One warning row per project whose repository folder is missing: its workspace root (or the default
  * one) plus the repository's folder name is not a folder. A warning only; it never changes the exit code.
- * `projects` is what GET /workspace/projects lists.
+ * `projects` is what GET /workspace/projects lists; `folders` is the real paths of the Repo folders that can be read.
+ * Repointing a project is done under Repo folders in Setup (`folders add` never repoints); the command is only
+ * suggested when no Repo folder holds a same-named repository yet, and then only with a folder that exists.
  */
-export function projectRepoRows(projects, { defaultRoot, isDir, home = "", me = "controlrod" }) {
+export function projectRepoRows(projects, { defaultRoot, isDir, home = "", me = "controlrod", folders = [] }) {
   const rows = [];
   for (const p of projects) {
     if (!p.repo || !safeRepo(p.repo)) continue;
@@ -203,7 +205,9 @@ export function projectRepoRows(projects, { defaultRoot, isDir, home = "", me = 
     if (!root) continue;
     const path = `${root}/${localRepoName(p.repo)}`;
     if (isDir(path)) continue;
-    rows.push(`--    Project ${p.name}: its repository folder ${path} is missing. Fix it under Repo folders in Setup, or run: ${me} folders add ${root}`);
+    const held = folders.some((f) => isDir(`${f.replace(/(.)\/+$/, "$1")}/${localRepoName(p.repo)}`));
+    const first = !held && isDir(root) ? ` (first add the folder that holds it, e.g. ${me} folders add ${root})` : "";
+    rows.push(`--    Project ${p.name}: its repository folder ${path} is missing. Repoint it under Repo folders in Setup.${first}`);
   }
   return rows;
 }
@@ -218,5 +222,11 @@ export async function projectRepoWarningRows(call, { isDir, env = {}, home = "",
     // fall back below
   }
   defaultRoot ||= env.CONTROLROD_WORKSPACE_ROOT?.trim() || `${home}/projects`;
-  return projectRepoRows(projects, { defaultRoot, isDir, home, me });
+  let folders = [];
+  try {
+    folders = ((await call("GET", "/repo-folders")) ?? []).filter((f) => f.available && !f.default).map((f) => f.real);
+  } catch {
+    // Without the list, the hint is simply kept.
+  }
+  return projectRepoRows(projects, { defaultRoot, isDir, home, me, folders });
 }

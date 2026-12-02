@@ -11,7 +11,7 @@ import { Refusal } from "./refusal.js";
  * so `~/dev/repos` that links to an external drive is allowed as the drive's path and nothing else
  * the link might later point to.
  */
-export interface RepoFolder { typed: string; real: string; available: boolean }
+export interface RepoFolder { typed: string; real: string; available: boolean; /** True for the folder used while the owner has named none. */ default?: true }
 
 const KEY = "repo_folders";
 const MAX_FOLDERS = 20;
@@ -136,7 +136,7 @@ function defaultFolder(): RepoFolder {
   const home = canonical(homedir());
   const env = process.env.CONTROLROD_WORKSPACE_ROOT?.trim();
   const path = env ? resolve(env.replace(/^~(?=\/|$)/, home)) : join(home, "projects");
-  return { typed: path, real: canonical(path), available: existsSync(path) };
+  return { typed: path, real: canonical(path), available: existsSync(path), default: true };
 }
 
 /** The folders as of now, in order. Availability is looked up on every call, so a drive coming back shows at once. */
@@ -157,11 +157,16 @@ export function firstAvailableRepoFolder(): string | null {
   return namedRepoFolders()[0]?.real ?? null;
 }
 
+/** A typed folder as an absolute path: `~` is your home folder (as it really is), nothing else is followed. */
+export function expandTyped(typed: string): string {
+  return resolve(typed.trim().replace(/^~(?=\/|$)/, canonical(homedir())));
+}
+
 /** The named folder holding `path` (by its real path, or by the way the owner typed it), or null. */
 export function namedFolderHolding(path: string): RepoFolder | null {
   const target = resolve(path);
   for (const f of namedRepoFolders()) {
-    if (relativeWithin(f.real, target) !== null || relativeWithin(resolve(f.typed), target) !== null) return f;
+    if (relativeWithin(f.real, target) !== null || relativeWithin(expandTyped(f.typed), target) !== null) return f;
   }
   return null;
 }

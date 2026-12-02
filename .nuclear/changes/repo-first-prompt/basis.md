@@ -34,13 +34,19 @@ Hosted (cloud) agent runs. Fresh clones from GitHub. Projects that span several 
 | D7 | Add the two prompt routes to `CLI_ROUTES` in `services/api/src/auth.ts` instead of a second token check in `prompt.ts`. | none: authoring agent's choice, open to the owner | 2026-12-01, SDD ledger ruling from the coordinating session | One auth implementation. The CLI token still cannot make projects. | Any other CLI route. |
 | D8 | `repo-folders.json` is the source of truth once it exists; the API re-reads it when it changes and applies the daemon's file checks. | none: authoring agent's choice, open to the owner | 2026-12-01, SDD ledger ruling from the coordinating session | `controlrod folders add` takes effect without a restart and is not overwritten by the API. | Syncing the stored setting from the file (it catches up at the next signed save). |
 
+## Deviations from the design
+
+- `/` goes to the prompt on the board only, not from every page.
+- Active cards stay in the board's columns; they are not listed under the prompt.
+- The 409 for a repo with no project is a button ("Make project and start") plus one passkey tap, not an inline prompt that signs on its own.
+
 ## Required links
 
 [Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).
 
 ## Exit criteria
 
-The owner picks a repo on the board (or types `controlrod "<task>"` inside one), writes a task and presses Enter, and the task runs on this computer in its own worktree and branch, including repos on an external drive named in Repo folders. Agents still work only inside the owner's home folder or a folder the owner named with a passkey. The first task in a repo with no project makes one with one passkey tap. Every accept still needs the passkey. The owner signs the trust-surface changes before merge.
+The owner picks a repo on the board (or types `controlrod "<task>"` inside one), writes a task and presses Enter, and the task runs on this computer in its own worktree and branch, including repos on an external drive named in Repo folders. Agents still work only inside the owner's home folder or a folder the owner named: in Setup with a passkey, or with `controlrod folders add` on this machine, which widens the list without a passkey or an audit event (owner decision D4). The first task in a repo with no project makes one with one passkey tap. Every accept still needs the passkey. The owner signs the trust-surface changes before merge.
 
 ## Source-lineage note
 

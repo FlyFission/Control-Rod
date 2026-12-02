@@ -117,19 +117,24 @@ test("an old node is MISSING with what was found", () => {
   assert.ok(r.lines.includes("MISSING  node 22.12+: found v20.1.0, need >= v22.12.0"));
 });
 
-test("warns about a project whose repo folder is missing, naming Repo folders", () => {
+test("warns about a project whose repo folder is missing: repoint under Repo folders, and the folders add hint only when it helps", () => {
   const projects = [
     { id: "P1", name: "Lost", repo: "FlyFission/app", workspaceRoot: "" },
     { id: "P2", name: "Fine", repo: "fine", workspaceRoot: "/work" },
     { id: "P3", name: "Other root", repo: "gone.git", workspaceRoot: "/elsewhere" },
     { id: "P4", name: "No repo", repo: "", workspaceRoot: "" },
   ];
-  const isDir = (p) => p === "/work/fine";
+  // /elsewhere exists; the default root (the missing ~/projects) does not.
+  const isDir = (p) => p === "/work/fine" || p === "/elsewhere";
   const rows = projectRepoRows(projects, { defaultRoot: "/home/me/projects", isDir });
   assert.deepEqual(rows, [
-    "--    Project Lost: its repository folder /home/me/projects/app is missing. Fix it under Repo folders in Setup, or run: controlrod folders add /home/me/projects",
-    "--    Project Other root: its repository folder /elsewhere/gone.git is missing. Fix it under Repo folders in Setup, or run: controlrod folders add /elsewhere",
+    "--    Project Lost: its repository folder /home/me/projects/app is missing. Repoint it under Repo folders in Setup.",
+    "--    Project Other root: its repository folder /elsewhere/gone.git is missing. Repoint it under Repo folders in Setup. (first add the folder that holds it, e.g. controlrod folders add /elsewhere)",
   ]);
+  // A Repo folder already holds a same-named repo: no folders add hint at all.
+  const held = projectRepoRows(projects, { defaultRoot: "/home/me/projects", isDir: (p) => isDir(p) || p === "/Volumes/P7/dev/repos/gone.git", folders: ["/Volumes/P7/dev/repos"] });
+  assert.equal(held[1], "--    Project Other root: its repository folder /elsewhere/gone.git is missing. Repoint it under Repo folders in Setup.");
+  assert.ok(rows.every((r) => !r.includes("/Users/benhuffer") && !r.includes("/home/me/projects add")));
   assert.deepEqual(projectRepoRows(projects, { defaultRoot: "/work", isDir: () => true }), []);
 });
 

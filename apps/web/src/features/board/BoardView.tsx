@@ -635,7 +635,7 @@ export function BoardView() {
 
   return (
     <div className="bd" data-look={look} data-mode={mode} data-density={lens.density}>
-      <PromptBar />
+      <PromptBar mode={mode} />
       <header className="bd-head">
         <div className="bd-head-top">
           <h1 id="board-title">{activeProject ? activeProject.name : "Board"}</h1>

@@ -3485,6 +3485,8 @@ export interface components {
             path: string;
             /** @description The Repo folder holding it, as the owner typed it. */
             folder: string;
+            /** @description The Repo folder's real path, for a request that must name the folder itself. */
+            folder_path: string;
             available: boolean;
             last_used_at?: string;
             project_id?: string;
@@ -3748,6 +3750,8 @@ export interface components {
             real: string;
             /** @description False when the folder cannot be read right now, for example an external drive that is not connected. */
             available: boolean;
+            /** @description True for the folder used while the owner has named none (CONTROLROD_WORKSPACE_ROOT, else ~/projects). It is not a saved entry. */
+            default?: boolean;
         };
         "Repos.CheckpointRequest": {
             repo_path: string;

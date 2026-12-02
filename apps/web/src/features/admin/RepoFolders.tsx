@@ -18,7 +18,9 @@ export function RepoFolders({ passkeys = browserPasskeys }: { passkeys?: Passkey
   const [typed, setTyped] = useState<string[] | null>(null);
   const [entry, setEntry] = useState("");
   const [done, setDone] = useState<string | null>(null);
-  const saved = (folders.data ?? []).map((f) => f.typed);
+  // The default folder (used while none is named) is shown, never part of the list that is saved.
+  const fallback = (folders.data ?? []).find((f) => f.default);
+  const saved = (folders.data ?? []).filter((f) => !f.default).map((f) => f.typed);
   const list = typed ?? saved;
   const changed = typed !== null && JSON.stringify(typed) !== JSON.stringify(saved);
   const realOf = (t: string) => folders.data?.find((f) => f.typed === t);
@@ -54,6 +56,13 @@ export function RepoFolders({ passkeys = browserPasskeys }: { passkeys?: Passkey
       <p className="muted small">Where your git repositories live. Agents only ever work inside these.</p>
       {folders.isError && <p className="error" role="alert">The Repo folders could not be loaded. Is Control Rod still running?</p>}
       <ul className="repo-folder-list">
+        {fallback && list.length === 0 && (
+          <li>
+            <span className="mono">{fallback.typed}</span>
+            <span className="muted small block">Default until you name a folder</span>
+            {!fallback.available && <span className="tag warn">Not found right now</span>}
+          </li>
+        )}
         {list.map((t) => {
           const f = realOf(t);
           return (

@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSyn
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Db } from "./db/index.js";
 import { Refusal } from "./refusal.js";
-import { repoFolders } from "./repo-folders.js";
+import { expandTyped, repoFolders } from "./repo-folders.js";
 import { localRepoName, materializeCheckout, removeWorktreeSafely, resolveSafeWorkspaceRoot, type HeldCheckout } from "./repos.js";
 import { policyOf, policyReleasesNow, ROUTINE_LANES } from "./signing-policy.js";
 import { createCapture, type WorkConfig } from "./work.js";
@@ -19,6 +19,7 @@ export interface LocalRepoView {
   name: string;
   path: string;
   folder: string;
+  folder_path: string;
   available: boolean;
   last_used_at?: string;
   project_id?: string;
@@ -111,7 +112,7 @@ export async function listLocalRepos(db: Db, orgId: string): Promise<LocalRepoVi
       if (!isGitRepo(path)) continue;
       const top = bound.get(`${f.real}\u0000${name}`)?.[0];
       out.push({
-        name, path, folder: f.typed, available: true,
+        name, path, folder: f.typed, folder_path: f.real, available: true,
         ...(top ? {
           last_used_at: top.lastUsed, project_id: top.project.id, project_name: top.project.name,
           author: top.project.author.ecosystem, checker: top.project.checker.ecosystem,
@@ -139,7 +140,7 @@ export interface PromptDeps {
 /** The detail the browser needs to make the project with one passkey tap, then ask again. */
 export class ProjectNeedsPasskey extends Refusal {
   constructor(readonly detail: { repo_name: string; workspace_root: string; suggested: { name: string; preset: "balanced"; author: string; checker: string } }) {
-    super(409, "project-needs-passkey", `${detail.repo_name} has no project yet. Making one takes your passkey, once; after that, prompts in this repo need no passkey.`);
+    super(409, "project-needs-passkey", `${detail.repo_name} has no project yet. Making one takes your passkey, once; after that, tasks in this repo start on their own.`);
   }
 }
 
@@ -152,7 +153,7 @@ function locate(repoPath: unknown): { name: string; root: string } {
   const asked = real(wanted);
   if (asked === null) {
     // Nothing there: a repository on a drive that is not connected says so.
-    const away = folders.find((f) => !f.available && (dirname(wanted) === f.real || dirname(wanted) === resolve(f.typed)));
+    const away = folders.find((f) => !f.available && (dirname(wanted) === f.real || dirname(wanted) === expandTyped(f.typed)));
     if (away) throw new Refusal(409, "repo-folder-unavailable", `The folder ${away.typed} cannot be read right now. If it is on an external drive, connect the drive and try again.`);
     throw outside();
   }

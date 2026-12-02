@@ -978,6 +978,8 @@ model RepoFolder {
   real: string;
   /** False when the folder cannot be read right now, for example an external drive that is not connected. */
   available: boolean;
+  /** True for the folder used while the owner has named none (CONTROLROD_WORKSPACE_ROOT, else ~/projects). It is not a saved entry. */
+  default?: boolean;
 }
 
 /** The Repo folders: agents only work inside these (plus a plain folder under the home folder). Changed with the signed command settings.repo-folders. */
@@ -992,6 +994,8 @@ model LocalRepo {
   path: string;
   /** The Repo folder holding it, as the owner typed it. */
   folder: string;
+  /** The Repo folder's real path, for a request that must name the folder itself. */
+  folder_path: string;
   available: boolean;
   last_used_at?: string;
   project_id?: string;

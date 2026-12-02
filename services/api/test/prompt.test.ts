@@ -223,4 +223,26 @@ describe("POST /prompt", () => {
     expect(none.statusCode).toBe(409);
     expect(none.json().code).toBe("project-needs-passkey");
   });
+
+  it("started is false when the passkey that signed the project's policy is no longer valid", async () => {
+    gitRepo(join(drive, "app"));
+    await saveFolders([drive]);
+    const projectId = await makeProject("app", drive);
+    expect((await prompt(join(drive, "app"), "first")).json().started).toBe(true);
+    await h.admin.query("update projects set body = jsonb_set(body, '{signing_policy,assertion,credential_id}', '\"gone\"') where id = $1", [projectId]);
+    const r = await prompt(join(drive, "app"), "second");
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json().started).toBe(false);
+  });
+
+  it("a plain file called .git does not make a repository", async () => {
+    mkdirSync(join(drive, "fake"));
+    writeFileSync(join(drive, "fake", ".git"), "not a repo\n");
+    gitRepo(join(drive, "real"));
+    await saveFolders([drive]);
+    expect((await local()).map((r) => r.name)).toEqual(["real"]);
+    const r = await prompt(join(drive, "fake"), "x");
+    expect(r.statusCode).toBe(404);
+    expect(r.json().code).toBe("repo-not-found");
+  });
 });

@@ -398,7 +398,8 @@ export function isDaemon(cfg: AuthConfig, request: FastifyRequest): boolean {
 
 /**
  * The routes the command-line token opens: list projects and cards, and add a card the way the
- * board's quick add does (find the workspace root, make the card's worktree, send the capture).
+ * board's quick add does (find the workspace root, make the card's worktree, send the capture),
+ * or put a prompt into a repo that already has a project (it never makes a project).
  * Nothing that signs, accepts, releases or changes settings.
  */
 export const CLI_ROUTES: ReadonlySet<string> = new Set([
@@ -409,6 +410,8 @@ export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /repos",
   "POST /repos/materialize",
   "GET /control-room/summary",
+  "GET /repos/local",
+  "POST /prompt",
 ]);
 
 /** True when the request carries the command-line token and asks for a route it opens. */

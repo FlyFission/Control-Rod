@@ -1,14 +1,13 @@
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { timingSafeEqual } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import type { FastifyRequest } from "fastify";
-import { type AuthConfig, hashToken } from "./auth.js";
 import type { Db } from "./db/index.js";
 import { Refusal } from "./refusal.js";
 import { repoFolders } from "./repo-folders.js";
 import { localRepoName, materializeCheckout, removeWorktreeSafely, resolveSafeWorkspaceRoot, type HeldCheckout } from "./repos.js";
+import { policyOf, modeFor, ROUTINE_LANES } from "./signing-policy.js";
+import { currentCredential } from "./tenancy.js";
 import { createCapture, type WorkConfig } from "./work.js";
-import { type WorkspaceProjectView, listWorkspaceProjects } from "./workspace-projects.js";
+import { type WorkspaceProjectView, listWorkspaceProjects, resolveWorkspaceMode } from "./workspace-projects.js";
 
 /**
  * The repo-first prompt: pick a repository, type a task, and it becomes a card in that repository's
@@ -16,20 +15,6 @@ import { type WorkspaceProjectView, listWorkspaceProjects } from "./workspace-pr
  * (project.workspace-create), so a repo with no project answers 409 and the browser runs that signed
  * create, then asks again.
  */
-
-/** The two routes the command-line token may also call, beside the ones in auth.ts. The token still cannot make a project. */
-const CLI_PROMPT_ROUTES: ReadonlySet<string> = new Set(["POST /prompt", "GET /repos/local"]);
-
-/** True when the request carries the command-line token and asks for one of the prompt routes. */
-export function isCliPrompt(cfg: AuthConfig, req: FastifyRequest): boolean {
-  if (!cfg.cliTokenHash) return false;
-  if (!CLI_PROMPT_ROUTES.has(`${req.method} ${req.routeOptions?.url ?? ""}`)) return false;
-  const h = req.headers.authorization ?? "";
-  if (!h.startsWith("Bearer ")) return false;
-  const got = Buffer.from(hashToken(h.slice(7)), "hex");
-  const want = Buffer.from(cfg.cliTokenHash, "hex");
-  return got.length === want.length && timingSafeEqual(got, want);
-}
 
 export interface LocalRepoView {
   name: string;
@@ -64,7 +49,17 @@ const real = (p: string): string | null => {
   try { return realpathSync.native(p); } catch { return null; }
 };
 
-const isGitRepo = (dir: string): boolean => existsSync(join(dir, ".git"));
+/** A git repository: `.git` is a folder, or a file that points to one (`gitdir: ...`, as in a worktree). A plain file called .git is not. */
+function isGitRepo(dir: string): boolean {
+  const g = join(dir, ".git");
+  try {
+    const st = lstatSync(g);
+    if (st.isDirectory()) return true;
+    return st.isFile() && st.size < 4096 && readFileSync(g, "utf8").startsWith("gitdir:");
+  } catch {
+    return false;
+  }
+}
 
 /** A project with where its repository sits: the folder that holds it, as a real path. */
 interface BoundProject { project: WorkspaceProjectView; folder: string; lastUsed: string }
@@ -169,6 +164,23 @@ function locate(repoPath: unknown): { name: string; root: string } {
   return { name: basename(asked), root };
 }
 
+/**
+ * Whether the card will go on its own once intake drafts it: the project has a signed policy that
+ * releases cards, the passkey that signed it is still valid, the project is not Nuclear-grade, and
+ * its lane is a routine one. These are the rules the release path itself applies (autoDecide,
+ * governingPolicy, decideTx). A draft that intake finds high-consequence or Nuclear-grade is still
+ * held for a person; that cannot be known before intake runs.
+ */
+async function willRelease(db: Db, project: WorkspaceProjectView): Promise<boolean> {
+  const r = await db.query<{ body: Record<string, unknown> }>("select body from projects where id = $1", [project.id]);
+  const body = r.rows[0]?.body;
+  const policy = policyOf(body);
+  if (!policy || modeFor(policy, "release") !== "auto") return false;
+  if (resolveWorkspaceMode(body ?? {}) === "nuclear-grade" || !ROUTINE_LANES.has(project.lane)) return false;
+  const cred = await currentCredential(db, policy.assertion.credential_id);
+  return Boolean(cred && !cred.revoked);
+}
+
 /** Adds a card for a task in a repository: its project, its own worktree and branch, and the capture. */
 export async function submitPrompt(deps: PromptDeps, body: unknown): Promise<PromptResult> {
   const b = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
@@ -193,7 +205,7 @@ export async function submitPrompt(deps: PromptDeps, body: unknown): Promise<Pro
   try {
     const capture = await createCapture(deps.db, deps.cfg, deps.user, `${header}${text}`, deps.source, project.lane, checkout);
     // Cards go on their own only when the owner's signed policy releases them, and only once classified.
-    const started = capture.lane !== undefined && project.signing?.steps.release === "auto";
+    const started = capture.lane !== undefined && (await willRelease(deps.db, project));
     return { card_id: capture.id, project_id: project.id, started };
   } catch (e) {
     // Only a clear refusal means nothing owns the worktree just made; after a server error the card may exist.

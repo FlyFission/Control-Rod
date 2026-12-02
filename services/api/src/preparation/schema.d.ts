@@ -952,7 +952,8 @@ export interface paths {
          * @description One task in one repository: a card in that repository's most recently used project, in its own
          *     worktree. A repository with no project answers 409 project-needs-passkey with the project to make
          *     (repo_name, workspace_root, suggested); the browser makes it with the signed project.workspace-create
-         *     and asks again.
+         *     and asks again. Clients should fill the signed create with the owner's saved author and checker defaults,
+         *     not the suggested ones, which are only the fallback.
          */
         post: operations["prompt"];
         delete?: never;

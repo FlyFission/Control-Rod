@@ -62,7 +62,7 @@ export interface SigningPolicy {
   assertion: { credential_id: string; authenticator_data: string; client_data_json: string; signature: string };
 }
 
-const ROUTINE_LANES = new Set(["public", "internal"]);
+export const ROUTINE_LANES = new Set(["public", "internal"]);
 
 /** Checks a requested set of steps, filling any left out from the preset, or from Everything. */
 export function parseSteps(preset: unknown, steps: unknown): { preset: Preset | "custom"; steps: Record<SigningStep, StepMode> } {

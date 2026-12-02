@@ -35,6 +35,22 @@ describe("the command-line token", () => {
     }
   });
 
+  it("reaches the prompt routes, and a wrong or missing token does not", async () => {
+    expect((await h.app.inject({ method: "GET", url: "/repos/local", headers: cli })).statusCode).toBe(200);
+    // A repo path outside every Repo folder is refused by the route itself, which shows the token got in.
+    const via = await h.app.inject({ method: "POST", url: "/prompt", headers: cli, payload: { repo_path: "/nowhere/app", text: "x" } });
+    expect(via.statusCode, via.body).toBe(400);
+    expect(via.json().code).toBe("repo-not-in-folders");
+    for (const headers of [{ authorization: "Bearer nope" }, {}]) {
+      expect((await h.app.inject({ method: "GET", url: "/repos/local", headers })).statusCode).toBeOneOf([401, 403]);
+      expect([401, 403]).toContain((await h.app.inject({ method: "POST", url: "/prompt", headers, payload: { repo_path: "/x", text: "x" } })).statusCode);
+    }
+    for (const [method, url] of [["POST", "/admin/commands/settings.repo-folders"], ["POST", "/packages/P-1/decisions"], ["GET", "/repo-folders"]] as const) {
+      const r = await h.app.inject({ method, url, headers: cli, payload: {} });
+      expect([401, 403, 404], `${method} ${url}: ${r.statusCode}`).toContain(r.statusCode);
+    }
+  });
+
   it("is refused when wrong, and the daemon's token never acts for a person", async () => {
     const wrong = await h.app.inject({ method: "POST", url: "/captures", headers: { authorization: "Bearer nope" }, payload: { text: "x" } });
     expect(wrong.statusCode).toBe(403);

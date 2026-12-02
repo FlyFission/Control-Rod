@@ -256,8 +256,9 @@ export interface EffectiveSigning {
  * organization's default, else none (every step is signed). A Nuclear-grade project is never governed
  * by either. The signing passkey's validity is read here, the same way the release path reads it.
  */
-export async function effectiveSigning(q: Db | Tx, projectBody: Record<string, unknown>, nuclear: boolean): Promise<EffectiveSigning> {
-  if (nuclear) return { source: "none" };
+export async function effectiveSigning(q: Db | Tx, projectBody: Record<string, unknown>, nuclear: boolean, lane?: string): Promise<EffectiveSigning> {
+  // Neither policy covers Nuclear-grade work or a lane above the routine ones (routinePackage).
+  if (nuclear || (lane !== undefined && !ROUTINE_LANES.has(lane))) return { source: "none" };
   const own = policyOf(projectBody);
   const policy = own ?? (await defaultPolicyOf(q, projectBody.org_id));
   if (!policy) return { source: "none" };

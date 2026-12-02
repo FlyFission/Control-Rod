@@ -247,7 +247,7 @@ export async function listWorkspaceProjects(db: Db, orgId: string): Promise<Work
       ...prefs,
       work_lanes: laneSetOf(r.body.work_lanes),
       ...policySummary(r.body),
-      effective_signing: await effectiveSigning(db, { ...r.body, org_id: orgId }, mode === "nuclear-grade"),
+      effective_signing: await effectiveSigning(db, { ...r.body, org_id: orgId }, mode === "nuclear-grade", prefs.lane),
       ...(r.body.practice === true ? { practice: true } : {}),
       createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
     });

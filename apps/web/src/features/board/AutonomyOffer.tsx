@@ -22,7 +22,7 @@ export function AutonomyOffer({ project, passkeys = browserPasskeys }: { project
     },
   });
   // Not offered when a policy already governs the project: its own, or the owner's default.
-  if (hidden || signingSource(project) !== "none" || turnOn.isSuccess) return null;
+  if (hidden || project.mode === "nuclear-grade" || signingSource(project) !== "none" || turnOn.isSuccess) return null;
   return (
     <div className="bd-autonomy-offer" role="region" aria-label="Let cards start on their own">
       <p className="small">

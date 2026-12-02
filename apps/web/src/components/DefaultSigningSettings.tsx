@@ -25,6 +25,7 @@ export function DefaultSigningSettings({ passkeys = browserPasskeys }: { passkey
       setDone("Saved. Projects without settings of their own follow this now.");
       setChosen(null);
       void qc.invalidateQueries({ queryKey: ["admin"] });
+      void qc.invalidateQueries({ queryKey: ["workspace-projects"] });
       for (const key of ["actions", "packages", "office", "inbox"]) void qc.invalidateQueries({ queryKey: [key] });
     },
   });

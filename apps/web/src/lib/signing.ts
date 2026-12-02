@@ -76,7 +76,10 @@ type SigningProject = {
  */
 export function signingSource(project: SigningProject): "own" | "default" | "none" {
   if (project.mode === "nuclear-grade") return "none";
-  return project.effective_signing?.source ?? (project.signing ? "own" : "none");
+  const e = project.effective_signing;
+  // A governing policy whose signer's passkey was revoked governs nothing: every step is signed.
+  if (e) return e.signer_valid === false ? "none" : e.source;
+  return project.signing ? "own" : "none";
 }
 
 /**

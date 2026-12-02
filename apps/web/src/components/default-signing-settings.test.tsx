@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -25,6 +26,9 @@ describe("the default for what needs your passkey", () => {
     const sent: unknown[] = [];
     server.use(http.post("*/admin/commands/settings.default-signing-policy", async ({ request }) => { sent.push(await request.json()); return HttpResponse.json({ version: 1, preset: "balanced" }); }));
     const signed: unknown[] = [];
+    const invalidated: unknown[] = [];
+    const real = QueryClient.prototype.invalidateQueries;
+    vi.spyOn(QueryClient.prototype, "invalidateQueries").mockImplementation(function (this: QueryClient, f?: { queryKey?: unknown }, o?: unknown) { invalidated.push(f?.queryKey); return real.call(this, f as never, o as never); });
     await renderPage(<DefaultSigningSettings passkeys={keys(signed)} />);
     expect(await screen.findByText(/You have not set this yet, so every step on a project without its own settings asks for your passkey/)).toBeTruthy();
     expect((screen.getByRole("radio", { name: /Balanced/ }) as HTMLInputElement).checked).toBe(true);
@@ -32,6 +36,8 @@ describe("the default for what needs your passkey", () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(signed).toHaveLength(1);
     expect(sent[0]).toMatchObject({ payload: { preset: "balanced" }, assertion: { id: "cred-1" } });
+    // Projects that follow the default are listed again, so what they show is current.
+    await waitFor(() => expect(invalidated.some((k) => JSON.stringify(k) === JSON.stringify(["workspace-projects"]))).toBe(true));
   });
 
   it("shows the current choice, and changing it is signed", async () => {

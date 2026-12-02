@@ -97,6 +97,16 @@ describe("a new project", () => {
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(passkey).toHaveBeenCalledTimes(1);
     expect(bodies[0]).toHaveProperty("assertion");
+    // The standard lane, internal, and any lane above it, stay a press.
+    for (const lane of ["internal", "restricted"]) {
+      await user.clear(screen.getByLabelText("Project name"));
+      await user.type(screen.getByLabelText("Project name"), `Lane ${lane}`);
+      await user.selectOptions(screen.getByLabelText("Data lane"), lane);
+      await user.click(screen.getByRole("button", { name: "Create project" }));
+      await waitFor(() => expect(bodies.length).toBeGreaterThan(lane === "internal" ? 1 : 2));
+      expect(bodies[bodies.length - 1]).not.toHaveProperty("assertion");
+    }
+    expect(passkey).toHaveBeenCalledTimes(1);
   });
 
   it("points at Setup when no default has been signed yet", async () => {
@@ -133,6 +143,14 @@ describe("New Work", () => {
 
   it("says nothing starts unsigned when no project covers the card", async () => {
     await header(null, /Nothing starts until you sign its release with your passkey/);
+  });
+
+  it("follows the owner's default for a project with none of its own, and signs everything above the routine lanes", async () => {
+    const balanced = signingPreset("balanced");
+    const governed: WorkspaceProject = { ...base, effective_signing: { source: "default", preset: "balanced", steps: balanced.steps, version: 1, signer_valid: true } };
+    await header(governed, /It starts on its own once the plan is drafted, and you sign each accept/);
+    await userEvent.setup().selectOptions(screen.getByLabelText("Data lane"), "restricted");
+    await waitFor(() => expect(screen.getByText(/^An agent turns this into a plan\./).textContent).toMatch(/Nothing starts until you sign its release with your passkey/));
   });
 
   it("says nothing starts unsigned for a project with no saved settings", async () => {

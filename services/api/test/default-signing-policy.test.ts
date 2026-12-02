@@ -157,6 +157,9 @@ describe("the default signing policy", () => {
     expect((await by(plain)).effective_signing).toMatchObject({ source: "default", preset: "light", signer_valid: true, steps: PRESETS.light });
     expect((await by(nuclear)).effective_signing).toEqual({ source: "none" });
     expect((await by(own)).effective_signing).toMatchObject({ source: "own", preset: "everything", signer_valid: true });
+    // Neither policy covers a lane above the routine ones.
+    const secret = (await asOwner("POST", "/admin/commands/project.workspace-create", { payload: { name: "Secret lane", mode: "software", lane: "restricted" } })).json().id;
+    expect((await by(secret)).effective_signing).toEqual({ source: "none" });
     // With no default signed, a project with no policy of its own has none.
     const orgId = (await asOwner("GET", "/admin")).json().me.orgId;
     const saved = (await h.admin.query("select value from settings where key = $1", [`default_signing_policy:${orgId}`])).rows[0].value;

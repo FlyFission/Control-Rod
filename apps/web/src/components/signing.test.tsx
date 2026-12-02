@@ -14,6 +14,7 @@ import {
   passkeyHint,
   presetOf,
   projectSteps,
+  signingSource,
   signedToday,
   signingPreset,
   SIGNING_PRESETS,
@@ -96,6 +97,14 @@ describe("the default and the words for it", () => {
     // A revoked signer means nothing goes through on its own; Nuclear-grade is never covered.
     expect(projectSteps(eff("default", { signer_valid: false }))).toEqual(ALL_SIGNED);
     expect(projectSteps({ ...eff("default"), mode: "nuclear-grade" })).toEqual(ALL_SIGNED);
+  });
+
+  it("treats a governing policy whose signer was revoked as none, and never offers the project a policy when Nuclear-grade", async () => {
+    const stale = { ...project, effective_signing: { source: "default" as const, steps: signingPreset("light").steps, signer_valid: false } };
+    expect(signingSource(stale)).toBe("none");
+    expect(projectSteps(stale)).toEqual(ALL_SIGNED);
+    await renderPage(<AutonomyOffer project={{ ...project, mode: "nuclear-grade", effective_signing: { source: "none" as const } }} />);
+    expect(screen.queryByText(/Let routine cards start on their own/)).toBeNull();
   });
 
   it("does not offer a project-specific signature when the owner's default governs", async () => {

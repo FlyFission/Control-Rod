@@ -21,7 +21,7 @@ const REPOS: LocalRepo[] = [
   { name: "gone", path: "/x/gone", folder: "/x", folder_path: "/x", available: false },
 ];
 
-function setup(opts: { repos?: LocalRepo[]; promptStatus?: number; promptBody?: unknown } = {}) {
+function setup(opts: { repos?: LocalRepo[]; promptStatus?: number; promptBody?: unknown; defaultPolicy?: unknown } = {}) {
   const prompts: { repo_path: string; text: string }[] = [];
   const created: unknown[] = [];
   server.use(
@@ -30,7 +30,7 @@ function setup(opts: { repos?: LocalRepo[]; promptStatus?: number; promptBody?: 
       prompts.push((await request.json()) as { repo_path: string; text: string });
       return HttpResponse.json(opts.promptBody ?? { card_id: "C-1", project_id: "prj_a", expected_to_start: true }, { status: opts.promptStatus ?? 201 });
     }),
-    http.post("*/admin/commands/project.workspace-create/options", () => HttpResponse.json({ subject_digest: "sha256:" + "a".repeat(64), options: { challenge: "x" } })),
+    http.get("*/admin", () => HttpResponse.json({ default_signing_policy: opts.defaultPolicy ?? null })),
     http.post("*/workspace/projects", async ({ request }) => {
       created.push(await request.json());
       return HttpResponse.json({ id: "prj_new", name: "beta" });
@@ -134,10 +134,10 @@ describe("PromptBar", () => {
     expect(await screen.findByText("Added. It waits for you to start it.")).toBeTruthy();
   });
 
-  it("a 409 offers Make project and start, signs the create with the saved author and checker, and re-sends the same text once", async () => {
+  it("a 409 offers Make project and start, makes it with a press and the saved author and checker, and re-sends the same text once", async () => {
     const d = factoryDefaults("software");
     saveWorkDefaults("software", { ...d, author: { ecosystem: "claude", model: "claude-sonnet-5-5", reasoning: "high" }, checker: { ecosystem: "codex", model: d.checker.model, reasoning: d.checker.reasoning } });
-    const { prompts, created } = setup();
+    const { prompts, created } = setup({ defaultPolicy: { preset: "balanced", steps: {}, version: 1, signed_by: "ben", signed_at: "2026-11-28T00:00:00Z" } });
     let n = 0;
     server.use(
       http.post("*/prompt", async ({ request }) => {
@@ -152,18 +152,29 @@ describe("PromptBar", () => {
     await user.click(screen.getByRole("button", { name: /Repository: alpha/ }));
     await user.click(await screen.findByRole("option", { name: /beta/ }));
     await user.type(await screen.findByRole("textbox", { name: "What should it do?" }), "add a readme{Enter}");
-    expect(await screen.findByText(/First task in beta: make its project \(Balanced: starts on its own, you sign each accept\)/)).toBeTruthy();
+    expect(await screen.findByText(/First task in beta: make its project\. It follows your default signing settings \(Balanced\)\./)).toBeTruthy();
     expect((box as HTMLTextAreaElement).value).toBe("add a readme");
     await user.click(screen.getByRole("button", { name: "Make project and start" }));
     await waitFor(() => expect(prompts).toHaveLength(2));
-    expect(passkey).toHaveBeenCalledTimes(1);
-    const body = created[0] as { payload: Record<string, any>; assertion: unknown };
-    expect(body.payload).toMatchObject({ name: "beta", repo: "beta", workspaceRoot: "/r", signing_preset: "balanced", author: { ecosystem: "claude", model: "claude-sonnet-5-5", reasoning: "high" }, checker: { ecosystem: "codex" } });
+    expect(passkey).not.toHaveBeenCalled();
+    const body = created[0] as { payload: Record<string, any>; assertion?: unknown };
+    expect(body.assertion).toBeUndefined();
+    expect(body.payload).not.toHaveProperty("signing_preset");
+    expect(body.payload).toMatchObject({ name: "beta", repo: "beta", workspaceRoot: "/r", author: { ecosystem: "claude", model: "claude-sonnet-5-5", reasoning: "high" }, checker: { ecosystem: "codex" } });
     expect(prompts[1]).toEqual(prompts[0]);
     expect(prompts[1]).toEqual({ repo_path: "/r/beta", text: "add a readme" });
     await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(""));
     await new Promise((r) => setTimeout(r, 30));
     expect(prompts).toHaveLength(2); // the same text, once
+  });
+
+  it("a 409 with no default signing settings yet points at Setup, and still makes the project without a passkey", async () => {
+    setup({ promptStatus: 409, promptBody: NEEDS });
+    await renderPage(<PromptBar />);
+    const box = await ready();
+    await userEvent.setup().type(box, "x{Enter}");
+    expect(await screen.findByText(/You have not set your default signing settings yet, so every step asks for your passkey\. Set it once in Setup\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Make project and start" })).toBeTruthy();
   });
 
   it("editing after a 409 drops the offer; Enter asks again with the new text, and Make project sends the edited text", async () => {
@@ -209,15 +220,15 @@ describe("PromptBar", () => {
     expect(screen.queryByRole("button", { name: "Make project and start" })).toBeNull();
   });
 
-  it("a refused passkey keeps the text and says why", async () => {
+  it("a refused create keeps the text and says why", async () => {
     const { prompts, created } = setup({ promptStatus: 409, promptBody: { ...NEEDS, repo_name: "alpha" } });
-    vi.spyOn(browserPasskeys, "get").mockRejectedValue(new Error("You cancelled the passkey window."));
+    server.use(http.post("*/workspace/projects", () => HttpResponse.json({ code: "invalid", message: "That folder is not allowed." }, { status: 400 })));
     await renderPage(<PromptBar />);
     const box = await ready();
     const user = userEvent.setup();
     await user.type(box, "keep me{Enter}");
     await user.click(await screen.findByRole("button", { name: "Make project and start" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("You cancelled the passkey window.");
+    expect((await screen.findByRole("alert")).textContent).toContain("That folder is not allowed.");
     expect((box as HTMLTextAreaElement).value).toBe("keep me");
     expect(created).toHaveLength(0);
     expect(prompts).toHaveLength(1);
@@ -360,10 +371,13 @@ describe("PromptBar: the same-named repo, the remembered repo, focus and mode", 
     expect(prompts).toEqual([{ repo_path: "/b/foo", text: "do the thing" }, { repo_path: "/b/foo", text: "do the thing" }]);
   });
 
-  it("Enter during the passkey prompt makes no extra request", async () => {
+  it("Enter while the project is being made makes no extra request", async () => {
     const { prompts } = setup({ promptStatus: 409, promptBody: { ...NEEDS, repo_name: "alpha", workspace_root: "/r" } });
-    let release: (v: Record<string, unknown>) => void = () => undefined;
-    vi.spyOn(browserPasskeys, "get").mockImplementation(() => new Promise((r) => { release = r; }));
+    let release: () => void = () => undefined;
+    server.use(http.post("*/workspace/projects", async () => {
+      await new Promise<void>((r) => { release = r; });
+      return HttpResponse.json({ id: "prj_new", name: "alpha" });
+    }));
     await renderPage(<PromptBar />);
     const box = await ready();
     const user = userEvent.setup();
@@ -373,7 +387,7 @@ describe("PromptBar: the same-named repo, the remembered repo, focus and mode", 
     fireEvent.keyDown(box, { key: "Enter" });
     fireEvent.keyDown(box, { key: "Enter" });
     expect(prompts).toHaveLength(1);
-    release({ id: "cred" });
+    release();
     // The one re-send follows, and nothing more.
     await waitFor(() => expect(prompts).toHaveLength(2));
     await new Promise((r) => setTimeout(r, 30));

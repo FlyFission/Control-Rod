@@ -47,6 +47,19 @@ describe("signing out", () => {
     await waitFor(() => expect(button.disabled).toBe(false));
   });
 
+  it("Sign out everywhere ends every session of the person, with one press", async () => {
+    let everywhere = 0, plain = 0;
+    server.use(
+      http.get("*/inbox", () => HttpResponse.json({ items: [] })),
+      http.post("*/auth/logout-all", () => { everywhere += 1; return HttpResponse.json({ registered: true, signed_in: false }); }),
+      http.post("*/auth/logout", () => { plain += 1; return HttpResponse.json({ registered: true, signed_in: false }); }),
+    );
+    await renderPage(<Shell session={ben}><p>app</p></Shell>);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Sign out everywhere" }));
+    await waitFor(() => expect(everywhere).toBe(1));
+    expect(plain).toBe(0);
+  });
+
   it("an answer that arrives after a newer sign-in does not replace the newer session", async () => {
     const held = heldLogout();
     // The server still holds Dora's session, so the check this answer triggers confirms her.

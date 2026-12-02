@@ -2,7 +2,7 @@ import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, explain } from "../../api/client.js";
 import type { LocalRepo, WorkspaceProjectCreatePayload } from "../../api/types.js";
-import { browserPasskeys } from "../../lib/decide.js";
+import { presetLabel, useDefaultSigning } from "../../lib/defaultSigning.js";
 import type { EngineeringMode } from "../../lib/mode.js";
 import { useOpenNewWork } from "../../lib/newWork.js";
 import { CLI_ECOSYSTEMS } from "../../lib/runtimes.js";
@@ -18,8 +18,13 @@ import { inTypingContext, splitPaste } from "./QuickAdd.js";
 /** The last repository picked, by its real path. */
 export const PROMPT_REPO_KEY = "cr.prompt.repo";
 
-/** Shown while a repository has no project: the one signed step, and what it buys. */
-const NEEDS_LINE = "(Balanced: starts on its own, you sign each accept)";
+/** Shown while a repository has no project: what its project will follow. */
+function needsLine(known: boolean, preset: string | undefined): string {
+  if (!known) return "";
+  return preset
+    ? ` It follows your default signing settings (${presetLabel(preset)}).`
+    : " You have not set your default signing settings yet, so every step asks for your passkey. Set it once in Setup.";
+}
 
 interface NeedsProject {
   repo_name: string;
@@ -43,12 +48,13 @@ function asNeedsProject(e: unknown): NeedsProject | null {
 /**
  * The prompt at the top of the board: pick a repository, type a task, press Enter. The repository's
  * project and the card's own worktree are made behind the scenes; the first task in a repo with no
- * project takes one passkey tap (the signed project.workspace-create), then goes on its way. Running,
+ * project takes one press (project.workspace-create), then goes on its way. Running,
  * checking and needs-you cards stay where the board shows them.
  */
 export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
   const qc = useQueryClient();
   const scramLock = useActionLock();
+  const defaultSigning = useDefaultSigning();
   const openNewWork = useOpenNewWork();
   const lockedRef = useRef(scramLock.locked);
   lockedRef.current = scramLock.locked;
@@ -167,14 +173,9 @@ export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
         // The owner's saved agents, not the server's suggestion: the choice is the owner's.
         author: defaults.author,
         checker: defaults.checker,
-        signing_preset: "balanced",
       };
-      const { options } = await api.adminCommandOptions("project.workspace-create", payload as unknown as Record<string, unknown>);
-      if (!stillCurrent(startedUnder)) return false;
-      const assertion = await browserPasskeys.get(options);
-      if (!stillCurrent(startedUnder)) return false;
-      await api.createWorkspaceProject(payload, assertion);
-      return true;
+      await api.createWorkspaceProject(payload);
+      return stillCurrent(startedUnder);
     },
   });
 
@@ -298,7 +299,7 @@ export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
       {repos.isError && <p role="alert" className="error small">{explain(repos.error, "Could not list your repositories.")}</p>}
       {needs && (
         <p className="bd-prompt-needs small">
-          <span>{`First task in ${needs.detail.repo_name}: make its project ${NEEDS_LINE}`}</span>{" "}
+          <span>{`First task in ${needs.detail.repo_name}: make its project.${needsLine(defaultSigning.known, defaultSigning.policy?.preset)}`}</span>{" "}
           <button type="button" className="btn primary small" disabled={busy || locked} onClick={() => void makeProjectAndStart()}>
             Make project and start
           </button>

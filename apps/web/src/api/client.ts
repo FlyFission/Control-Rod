@@ -156,6 +156,8 @@ export const api = {
   loginOptions: () => call<{ options: Record<string, unknown> }>("POST", "/auth/login/options"),
   loginVerify: (body: unknown) => call<Session>("POST", "/auth/login/verify", body),
   logout: () => call<Session>("POST", "/auth/logout"),
+  /** Ends every session of this person, on every browser. */
+  logoutAll: () => call<Session>("POST", "/auth/logout-all"),
 
   captures: () => call<CaptureView[]>("GET", "/captures"),
   capture: (body: NewCapture) => call<Capture>("POST", "/captures", body),
@@ -258,13 +260,14 @@ export const api = {
   prompt: (body: PromptRequest) => call<PromptResult>("POST", "/prompt", body),
   repoFolders: () => call<RepoFolder[]>("GET", "/repo-folders"),
   projectRepairs: () => call<ProjectRepair[]>("GET", "/workspace/projects/repairs"),
-  createWorkspaceProject: (payload: WorkspaceProjectCreatePayload, assertion: Record<string, unknown>) =>
-    call<WorkspaceProject>("POST", "/workspace/projects", { payload, assertion }),
-  /** Without an assertion it is a press, which the server takes only for agent picks. */
+  /** A press. The server refuses a press that carries a signing preset; that takes an assertion. */
+  createWorkspaceProject: (payload: WorkspaceProjectCreatePayload, assertion?: Record<string, unknown>) =>
+    call<WorkspaceProject>("POST", "/workspace/projects", assertion ? { payload, assertion } : { payload }),
+  /** A press. The server refuses a press that would set a signing policy. */
   updateWorkspaceProject: (payload: WorkspaceProjectUpdatePayload, assertion?: Record<string, unknown>) =>
     call<WorkspaceProject>("PATCH", `/workspace/projects/${enc(payload.project_id)}`, assertion ? { payload, assertion } : { payload }),
-  archiveWorkspaceProject: (payload: WorkspaceProjectArchivePayload, assertion: Record<string, unknown>) =>
-    call<WorkspaceProjectArchive>("POST", `/workspace/projects/${enc(payload.project_id)}/archive`, { payload, assertion }),
+  archiveWorkspaceProject: (payload: WorkspaceProjectArchivePayload, assertion?: Record<string, unknown>) =>
+    call<WorkspaceProjectArchive>("POST", `/workspace/projects/${enc(payload.project_id)}/archive`, assertion ? { payload, assertion } : { payload }),
   roster: () => call<RosterView>("GET", "/roster"),
   usage: () => call<UsageView>("GET", "/usage"),
   usageLimits: () => call<UsageLimitsView>("GET", "/usage/limits"),
@@ -285,7 +288,7 @@ export const api = {
     call<{ subject_digest: Digest; options: Record<string, unknown> }>("POST", `/admin/commands/${enc(name)}/options`, { payload }),
   adminCommand: <T = Record<string, unknown>>(name: string, payload: Record<string, unknown>, assertion: Record<string, unknown>) =>
     call<T>("POST", `/admin/commands/${enc(name)}`, { payload, assertion }),
-  /** An administrative command taken with a press, no passkey (SCRAM pull). */
+  /** An administrative command taken with a press, no passkey (SCRAM pull, Repo folders, project settings). */
   adminPress: <T = Record<string, unknown>>(name: string, payload: Record<string, unknown>) =>
     call<T>("POST", `/admin/commands/${enc(name)}`, { payload }),
   scrams: (presenting = false) => call<{ scrams: ScramSummary[]; presenting?: boolean }>("GET", presenting ? "/scrams?presenting=true" : "/scrams"),

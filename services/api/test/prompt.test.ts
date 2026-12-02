@@ -127,7 +127,7 @@ describe("POST /prompt", () => {
     expect(r.statusCode).toBe(409);
     const b = r.json();
     expect(b.code).toBe("project-needs-passkey");
-    expect(b.message).toMatch(/passkey/);
+    expect(b.message).toMatch(/press/);
     expect(b.repo_name).toBe("app");
     expect(b.workspace_root).toBe(drive);
     expect(b.suggested).toEqual({ name: "app", preset: "balanced", author: "claude", checker: "codex" });
@@ -260,6 +260,18 @@ describe("POST /prompt", () => {
     const r = await prompt(join(drive, "app"), "second");
     expect(r.statusCode, r.body).toBe(201);
     expect(r.json().expected_to_start).toBe(false);
+  });
+
+  it("expected_to_start follows the owner's signed default for a project made by a press, and not before it is signed", async () => {
+    gitRepo(join(drive, "app"));
+    await saveFolders([drive]);
+    const made = await post("/admin/commands/project.workspace-create", { payload: { name: "app", repo: "app", workspaceRoot: drive } });
+    expect(made.statusCode, made.body).toBe(200);
+    expect(made.json().signing).toBeUndefined();
+    expect((await prompt(join(drive, "app"), "before the default")).json().expected_to_start).toBe(false);
+    expect((await signed("settings.default-signing-policy", { preset: "balanced" })).statusCode).toBe(200);
+    expect((await prompt(join(drive, "app"), "after the default")).json().expected_to_start).toBe(true);
+    await h.admin.query("delete from settings where key like 'default_signing_policy:%'");
   });
 
   it("a plain file called .git does not make a repository", async () => {

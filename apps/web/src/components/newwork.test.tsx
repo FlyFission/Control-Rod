@@ -193,8 +193,10 @@ describe("engineering mode toggle and NewWorkModal", () => {
       await user.click(screen.getByRole("button", { name: "Create project" }));
       await waitFor(() => expect(createdBodies).toHaveLength(1));
       expect(createdBodies[0]?.payload).toMatchObject({ name: "Safety Boundary", mode: "nuclear-grade" });
-      expect(challengedPayloads).toEqual([createdBodies[0]?.payload]);
-      expect(createdBodies[0]?.assertion).toEqual({ id: "credential", challenge: "project-challenge" });
+      // A press: no challenge asked for, no passkey tapped, no assertion sent.
+      expect(challengedPayloads).toEqual([]);
+      expect(passkey).not.toHaveBeenCalled();
+      expect(createdBodies[0]?.assertion).toBeUndefined();
       const created = await screen.findByRole("button", { name: "Safety Boundary", pressed: true });
       expect(created.getAttribute("aria-pressed")).toBe("true");
       await user.click(screen.getByRole("button", { name: "All Nuclear-Grade" }));

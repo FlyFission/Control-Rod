@@ -99,7 +99,7 @@ test("in a repo with no project, says to type it once in the browser prompt", as
   const r = await run(["fix x"], { cwd: dir, port: a.port });
   a.close();
   assert.equal(r.code, 1);
-  assert.equal(r.out, "app has no project yet. Type this task once in the board's prompt in your browser to make it (one passkey tap).");
+  assert.equal(r.out, "app has no project yet. Type this task once in the board's prompt in your browser to make it (one press).");
 });
 
 test("a repo outside Repo folders gets the refusal and how to add its folder", async () => {

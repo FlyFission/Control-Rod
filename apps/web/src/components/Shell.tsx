@@ -122,6 +122,7 @@ function PhoneBar({
   user,
   pendingSignOut,
   onSignOut,
+  onSignOutEverywhere,
   onSearch,
   onNewProject,
 }: {
@@ -134,6 +135,7 @@ function PhoneBar({
   user: string | undefined;
   pendingSignOut: boolean;
   onSignOut: () => void;
+  onSignOutEverywhere: () => void;
   onSearch: () => void;
   /** Opens the workspace project form; on a phone the rail's "+" is gone, so More carries it. */
   onNewProject: () => void;
@@ -240,6 +242,9 @@ function PhoneBar({
               </span>
               <button type="button" className="btn small" disabled={pendingSignOut} onClick={onSignOut}>
                 Sign out
+              </button>
+              <button type="button" className="btn small" disabled={pendingSignOut} onClick={onSignOutEverywhere}>
+                Sign out everywhere
               </button>
             </div>
           </div>
@@ -627,11 +632,11 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   }, []);
 
   const [pendingSignOut, setPendingSignOut] = useState(false);
-  async function logout() {
+  async function logout(everywhere = false) {
     setPendingSignOut(true);
     const startedUnder = sessionGeneration();
     try {
-      const s = await api.logout();
+      const s = await (everywhere ? api.logoutAll() : api.logout());
       if (!stillCurrent(startedUnder)) {
         void qc.invalidateQueries({ queryKey: ["session"] });
         return;
@@ -764,6 +769,9 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           </button>
           <button type="button" className="btn small" disabled={pendingSignOut} onClick={() => void logout()}>
             Sign out
+          </button>
+          <button type="button" className="btn small" disabled={pendingSignOut} onClick={() => void logout(true)}>
+            Sign out everywhere
           </button>
         </div>
       </aside>
@@ -936,6 +944,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
             user={session.user}
             pendingSignOut={pendingSignOut}
             onSignOut={() => void logout()}
+            onSignOutEverywhere={() => void logout(true)}
             onSearch={() => {
               setMoreOpen(false);
               setPalette(true);

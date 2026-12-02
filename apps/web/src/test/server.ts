@@ -18,4 +18,6 @@ export const server = setupServer(
   http.get("*/scrams", () => HttpResponse.json({ scrams: [] })),
   // The board's prompt lists repositories; a test that is not about it sees none.
   http.get("*/repos/local", () => HttpResponse.json([])),
+  // Pages that read the administration view (the signing default) see it as unavailable unless a test says otherwise.
+  http.get("*/admin", () => HttpResponse.json({ code: "unavailable", message: "Not mocked in this test." }, { status: 503 })),
 );

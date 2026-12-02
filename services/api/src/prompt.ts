@@ -147,10 +147,10 @@ export interface PromptDeps {
   held?: () => Promise<HeldCheckout[]>;
 }
 
-/** The detail the browser needs to make the project with one passkey tap, then ask again. */
+/** The detail the browser needs to make the project with one press, then ask again. */
 export class ProjectNeedsPasskey extends Refusal {
   constructor(readonly detail: { repo_name: string; workspace_root: string; suggested: { name: string; preset: "balanced"; author: string; checker: string } }) {
-    super(409, "project-needs-passkey", `${detail.repo_name} has no project yet. Making one takes your passkey, once; after that, tasks in this repo start on their own.`);
+    super(409, "project-needs-passkey", `${detail.repo_name} has no project yet. The board makes one with a press; after that, tasks in this repo go straight to it.`);
   }
 }
 

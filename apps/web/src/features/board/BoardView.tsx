@@ -7,7 +7,6 @@ import { api, explain } from "../../api/client.js";
 import type { DataLane, WorkspaceProjectArchivePayload, WorkspaceProjectUpdatePayload } from "../../api/types.js";
 import { useActionLock } from "../../lib/scramLock.js";
 import { COLUMNS } from "../../lib/board.js";
-import { browserPasskeys } from "../../lib/decide.js";
 import { type Kind, useLook } from "../../lib/kind.js";
 import {
   COLOR_BY_LABEL,
@@ -131,18 +130,10 @@ export function BoardView() {
     setProjectError(null);
     setProjectPending(true);
     try {
-      // Picking a column's agent is a press; every other project setting is signed with the passkey.
-      const agentPickOnly = change.command === "project.workspace-update" && Object.keys(change.payload.patch ?? {}).every((k) => AGENT_PICK_KEYS.has(k));
-      let assertion: Record<string, unknown> | undefined;
-      if (!agentPickOnly) {
-        const { options } = await api.adminCommandOptions(change.command, change.payload);
-        if (!stillCurrent(startedUnder)) return;
-        assertion = await browserPasskeys.get(options);
-        if (!stillCurrent(startedUnder)) return;
-      }
+      // Project settings and archiving are presses: no passkey. The passkey is for approval.
       const saved = change.command === "project.workspace-update"
-        ? await api.updateWorkspaceProject(change.payload, assertion)
-        : await api.archiveWorkspaceProject(change.payload, assertion!);
+        ? await api.updateWorkspaceProject(change.payload)
+        : await api.archiveWorkspaceProject(change.payload);
       if (!stillCurrent(startedUnder)) return;
       await qc.cancelQueries({ queryKey });
       if (!stillCurrent(startedUnder)) return;
@@ -1037,9 +1028,6 @@ export function BoardView() {
     </div>
   );
 }
-
-/** Project settings that only pick agents: a press, no passkey (the server holds the same list). */
-const AGENT_PICK_KEYS = new Set(["laneAgents", "author", "checker"]);
 
 /** Every agent Control Rod can run, by the short name the column picker shows. */
 const COLUMN_AGENTS = CLI_ECOSYSTEMS.filter((e) => e.runnable).map((e) => ({

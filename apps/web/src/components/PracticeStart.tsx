@@ -2,24 +2,20 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useContext } from "react";
 import { type Api, api, explain } from "../api/client.js";
-import { type Passkeys, browserPasskeys } from "../lib/decide.js";
 import { startPractice } from "../lib/practice.js";
 import { WorkspaceProjectUser, hydrateServerProjects, loadProjects, selectProject } from "../lib/projects.js";
 import { useActionLock } from "../lib/scramLock.js";
 import { sessionGeneration, stillCurrent } from "../lib/session.js";
 
 /**
- * "Try a practice run": makes the practice project (once, signed with the passkey like any new
- * project), adds a practice card, opens that project and goes to the board, where the card moves
+ * "Try a practice run": makes the practice project (once, with a press like any new project), adds a practice card, opens that project and goes to the board, where the card moves
  * through every step on its own scripts. Used in Setup and in the first-run guide.
  */
 export function PracticeStart({
   primary = false,
-  passkeys = browserPasskeys,
   client = api,
 }: {
   primary?: boolean;
-  passkeys?: Passkeys;
   client?: Api;
 }) {
   const qc = useQueryClient();
@@ -28,7 +24,7 @@ export function PracticeStart({
   const lock = useActionLock(null);
   const start = useMutation({
     mutationFn: async (startedUnder: number) => {
-      const made = await startPractice(passkeys, client);
+      const made = await startPractice(client);
       return stillCurrent(startedUnder) ? made : undefined;
     },
     onSuccess: async (made, startedUnder) => {

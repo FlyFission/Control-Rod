@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 import { type Api, api } from "../api/client.js";
 import type { PracticeCard, WorkspaceProject } from "../api/types.js";
-import { type Passkeys, browserPasskeys } from "./decide.js";
 import { useProjects } from "./projects.js";
 
 /**
@@ -32,16 +31,13 @@ export function usePracticeProjectIds(): ReadonlySet<string> {
 }
 
 /**
- * Starts the practice run: makes the practice project if there is none yet (the passkey signs it, as
- * it signs any new project), then adds one practice card to it.
+ * Starts the practice run: makes the practice project if there is none yet (a press, as any new
+ * project is), then adds one practice card to it.
  */
 export async function startPractice(
-  passkeys: Passkeys = browserPasskeys,
   client: Api = api,
 ): Promise<{ project: WorkspaceProject; card: PracticeCard }> {
-  const opts = await client.adminCommandOptions("project.practice-start", {});
-  const assertion = await passkeys.get(opts.options);
-  const project = await client.adminCommand<WorkspaceProject>("project.practice-start", {}, assertion);
+  const project = await client.adminPress<WorkspaceProject>("project.practice-start", {});
   const card = await client.practiceCard();
   return { project, card };
 }

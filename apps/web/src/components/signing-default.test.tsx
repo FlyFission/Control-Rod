@@ -55,24 +55,32 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("a new project", () => {
-  it("is created at Balanced, and the form says what Balanced does", async () => {
-    const bodies: { payload: Record<string, unknown> }[] = [];
+  it("is made with a press that carries no signing preset, and the form says what it will follow", async () => {
+    const bodies: { payload: Record<string, unknown>; assertion?: unknown }[] = [];
     server.use(
-      http.post("*/admin/commands/project.workspace-create/options", () => HttpResponse.json({ options: { challenge: "c" } })),
+      http.get("*/admin", () => HttpResponse.json({ default_signing_policy: { preset: "balanced", steps: signingPreset("balanced").steps, version: 1, signed_by: "ben", signed_at: "2026-11-28T00:00:00Z" } })),
       http.post("*/workspace/projects", async ({ request }) => {
         const body = (await request.json()) as { payload: Record<string, unknown> };
         bodies.push(body);
         return HttpResponse.json({ ...base, name: String(body.payload.name) }, { status: 201 });
       }),
     );
-    vi.spyOn(browserPasskeys, "get").mockResolvedValue({ id: "credential" });
+    const passkey = vi.spyOn(browserPasskeys, "get").mockResolvedValue({ id: "credential" });
     await renderPage(<ProjectModal open defaultMode="software" onClose={() => {}} />);
-    expect(screen.getByText(/Cards start on their own\. You sign each accept with your passkey before the work is handed over\./)).toBeTruthy();
+    expect(await screen.findByText(/This project follows your default signing settings \(Balanced\)\. Change it in Setup\./)).toBeTruthy();
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Project name"), "Signing");
     await user.click(screen.getByRole("button", { name: "Create project" }));
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]!.payload.signing_preset).toBe("balanced");
+    expect(bodies[0]!.payload).not.toHaveProperty("signing_preset");
+    expect(bodies[0]).not.toHaveProperty("assertion");
+    expect(passkey).not.toHaveBeenCalled();
+  });
+
+  it("points at Setup when no default has been signed yet", async () => {
+    server.use(http.get("*/admin", () => HttpResponse.json({ default_signing_policy: null })));
+    await renderPage(<ProjectModal open defaultMode="software" onClose={() => {}} />);
+    expect(await screen.findByText(/You have not set your default signing settings yet, so every step on this project asks for your passkey\. Set it once in Setup/)).toBeTruthy();
   });
 });
 

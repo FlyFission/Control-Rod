@@ -5,6 +5,7 @@ import type { CheckIn, Writing } from "../api/types.js";
 import { InstrumentFrame } from "../design/instruments/InstrumentFrame.js";
 import { AgentList } from "../components/AgentList.js";
 import { RepoFolders } from "../features/admin/RepoFolders.js";
+import { DefaultSigningSettings } from "../components/DefaultSigningSettings.js";
 import { SigningSettings } from "../components/SigningSettings.js";
 import { ProjectModal } from "../components/ProjectModal.js";
 import { useMode } from "../lib/mode.js";
@@ -135,7 +136,9 @@ export function Setup() {
       </section>
 
       <section className="panel" id="signing" aria-labelledby="setup-signing-title">
-        <h2 id="setup-signing-title">4. What needs your passkey{signingProject ? ` on ${signingProject.name}` : ""}</h2>
+        <h2 id="setup-signing-title">4. What needs your passkey</h2>
+        <DefaultSigningSettings />
+        {signingProject && <h3>Only on {signingProject.name}</h3>}
         {signingProject ? (
           <SigningSettings key={`${signingProject.id}:${signingProject.signing?.version ?? 0}`} project={signingProject} />
         ) : (

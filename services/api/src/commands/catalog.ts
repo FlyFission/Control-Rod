@@ -31,6 +31,8 @@ export const COMMANDS = {
   "auth.record-assertion": entry("member", "none", "operational"),
   "auth.session-start": entry("member", "none", "operational"),
   "auth.session-end": entry("member", "none", "operational"),
+  "auth.session-end-all": entry("member", "none", "operational"),
+  "auth.session-touch": entry("member", "none", "operational"),
 
   // Work.
   "capture.create": entry("member", "none", "Capture", "write"),

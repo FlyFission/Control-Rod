@@ -31,7 +31,11 @@ export interface AuthConfig {
 }
 
 const SESSION_COOKIE = "cr_session";
-const SESSION_DAYS = 7;
+/** A session lasts this long from its last use: each use pushes the end out, written at most once an hour. */
+const SESSION_DAYS = 90;
+const SESSION_TOUCH_MINUTES = 60;
+/** Requests whose session was pushed out, so the reply can push the browser's cookie out too. */
+const touchedSessions = new WeakSet<FastifyRequest>();
 const CHALLENGE_MINUTES = 5;
 
 const sha256 = (s: string | Uint8Array) => createHash("sha256").update(s).digest("hex");
@@ -358,6 +362,10 @@ export async function startSession(db: Db, reply: FastifyReply, user: string, cr
     );
   });
   if (!started.rowCount) throw new Error("membership is not active");
+  setSessionCookie(reply, token, secure);
+}
+
+function setSessionCookie(reply: FastifyReply, token: string, secure: boolean) {
   reply.setCookie(SESSION_COOKIE, token, {
     path: "/",
     httpOnly: true,
@@ -365,6 +373,18 @@ export async function startSession(db: Db, reply: FastifyReply, user: string, cr
     secure,
     maxAge: SESSION_DAYS * 86400,
   });
+}
+
+/** Sends the browser a fresh cookie when this request's use pushed the session's end out. */
+export function refreshSessionCookie(request: FastifyRequest, reply: FastifyReply, secure: boolean) {
+  const token = request.cookies[SESSION_COOKIE];
+  if (token && touchedSessions.has(request)) setSessionCookie(reply, token, secure);
+}
+
+/** Ends every session of the person this request signed in as, on every browser. Never anyone else's. */
+export async function endAllSessions(db: Db, user: string, reply: FastifyReply) {
+  await command(db, "auth.session-end-all", (c) => c.query("delete from sessions where user_name = $1", [user]));
+  reply.clearCookie(SESSION_COOKIE, { path: "/" });
 }
 
 export async function endSession(db: Db, request: FastifyRequest, reply: FastifyReply) {
@@ -377,14 +397,24 @@ export async function endSession(db: Db, request: FastifyRequest, reply: Fastify
 export async function sessionUser(db: Db, request: FastifyRequest): Promise<string | null> {
   const token = request.cookies[SESSION_COOKIE];
   if (!token) return null;
-  const r = await db.query<{ user_name: string }>(
-    `select s.user_name from sessions s join members m on m.user_name = s.user_name
+  const r = await db.query<{ user_name: string; stale: boolean }>(
+    `select s.user_name, s.expires_at < now() + interval '${SESSION_DAYS} days' - interval '${SESSION_TOUCH_MINUTES} minutes' as stale
+       from sessions s join members m on m.user_name = s.user_name
       where s.token_hash = $1 and s.expires_at > now() and m.body->>'status' = 'active'
         and not exists (select 1 from authenticator_credentials a where a.credential_id = s.credential_id and (a.body->>'revoked')::boolean is true
           and a.version = (select max(version) from authenticator_credentials b where b.credential_id = s.credential_id))`,
     [sha256(token)],
   );
-  return r.rows[0]?.user_name ?? null;
+  const row = r.rows[0];
+  if (!row) return null;
+  if (row.stale) {
+    // Sliding expiry: a use pushes the end out. A failed write never fails the request.
+    const pushed = await command(db, "auth.session-touch", (c) =>
+      c.query(`update sessions set expires_at = now() + interval '${SESSION_DAYS} days' where token_hash = $1 and expires_at > now()`, [sha256(token)]),
+    ).catch(() => null);
+    if (pushed?.rowCount) touchedSessions.add(request);
+  }
+  return row.user_name;
 }
 
 /** True when the request carries the daemon token. The daemon never has a session. */

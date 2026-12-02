@@ -96,6 +96,9 @@ namespace Auth {
   @route("/login/options") @post op loginOptions(): Options | Refused;
   @route("/login/verify") @post op loginVerify(@body body: Record<unknown>): Session | Refused;
   @route("/logout") @post op logout(): Session;
+
+  /** Ends every session of the signed-in person, on every browser. */
+  @route("/logout-all") @post op logoutAll(): Session | Refused;
 }
 
 /** Audited workspace projects and their default outfall, data lane and runtime settings. */

@@ -17,6 +17,8 @@ import {
   registrationVerify,
   requireAssertion,
   sessionUser,
+  endAllSessions,
+  refreshSessionCookie,
   signatureMismatch,
   startSession,
 } from "./auth.js";
@@ -295,7 +297,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       return false;
     }
   });
-  app.addHook("onSend", async (_req, reply) => {
+  app.addHook("onSend", async (req, reply) => {
+    refreshSessionCookie(req, reply, secureSessionCookie);
     if (!reply.hasHeader("x-content-type-options")) reply.header("x-content-type-options", "nosniff");
     if (!reply.hasHeader("x-frame-options")) reply.header("x-frame-options", "DENY");
     if (!reply.hasHeader("referrer-policy")) reply.header("referrer-policy", "no-referrer");
@@ -438,6 +441,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const ok = await requireAssertion(db, auth, "login", req.body, 401);
     await startSession(db, reply, ok.user, ok.credentialId, secureSessionCookie).catch(() => { throw new Refusal(401, "invalid", "Passkey sign-in failed"); });
     return { registered: true, signed_in: true, user: ok.user };
+  });
+  app.post("/auth/logout-all", async (req, reply) => {
+    await endAllSessions(db, await person(req), reply);
+    return { registered: await isRegistered(db), signed_in: false };
   });
   app.post("/auth/logout", async (req, reply) => {
     await endSession(db, req, reply);

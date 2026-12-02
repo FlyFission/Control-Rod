@@ -1,6 +1,6 @@
 # Ship: CI that tests what users run
 
-Release decision: **pending**. Merge is the owner's decision, after CI is green on the pull request and the owner has signed the trust-surface changes below.
+Release decision: **approved by the owner** on 2026-12-01 (see Signature below); merge once CI is green on this head.
 
 - Rollback: revert the merge. No data or migration.
 - Monitoring after merge: the three new jobs (`kernel-wasm`, `product`, `gates`) pass on main; then the owner adds them to the branch protection rule (docs/collaboration.md, Branch protection).
@@ -10,11 +10,11 @@ Release decision: **pending**. Merge is the owner's decision, after CI is green 
 
 | Field | Entry |
 |---|---|
-| Decision | **Pending.** The owner has not been asked yet. Recorded by the agent; not the owner's signature. |
-| Question | To be asked by the coordinating session, naming this pull request and each trust surface it changes: `.github/workflows/ci.yml`, `.github/workflows/platforms.yml`, `.github/workflows/readme-shots-commit.yml`, `.github/CODEOWNERS`, `.github/pull_request_template.md`, `.github/ISSUE_TEMPLATE/bug.yml`, `.github/ISSUE_TEMPLATE/change.yml`, `scripts/cr.mjs`, `scripts/build-kernel-wasm.sh`, `scripts/test/` (new doctor test), `kernel/tests/` (new table test; no decision code). |
-| Answer | Pending. |
-| When and where | Pending. |
-| Head when asked | Pending. |
+| Decision | **Approved.** Merge of pull request #260 with its trust-surface changes. Recorded by the agent (Claude); not the owner's signature. |
+| Question | "Sign-off for PR #260 (CI installs and starts the app, rebuilds the kernel, runs the repo gates). It changes these trust surfaces: .github/workflows/ci.yml, platforms.yml, readme-shots-commit.yml, .github/CODEOWNERS, .github/pull_request_template.md, .github/ISSUE_TEMPLATE/bug.yml and change.yml, scripts/cr.mjs, scripts/build-kernel-wasm.sh, scripts/test/ (new doctor test), and kernel/tests/ (a new transition-table test, no decision code). Do you sign off on merging #260 as it stands at its current head?" |
+| Answer | "Yes, sign off and merge" (option chosen in the owner's chat with the agent) |
+| When and where | 2026-12-01 9:59 PM America/New_York (UTC-05:00), the owner's Claude Code session with the agent |
+| Head when asked | `10757874089436e665f8c512194c6bcb7b26c978` |
 
 ## Required links
 

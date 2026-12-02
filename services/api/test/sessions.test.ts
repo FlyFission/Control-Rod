@@ -81,7 +81,7 @@ describe("sign out everywhere", () => {
 });
 
 describe("origins", () => {
-  it("refuses a write from the Vite dev origin unless the server runs in development", async () => {
+  it("refuses a write from the Vite dev origin unless the server runs with CONTROLROD_DEV=1", async () => {
     const res = await h.app.inject({ method: "POST", url: "/auth/logout", headers: { cookie: ben, origin: "http://localhost:5173" } });
     expect(res.statusCode).toBe(403);
     expect(res.json().code).toBe("cross-origin");

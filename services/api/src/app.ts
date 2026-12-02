@@ -24,7 +24,7 @@ import {
 } from "./auth.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
-import { extractAllowedHosts, isAllowedHostHeader } from "./host-guard.js";
+import { extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
 import { command } from "./commands/executor.js";
 import { RUN_ACTIVITY_EVENT, type RunActivityNotice, STREAM_MAX, bus, eventPosition, listEvents, listEventsBefore, verifyOrganizationEvents } from "./events.js";
 import { verificationEvidence } from "./preparation/results.js";
@@ -240,7 +240,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const resumePullRequests = opts.publishPullRequests ?? process.env.CONTROLROD_PUBLISH_PULL_REQUESTS !== "0";
   if (resumePullRequests) cfg.publish = (id, revision) => void publishAccepted(db, id, revision).catch((e) => console.error("[control-rod] pull request:", e));
   cfg.signOff = (id, revision, reason, sha) => void notifySignOff(db, id, revision, reason, sha).catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
-  const { db, auth } = opts;
+  const { db } = opts;
+  // The Vite dev origin is dropped outside development here, so the write check and WebAuthn agree.
+  const auth: AuthConfig = { ...opts.auth, origins: permittedOrigins(opts.auth.origins, process.env) };
   // A small body limit everywhere, so a request nobody signed in for is never read past 1 MB. The
   // few routes that take large bodies raise it for themselves and check who is asking in onRequest,
   // before the body is read (the pattern preparation/grant-routes.ts uses).

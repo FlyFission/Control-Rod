@@ -177,7 +177,7 @@ export default defineConfig(({ mode }) => {
     ],
     server: {
       // The API accepts this page's origin (writes and passkeys) only when it runs with
-      // NODE_ENV=development; see docs/getting-started.md.
+      // CONTROLROD_DEV=1; see docs/getting-started.md.
       port: 5173,
       proxy: Object.fromEntries(
         // Anchored, so /office matches /office and /office/... but never /office-themes/ art.

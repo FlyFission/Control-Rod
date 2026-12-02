@@ -9,11 +9,13 @@ export function shortcuts(mac: boolean): Shortcut[] {
   return [
     { keys: [mac ? "⌘" : "Ctrl", "K"], what: "Search places, packages and commands", where: "Anywhere" },
     { keys: ["C"], what: "New work; on the board, add a card in Ready", where: "Anywhere" },
+    { keys: ["/"], what: "Go to the prompt and type a task", where: "Board" },
     { keys: ["["], what: "Hide or show the navigation (drag its edge to resize)", where: "Anywhere on a wide screen" },
     { keys: ["J"], what: "Next card", where: "Board" },
     { keys: ["K"], what: "Previous card", where: "Board" },
     { keys: ["N"], what: "Next card marked Needs you or Blocked", where: "Board" },
     { keys: ["Esc"], what: "Close the open drawer or dialog", where: "Anywhere" },
+    { keys: ["Esc"], what: "Leave the prompt, so single-key shortcuts work", where: "Board" },
     { keys: ["?"], what: "Show this list", where: "Anywhere" },
   ];
 }

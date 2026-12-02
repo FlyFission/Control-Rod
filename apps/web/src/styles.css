@@ -2917,3 +2917,11 @@ select {
   color: var(--text);
   box-shadow: none;
 }
+
+/* Repo folders (Setup): each folder with its real path, and projects that lost their repository. */
+.repo-folders { display: grid; gap: 10px; }
+.repo-folders h3 { margin: 0; }
+.repo-folder-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.repo-folder-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--line-2); }
+.repo-folder-list li .btn { margin-left: auto; }
+.repo-folders .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

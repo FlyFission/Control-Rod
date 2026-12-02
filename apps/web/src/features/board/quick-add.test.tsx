@@ -333,6 +333,7 @@ describe("QuickAdd on the board", () => {
     const dlg = document.createElement("dialog");
     dlg.setAttribute("open", "");
     document.body.appendChild(dlg);
+    await user.keyboard("{Escape}"); // leave the prompt, which has the focus when the board opens
     await user.keyboard("c");
     expect(screen.queryByLabelText("Card title")).toBeNull();
     dlg.remove();

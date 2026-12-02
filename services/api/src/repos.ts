@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { expandTyped, firstAvailableRepoFolder, namedFolderHolding, relativeWithin } from "./repo-folders.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -101,6 +102,11 @@ const GH_NETWORK_ALLOWLIST_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["protocol.ssh.allow", "always"],
   ["protocol.git.allow", "always"],
 ];
+
+/** The local folder name a repository lives in: the name part of a GitHub `owner/name` (without `.git`), or the folder name itself. */
+export function localRepoName(repo: string): string {
+  return SAFE_OWNER_REPO.test(repo) ? repo.split("/")[1]!.replace(/\.git$/i, "") : repo;
+}
 
 /** Validates a GitHub `owner/name` or local repository folder identifier. */
 export function isSafeRepoIdentifier(repo: string): boolean {
@@ -231,10 +237,13 @@ function ensureDirectorySafe(dir: string, label = "Directory"): void {
 }
 
 /**
- * Default workspace root (`CONTROLROD_WORKSPACE_ROOT` or `~/projects`), resolving `$HOME`
+ * Default workspace root: the first Repo folder the owner named that can be read, else
+ * (`CONTROLROD_WORKSPACE_ROOT` or `~/projects`), resolving `$HOME`
  * canonically when it exists so symlinked ancestors above `$HOME` do not break containment checks.
  */
 export function defaultWorkspaceRoot(): string {
+  const named = firstAvailableRepoFolder();
+  if (named) return named;
   const home = canonicalPathOrResolve(homedir());
   const envRoot = process.env.CONTROLROD_WORKSPACE_ROOT?.trim();
   if (!envRoot) {
@@ -275,16 +284,25 @@ export function resolveSafeWorkspaceRoot(requested?: unknown): string {
   if (raw) {
     const homeExpanded = expandHomePath(raw, home);
     if (!homeExpanded) {
-      throw new Refusal(400, "invalid-workspace-root", "Workspace root must stay inside your home directory.");
+      throw new Refusal(400, "invalid-workspace-root", "Workspace root must be a folder inside your home directory or one of your Repo folders. Add the folder under Repo folders in Setup.");
     }
     expanded = homeExpanded;
   } else {
     expanded = defaultWorkspaceRoot();
   }
-  const candidate = resolveWithoutSymlinks(expanded, rawHome);
+  let candidate: string;
+  try {
+    candidate = resolveWithoutSymlinks(expanded, rawHome);
+  } catch (err) {
+    const inFolder = resolveInNamedFolder(expanded);
+    if (inFolder !== null) return inFolder;
+    throw err;
+  }
   const rel = relative(home, candidate);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
-    throw new Refusal(400, "invalid-workspace-root", `Workspace root must stay inside a folder under ${home}`);
+    const inFolder = resolveInNamedFolder(expanded);
+    if (inFolder !== null) return inFolder;
+    throw new Refusal(400, "invalid-workspace-root", `Workspace root must be inside a folder under ${home} or one of your Repo folders. Add the folder under Repo folders in Setup.`);
   }
   const firstSegment = rel.split(sep)[0];
   if (!firstSegment || firstSegment.startsWith(".")) {
@@ -295,6 +313,29 @@ export function resolveSafeWorkspaceRoot(requested?: unknown): string {
     );
   }
   return candidate;
+}
+
+/**
+ * A path inside a Repo folder the owner named, as its real path, or null when it is in none. The
+ * folder may be given by its real path or the way the owner typed it (`~/dev/repos` linking to a
+ * drive); below the folder no symbolic link is followed, so a link that leaves it is refused.
+ */
+function resolveInNamedFolder(expanded: string): string | null {
+  const target = resolve(expanded);
+  const folder = namedFolderHolding(target);
+  if (!folder) return null;
+  const rel = relativeWithin(folder.real, target) ?? relativeWithin(expandTyped(folder.typed), target) ?? "";
+  if (rel.split(sep).some((seg) => seg.startsWith("."))) {
+    throw new Refusal(400, "invalid-workspace-root", "Workspace root cannot point to a hidden dot-folder.");
+  }
+  return resolveWithoutSymlinks(join(folder.real, rel), folder.real);
+}
+
+/** A workspace root as written, with ~ expanded and no safety checks: where a project looks even when that place is not allowed right now (for example an unplugged drive). */
+export function unresolvedWorkspaceRoot(requested?: string): string {
+  const raw = requested?.trim();
+  if (!raw) return defaultWorkspaceRoot();
+  return expandHomePath(raw, canonicalPathOrResolve(homedir())) ?? raw;
 }
 
 function normalizeGithubOwnerRepoPath(rawPath: string): string | null {
@@ -983,7 +1024,7 @@ export function isDangerousWorktreeRemovalPath(
   const expandedRoot = expandHomePath(workspaceRoot, home);
   if (!expandedRoot) return true;
   try {
-    const resolvedRoot = resolveWithoutSymlinks(expandedRoot, homedir());
+    const resolvedRoot = resolveWithoutSymlinks(expandedRoot, namedFolderHolding(expandedRoot)?.real ?? homedir());
     const resolvedWt = resolveSafeRemovalTarget(worktreePath, home, resolvedRoot);
     const resolvedRepo = resolveSafeRemovalTarget(repoPath, home, resolvedRoot);
     if (!resolvedWt || !resolvedRepo) return true;
@@ -1581,7 +1622,7 @@ function parseMaterializeRequest(rawBody: unknown): MaterializeContext {
   const mode: WorkspaceMode = body.mode ?? "software";
   const workspaceRoot = resolveSafeWorkspaceRoot(body.workspace_root);
   const isGithub = SAFE_OWNER_REPO.test(repo);
-  const repoName = isGithub ? repo.split("/")[1]!.replace(/\.git$/i, "") : repo;
+  const repoName = localRepoName(repo);
   const baseCloneDir = join(workspaceRoot, repoName);
 
   return {
@@ -1785,6 +1826,36 @@ function parseRepoSnapshotRequest(rawBody: unknown): {
   return { workspaceRoot, repoPath: body.repo_path, label: body.label };
 }
 
+/** Prepares a repository checkout (usually a worktree on a new branch) from a /repos/materialize body. */
+export async function materializeCheckout(body: unknown) {
+  const ctx = parseMaterializeRequest(body);
+  ensureDirectorySafe(ctx.workspaceRoot, "Workspace root");
+  assertContainedIn(ctx.workspaceRoot, ctx.baseCloneDir, "Repository path must stay inside workspace root.");
+
+  return withGitRefusal(async () => {
+    const localPath =
+      ctx.strategy === "fresh-clone"
+        ? await materializeFreshClone(ctx)
+        : ctx.strategy === "branch"
+          ? await materializeBranch(ctx)
+          : await materializeWorktree(ctx);
+
+    const scaffoldedDirs =
+      ctx.mode === "capital-projects" ? scaffoldCapitalProjectDirs(localPath) : [];
+
+    return {
+      ok: true,
+      strategy: ctx.strategy,
+      mode: ctx.mode,
+      repo: ctx.repo,
+      branch: ctx.branch,
+      local_path: localPath,
+      repo_path: ctx.baseCloneDir,
+      scaffolded_dirs: scaffoldedDirs,
+    };
+  });
+}
+
 export function repoRoutes(
   app: FastifyInstance,
   person: (req: FastifyRequest) => Promise<string>,
@@ -1817,32 +1888,7 @@ export function repoRoutes(
     };
   }>("/repos/materialize", async (req) => {
     await person(req);
-    const ctx = parseMaterializeRequest(req.body);
-    ensureDirectorySafe(ctx.workspaceRoot, "Workspace root");
-    assertContainedIn(ctx.workspaceRoot, ctx.baseCloneDir, "Repository path must stay inside workspace root.");
-
-    return withGitRefusal(async () => {
-      const localPath =
-        ctx.strategy === "fresh-clone"
-          ? await materializeFreshClone(ctx)
-          : ctx.strategy === "branch"
-            ? await materializeBranch(ctx)
-            : await materializeWorktree(ctx);
-
-      const scaffoldedDirs =
-        ctx.mode === "capital-projects" ? scaffoldCapitalProjectDirs(localPath) : [];
-
-      return {
-        ok: true,
-        strategy: ctx.strategy,
-        mode: ctx.mode,
-        repo: ctx.repo,
-        branch: ctx.branch,
-        local_path: localPath,
-        repo_path: ctx.baseCloneDir,
-        scaffolded_dirs: scaffoldedDirs,
-      };
-    });
+    return materializeCheckout(req.body);
   });
 
   app.post<{

@@ -49,6 +49,8 @@ checks the static rules and that this catalog matches the commands executed.
 | `admin.project-update` | member | direct | Set mode, default rigor, lanes, overlays | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.project-set-autonomy` | member | direct | Set autonomy level | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.project-set-signing-policy` | member | direct | Choose what needs a passkey | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.project-repoint` | member | direct | Point a project at its repository folder | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.repo-folders` | member | direct | Choose Repo folders | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.repo-bind` | member | direct | Bind repository | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.repo-unbind` | member | direct | Unbind repository | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.policy-propose` | member | none | Change policy set (proposal) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CLAUDE_NATIVE_INSTALL, agentCliRows, agentRunProblems, checkMachine } from "../lib/doctor.mjs";
+import { CLAUDE_NATIVE_INSTALL, agentCliRows, agentRunProblems, checkMachine, projectRepoRows, projectRepoWarningRows } from "../lib/doctor.mjs";
 
 const ELF = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
 const SCRIPT = Buffer.from("#!/u");
@@ -115,4 +115,42 @@ test("an old node is MISSING with what was found", () => {
   const r = checkMachine(d);
   assert.equal(r.ok, false);
   assert.ok(r.lines.includes("MISSING  node 22.12+: found v20.1.0, need >= v22.12.0"));
+});
+
+test("warns about a project whose repo folder is missing: repoint under Repo folders, and the folders add hint only when it helps", () => {
+  const projects = [
+    { id: "P1", name: "Lost", repo: "FlyFission/app", workspaceRoot: "" },
+    { id: "P2", name: "Fine", repo: "fine", workspaceRoot: "/work" },
+    { id: "P3", name: "Other root", repo: "gone.git", workspaceRoot: "/elsewhere" },
+    { id: "P4", name: "No repo", repo: "", workspaceRoot: "" },
+  ];
+  // /elsewhere exists; the default root (the missing ~/projects) does not.
+  const isDir = (p) => p === "/work/fine" || p === "/elsewhere";
+  const rows = projectRepoRows(projects, { defaultRoot: "/home/me/projects", isDir });
+  assert.deepEqual(rows, [
+    "--    Project Lost: its repository folder /home/me/projects/app is missing. Repoint it under Repo folders in Setup.",
+    "--    Project Other root: its repository folder /elsewhere/gone.git is missing. Repoint it under Repo folders in Setup. (first add the folder that holds it, e.g. controlrod folders add /elsewhere)",
+  ]);
+  // A Repo folder already holds a same-named repo: no folders add hint at all.
+  const held = projectRepoRows(projects, { defaultRoot: "/home/me/projects", isDir: (p) => isDir(p) || p === "/Volumes/P7/dev/repos/gone.git", folders: ["/Volumes/P7/dev/repos"] });
+  assert.equal(held[1], "--    Project Other root: its repository folder /elsewhere/gone.git is missing. Repoint it under Repo folders in Setup.");
+  assert.ok(rows.every((r) => !r.includes("/Users/benhuffer") && !r.includes("/home/me/projects add")));
+  assert.deepEqual(projectRepoRows(projects, { defaultRoot: "/work", isDir: () => true }), []);
+});
+
+test("project rows skip unsafe repo names, expand ~, and still show when the default root can't be fetched", async () => {
+  const projects = [
+    { name: "Tilde", repo: "app", workspaceRoot: "~/work" },
+    { name: "Hidden", repo: ".ssh", workspaceRoot: "" },
+    { name: "Dashed", repo: "-rf", workspaceRoot: "" },
+    { name: "Default", repo: "svc", workspaceRoot: "" },
+  ];
+  const call = async (method, path) => {
+    if (path === "/workspace/projects") return projects;
+    throw new Error("down");
+  };
+  const rows = await projectRepoWarningRows(call, { isDir: () => false, env: {}, home: "/home/me" });
+  assert.deepEqual(rows.map((r) => r.match(/folder (\S+) is missing/)[1]), ["/home/me/work/app", "/home/me/projects/svc"]);
+  const env = { CONTROLROD_WORKSPACE_ROOT: "/srv/code" };
+  assert.match((await projectRepoWarningRows(call, { isDir: () => false, env, home: "/home/me" }))[1], /\/srv\/code\/svc/);
 });

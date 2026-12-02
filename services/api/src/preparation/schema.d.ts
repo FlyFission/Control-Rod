@@ -939,6 +939,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/prompt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description One task in one repository: a card in that repository's most recently used project, in its own
+         *     worktree. A repository with no project answers 409 project-needs-passkey with the project to make
+         *     (repo_name, workspace_root, suggested); the browser makes it with the signed project.workspace-create
+         *     and asks again. Clients should fill the signed create with the owner's saved author and checker defaults,
+         *     not the suggested ones, which are only the fallback.
+         */
+        post: operations["prompt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/records/export": {
         parameters: {
             query?: never;
@@ -995,6 +1018,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/repo-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The Repo folders: agents only work inside these (plus a plain folder under the home folder). Changed with the signed command settings.repo-folders. */
+        get: operations["repoFolders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/repos": {
         parameters: {
             query?: never;
@@ -1021,6 +1061,23 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["Repos_checkpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repos/local": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Git repositories one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
+        get: operations["localRepos"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1431,6 +1488,23 @@ export interface paths {
         get: operations["WorkspaceProjects_list"];
         put?: never;
         post: operations["WorkspaceProjects_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspace/projects/repairs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Projects whose repository folder is missing, with a suggested place when the same name is found under a Repo folder. Fixed with the signed command project.repoint. */
+        get: operations["WorkspaceProjects_repairs"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3404,6 +3478,24 @@ export interface components {
             read_at: string;
             nodes: components["schemas"]["LocalInferenceNode"][];
         };
+        /** @description A git repository under a Repo folder, with the project last used for it. */
+        LocalRepo: {
+            name: string;
+            /** @description The repository's real path. */
+            path: string;
+            /** @description The Repo folder holding it, as the owner typed it. */
+            folder: string;
+            /** @description The Repo folder's real path, for a request that must name the folder itself. */
+            folder_path: string;
+            available: boolean;
+            last_used_at?: string;
+            project_id?: string;
+            project_name?: string;
+            /** @description The runtime that writes this project's work. */
+            author?: string;
+            /** @description The runtime that checks it. */
+            checker?: string;
+        };
         /** @description Whether Control Rod earns its place: measured per accepted package. */
         Metrics: {
             /** Format: int32 */
@@ -3567,6 +3659,17 @@ export interface components {
             sample_dir: string;
             capture: components["schemas"]["ControlRod.Records.Capture"];
         };
+        PromptRequest: {
+            /** @description A path from the local repo list. */
+            repo_path: string;
+            text: string;
+        };
+        PromptResult: {
+            card_id: string;
+            project_id: string;
+            /** @description True when the project's signed policy is set to start cards on its own with a current signing passkey, and the card's lane is routine. Intake can still hold it for a person. */
+            expected_to_start: boolean;
+        };
         ProviderPause: {
             provider_id: string;
             /** @enum {boolean} */
@@ -3640,6 +3743,15 @@ export interface components {
             grades: string[];
             disciplines: string[];
             revoked: boolean;
+        };
+        /** @description A folder the owner named as where their git repositories live, by the path they typed and its real path. */
+        RepoFolder: {
+            typed: string;
+            real: string;
+            /** @description False when the folder cannot be read right now, for example an external drive that is not connected. */
+            available: boolean;
+            /** @description True for the folder used while the owner has named none (CONTROLROD_WORKSPACE_ROOT, else ~/projects). It is not a saved entry. */
+            default?: boolean;
         };
         "Repos.CheckpointRequest": {
             repo_path: string;
@@ -4159,6 +4271,16 @@ export interface components {
              * @enum {string}
              */
             signing_preset?: "light" | "balanced" | "everything";
+        };
+        /** @description A project whose local repository folder cannot be found, and where a repository of the same name was found under a Repo folder. */
+        "WorkspaceProjects.ProjectRepair": {
+            project_id: string;
+            name: string;
+            repo: string;
+            /** @description Where the project expects the repository now. */
+            missing_path: string;
+            /** @description The same-named repository found directly under an available Repo folder, when there is one. */
+            suggested_path?: string;
         };
         "WorkspaceProjects.RuntimeSelection": {
             ecosystem: string;
@@ -8283,6 +8405,84 @@ export interface operations {
             };
         };
     };
+    prompt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptResult"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     recordsExport: {
         parameters: {
             query: {
@@ -8421,6 +8621,26 @@ export interface operations {
                         /** @enum {string} */
                         statement: "Local chain, not witnessed";
                     } | components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    repoFolders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepoFolder"][];
                 };
             };
         };
@@ -8575,6 +8795,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    localRepos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRepo"][];
                 };
             };
         };
@@ -10189,6 +10429,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceProjects.WorkspaceProject"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    WorkspaceProjects_repairs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceProjects.ProjectRepair"][];
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */

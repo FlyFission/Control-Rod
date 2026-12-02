@@ -16,4 +16,6 @@ export const server = setupServer(
   http.get("*/usage/limits/history", () => HttpResponse.json({ points: [] })),
   http.get("*/runs/active", () => HttpResponse.json([])),
   http.get("*/scrams", () => HttpResponse.json({ scrams: [] })),
+  // The board's prompt lists repositories; a test that is not about it sees none.
+  http.get("*/repos/local", () => HttpResponse.json([])),
 );

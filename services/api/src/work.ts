@@ -39,7 +39,7 @@ import { exhaustedAgents, usageHoldReason } from "./usage-limits.js";
 import { benchedRuntimes, setupView } from "./setup.js";
 import { projectDefaultLane, projectRuntimePrefs } from "./workspace-projects.js";
 import { currentCredential, ownerOf } from "./tenancy.js";
-import { type SigningPolicy, governingPolicy, modeFor, policyRef } from "./signing-policy.js";
+import { type SigningPolicy, governingPolicy, modeFor, policyReleasesNow, policyRef } from "./signing-policy.js";
 import { PRACTICE_AUTHOR, PRACTICE_CHECKER, PRACTICE_RUNTIME_HOLD, captureProjectId, guardPracticeCapture, isPracticeProject, isPracticeRuntime, practiceOffer } from "./practice.js";
 import { checkerModelAdmitted, countedProvider, defaultCheckerModel, verifyCountedAttestation } from "./run-attestation.js";
 import { mayBeSameRuntime, vendorFamilies } from "./vendor-families.js";
@@ -2974,9 +2974,7 @@ async function requeueChecks(c: Tx, row: RunRow, packageId: string, unknownSettl
 async function policySameAgentCheck(c: Tx, pkg: Json): Promise<SigningPolicy | null> {
   if (highConsequence(needsOf(pkg.body ?? pkg))) return null;
   const policy = await governingPolicy(c, pkg);
-  if (!policy || modeFor(policy, "release") !== "auto") return null;
-  const cred = await currentCredential(c, policy.assertion.credential_id);
-  return cred && !cred.revoked ? policy : null;
+  return (await policyReleasesNow(c, policy)) ? policy : null;
 }
 
 /** The daemon's own words when it stops a run because it is shutting down (daemon/internal/runner errShutdown). */
@@ -3021,9 +3019,7 @@ async function retryFailedRun(c: Tx, cfg: WorkConfig, runId: string, containment
   const want = row.role === "author" ? ["in-work", "released"] : ["in-verification"];
   if (!pkg || pkg.revision !== row.package_revision || !want.includes(pkg.status)) return;
   const policy = await governingPolicy(c, pkg);
-  if (!policy || modeFor(policy, "release") !== "auto") return;
-  const cred = await currentCredential(c, policy.assertion.credential_id);
-  if (!cred || cred.revoked) return;
+  if (!policy || !(await policyReleasesNow(c, policy))) return;
   const by: Actor = { kind: "system", id: `policy:${policy.id}` };
   // Everything that could refuse is read before anything is written: refused (SCRAM, a standing
   // fail, the author revising), the run simply stays for the person.

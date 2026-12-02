@@ -8,8 +8,9 @@ import { renderPage } from "../test/render.js";
 import type { NewCapture, Session, WorkspaceProject } from "../api/types.js";
 import { CAPTURE_LIMIT } from "./CaptureBox.js";
 import { Shell } from "./Shell.js";
+import { NewWorkModal } from "./NewWorkModal.js";
 import { MODE_COPY, PRO_LANE_SKILLS, saveMode } from "../lib/mode.js";
-import { captureMatchesScope, hydrateServerProjects, loadProjects, packageMatchesScope, selectProject } from "../lib/projects.js";
+import { WorkspaceProjectUser, captureMatchesScope, hydrateServerProjects, loadProjects, packageMatchesScope, selectProject } from "../lib/projects.js";
 import { browserPasskeys } from "../lib/decide.js";
 import { loadWorkDefaults, resetWorkDefaults, factoryDefaults } from "../lib/workDefaults.js";
 
@@ -1521,5 +1522,73 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await user.click(screen.getByRole("button", { name: /\+ New change/i }));
     await openCaptureSettings(user);
     expect((screen.getByLabelText("Repository") as HTMLSelectElement).value).toBe("");
+  });
+});
+
+describe("NewWorkModal: the prompt bar's repository decides the project", () => {
+  beforeEach(() => server.use(http.get("*/scrams", () => HttpResponse.json({ scrams: [] }))));
+  afterEach(() => {
+    localStorage.removeItem("cr.projects.v1:ben");
+    localStorage.removeItem("cr.active-project:ben");
+  });
+
+  async function openWith(prefill: { repo: string; folder: string; objective: string; project_id?: string }) {
+    saveMode("software");
+    resetWorkDefaults("software");
+    mockDialogMethods();
+    const d = factoryDefaults("software");
+    const mk = (id: string, name: string, repo: string, lane: WorkspaceProject["lane"], drafting: "codex" | "claude"): WorkspaceProject => ({
+      id, name, mode: "software", repo, repoStrategy: "worktree", workspaceRoot: "/r", lane, status: "active",
+      author: d.author, checker: d.checker, laneAgents: { drafting, "agent-check": drafting === "codex" ? "claude" : "codex" },
+      createdAt: "2026-11-15T12:00:00Z",
+    });
+    hydrateServerProjects("ben", [
+      mk("proj-a", "Alpha", "alpha", "client-confidential", "codex"),
+      mk("proj-b", "Bravo", "bravo", "internal", "claude"),
+    ]);
+    selectProject("ben", "proj-a");
+    const captures: { text: string; lane: string }[] = [];
+    server.use(
+      http.get("*/runtimes", () => HttpResponse.json({ runtimes: [], pins: [] })),
+      http.get("*/repos", () => HttpResponse.json({ workspace_root: "/r", local: [], github: [] })),
+      http.post("*/captures", async ({ request }) => {
+        const c = (await request.json()) as { text: string; lane: string };
+        captures.push(c);
+        return HttpResponse.json({ id: "cap-1", ...c });
+      }),
+      http.post("*/repos/materialize", async ({ request }) => {
+        const b = (await request.json()) as { repo: string; branch: string };
+        return HttpResponse.json({ ok: true, strategy: "worktree", mode: "software", repo: b.repo, branch: b.branch, local_path: `/r/.worktrees/${b.repo}/x`, repo_path: `/r/${b.repo}`, scaffolded_dirs: [] });
+      }),
+    );
+    await renderPage(
+      <WorkspaceProjectUser.Provider value="ben"><NewWorkModal open mode="software" onClose={() => undefined} prefill={prefill} /></WorkspaceProjectUser.Provider>,
+    );
+    return captures;
+  }
+
+  it("repo B (project B) while A is active: the capture carries B's id, lane and agents, not A's", async () => {
+    const captures = await openWith({ repo: "bravo", folder: "/r", objective: "do b", project_id: "proj-b" });
+    const user = userEvent.setup();
+    const summary = screen.getByRole("region", { name: "Capture defaults" });
+    expect(summary.textContent).toContain("Bravo");
+    expect(summary.textContent).toContain("Author · Claude Code");
+    await user.click(await screen.findByRole("button", { name: "Add change" }));
+    await waitFor(() => expect(captures).toHaveLength(1));
+    expect(captures[0]!.text).toContain("[project-id:proj-b]");
+    expect(captures[0]!.text).not.toContain("proj-a");
+    expect(captures[0]!.text).toContain("[repo:bravo]");
+    expect(captures[0]!.lane).toBe("internal");
+  });
+
+  it("repo C with no project while A is active: the capture goes in untagged", async () => {
+    const captures = await openWith({ repo: "charlie", folder: "/r", objective: "do c" });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add change" }));
+    await waitFor(() => expect(captures).toHaveLength(1));
+    expect(captures[0]!.text).not.toContain("[project-id:");
+    expect(captures[0]!.text).not.toContain("[project:");
+    expect(captures[0]!.text).toContain("[repo:charlie]");
+    expect(captures[0]!.lane).not.toBe("client-confidential");
   });
 });

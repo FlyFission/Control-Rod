@@ -5,9 +5,10 @@ import { appendEvent } from "./events.js";
 import type { Caller } from "./admin.js";
 import { checkSchema, createProject, type DataLane } from "./tenancy.js";
 import { Refusal } from "./refusal.js";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { isContainedIn, isSafeRepoIdentifier, resolveSafeWorkspaceRoot } from "./repos.js";
+import { isContainedIn, isSafeRepoIdentifier, localRepoName, resolveSafeWorkspaceRoot, unresolvedWorkspaceRoot } from "./repos.js";
+import { repoFolders } from "./repo-folders.js";
 import { type WorkLaneSet, laneSetOf, proposePreset, resolveChoice } from "./work-lanes.js";
 import { refusePracticePick } from "./practice.js";
 
@@ -442,4 +443,61 @@ export async function archiveWorkspaceProject(c: Tx, caller: Caller, projectId: 
   await c.query("update projects set body = $2 where id = $1", [projectId, next]);
   await appendEvent(c, "project.archived", projectId, actor, { name });
   return { id: projectId, status: "archived" as const };
+}
+
+export interface ProjectRepair { project_id: string; name: string; repo: string; missing_path: string; suggested_path?: string }
+
+const isDirectory = (p: string): boolean => {
+  try { return statSync(p).isDirectory(); } catch { return false; }
+};
+
+/**
+ * Projects whose local repository folder cannot be found: the workspace root plus the repo name is not
+ * a folder. A name found directly under an available Repo folder is suggested. A GitHub owner/name is looked for by its
+ * name part, the folder the app clones or finds it in.
+ */
+export async function projectRepairs(db: Db, orgId: string): Promise<ProjectRepair[]> {
+  const out: ProjectRepair[] = [];
+  const folders = repoFolders().filter((f) => f.available);
+  for (const p of await listWorkspaceProjects(db, orgId)) {
+    if (!p.repo || !isSafeRepoIdentifier(p.repo)) continue;
+    const name = localRepoName(p.repo);
+    let root: string;
+    try {
+      root = resolveSafeWorkspaceRoot(p.workspaceRoot || undefined);
+    } catch {
+      root = unresolvedWorkspaceRoot(p.workspaceRoot);
+    }
+    const missing = join(root, name);
+    if (isDirectory(missing)) continue;
+    const found = folders.map((f) => join(f.real, name)).find((c) => isDirectory(c));
+    out.push({ project_id: p.id, name: p.name, repo: name, missing_path: missing, ...(found ? { suggested_path: found } : {}) });
+  }
+  return out;
+}
+
+/** Points a project at another workspace root, when that root is allowed and holds the project's repository. */
+export async function repointWorkspaceProject(c: Tx, caller: Caller, projectId: string, workspaceRoot: unknown): Promise<{ project_id: string; workspace_root: string }> {
+  if (typeof workspaceRoot !== "string" || !workspaceRoot.trim()) {
+    throw new Refusal(400, "invalid-workspace-root", "Name the folder that holds the repository.");
+  }
+  const r = await c.query<{ body: Record<string, unknown> }>("select body from projects where id = $1 and org_id = $2 for update", [projectId, caller.orgId]);
+  if (!r.rows[0]) throw new Refusal(404, "not-found", "No such project");
+  if (r.rows[0].body.practice === true) {
+    throw new Refusal(409, "practice-fixed", "The practice project keeps its sample, its agents and its settings. Make a project of your own for real work.");
+  }
+  const map = await readPrefsMap(c, caller.orgId);
+  const current = mergePrefs(map[projectId]);
+  if (!current.repo || !isSafeRepoIdentifier(current.repo)) {
+    throw new Refusal(409, "repo-not-found", "This project has no repository named. Set one on the project first.");
+  }
+  const name = localRepoName(current.repo);
+  const root = resolveSafeWorkspaceRoot(workspaceRoot);
+  if (!isDirectory(join(root, name))) {
+    throw new Refusal(404, "repo-not-found", `${join(root, name)} was not found. Choose the folder that holds ${name}.`);
+  }
+  map[projectId] = mergePrefs({ ...current, workspaceRoot: root });
+  await writePrefsMap(c, caller.orgId, map);
+  await appendEvent(c, "project.updated", projectId, { kind: "human", id: caller.userName }, { fields: ["workspace_root"] });
+  return { project_id: projectId, workspace_root: root };
 }

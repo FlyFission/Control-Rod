@@ -4,6 +4,7 @@ import { explain } from "../api/client.js";
 import type { CheckIn, Writing } from "../api/types.js";
 import { InstrumentFrame } from "../design/instruments/InstrumentFrame.js";
 import { AgentList } from "../components/AgentList.js";
+import { RepoFolders } from "../features/admin/RepoFolders.js";
 import { SigningSettings } from "../components/SigningSettings.js";
 import { ProjectModal } from "../components/ProjectModal.js";
 import { useMode } from "../lib/mode.js";
@@ -127,6 +128,10 @@ export function Setup() {
             </label>
           ))}
         </div>
+      </section>
+
+      <section className="panel" id="repo-folders" aria-label="Repo folders">
+        <RepoFolders />
       </section>
 
       <section className="panel" id="signing" aria-labelledby="setup-signing-title">

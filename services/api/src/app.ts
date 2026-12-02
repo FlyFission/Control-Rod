@@ -46,7 +46,9 @@ import { sweepNeeded } from "./sweep-check.js";
 import { PRACTICE_RUNTIMES, practiceCardText, startPracticeProject, activePracticeProject, defaultPracticeDir } from "./practice.js";
 import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
-import { listWorkspaceProjects } from "./workspace-projects.js";
+import { listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
+import { loadRepoFolders, repoFolders, syncRepoFoldersFile } from "./repo-folders.js";
+import { listWorkspaceProjects, projectRepairs } from "./workspace-projects.js";
 import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
 import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, bundledThemes, callerFor, needsBootstrap, runAdmin } from "./admin.js";
@@ -222,6 +224,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const app = Fastify({ logger: false, bodyLimit: DEFAULT_BODY_LIMIT });
   // Accepted work whose pull request never got an outcome is picked up once at start, not on a timer.
   if (resumePullRequests) app.addHook("onReady", async () => { void resumePublishing(db).catch((e) => console.error("[control-rod] pull request:", e)); });
+  // A drive that is not connected leaves its folder listed as unavailable; it never stops the API starting.
+  app.addHook("onReady", async () => { await loadRepoFolders(db).then(syncRepoFoldersFile).catch((e) => console.error("[control-rod] repo folders:", e instanceof Error ? e.message : "failed")); });
   const parseJson = app.getDefaultJsonParser("error", "error");
   app.removeContentTypeParser("application/json");
   app.addContentTypeParser("application/json", { parseAs: "buffer" }, (req, body, done) => {
@@ -503,6 +507,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const caller = await callerFor(db, await person(req));
     return listWorkspaceProjects(db, caller.orgId);
   });
+  /** Projects whose repository folder is missing, with the same-named repo found under a Repo folder. */
+  app.get("/workspace/projects/repairs", async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return projectRepairs(db, caller.orgId);
+  });
   app.post<{ Body: AdminCommandBody }>("/workspace/projects", async (req, reply) => {
     const proj = await executeAdminCommand(req, "project.workspace-create");
     return reply.code(201).send(proj);
@@ -523,6 +532,26 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const { text, sample_dir } = practiceCardText(cfg.root, cfg.practiceDir ?? defaultPracticeDir(), projectId);
     const capture = await createCapture(db, cfg, user, text, "web", "public");
     return reply.code(201).send({ project_id: projectId, sample_dir, capture });
+  });
+
+  /** The repositories under the Repo folders, most recently used first. */
+  app.get("/repos/local", async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return listLocalRepos(db, caller.orgId);
+  });
+  /** One task in one repository: its project's card in its own worktree. A repo with no project answers 409 so the browser can make it with a passkey and ask again. */
+  app.post<{ Body: Record<string, unknown> }>("/prompt", { ...asPerson, bodyLimit: CAPTURE_BODY_LIMIT }, async (req, reply) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    try {
+      const done = await submitPrompt({ db, cfg, user, orgId: caller.orgId, source: isCli(auth, req) ? "cli" : "web", held: () => checkoutsHeld(db) }, req.body);
+      return reply.code(201).send(done);
+    } catch (e) {
+      if (e instanceof ProjectNeedsPasskey) {
+        return reply.code(409).send({ code: e.code, message: e.message, change: teach(e.code).change, ...e.detail });
+      }
+      throw e;
+    }
   });
 
   /* ---- captures ---- */
@@ -877,6 +906,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post("/update-notice/check", async (req) => {
     await callerFor(db, await person(req));
     return (await opts.updateNotice?.check()) ?? null;
+  });
+  /** Repo folders: where the owner keeps git repositories, each by its real path, and whether it can be read now. */
+  app.get("/repo-folders", async (req) => {
+    await callerFor(db, await person(req));
+    return repoFolders();
   });
   /** First-run setup: which agents are seated and when to check with the person. */
   app.get("/setup", async (req) => {

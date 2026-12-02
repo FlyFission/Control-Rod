@@ -3,6 +3,7 @@ import type { Db, Tx } from "./db/index.js";
 import { highConsequence, needsOf } from "./authority.js";
 import { laneOf } from "./markings.js";
 import { Refusal } from "./refusal.js";
+import { currentCredential } from "./tenancy.js";
 import { resolveWorkspaceMode } from "./workspace-projects.js";
 import { captureTags } from "./workflow.js";
 
@@ -62,7 +63,7 @@ export interface SigningPolicy {
   assertion: { credential_id: string; authenticator_data: string; client_data_json: string; signature: string };
 }
 
-const ROUTINE_LANES = new Set(["public", "internal"]);
+export const ROUTINE_LANES: ReadonlySet<string> = new Set(["public", "internal"]);
 
 /** Checks a requested set of steps, filling any left out from the preset, or from Everything. */
 export function parseSteps(preset: unknown, steps: unknown): { preset: Preset | "custom"; steps: Record<SigningStep, StepMode> } {
@@ -155,6 +156,17 @@ export function modeFor(policy: SigningPolicy | null, kind: string): StepMode {
   if (kind === "accept-with-findings") return policy.steps.accept === "passkey" ? "passkey" : "click";
   if ((STEPS as readonly string[]).includes(kind)) return policy.steps[kind as SigningStep];
   return "passkey";
+}
+
+/**
+ * Whether a policy lets Control Rod release cards on its own right now: release is set to auto and
+ * the passkey that signed the policy is still a current, unrevoked credential. The one place this
+ * signer-validity rule lives; the release path and the prompt's forecast both use it.
+ */
+export async function policyReleasesNow(q: Db | Tx, policy: SigningPolicy | null): Promise<boolean> {
+  if (!policy || modeFor(policy, "release") !== "auto") return false;
+  const cred = await currentCredential(q, policy.assertion.credential_id);
+  return Boolean(cred && !cred.revoked);
 }
 
 /** What a decision made under a policy records about it, so the record stands on its own. */

@@ -181,3 +181,52 @@ export function checkMachine(d, { me = "controlrod" } = {}) {
   if (!agentsOk) notes.push(`Agent runs can't start on this machine yet (the rows above say why). \`${me} doctor --strict\` exits 1 until they can.`);
   return { lines, agentLines, notes, ok, agentsOk, blocking: problems.some((p) => p.blocking) };
 }
+
+const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const LOCAL_NAME = /^[A-Za-z0-9._-]+$/;
+/** The folder name a project's repository lives in (services/api/src/repos.ts localRepoName): `owner/name` is `name`. */
+const localRepoName = (repo) => (OWNER_REPO.test(repo) ? repo.split("/")[1].replace(/\.git$/i, "") : repo);
+/** services/api/src/repos.ts isSafeRepoIdentifier: a GitHub owner/name or a plain folder name, no hidden or dash-led parts. */
+const safeRepo = (repo) =>
+  Boolean(repo) && (OWNER_REPO.test(repo) || LOCAL_NAME.test(repo)) && repo.split("/").every((x) => x && x !== "." && x !== ".." && !x.startsWith(".") && !x.startsWith("-"));
+
+/**
+ * One warning row per project whose repository folder is missing: its workspace root (or the default
+ * one) plus the repository's folder name is not a folder. A warning only; it never changes the exit code.
+ * `projects` is what GET /workspace/projects lists; `folders` is the real paths of the Repo folders that can be read.
+ * Repointing a project is done under Repo folders in Setup (`folders add` never repoints); the command is only
+ * suggested when no Repo folder holds a same-named repository yet, and then only with a folder that exists.
+ */
+export function projectRepoRows(projects, { defaultRoot, isDir, home = "", me = "controlrod", folders = [] }) {
+  const rows = [];
+  for (const p of projects) {
+    if (!p.repo || !safeRepo(p.repo)) continue;
+    const root = (p.workspaceRoot || defaultRoot || "").replace(/^~(?=\/|$)/, home).replace(/(.)\/+$/, "$1");
+    if (!root) continue;
+    const path = `${root}/${localRepoName(p.repo)}`;
+    if (isDir(path)) continue;
+    const held = folders.some((f) => isDir(`${f.replace(/(.)\/+$/, "$1")}/${localRepoName(p.repo)}`));
+    const first = !held && isDir(root) ? ` (first add the folder that holds it, e.g. ${me} folders add ${root})` : "";
+    rows.push(`--    Project ${p.name}: its repository folder ${path} is missing. Repoint it under Repo folders in Setup.${first}`);
+  }
+  return rows;
+}
+
+/** The rows for the running app (`call` is the cards client). The default root falls back to what the app would use. */
+export async function projectRepoWarningRows(call, { isDir, env = {}, home = "", me = "controlrod" }) {
+  const projects = (await call("GET", "/workspace/projects")) ?? [];
+  let defaultRoot;
+  try {
+    defaultRoot = (await call("GET", "/repos"))?.workspace_root;
+  } catch {
+    // fall back below
+  }
+  defaultRoot ||= env.CONTROLROD_WORKSPACE_ROOT?.trim() || `${home}/projects`;
+  let folders = [];
+  try {
+    folders = ((await call("GET", "/repo-folders")) ?? []).filter((f) => f.available && !f.default).map((f) => f.real);
+  } catch {
+    // Without the list, the hint is simply kept.
+  }
+  return projectRepoRows(projects, { defaultRoot, isDir, home, me, folders });
+}

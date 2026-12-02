@@ -209,7 +209,20 @@ namespace WorkspaceProjects {
     status: "archived";
   }
 
+  /** A project whose local repository folder cannot be found, and where a repository of the same name was found under a Repo folder. */
+  model ProjectRepair {
+    project_id: string;
+    name: string;
+    repo: string;
+    /** Where the project expects the repository now. */
+    missing_path: string;
+    /** The same-named repository found directly under an available Repo folder, when there is one. */
+    suggested_path?: string;
+  }
+
   @get op list(): WorkspaceProject[] | Refused;
+  /** Projects whose repository folder is missing, with a suggested place when the same name is found under a Repo folder. Fixed with the signed command project.repoint. */
+  @route("/repairs") @get op repairs(): ProjectRepair[] | Refused;
   @post op create(@body body: CreateProject): {
     @statusCode _: 201;
     @body project: WorkspaceProject;
@@ -958,6 +971,69 @@ op recordSetup(@body body: AgentSetupRequest): AgentSetupView | Refused;
 @route("/setup/seats/{runtime}")
 @put
 op recordSeat(@path runtime: string, @body body: { seated: boolean }): AgentSetupView | Refused;
+
+/** A folder the owner named as where their git repositories live, by the path they typed and its real path. */
+model RepoFolder {
+  typed: string;
+  real: string;
+  /** False when the folder cannot be read right now, for example an external drive that is not connected. */
+  available: boolean;
+  /** True for the folder used while the owner has named none (CONTROLROD_WORKSPACE_ROOT, else ~/projects). It is not a saved entry. */
+  default?: boolean;
+}
+
+/** The Repo folders: agents only work inside these (plus a plain folder under the home folder). Changed with the signed command settings.repo-folders. */
+@route("/repo-folders")
+@get
+op repoFolders(): RepoFolder[];
+
+/** A git repository under a Repo folder, with the project last used for it. */
+model LocalRepo {
+  name: string;
+  /** The repository's real path. */
+  path: string;
+  /** The Repo folder holding it, as the owner typed it. */
+  folder: string;
+  /** The Repo folder's real path, for a request that must name the folder itself. */
+  folder_path: string;
+  available: boolean;
+  last_used_at?: string;
+  project_id?: string;
+  project_name?: string;
+  /** The runtime that writes this project's work. */
+  author?: string;
+  /** The runtime that checks it. */
+  checker?: string;
+}
+
+/** Git repositories one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
+@route("/repos/local")
+@get
+op localRepos(): LocalRepo[];
+
+model PromptRequest {
+  /** A path from the local repo list. */
+  repo_path: string;
+  text: string;
+}
+
+model PromptResult {
+  card_id: string;
+  project_id: string;
+  /** True when the project's signed policy is set to start cards on its own with a current signing passkey, and the card's lane is routine. Intake can still hold it for a person. */
+  expected_to_start: boolean;
+}
+
+/**
+ * One task in one repository: a card in that repository's most recently used project, in its own
+ * worktree. A repository with no project answers 409 project-needs-passkey with the project to make
+ * (repo_name, workspace_root, suggested); the browser makes it with the signed project.workspace-create
+ * and asks again. Clients should fill the signed create with the owner's saved author and checker defaults,
+ * not the suggested ones, which are only the fallback.
+ */
+@route("/prompt")
+@post
+op prompt(@body body: PromptRequest): PromptResult | Refused;
 
 /**
  * When Control Rod should stop and check with the person (ADR 0024 decision 7). The middle answer is

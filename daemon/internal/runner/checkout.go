@@ -149,7 +149,8 @@ func checkoutPrompt(ws *Workspace) string {
 
 // validateCheckoutHost is the daemon's own containment rule for a job-supplied binding. It does not
 // trust the API: the workspace root and checkout must sit in the home folder outside any dot folder
-// (the same rule the API applies to a workspace root), and neither may overlap the daemon's home,
+// (the same rule the API applies to a workspace root), or inside a repo folder the owner named in
+// the daemon's own repo-folders.json (never one a job supplies), and neither may overlap the daemon's home,
 // a CLI login location or a path the run's policy denies. Without this a checkout under ~/.ssh or
 // ~/.controlrod would turn a denied folder into the writable workspace.
 func validateCheckoutHost(b *CheckoutBinding, at SandboxPaths, p *SandboxPolicy) error {
@@ -160,13 +161,24 @@ func validateCheckoutHost(b *CheckoutBinding, at SandboxPaths, p *SandboxPolicy)
 	if real, err := filepath.EvalSymlinks(home); err == nil {
 		home = real
 	}
-	for _, path := range []string{b.Root, b.Path} {
-		rel, err := filepath.Rel(home, path)
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
-			return errors.New("checkout and workspace root must be inside the home folder")
+	// The folders the owner named, read from the daemon's own file on every check. Roots are held to
+	// the folder rule; the checkout inside a root is held by within(path, root) above.
+	var named []string
+	if at.DaemonHome != "" {
+		if f, err := loadRepoFolders(at.DaemonHome); err == nil {
+			named = usableRepoFolders(f, filepath.Clean(at.Home), home)
 		}
-		if first := strings.Split(rel, string(filepath.Separator))[0]; strings.HasPrefix(first, ".") {
-			return errors.New("checkout and workspace root cannot be inside a dot folder")
+	}
+	for i, path := range []string{b.Root, b.Path} {
+		rel, err := filepath.Rel(home, path)
+		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../") {
+			if first := strings.Split(rel, string(filepath.Separator))[0]; strings.HasPrefix(first, ".") {
+				return errors.New("checkout and workspace root cannot be inside a dot folder")
+			}
+			continue
+		}
+		if !insideRepoFolder(path, named, i == 0 || path == b.Root) {
+			return errors.New("checkout and workspace root must be inside the home folder")
 		}
 	}
 	// Paths that must not overlap the checkout or its root, in either direction.

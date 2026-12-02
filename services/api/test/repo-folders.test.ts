@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ADMIN_COMMANDS } from "../src/admin.js";
 import { Refusal } from "../src/refusal.js";
-import { checkRepoFolderEntry, clearRepoFolders, loadRepoFolders, repoFolders } from "../src/repo-folders.js";
+import { checkRepoFolderEntry, clearRepoFolders, loadRepoFolders, repoFolders, syncRepoFoldersFile } from "../src/repo-folders.js";
 import { defaultWorkspaceRoot, isDangerousWorktreeRemovalPath, resolveSafeWorkspaceRoot } from "../src/repos.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, signIn, startHarness } from "./harness.js";
 
@@ -24,6 +24,7 @@ const listed = async () => (await h.app.inject({ method: "GET", url: "/repo-fold
 
 let scratch: string; // stands in for the external drive: outside the (fake) home
 let home: string;
+let crHome: string;
 const saved = new Map<string, string | undefined>();
 
 beforeAll(async () => {
@@ -33,10 +34,12 @@ beforeAll(async () => {
 afterAll(async () => h?.stop());
 
 beforeEach(async () => {
-  for (const k of ["HOME", "CONTROLROD_WORKSPACE_ROOT"]) saved.set(k, process.env[k]);
+  for (const k of ["HOME", "CONTROLROD_HOME", "CONTROLROD_WORKSPACE_ROOT"]) saved.set(k, process.env[k]);
   scratch = realpathSync(mkdtempSync(join(tmpdir(), "cr-drive-")));
   home = realpathSync(mkdtempSync(join(tmpdir(), "cr-home-")));
   process.env.HOME = home;
+  crHome = join(scratch, "crhome");
+  process.env.CONTROLROD_HOME = crHome;
   delete process.env.CONTROLROD_WORKSPACE_ROOT;
   await h.db.query("delete from settings where key = 'repo_folders'").catch(() => undefined);
   clearRepoFolders();
@@ -154,5 +157,50 @@ describe("repo folders", () => {
     process.env.CONTROLROD_WORKSPACE_ROOT = join(home, "work");
     expect(await listed()).toEqual([{ typed: join(home, "work"), real: join(home, "work"), available: true }]);
     expect(defaultWorkspaceRoot()).toBe(join(home, "work"));
+  });
+
+  it("refuses entries however the case is spelled on a case-insensitive disk", () => {
+    if (process.platform !== "darwin") return;
+    const swapped = home.replace(/[a-z]/g, (c) => c.toUpperCase());
+    for (const e of ["/library", "/LIBRARY/Caches", "/SYSTEM", "/Usr/local", swapped, swapped.toLowerCase()]) {
+      expect(() => checkRepoFolderEntry(e), e).toThrow(Refusal);
+    }
+  });
+
+  it("lists a saved folder unavailable and grants nothing once it is replaced by a link", async () => {
+    const drive = join(scratch, "repos");
+    const other = join(scratch, "other");
+    mkdirSync(join(drive, "app"), { recursive: true });
+    mkdirSync(join(other, "app"), { recursive: true });
+    expect((await saveFolders([drive])).statusCode).toBe(200);
+    expect(resolveSafeWorkspaceRoot(join(drive, "app"))).toBe(join(drive, "app"));
+    renameSync(drive, `${drive}-moved`);
+    symlinkSync(other, drive);
+    expect((await listed())[0]).toMatchObject({ real: drive, available: false });
+    expect(() => resolveSafeWorkspaceRoot(join(drive, "app"))).toThrow(Refusal);
+    expect(() => resolveSafeWorkspaceRoot(drive)).toThrow(Refusal);
+  });
+
+  it("writes the list for the daemon, owner-only, and writes nothing for a refused save", async () => {
+    const file = join(crHome, "repo-folders.json");
+    expect((await saveFolders([scratch, "/"])).statusCode).toBe(400);
+    expect(existsSync(file)).toBe(false);
+    const drive = join(scratch, "repos");
+    mkdirSync(drive);
+    expect((await saveFolders([drive])).statusCode).toBe(200);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ version: 1, folders: [{ typed: drive, real: drive }] });
+  });
+
+  it("writes the file at startup when it is missing or different", async () => {
+    const drive = join(scratch, "repos");
+    mkdirSync(drive);
+    expect((await saveFolders([drive])).statusCode).toBe(200);
+    const file = join(crHome, "repo-folders.json");
+    rmSync(file);
+    clearRepoFolders();
+    await loadRepoFolders(h.db);
+    syncRepoFoldersFile();
+    expect(JSON.parse(readFileSync(file, "utf8")).folders).toEqual([{ typed: drive, real: drive }]);
   });
 });

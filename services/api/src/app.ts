@@ -46,7 +46,7 @@ import { sweepNeeded } from "./sweep-check.js";
 import { PRACTICE_RUNTIMES, practiceCardText, startPracticeProject, activePracticeProject, defaultPracticeDir } from "./practice.js";
 import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
-import { loadRepoFolders, repoFolders } from "./repo-folders.js";
+import { loadRepoFolders, repoFolders, syncRepoFoldersFile } from "./repo-folders.js";
 import { listWorkspaceProjects } from "./workspace-projects.js";
 import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
@@ -224,7 +224,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // Accepted work whose pull request never got an outcome is picked up once at start, not on a timer.
   if (resumePullRequests) app.addHook("onReady", async () => { void resumePublishing(db).catch((e) => console.error("[control-rod] pull request:", e)); });
   // A drive that is not connected leaves its folder listed as unavailable; it never stops the API starting.
-  app.addHook("onReady", async () => { await loadRepoFolders(db).catch((e) => console.error("[control-rod] repo folders:", e instanceof Error ? e.message : "failed")); });
+  app.addHook("onReady", async () => { await loadRepoFolders(db).then(syncRepoFoldersFile).catch((e) => console.error("[control-rod] repo folders:", e instanceof Error ? e.message : "failed")); });
   const parseJson = app.getDefaultJsonParser("error", "error");
   app.removeContentTypeParser("application/json");
   app.addContentTypeParser("application/json", { parseAs: "buffer" }, (req, body, done) => {

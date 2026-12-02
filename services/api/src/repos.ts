@@ -279,7 +279,7 @@ export function resolveSafeWorkspaceRoot(requested?: unknown): string {
   if (raw) {
     const homeExpanded = expandHomePath(raw, home);
     if (!homeExpanded) {
-      throw new Refusal(400, "invalid-workspace-root", "Workspace root must stay inside your home directory.");
+      throw new Refusal(400, "invalid-workspace-root", "Workspace root must be a folder inside your home directory or one of your Repo folders. Add the folder under Repo folders in Setup.");
     }
     expanded = homeExpanded;
   } else {
@@ -297,7 +297,7 @@ export function resolveSafeWorkspaceRoot(requested?: unknown): string {
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
     const inFolder = resolveInNamedFolder(expanded);
     if (inFolder !== null) return inFolder;
-    throw new Refusal(400, "invalid-workspace-root", `Workspace root must stay inside a folder under ${home}`);
+    throw new Refusal(400, "invalid-workspace-root", `Workspace root must be inside a folder under ${home} or one of your Repo folders. Add the folder under Repo folders in Setup.`);
   }
   const firstSegment = rel.split(sep)[0];
   if (!firstSegment || firstSegment.startsWith(".")) {

@@ -214,7 +214,7 @@ export const REASONS: Record<string, Reason> = {
   "invalid-repo": r("The repository name is not valid.", "Use owner/name for GitHub or a safe local folder name."),
   "invalid-branch": r("The branch name is not valid.", "Choose a valid Git branch name without '..' or trailing slashes."),
   "invalid-repo-folder": r("That folder cannot be a Repo folder: it was not found, or it is your home folder, the whole disk, a hidden folder or a system folder.", "Choose a folder that holds your repositories, such as ~/projects, and connect its drive first if it is on one."),
-  "invalid-workspace-root": r("The workspace root must stay inside the user's home directory.", "Choose a folder inside your home directory."),
+  "invalid-workspace-root": r("The workspace root must be a folder inside your home directory or one of your Repo folders.", "Choose a folder inside your home directory, or add its folder under Repo folders in Setup."),
   "invalid-repo-path": r("The repository path must stay inside the workspace root.", "Specify a repo_path inside the configured workspace root."),
   "invalid-worktree-path": r("Both worktree_path and repo_path are required.", "Provide both paths and retry."),
   "unsafe-worktree-path": r("Refusing to remove a protected or out-of-bounds directory.", "Target only a worktree directory inside the workspace root."),

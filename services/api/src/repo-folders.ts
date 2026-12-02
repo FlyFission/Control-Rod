@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Db, Tx } from "./db/index.js";
@@ -21,11 +21,24 @@ let saved: { typed: string; real: string }[] = [];
 
 const SYSTEM = ["/System", "/usr", "/bin", "/sbin", "/etc", "/private/etc", "/Library"];
 
+/** On-disk spelling (`/library` comes back as `/Library`). */
 function canonical(p: string): string {
   try {
-    return realpathSync(p);
+    return realpathSync.native(p);
   } catch {
     return resolve(p);
+  }
+}
+
+/** The default macOS volume ignores case, so `/library` is `/Library` there. */
+const fold = (p: string): string => (process.platform === "darwin" ? p.toLowerCase() : p);
+
+/** True when `real` is still the real path it was saved as (not since replaced by a link). */
+function stillReal(real: string): boolean {
+  try {
+    return realpathSync.native(real) === real;
+  } catch {
+    return false;
   }
 }
 
@@ -65,7 +78,7 @@ function defaultFolder(): RepoFolder {
 /** The folders as of now, in order. Availability is looked up on every call, so a drive coming back shows at once. */
 export function repoFolders(): RepoFolder[] {
   if (saved.length === 0) return [defaultFolder()];
-  return saved.map((f) => ({ ...f, available: existsSync(f.real) }));
+  return saved.map((f) => ({ ...f, available: stillReal(f.real) }));
 }
 
 /** The folders the owner named that can be read right now. The default folder is not one: it keeps today's in-home rule. */
@@ -112,13 +125,13 @@ export function checkRepoFolderEntry(typed: string): string {
     refuse(`${real} could not be read.`);
   }
   for (const p of new Set([expanded, real])) {
-    if (p === "/") refuse("A Repo folder cannot be the whole disk. Choose the folder that holds your repositories.");
+    if (fold(p) === "/") refuse("A Repo folder cannot be the whole disk. Choose the folder that holds your repositories.");
     if (p.split(sep).some((s) => s.startsWith("."))) refuse(`${p} is a hidden folder. Choose a folder whose name does not start with a dot.`);
     for (const home of homes) {
-      if (p === home) refuse("A Repo folder cannot be your whole home folder. Choose a folder inside it, such as ~/projects.");
-      if (relativeWithin(p, home) !== null) refuse(`${p} holds your home folder. Choose a folder that only holds repositories.`);
+      if (fold(p) === fold(home)) refuse("A Repo folder cannot be your whole home folder. Choose a folder inside it, such as ~/projects.");
+      if (relativeWithin(fold(p), fold(home)) !== null) refuse(`${p} holds your home folder. Choose a folder that only holds repositories.`);
     }
-    for (const s of SYSTEM) if (relativeWithin(s, p) !== null) refuse(`${p} is a system folder. Choose a folder that holds your repositories.`);
+    for (const s of SYSTEM) if (relativeWithin(fold(s), fold(p)) !== null) refuse(`${p} is a system folder. Choose a folder that holds your repositories.`);
   }
   return real;
 }
@@ -133,11 +146,43 @@ export async function saveRepoFolders(c: Tx, typedList: unknown): Promise<RepoFo
     next.push({ typed: (typed as string).trim(), real });
   }
   await c.query("insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value", [KEY, JSON.stringify(next)]);
-  afterCommit(c, () => { saved = next; });
+  afterCommit(c, () => {
+    saved = next;
+    try { writeRepoFoldersFile(next); } catch (e) { console.error("[control-rod] repo folders file:", e instanceof Error ? e.message : "failed"); }
+  });
   return next.map((f) => ({ ...f, available: true }));
 }
 
 /** Test seam: forget what was loaded. */
 export function clearRepoFolders(): void {
   saved = [];
+}
+
+/** Control Rod's own folder, as the server resolves it. */
+const controlRodHome = (): string => process.env.CONTROLROD_HOME ?? join(homedir(), ".controlrod");
+const fileBody = (list: { typed: string; real: string }[]): string =>
+  JSON.stringify({ version: 1, folders: list.map((f) => ({ typed: f.typed, real: f.real })) });
+
+/** The list for the daemon, which reads it itself: written to a temp file, then renamed over the old one. Owner-only. */
+function writeRepoFoldersFile(list: { typed: string; real: string }[]): void {
+  const dir = controlRodHome();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, "repo-folders.json");
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, fileBody(list), { mode: 0o600 });
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, path);
+}
+
+/** At start: when folders are saved and the file is missing or different, write it. Never throws. */
+export function syncRepoFoldersFile(): void {
+  if (saved.length === 0) return;
+  try {
+    const path = join(controlRodHome(), "repo-folders.json");
+    let current = "";
+    try { current = readFileSync(path, "utf8"); } catch { /* missing */ }
+    if (current !== fileBody(saved)) writeRepoFoldersFile(saved);
+  } catch (e) {
+    console.error("[control-rod] repo folders file:", e instanceof Error ? e.message : "failed");
+  }
 }

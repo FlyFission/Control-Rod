@@ -615,4 +615,26 @@ describe("signing policy on a project", () => {
     }
   });
 
+
+  it("under the owner's default, Balanced still releases on its own but accept needs the passkey", async () => {
+    expect((await signedAdmin("settings.default-signing-policy", { preset: "balanced" })).statusCode).toBe(200);
+    project = (await asOwner("POST", "/admin/commands/project.workspace-create", { payload: { name: "Follows default", mode: "software", lane: "internal" } })).json().id;
+    const id = await drafted("DEFAULT-BALANCED");
+    expect((await view(id)).package.status).toBe("released");
+    await authorAndCheck(id, "pass");
+    expect((await view(id)).package.status).toBe("in-verification");
+    expect((await asOwner("POST", `/packages/${id}/decisions`, { kind: "accept", package_revision: 0 })).statusCode).toBe(403);
+    expect((await actions(id)).find((a) => a.command === "accept")).toMatchObject({ step_mode: "passkey" });
+  });
+
+  it("does not rescue a project whose own policy's signer was revoked with a live default: every step is signed", async () => {
+    project = (await asOwner("POST", "/admin/commands/project.workspace-create", { payload: { name: "Own then revoked", mode: "software", lane: "internal" } })).json().id;
+    expect((await signedAdmin("project.set-signing-policy", { project_id: project, preset: "light" })).statusCode).toBe(200);
+    await h.admin.query("update projects set body = jsonb_set(body, '{signing_policy,assertion,credential_id}', '\"gone\"') where id = $1", [project]);
+    const id = await drafted("OWN-REVOKED");
+    // The default (Balanced, live) would release it; the project's own revoked policy still governs and releases nothing.
+    expect((await view(id)).package.status).toBe("draft");
+    expect((await actions(id)).find((a) => a.command === "release")).toMatchObject({ step_mode: "passkey" });
+  });
+
 });

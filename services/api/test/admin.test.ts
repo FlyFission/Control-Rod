@@ -130,6 +130,11 @@ describe("signatures", () => {
     const patch = (patchBody: Json) => h.app.inject({ method: "PATCH", url: `/workspace/projects/${id}`, headers: { cookie: ben, origin: ORIGIN }, payload: { payload: { project_id: id, patch: patchBody } } });
     expect((await patch({ lane: "nonsense" })).statusCode).toBe(400);
     expect((await patch({ lane: "internal" })).statusCode).toBe(403);
+    // Raising the lane is a press.
+    const low = (await unsigned(ben, "project.workspace-create", { name: "Raise me", lane: "internal" })).json().id;
+    const raised = await h.app.inject({ method: "PATCH", url: `/workspace/projects/${low}`, headers: { cookie: ben, origin: ORIGIN }, payload: { payload: { project_id: low, patch: { lane: "proprietary" } } } });
+    expect(raised.statusCode, raised.body).toBe(200);
+    expect(raised.json().lane).toBe("proprietary");
   });
 
   it("keeps the passkey on exactly the commands that protect approval, and takes a press on the rest", () => {

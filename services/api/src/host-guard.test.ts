@@ -26,8 +26,10 @@ describe("the dev origin in a built app (the list the write check and WebAuthn b
     if (prev === undefined) delete process.env.CONTROLROD_DEV;
     else process.env.CONTROLROD_DEV = prev;
   });
+  // A db that answers the one question /auth/logout asks, so a write that passes the origin check succeeds.
+  const db = { query: async () => ({ rows: [], rowCount: 0 }) } as unknown as Db;
   const build = () =>
-    buildApp({ db: {} as Db, root: process.cwd(), sweepSeconds: 0, publishPullRequests: false,
+    buildApp({ db, root: process.cwd(), sweepSeconds: 0, publishPullRequests: false,
       auth: { rpID: "localhost", rpName: "Control Rod", origins: ["http://localhost:5173"], daemonTokenHash: "0".repeat(64) } });
   const write = (app: ReturnType<typeof buildApp>) => app.inject({ method: "POST", url: "/auth/logout", headers: { origin: "http://localhost:5173" } });
 
@@ -48,7 +50,8 @@ describe("the dev origin in a built app (the list the write check and WebAuthn b
     const app = build();
     try {
       const res = await write(app);
-      expect(res.json().code).not.toBe("cross-origin");
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toMatchObject({ signed_in: false });
     } finally {
       await app.close();
     }

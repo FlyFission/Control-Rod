@@ -176,14 +176,14 @@ namespace WorkspaceProjects {
     ...OmitProperties<UpdateProject, "laneAgents">;
     laneAgents?: Record<string>;
 
-    /** What needs a passkey on routine cards, signed with the create. Ignored for Nuclear-grade. */
+    /** What needs a passkey on routine cards. Setting it needs a passkey assertion: a press that carries it is refused. Left out, the project follows the owner's signed default. Ignored for Nuclear-grade. */
     signing_preset?: "light" | "balanced" | "everything";
   }
 
-  /** The passkey challenge binds the payload through the project.workspace-create admin command. */
+  /** A press. A passkey assertion is needed only with a signing preset, and then it binds the payload through the project.workspace-create admin command. */
   model CreateProject {
     payload: CreateProjectPayload;
-    assertion: Record<unknown>;
+    assertion?: Record<unknown>;
   }
 
   model ArchiveProjectPayload {
@@ -195,16 +195,16 @@ namespace WorkspaceProjects {
     patch: UpdateProject;
   }
 
-  /** The project.workspace-update admin challenge binds the project ID and patch. */
+  /** A press. A patch that would set a signing policy is refused without an assertion, which binds the project ID and patch. */
   model SignedProjectUpdate {
     payload: UpdateProjectPayload;
-    assertion: Record<unknown>;
+    assertion?: Record<unknown>;
   }
 
-  /** The project.workspace-archive admin challenge binds the project ID. */
+  /** A press; a passkey assertion sent with it is still verified and recorded. */
   model SignedProjectArchive {
     payload: ArchiveProjectPayload;
-    assertion: Record<unknown>;
+    assertion?: Record<unknown>;
   }
 
   model ArchivedProject {
@@ -224,7 +224,7 @@ namespace WorkspaceProjects {
   }
 
   @get op list(): WorkspaceProject[] | Refused;
-  /** Projects whose repository folder is missing, with a suggested place when the same name is found under a Repo folder. Fixed with the signed command project.repoint. */
+  /** Projects whose repository folder is missing, with a suggested place when the same name is found under a Repo folder. Fixed with the project.repoint press. */
   @route("/repairs") @get op repairs(): ProjectRepair[] | Refused;
   @post op create(@body body: CreateProject): {
     @statusCode _: 201;
@@ -274,7 +274,7 @@ namespace Captures {
 /**
  * The practice project: a bundled sample project and two practice agents (a fixed routine inside the
  * daemon, with no model), so anyone can watch the whole loop without an account. The project itself is
- * made once with the signed project.practice-start command.
+ * made once with the project.practice-start press.
  */
 @route("/practice")
 namespace Practice {
@@ -987,7 +987,7 @@ model RepoFolder {
   default?: boolean;
 }
 
-/** The Repo folders: agents only work inside these (plus a plain folder under the home folder). Changed with the signed command settings.repo-folders. */
+/** The Repo folders: agents only work inside these (plus a plain folder under the home folder). Changed with the settings.repo-folders press. */
 @route("/repo-folders")
 @get
 op repoFolders(): RepoFolder[];
@@ -1032,8 +1032,8 @@ model PromptResult {
 /**
  * One task in one repository: a card in that repository's most recently used project, in its own
  * worktree. A repository with no project answers 409 project-needs-passkey with the project to make
- * (repo_name, workspace_root, suggested); the browser makes it with the signed project.workspace-create
- * and asks again. Clients should fill the signed create with the owner's saved author and checker defaults,
+ * (repo_name, workspace_root, suggested); the browser makes it with a project.workspace-create press
+ * and asks again. Clients should fill the create with the owner's saved author and checker defaults,
  * not the suggested ones, which are only the fallback.
  */
 @route("/prompt")

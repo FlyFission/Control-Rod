@@ -5441,7 +5441,7 @@
     "/prompt": {
       "post": {
         "operationId": "prompt",
-        "description": "One task in one repository: a card in that repository's most recently used project, in its own\nworktree. A repository with no project answers 409 project-needs-passkey with the project to make\n(repo_name, workspace_root, suggested); the browser makes it with the signed project.workspace-create\nand asks again. Clients should fill the signed create with the owner's saved author and checker defaults,\nnot the suggested ones, which are only the fallback.",
+        "description": "One task in one repository: a card in that repository's most recently used project, in its own\nworktree. A repository with no project answers 409 project-needs-passkey with the project to make\n(repo_name, workspace_root, suggested); the browser makes it with a project.workspace-create press\nand asks again. Clients should fill the create with the owner's saved author and checker defaults,\nnot the suggested ones, which are only the fallback.",
         "parameters": [],
         "responses": {
           "200": {
@@ -5883,7 +5883,7 @@
     "/repo-folders": {
       "get": {
         "operationId": "repoFolders",
-        "description": "The Repo folders: agents only work inside these (plus a plain folder under the home folder). Changed with the signed command settings.repo-folders.",
+        "description": "The Repo folders: agents only work inside these (plus a plain folder under the home folder). Changed with the settings.repo-folders press.",
         "parameters": [],
         "responses": {
           "200": {
@@ -8498,7 +8498,7 @@
     "/workspace/projects/repairs": {
       "get": {
         "operationId": "WorkspaceProjects_repairs",
-        "description": "Projects whose repository folder is missing, with a suggested place when the same name is found under a Repo folder. Fixed with the signed command project.repoint.",
+        "description": "Projects whose repository folder is missing, with a suggested place when the same name is found under a Repo folder. Fixed with the project.repoint press.",
         "parameters": [],
         "responses": {
           "200": {
@@ -16727,8 +16727,7 @@
       "WorkspaceProjects.CreateProject": {
         "type": "object",
         "required": [
-          "payload",
-          "assertion"
+          "payload"
         ],
         "properties": {
           "payload": {
@@ -16739,7 +16738,7 @@
             "additionalProperties": {}
           }
         },
-        "description": "The passkey challenge binds the payload through the project.workspace-create admin command."
+        "description": "A press. A passkey assertion is needed only with a signing preset, and then it binds the payload through the project.workspace-create admin command."
       },
       "WorkspaceProjects.CreateProjectPayload": {
         "type": "object",
@@ -16804,7 +16803,7 @@
               "balanced",
               "everything"
             ],
-            "description": "What needs a passkey on routine cards, signed with the create. Ignored for Nuclear-grade."
+            "description": "What needs a passkey on routine cards. Setting it needs a passkey assertion: a press that carries it is refused. Left out, the project follows the owner's signed default. Ignored for Nuclear-grade."
           }
         }
       },
@@ -16859,8 +16858,7 @@
       "WorkspaceProjects.SignedProjectArchive": {
         "type": "object",
         "required": [
-          "payload",
-          "assertion"
+          "payload"
         ],
         "properties": {
           "payload": {
@@ -16871,13 +16869,12 @@
             "additionalProperties": {}
           }
         },
-        "description": "The project.workspace-archive admin challenge binds the project ID."
+        "description": "A press; a passkey assertion sent with it is still verified and recorded."
       },
       "WorkspaceProjects.SignedProjectUpdate": {
         "type": "object",
         "required": [
-          "payload",
-          "assertion"
+          "payload"
         ],
         "properties": {
           "payload": {
@@ -16888,7 +16885,7 @@
             "additionalProperties": {}
           }
         },
-        "description": "The project.workspace-update admin challenge binds the project ID and patch."
+        "description": "A press. A patch that would set a signing policy is refused without an assertion, which binds the project ID and patch."
       },
       "WorkspaceProjects.UpdateProject": {
         "type": "object",

@@ -1,0 +1,23 @@
+document CSP header: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
+first page text: CONTROL ROOM ACCESS // PASSKEY AUTH | Control Rod | Set up this machine | Control Rod runs here for one person. Register a passkey; it signs every decision you make. | Your name | Setup code | Control Rod printed it in the terminal when it started. It is also in the file setup-code in Control Rod's folder (~
+after register: Skip to content | Control Rod | + New change | PROJECTS | + | All Software | WORK | Today | Board | Inbox | Plant | Control room | Packages | AUDIT | ▸ | CONTROL / SETUP | ▾ | Setup | Workflow | Age
+/              violations: 0  | text: Skip to content Control Rod + New change PROJECTS + All Software WORK 
+/inbox         violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+/plant         violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+/floor         violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+/packages      violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+/registers     violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+/snapshots     violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+/today         violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+/setup         violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+/workflow      violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+/agents        violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+/usage         violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+/control-room  violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+/records       violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+/policies      violations: 0  | text: Skip to content Control Rod + New change C PROJECTS + All Software WOR
+negative control (injected inline script) violations: [ 'script-src-elem | inline | :1' ]
+console CSP messages: 1 [
+  "Executing inline script violates the following Content Security Policy directive 'script-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-5utyMr5Fwk2awCWa/nO059DiJR7lTNHUL9a2t5bdxqE='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked."
+]
+failed requests: []

@@ -39,7 +39,13 @@ import { saveRepoFolders } from "./repo-folders.js";
  * Keys a workspace-update press may not carry: they would set or change a signing policy, autonomy or
  * who may approve. They take a valid passkey assertion or the request is refused.
  */
-const topRank = (lanes: unknown): number => Array.isArray(lanes) ? Math.max(-1, ...lanes.map((l) => LANE_ORDER.indexOf(l as never))) : -1;
+/** The lane a new workspace project starts at; creating one below it widens where its data may go. */
+const FLOOR_LANE = "internal";
+const laneOf = (v: unknown): string | undefined => {
+  if (v === undefined) return undefined;
+  if (!isLane(v)) throw new Refusal(400, "invalid", `lane must be one of ${LANE_ORDER.join(", ")}`);
+  return v;
+};
 const LOWERING = "Lowering a data lane changes where data may go, so it is signed with your passkey";
 
 const POLICY_KEYS = new Set(["signing_preset", "signing_policy", "autonomy_level", "approvers"]);
@@ -470,11 +476,15 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     catalog: "admin.project-create", signature: "press-or-sign", need: "administrator",
     // A press makes the project. A signing preset in the same request is a policy, so it needs the
     // passkey: the signature over the create also signs the preset.
-    run: (c, caller, p, ctx) => !ctx.assertion && p.signing_preset !== undefined
-      ? Promise.reject(new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey"))
-      : createWorkspaceProject(c, caller, p, ctx.assertion
+    run: async (c, caller, p, ctx) => {
+      if (!ctx.assertion && p.signing_preset !== undefined) throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
+      // A project made below the starting lane widens where its data may go, like lowering one.
+      const lane = laneOf(p.lane);
+      if (!ctx.assertion && lane && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(FLOOR_LANE)) throw new Refusal(403, "signature-required", LOWERING);
+      return createWorkspaceProject(c, caller, p, ctx.assertion
       ? { subject: adminSubject("project.workspace-create", caller, p), assertion: ctx.assertion, ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}) }
-      : undefined),
+      : undefined);
+    },
   },
 
   "project.practice-start": {
@@ -499,14 +509,15 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
         throw new Refusal(400, "invalid", "A workspace project update needs a patch object");
       }
-      if (!ctx.assertion && Object.keys(patch).some((k) => POLICY_KEYS.has(k))) {
-        throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
+      if (Object.keys(patch).some((k) => POLICY_KEYS.has(k))) {
+        throw new Refusal(400, "invalid", "A project update does not set a signing policy or autonomy. Use project.set-signing-policy or project.set-autonomy, signed with your passkey.");
       }
       // Lowering the default data lane widens where new cards' data may go: a passkey over the request.
-      const lane = (patch as Record<string, unknown>).lane;
-      if (!ctx.assertion && isLane(lane)) {
+      // An unknown lane is refused outright, never read as the default. Compared with the stored lane in this transaction.
+      const lane = laneOf((patch as Record<string, unknown>).lane);
+      if (!ctx.assertion && lane) {
         const current = await projectDefaultLane(c, caller.orgId, id);
-        if (current && LANE_ORDER.indexOf(lane) < LANE_ORDER.indexOf(current)) throw new Refusal(403, "signature-required", LOWERING);
+        if (current && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(current)) throw new Refusal(403, "signature-required", LOWERING);
       }
       return updateWorkspaceProject(c, caller, id, patch as Record<string, unknown>);
     },
@@ -575,12 +586,13 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "project.update": {
     label: "Update a project",
-    catalog: "admin.project-update", signature: "press-or-sign", need: "administrator",
-    async run(c, caller, p, ctx) {
+    // Signed: it can change a project's QA overlays and context profile, which is what makes a project
+    // Nuclear-grade, so it can change which approval floor applies.
+    catalog: "admin.project-update-signed", signature: "direct", need: "administrator",
+    async run(c, caller, p) {
       const id = str(p, "project_id")!;
       const r = await c.query<{ body: Record<string, unknown> }>("select body from projects where id = $1 and org_id = $2 for update", [id, caller.orgId]);
       if (!r.rows[0]) throw new Refusal(404, "not-found", "No such project");
-      if (!ctx.assertion && p.lanes !== undefined && topRank(p.lanes) < topRank(r.rows[0].body.lanes)) throw new Refusal(403, "signature-required", LOWERING);
       const next = { ...r.rows[0].body };
       for (const k of ["name", "default_rigor", "default_context_profile", "default_workflow", "lanes", "qa_overlays"]) if (p[k] !== undefined) next[k] = p[k];
       if (p.work_lanes !== undefined) next.work_lanes = resolveChoice(p.work_lanes);

@@ -49,6 +49,7 @@ checks the static rules and that this catalog matches the commands executed.
 | `admin.delegation-revoke` | member | none | Revoke delegation | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.project-create` | member | none | Create project | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.project-update` | member | none | Set mode, default rigor, lanes, overlays | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.project-update-signed` | member | direct | Set mode, default rigor, lanes, overlays | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.project-set-autonomy` | member | direct | Set autonomy level | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.project-set-signing-policy` | member | direct | Choose what needs a passkey | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
 | `admin.default-signing-policy` | member | direct | Choose the default for what needs a passkey | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |

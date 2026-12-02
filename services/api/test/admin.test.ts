@@ -106,26 +106,41 @@ describe("signatures", () => {
     expect(kept.statusCode, kept.body).toBe(200);
   });
 
-  it("lowering a generic project's lanes needs a passkey too", async () => {
-    const base = { name: "Generic floor", mode: "software", default_rigor: "standard", lanes: ["proprietary"], qa_overlays: [] };
-    const made = await unsigned(ben, "project.create", base);
+  it("project.update stays signed: it can drop the QA overlays that make a project Nuclear-grade", async () => {
+    const made = await signed(ben, benKey, "project.create", { name: "Overlay floor", mode: "software", default_rigor: "standard", lanes: ["internal"], qa_overlays: ["nuclear-grade"] });
     expect(made.statusCode, made.body).toBe(200);
     const id = made.json().id;
-    const refused = await unsigned(ben, "project.update", { project_id: id, lanes: ["internal"] });
+    const refused = await unsigned(ben, "project.update", { project_id: id, qa_overlays: [] });
     expect(refused.statusCode).toBe(403);
     expect(refused.json().code).toBe("signature-required");
-    expect((await unsigned(ben, "project.update", { project_id: id, lanes: ["restricted"], name: "Generic floor 2" })).statusCode).toBe(200);
+    expect((await signed(ben, benKey, "project.update", { project_id: id, name: "Overlay floor 2" })).statusCode).toBe(200);
+  });
+
+  it("refuses an unknown lane outright, and makes a project below the starting lane only with a passkey", async () => {
+    const bad = await unsigned(ben, "project.workspace-create", { name: "Bad lane", lane: "x" });
+    expect(bad.statusCode).toBe(400);
+    const low = await unsigned(ben, "project.workspace-create", { name: "Public by press", lane: "public" });
+    expect(low.statusCode).toBe(403);
+    expect(low.json().code).toBe("signature-required");
+    const okPress = await unsigned(ben, "project.workspace-create", { name: "Internal by press", lane: "internal" });
+    expect(okPress.statusCode, okPress.body).toBe(200);
+    const okSigned = await signed(ben, benKey, "project.workspace-create", { name: "Public signed", lane: "public" });
+    expect(okSigned.statusCode, okSigned.body).toBe(200);
+    const id = (await unsigned(ben, "project.workspace-create", { name: "Floor", lane: "restricted" })).json().id;
+    const patch = (patchBody: Json) => h.app.inject({ method: "PATCH", url: `/workspace/projects/${id}`, headers: { cookie: ben, origin: ORIGIN }, payload: { payload: { project_id: id, patch: patchBody } } });
+    expect((await patch({ lane: "nonsense" })).statusCode).toBe(400);
+    expect((await patch({ lane: "internal" })).statusCode).toBe(403);
   });
 
   it("keeps the passkey on exactly the commands that protect approval, and takes a press on the rest", () => {
     const by = (sig: string) => Object.entries(ADMIN_COMMANDS).filter(([, c]) => c.signature === sig).map(([n]) => n).sort();
     expect(by("press-or-sign")).toEqual([
-      "budget.set", "delegation.revoke", "member.remove", "member.suspend", "project.create", "project.practice-start", "project.repoint", "project.update",
+      "budget.set", "delegation.revoke", "member.remove", "member.suspend", "project.create", "project.practice-start", "project.repoint",
       "project.workspace-archive", "project.workspace-create", "project.workspace-update", "repo.bind", "repo.unbind", "scram.pull", "settings.repo-folders",
     ]);
     expect(by("direct")).toEqual([
       "chain.seal", "credential.revoke", "daemon.enroll-key", "daemon.retire-key", "delegation.create", "marking.approve-declassification", "member.enroll",
-      "member.invite", "member.reactivate", "org.create", "policy.approve", "project.set-autonomy", "project.set-signing-policy", "qualification.issue",
+      "member.invite", "member.reactivate", "org.create", "policy.approve", "project.set-autonomy", "project.set-signing-policy", "project.update", "qualification.issue",
       "qualification.revoke", "runtime.pin", "runtime.rollback", "scram.restart", "scram.review", "settings.default-signing-policy",
     ]);
   });
@@ -148,8 +163,7 @@ describe("signatures", () => {
       method: "PATCH", url: `/workspace/projects/${id}`, headers: { cookie: ben, origin: ORIGIN },
       payload: { payload: { project_id: id, patch: { signing_preset: "light" } } },
     });
-    expect(patched.statusCode).toBe(403);
-    expect(patched.json().code).toBe("signature-required");
+    expect(patched.statusCode).toBe(400);
   });
 
   it("refuses a signature over a different payload", async () => {
@@ -209,7 +223,7 @@ describe("commands", () => {
     expect(created.statusCode, created.body).toBe(201);
     const { id } = created.json();
     expect(created.json()).toMatchObject({ ...payload, status: "active" });
-    const audit = await h.db.query("select body->'data' as data from events where body->>'type' = 'admin.command' and body->>'subject' = 'project.workspace-create' and body->'data' ? 'subject_digest'");
+    const audit = await h.db.query("select body->'data' as data from events where body->>'type' = 'admin.command' and body->>'subject' = 'project.workspace-create' and body->'data'->>'subject_digest' = $1", [options.json().subject_digest.value]);
     expect(audit.rows[0]?.data).toMatchObject({ signature: "direct", subject_digest: options.json().subject_digest.value });
 
     const otherOrg = "org_workspace-fixture";
@@ -321,8 +335,8 @@ describe("commands", () => {
     expect(repo.statusCode, repo.body).toBe(200);
     expect(repo.json().repo).toBe("elsewhere");
     const policy = await press({ signing_preset: "light" });
-    expect(policy.statusCode, policy.body).toBe(403);
-    expect(policy.json().code).toBe("signature-required");
+    expect(policy.statusCode, policy.body).toBe(400);
+    expect(policy.json().message).toMatch(/project\.set-signing-policy/);
   });
 
   it("turns the install from the lockfile off and on with a press, and leaves it on by default", async () => {

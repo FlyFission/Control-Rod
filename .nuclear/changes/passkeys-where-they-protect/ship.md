@@ -1,6 +1,6 @@
 # Ship: Passkeys only where they protect approval
 
-Release decision: **pending the owner's sign-off** (see Signature below). Do not merge before it is recorded.
+Release decision: **approved by the owner** on 2026-12-02 (see Signature below); merge once CI is green.
 
 - Rollback: revert the merge. No migration. A signed default policy stays as a `settings` row (`default_signing_policy:<org>`) and is ignored by the older code.
 - Monitoring after merge: the first week of use. A step that asks for a passkey where a press was expected, or the reverse, is the signal.
@@ -13,7 +13,11 @@ Release decision: **pending the owner's sign-off** (see Signature below). Do not
 
 | Field | Entry |
 |---|---|
-| Decision | Pending. |
+| Decision | **Approved.** Merge of pull request #283 with its trust-surface changes. Recorded by the agent (Claude); not the owner's signature. |
+| Question | "Sign-off for PR #283 (passkeys only where they protect approval: sign in once for 90 days, one signed default policy, accepting work keeps the passkey, setup becomes a click), at head 254f3a59. It changes these trust surfaces: services/api/src/auth.ts (sessions last 90 days and extend with use; 'sign out everywhere'; the dev-only localhost:5173 origin needs CONTROLROD_DEV=1); spec/api.tsp and spec/generated/openapi/openapi.json (additive: the sign-out-everywhere route, the effective policy on each project, and the passkey becoming optional on setup commands); scripts/lib/cards.mjs and scripts/test/prompt-cli.test.mjs (one message: 'one press' instead of 'one passkey tap'). Fable and Codex reviewed it independently over four fix rounds, and CI is green. Two limits are written down: a repository's lane isn't tracked across projects, and drafts waiting before you first sign the default need one manual start. Do you sign off on merging #283 as it stands at 254f3a59?" |
+| Answer | "Yes, sign off and merge" (option chosen in the owner's chat with the agent) |
+| When and where | 2026-12-02 about 3:26 PM America/New_York (UTC-05:00), the owner's Claude Code session with the agent |
+| Head when asked | `254f3a59` |
 
 ## Required links
 

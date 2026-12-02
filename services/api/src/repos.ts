@@ -103,6 +103,11 @@ const GH_NETWORK_ALLOWLIST_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["protocol.git.allow", "always"],
 ];
 
+/** The local folder name a repository lives in: the name part of a GitHub `owner/name` (without `.git`), or the folder name itself. */
+export function localRepoName(repo: string): string {
+  return SAFE_OWNER_REPO.test(repo) ? repo.split("/")[1]!.replace(/\.git$/i, "") : repo;
+}
+
 /** Validates a GitHub `owner/name` or local repository folder identifier. */
 export function isSafeRepoIdentifier(repo: string): boolean {
   if (!repo) return false;
@@ -324,6 +329,13 @@ function resolveInNamedFolder(expanded: string): string | null {
     throw new Refusal(400, "invalid-workspace-root", "Workspace root cannot point to a hidden dot-folder.");
   }
   return resolveWithoutSymlinks(join(folder.real, rel), folder.real);
+}
+
+/** A workspace root as written, with ~ expanded and no safety checks: where a project looks even when that place is not allowed right now (for example an unplugged drive). */
+export function unresolvedWorkspaceRoot(requested?: string): string {
+  const raw = requested?.trim();
+  if (!raw) return defaultWorkspaceRoot();
+  return expandHomePath(raw, canonicalPathOrResolve(homedir())) ?? raw;
 }
 
 function normalizeGithubOwnerRepoPath(rawPath: string): string | null {
@@ -1610,7 +1622,7 @@ function parseMaterializeRequest(rawBody: unknown): MaterializeContext {
   const mode: WorkspaceMode = body.mode ?? "software";
   const workspaceRoot = resolveSafeWorkspaceRoot(body.workspace_root);
   const isGithub = SAFE_OWNER_REPO.test(repo);
-  const repoName = isGithub ? repo.split("/")[1]!.replace(/\.git$/i, "") : repo;
+  const repoName = localRepoName(repo);
   const baseCloneDir = join(workspaceRoot, repoName);
 
   return {

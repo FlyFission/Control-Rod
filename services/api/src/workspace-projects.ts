@@ -6,9 +6,8 @@ import type { Caller } from "./admin.js";
 import { checkSchema, createProject, type DataLane } from "./tenancy.js";
 import { Refusal } from "./refusal.js";
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
-import { defaultWorkspaceRoot, isContainedIn, isSafeRepoIdentifier, resolveSafeWorkspaceRoot } from "./repos.js";
+import { isContainedIn, isSafeRepoIdentifier, localRepoName, resolveSafeWorkspaceRoot, unresolvedWorkspaceRoot } from "./repos.js";
 import { repoFolders } from "./repo-folders.js";
 import { type WorkLaneSet, laneSetOf, proposePreset, resolveChoice } from "./work-lanes.js";
 import { refusePracticePick } from "./practice.js";
@@ -454,24 +453,25 @@ const isDirectory = (p: string): boolean => {
 
 /**
  * Projects whose local repository folder cannot be found: the workspace root plus the repo name is not
- * a folder. A name found directly under an available Repo folder is suggested. GitHub names are not
- * local folders, so they are never listed.
+ * a folder. A name found directly under an available Repo folder is suggested. A GitHub owner/name is looked for by its
+ * name part, the folder the app clones or finds it in.
  */
 export async function projectRepairs(db: Db, orgId: string): Promise<ProjectRepair[]> {
   const out: ProjectRepair[] = [];
   const folders = repoFolders().filter((f) => f.available);
   for (const p of await listWorkspaceProjects(db, orgId)) {
-    if (!p.repo || p.repo.includes("/") || !isSafeRepoIdentifier(p.repo)) continue;
+    if (!p.repo || !isSafeRepoIdentifier(p.repo)) continue;
+    const name = localRepoName(p.repo);
     let root: string;
     try {
       root = resolveSafeWorkspaceRoot(p.workspaceRoot || undefined);
     } catch {
-      root = p.workspaceRoot ? p.workspaceRoot.replace(/^~(?=\/|$)/, homedir()) : defaultWorkspaceRoot();
+      root = unresolvedWorkspaceRoot(p.workspaceRoot);
     }
-    const missing = join(root, p.repo);
+    const missing = join(root, name);
     if (isDirectory(missing)) continue;
-    const found = folders.map((f) => join(f.real, p.repo)).find((c) => isDirectory(c));
-    out.push({ project_id: p.id, name: p.name, repo: p.repo, missing_path: missing, ...(found ? { suggested_path: found } : {}) });
+    const found = folders.map((f) => join(f.real, name)).find((c) => isDirectory(c));
+    out.push({ project_id: p.id, name: p.name, repo: name, missing_path: missing, ...(found ? { suggested_path: found } : {}) });
   }
   return out;
 }
@@ -488,9 +488,13 @@ export async function repointWorkspaceProject(c: Tx, caller: Caller, projectId: 
   }
   const map = await readPrefsMap(c, caller.orgId);
   const current = mergePrefs(map[projectId]);
+  if (!current.repo || !isSafeRepoIdentifier(current.repo)) {
+    throw new Refusal(409, "repo-not-found", "This project has no repository named. Set one on the project first.");
+  }
+  const name = localRepoName(current.repo);
   const root = resolveSafeWorkspaceRoot(workspaceRoot);
-  if (!current.repo || current.repo.includes("/") || !isSafeRepoIdentifier(current.repo) || !isDirectory(join(root, current.repo))) {
-    throw new Refusal(404, "repo-not-found", `${join(root, current.repo)} was not found. Choose the folder that holds ${current.repo || "the repository"}.`);
+  if (!isDirectory(join(root, name))) {
+    throw new Refusal(404, "repo-not-found", `${join(root, name)} was not found. Choose the folder that holds ${name}.`);
   }
   map[projectId] = mergePrefs({ ...current, workspaceRoot: root });
   await writePrefsMap(c, caller.orgId, map);

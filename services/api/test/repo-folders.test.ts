@@ -264,4 +264,18 @@ describe("repairing a project whose repo folder is missing", () => {
     const ev = await h.db.query("select 1 from events where body->>'type' = 'project.updated' and body->>'subject' = $1", [id]);
     expect(ev.rowCount).toBeGreaterThan(0);
   });
+
+  it("repairs a GitHub owner/name project by its folder name", async () => {
+    const drive = join(scratch, "repos");
+    mkdirSync(join(drive, "Control-Rod", ".git"), { recursive: true });
+    expect((await saveFolders([drive])).statusCode).toBe(200);
+    mkdirSync(join(home, "projects"), { recursive: true });
+    const id = await projectWith("FlyFission/Control-Rod", join(home, "projects"));
+
+    const list = (await getJson("/workspace/projects/repairs")).json() as { project_id: string; repo: string; missing_path: string; suggested_path?: string }[];
+    expect(list.find((x) => x.project_id === id)).toMatchObject({ repo: "Control-Rod", missing_path: join(home, "projects", "Control-Rod"), suggested_path: join(drive, "Control-Rod") });
+    const ok = await signed("project.repoint", { project_id: id, workspace_root: drive });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(((await getJson("/workspace/projects/repairs")).json() as { project_id: string }[]).find((x) => x.project_id === id)).toBeUndefined();
+  });
 });

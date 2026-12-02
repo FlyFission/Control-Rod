@@ -70,7 +70,11 @@ const checks = await page.evaluate(() => {
   const q = (s) => document.querySelector(s);
   const docx = q(".docx-view");
   const h = docx?.querySelector("p, h1, [class*='Heading']");
-  const heading = [...(docx?.querySelectorAll("p")  ?? [])].find((p) => p.textContent.trim() === "Styled heading");
+  const heading = (() => {
+    const w = document.createTreeWalker(docx ?? document.body, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) if (n.textContent.trim() === "Styled heading") return n.parentElement;
+    return null;
+  })();
   return {
     docxText: docx?.innerText?.slice(0, 80),
     docxStyleElements: docx?.querySelectorAll("style").length,
@@ -86,8 +90,27 @@ const checks = await page.evaluate(() => {
 console.log("map header:", await page.locator(".geomap").first().locator("xpath=..").innerText().catch((e) => String(e)));
 console.log("viewer checks:", JSON.stringify(checks));
 console.log("tile responses:", JSON.stringify(tiles.slice(0, 6)), "count", tiles.length);
-console.log("violations:", JSON.stringify(await page.evaluate(() => window.__csp.splice(0))));
+const violations = await page.evaluate(() => window.__csp.splice(0));
+console.log("violations:", JSON.stringify(violations));
 console.log("console CSP messages:", consoleCsp.length, consoleCsp.slice(0, 5));
 console.log("failed requests:", failed.filter((f) => !/ERR_ABORTED/.test(f)).slice(0, 10));
+// Assertions. EXPECT=new: the policy in force, nothing may be blocked and every viewer must have drawn.
+// EXPECT=old: the negative control under the earlier policy, which must raise violations.
+const expectMode = process.env.EXPECT ?? "new";
+const fails = [];
+const need = (ok, what) => { if (!ok) fails.push(what); };
+need(checks.docxText?.includes("Styled heading"), "DOCX text drawn");
+need(checks.pdfCanvases > 0 && checks.pdfTextLayer?.includes("Hello PDF viewer"), "PDF drawn");
+need(checks.codeTokens > 0, "code tokens drawn");
+need(checks.leafletMap, "map drawn");
+if (expectMode === "new") {
+  need(checks.docxHeadingColor === "rgb(192, 0, 0)", `DOCX heading style applied (got ${checks.docxHeadingColor})`);
+  need(checks.leafletTilesLoaded > 0, "map tiles loaded");
+  need(violations.length === 0, `no CSP violations (got ${violations.length})`);
+  need(consoleCsp.length === 0, "no CSP console messages");
+} else {
+  need(violations.length > 0, "negative control raised CSP violations");
+}
+console.log(fails.length ? `ASSERT FAIL (${expectMode}): ${fails.join("; ")}` : `ASSERT OK (${expectMode})`);
 await browser.close();
-process.exit(0);
+process.exit(fails.length ? 1 : 0);

@@ -14,6 +14,8 @@
 | Which policy governs a project is told to the web | `effectiveSigning`, `effective_signing` on the project list; `projectSteps`, `signingSource` | default-signing-policy.test.ts "tells the web which policy governs each project"; signing.test.tsx |
 | The default never lets an agent check its own vendor's work | `governingPolicy` `ownOnly`, `policySameAgentCheck` | default-signing-policy.test.ts "lets a project's own policy beat the install default, and the default never lets an agent check its own vendor's work" |
 | Lowering or creating below the standard lane needs a passkey | `laneOf`, `FLOOR_LANE` | admin.test.ts "refuses an unknown lane outright, and makes a project below the starting lane only with a passkey"; signing-default.test.tsx |
+| A project below its repository's lane needs a passkey | `laneFloorForRepo`, `requireLaneForRepo` in create, update, repoint | repo-folders.test.ts "a project that shares a repository with a higher-lane project needs a passkey to start or move onto it" |
+| The signed default can be audited | version row keyed by policy id and version, with the signed payload | default-signing-policy.test.ts "keeps each signed version with the exact payload the passkey signed, so its subject can be recomputed" |
 | Owner sets the default once | `DefaultSigningSettings` | default-signing-settings.test.tsx |
 
 ## Required links

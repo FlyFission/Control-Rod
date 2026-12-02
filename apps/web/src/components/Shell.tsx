@@ -37,7 +37,7 @@ import { readString, writeString } from "../lib/storage.js";
 import { PHONE_QUERY, useMedia } from "../lib/useMedia.js";
 import { SidePanelProvider, SidePanelSlot, useSidePanelHost } from "./SidePanel.js";
 import { CardPanelContext, type CardOpen } from "./CardPanel.js";
-import { NewWorkContext } from "../lib/newWork.js";
+import { NewWorkContext, type NewWorkPrefill } from "../lib/newWork.js";
 import { BoardReviewDrawer } from "../features/board/BoardReviewDrawer.js";
 import { SIDE_MAX_PX, SIDE_MIN_PX, loadSideWidth, saveSideWidth } from "../lib/sidePanelLayout.js";
 import { Group, Panel, Separator, usePanelRef, type PanelSize } from "react-resizable-panels";
@@ -354,6 +354,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   const live = useLiveStatus();
   const [palette, setPalette] = useState(false);
   const [newWorkOpen, setNewWorkOpen] = useState(false);
+  const [newWorkPrefill, setNewWorkPrefill] = useState<NewWorkPrefill | undefined>(undefined);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(loadCollapsedGroups);
   function toggleGroup(group: PlaceGroup) {
@@ -531,8 +532,10 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   const newLocked = useRef(false);
   newLocked.current = newLock.locked;
   // The one way a page opens New Work (lib/newWork.ts): the same lock as the rail's button.
-  const openNewWork = useCallback(() => {
-    if (!newLocked.current) setNewWorkOpen(true);
+  const openNewWork = useCallback((prefill?: NewWorkPrefill) => {
+    if (newLocked.current) return;
+    setNewWorkPrefill(prefill);
+    setNewWorkOpen(true);
   }, []);
   const modeProjects = projects.filter((p) => p.mode === mode);
   const modeCopy = MODE_COPY[mode];
@@ -989,7 +992,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
       </Group>
 
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
-      <NewWorkModal open={newWorkOpen} mode={mode} onClose={() => setNewWorkOpen(false)} />
+      <NewWorkModal open={newWorkOpen} mode={mode} prefill={newWorkPrefill} onClose={() => { setNewWorkOpen(false); setNewWorkPrefill(undefined); }} />
       {newProjectOpen && <ProjectModal open={newProjectOpen} defaultMode={mode} onClose={() => setNewProjectOpen(false)} />}
       <ShortcutHelp open={helpOpen} mac={isMac()} onClose={() => setHelpOpen(false)} />
       {panelCard && (

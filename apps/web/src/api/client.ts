@@ -1,6 +1,6 @@
 // Typed calls to the control plane. Paths match spec/generated/openapi/openapi.json exactly;
 // the API serves this app at the same origin, so every path is relative to it.
-import type { RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
+import type { LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
   RequirementsConfirmation,
   PreparationView,
   PreparationContent,
@@ -72,6 +72,8 @@ export class ApiError extends Error {
     message: string,
     /** The one fact that would change the answer, when the server says. */
     readonly change?: string,
+    /** The rest of the refusal's body, for a refusal that carries facts (the prompt's 409). */
+    readonly detail?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -131,7 +133,7 @@ async function send<T>(method: string, path: string, body?: unknown, headers: Re
   }
   if (!res.ok) {
     const err = (data ?? {}) as { code?: string; message?: string; change?: string };
-    throw new ApiError(res.status, err.code ?? "error", err.message ?? `Request failed (${res.status})`, err.change);
+    throw new ApiError(res.status, err.code ?? "error", err.message ?? `Request failed (${res.status})`, err.change, data !== null && typeof data === "object" ? (data as Record<string, unknown>) : undefined);
   }
   return { data: data as T, etag: res.headers.get("etag") };
 }
@@ -250,6 +252,10 @@ export const api = {
   recordSeat: (runtime: string, seated: boolean) => call<AgentSetupView>("PUT", `/setup/seats/${enc(runtime)}`, { seated }),
   admin: () => call<AdminView>("GET", "/admin"),
   workspaceProjects: () => call<WorkspaceProject[]>("GET", "/workspace/projects"),
+  /** Git repositories under the Repo folders, most recently used first. */
+  localRepos: () => call<LocalRepo[]>("GET", "/repos/local"),
+  /** One task in one repository. A repo with no project answers 409 project-needs-passkey (see ApiError.detail). */
+  prompt: (body: PromptRequest) => call<PromptResult>("POST", "/prompt", body),
   repoFolders: () => call<RepoFolder[]>("GET", "/repo-folders"),
   projectRepairs: () => call<ProjectRepair[]>("GET", "/workspace/projects/repairs"),
   createWorkspaceProject: (payload: WorkspaceProjectCreatePayload, assertion: Record<string, unknown>) =>

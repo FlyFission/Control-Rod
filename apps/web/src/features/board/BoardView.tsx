@@ -46,6 +46,7 @@ import { CaptureCard } from "./CaptureCard.js";
 import { CaptureDrawer } from "./CaptureDrawer.js";
 import { CardActions } from "./CardActions.js";
 import { LensBar } from "./LensBar.js";
+import { PromptBar } from "./PromptBar.js";
 import { QuickAdd } from "./QuickAdd.js";
 import { type SavedView, deleteView, loadViews, saveView } from "./savedViews.js";
 import { DaemonNotice } from "../../components/DaemonNotice.js";
@@ -634,6 +635,7 @@ export function BoardView() {
 
   return (
     <div className="bd" data-look={look} data-mode={mode} data-density={lens.density}>
+      <PromptBar />
       <header className="bd-head">
         <div className="bd-head-top">
           <h1 id="board-title">{activeProject ? activeProject.name : "Board"}</h1>

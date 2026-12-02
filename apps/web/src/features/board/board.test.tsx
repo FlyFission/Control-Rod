@@ -758,6 +758,7 @@ describe("BoardView", () => {
     const firstBtn = await screen.findByRole("button", { name: "Package One" });
     const secondBtn = await screen.findByRole("button", { name: "Package Two" });
 
+    await user.keyboard("{Escape}"); // leave the prompt, which has the focus when the board opens
     await user.keyboard("j");
     expect(document.activeElement).toBe(captureBtn);
     await user.keyboard("j");
@@ -784,6 +785,7 @@ describe("BoardView", () => {
     const captureBtn = await screen.findByRole("button", { name: "Unclassified capture" });
     const tone = captureBtn.closest("article")?.getAttribute("data-tone");
     expect(tone === "needs" || tone === "block").toBe(true);
+    await user.keyboard("{Escape}"); // leave the prompt, which has the focus when the board opens
     await user.keyboard("n");
     expect(document.activeElement).toBe(captureBtn);
     captureBtn.blur();
@@ -816,6 +818,7 @@ describe("BoardView", () => {
       expect(four.closest("article")?.getAttribute("data-tone")).toBe("needs");
     });
 
+    await user.keyboard("{Escape}"); // leave the prompt, which has the focus when the board opens
     await user.keyboard("n");
     expect(document.activeElement).toBe(two);
     await user.keyboard("n");
@@ -854,6 +857,7 @@ describe("BoardView", () => {
     await waitFor(() => expect(two.closest("article")?.getAttribute("data-tone")).toBe("needs"));
     act(() => FakeSource.last!.emit("error"));
     await screen.findByText(/What you see may be out of date/);
+    await user.keyboard("{Escape}"); // leave the prompt, which has the focus when the board opens
     await user.keyboard("n");
     expect(document.activeElement).not.toBe(two);
     expect(screen.getAllByRole("status").some((s) => s.textContent?.startsWith("N works while the board is live"))).toBe(true);
@@ -865,6 +869,7 @@ describe("BoardView", () => {
     const user = userEvent.setup();
     const quiet = await screen.findByRole("button", { name: "Quiet one" });
     await waitFor(() => expect(quiet.closest("article")?.getAttribute("data-tone")).toBe("wait"));
+    await user.keyboard("{Escape}"); // leave the prompt, which has the focus when the board opens
     await user.keyboard("n");
     // Screen readers hear it from a status region; everyone else sees the same words under the header.
     expect(screen.getAllByRole("status").some((s) => s.textContent === "No card on this view is currently marked Needs you or Blocked.")).toBe(true);

@@ -1,0 +1,297 @@
+import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError, api, explain } from "../../api/client.js";
+import type { LocalRepo, WorkspaceProjectCreatePayload } from "../../api/types.js";
+import { browserPasskeys } from "../../lib/decide.js";
+import { useOpenNewWork } from "../../lib/newWork.js";
+import { CLI_ECOSYSTEMS } from "../../lib/runtimes.js";
+import { useActionLock } from "../../lib/scramLock.js";
+import { sessionGeneration, stillCurrent } from "../../lib/session.js";
+import { OPEN_MODAL, singleKeysOn } from "../../lib/singleKeys.js";
+import { readString, writeString } from "../../lib/storage.js";
+import { loadWorkDefaults } from "../../lib/workDefaults.js";
+import { RepoChip } from "./RepoChip.js";
+import { inTypingContext, splitPaste } from "./QuickAdd.js";
+
+/** The last repository picked, by its real path. */
+export const PROMPT_REPO_KEY = "cr.prompt.repo";
+
+/** Shown while a repository has no project: the one signed step, and what it buys. */
+const NEEDS_LINE = "(Balanced: starts on its own, you sign each accept)";
+
+interface NeedsProject {
+  repo_name: string;
+  workspace_root: string;
+  suggested: { name: string; preset: string; author: string; checker: string };
+}
+
+/** "Claude Code", "Codex": the agent's name without the "CLI" tail some carry. */
+function agentName(id: string): string {
+  const eco = CLI_ECOSYSTEMS.find((c) => c.id === id);
+  return eco ? eco.label.replace(/\s+CLI\b.*$/, "") : id;
+}
+
+function asNeedsProject(e: unknown): NeedsProject | null {
+  if (!(e instanceof ApiError) || e.status !== 409 || e.code !== "project-needs-passkey" || !e.detail) return null;
+  const d = e.detail as Partial<NeedsProject>;
+  if (typeof d.repo_name !== "string" || typeof d.workspace_root !== "string" || !d.suggested) return null;
+  return { repo_name: d.repo_name, workspace_root: d.workspace_root, suggested: d.suggested };
+}
+
+/**
+ * The prompt at the top of the board: pick a repository, type a task, press Enter. The repository's
+ * project and the card's own worktree are made behind the scenes; the first task in a repo with no
+ * project takes one passkey tap (the signed project.workspace-create), then goes on its way. Running,
+ * checking and needs-you cards stay where the board shows them.
+ */
+export function PromptBar() {
+  const qc = useQueryClient();
+  const scramLock = useActionLock();
+  const openNewWork = useOpenNewWork();
+  const lockedRef = useRef(scramLock.locked);
+  lockedRef.current = scramLock.locked;
+  const box = useRef<HTMLTextAreaElement>(null);
+  // Set the moment a send starts, so a second Enter in the same tick finds it taken.
+  const sending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState("");
+  const [many, setMany] = useState<string[] | null>(null);
+  const [chosen, setChosen] = useState<string | null>(() => readString(PROMPT_REPO_KEY) ?? null);
+  const [needs, setNeeds] = useState<{ detail: NeedsProject; texts: string[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  const repos = useQuery({ queryKey: ["local-repos"], queryFn: () => api.localRepos() });
+  const list: LocalRepo[] = repos.data ?? [];
+  const repo: LocalRepo | undefined =
+    list.find((r) => r.path === chosen && r.available) ?? list.find((r) => r.available);
+
+  useEffect(() => {
+    box.current?.focus();
+  }, []);
+
+  // `/` from anywhere outside a field, with no modifier and no dialog open, goes to the prompt.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!singleKeysOn()) return;
+      if (inTypingContext(e.target)) return;
+      if (document.querySelector(OPEN_MODAL)) return;
+      if (lockedRef.current) return;
+      e.preventDefault();
+      box.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const saved = loadWorkDefaults("software");
+  const author = repo?.project_id && repo.author ? repo.author : saved.author.ecosystem;
+  const checker = repo?.project_id && repo.checker ? repo.checker : saved.checker.ecosystem;
+
+  function refresh() {
+    void qc.invalidateQueries({ queryKey: ["captures"] });
+    void qc.invalidateQueries({ queryKey: ["packages"] });
+    void qc.invalidateQueries({ queryKey: ["local-repos"] });
+    void qc.invalidateQueries({ queryKey: ["workspace-projects"] });
+  }
+
+  /** Sends each task in order. A refusal keeps what was not sent in the box, so nothing typed is lost. */
+  async function run(texts: string[], target: LocalRepo) {
+    if (sending.current || texts.length === 0) return;
+    sending.current = true;
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    setNeeds(null);
+    let sent = 0;
+    let waits = false;
+    try {
+      for (const t of texts) {
+        const r = await api.prompt({ repo_path: target.path, text: t });
+        sent += 1;
+        if (!r.expected_to_start) waits = true;
+      }
+      setText("");
+      setMany(null);
+      setNote(waits ? "Added. It waits for you to start it" : texts.length > 1 ? `Added ${texts.length} cards.` : "Added.");
+    } catch (e) {
+      const remaining = texts.slice(sent);
+      setText(remaining.join("\n"));
+      setMany(remaining.length > 1 ? remaining : null);
+      const detail = asNeedsProject(e);
+      if (detail) setNeeds({ detail, texts: remaining });
+      else setError(explain(e, "Could not add the card."));
+    } finally {
+      if (sent > 0) refresh();
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+
+  // The box is disabled while a send is out; focus comes back once it is enabled again.
+  useEffect(() => {
+    if (!busy) box.current?.focus();
+  }, [busy]);
+
+  function submit() {
+    if (scramLock.locked || sending.current || !repo) return;
+    const texts = many ?? (text.trim() ? [text.trim()] : []);
+    void run(texts, repo);
+  }
+
+  const make = useMutation({
+    mutationFn: async ({ detail, startedUnder }: { detail: NeedsProject; startedUnder: number }) => {
+      const defaults = loadWorkDefaults("software");
+      const payload: WorkspaceProjectCreatePayload = {
+        name: detail.suggested.name,
+        mode: "software",
+        repo: detail.repo_name,
+        repoStrategy: "worktree",
+        workspaceRoot: detail.workspace_root,
+        lane: "internal",
+        // The owner's saved agents, not the server's suggestion: the choice is the owner's.
+        author: defaults.author,
+        checker: defaults.checker,
+        signing_preset: "balanced",
+      };
+      const { options } = await api.adminCommandOptions("project.workspace-create", payload as unknown as Record<string, unknown>);
+      if (!stillCurrent(startedUnder)) return false;
+      const assertion = await browserPasskeys.get(options);
+      if (!stillCurrent(startedUnder)) return false;
+      await api.createWorkspaceProject(payload, assertion);
+      return true;
+    },
+  });
+
+  async function makeProjectAndStart() {
+    if (!needs || sending.current || scramLock.locked) return;
+    const { detail, texts } = needs;
+    const target = list.find((r) => r.name === detail.repo_name && r.available) ?? repo;
+    if (!target) return;
+    sending.current = true;
+    setBusy(true);
+    setError(null);
+    let made = false;
+    try {
+      made = await make.mutateAsync({ detail, startedUnder: sessionGeneration() });
+    } catch (e) {
+      setError(explain(e, "Could not make the project. Your text is kept."));
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+    if (!made) return;
+    void qc.invalidateQueries({ queryKey: ["workspace-projects"] });
+    void qc.invalidateQueries({ queryKey: ["local-repos"] });
+    // The same text, once more.
+    await run(texts, target);
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      submit();
+    } else if (e.key === "Escape") {
+      // Leaves the box (the text stays) so the board's single keys, J K N C, work again.
+      e.currentTarget.blur();
+    }
+  }
+
+  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const lines = splitPaste(e.clipboardData.getData("text"));
+    if (lines.length < 2) return;
+    e.preventDefault();
+    setError(null);
+    setNote(null);
+    setNeeds(null);
+    setMany(lines);
+    setText(lines.join("\n"));
+  }
+
+  const locked = scramLock.locked;
+  const noRepo = !repo;
+  const rows = Math.min(6, Math.max(1, text.split("\n").length));
+  const canSend = !locked && !busy && !noRepo && (many !== null || text.trim().length > 0);
+
+  return (
+    <div className="bd-prompt" role="group" aria-label="Start a task">
+      <form
+        className="bd-prompt-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <RepoChip
+          repos={list}
+          value={repo?.path ?? null}
+          disabled={locked}
+          title={scramLock.why}
+          onChange={(r) => {
+            setChosen(r.path);
+            writeString(PROMPT_REPO_KEY, r.path);
+            setNeeds(null);
+            setError(null);
+            box.current?.focus();
+          }}
+        />
+        <label className="sr-only" htmlFor="bd-prompt-input">
+          What should it do?
+        </label>
+        <textarea
+          ref={box}
+          id="bd-prompt-input"
+          className="bd-prompt-input"
+          rows={rows}
+          value={text}
+          placeholder={noRepo ? "Choose a repository first" : "What should it do? Enter adds it, Shift+Enter is a new line"}
+          title={scramLock.why}
+          disabled={locked || busy}
+          onChange={(e) => {
+            setText(e.target.value);
+            if (many !== null) setMany(null);
+          }}
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+        />
+        <button type="submit" className="btn primary small" disabled={!canSend} title={scramLock.why}>
+          {busy ? "Adding" : many !== null ? `Add ${many.length} cards` : "Add"}
+        </button>
+      </form>
+      <p className="bd-prompt-line small muted">
+        <span>{`${agentName(author)} → checked by ${agentName(checker)}`}</span>
+        {openNewWork && (
+          <>
+            {" · "}
+            <button
+              type="button"
+              className="bd-prompt-gear"
+              aria-label="More settings for this task"
+              title="Agents, reasoning, lane and workflow for this task"
+              disabled={locked || !repo}
+              onClick={() => repo && openNewWork({ repo: repo.name, folder: repo.folder, objective: text })}
+            >
+              ⚙
+            </button>
+          </>
+        )}
+      </p>
+      {locked && scramLock.why && <p className="small muted">{scramLock.why}</p>}
+      {list.length === 0 && repos.isSuccess && (
+        <p className="small muted">No repositories found. Add the folder that holds them under Repo folders in Setup.</p>
+      )}
+      {repos.isError && <p role="alert" className="error small">{explain(repos.error, "Could not list your repositories.")}</p>}
+      {needs && (
+        <p className="bd-prompt-needs small">
+          <span>{`First task in ${needs.detail.repo_name}: make its project ${NEEDS_LINE}`}</span>{" "}
+          <button type="button" className="btn primary small" disabled={busy || locked} onClick={() => void makeProjectAndStart()}>
+            Make project and start
+          </button>
+        </p>
+      )}
+      {note && <p role="status" className="small muted">{note}</p>}
+      {error && <p role="alert" className="error small">{error}</p>}
+    </div>
+  );
+}

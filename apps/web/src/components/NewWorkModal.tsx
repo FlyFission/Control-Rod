@@ -32,6 +32,7 @@ import {
   unavailableNote,
 } from "../lib/runtimes.js";
 import { useAgentPlatform } from "../lib/useAgents.js";
+import type { NewWorkPrefill } from "../lib/newWork.js";
 import {
   bindableStrategy,
   inferScopeHints,
@@ -68,13 +69,15 @@ interface NewWorkModalProps {
   open: boolean;
   mode: EngineeringMode;
   onClose: () => void;
+  /** The task and repository typed in the board's prompt bar, filled in when ⚙ opens this dialog. */
+  prefill?: NewWorkPrefill | undefined;
 }
 
 /**
  * Mode-aware creation modal ("New change" in Software Mode, "New deliverable" in Capital Projects Mode).
  * Capture uses resolved defaults, with repository and runtime overrides in one disclosure.
  */
-export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
+export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps) {
   // A SCRAM in force for the organization or this project stops new work being captured (section 6.6).
   const copy = MODE_COPY[mode];
   const activeProject = useActiveProject();
@@ -198,6 +201,18 @@ export function NewWorkModal({ open, mode, onClose }: NewWorkModalProps) {
       appliedProjectIdRef.current = null;
     }
   }, [open, activeProject, mode]);
+
+  // The prompt bar's gear: its text and repository go in after the project defaults above, and the
+  // settings are shown so the person sees where the repository landed.
+  useEffect(() => {
+    if (!open || !prefill) return;
+    setObjective(prefill.objective);
+    setRepo(prefill.repo);
+    setWorkspaceRoot(prefill.folder);
+    setBranch("");
+    invalidatePrepared();
+    setSettingsOpen(true);
+  }, [open, prefill]);
 
   const trimmedWorkspaceRoot = workspaceRoot.trim();
   const reposQuery = useQuery({

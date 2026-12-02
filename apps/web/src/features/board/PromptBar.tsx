@@ -262,6 +262,8 @@ export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
           disabled={locked || busy}
           onChange={(e) => {
             setText(e.target.value);
+            // The offer holds the text it was made for; an edit makes it stale. Enter asks again.
+            setNeeds(null);
             if (many !== null) setMany(null);
           }}
           onKeyDown={onKeyDown}
@@ -282,7 +284,7 @@ export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
               aria-label="More settings for this task"
               title="Agents, reasoning, lane and workflow for this task"
               disabled={locked || !repo}
-              onClick={() => repo && openNewWork({ repo: repo.name, folder: repo.folder_path, objective: text })}
+              onClick={() => repo && openNewWork({ repo: repo.name, folder: repo.folder_path, objective: text, project_id: repo.project_id })}
             >
               ⚙
             </button>

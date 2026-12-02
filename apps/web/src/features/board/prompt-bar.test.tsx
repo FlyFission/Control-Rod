@@ -166,6 +166,49 @@ describe("PromptBar", () => {
     expect(prompts).toHaveLength(2); // the same text, once
   });
 
+  it("editing after a 409 drops the offer; Enter asks again with the new text, and Make project sends the edited text", async () => {
+    const { prompts, created } = setup();
+    server.use(http.post("*/prompt", async ({ request }) => {
+      const body = (await request.json()) as { repo_path: string; text: string };
+      prompts.push(body);
+      return prompts.length < 3
+        ? HttpResponse.json(NEEDS, { status: 409 })
+        : HttpResponse.json({ card_id: "C-4", project_id: "prj_new", expected_to_start: true }, { status: 201 });
+    }));
+    vi.spyOn(browserPasskeys, "get").mockResolvedValue({ id: "cred" });
+    await renderPage(<PromptBar />);
+    const box = await ready();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Repository: alpha/ }));
+    await user.click(await screen.findByRole("option", { name: /beta/ }));
+    await user.type(await screen.findByRole("textbox", { name: "What should it do?" }), "first{Enter}");
+    await screen.findByRole("button", { name: "Make project and start" });
+    await user.type(box, " edited");
+    expect(screen.queryByRole("button", { name: "Make project and start" })).toBeNull();
+    await user.clear(box);
+    await user.type(box, "second");
+    expect(prompts).toHaveLength(1);
+    await user.keyboard("{Enter}");
+    await screen.findByRole("button", { name: "Make project and start" });
+    expect(prompts.map((p) => p.text)).toEqual(["first", "second"]);
+    await user.click(screen.getByRole("button", { name: "Make project and start" }));
+    await waitFor(() => expect(prompts).toHaveLength(3));
+    expect(prompts[2]).toEqual({ repo_path: "/r/beta", text: "second" });
+    expect(created).toHaveLength(1);
+  });
+
+  it("changing the repo after a 409 also drops the offer", async () => {
+    setup({ promptStatus: 409, promptBody: NEEDS });
+    await renderPage(<PromptBar />);
+    const box = await ready();
+    const user = userEvent.setup();
+    await user.type(box, "x{Enter}");
+    await screen.findByRole("button", { name: "Make project and start" });
+    await user.click(screen.getByRole("button", { name: /Repository: alpha/ }));
+    await user.click(await screen.findByRole("option", { name: /beta/ }));
+    expect(screen.queryByRole("button", { name: "Make project and start" })).toBeNull();
+  });
+
   it("a refused passkey keeps the text and says why", async () => {
     const { prompts, created } = setup({ promptStatus: 409, promptBody: { ...NEEDS, repo_name: "alpha" } });
     vi.spyOn(browserPasskeys, "get").mockRejectedValue(new Error("You cancelled the passkey window."));
@@ -243,13 +286,27 @@ describe("PromptBar", () => {
     const box = await ready();
     await userEvent.setup().type(box, "tune the cache");
     await userEvent.setup().click(screen.getByRole("button", { name: "More settings for this task" }));
-    expect(open).toHaveBeenCalledWith({ repo: "alpha", folder: "/Volumes/P7/dev/repos", objective: "tune the cache" });
+    expect(open).toHaveBeenCalledWith({ repo: "alpha", folder: "/Volumes/P7/dev/repos", objective: "tune the cache", project_id: "prj_a" });
   });
 
   it("New Work takes a pre-filled repo and objective", async () => {
     server.use(http.get("*/repos", () => HttpResponse.json({ workspace_root: "/r", local: [], github: [] })));
     await renderPage(<NewWorkModal open mode="software" onClose={() => undefined} prefill={{ repo: "alpha", folder: "/r", objective: "tune the cache" }} />);
     expect(await screen.findByDisplayValue("tune the cache")).toBeTruthy();
+  });
+
+  it("⚙ passes the selected repo's project id, and none for a repo without a project", async () => {
+    setup();
+    const open = vi.fn();
+    await renderPage(<NewWorkContext.Provider value={open}><PromptBar /></NewWorkContext.Provider>);
+    await ready();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "More settings for this task" }));
+    expect(open.mock.calls[0]![0]).toMatchObject({ repo: "alpha", project_id: "prj_a" });
+    await user.click(screen.getByRole("button", { name: /Repository: alpha/ }));
+    await user.click(await screen.findByRole("option", { name: /beta/ }));
+    await user.click(screen.getByRole("button", { name: "More settings for this task" }));
+    expect(open.mock.calls[1]![0].project_id).toBeUndefined();
   });
 
   it("pasting several lines offers Add N cards", async () => {

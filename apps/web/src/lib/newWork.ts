@@ -12,6 +12,8 @@ export interface NewWorkPrefill {
   /** The Repo folder holding it, as the owner typed it. */
   folder: string;
   objective: string;
+  /** The selected repository's project, when it has one. Absent: the card is captured with no project. */
+  project_id?: string | undefined;
 }
 
 export type OpenNewWork = (prefill?: NewWorkPrefill) => void;

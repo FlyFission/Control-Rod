@@ -80,7 +80,7 @@ interface NewWorkModalProps {
 export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps) {
   // A SCRAM in force for the organization or this project stops new work being captured (section 6.6).
   const copy = MODE_COPY[mode];
-  const activeProject = useActiveProject();
+  const sidebarProject = useActiveProject();
   const allProjects = useProjects();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const objectiveRef = useRef<HTMLTextAreaElement>(null);
@@ -111,6 +111,10 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
   const [pendingPrepareSeq, setPendingPrepareSeq] = useState<number | null>(null);
   const [pendingCaptureSession, setPendingCaptureSession] = useState<number | null>(null);
   const [workflow, setWorkflow] = useState<Workflow | "">("");
+  // Set by the prompt bar's gear: the selected repository's project (or none), instead of the sidebar's.
+  const [prefillProjectId, setPrefillProjectId] = useState<string | null | undefined>(undefined);
+  const activeProject =
+    prefillProjectId === undefined ? sidebarProject : (allProjects.find((p) => p.id === prefillProjectId) ?? null);
   const [pinnedFields, setPinnedFields] = useState(false);
   // Lock on the project this capture will really target (the editable field), not the sidebar's.
   const targetProject = project.trim();
@@ -189,30 +193,37 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
     const wasOpen = prevOpenRef.current;
     prevOpenRef.current = open;
     if (!open) return;
-    const activeProjectId = activeProject?.id ?? null;
-    if (wasOpen && activeProjectId === appliedProjectIdRef.current) return;
+    const sidebarProjectId = sidebarProject?.id ?? null;
+    if (wasOpen && sidebarProjectId === appliedProjectIdRef.current) return;
     const defaults = loadWorkDefaults(mode);
-    if (activeProject && activeProject.mode === mode) {
-      applyProjectPreferences(activeProject, defaults.workspaceRoot);
+    if (sidebarProject && sidebarProject.mode === mode) {
+      applyProjectPreferences(sidebarProject, defaults.workspaceRoot);
       invalidatePrepared();
-      appliedProjectIdRef.current = activeProject.id;
-    } else if (!activeProject && appliedProjectIdRef.current !== null) {
+      appliedProjectIdRef.current = sidebarProject.id;
+    } else if (!sidebarProject && appliedProjectIdRef.current !== null) {
       applyDefaults(defaults);
       appliedProjectIdRef.current = null;
     }
-  }, [open, activeProject, mode]);
+  }, [open, sidebarProject, mode]);
 
   // The prompt bar's gear: its text and repository go in after the project defaults above, and the
   // settings are shown so the person sees where the repository landed.
   useEffect(() => {
-    if (!open || !prefill) return;
+    if (!open) { setPrefillProjectId(undefined); return; }
+    if (!prefill) return;
+    // The repository's own project governs, never the sidebar's; a repository with none goes in untagged.
+    const own = prefill.project_id ? allProjects.find((p) => p.id === prefill.project_id && p.mode === mode) : undefined;
+    const defaults = loadWorkDefaults(mode);
+    if (own) applyProjectPreferences(own, defaults.workspaceRoot);
+    else { applyDefaults(defaults); setProject(""); }
+    setPrefillProjectId(own ? own.id : null);
     setObjective(prefill.objective);
     setRepo(prefill.repo);
     setWorkspaceRoot(prefill.folder);
     setBranch("");
     invalidatePrepared();
     setSettingsOpen(true);
-  }, [open, prefill]);
+  }, [open, prefill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const trimmedWorkspaceRoot = workspaceRoot.trim();
   const reposQuery = useQuery({

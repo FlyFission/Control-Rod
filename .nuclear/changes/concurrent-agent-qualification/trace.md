@@ -1,4 +1,4 @@
-# Trace: Concurrent agents, worktree isolation and merge-conflict handling qualified end to end
+# Trace: Concurrent-agent qualification: the stress suite, conflict visibility and the limits
 
 | Need | Change | Evidence |
 | --- | --- | --- |

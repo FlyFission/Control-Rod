@@ -1,4 +1,4 @@
-# Risk: Concurrent agents, worktree isolation and merge-conflict handling qualified end to end
+# Risk: Concurrent-agent qualification: the stress suite, conflict visibility and the limits
 
 - **The suite is a test, not a guarantee.** It pins the daemon's own mechanics under concurrency (fake runtime, real git worktrees, real process groups). It does not qualify third-party agent CLIs under load; the runtime sandbox and attestation gates carry that.
 - **Conflict wording reaches the card from GitHub's own state.** `mergeable: CONFLICTING` is read only while a pull request is open; `null` (GitHub still computing) says nothing, and no text from GitHub is ever shown, only fixed words. The card tells the reviewer to resolve the branch; Control Rod never merges, and that is the gate.

@@ -1,6 +1,6 @@
-# Verification: Concurrent agents, worktree isolation and merge-conflict handling qualified end to end
+# Verification: Concurrent-agent qualification: the stress suite, conflict visibility and the limits
 
-- The stress suite passes on this box (WSL2, non-root Linux, go1.24.7): once, three times under the race detector, and within the full `daemon` suite (`go test ./...`, every package ok, 45 s).
+- The stress suite passes on this box (WSL2, non-root Linux, go1.24.7): once, three times under the race detector, and within the full `daemon` suite (`go test ./...`, every package ok, ~57 s). The seven runs hold at one barrier until every one is a live process, so their overlap is by construction; each run's patch is a real `git diff` of its own edit; the no-orphan check reads the process group without stopping anything; and the conflict proof makes git's three-way merge refuse the overlap and each run's patch refuse the other's tree (`git apply --check`).
 - `services/api` typecheck clean; `pnpm spec` regenerated and idempotent (a second run changes nothing).
 - `watchFromFacts`: 8 tests pass, including the new conflict mapping (CONFLICTING says so; MERGEABLE, null, and a merged request say nothing).
 - The web card wording: 5 tests pass, including the new conflict line.

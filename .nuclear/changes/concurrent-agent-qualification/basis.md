@@ -1,4 +1,4 @@
-# Basis: Concurrent agents, worktree isolation and merge-conflict handling qualified end to end
+# Basis: Concurrent-agent qualification: the stress suite, conflict visibility and the limits
 
 Issue #119 (P0) asked for the part still to build after the Phase 2 audit: the repeatable multi-job stress suite (7 concurrent jobs across independent worktrees with overlapping files), checkout cleanup / branch-collision handling, the explicit merge-conflict review gate, and documented limits and supported OS environments. Concurrent claims and single-checkout exclusion were already pinned (`services/api/test/runs.test.ts`, `daemon/internal/runner/checkout_hardening_test.go`).
 

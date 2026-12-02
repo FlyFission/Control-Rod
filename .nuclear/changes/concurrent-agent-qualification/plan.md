@@ -1,4 +1,4 @@
-# Plan: Concurrent agents, worktree isolation and merge-conflict handling qualified end to end
+# Plan: Concurrent-agent qualification: the stress suite, conflict visibility and the limits
 
 1. The stress suite (`daemon/internal/runner/stress_concurrent_test.go`): one base repository, seven worktrees on their own branches, seven concurrent author runs through the real Prepare / Command / Execute path with the fake runtime, overlapping edits to one file, one shared read-only resource, the third run cancelled mid-flight; assert isolation, empty process groups, exclusive and re-claimable custody, an eighth run refused, and git's own refusal of a second worktree on one branch.
 2. The conflict half of the review gate: gh's `mergeable` read beside the existing fixed words, `PullRequestWatch.conflicts` (spec, additive), the card's conflict wording.

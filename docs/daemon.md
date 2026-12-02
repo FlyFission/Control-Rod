@@ -160,18 +160,20 @@ The server checks the signature, then the run id, the attempt id, the requested 
 
 Several runs work at once, each bound to its own git worktree. The repeatable qualification is
 `daemon/internal/runner/stress_concurrent_test.go`: seven runs at once across seven worktrees of
-one shared repository, every run editing the same file, every run reading one shared resource,
-all seven sharing one Git common directory, and the third run cancelled mid-flight. It holds that
-a run reaches only its own worktree (the base and every other worktree stay untouched), a
-cancelled run leaves no process behind, custody is exclusive under load and re-claimable after
-release, the eighth run on a held checkout is refused, and git itself refuses a second worktree on
-one branch, so two runs can never be handed the same branch silently.
+one shared repository, held at one barrier until every one of them is a live process, every run
+editing the same file, every run reading one shared resource, all seven sharing one Git common
+directory, and the third run cancelled mid-flight. It holds that a run reaches only its own
+worktree (the base and every other worktree stay untouched), a cancelled run leaves no process
+behind (asserted by reading the process group, not by stopping it), custody is exclusive under
+load and re-claimable after release, the eighth run on a held checkout is refused, and git itself
+refuses a second worktree on one branch, so two runs can never be handed the same branch silently.
 
 The review gate for overlapping work: Control Rod never merges anything. Accepted work leaves on
 its own branch as a draft pull request; when GitHub reports that branch conflicts with its base,
 the card says so in the pull request line and the person reviewing resolves the branch. Both runs'
 patches stay on their branches as the review artifacts; the stress suite proves the overlap is a
-real conflict (git's three-way merge refuses it) and that neither side was overwritten or merged.
+real conflict (git's three-way merge refuses it, and each run's own patch refuses the other's
+tree) and that neither side was overwritten or merged.
 
 Limits and environments. Checkout custody needs the platform's process handles: the claim
 advertises checkout support only where custody works (Linux and macOS; a platform without it never

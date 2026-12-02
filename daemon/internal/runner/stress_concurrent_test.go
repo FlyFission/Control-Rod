@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -81,14 +82,17 @@ func stressRepo(t *testing.T, n int) []*CheckoutBinding {
 	return bindings
 }
 
-// stressJob builds one author job bound to a worktree. Its script writes its own line into the
-// overlapping file, copies the shared resource into its own out directory, writes one patch, and
-// hangs when told. The run directory is this run's own, so the script reaches it by relative path.
-func stressJob(b *CheckoutBinding, id, hang string) *Job {
+// stressJob builds one author job bound to a worktree. Its script waits on the barrier file (so
+// all seven executions overlap by construction, not by timing luck), writes its own line into the
+// overlapping file, copies the shared resource into its own out directory, and makes a real patch
+// of its own edit with git diff, read-only, the way an author run's patch would look. The run
+// directory is this run's own, so the script reaches it by relative path.
+func stressJob(b *CheckoutBinding, id, hang, barrier string) *Job {
 	script := "#!/bin/sh\nset -eu\n"
+	script += fmt.Sprintf("while [ ! -e %q ]; do sleep 0.05; done\n", barrier)
 	script += fmt.Sprintf("printf 'run-%s\\n' > project.txt\n", id)
 	script += fmt.Sprintf("cp shared.txt .controlrod-run-%s/out/shared-copy.txt\n", id)
-	script += fmt.Sprintf("printf 'run-%s\\n' > .controlrod-run-%s/out/changes.patch\n", id, id)
+	script += fmt.Sprintf("git diff > .controlrod-run-%s/out/changes.patch\n", id)
 	script += "sleep 0.4\n"
 	if hang != "" {
 		script += hang
@@ -117,8 +121,10 @@ func TestSevenConcurrentRunsAcrossWorktreesStayIsolated(t *testing.T) {
 	}
 	results := make([]result, concurrentRuns)
 	receipts := make([]*SpawnReceipt, concurrentRuns)
+	var started atomic.Int64
 	// One work root for all seven, as one daemon has: checkout custody is keyed under it.
 	prepRoot := t.TempDir()
+	barrier := filepath.Join(bindings[0].Root, "barrier")
 	var wg sync.WaitGroup
 	ctxHang, cancelHang := context.WithCancel(context.Background())
 	for i := range bindings {
@@ -130,7 +136,7 @@ func TestSevenConcurrentRunsAcrossWorktreesStayIsolated(t *testing.T) {
 			if i == 2 {
 				hang = "sleep 30\n"
 			}
-			job := stressJob(bindings[i], id, hang)
+			job := stressJob(bindings[i], id, hang, barrier)
 			ws, err := Prepare(prepRoot, job)
 			if err != nil {
 				results[i] = result{err: err}
@@ -151,6 +157,7 @@ func TestSevenConcurrentRunsAcrossWorktreesStayIsolated(t *testing.T) {
 					r, rerr := NewReceipt(id, "tok", pid, pid, Unit{Mode: ContainGroup})
 					if rerr == nil {
 						receipts[i] = &r
+						started.Add(1)
 					}
 					return &r, rerr
 				},
@@ -160,12 +167,22 @@ func TestSevenConcurrentRunsAcrossWorktreesStayIsolated(t *testing.T) {
 		}(i)
 	}
 
-	// Let the seven overlap, then cancel the hanging one mid-flight.
-	time.Sleep(600 * time.Millisecond)
+	// All seven hold at the barrier until every one of them is a live process, so their overlap is
+	// by construction; then the hanging one is cancelled mid-flight.
+	deadline := time.Now().Add(30 * time.Second)
+	for started.Load() < concurrentRuns {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d of %d runs started within 30 s", started.Load(), concurrentRuns)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := os.WriteFile(barrier, []byte("go\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
 	cancelHang()
 	wg.Wait()
 
-	fast := StopTimings{AfterHangup: 100 * time.Millisecond, Grace: 100 * time.Millisecond}
 
 	// Every run ended: six on their own, the seventh by its cancellation.
 	for i, r := range results {
@@ -180,11 +197,12 @@ func TestSevenConcurrentRunsAcrossWorktreesStayIsolated(t *testing.T) {
 		} else if r.err != nil {
 			t.Errorf("run %s failed: %v", id, r.err)
 		}
-		// No orphaned processes: every run's group is confirmed empty.
+		// No orphaned processes, asserted without stopping anything: a group that still has
+		// members here was left behind by the run's own path, not by this check.
 		if receipts[i] == nil {
 			t.Fatalf("run %s left no spawn receipt", id)
 		}
-		if !StopGracefully(*receipts[i], fast, nil) {
+		if groupExists(receipts[i].PGID) {
 			t.Errorf("run %s left processes behind", id)
 		}
 	}
@@ -202,8 +220,9 @@ func TestSevenConcurrentRunsAcrossWorktreesStayIsolated(t *testing.T) {
 		if got := stressRead(t, filepath.Join(b.Path, ".controlrod-run-"+id, "out", "shared-copy.txt")); got != "the one shared resource\n" {
 			t.Errorf("run %s did not read the shared resource into its own output: %q", id, got)
 		}
-		if got := stressRead(t, filepath.Join(b.Path, ".controlrod-run-"+id, "out", "changes.patch")); got != "run-"+id+"\n" {
-			t.Errorf("run %s's patch was overwritten or missing: %q", id, got)
+		patch := stressRead(t, filepath.Join(b.Path, ".controlrod-run-"+id, "out", "changes.patch"))
+		if !strings.Contains(patch, "project.txt") || !strings.Contains(patch, "run-"+id) {
+			t.Errorf("run %s's patch is not a real patch of its own edit: %q", id, patch)
 		}
 	}
 	if got := stressRead(t, filepath.Join(bindings[0].Root, "repo", "project.txt")); got != "before\n" {
@@ -214,15 +233,18 @@ func TestSevenConcurrentRunsAcrossWorktreesStayIsolated(t *testing.T) {
 	}
 
 	// The conflicting pair kept both patches and merged neither: git itself reports the overlap of
-	// runs 1 and 2 as a conflict, so the person reviewing it has two preserved artifacts to judge.
+	// runs 1 and 2 as a conflict, and each run's own patch refuses the other's tree, so the person
+	// reviewing it has two preserved artifacts that genuinely collide.
 	stressAssertConflict(t,
 		filepath.Join(bindings[0].Root, "repo", "project.txt"),
 		filepath.Join(bindings[0].Path, "project.txt"),
-		filepath.Join(bindings[1].Path, "project.txt"))
+		filepath.Join(bindings[1].Path, "project.txt"),
+		bindings[0].Path, filepath.Join(bindings[0].Path, ".controlrod-run-stress-1", "out", "changes.patch"),
+		bindings[1].Path, filepath.Join(bindings[1].Path, ".controlrod-run-stress-2", "out", "changes.patch"))
 
 	// Custody under load: while all seven hold their checkouts, an eighth run on the first
 	// checkout is refused, not shared with.
-	eighth := stressJob(bindings[0], "stress-8th", "")
+	eighth := stressJob(bindings[0], "stress-8th", "", barrier)
 	if _, err := Prepare(prepRoot, eighth); err == nil {
 		t.Fatal("an eighth run took a checkout another run still held")
 	} else if !strings.Contains(err.Error(), "already in use") {
@@ -242,7 +264,7 @@ func TestSevenConcurrentRunsAcrossWorktreesStayIsolated(t *testing.T) {
 			t.Errorf("worktree %d still holds a released run's directory", i+1)
 		}
 	}
-	ninth := stressJob(bindings[0], "stress-9th", "")
+	ninth := stressJob(bindings[0], "stress-9th", "", barrier)
 	ws, err := Prepare(prepRoot, ninth)
 	if err != nil {
 		t.Fatalf("the checkout stayed locked after its run released it: %v", err)
@@ -261,8 +283,9 @@ func stressRead(t *testing.T, path string) string {
 }
 
 // stressAssertConflict proves two edits to one file really do collide, and that nothing merged
-// them: git's own three-way file merge of base, ours and theirs must report a conflict.
-func stressAssertConflict(t *testing.T, base, ours, theirs string) {
+// them: git's own three-way file merge of base, ours and theirs reports a conflict, and each run's
+// own review artifact refuses to apply onto the other run's tree.
+func stressAssertConflict(t *testing.T, base, ours, theirs, worktreeA, patchA, worktreeB, patchB string) {
 	t.Helper()
 	dir := t.TempDir()
 	cur := filepath.Join(dir, "ours")
@@ -285,6 +308,13 @@ func stressAssertConflict(t *testing.T, base, ours, theirs string) {
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.ExitCode() < 0 {
 		t.Fatalf("git merge-file did not report a conflict, it failed: %v", err)
+	}
+	for _, pair := range [][2]string{{patchB, worktreeA}, {patchA, worktreeB}} {
+		apply := exec.Command("git", "apply", "--check", pair[0])
+		apply.Dir = pair[1]
+		if b, aerr := apply.CombinedOutput(); aerr == nil {
+			t.Fatalf("a run's patch applied cleanly onto the other run's tree; the overlap was not a conflict: %s", b)
+		}
 	}
 }
 

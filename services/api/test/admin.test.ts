@@ -87,6 +87,36 @@ describe("signatures", () => {
     expect(r.json().code).toBe("signature-required");
   });
 
+  it("lowering a project's default data lane needs a passkey over the request; raising, keeping or other edits stay a press", async () => {
+    const made = await unsigned(ben, "project.workspace-create", { name: "Lane floor", lane: "proprietary" });
+    expect(made.statusCode, made.body).toBe(200);
+    const id = made.json().id;
+    const patch = (body: Json) => h.app.inject({ method: "PATCH", url: `/workspace/projects/${id}`, headers: { cookie: ben, origin: ORIGIN }, payload: body });
+    const lower = { project_id: id, patch: { lane: "internal" } };
+    const refused = await patch({ payload: lower });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().code).toBe("signature-required");
+    const o = await post(ben, "/admin/commands/project.workspace-update/options", { payload: lower });
+    const ok = await patch({ payload: lower, assertion: benKey.assert(o.json().options) });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(ok.json().lane).toBe("internal");
+    const raised = await patch({ payload: { project_id: id, patch: { lane: "restricted" } } });
+    expect(raised.statusCode, raised.body).toBe(200);
+    const kept = await patch({ payload: { project_id: id, patch: { lane: "restricted", repo: "x" } } });
+    expect(kept.statusCode, kept.body).toBe(200);
+  });
+
+  it("lowering a generic project's lanes needs a passkey too", async () => {
+    const base = { name: "Generic floor", mode: "software", default_rigor: "standard", lanes: ["proprietary"], qa_overlays: [] };
+    const made = await unsigned(ben, "project.create", base);
+    expect(made.statusCode, made.body).toBe(200);
+    const id = made.json().id;
+    const refused = await unsigned(ben, "project.update", { project_id: id, lanes: ["internal"] });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().code).toBe("signature-required");
+    expect((await unsigned(ben, "project.update", { project_id: id, lanes: ["restricted"], name: "Generic floor 2" })).statusCode).toBe(200);
+  });
+
   it("keeps the passkey on exactly the commands that protect approval, and takes a press on the rest", () => {
     const by = (sig: string) => Object.entries(ADMIN_COMMANDS).filter(([, c]) => c.signature === sig).map(([n]) => n).sort();
     expect(by("press-or-sign")).toEqual([

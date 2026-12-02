@@ -12,7 +12,7 @@ import {
   addMember, bindRepo, checkSchema, qualificationIdFor, createProject, currentCredential, currentPolicySet, currentQualification, firstMemberOf, memberIdFor,
   recordCredential, recordDelegation, recordPolicySet, recordQualification, setStatus,
 } from "./tenancy.js";
-import { isLane } from "./disclosure.js";
+import { LANE_ORDER, isLane } from "./disclosure.js";
 import { configuredClosure, covers, declassify, downstreamOf, effectiveLane, ensureMarking } from "./markings.js";
 import { teach } from "./refusals.js";
 import { pinRuntime, rollbackRuntime } from "./runtimes.js";
@@ -23,7 +23,7 @@ import { checkBudget } from "./budgets.js";
 import { getObject, recordObject, transition } from "./workbench.js";
 import { Refusal, type WorkConfig, autoDecide } from "./work.js";
 import { enterScramGate } from "./scram.js";
-import { archiveWorkspaceProject, createWorkspaceProject, repointWorkspaceProject, updateWorkspaceProject } from "./workspace-projects.js";
+import { archiveWorkspaceProject, createWorkspaceProject, projectDefaultLane, repointWorkspaceProject, updateWorkspaceProject } from "./workspace-projects.js";
 import { defaultPracticeDir, startPracticeProject } from "./practice.js";
 import { resolveChoice } from "./work-lanes.js";
 import { saveRepoFolders } from "./repo-folders.js";
@@ -39,6 +39,9 @@ import { saveRepoFolders } from "./repo-folders.js";
  * Keys a workspace-update press may not carry: they would set or change a signing policy, autonomy or
  * who may approve. They take a valid passkey assertion or the request is refused.
  */
+const topRank = (lanes: unknown): number => Array.isArray(lanes) ? Math.max(-1, ...lanes.map((l) => LANE_ORDER.indexOf(l as never))) : -1;
+const LOWERING = "Lowering a data lane changes where data may go, so it is signed with your passkey";
+
 const POLICY_KEYS = new Set(["signing_preset", "signing_policy", "autonomy_level", "approvers"]);
 
 export interface Caller { userName: string; memberId: string; orgId: string }
@@ -499,6 +502,12 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
       if (!ctx.assertion && Object.keys(patch).some((k) => POLICY_KEYS.has(k))) {
         throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
       }
+      // Lowering the default data lane widens where new cards' data may go: a passkey over the request.
+      const lane = (patch as Record<string, unknown>).lane;
+      if (!ctx.assertion && isLane(lane)) {
+        const current = await projectDefaultLane(c, caller.orgId, id);
+        if (current && LANE_ORDER.indexOf(lane) < LANE_ORDER.indexOf(current)) throw new Refusal(403, "signature-required", LOWERING);
+      }
       return updateWorkspaceProject(c, caller, id, patch as Record<string, unknown>);
     },
   },
@@ -567,10 +576,11 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
   "project.update": {
     label: "Update a project",
     catalog: "admin.project-update", signature: "press-or-sign", need: "administrator",
-    async run(c, caller, p) {
+    async run(c, caller, p, ctx) {
       const id = str(p, "project_id")!;
       const r = await c.query<{ body: Record<string, unknown> }>("select body from projects where id = $1 and org_id = $2 for update", [id, caller.orgId]);
       if (!r.rows[0]) throw new Refusal(404, "not-found", "No such project");
+      if (!ctx.assertion && p.lanes !== undefined && topRank(p.lanes) < topRank(r.rows[0].body.lanes)) throw new Refusal(403, "signature-required", LOWERING);
       const next = { ...r.rows[0].body };
       for (const k of ["name", "default_rigor", "default_context_profile", "default_workflow", "lanes", "qa_overlays"]) if (p[k] !== undefined) next[k] = p[k];
       if (p.work_lanes !== undefined) next.work_lanes = resolveChoice(p.work_lanes);

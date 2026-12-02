@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, us
 import { AutonomyOffer } from "./AutonomyOffer.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../../api/client.js";
+import { browserPasskeys } from "../../lib/decide.js";
 import type { DataLane, WorkspaceProjectArchivePayload, WorkspaceProjectUpdatePayload } from "../../api/types.js";
 import { useActionLock } from "../../lib/scramLock.js";
 import { COLUMNS } from "../../lib/board.js";
@@ -130,9 +131,19 @@ export function BoardView() {
     setProjectError(null);
     setProjectPending(true);
     try {
-      // Project settings and archiving are presses: no passkey. The passkey is for approval.
+      // Project settings and archiving are presses: no passkey. Lowering the default data lane widens
+      // where data may go, so that one change is signed with the passkey.
+      const newLane = change.command === "project.workspace-update" ? change.payload.patch?.lane : undefined;
+      const order = LANES.map((l) => l.value as string);
+      let assertion: Record<string, unknown> | undefined;
+      if (newLane && activeProject && order.indexOf(newLane) < order.indexOf(defaultLaneFor(activeProject))) {
+        const { options } = await api.adminCommandOptions(change.command, change.payload);
+        if (!stillCurrent(startedUnder)) return;
+        assertion = await browserPasskeys.get(options);
+        if (!stillCurrent(startedUnder)) return;
+      }
       const saved = change.command === "project.workspace-update"
-        ? await api.updateWorkspaceProject(change.payload)
+        ? await api.updateWorkspaceProject(change.payload, assertion)
         : await api.archiveWorkspaceProject(change.payload);
       if (!stillCurrent(startedUnder)) return;
       await qc.cancelQueries({ queryKey });

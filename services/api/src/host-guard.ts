@@ -152,3 +152,16 @@ export function isAllowedHostHeader(
   if (!isValidHostname(host)) return false;
   return allowedHosts.has(host);
 }
+
+/** Where the Vite dev server runs; it proxies to the API, so its page's origin must be let through in development only. */
+const DEV_ORIGIN = "http://localhost:5173";
+
+/**
+ * The origins the app may be served from, for the cross-origin write check and for WebAuthn. The Vite
+ * dev origin is allowed only when the server runs in development (NODE_ENV=development); a normal
+ * start (`pnpm cr start`, the desktop app) never sets it, so another local web server on port 5173
+ * cannot write to Control Rod or ask for a passkey as if it were the app.
+ */
+export function appOrigins(primary: string, env: NodeJS.ProcessEnv): string[] {
+  return env.NODE_ENV === "development" ? [primary, DEV_ORIGIN] : [primary];
+}

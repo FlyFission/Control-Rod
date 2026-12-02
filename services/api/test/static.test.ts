@@ -47,6 +47,22 @@ describe("built web serving", () => {
     }
   });
 
+  it("puts a strict Content-Security-Policy on the app's HTML, and leaves no door for injected script", async () => {
+    for (const url of ["/", "/index.html", "/packages/example"]) {
+      const res = await app.inject({ url, headers: { accept: "text/html" } });
+      const csp = String(res.headers["content-security-policy"]);
+      expect(csp, url).toContain("default-src 'self'");
+      expect(csp).toContain("script-src 'self'");
+      expect(csp).toContain("object-src 'none'");
+      expect(csp).toContain("base-uri 'none'");
+      expect(csp).toContain("frame-ancestors 'none'");
+      expect(csp).not.toMatch(/script-src[^;]*('unsafe-inline'|'unsafe-eval'|\*|https?:)/);
+    }
+    // The static plugin's own answer for the shell carries it too.
+    const direct = await app.inject({ url: "/index.html" });
+    expect(String(direct.headers["content-security-policy"])).toContain("script-src 'self'");
+  });
+
   it("serves built assets and refuses files outside the configured root", async () => {
     const asset = await app.inject({ url: "/assets/app.js" });
     expect(asset.statusCode).toBe(200);

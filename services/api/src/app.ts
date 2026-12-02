@@ -158,6 +158,26 @@ export function setupCodeMatches(expected: string, typed: unknown): boolean {
 const OUTPUT_PATH = /^\/packages\/[^/?#]+\/(?:outputs\/|verification-evidence\/[^/?#]+\/)/;
 
 /** Policy for agent outputs: sandboxed, no script, images and inline styles only. */
+/**
+ * The Content-Security-Policy on the app's own HTML. Only scripts from this server run (no inline
+ * script, no eval), nothing is embedded as an object, the page cannot be framed, and it fetches only
+ * from this server. Style attributes the interface sets from script need 'unsafe-inline' for
+ * attributes alone; style elements and sheets stay 'self'.
+ */
+export const APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "style-src-attr 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
 export const OUTPUT_CSP = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
 
 const MIME: Record<string, string> = {
@@ -302,6 +322,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (!reply.hasHeader("x-content-type-options")) reply.header("x-content-type-options", "nosniff");
     if (!reply.hasHeader("x-frame-options")) reply.header("x-frame-options", "DENY");
     if (!reply.hasHeader("referrer-policy")) reply.header("referrer-policy", "no-referrer");
+    // The app's pages. Output files set their own, stricter policy before this runs.
+    if (!reply.hasHeader("content-security-policy") && String(reply.getHeader("content-type") ?? "").startsWith("text/html")) {
+      reply.header("content-security-policy", APP_CSP);
+    }
   });
   app.addHook("onRequest", async (req) => {
     const rawHost = req.headers.host;

@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { buildApp } from "./app.js";
 import type { Db } from "./db/index.js";
-import { extractAllowedHosts, isAllowedHostHeader } from "./host-guard.js";
+import { appOrigins, extractAllowedHosts, isAllowedHostHeader } from "./host-guard.js";
+
+describe("appOrigins", () => {
+  it("allows the Vite dev origin only when the server runs in development", () => {
+    expect(appOrigins("http://localhost:7300", { NODE_ENV: "development" })).toEqual(["http://localhost:7300", "http://localhost:5173"]);
+    expect(appOrigins("http://localhost:7300", {})).toEqual(["http://localhost:7300"]);
+    expect(appOrigins("http://localhost:7300", { NODE_ENV: "production" })).toEqual(["http://localhost:7300"]);
+    expect(appOrigins("http://localhost:7300", { NODE_ENV: "test" })).toEqual(["http://localhost:7300"]);
+  });
+});
 
 describe("extractAllowedHosts", () => {
   it("extracts normalized hostnames from origins and envValue", () => {

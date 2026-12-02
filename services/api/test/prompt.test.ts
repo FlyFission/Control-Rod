@@ -272,4 +272,14 @@ describe("POST /prompt", () => {
     expect(r.statusCode).toBe(404);
     expect(r.json().code).toBe("repo-not-found");
   });
+
+  it("a linked worktree is not listed and is not prompted into", async () => {
+    gitRepo(join(drive, "main"));
+    execFileSync("git", ["-C", join(drive, "main"), "worktree", "add", "-q", join(drive, "main-wt")], { stdio: "pipe" });
+    await saveFolders([drive]);
+    expect((await local()).map((r) => r.name)).toEqual(["main"]);
+    const r = await prompt(join(drive, "main-wt"), "Fix the readme");
+    expect(r.statusCode).toBe(404);
+    expect(r.json().message).toContain("is a git worktree");
+  });
 });

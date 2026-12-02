@@ -156,6 +156,33 @@ The server checks the signature, then the run id, the attempt id, the requested 
 - **Stop:** the owner can stop a run from the package view. A queued run stops at once. For a running run the request is recorded first (`run.stop-requested`); the daemon learns it from the reply to its next log post or heartbeat, kills the process group, and completes the run as `stopped`. The run shows as stopping until then, which can take up to one heartbeat interval. Asking again changes nothing. A stopped run never moves its package; the owner can requeue it, or return or reject the package.
 - **Refusals while applying a completion** (an unsafe output name, an invalid trace, a pre-check with no outcome, intake with nothing to show, a kernel refusal) leave the run `failed` with the reason on the record, and the receipt says so. An invalid trace is never dropped silently.
 
+## Concurrent runs
+
+Several runs work at once, each bound to its own git worktree. The repeatable qualification is
+`daemon/internal/runner/stress_concurrent_test.go`: seven runs at once across seven worktrees of
+one shared repository, every run editing the same file, every run reading one shared resource,
+all seven sharing one Git common directory, and the third run cancelled mid-flight. It holds that
+a run reaches only its own worktree (the base and every other worktree stay untouched), a
+cancelled run leaves no process behind, custody is exclusive under load and re-claimable after
+release, the eighth run on a held checkout is refused, and git itself refuses a second worktree on
+one branch, so two runs can never be handed the same branch silently.
+
+The review gate for overlapping work: Control Rod never merges anything. Accepted work leaves on
+its own branch as a draft pull request; when GitHub reports that branch conflicts with its base,
+the card says so in the pull request line and the person reviewing resolves the branch. Both runs'
+patches stay on their branches as the review artifacts; the stress suite proves the overlap is a
+real conflict (git's three-way merge refuses it) and that neither side was overwritten or merged.
+
+Limits and environments. Checkout custody needs the platform's process handles: the claim
+advertises checkout support only where custody works (Linux and macOS; a platform without it never
+offers checkouts). Concurrent process containment follows the containment mode of the host: a
+systemd user manager on Linux gives each run a cgroup scope; process-group containment (macOS
+always, Linux without a user manager) ends a run's processes as one group, and after a daemon
+restart the orphan limits of the recovery matrix apply. Concurrent runs are qualified where the
+tests run: Linux (this suite, under the race detector) and macOS (the same suite; the group
+containment paths it exercises are the ones `checkout_hardening_test.go` pins per platform).
+Windows runs neither the daemon's unix process groups nor this suite.
+
 ## Recovery matrix
 
 What happens when a fault lands on a run, traced in `daemon/internal/runner/daemon.go` and pinned by a deterministic test (a fake control plane and the fake runtime; a real Postgres behind the API tests). Every lost or recovered run is visibly identified: a lost run carries its reason on the record and in the office, a late or quarantined completion keeps its digests, and no fault path double-records a completion.

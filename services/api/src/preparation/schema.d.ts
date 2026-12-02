@@ -3599,6 +3599,8 @@ export interface components {
              * @enum {string}
              */
             checks: "passing" | "failing" | "pending" | "none";
+            /** @description true when GitHub reports the branch conflicts with its base. Control Rod merges nothing: a person resolves the branch. */
+            conflicts?: boolean;
             /** Format: date-time */
             read_at: string;
         };

@@ -255,46 +255,6 @@ export async function listWorkspaceProjects(db: Db, orgId: string): Promise<Work
   return out;
 }
 
-const LANE_RANK: readonly DataLane[] = ["public", "internal", "proprietary", "client-confidential", "restricted"];
-
-/**
- * The highest data lane of any other active project on the same repository: the same repository
- * name, in the same folder when both name one. A second project there at a lower lane would be a
- * way round lowering the first one's lane, so it is held to that floor. The practice project is
- * exempt (it keeps its own sample and is never on a real repository).
- */
-export async function laneFloorForRepo(
-  c: Tx, orgId: string, repo: string, workspaceRoot: string, exceptProjectId?: string,
-): Promise<DataLane | undefined> {
-  const name = repo.trim() ? localRepoName(repo.trim()).toLowerCase() : "";
-  if (!name) return undefined;
-  const root = workspaceRoot.trim().replace(/\/+$/, "");
-  const rows = await c.query<{ id: string }>(
-    "select id from projects where org_id = $1 and coalesce(body->>'status', 'active') = 'active' and coalesce(body->>'practice', 'false') <> 'true'", [orgId]);
-  const map = await readPrefsMap(c, orgId);
-  let floor: DataLane | undefined;
-  for (const { id } of rows.rows) {
-    if (id === exceptProjectId) continue;
-    const other = mergePrefs(map[id]);
-    if (!other.repo.trim() || localRepoName(other.repo.trim()).toLowerCase() !== name) continue;
-    const otherRoot = other.workspaceRoot.trim().replace(/\/+$/, "");
-    if (root && otherRoot && root !== otherRoot) continue;
-    if (!floor || LANE_RANK.indexOf(other.lane) > LANE_RANK.indexOf(floor)) floor = other.lane;
-  }
-  return floor;
-}
-
-/** Refuses, without a passkey assertion, a project whose lane is below the floor its repository already has. */
-async function requireLaneForRepo(
-  c: Tx, orgId: string, proposed: { repo: string; workspaceRoot: string; lane: DataLane }, exceptProjectId: string | undefined, signed: boolean,
-): Promise<void> {
-  if (signed) return;
-  const floor = await laneFloorForRepo(c, orgId, proposed.repo, proposed.workspaceRoot, exceptProjectId);
-  if (floor && LANE_RANK.indexOf(proposed.lane) < LANE_RANK.indexOf(floor)) {
-    throw new Refusal(403, "signature-required", `Another project on this repository is on the ${floor} lane. Putting this project on a lower lane needs your passkey, as lowering a lane does.`);
-  }
-}
-
 /** Creates a project and stores its defaults inside the signed administrative command. */
 export async function createWorkspaceProject(
   c: Tx,
@@ -320,7 +280,6 @@ export async function createWorkspaceProject(
     ...(input.checker !== undefined ? { checker: input.checker as AgentRuntimeSelection } : {}),
     ...(input.laneAgents !== undefined ? { laneAgents: input.laneAgents as Record<string, string> } : {}),
   });
-  if (!practice) await requireLaneForRepo(c, caller.orgId, prefs, undefined, Boolean(signed));
   // A shared author and checker CLI is allowed here; the pre-check holds for an independent runtime
   // or the owner's override before acceptance, so the protection sits where it matters.
   // The lanes the person chose, or the preset the repository and mode propose. Either way they are the
@@ -392,7 +351,6 @@ export async function updateWorkspaceProject(
   caller: Caller,
   projectId: string,
   patch: Record<string, unknown>,
-  signed = false,
 ): Promise<WorkspaceProjectView> {
   if (patch.mode !== undefined) {
     throw new Refusal(409, "mode-immutable", "A project's engineering mode cannot be changed after creation");
@@ -431,7 +389,6 @@ export async function updateWorkspaceProject(
     ...(nextLaneAgents !== undefined ? { laneAgents: nextLaneAgents } : {}),
     ...((typeof patch.setup === "boolean" ? patch.setup : currentSetup) === false ? { setup: false } : {}),
   });
-  if (typeof patch.repo === "string" || typeof patch.workspaceRoot === "string") await requireLaneForRepo(c, caller.orgId, next, projectId, signed);
   // Work lanes live on the project record, beside its other settings, and are checked against the spec.
   const body = r.rows[0].body;
   let lanes = laneSetOf(body.work_lanes);
@@ -525,7 +482,7 @@ export async function projectRepairs(db: Db, orgId: string): Promise<ProjectRepa
 }
 
 /** Points a project at another workspace root, when that root is allowed and holds the project's repository. */
-export async function repointWorkspaceProject(c: Tx, caller: Caller, projectId: string, workspaceRoot: unknown, signed = false): Promise<{ project_id: string; workspace_root: string }> {
+export async function repointWorkspaceProject(c: Tx, caller: Caller, projectId: string, workspaceRoot: unknown): Promise<{ project_id: string; workspace_root: string }> {
   if (typeof workspaceRoot !== "string" || !workspaceRoot.trim()) {
     throw new Refusal(400, "invalid-workspace-root", "Name the folder that holds the repository.");
   }
@@ -544,7 +501,6 @@ export async function repointWorkspaceProject(c: Tx, caller: Caller, projectId: 
   if (!isDirectory(join(root, name))) {
     throw new Refusal(404, "repo-not-found", `${join(root, name)} was not found. Choose the folder that holds ${name}.`);
   }
-  await requireLaneForRepo(c, caller.orgId, { ...current, workspaceRoot: root }, projectId, signed);
   map[projectId] = mergePrefs({ ...current, workspaceRoot: root });
   await writePrefsMap(c, caller.orgId, map);
   await appendEvent(c, "project.updated", projectId, { kind: "human", id: caller.userName }, { fields: ["workspace_root"] });

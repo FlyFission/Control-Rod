@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PRESETS, governingPolicy } from "../src/signing-policy.js";
-import { adminSubject } from "../src/admin.js";
+import { createHash } from "node:crypto";
+import { digest } from "../src/kernel.js";
 import { policySameAgentCheck } from "../src/work.js";
 import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, addOwnPasskey, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
@@ -139,16 +140,23 @@ describe("the default signing policy", () => {
     expect(await release(id)).toMatchObject({ signature: "direct", step_mode: "passkey" });
   });
 
-  it("keeps each signed version with the exact payload the passkey signed, so its subject can be recomputed", async () => {
-    const signed = await signedAdmin("settings.default-signing-policy", { preset: "light" });
+  it("keeps each signed version so the row alone reproduces what the passkey signed", async () => {
+    // An extra field is part of what is signed, so it must be in the stored payload too.
+    const signed = await signedAdmin("settings.default-signing-policy", { preset: "light", note: "signed on purpose" });
     expect(signed.statusCode, signed.body).toBe(200);
     const { id, version } = signed.json();
     const me = (await asOwner("GET", "/admin")).json().me;
     const row = JSON.parse((await h.admin.query("select value from settings where key = $1", [`default_signing_policy:${me.orgId}:${id}:v${version}`])).rows[0].value);
-    expect(row).toMatchObject({ request: { preset: "light" }, policy: { version, preset: "light" }, prior: { version: version - 1 } });
-    expect(adminSubject("settings.default-signing-policy", { userName: me.userName, memberId: me.memberId, orgId: me.orgId }, row.request)).toBe(row.policy.subject_digest);
+    expect(row).toMatchObject({ command: "settings.default-signing-policy", member: me.memberId, org: me.orgId, request: { preset: "light", note: "signed on purpose" }, policy: { version, preset: "light" }, prior: { version: version - 1 } });
+    // The subject, from the row alone: command, member, organization and the exact payload.
+    const subject = digest({ command: row.command, member: row.member, org: row.org, payload: row.request });
+    expect(subject).toBe(row.policy.subject_digest);
+    // And the challenge the passkey answered, from that subject and the recorded nonce.
+    const challenge = createHash("sha256").update(`admin|${subject}|${row.policy.challenge_nonce}`).digest("base64url");
+    const clientData = JSON.parse(Buffer.from(row.policy.assertion.client_data_json, "base64url").toString());
+    expect(clientData.challenge).toBe(challenge);
     const ev = await h.admin.query("select body->'data' as d from events where body->>'type' = 'settings.default-signing-policy-set' order by seq desc limit 1");
-    expect(ev.rows[0].d).toMatchObject({ version, subject_digest: row.policy.subject_digest, credential_id: expect.any(String) });
+    expect(ev.rows[0].d).toMatchObject({ version, subject_digest: subject, credential_id: expect.any(String) });
   });
 
   it("tells the web which policy governs each project, and whether its signer is still valid", async () => {

@@ -6,6 +6,7 @@ Release decision: **pending the owner's sign-off** (see Signature below). Do not
 - Monitoring after merge: the first week of use. A step that asks for a passkey where a press was expected, or the reverse, is the signal.
 - Limits: the CSP was checked on 15 pages and the DOCX, PDF (text only), code and map viewers, not on every state (a SCRAM drill, a PDF with JPEG 2000 images). Sessions already open keep their old end until used once.
 - Limits (owner rulings 2026-12-02): `policy.propose` and `marking.propose-declassification` stay `none` (proposals); the design's rule 3 says so, and the approve commands are the signed ones. Signing the default does not release drafts already waiting; drafts that were waiting before the default was first signed need one manual start. A project made by a press has no policy until the default is signed, so every step asks for a passkey meanwhile.
+- Limits: A repository's lane is not tracked across projects or captures: a press can put a repository that a higher-lane project uses into an internal project, and a capture can name any allowed repository (this second path is also true before this change). The passkey covers lowering a project's own lane and creating a project below internal.
 - Trust surfaces changed: `services/api/src/auth.ts`, `spec/api.tsp` and `spec/generated/`, `scripts/lib/cards.mjs` and `scripts/test/prompt-cli.test.mjs`.
 
 ## Signature

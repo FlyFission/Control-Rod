@@ -35,10 +35,6 @@ import { saveRepoFolders } from "./repo-folders.js";
  * writer transaction against the Member's latest qualification and active status.
  */
 
-/**
- * Keys a workspace-update press may not carry: they would set or change a signing policy, autonomy or
- * who may approve. They take a valid passkey assertion or the request is refused.
- */
 /** The lane a new workspace project starts at; creating one below it widens where its data may go. */
 const FLOOR_LANE = "internal";
 const laneOf = (v: unknown): string | undefined => {
@@ -48,6 +44,10 @@ const laneOf = (v: unknown): string | undefined => {
 };
 const LOWERING = "Lowering a data lane changes where data may go, so it is signed with your passkey";
 
+/**
+ * Keys a workspace-update press may not carry: they would set or change a signing policy, autonomy or
+ * who may approve. The request is refused and points to the signed commands.
+ */
 const POLICY_KEYS = new Set(["signing_preset", "signing_policy", "autonomy_level", "approvers"]);
 
 export interface Caller { userName: string; memberId: string; orgId: string }
@@ -519,7 +519,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
         const current = await projectDefaultLane(c, caller.orgId, id);
         if (current && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(current)) throw new Refusal(403, "signature-required", LOWERING);
       }
-      return updateWorkspaceProject(c, caller, id, patch as Record<string, unknown>, Boolean(ctx.assertion));
+      return updateWorkspaceProject(c, caller, id, patch as Record<string, unknown>);
     },
   },
 
@@ -579,7 +579,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
       await c.query("insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value", [key, JSON.stringify(policy)]);
       // Every signed version is kept with the exact request the passkey signed, so a later reader can
       // recompute the signed subject from the stored payload (adminSubject) and match it; the live row above only ever holds the latest.
-      await c.query("insert into settings (key, value) values ($1, $2)", [`${key}:${policy.id}:v${policy.version}`, JSON.stringify({ policy, request: p, prior: prior ? { id: prior.id, version: prior.version, subject_digest: prior.subject_digest } : null })]);
+      await c.query("insert into settings (key, value) values ($1, $2)", [`${key}:${policy.id}:v${policy.version}`, JSON.stringify({ policy, command: "settings.default-signing-policy", member: caller.memberId, org: caller.orgId, request: p, prior: prior ? { id: prior.id, version: prior.version, subject_digest: prior.subject_digest } : null })]);
       await appendEvent(c, "settings.default-signing-policy-set", caller.orgId, actorOf(caller), {
         policy: policy.id, version: policy.version, preset, steps, subject_digest: policy.subject_digest, credential_id: ctx.assertion.credential_id,
         ...(prior ? { from: prior.steps, prior_version: prior.version } : {}),
@@ -610,8 +610,8 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
   "project.repoint": {
     label: "Point a project at its repository folder",
     catalog: "admin.project-repoint", signature: "press-or-sign", need: "administrator",
-    async run(c, caller, p, ctx) {
-      return repointWorkspaceProject(c, caller, str(p, "project_id")!, p.workspace_root, Boolean(ctx.assertion));
+    async run(c, caller, p) {
+      return repointWorkspaceProject(c, caller, str(p, "project_id")!, p.workspace_root);
     },
   },
 

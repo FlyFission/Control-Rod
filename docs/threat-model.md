@@ -42,6 +42,8 @@ Control Rod's central promise is that an agent cannot make its own work count. T
 
 A press rests on the owner's signed-in browser session. Anything that drives that browser (an extension, injected script the Content-Security-Policy did not stop, a person at an unlocked screen) can take every press: make or archive projects, edit repos and folders, set a budget, pull SCRAM, suspend or remove a member. It cannot take a passkey step, because the passkey is the barrier, and the passkey list is what guards it: enrolling, inviting and revoking passkeys all need a passkey, and so does every change to what needs one.
 
+A repository's lane is not tracked across projects or captures: a press can put a repository that a higher-lane project uses into an internal project, and a capture can name any allowed repository. The passkey covers lowering a project's own lane and creating a project below internal.
+
 ## Out of scope
 
 A malicious administrator with signing keys, a compromised host operating system, a compromised model provider, and physical attacks. Control Rod makes these detectable where it can, through the transparency log and witnesses, but cannot prevent them.

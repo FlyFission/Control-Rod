@@ -107,6 +107,14 @@ describe("the default and the words for it", () => {
     expect(screen.queryByText(/Let routine cards start on their own/)).toBeNull();
   });
 
+  it("does not offer a policy to a project on a lane above the routine ones, or one that has its own", async () => {
+    const view = await renderPage(<AutonomyOffer project={{ ...project, lane: "restricted", effective_signing: { source: "none" as const } }} />);
+    expect(screen.queryByText(/Let routine cards start on their own/)).toBeNull();
+    view.unmount();
+    await renderPage(<AutonomyOffer project={{ ...project, signing: { preset: "everything", steps: signingPreset("everything").steps, version: 1, signed_by: "ben", signed_at: "2026-11-25T00:00:00Z" }, effective_signing: { source: "none" as const } }} />);
+    expect(screen.queryByText(/Let routine cards start on their own/)).toBeNull();
+  });
+
   it("does not offer a project-specific signature when the owner's default governs", async () => {
     const governed = { ...project, effective_signing: { source: "default" as const, preset: "light" as const, steps: signingPreset("light").steps, signer_valid: true } };
     const view = await renderPage(<AutonomyOffer project={governed} />);

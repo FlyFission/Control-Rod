@@ -164,14 +164,16 @@ const OUTPUT_PATH = /^\/packages\/[^/?#]+\/(?:outputs\/|verification-evidence\/[
  * from this server. Styles may be inline: the DOCX viewer (docx-preview) writes a <style> element
  * for a document's styles and the code viewer writes style attributes, so style-src allows
  * 'unsafe-inline'. That only styles; script-src stays 'self', which is what stops injected code.
- * Map tiles come from OpenStreetMap (the one outside host, images only).
+ * Fonts may be data: URLs: a DOCX with embedded fonts is drawn with useBase64URL, so docx-preview
+ * writes them into @font-face rules as data: URLs. Map tiles come from OpenStreetMap (the one
+ * outside host, images only).
  */
 export const APP_CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://*.tile.openstreetmap.org",
-  "font-src 'self'",
+  "font-src 'self' data:",
   "connect-src 'self'",
   "object-src 'none'",
   "base-uri 'none'",

@@ -365,39 +365,6 @@ describe("repairing a project whose repo folder is missing", () => {
     expect(ev.rowCount).toBeGreaterThan(0);
   });
 
-  it("a project that shares a repository with a higher-lane project needs a passkey to start or move onto it", async () => {
-    const drive = join(scratch, "repos");
-    mkdirSync(join(drive, "shared", ".git"), { recursive: true });
-    mkdirSync(join(drive, "other", ".git"), { recursive: true });
-    const elsewhere = join(home, "projects");
-    mkdirSync(join(elsewhere, "shared", ".git"), { recursive: true });
-    expect((await saveFolders([drive])).statusCode).toBe(200);
-    const press = (name: string, payload: Record<string, unknown>) => post(`/admin/commands/${name}`, { payload });
-    const ok = (r: { statusCode: number; body: string }) => expect(r.statusCode, r.body).toBeLessThan(300);
-    // Raising the lane is a press: the restricted project sits on drive/shared.
-    const secret = await press("project.workspace-create", { name: "Secret", repo: "shared", workspaceRoot: drive, lane: "restricted" });
-    ok(secret);
-    // A second, internal project on the same repository is the lane lowered by another route.
-    const refused = await press("project.workspace-create", { name: "Copy", repo: "shared", workspaceRoot: drive });
-    expect(refused.statusCode).toBe(403);
-    expect(refused.json().code).toBe("signature-required");
-    ok(await signed("project.workspace-create", { name: "Copy signed", repo: "shared", workspaceRoot: drive }));
-    // A different repository, or a restricted copy, is a press.
-    ok(await press("project.workspace-create", { name: "Other", repo: "other", workspaceRoot: drive }));
-    ok(await press("project.workspace-create", { name: "Secret copy", repo: "shared", workspaceRoot: drive, lane: "restricted" }));
-    // Moving a project onto it: by repo (workspace-update) ...
-    const mover = (await press("project.workspace-create", { name: "Mover", repo: "other", workspaceRoot: drive })).json().id as string;
-    const update = await press("project.workspace-update", { project_id: mover, patch: { repo: "shared" } });
-    expect(update.statusCode).toBe(403);
-    ok(await signed("project.workspace-update", { project_id: mover, patch: { repo: "shared" } }));
-    // ... and by repoint, from another folder that holds a same-named repository.
-    const far = (await press("project.workspace-create", { name: "Far", repo: "shared", workspaceRoot: elsewhere })).json().id as string;
-    const repoint = await press("project.repoint", { project_id: far, workspace_root: drive });
-    expect(repoint.statusCode).toBe(403);
-    expect(repoint.json().code).toBe("signature-required");
-    ok(await signed("project.repoint", { project_id: far, workspace_root: drive }));
-  });
-
   it("repairs a GitHub owner/name project by its folder name", async () => {
     const drive = join(scratch, "repos");
     mkdirSync(join(drive, "Control-Rod", ".git"), { recursive: true });

@@ -89,7 +89,7 @@ export const COMMANDS = {
   "admin.delegation-create": entry("member", "direct", "Delegate"),
   "admin.delegation-revoke": entry("member", "none", "Revoke delegation"),
   "admin.project-create": entry("member", "none", "Create project"),
-  "admin.project-update": entry("member", "none", "Set mode, default rigor, lanes, overlays"),
+  "admin.project-update": entry("member", "none", "Update or archive a workspace project (a press)"),
   "admin.project-update-signed": entry("member", "direct", "Set mode, default rigor, lanes, overlays"),
   "admin.project-set-autonomy": entry("member", "direct", "Set autonomy level"),
   "admin.project-set-signing-policy": entry("member", "direct", "Choose what needs a passkey"),

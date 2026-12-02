@@ -204,3 +204,64 @@ describe("repo folders", () => {
     expect(JSON.parse(readFileSync(file, "utf8")).folders).toEqual([{ typed: drive, real: drive }]);
   });
 });
+
+describe("repairing a project whose repo folder is missing", () => {
+  const getJson = async (url: string) => h.app.inject({ method: "GET", url, headers: { cookie: ben } });
+  async function signed(name: string, payload: Record<string, unknown>) {
+    const o = await post(`/admin/commands/${name}/options`, { payload });
+    expect(o.statusCode, o.body).toBe(200);
+    return post(`/admin/commands/${name}`, { payload, assertion: key.assert(o.json().options) });
+  }
+  async function projectWith(repo: string, workspaceRoot: string): Promise<string> {
+    const payload = { name: `Fix ${repo}`, repo, workspaceRoot };
+    const o = await post("/admin/commands/project.workspace-create/options", { payload });
+    const r = await post("/admin/commands/project.workspace-create", { payload, assertion: key.assert(o.json().options) });
+    expect(r.statusCode, r.body).toBe(201 === r.statusCode ? 201 : 200);
+    return r.json().id as string;
+  }
+
+  it("lists a project whose repo path is missing with the same-named repo under a named folder", async () => {
+    const drive = join(scratch, "repos");
+    mkdirSync(join(drive, "app", ".git"), { recursive: true });
+    expect((await saveFolders([drive])).statusCode).toBe(200);
+    mkdirSync(join(home, "projects"), { recursive: true });
+    const lost = await projectWith("app", join(home, "projects"));
+    const nowhere = await projectWith("ghost", join(home, "projects"));
+    mkdirSync(join(home, "projects", "fine", ".git"), { recursive: true });
+    await projectWith("fine", join(home, "projects"));
+
+    const list = (await getJson("/workspace/projects/repairs")).json() as { project_id: string; repo: string; missing_path: string; suggested_path?: string }[];
+    const mine = list.filter((x) => x.project_id === lost || x.project_id === nowhere);
+    expect(mine).toEqual([
+      { project_id: lost, name: "Fix app", repo: "app", missing_path: join(home, "projects", "app"), suggested_path: join(drive, "app") },
+      { project_id: nowhere, name: "Fix ghost", repo: "ghost", missing_path: join(home, "projects", "ghost") },
+    ]);
+    expect(list.find((x) => x.repo === "fine")).toBeUndefined();
+  });
+
+  it("project.repoint moves a project to the folder that holds its repo, with a passkey and an event", async () => {
+    const drive = join(scratch, "repos");
+    mkdirSync(join(drive, "app", ".git"), { recursive: true });
+    mkdirSync(join(scratch, "other"), { recursive: true });
+    expect((await saveFolders([drive])).statusCode).toBe(200);
+    mkdirSync(join(home, "projects"), { recursive: true });
+    const id = await projectWith("app", join(home, "projects"));
+
+    expect(ADMIN_COMMANDS["project.repoint"]).toMatchObject({ signature: "direct", need: "administrator" });
+    expect((await post("/admin/commands/project.repoint", { payload: { project_id: id, workspace_root: drive } })).statusCode).toBe(403);
+    // A root that is not allowed, or that lacks the repo, is refused and changes nothing.
+    expect((await signed("project.repoint", { project_id: id, workspace_root: "/etc" })).statusCode).toBe(400);
+    const lacking = await signed("project.repoint", { project_id: id, workspace_root: join(home, "projects") });
+    expect(lacking.statusCode).toBe(404);
+    expect(lacking.json().code).toBe("repo-not-found");
+
+    const ok = await signed("project.repoint", { project_id: id, workspace_root: drive });
+    expect(ok.statusCode, ok.body).toBe(200);
+    const projects = (await getJson("/workspace/projects")).json() as { id: string; workspaceRoot: string }[];
+    expect(projects.find((p) => p.id === id)!.workspaceRoot).toBe(drive);
+    const repairs = (await getJson("/workspace/projects/repairs")).json() as { project_id: string }[];
+    expect(repairs.find((x) => x.project_id === id)).toBeUndefined();
+    const ev = await h.db.query("select 1 from events where body->>'type' = 'project.updated' and body->>'subject' = $1", [id]);
+    expect(ev.rowCount).toBeGreaterThan(0);
+  });
+});

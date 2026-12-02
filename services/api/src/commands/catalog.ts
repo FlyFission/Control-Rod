@@ -88,6 +88,7 @@ export const COMMANDS = {
   "admin.project-update": entry("member", "direct", "Set mode, default rigor, lanes, overlays"),
   "admin.project-set-autonomy": entry("member", "direct", "Set autonomy level"),
   "admin.project-set-signing-policy": entry("member", "direct", "Choose what needs a passkey"),
+  "admin.project-repoint": entry("member", "direct", "Point a project at its repository folder"),
   "admin.repo-folders": entry("member", "direct", "Choose Repo folders"),
   "admin.repo-bind": entry("member", "direct", "Bind repository"),
   "admin.repo-unbind": entry("member", "direct", "Unbind repository"),

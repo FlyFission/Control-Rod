@@ -23,7 +23,7 @@ import { checkBudget } from "./budgets.js";
 import { getObject, recordObject, transition } from "./workbench.js";
 import { Refusal, type WorkConfig, autoDecide } from "./work.js";
 import { enterScramGate } from "./scram.js";
-import { archiveWorkspaceProject, createWorkspaceProject, updateWorkspaceProject } from "./workspace-projects.js";
+import { archiveWorkspaceProject, createWorkspaceProject, repointWorkspaceProject, updateWorkspaceProject } from "./workspace-projects.js";
 import { defaultPracticeDir, startPracticeProject } from "./practice.js";
 import { resolveChoice } from "./work-lanes.js";
 import { saveRepoFolders } from "./repo-folders.js";
@@ -552,6 +552,14 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
       await c.query("update projects set body = $2 where id = $1", [id, next]);
       await appendEvent(c, "project.updated", id, actorOf(caller), { fields: Object.keys(p).filter((k) => k !== "project_id").sort() });
       return next;
+    },
+  },
+
+  "project.repoint": {
+    label: "Point a project at its repository folder",
+    catalog: "admin.project-repoint", signature: "direct", need: "administrator",
+    async run(c, caller, p) {
+      return repointWorkspaceProject(c, caller, str(p, "project_id")!, p.workspace_root);
     },
   },
 

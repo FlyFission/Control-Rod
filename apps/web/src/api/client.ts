@@ -1,6 +1,6 @@
 // Typed calls to the control plane. Paths match spec/generated/openapi/openapi.json exactly;
 // the API serves this app at the same origin, so every path is relative to it.
-import type { ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
+import type { RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
   RequirementsConfirmation,
   PreparationView,
   PreparationContent,
@@ -250,6 +250,8 @@ export const api = {
   recordSeat: (runtime: string, seated: boolean) => call<AgentSetupView>("PUT", `/setup/seats/${enc(runtime)}`, { seated }),
   admin: () => call<AdminView>("GET", "/admin"),
   workspaceProjects: () => call<WorkspaceProject[]>("GET", "/workspace/projects"),
+  repoFolders: () => call<RepoFolder[]>("GET", "/repo-folders"),
+  projectRepairs: () => call<ProjectRepair[]>("GET", "/workspace/projects/repairs"),
   createWorkspaceProject: (payload: WorkspaceProjectCreatePayload, assertion: Record<string, unknown>) =>
     call<WorkspaceProject>("POST", "/workspace/projects", { payload, assertion }),
   /** Without an assertion it is a press, which the server takes only for agent picks. */

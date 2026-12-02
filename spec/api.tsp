@@ -209,7 +209,20 @@ namespace WorkspaceProjects {
     status: "archived";
   }
 
+  /** A project whose local repository folder cannot be found, and where a repository of the same name was found under a Repo folder. */
+  model ProjectRepair {
+    project_id: string;
+    name: string;
+    repo: string;
+    /** Where the project expects the repository now. */
+    missing_path: string;
+    /** The same-named repository found directly under an available Repo folder, when there is one. */
+    suggested_path?: string;
+  }
+
   @get op list(): WorkspaceProject[] | Refused;
+  /** Projects whose repository folder is missing, with a suggested place when the same name is found under a Repo folder. Fixed with the signed command project.repoint. */
+  @route("/repairs") @get op repairs(): ProjectRepair[] | Refused;
   @post op create(@body body: CreateProject): {
     @statusCode _: 201;
     @body project: WorkspaceProject;

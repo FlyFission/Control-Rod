@@ -1454,6 +1454,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspace/projects/repairs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Projects whose repository folder is missing, with a suggested place when the same name is found under a Repo folder. Fixed with the signed command project.repoint. */
+        get: operations["WorkspaceProjects_repairs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspace/projects/{id}": {
         parameters: {
             query?: never;
@@ -4183,6 +4200,16 @@ export interface components {
              * @enum {string}
              */
             signing_preset?: "light" | "balanced" | "everything";
+        };
+        /** @description A project whose local repository folder cannot be found, and where a repository of the same name was found under a Repo folder. */
+        "WorkspaceProjects.ProjectRepair": {
+            project_id: string;
+            name: string;
+            repo: string;
+            /** @description Where the project expects the repository now. */
+            missing_path: string;
+            /** @description The same-named repository found directly under an available Repo folder, when there is one. */
+            suggested_path?: string;
         };
         "WorkspaceProjects.RuntimeSelection": {
             ecosystem: string;
@@ -10233,6 +10260,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceProjects.WorkspaceProject"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    WorkspaceProjects_repairs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceProjects.ProjectRepair"][];
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */

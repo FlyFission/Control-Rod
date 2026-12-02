@@ -8293,6 +8293,88 @@
         }
       }
     },
+    "/workspace/projects/repairs": {
+      "get": {
+        "operationId": "WorkspaceProjects_repairs",
+        "description": "Projects whose repository folder is missing, with a suggested place when the same name is found under a Repo folder. Fixed with the signed command project.repoint.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceProjects.ProjectRepair"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/workspace/projects/{id}": {
       "patch": {
         "operationId": "WorkspaceProjects_update",
@@ -16431,6 +16513,35 @@
             "description": "What needs a passkey on routine cards, signed with the create. Ignored for Nuclear-grade."
           }
         }
+      },
+      "WorkspaceProjects.ProjectRepair": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "name",
+          "repo",
+          "missing_path"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "missing_path": {
+            "type": "string",
+            "description": "Where the project expects the repository now."
+          },
+          "suggested_path": {
+            "type": "string",
+            "description": "The same-named repository found directly under an available Repo folder, when there is one."
+          }
+        },
+        "description": "A project whose local repository folder cannot be found, and where a repository of the same name was found under a Repo folder."
       },
       "WorkspaceProjects.RuntimeSelection": {
         "type": "object",

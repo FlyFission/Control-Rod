@@ -47,7 +47,7 @@ import { PRACTICE_RUNTIMES, practiceCardText, startPracticeProject, activePracti
 import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { loadRepoFolders, repoFolders, syncRepoFoldersFile } from "./repo-folders.js";
-import { listWorkspaceProjects } from "./workspace-projects.js";
+import { listWorkspaceProjects, projectRepairs } from "./workspace-projects.js";
 import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
 import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, bundledThemes, callerFor, needsBootstrap, runAdmin } from "./admin.js";
@@ -505,6 +505,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get("/workspace/projects", async (req) => {
     const caller = await callerFor(db, await person(req));
     return listWorkspaceProjects(db, caller.orgId);
+  });
+  /** Projects whose repository folder is missing, with the same-named repo found under a Repo folder. */
+  app.get("/workspace/projects/repairs", async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return projectRepairs(db, caller.orgId);
   });
   app.post<{ Body: AdminCommandBody }>("/workspace/projects", async (req, reply) => {
     const proj = await executeAdminCommand(req, "project.workspace-create");

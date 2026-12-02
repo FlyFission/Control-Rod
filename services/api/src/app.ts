@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { passkeysOn } from "./passkeys.js";
 import { existsSync } from "node:fs";
 import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
@@ -10,6 +11,13 @@ import {
   endSession,
   isDaemon,
   isCli,
+  terminalOwner,
+  issueTerminalCode,
+  takeTerminalCode,
+  endPasskeyCodes,
+  usableCredentialOf,
+  SIGN_IN_LINK_SECONDS,
+  PASSKEY_CODE_SECONDS,
   cliUser,
   isRegistered,
   registrationOptions,
@@ -17,12 +25,14 @@ import {
   registrationVerify,
   requireAssertion,
   sessionUser,
+  endAllSessions,
+  refreshSessionCookie,
   signatureMismatch,
   startSession,
 } from "./auth.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
-import { extractAllowedHosts, isAllowedHostHeader } from "./host-guard.js";
+import { extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
 import { command } from "./commands/executor.js";
 import { RUN_ACTIVITY_EVENT, type RunActivityNotice, STREAM_MAX, bus, eventPosition, listEvents, listEventsBefore, verifyOrganizationEvents } from "./events.js";
 import { verificationEvidence } from "./preparation/results.js";
@@ -49,6 +59,7 @@ import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
 import { loadRepoFolders, repoFolders, syncRepoFoldersFile } from "./repo-folders.js";
 import { listWorkspaceProjects, projectRepairs } from "./workspace-projects.js";
+import { defaultPolicyOf, policySummary } from "./signing-policy.js";
 import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
 import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, bundledThemes, callerFor, needsBootstrap, runAdmin } from "./admin.js";
@@ -155,6 +166,29 @@ export function setupCodeMatches(expected: string, typed: unknown): boolean {
 const OUTPUT_PATH = /^\/packages\/[^/?#]+\/(?:outputs\/|verification-evidence\/[^/?#]+\/)/;
 
 /** Policy for agent outputs: sandboxed, no script, images and inline styles only. */
+/**
+ * The Content-Security-Policy on the app's own HTML. Only scripts from this server run (no inline
+ * script, no eval), nothing is embedded as an object, the page cannot be framed, and it fetches only
+ * from this server. Styles may be inline: the DOCX viewer (docx-preview) writes a <style> element
+ * for a document's styles and the code viewer writes style attributes, so style-src allows
+ * 'unsafe-inline'. That only styles; script-src stays 'self', which is what stops injected code.
+ * Fonts may be data: URLs: a DOCX with embedded fonts is drawn with useBase64URL, so docx-preview
+ * writes them into @font-face rules as data: URLs. Map tiles come from OpenStreetMap (the one
+ * outside host, images only).
+ */
+export const APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://*.tile.openstreetmap.org",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
 export const OUTPUT_CSP = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
 
 const MIME: Record<string, string> = {
@@ -217,7 +251,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const resumePullRequests = opts.publishPullRequests ?? process.env.CONTROLROD_PUBLISH_PULL_REQUESTS !== "0";
   if (resumePullRequests) cfg.publish = (id, revision) => void publishAccepted(db, id, revision).catch((e) => console.error("[control-rod] pull request:", e));
   cfg.signOff = (id, revision, reason, sha) => void notifySignOff(db, id, revision, reason, sha).catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
-  const { db, auth } = opts;
+  const { db } = opts;
+  // The Vite dev origin is dropped outside development here, so the write check and WebAuthn agree.
+  const auth: AuthConfig = { ...opts.auth, origins: permittedOrigins(opts.auth.origins, process.env) };
   // A small body limit everywhere, so a request nobody signed in for is never read past 1 MB. The
   // few routes that take large bodies raise it for themselves and check who is asking in onRequest,
   // before the body is read (the pattern preparation/grant-routes.ts uses).
@@ -294,10 +330,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       return false;
     }
   });
-  app.addHook("onSend", async (_req, reply) => {
+  app.addHook("onSend", async (req, reply) => {
+    refreshSessionCookie(req, reply, secureSessionCookie);
     if (!reply.hasHeader("x-content-type-options")) reply.header("x-content-type-options", "nosniff");
     if (!reply.hasHeader("x-frame-options")) reply.header("x-frame-options", "DENY");
     if (!reply.hasHeader("referrer-policy")) reply.header("referrer-policy", "no-referrer");
+    // The app's pages. Output files set their own, stricter policy before this runs.
+    if (!reply.hasHeader("content-security-policy") && String(reply.getHeader("content-type") ?? "").startsWith("text/html")) {
+      reply.header("content-security-policy", APP_CSP);
+    }
   });
   app.addHook("onRequest", async (req) => {
     const rawHost = req.headers.host;
@@ -376,7 +417,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get("/auth/session", async (req) => {
     const user = await sessionUser(db, req);
     const registered = await isRegistered(db);
-    return { registered, signed_in: user !== null, ...(user ? { user } : {}), ...(!registered && opts.setupCode ? { setup_code_required: true } : {}) };
+    return { registered, signed_in: user !== null, ...(user ? { user } : {}), ...(!registered && opts.setupCode ? { setup_code_required: true } : {}), passkeys: passkeysOn() ? "on" : "off" };
   });
   /** Proves a signed-in person holds one of their passkeys right now, before they add another. */
   app.post("/auth/step-up/options", async (req) => {
@@ -396,6 +437,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       const name = String(req.body?.name ?? "owner").slice(0, 60) || "owner";
       return { options: await registrationOptions(db, auth, name, { kind: "first" }) };
     }
+    // A code from `controlrod passkey add` arrives through the same invitation link: it adds a passkey for the owner.
+    const terminalUser = takeTerminalCode(req.body?.invitation, "passkey");
+    if (terminalUser) return { options: await registrationOptions(db, auth, terminalUser, { kind: "terminal" }) };
     if (typeof req.body?.invitation === "string") {
       const hash = createHash("sha256").update(req.body.invitation).digest("hex");
       const r = await db.query<{ user_name: string }>(
@@ -425,6 +469,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     }
     if (!registered) throw new Refusal(400, "invalid", "Passkey registration failed");
     const { user, credentialId } = registered;
+    endPasskeyCodes(user);
     opts.onSetupDone?.();
     await startSession(db, reply, user, credentialId, secureSessionCookie).catch(() => { throw new Refusal(403, "member-inactive", "This membership is not active"); });
     return { registered: true, signed_in: true, user };
@@ -438,6 +483,33 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     await startSession(db, reply, ok.user, ok.credentialId, secureSessionCookie).catch(() => { throw new Refusal(401, "invalid", "Passkey sign-in failed"); });
     return { registered: true, signed_in: true, user: ok.user };
   });
+  app.post("/auth/logout-all", async (req, reply) => {
+    await endAllSessions(db, req, await person(req), reply);
+    return { registered: await isRegistered(db), signed_in: false };
+  });
+  /**
+   * From the terminal (`controlrod open`, `controlrod passkey add`): a one-time link for this Mac's
+   * browser. The code travels in the address's fragment, which the browser never sends to a server.
+   */
+  const terminalLink = async (req: FastifyRequest, purpose: "sign-in" | "passkey") => {
+    if (!isCli(auth, req)) throw new Refusal(401, "unauthorized", "Only the controlrod command on this Mac can ask for this");
+    const user = await terminalOwner(db);
+    if (!user) throw new Refusal(409, "not-registered", "Set up Control Rod in the browser first, as its owner");
+    const code = issueTerminalCode(user, purpose);
+    const base = (auth.origins[0] ?? "http://localhost:7300").replace(/\/+$/, "");
+    return { url: `${base}/#${purpose === "sign-in" ? "signin" : "invitation"}=${code}`, expires_in_seconds: purpose === "sign-in" ? SIGN_IN_LINK_SECONDS : PASSKEY_CODE_SECONDS };
+  };
+  app.post("/auth/cli/sign-in-link", async (req) => terminalLink(req, "sign-in"));
+  app.post("/auth/cli/passkey-code", async (req) => terminalLink(req, "passkey"));
+  /** The browser turns a terminal sign-in code into a session. */
+  app.post<{ Body: { code?: string } }>("/auth/sign-in-link", async (req, reply) => {
+    const user = takeTerminalCode(req.body?.code, "sign-in");
+    if (!user) throw new Refusal(401, "sign-in-link-expired", "This sign-in link has expired or was already used. Run controlrod open again.");
+    const credentialId = await usableCredentialOf(db, user);
+    if (!credentialId) throw new Refusal(409, "no-passkey", "Your account has no usable passkey. Run controlrod passkey add to register one.");
+    await startSession(db, reply, user, credentialId, secureSessionCookie).catch(() => { throw new Refusal(403, "member-inactive", "This membership is not active"); });
+    return { registered: true, signed_in: true, user };
+  });
   app.post("/auth/logout", async (req, reply) => {
     await endSession(db, req, reply);
     return { registered: await isRegistered(db), signed_in: false };
@@ -448,6 +520,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const caller = await callerFor(db, await person(req));
     const q = await db.query<{ body: unknown }>("select body from members where org_id = $1 order by body->>'user_name'", [caller.orgId]);
     const projects = await db.query<{ body: unknown }>("select body from projects where org_id = $1 order by body->>'name'", [caller.orgId]);
+    const defaultPolicy = await defaultPolicyOf(db, caller.orgId);
+    const defaultSigning = defaultPolicy ? (policySummary({ signing_policy: defaultPolicy }).signing ?? null) : null;
     return {
       me: caller,
       bootstrap: await needsBootstrap(db, caller.orgId),
@@ -455,6 +529,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       members: q.rows.map((r) => r.body),
       projects: projects.rows.map((r) => r.body),
       policy: (await currentPolicySet(db, caller.orgId))?.record ?? null,
+      // The owner's signed default for what needs a passkey: the choice, never the assertion.
+      default_signing_policy: defaultSigning,
       hardware_formats_in_force: [...((await currentPolicySet(db, caller.orgId))?.record.hardware_attestation_formats ?? DEFAULT_HARDWARE_FORMATS)],
       themes: [...bundledThemes(cfg.root).keys()].sort(),
       commands: adminCatalog(),
@@ -523,12 +599,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   /* ---- practice (change record practice-agent) ---- */
   // A new practice card on the practice project: the fixed request, with the sample's files attached.
-  // The project itself is made by the signed project.practice-start command.
+  // The project itself is made by the project.practice-start command, which takes a press.
   app.post("/practice/cards", async (req, reply) => {
     const user = await person(req);
     const caller = await callerFor(db, user);
     const projectId = await activePracticeProject(db, caller.orgId);
-    if (!projectId) throw new Refusal(409, "practice-not-started", "Start the practice project first. It needs your passkey, as any new project does.");
+    if (!projectId) throw new Refusal(409, "practice-not-started", "Start the practice project first. It takes one press.");
     const { text, sample_dir } = practiceCardText(cfg.root, cfg.practiceDir ?? defaultPracticeDir(), projectId);
     const capture = await createCapture(db, cfg, user, text, "web", "public");
     return reply.code(201).send({ project_id: projectId, sample_dir, capture });

@@ -7,6 +7,7 @@ import EmbeddedPostgres from "embedded-postgres";
 import { preparationConfig } from "./preparation/config.js";
 import { buildApp } from "./app.js";
 import { hashToken, isRegistered } from "./auth.js";
+import { appOrigins } from "./host-guard.js";
 import { closeDb, openDb } from "./db/index.js";
 import { localRoleSecrets, privateDir, privateFile } from "./db/roles.js";
 import { loadTrustAnchors } from "./attestation.js";
@@ -153,7 +154,7 @@ const app = buildApp({
   auth: {
     rpID: process.env.CONTROLROD_RP_ID ?? "localhost",
     rpName: "Control Rod",
-    origins: [origin, "http://localhost:5173"],
+    origins: appOrigins(origin, process.env),
     daemonTokenHash: hashToken(token),
     cliTokenHash: hashToken(cliToken),
     trustAnchors: loadTrustAnchors(join(home, "trust-anchors")),

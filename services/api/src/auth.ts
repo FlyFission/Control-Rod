@@ -31,7 +31,11 @@ export interface AuthConfig {
 }
 
 const SESSION_COOKIE = "cr_session";
-const SESSION_DAYS = 7;
+/** A session lasts this long from its last use: each use pushes the end out, written at most once an hour. */
+const SESSION_DAYS = 90;
+const SESSION_TOUCH_MINUTES = 60;
+/** Requests whose session was pushed out, so the reply can push the browser's cookie out too. */
+const touchedSessions = new WeakSet<FastifyRequest>();
 const CHALLENGE_MINUTES = 5;
 
 const sha256 = (s: string | Uint8Array) => createHash("sha256").update(s).digest("hex");
@@ -96,7 +100,7 @@ function clientChallenge(response: { response: { clientDataJSON: string } }): st
  * invitation for a new person, or a Member adding a passkey to their own account after signing
  * with one they already hold.
  */
-export type RegistrationGrant = { kind: "first" } | { kind: "invitation"; invitation_hash: string } | { kind: "additional"; via: string };
+export type RegistrationGrant = { kind: "first" } | { kind: "invitation"; invitation_hash: string } | { kind: "additional"; via: string } | { kind: "terminal" };
 
 export async function registrationOptions(db: Db, cfg: AuthConfig, name: string, grant: RegistrationGrant) {
   const options = await generateRegistrationOptions({
@@ -141,6 +145,11 @@ export async function registrationVerify(db: Db, cfg: AuthConfig, body: Registra
           returning i.member_id`,
         [String(data.invitation_hash), String(data.name)]);
       if (!used.rowCount) throw new Error("this invitation is no longer valid");
+    }
+    if (data.kind === "terminal") {
+      // A code from `controlrod passkey add`: whoever can run the terminal on this Mac is the owner.
+      const ok = await c.query("select 1 from members m where m.user_name = $1 and m.body->>'status' = 'active'", [String(data.name)]);
+      if (!ok.rowCount) throw new Error("this account is not active");
     }
     if (data.kind === "additional") {
       // Still an active member, and the passkey that authorized this is still valid.
@@ -358,6 +367,10 @@ export async function startSession(db: Db, reply: FastifyReply, user: string, cr
     );
   });
   if (!started.rowCount) throw new Error("membership is not active");
+  setSessionCookie(reply, token, secure);
+}
+
+function setSessionCookie(reply: FastifyReply, token: string, secure: boolean) {
   reply.setCookie(SESSION_COOKIE, token, {
     path: "/",
     httpOnly: true,
@@ -367,7 +380,21 @@ export async function startSession(db: Db, reply: FastifyReply, user: string, cr
   });
 }
 
+/** Sends the browser a fresh cookie when this request's use pushed the session's end out. */
+export function refreshSessionCookie(request: FastifyRequest, reply: FastifyReply, secure: boolean) {
+  const token = request.cookies[SESSION_COOKIE];
+  if (token && touchedSessions.has(request)) setSessionCookie(reply, token, secure);
+}
+
+/** Ends every session of the person this request signed in as, on every browser. Never anyone else's. */
+export async function endAllSessions(db: Db, request: FastifyRequest, user: string, reply: FastifyReply) {
+  touchedSessions.delete(request); // the reply clears the cookie; never set it again on the way out
+  await command(db, "auth.session-end-all", (c) => c.query("delete from sessions where user_name = $1", [user]));
+  reply.clearCookie(SESSION_COOKIE, { path: "/" });
+}
+
 export async function endSession(db: Db, request: FastifyRequest, reply: FastifyReply) {
+  touchedSessions.delete(request);
   const token = request.cookies[SESSION_COOKIE];
   if (token) await command(db, "auth.session-end", (c) => c.query("delete from sessions where token_hash = $1", [sha256(token)]));
   reply.clearCookie(SESSION_COOKIE, { path: "/" });
@@ -377,14 +404,29 @@ export async function endSession(db: Db, request: FastifyRequest, reply: Fastify
 export async function sessionUser(db: Db, request: FastifyRequest): Promise<string | null> {
   const token = request.cookies[SESSION_COOKIE];
   if (!token) return null;
-  const r = await db.query<{ user_name: string }>(
-    `select s.user_name from sessions s join members m on m.user_name = s.user_name
+  const r = await db.query<{ user_name: string; stale: boolean }>(
+    `select s.user_name, s.expires_at < now() + interval '${SESSION_DAYS} days' - interval '${SESSION_TOUCH_MINUTES} minutes' as stale
+       from sessions s join members m on m.user_name = s.user_name
       where s.token_hash = $1 and s.expires_at > now() and m.body->>'status' = 'active'
         and not exists (select 1 from authenticator_credentials a where a.credential_id = s.credential_id and (a.body->>'revoked')::boolean is true
           and a.version = (select max(version) from authenticator_credentials b where b.credential_id = s.credential_id))`,
     [sha256(token)],
   );
-  return r.rows[0]?.user_name ?? null;
+  const row = r.rows[0];
+  if (!row) return null;
+  if (row.stale) {
+    // Sliding expiry: a use pushes the end out. A failed write never fails the request.
+    const pushed = await command(db, "auth.session-touch", (c) =>
+      // The staleness test is repeated here, in the write itself, so concurrent requests write once an hour at most.
+      c.query(
+        `update sessions set expires_at = now() + interval '${SESSION_DAYS} days'
+          where token_hash = $1 and expires_at > now() and expires_at < now() + interval '${SESSION_DAYS} days' - interval '${SESSION_TOUCH_MINUTES} minutes'`,
+        [sha256(token)],
+      ),
+    ).catch(() => null);
+    if (pushed?.rowCount) touchedSessions.add(request);
+  }
+  return row.user_name;
 }
 
 /** True when the request carries the daemon token. The daemon never has a session. */
@@ -399,8 +441,9 @@ export function isDaemon(cfg: AuthConfig, request: FastifyRequest): boolean {
 /**
  * The routes the command-line token opens: list projects and cards, and add a card the way the
  * board's quick add does (find the workspace root, make the card's worktree, send the capture),
- * or put a prompt into a repo that already has a project (it never makes a project).
- * Nothing that signs, accepts, releases or changes settings.
+ * or put a prompt into a repo that already has a project (it never makes a project), and ask for a
+ * one-time code that signs this Mac's browser in or lets it add a passkey (whoever runs the terminal
+ * here is the owner). Nothing that signs, accepts, releases or changes settings.
  */
 export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /workspace/projects",
@@ -412,6 +455,8 @@ export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /control-room/summary",
   "GET /repos/local",
   "POST /prompt",
+  "POST /auth/cli/sign-in-link",
+  "POST /auth/cli/passkey-code",
 ]);
 
 /** True when the request carries the command-line token and asks for a route it opens. */
@@ -429,6 +474,62 @@ export function isCli(cfg: AuthConfig, request: FastifyRequest): boolean {
  * Who the command line acts as: the installation's first active member, the person who set this
  * machine up. Only someone who can read the Control Rod home holds the token.
  */
+/**
+ * One-time codes the terminal hands the browser (`controlrod open`, `controlrod passkey add`). Only
+ * the command-line token can ask for one, and that token sits in the Control Rod home, which agent
+ * runs cannot see: whoever can use this Mac's terminal is the owner. Codes live in memory only, are
+ * kept as hashes, expire quickly, and a sign-in code works once.
+ */
+type TerminalCode = { user: string; purpose: "sign-in" | "passkey"; expires: number };
+const terminalCodes = new Map<string, TerminalCode>();
+export const SIGN_IN_LINK_SECONDS = 120;
+export const PASSKEY_CODE_SECONDS = 600;
+
+export function issueTerminalCode(user: string, purpose: TerminalCode["purpose"], now = Date.now()): string {
+  for (const [k, v] of terminalCodes) if (v.expires <= now) terminalCodes.delete(k);
+  const code = b64url(randomBytes(32));
+  const seconds = purpose === "sign-in" ? SIGN_IN_LINK_SECONDS : PASSKEY_CODE_SECONDS;
+  terminalCodes.set(sha256(code), { user, purpose, expires: now + seconds * 1000 });
+  return code;
+}
+
+/** The person a live code of this purpose was issued for. Every code works once: a passkey code gives one registration. */
+export function takeTerminalCode(code: unknown, purpose: TerminalCode["purpose"], now = Date.now()): string | null {
+  if (typeof code !== "string" || !code) return null;
+  const key = sha256(code);
+  const v = terminalCodes.get(key);
+  if (!v || v.purpose !== purpose) return null;
+  terminalCodes.delete(key);
+  return v.expires > now ? v.user : null;
+}
+
+/**
+ * The owner the terminal acts for in a terminal link: the first person who set Control Rod up, and
+ * only while active. Never another member in their place.
+ */
+export async function terminalOwner(db: Db): Promise<string | null> {
+  const r = await db.query<{ user_name: string; active: boolean }>(
+    "select user_name, body->>'status' = 'active' as active from members order by created_at, id limit 1",
+  );
+  const first = r.rows[0];
+  return first?.active ? first.user_name : null;
+}
+
+/** Ends every passkey code issued for this person (after one has been used to add a passkey). */
+export function endPasskeyCodes(user: string): void {
+  for (const [k, v] of terminalCodes) if (v.user === user && v.purpose === "passkey") terminalCodes.delete(k);
+}
+
+/** The person's most recent passkey that is not revoked: a session started from the terminal names it, so revoking it still ends the session. */
+export async function usableCredentialOf(db: Db, user: string): Promise<string | null> {
+  const r = await db.query<{ id: string }>(
+    `select cr.id from credentials cr where cr.user_name = $1
+        and not exists (select 1 from authenticator_credentials a where a.credential_id = cr.id and (a.body->>'revoked')::boolean is true
+          and a.version = (select max(version) from authenticator_credentials b where b.credential_id = cr.id))
+      order by cr.created_at desc limit 1`, [user]);
+  return r.rows[0]?.id ?? null;
+}
+
 export async function cliUser(db: Db): Promise<string | null> {
   const r = await db.query<{ user_name: string }>(
     "select user_name from members where body->>'status' = 'active' order by created_at, id limit 1",

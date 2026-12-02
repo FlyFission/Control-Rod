@@ -20,6 +20,11 @@ import { captureTags } from "./workflow.js";
  * work, and only on the public or internal lanes. Everything else asks for a passkey every time,
  * whatever the policy says. No policy at all means every step is signed (the behaviour before
  * policies existed).
+ *
+ * The owner may also sign one default policy for the whole install (`settings.default-signing-policy`).
+ * A project with no policy of its own is governed by it, except a Nuclear-grade project, which signs
+ * every step whatever the default says. It is stored and checked exactly like a project's policy,
+ * including the rule that the passkey that signed it must still be a live credential.
  */
 export type StepMode = "auto" | "click" | "passkey";
 export type SigningStep = "release" | "accept" | "return" | "reject";
@@ -44,8 +49,10 @@ export const PRESETS: Record<Preset, Record<SigningStep, StepMode>> = {
 /**
  * The preset new projects are created at (the web's create form sends it; lib/signing.ts says the
  * same). Balanced: cards start on their own and every accept is signed with the passkey, so nothing
- * is accepted or handed over without it. Light is offered only as a choice the person makes. A
- * project with no stored policy is not given this default: every step on it is signed.
+ * is accepted or handed over without it. Light is offered only as a choice the person makes. This is
+ * only the preset the form offers; nothing is stored until the owner signs. A project with no policy
+ * of its own is governed by the owner's signed default policy, and by none (every step signed) until
+ * the owner has signed one.
  */
 export const DEFAULT_PRESET: Preset = "balanced";
 
@@ -97,6 +104,26 @@ export function policyOf(projectBody: Record<string, unknown> | undefined): Sign
   return p;
 }
 
+/** Where the install's signed default policy is kept (the settings table, one row per organization). */
+export const defaultPolicyKey = (orgId: string) => `default_signing_policy:${orgId}`;
+
+/** The organization's signed default policy, or null when the owner has not signed one or it is malformed. */
+export async function defaultPolicyOf(q: Db | Tx, orgId: unknown): Promise<SigningPolicy | null> {
+  if (typeof orgId !== "string") return null;
+  const r = await q.query<{ value: string }>("select value from settings where key = $1", [defaultPolicyKey(orgId)]);
+  if (!r.rows[0]) return null;
+  try {
+    return policyOf({ signing_policy: JSON.parse(r.rows[0].value) });
+  } catch {
+    return null;
+  }
+}
+
+/** The policy a project is governed by: its own, else the organization's signed default. */
+export async function policyForProject(q: Db | Tx, projectBody: Record<string, unknown> | undefined): Promise<SigningPolicy | null> {
+  return policyOf(projectBody) ?? (projectBody ? defaultPolicyOf(q, projectBody.org_id) : null);
+}
+
 /** Whether a policy may cover this package at all: routine work on a low-risk lane. */
 export async function routinePackage(q: Db | Tx, pkg: { id: string; body: Record<string, unknown> }, projectBody?: Record<string, unknown>): Promise<boolean> {
   // Intake stores a Nuclear-grade draft under the software mode with the nuclear context profile.
@@ -139,13 +166,15 @@ async function captureOf(q: Db | Tx, packageId: string): Promise<{ text: unknown
 }
 
 /**
- * The policy that governs this package, or null when none does: the project has no signed policy,
- * or the package is not routine work. Read inside the caller's transaction, so a policy changed or
+ * The policy that governs this package, or null when none does: neither the project nor the owner's
+ * default has a signed policy, or the package is not routine work (which includes every package of a
+ * Nuclear-grade project, so the default never reaches one). With `ownOnly`, only the project's own
+ * signed policy counts, never the install default. Read inside the caller's transaction, so a policy changed or
  * withdrawn a moment ago is honoured.
  */
-export async function governingPolicy(q: Db | Tx, pkg: { id: string; body: Record<string, unknown> }): Promise<SigningPolicy | null> {
+export async function governingPolicy(q: Db | Tx, pkg: { id: string; body: Record<string, unknown> }, opts: { ownOnly?: boolean } = {}): Promise<SigningPolicy | null> {
   const project = await projectOf(q, pkg);
-  const policy = policyOf(project);
+  const policy = opts.ownOnly ? policyOf(project) : await policyForProject(q, project);
   if (!policy) return null;
   return (await routinePackage(q, pkg, project)) ? policy : null;
 }
@@ -210,4 +239,29 @@ export function signPolicy(input: {
 export function policySummary(projectBody: Record<string, unknown> | undefined) {
   const p = policyOf(projectBody);
   return p ? { signing: { preset: p.preset, steps: p.steps, version: p.version, signed_by: p.signed_by, signed_at: p.signed_at } } : {};
+}
+
+/** Which signed policy governs a project's routine cards, in the words the web shows. */
+export interface EffectiveSigning {
+  source: "own" | "default" | "none";
+  preset?: SigningPolicy["preset"];
+  steps?: Record<SigningStep, StepMode>;
+  version?: number;
+  /** False when the passkey that signed the governing policy is revoked or unknown: nothing then goes through on its own. */
+  signer_valid?: boolean;
+}
+
+/**
+ * The policy that governs a project, as one answer for the web: its own signed policy, else the
+ * organization's default, else none (every step is signed). A Nuclear-grade project is never governed
+ * by either. The signing passkey's validity is read here, the same way the release path reads it.
+ */
+export async function effectiveSigning(q: Db | Tx, projectBody: Record<string, unknown>, nuclear: boolean, lane?: string): Promise<EffectiveSigning> {
+  // Neither policy covers Nuclear-grade work or a lane above the routine ones (routinePackage).
+  if (nuclear || (lane !== undefined && !ROUTINE_LANES.has(lane))) return { source: "none" };
+  const own = policyOf(projectBody);
+  const policy = own ?? (await defaultPolicyOf(q, projectBody.org_id));
+  if (!policy) return { source: "none" };
+  const cred = await currentCredential(q, policy.assertion.credential_id);
+  return { source: own ? "own" : "default", preset: policy.preset, steps: policy.steps, version: policy.version, signer_valid: Boolean(cred && !cred.revoked) };
 }

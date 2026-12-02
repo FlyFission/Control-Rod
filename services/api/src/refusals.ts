@@ -48,6 +48,8 @@ export const REASONS: Record<string, Reason> = {
   "invitation-invalid": r("The invitation is not valid: it was used, voided or has expired.", "Ask an administrator for a new invitation."),
   "own-account-only": r("You can add a passkey only to your own account.", "Ask an administrator to invite the other person; they register their own passkey."),
   "setup-code": r("The first passkey needs the one-time setup code Control Rod printed when it started.", "Type the code from the terminal, or from the file setup-code in Control Rod's folder."),
+  "sign-in-link-expired": r("This sign-in link has expired or was already used.", "Run controlrod open again in a terminal on this Mac."),
+  "no-passkey": r("Your account has no usable passkey, so a session cannot start.", "Run controlrod passkey add in a terminal on this Mac to register one."),
   "step-up-required": r("Adding a passkey needs a signature from a passkey you already hold.", "Sign with your existing passkey first."),
   "step-up-failed": r("That signature did not come from a passkey on your account.", "Sign with one of your own registered passkeys."),
   "signature-required": r("This command needs your passkey, and no passkey signature came with it.", "Sign it with your passkey."),
@@ -213,7 +215,7 @@ export const REASONS: Record<string, Reason> = {
   // Workspace repositories & governed outfall.
   "invalid-repo": r("The repository name is not valid.", "Use owner/name for GitHub or a safe local folder name."),
   "invalid-branch": r("The branch name is not valid.", "Choose a valid Git branch name without '..' or trailing slashes."),
-  "project-needs-passkey": r("This repository has no project yet, and making one takes your passkey.", "Make the project with your passkey once; prompts after that need no passkey."),
+  "project-needs-passkey": r("This repository has no project yet.", "Make the project from the board with one press; prompts after that go straight to it."),
   "repo-not-in-folders": r("That repository is not inside one of your Repo folders.", "Choose a repository from the list, or add its folder under Repo folders in Setup."),
   "repo-folder-unavailable": r("The Repo folder holding that repository cannot be read right now.", "Connect the drive the folder is on, then try again."),
   "invalid-repo-folder": r("That folder cannot be a Repo folder: it was not found, or it is your home folder, the whole disk, a hidden folder or a system folder.", "Choose a folder that holds your repositories, such as ~/projects, and connect its drive first if it is on one."),

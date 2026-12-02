@@ -152,3 +152,24 @@ export function isAllowedHostHeader(
   if (!isValidHostname(host)) return false;
   return allowedHosts.has(host);
 }
+
+/** Where the Vite dev server runs; it proxies to the API, so its page's origin is let through in development only. */
+export const DEV_ORIGIN = "http://localhost:5173";
+
+/** Whether the server was started for web development (`CONTROLROD_DEV=1`); nothing else turns the dev origin on. */
+export const isDevServer = (env: NodeJS.ProcessEnv): boolean => env.CONTROLROD_DEV === "1";
+
+/**
+ * The origins kept from a list: the Vite dev origin is dropped unless the server runs in development,
+ * however it got into the list (as the primary origin or added later), so another local web server on
+ * port 5173 cannot write to Control Rod or ask for a passkey as if it were the app. buildApp applies
+ * this to the origins both the write check and WebAuthn read.
+ */
+export function permittedOrigins(origins: readonly string[], env: NodeJS.ProcessEnv): string[] {
+  return isDevServer(env) ? [...origins] : origins.filter((o) => o.replace(/\/$/, "") !== DEV_ORIGIN);
+}
+
+/** The origins the app may be served from: the primary one, plus the Vite dev origin in development. */
+export function appOrigins(primary: string, env: NodeJS.ProcessEnv): string[] {
+  return permittedOrigins([primary, DEV_ORIGIN], env);
+}

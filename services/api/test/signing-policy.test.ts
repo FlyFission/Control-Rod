@@ -10,7 +10,7 @@ import { pullRequestWatcher } from "../src/pr-watch.js";
 import { PR_CLAIM_MS } from "../src/publish-claim.js";
 import { publishAccepted } from "../src/work.js";
 import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
-import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
+import { type Harness, ORIGIN, VirtualAuthenticator, addOwnPasskey, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 
 /** The owner's signing policy (change record signing-policy): choose what needs a passkey. */
 describe("signing steps", () => {
@@ -613,6 +613,38 @@ describe("signing policy on a project", () => {
       const r = await asOwner("POST", `/packages/${id}/decisions`, { kind: "return", package_revision: 0, reason: "x", expected_subject_digest: (await view(id)).subject_digest });
       expect(r.statusCode).toBe(403);
     }
+  });
+
+
+  it("under the owner's default, Balanced still releases on its own but accept needs the passkey", async () => {
+    expect((await signedAdmin("settings.default-signing-policy", { preset: "balanced" })).statusCode).toBe(200);
+    project = (await asOwner("POST", "/admin/commands/project.workspace-create", { payload: { name: "Follows default", mode: "software", lane: "internal" } })).json().id;
+    const id = await drafted("DEFAULT-BALANCED");
+    expect((await view(id)).package.status).toBe("released");
+    await authorAndCheck(id, "pass");
+    expect((await view(id)).package.status).toBe("in-verification");
+    expect((await asOwner("POST", `/packages/${id}/decisions`, { kind: "accept", package_revision: 0 })).statusCode).toBe(403);
+    expect((await actions(id)).find((a) => a.command === "accept")).toMatchObject({ step_mode: "passkey" });
+  });
+
+  it("does not rescue a project whose own policy's signer was revoked with a live default: every step is signed", async () => {
+    // A live default, signed here, that would release the card.
+    expect((await signedAdmin("settings.default-signing-policy", { preset: "light" })).statusCode).toBe(200);
+    // The project's own policy is signed with a second passkey, which is then revoked for real.
+    const before = (await h.db.query<{ id: string }>("select id from credentials")).rows.map((r) => r.id);
+    const spare = new VirtualAuthenticator();
+    expect((await addOwnPasskey(h.app, cookie, passkey, spare)).statusCode).toBe(200);
+    const spareId = (await h.db.query<{ id: string }>("select id from credentials")).rows.map((r) => r.id).find((x) => !before.includes(x))!;
+    project = (await asOwner("POST", "/admin/commands/project.workspace-create", { payload: { name: "Own then revoked", mode: "software", lane: "internal" } })).json().id;
+    const payload = { project_id: project, preset: "light" };
+    const o = await asOwner("POST", "/admin/commands/project.set-signing-policy/options", { payload });
+    expect((await asOwner("POST", "/admin/commands/project.set-signing-policy", { payload, assertion: spare.assert(o.json().options) })).statusCode).toBe(200);
+    expect((await view(await drafted("OWN-LIVE"))).package.status).toBe("released");
+    expect((await signedAdmin("credential.revoke", { credential_id: spareId, reason: "lost" })).statusCode).toBe(200);
+    const id = await drafted("OWN-REVOKED");
+    // The live default alone would release it; the project's own revoked policy still governs and releases nothing.
+    expect((await view(id)).package.status).toBe("draft");
+    expect((await actions(id)).find((a) => a.command === "release")).toMatchObject({ step_mode: "passkey" });
   });
 
 });

@@ -775,7 +775,46 @@ async function openCommand() {
     const code = await startBackground();
     if (code !== 0) return code;
   }
-  return openUrl(readRecord(home)?.url ?? appUrl());
+  // Signed in for you: a one-time link from this terminal (whoever runs it here is the owner). If
+  // Control Rod is not set up yet or the link cannot be had, the plain address opens instead.
+  const link = await terminalLink("/auth/cli/sign-in-link");
+  return link ? openSecretUrl(link.url, "Signed you in and opened Control Rod in your browser.") : openUrl(readRecord(home)?.url ?? appUrl());
+}
+
+/** Asks the running app for a one-time link; null when there is none to be had. */
+async function terminalLink(path) {
+  try {
+    const { client } = await import("./lib/cards.mjs");
+    return await client({ home, port, me })("POST", path);
+  } catch {
+    return null;
+  }
+}
+
+/** Opens a link that carries a one-time code without printing the code. */
+function openSecretUrl(url, done) {
+  const os = platform();
+  const opener = os === "darwin" ? "open" : os === "win32" ? "explorer.exe" : which("wslview") ? "wslview" : which("xdg-open") ? "xdg-open" : null;
+  if (opener && spawnSync(opener, [url], { stdio: "ignore" }).status === 0) {
+    console.log(done);
+    return 0;
+  }
+  console.log(`Could not open a browser here. Open this once, within a few minutes: ${url}`);
+  return 0;
+}
+
+async function passkeyAddCommand() {
+  const running = await findRunning(home, port, root);
+  if (!running || running.foreign) {
+    console.error(`Control Rod is not running. Run \`${me} start\` first.`);
+    return 1;
+  }
+  const link = await terminalLink("/auth/cli/passkey-code");
+  if (!link) {
+    console.error(`Could not get a passkey link. Set up Control Rod in the browser first, or run \`${me} doctor\`.`);
+    return 1;
+  }
+  return openSecretUrl(link.url, "Opened your browser to add a passkey. The link works for 10 minutes; your other passkeys keep working.");
 }
 
 function logsCommand(follow) {
@@ -980,7 +1019,9 @@ program.command("restart").description("stop, then start again the same way")
     else exit(await startHere());
   });
 program.command("status").description("is it running, where, and which version").action(async () => exit(await status()));
-program.command("open").description("open the app in your browser (starts it in the background if needed)").action(async () => exit(await openCommand()));
+program.command("open").description("open the app in your browser, signed in (starts it in the background if needed)").action(async () => exit(await openCommand()));
+const passkey = program.command("passkey").description("your passkeys");
+passkey.command("add").description("add a passkey from this Mac, for example when the old one is lost").action(async () => exit(await passkeyAddCommand()));
 program.command("logs").description("show the log of a background start")
   .option("-f, --follow", "keep printing new lines")
   .action((o) => exit(logsCommand(o.follow)));

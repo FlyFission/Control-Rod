@@ -14,6 +14,7 @@ import {
   passkeyHint,
   presetOf,
   projectSteps,
+  signingSource,
   signedToday,
   signingPreset,
   SIGNING_PRESETS,
@@ -85,6 +86,42 @@ describe("the default and the words for it", () => {
     const light = { preset: "light" as const, steps: signingPreset("light").steps, version: 1, signed_by: "ben", signed_at: "2026-11-25T00:00:00Z" };
     expect(projectSteps({ ...project, signing: light })).toEqual(light.steps);
     expect(projectSteps({ ...project, mode: "nuclear-grade", signing: light })).toEqual(ALL_SIGNED);
+  });
+
+  it("follows the policy the server says governs a project: its own, the owner's default, or none", () => {
+    const light = signingPreset("light").steps;
+    const eff = (source: "own" | "default" | "none", extra: object = {}) => ({ ...project, effective_signing: { source, steps: light, signer_valid: true, ...extra } });
+    expect(projectSteps(eff("default"))).toEqual(light);
+    expect(projectSteps(eff("own"))).toEqual(light);
+    expect(projectSteps({ ...project, effective_signing: { source: "none" } })).toEqual(ALL_SIGNED);
+    // A revoked signer means nothing goes through on its own; Nuclear-grade is never covered.
+    expect(projectSteps(eff("default", { signer_valid: false }))).toEqual(ALL_SIGNED);
+    expect(projectSteps({ ...eff("default"), mode: "nuclear-grade" })).toEqual(ALL_SIGNED);
+  });
+
+  it("treats a governing policy whose signer was revoked as none, and never offers the project a policy when Nuclear-grade", async () => {
+    const stale = { ...project, effective_signing: { source: "default" as const, steps: signingPreset("light").steps, signer_valid: false } };
+    expect(signingSource(stale)).toBe("none");
+    expect(projectSteps(stale)).toEqual(ALL_SIGNED);
+    await renderPage(<AutonomyOffer project={{ ...project, mode: "nuclear-grade", effective_signing: { source: "none" as const } }} />);
+    expect(screen.queryByText(/Let routine cards start on their own/)).toBeNull();
+  });
+
+  it("does not offer a policy to a project on a lane above the routine ones, or one that has its own", async () => {
+    const view = await renderPage(<AutonomyOffer project={{ ...project, lane: "restricted", effective_signing: { source: "none" as const } }} />);
+    expect(screen.queryByText(/Let routine cards start on their own/)).toBeNull();
+    view.unmount();
+    await renderPage(<AutonomyOffer project={{ ...project, signing: { preset: "everything", steps: signingPreset("everything").steps, version: 1, signed_by: "ben", signed_at: "2026-11-25T00:00:00Z" }, effective_signing: { source: "none" as const } }} />);
+    expect(screen.queryByText(/Let routine cards start on their own/)).toBeNull();
+  });
+
+  it("does not offer a project-specific signature when the owner's default governs", async () => {
+    const governed = { ...project, effective_signing: { source: "default" as const, preset: "light" as const, steps: signingPreset("light").steps, signer_valid: true } };
+    const view = await renderPage(<AutonomyOffer project={governed} />);
+    expect(screen.queryByText(/Let routine cards start on their own/)).toBeNull();
+    view.unmount();
+    await renderPage(<AutonomyOffer project={{ ...project, effective_signing: { source: "none" as const } }} />);
+    expect(await screen.findByText(/Let routine cards start on their own/)).toBeTruthy();
   });
 });
 

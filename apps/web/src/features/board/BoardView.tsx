@@ -4,10 +4,10 @@ import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, us
 import { AutonomyOffer } from "./AutonomyOffer.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../../api/client.js";
+import { browserPasskeys, passkeysDeferred } from "../../lib/decide.js";
 import type { DataLane, WorkspaceProjectArchivePayload, WorkspaceProjectUpdatePayload } from "../../api/types.js";
 import { useActionLock } from "../../lib/scramLock.js";
 import { COLUMNS } from "../../lib/board.js";
-import { browserPasskeys } from "../../lib/decide.js";
 import { type Kind, useLook } from "../../lib/kind.js";
 import {
   COLOR_BY_LABEL,
@@ -131,10 +131,12 @@ export function BoardView() {
     setProjectError(null);
     setProjectPending(true);
     try {
-      // Picking a column's agent is a press; every other project setting is signed with the passkey.
-      const agentPickOnly = change.command === "project.workspace-update" && Object.keys(change.payload.patch ?? {}).every((k) => AGENT_PICK_KEYS.has(k));
+      // Project settings and archiving are presses: no passkey. Lowering the default data lane widens
+      // where data may go, so that one change is signed with the passkey.
+      const newLane = change.command === "project.workspace-update" ? change.payload.patch?.lane : undefined;
+      const order = LANES.map((l) => l.value as string);
       let assertion: Record<string, unknown> | undefined;
-      if (!agentPickOnly) {
+      if (newLane && activeProject && order.indexOf(newLane) < order.indexOf(defaultLaneFor(activeProject)) && !(await passkeysDeferred())) {
         const { options } = await api.adminCommandOptions(change.command, change.payload);
         if (!stillCurrent(startedUnder)) return;
         assertion = await browserPasskeys.get(options);
@@ -142,7 +144,7 @@ export function BoardView() {
       }
       const saved = change.command === "project.workspace-update"
         ? await api.updateWorkspaceProject(change.payload, assertion)
-        : await api.archiveWorkspaceProject(change.payload, assertion!);
+        : await api.archiveWorkspaceProject(change.payload);
       if (!stillCurrent(startedUnder)) return;
       await qc.cancelQueries({ queryKey });
       if (!stillCurrent(startedUnder)) return;
@@ -1037,9 +1039,6 @@ export function BoardView() {
     </div>
   );
 }
-
-/** Project settings that only pick agents: a press, no passkey (the server holds the same list). */
-const AGENT_PICK_KEYS = new Set(["laneAgents", "author", "checker"]);
 
 /** Every agent Control Rod can run, by the short name the column picker shows. */
 const COLUMN_AGENTS = CLI_ECOSYSTEMS.filter((e) => e.runnable).map((e) => ({

@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { explain } from "../api/client.js";
 import type { SigningSteps, WorkspaceProject } from "../api/types.js";
 import { type Passkeys, browserPasskeys, signAdmin } from "../lib/decide.js";
+import { presetLabel } from "../lib/defaultSigning.js";
 import {
   ALL_SIGNED,
   DEFAULT_SIGNING_PRESET,
@@ -14,6 +15,7 @@ import {
   type StepMode,
   presetOf,
   signingPreset,
+  signingSource,
 } from "../lib/signing.js";
 
 /**
@@ -115,7 +117,12 @@ export function SigningSettings({ project, passkeys = browserPasskeys }: { proje
         <button type="button" className="btn primary" disabled={save.isPending || unchanged} onClick={() => save.mutate()}>
           {save.isPending ? "Waiting for your passkey" : "Sign and save"}
         </button>
-        {!saved && <span className="muted small">Until you save, every step on this project asks for your passkey.</span>}
+        {!saved && signingSource(project) === "default" && (
+          <span className="muted small">
+            This project follows your default ({presetLabel(project.effective_signing?.preset ?? "balanced")}). Sign and save here only to give it settings of its own.
+          </span>
+        )}
+        {!saved && signingSource(project) === "none" && <span className="muted small">Until you save, every step on this project asks for your passkey.</span>}
         {saved && <span className="muted small">Saved as {saved.preset === "custom" ? "custom" : (SIGNING_PRESETS.find((p) => p.id === saved.preset)?.label ?? saved.preset)} by {saved.signed_by}.</span>}
       </div>
       {done && (

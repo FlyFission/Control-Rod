@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, explain } from "../api/client.js";
 import type { DataLane, NewCapture, WorkspaceProject } from "../api/types.js";
 import { CAPTURE_LIMIT } from "./CaptureBox.js";
-import { LanePicker } from "./LanePicker.js";
+import { LOCAL_ONLY, LanePicker } from "./LanePicker.js";
 import { WORKFLOWS, WORKFLOW_DESCRIPTION, WORKFLOW_LABEL, type Workflow } from "../lib/workflow.js";
 import { MODE_COPY, type EngineeringMode } from "../lib/mode.js";
 import { projectCaptureTag, useActiveProject, useProjects } from "../lib/projects.js";
@@ -124,7 +124,8 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
   // with its id (projectCaptureTag); any other card is signed at every step (signing-policy.ts).
   const governing =
     mode !== "nuclear-grade" && activeProject && targetProject.toLowerCase() === activeProject.name.toLowerCase() ? activeProject : null;
-  const flowLine = cardFlowLine(governing ? projectSteps(governing) : ALL_SIGNED);
+  // A lane above the routine ones is signed at every step, whatever policy governs the project.
+  const flowLine = cardFlowLine(governing && !LOCAL_ONLY.has(lane) ? projectSteps(governing) : ALL_SIGNED);
 
   const [objective, setObjective] = useState("");
   const [defaultsNotice, setDefaultsNotice] = useState<string | null>(null);

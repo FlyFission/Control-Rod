@@ -5,8 +5,7 @@ import { useActionLock } from "../lib/scramLock.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
 import type { DataLane, WorkspaceProjectCreatePayload } from "../api/types.js";
-import { browserPasskeys } from "../lib/decide.js";
-import { DEFAULT_SIGNING_PRESET, signingPreset } from "../lib/signing.js";
+import { presetLabel, useDefaultSigning } from "../lib/defaultSigning.js";
 import { MODE_COPY, type EngineeringMode } from "../lib/mode.js";
 import { hydrateServerProjects, loadProjects, selectProject, WorkspaceProjectUser } from "../lib/projects.js";
 import {
@@ -21,7 +20,8 @@ import {
 import { useAgentPlatform } from "../lib/useAgents.js";
 import type { RepoOutfallStrategy } from "../lib/workDefaults.js";
 import { sessionGeneration, stillCurrent } from "../lib/session.js";
-import { LanePicker } from "./LanePicker.js";
+import { LanePicker, STANDARD_LANE, laneRank } from "./LanePicker.js";
+import { browserPasskeys, passkeysDeferred } from "../lib/decide.js";
 
 interface ProjectModalProps {
   open: boolean;
@@ -129,6 +129,7 @@ export function ProjectModal({ open, defaultMode, onClose }: ProjectModalProps) 
     }
   }, [open]);
 
+  const defaultSigning = useDefaultSigning();
   const createMut = useMutation({
     mutationFn: async (startedUnder: number) => {
       const aEco = ecosystemById(authorEco);
@@ -143,15 +144,18 @@ export function ProjectModal({ open, defaultMode, onClose }: ProjectModalProps) 
         author: { ecosystem: aEco.id, model: aEco.defaultModel, reasoning: aEco.defaultReasoning },
         checker: { ecosystem: cEco.id, model: cEco.defaultModel, reasoning: cEco.defaultReasoning },
         ...(bays ? { work_lanes: { preset: bays } } : {}),
-        // The default preset (Balanced): routine cards start on their own, and the person signs each
-        // accept. Signed by this same passkey tap.
-        ...(mode !== "nuclear-grade" ? { signing_preset: DEFAULT_SIGNING_PRESET } : {}),
+        // A press. The project follows the owner's signed default for what needs a passkey.
       };
-      const { options } = await api.adminCommandOptions("project.workspace-create", payload);
-      if (!stillCurrent(startedUnder)) return;
-      const assertion = await browserPasskeys.get(options);
-      if (!stillCurrent(startedUnder)) return;
-      return api.createWorkspaceProject(payload, assertion);
+      // A project that starts below the standard lane is a declassification: it takes the passkey.
+      let assertion: Record<string, unknown> | undefined;
+      if (laneRank(lane) < laneRank(STANDARD_LANE) && !(await passkeysDeferred())) {
+        const { options } = await api.adminCommandOptions("project.workspace-create", payload as unknown as Record<string, unknown>);
+        if (!stillCurrent(startedUnder)) return undefined;
+        assertion = await browserPasskeys.get(options);
+        if (!stillCurrent(startedUnder)) return undefined;
+      }
+      const created = await api.createWorkspaceProject(payload, assertion);
+      return stillCurrent(startedUnder) ? created : undefined;
     },
     onSuccess: async (created, startedUnder) => {
       if (!created || !stillCurrent(startedUnder)) return;
@@ -337,7 +341,11 @@ export function ProjectModal({ open, defaultMode, onClose }: ProjectModalProps) 
         <p className="small muted">
           {mode === "nuclear-grade"
             ? "Nuclear-grade: every release and accept is signed with your passkey."
-            : `${signingPreset(DEFAULT_SIGNING_PRESET).detail} Change it any time in Setup, under What needs your passkey.`}
+            : defaultSigning.policy
+              ? `This project follows your default signing settings (${presetLabel(defaultSigning.policy.preset)}). Change it in Setup.`
+              : defaultSigning.known
+                ? "You have not set your default signing settings yet, so every step on this project asks for your passkey. Set it once in Setup, under What needs your passkey."
+                : ""}
         </p>
 
         {error && (

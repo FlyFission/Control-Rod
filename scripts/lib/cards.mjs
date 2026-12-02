@@ -168,7 +168,7 @@ export async function sendPrompt(call, repoPath, text, { me = "controlrod" } = {
     done = await call("POST", "/prompt", { repo_path: repoPath, text });
   } catch (e) {
     if (e instanceof CardError && e.code === "project-needs-passkey") {
-      throw new CardError(`${name} has no project yet. Type this task once in the board's prompt in your browser to make it (one passkey tap).`, e);
+      throw new CardError(`${name} has no project yet. Type this task once in the board's prompt in your browser to make it (one press).`, e);
     }
     if (e instanceof CardError && e.code === "repo-not-in-folders") {
       throw new CardError(`${e.message}\nAdd its folder with: ${me} folders add ${dirname(repoPath)}`, e);

@@ -31,6 +31,8 @@ export const COMMANDS = {
   "auth.record-assertion": entry("member", "none", "operational"),
   "auth.session-start": entry("member", "none", "operational"),
   "auth.session-end": entry("member", "none", "operational"),
+  "auth.session-end-all": entry("member", "none", "operational"),
+  "auth.session-touch": entry("member", "none", "operational"),
 
   // Work.
   "capture.create": entry("member", "none", "Capture", "write"),
@@ -72,26 +74,30 @@ export const COMMANDS = {
   "migration.backfill-tenancy": entry("system", "none", "Migration data change (ownership, members, credential records)"),
   "migration.backfill-checker-attempts": entry("system", "none", "Migration data change (checker attempts)"),
 
-  // Administration (specification 10.2; services/api/src/admin.ts).
+  // Administration (specification 10.2; services/api/src/admin.ts). A passkey stays on what protects
+  // approval; project, folder, budget, member suspend/remove and delegation revoke are the owner's press
+  // ("none"), and a passkey sent with one is still verified and recorded.
   "admin.org-create": entry("member", "direct", "Create organization"),
   "admin.member-enroll": entry("member", "direct", "Enroll Member"),
   "admin.member-invite": entry("member", "direct", "Enroll Member (new invitation)"),
-  "admin.member-suspend": entry("member", "direct", "Suspend Member"),
+  "admin.member-suspend": entry("member", "none", "Suspend Member"),
   "admin.member-reactivate": entry("member", "direct", "Suspend Member (reversal)"),
-  "admin.member-remove": entry("member", "direct", "Remove Member"),
+  "admin.member-remove": entry("member", "none", "Remove Member"),
   "admin.credential-revoke": entry("member", "direct", "Revoke authenticator credential"),
   "admin.qualification-issue": entry("member", "direct", "Issue SignerQualification"),
   "admin.qualification-revoke": entry("member", "direct", "Revoke SignerQualification"),
   "admin.delegation-create": entry("member", "direct", "Delegate"),
-  "admin.delegation-revoke": entry("member", "direct", "Revoke delegation"),
-  "admin.project-create": entry("member", "direct", "Create project"),
-  "admin.project-update": entry("member", "direct", "Set mode, default rigor, lanes, overlays"),
+  "admin.delegation-revoke": entry("member", "none", "Revoke delegation"),
+  "admin.project-create": entry("member", "none", "Create project"),
+  "admin.project-update": entry("member", "none", "Update or archive a workspace project (a press)"),
+  "admin.project-update-signed": entry("member", "direct", "Set mode, default rigor, lanes, overlays"),
   "admin.project-set-autonomy": entry("member", "direct", "Set autonomy level"),
   "admin.project-set-signing-policy": entry("member", "direct", "Choose what needs a passkey"),
-  "admin.project-repoint": entry("member", "direct", "Point a project at its repository folder"),
-  "admin.repo-folders": entry("member", "direct", "Choose Repo folders"),
-  "admin.repo-bind": entry("member", "direct", "Bind repository"),
-  "admin.repo-unbind": entry("member", "direct", "Unbind repository"),
+  "admin.default-signing-policy": entry("member", "direct", "Choose the default for what needs a passkey"),
+  "admin.project-repoint": entry("member", "none", "Point a project at its repository folder"),
+  "admin.repo-folders": entry("member", "none", "Choose Repo folders"),
+  "admin.repo-bind": entry("member", "none", "Bind repository"),
+  "admin.repo-unbind": entry("member", "none", "Unbind repository"),
   "admin.policy-propose": entry("member", "none", "Change policy set (proposal)"),
   "admin.policy-approve": entry("member", "direct", "Change policy set"),
   "admin.runtime-pin": entry("member", "direct", "Pin runtime"),
@@ -103,7 +109,7 @@ export const COMMANDS = {
   "admin.runtime-rollback": entry("member", "direct", "Pin runtime (rollback)"),
   "admin.marking-propose": entry("member", "none", "Lower or declassify lane (change request)", "write"),
   "admin.marking-approve": entry("member", "direct", "Lower or declassify lane (approval)", "write"),
-  "admin.budget-set": entry("member", "direct", "Set budget"),
+  "admin.budget-set": entry("member", "none", "Set budget"),
   "admin.theme-select": entry("member", "none", "Select office theme"),
   "admin.chain-seal": entry("member", "direct", "Seal chain"),
 

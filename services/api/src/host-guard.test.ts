@@ -1,7 +1,62 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { buildApp } from "./app.js";
 import type { Db } from "./db/index.js";
-import { extractAllowedHosts, isAllowedHostHeader } from "./host-guard.js";
+import { appOrigins, extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
+
+describe("appOrigins", () => {
+  it("allows the Vite dev origin only when the server runs with CONTROLROD_DEV=1", () => {
+    expect(appOrigins("http://localhost:7300", { CONTROLROD_DEV: "1" })).toEqual(["http://localhost:7300", "http://localhost:5173"]);
+    expect(appOrigins("http://localhost:7300", {})).toEqual(["http://localhost:7300"]);
+    // NODE_ENV alone no longer turns it on: a production or test run, or one with it set by accident, stays closed.
+    expect(appOrigins("http://localhost:7300", { NODE_ENV: "development" })).toEqual(["http://localhost:7300"]);
+    expect(appOrigins("http://localhost:7300", { CONTROLROD_DEV: "0" })).toEqual(["http://localhost:7300"]);
+  });
+
+  it("drops the dev origin from any list outside development, even as the primary origin", () => {
+    expect(permittedOrigins(["http://localhost:5173"], {})).toEqual([]);
+    expect(permittedOrigins(["http://localhost:5173/"], {})).toEqual([]);
+    expect(permittedOrigins(["http://localhost:7300", "http://localhost:5173"], {})).toEqual(["http://localhost:7300"]);
+    expect(permittedOrigins(["http://localhost:5173"], { CONTROLROD_DEV: "1" })).toEqual(["http://localhost:5173"]);
+  });
+});
+
+describe("the dev origin in a built app (the list the write check and WebAuthn both read)", () => {
+  const prev = process.env.CONTROLROD_DEV;
+  afterEach(() => {
+    if (prev === undefined) delete process.env.CONTROLROD_DEV;
+    else process.env.CONTROLROD_DEV = prev;
+  });
+  // A db that answers the one question /auth/logout asks, so a write that passes the origin check succeeds.
+  const db = { query: async () => ({ rows: [], rowCount: 0 }) } as unknown as Db;
+  const build = () =>
+    buildApp({ db, root: process.cwd(), sweepSeconds: 0, publishPullRequests: false,
+      auth: { rpID: "localhost", rpName: "Control Rod", origins: ["http://localhost:5173"], daemonTokenHash: "0".repeat(64) } });
+  const write = (app: ReturnType<typeof buildApp>) => app.inject({ method: "POST", url: "/auth/logout", headers: { origin: "http://localhost:5173" } });
+
+  it("refuses a write from it outside development, even when it was handed in as the primary origin", async () => {
+    delete process.env.CONTROLROD_DEV;
+    const app = build();
+    try {
+      const res = await write(app);
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe("cross-origin");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("lets it through in development", async () => {
+    process.env.CONTROLROD_DEV = "1";
+    const app = build();
+    try {
+      const res = await write(app);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toMatchObject({ signed_in: false });
+    } finally {
+      await app.close();
+    }
+  });
+});
 
 describe("extractAllowedHosts", () => {
   it("extracts normalized hostnames from origins and envValue", () => {

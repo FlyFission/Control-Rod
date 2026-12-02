@@ -29,11 +29,6 @@ const practiceProject = {
   createdAt: "2026-11-28T09:00:00Z",
 } as unknown as WorkspaceProject;
 
-const passkeys = {
-  get: async () => ({ id: "cred", response: {} }),
-  create: async () => ({}),
-};
-
 function Active() {
   const p = useActiveProject();
   return <p>Open project: {p?.name ?? "none"}</p>;
@@ -42,7 +37,7 @@ function Active() {
 afterEach(() => deleteProject("ben", practiceProject.id));
 
 describe("Try a practice run", () => {
-  it("signs the practice project with the passkey, adds the practice card, and opens the practice project", async () => {
+  it("makes the practice project with a press, adds the practice card, and opens the practice project", async () => {
     const calls: string[] = [];
     server.use(
       http.post("*/admin/commands/project.practice-start/options", async ({ request }) => {
@@ -62,21 +57,21 @@ describe("Try a practice run", () => {
     );
     await renderPage(
       <WorkspaceProjectUser.Provider value="ben">
-        <PracticeStart passkeys={passkeys} />
+        <PracticeStart />
         <Active />
       </WorkspaceProjectUser.Provider>,
     );
     expect(screen.getByText("Open project: none")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Try a practice run" }));
     await waitFor(() => expect(screen.getByText("Open project: Practice project")).toBeTruthy());
-    expect(calls).toEqual(["options {\"payload\":{}}", "start signed", "card"]);
+    expect(calls).toEqual(["start unsigned", "card"]);
   });
 
   it("says why when the practice run cannot start", async () => {
     server.use(
-      http.post("*/admin/commands/project.practice-start/options", () => HttpResponse.json({ code: "signed-out", message: "Sign in with your passkey" }, { status: 401 })),
+      http.post("*/admin/commands/project.practice-start", () => HttpResponse.json({ code: "signed-out", message: "Sign in with your passkey" }, { status: 401 })),
     );
-    await renderPage(<PracticeStart passkeys={passkeys} />);
+    await renderPage(<PracticeStart />);
     await userEvent.click(screen.getByRole("button", { name: "Try a practice run" }));
     expect((await screen.findByRole("alert")).textContent).toMatch(/passkey|practice run/i);
   });

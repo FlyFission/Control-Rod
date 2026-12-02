@@ -1,17 +1,17 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../../api/client.js";
-import { type Passkeys, browserPasskeys, signAdmin } from "../../lib/decide.js";
 
 /** The folder that holds a repository path: everything before the last slash. */
 const parentOf = (path: string): string => path.replace(/\/[^/]+\/?$/, "") || "/";
 
 /**
  * Repo folders: where the owner's git repositories live. Agents only work inside these. Saving the
- * list is signed with the passkey, once. Below it, a project whose repository folder cannot be found
- * is offered the same-named repository from a Repo folder, also signed.
+ * list is a press: an agent on this Mac holds no session, so it cannot take that press. Below it, a
+ * project whose repository folder cannot be found is offered the same-named repository from a Repo
+ * folder, also a press.
  */
-export function RepoFolders({ passkeys = browserPasskeys }: { passkeys?: Passkeys }) {
+export function RepoFolders() {
   const qc = useQueryClient();
   const folders = useQuery({ queryKey: ["repo-folders"], queryFn: api.repoFolders });
   const repairs = useQuery({ queryKey: ["project-repairs"], queryFn: api.projectRepairs });
@@ -34,7 +34,7 @@ export function RepoFolders({ passkeys = browserPasskeys }: { passkeys?: Passkey
   };
 
   const save = useMutation({
-    mutationFn: () => signAdmin("settings.repo-folders", { folders: list }, passkeys),
+    mutationFn: () => api.adminPress("settings.repo-folders", { folders: list }),
     onSuccess: () => {
       setDone("Saved. Agents can work in these folders now.");
       setTyped(null);
@@ -43,7 +43,7 @@ export function RepoFolders({ passkeys = browserPasskeys }: { passkeys?: Passkey
     },
   });
   const repoint = useMutation({
-    mutationFn: (v: { project_id: string; workspace_root: string }) => signAdmin("project.repoint", v, passkeys),
+    mutationFn: (v: { project_id: string; workspace_root: string }) => api.adminPress("project.repoint", v),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["project-repairs"] });
       void qc.invalidateQueries({ queryKey: ["workspace-projects"] });
@@ -86,7 +86,7 @@ export function RepoFolders({ passkeys = browserPasskeys }: { passkeys?: Passkey
       </div>
       <div className="row">
         <button type="button" className="btn primary" disabled={!changed || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? "Waiting for your passkey" : "Sign and save"}
+          {save.isPending ? "Saving" : "Save"}
         </button>
       </div>
       {done && <p className="small" role="status">{done}</p>}

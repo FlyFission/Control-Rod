@@ -4,7 +4,7 @@ import type { Db } from "./db/index.js";
 import { Refusal } from "./refusal.js";
 import { expandTyped, repoFolders } from "./repo-folders.js";
 import { localRepoName, materializeCheckout, removeWorktreeSafely, resolveSafeWorkspaceRoot, type HeldCheckout } from "./repos.js";
-import { policyOf, policyReleasesNow, ROUTINE_LANES } from "./signing-policy.js";
+import { policyForProject, policyReleasesNow, ROUTINE_LANES } from "./signing-policy.js";
 import { createCapture, type WorkConfig } from "./work.js";
 import { type WorkspaceProjectView, listWorkspaceProjects, resolveWorkspaceMode } from "./workspace-projects.js";
 
@@ -147,10 +147,10 @@ export interface PromptDeps {
   held?: () => Promise<HeldCheckout[]>;
 }
 
-/** The detail the browser needs to make the project with one passkey tap, then ask again. */
+/** The detail the browser needs to make the project with one press, then ask again. */
 export class ProjectNeedsPasskey extends Refusal {
   constructor(readonly detail: { repo_name: string; workspace_root: string; suggested: { name: string; preset: "balanced"; author: string; checker: string } }) {
-    super(409, "project-needs-passkey", `${detail.repo_name} has no project yet. Making one takes your passkey, once; after that, tasks in this repo start on their own.`);
+    super(409, "project-needs-passkey", `${detail.repo_name} has no project yet. The board makes one with a press; after that, tasks in this repo go straight to it.`);
   }
 }
 
@@ -188,7 +188,7 @@ async function expectedToStart(db: Db, project: WorkspaceProjectView): Promise<b
   const body = r.rows[0]?.body;
   // Pre-screen only (the real check is routinePackage on the drafted card).
   if (resolveWorkspaceMode(body ?? {}) === "nuclear-grade" || !ROUTINE_LANES.has(project.lane)) return false;
-  return policyReleasesNow(db, policyOf(body));
+  return policyReleasesNow(db, await policyForProject(db, body));
 }
 
 /** Adds a card for a task in a repository: its project, its own worktree and branch, and the capture. */

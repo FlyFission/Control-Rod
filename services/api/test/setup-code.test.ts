@@ -23,7 +23,7 @@ const options = (payload: Record<string, unknown>) =>
 
 describe("first-run setup code", () => {
   it("says a code is needed before anyone is registered", async () => {
-    expect((await h.app.inject({ method: "GET", url: "/auth/session" })).json()).toEqual({ registered: false, signed_in: false, setup_code_required: true });
+    expect((await h.app.inject({ method: "GET", url: "/auth/session" })).json()).toEqual({ registered: false, signed_in: false, setup_code_required: true, passkeys: "on" });
   });
 
   it("refuses the first registration without the code or with a wrong one", async () => {
@@ -41,7 +41,7 @@ describe("first-run setup code", () => {
     const reg = await h.app.inject({ method: "POST", url: "/auth/register/verify", headers: { origin: ORIGIN }, payload: key.register(o.json().options) });
     expect(reg.statusCode, reg.body).toBe(200);
     expect(done).toBe(1);
-    expect((await h.app.inject({ method: "GET", url: "/auth/session" })).json()).toEqual({ registered: true, signed_in: false });
+    expect((await h.app.inject({ method: "GET", url: "/auth/session" })).json()).toEqual({ registered: true, signed_in: false, passkeys: "on" });
     // Once a passkey exists, the code opens nothing: the usual rule for a second passkey applies.
     const again = await options({ name: "stranger", setup_code: CODE });
     expect(again.statusCode).toBe(403);

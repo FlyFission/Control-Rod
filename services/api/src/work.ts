@@ -44,6 +44,7 @@ import { PRACTICE_AUTHOR, PRACTICE_CHECKER, PRACTICE_RUNTIME_HOLD, captureProjec
 import { checkerModelAdmitted, countedProvider, defaultCheckerModel, verifyCountedAttestation } from "./run-attestation.js";
 import { mayBeSameRuntime, vendorFamilies } from "./vendor-families.js";
 import { type Action, type KernelOutcome, type RuntimeIdentity, type Status, decide, digest } from "./kernel.js";
+import { passkeysOn } from "./passkeys.js";
 import {
   PACKAGE_ATTEMPT_LIMIT,
   STICKY_FAIL_REASON,
@@ -2969,11 +2970,13 @@ async function requeueChecks(c: Tx, row: RunRow, packageId: string, unknownSettl
 /**
  * The signing policy under which one agent may check work its own vendor wrote: the owner picked it
  * for the column and signed a policy that takes cards through on its own (release "auto"). Never for
- * high-consequence work, which keeps its independent check or a signed per-run override.
+ * high-consequence work, which keeps its independent check or a signed per-run override. Only the
+ * project's own signed policy counts: the install-wide default is a convenience for press steps and
+ * never lets an agent check its own vendor's work.
  */
-async function policySameAgentCheck(c: Tx, pkg: Json): Promise<SigningPolicy | null> {
+export async function policySameAgentCheck(c: Tx, pkg: Json): Promise<SigningPolicy | null> {
   if (highConsequence(needsOf(pkg.body ?? pkg))) return null;
-  const policy = await governingPolicy(c, pkg);
+  const policy = await governingPolicy(c, pkg, { ownOnly: true });
   return (await policyReleasesNow(c, policy)) ? policy : null;
 }
 
@@ -4035,7 +4038,7 @@ export async function packageActions(db: Db, cfg: WorkConfig, user: string, id: 
       const signerCovers = policy !== null && (await signingGaps(c, policy.signed_by, kind as SignerAction, needsOf(pkg.body))).length === 0;
       const mode = signerCovers ? modeFor(policy, kind) : "passkey";
       const base = {
-        command: kind, label: DECISION_LABELS[kind], signature: mode === "passkey" ? "direct" : "none", authority: ACTION_ROLES[kind as SignerAction],
+        command: kind, label: DECISION_LABELS[kind], signature: mode === "passkey" && passkeysOn() ? "direct" : "none", authority: ACTION_ROLES[kind as SignerAction],
         step_mode: mode, ...(stored ? { signing_preset: stored.preset } : {}),
       };
       if (kind === "release" && scram) {
@@ -4146,6 +4149,8 @@ async function decideTx(
     const policy = signed || req.assertion_rejected ? null : await governingPolicy(c, pkg);
     const mode = modeFor(policy, req.kind);
     const byPolicy = policy !== null && (who.kind === "system" ? mode === "auto" : mode !== "passkey");
+    // Passkeys deferred (passkeys.ts): a person's press stands in for the passkey this step would ask for.
+    const pressed = !passkeysOn() && who.kind === "human" && !signed && !req.assertion_rejected && !byPolicy;
     if (who.kind === "system" && !byPolicy) throw new Refusal(403, "policy-required", "Control Rod takes this step only when your signing policy lets it");
     if (byPolicy) {
       // The policy is only as good as the passkey that signed it and the authority of its signer.
@@ -4159,7 +4164,7 @@ async function decideTx(
     if (signed) await requireHardwareKey(c, String(signed.assertion.id ?? ""), needsOf(pkg.body));
     const s = await subjectOf(c, pkg);
     // A press with no passkey still binds to what the person saw: the digest they were shown.
-    if (who.kind === "human" && byPolicy && req.expected_digest === undefined) {
+    if (who.kind === "human" && (byPolicy || pressed) && req.expected_digest === undefined) {
       throw new Refusal(400, "invalid", "A decision without a passkey must say which version you saw (expected_subject_digest)");
     }
     if (who.kind === "human" && !signed && req.expected_digest !== undefined && req.expected_digest !== s.digest) {
@@ -4176,7 +4181,7 @@ async function decideTx(
       pre_check: s.verification?.outcome,
       assertion_verified: signed !== null,
       digest_matches: signed !== null && signed.subject_digest === s.digest,
-      policy_signed: byPolicy,
+      policy_signed: byPolicy || pressed,
       reason_given: reason.length > 0,
       ...(preparation?{preparation}:{}),
     });

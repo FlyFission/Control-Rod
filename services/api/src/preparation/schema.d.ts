@@ -57,6 +57,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/cli/passkey-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description A one-time link that adds a passkey for the owner (`controlrod passkey add`). Command-line token only. */
+        post: operations["Auth_cliPasskeyCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/cli/sign-in-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description A one-time link from the terminal (`controlrod open`). Command-line token only. */
+        post: operations["Auth_cliSignInLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login/options": {
         parameters: {
             query?: never;
@@ -105,6 +139,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/logout-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Ends every session of the signed-in person, on every browser. */
+        post: operations["Auth_logoutAll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/register/options": {
         parameters: {
             query?: never;
@@ -147,6 +198,23 @@ export interface paths {
         get: operations["Auth_session"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sign-in-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The browser exchanges a terminal sign-in code for a session; the code works once. */
+        post: operations["Auth_signInLink"];
         delete?: never;
         options?: never;
         head?: never;
@@ -951,8 +1019,8 @@ export interface paths {
         /**
          * @description One task in one repository: a card in that repository's most recently used project, in its own
          *     worktree. A repository with no project answers 409 project-needs-passkey with the project to make
-         *     (repo_name, workspace_root, suggested); the browser makes it with the signed project.workspace-create
-         *     and asks again. Clients should fill the signed create with the owner's saved author and checker defaults,
+         *     (repo_name, workspace_root, suggested); the browser makes it with a project.workspace-create press
+         *     and asks again. Clients should fill the create with the owner's saved author and checker defaults,
          *     not the suggested ones, which are only the fallback.
          */
         post: operations["prompt"];
@@ -1025,7 +1093,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The Repo folders: agents only work inside these (plus a plain folder under the home folder). Changed with the signed command settings.repo-folders. */
+        /** @description The Repo folders: agents only work inside these (plus a plain folder under the home folder). Changed with the settings.repo-folders press. */
         get: operations["repoFolders"];
         put?: never;
         post?: never;
@@ -1501,7 +1569,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Projects whose repository folder is missing, with a suggested place when the same name is found under a Repo folder. Fixed with the signed command project.repoint. */
+        /** @description Projects whose repository folder is missing, with a suggested place when the same name is found under a Repo folder. Fixed with the project.repoint press. */
         get: operations["WorkspaceProjects_repairs"];
         put?: never;
         post?: never;
@@ -1792,6 +1860,11 @@ export interface components {
             user?: string;
             /** @description True before the first passkey when registering it needs the one-time setup code the server printed. */
             setup_code_required?: boolean;
+            /**
+             * @description "off" while passkeys are deferred: a press by the signed-in person stands in for them (CONTROLROD_PASSKEYS).
+             * @enum {string}
+             */
+            passkeys?: "on" | "off";
         };
         /** @description One budget and what it has used in its current rolling window. */
         BudgetStatus: {
@@ -4141,6 +4214,11 @@ export interface components {
             local_rule: string;
             pins: components["schemas"]["SubscriptionPin"][];
         };
+        TerminalLink: {
+            url: string;
+            /** Format: int32 */
+            expires_in_seconds: number;
+        };
         /** @description Numeric spend summary reported by CodexBar cost probe; never includes prompts or tokens. */
         UsageCostSummary: {
             /** @enum {string} */
@@ -4243,10 +4321,10 @@ export interface components {
             /** @enum {string} */
             status: "archived";
         };
-        /** @description The passkey challenge binds the payload through the project.workspace-create admin command. */
+        /** @description A press. A passkey assertion is needed only with a signing preset, and then it binds the payload through the project.workspace-create admin command. */
         "WorkspaceProjects.CreateProject": {
             payload: components["schemas"]["WorkspaceProjects.CreateProjectPayload"];
-            assertion: {
+            assertion?: {
                 [key: string]: unknown;
             };
         };
@@ -4269,10 +4347,21 @@ export interface components {
                 [key: string]: string;
             };
             /**
-             * @description What needs a passkey on routine cards, signed with the create. Ignored for Nuclear-grade.
+             * @description What needs a passkey on routine cards. Setting it needs a passkey assertion: a press that carries it is refused. Left out, the project follows the owner's signed default. Ignored for Nuclear-grade.
              * @enum {string}
              */
             signing_preset?: "light" | "balanced" | "everything";
+        };
+        "WorkspaceProjects.EffectiveSigning": {
+            /** @enum {string} */
+            source: "own" | "default" | "none";
+            /** @enum {string} */
+            preset?: "light" | "balanced" | "everything" | "custom";
+            steps?: components["schemas"]["ControlRod.Records.SigningSteps"];
+            /** Format: int32 */
+            version?: number;
+            /** @description False when the passkey that signed the governing policy is revoked: nothing then goes through on its own. */
+            signer_valid?: boolean;
         };
         /** @description A project whose local repository folder cannot be found, and where a repository of the same name was found under a Repo folder. */
         "WorkspaceProjects.ProjectRepair": {
@@ -4289,17 +4378,17 @@ export interface components {
             model: string;
             reasoning: string;
         };
-        /** @description The project.workspace-archive admin challenge binds the project ID. */
+        /** @description A press; a passkey assertion sent with it is still verified and recorded. */
         "WorkspaceProjects.SignedProjectArchive": {
             payload: components["schemas"]["WorkspaceProjects.ArchiveProjectPayload"];
-            assertion: {
+            assertion?: {
                 [key: string]: unknown;
             };
         };
-        /** @description The project.workspace-update admin challenge binds the project ID and patch. */
+        /** @description A press. A patch that would set a signing policy is refused without an assertion, which binds the project ID and patch. */
         "WorkspaceProjects.SignedProjectUpdate": {
             payload: components["schemas"]["WorkspaceProjects.UpdateProjectPayload"];
-            assertion: {
+            assertion?: {
                 [key: string]: unknown;
             };
         };
@@ -4346,6 +4435,8 @@ export interface components {
             work_lanes?: components["schemas"]["ControlRod.Records.WorkLaneSet"];
             /** @description What needs a passkey on this project's routine cards, once the owner has chosen. Absent: every step is signed. */
             signing?: components["schemas"]["WorkspaceProjects.WorkspaceSigning"];
+            /** @description Which signed policy governs this project's routine cards: its own, the owner's default, or none (every step is signed). Always present in the project list. */
+            effective_signing?: components["schemas"]["WorkspaceProjects.EffectiveSigning"];
             /** @description True for the practice project: its cards run only on the bundled practice agents, and nothing else does. */
             practice?: boolean;
             /** Format: date-time */
@@ -4400,6 +4491,8 @@ export interface operations {
                         members: components["schemas"]["ControlRod.Records.Member"][];
                         projects: components["schemas"]["ControlRod.Records.Project"][];
                         policy: components["schemas"]["ControlRod.Records.PolicySet"] | null;
+                        /** @description The owner's signed default for what needs a passkey, which every project without its own is governed by (Nuclear-grade projects never are). Null until signed. */
+                        default_signing_policy: components["schemas"]["WorkspaceProjects.WorkspaceSigning"] | null;
                         /**
                          * @description The hardware attestation formats signing accepts now: the approved policy's, or Control Rod's
                          *     defaults while no policy has been approved, so a first proposal can start from what is in force.
@@ -4541,6 +4634,154 @@ export interface operations {
                             [key: string]: unknown;
                         };
                     };
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Auth_cliPasskeyCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalLink"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Auth_cliSignInLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalLink"];
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */
@@ -4773,6 +5014,80 @@ export interface operations {
             };
         };
     };
+    Auth_logoutAll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Auth.Session"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     Auth_registerOptions: {
         parameters: {
             query?: never;
@@ -4950,6 +5265,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Auth.Session"];
+                };
+            };
+        };
+    };
+    Auth_signInLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Auth.Session"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };

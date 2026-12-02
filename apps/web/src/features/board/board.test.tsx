@@ -124,7 +124,7 @@ describe("BoardView", () => {
     { action: "repository", command: "project.workspace-update", patch: { repo: "RepoA" } },
     { action: "data lane", command: "project.workspace-update", patch: { lane: "proprietary" } },
     { action: "archive", command: "project.workspace-archive", patch: undefined },
-  ])("applies the $action change only after a bound passkey assertion succeeds", async ({ action, command, patch }) => {
+  ])("applies the $action change with a press: no passkey is asked for and none is sent", async ({ action, command, patch }) => {
     api({ packages: [] });
     const project: WorkspaceProject = {
       id: "prj_test", name: "Project", mode: "software", status: "active", repo: "",
@@ -136,14 +136,10 @@ describe("BoardView", () => {
     hydrateServerProjects("ben", [project]);
     selectProject("ben", project.id);
     const payload = patch ? { project_id: project.id, patch } : { project_id: project.id };
-    const signed = { id: "signed-assertion" };
     const optionBodies: unknown[] = [];
     const writeBodies: unknown[] = [];
-    let finishPasskey!: (assertion: Record<string, unknown>) => void;
     let finishWrite!: () => void;
-    const passkey = vi.spyOn(browserPasskeys, "get").mockImplementation(
-      () => new Promise((resolve) => { finishPasskey = resolve; }),
-    );
+    const passkey = vi.spyOn(browserPasskeys, "get").mockResolvedValue({ id: "never" });
     const write = async ({ request }: { request: Request }) => {
       writeBodies.push(await request.json());
       await new Promise<void>((resolve) => { finishWrite = resolve; });
@@ -177,11 +173,9 @@ describe("BoardView", () => {
         await user.click(within(region).getByRole("button", { name: "Archive project" }));
       }
 
-      await waitFor(() => expect(passkey).toHaveBeenCalledWith({ challenge: "project-change" }));
-      expect(optionBodies).toEqual([{ payload }]);
-      expect(writeBodies).toEqual([]);
-      act(() => finishPasskey(signed));
-      await waitFor(() => expect(writeBodies).toEqual([{ payload, assertion: signed }]));
+      await waitFor(() => expect(writeBodies).toEqual([{ payload }]));
+      expect(optionBodies).toEqual([]);
+      expect(passkey).not.toHaveBeenCalled();
       expect(repo.value).toBe("");
       expect(author.value).toBe("claude");
       expect(dataLane.value).toBe("internal");
@@ -196,6 +190,45 @@ describe("BoardView", () => {
       } else {
         await waitFor(() => expect(screen.queryByRole("region", { name: "Active project settings" })).toBeNull());
       }
+    } finally {
+      passkey.mockRestore();
+    }
+  });
+
+  it("asks for the passkey only when the data lane is lowered, and sends the assertion with that change", async () => {
+    api({ packages: [] });
+    const project: WorkspaceProject = {
+      id: "prj_test", name: "Project", mode: "software", status: "active", repo: "",
+      repoStrategy: "worktree", workspaceRoot: "", lane: "proprietary",
+      author: { ecosystem: "claude", model: "default", reasoning: "default" },
+      checker: { ecosystem: "codex", model: "default", reasoning: "default" },
+      createdAt: "2026-11-22T00:00:00Z",
+    };
+    hydrateServerProjects("ben", [project]);
+    selectProject("ben", project.id);
+    const writes: { payload: { patch: { lane: string } }; assertion?: unknown }[] = [];
+    const passkey = vi.spyOn(browserPasskeys, "get").mockResolvedValue({ id: "signed" });
+    server.use(
+      http.get("*/repos", () => HttpResponse.json({ workspace_root: "", local: [], github: [], github_error: null })),
+      http.post("*/admin/commands/project.workspace-update/options", () => HttpResponse.json({ options: { challenge: "lane" } })),
+      http.patch("*/workspace/projects/prj_test", async ({ request }) => {
+        const body = (await request.json()) as (typeof writes)[number];
+        writes.push(body);
+        return HttpResponse.json({ ...project, lane: body.payload.patch.lane });
+      }),
+    );
+    try {
+      await renderPage(<WorkspaceProjectUser value="ben"><Page /></WorkspaceProjectUser>);
+      const user = userEvent.setup();
+      const lane = within(screen.getByRole("region", { name: "Active project settings" })).getByLabelText("Project default data lane") as HTMLSelectElement;
+      await user.selectOptions(lane, "restricted");
+      await waitFor(() => expect(writes).toHaveLength(1));
+      expect(passkey).not.toHaveBeenCalled();
+      expect(writes[0]!.assertion).toBeUndefined();
+      await user.selectOptions(lane, "public");
+      await waitFor(() => expect(writes).toHaveLength(2));
+      expect(passkey).toHaveBeenCalledTimes(1);
+      expect(writes[1]!.assertion).toEqual({ id: "signed" });
     } finally {
       passkey.mockRestore();
     }

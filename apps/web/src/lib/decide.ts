@@ -3,7 +3,7 @@ import type {
   PublicKeyCredentialCreationOptionsJSON,
   PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
-import { api, type Api } from "../api/client.js";
+import { api, ApiError, type Api } from "../api/client.js";
 import { desktopBridge } from "./attention.js";
 import type { Decision, DecisionKind, Digest } from "../api/types.js";
 import { ACCEPT_COMMANDS, ACCEPT_WAITS_FOR_VERIFICATION } from "./board.js";
@@ -266,7 +266,15 @@ export async function signAdmin<T = Record<string, unknown>>(
   passkeys: Passkeys = browserPasskeys,
   client: Api = api,
 ): Promise<T> {
-  if (await passkeysDeferred(client)) return client.adminUnsigned<T>(name, payload);
+  // While passkeys are deferred, a press; a command that still needs one (a signing policy) says
+  // signature-required before doing anything, and is then signed.
+  if (await passkeysDeferred(client)) {
+    try {
+      return await client.adminUnsigned<T>(name, payload);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === "signature-required")) throw e;
+    }
+  }
   const opts = await client.adminCommandOptions(name, payload);
   const assertion = await passkeys.get(opts.options);
   return client.adminCommand<T>(name, payload, assertion);

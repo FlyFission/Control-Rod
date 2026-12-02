@@ -21,7 +21,7 @@ import { useAgentPlatform } from "../lib/useAgents.js";
 import type { RepoOutfallStrategy } from "../lib/workDefaults.js";
 import { sessionGeneration, stillCurrent } from "../lib/session.js";
 import { LanePicker, STANDARD_LANE, laneRank } from "./LanePicker.js";
-import { browserPasskeys } from "../lib/decide.js";
+import { browserPasskeys, passkeysDeferred } from "../lib/decide.js";
 
 interface ProjectModalProps {
   open: boolean;
@@ -148,7 +148,7 @@ export function ProjectModal({ open, defaultMode, onClose }: ProjectModalProps) 
       };
       // A project that starts below the standard lane is a declassification: it takes the passkey.
       let assertion: Record<string, unknown> | undefined;
-      if (laneRank(lane) < laneRank(STANDARD_LANE)) {
+      if (laneRank(lane) < laneRank(STANDARD_LANE) && !(await passkeysDeferred())) {
         const { options } = await api.adminCommandOptions("project.workspace-create", payload as unknown as Record<string, unknown>);
         if (!stillCurrent(startedUnder)) return undefined;
         assertion = await browserPasskeys.get(options);

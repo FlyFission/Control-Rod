@@ -4,7 +4,7 @@ import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, us
 import { AutonomyOffer } from "./AutonomyOffer.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../../api/client.js";
-import { browserPasskeys } from "../../lib/decide.js";
+import { browserPasskeys, passkeysDeferred } from "../../lib/decide.js";
 import type { DataLane, WorkspaceProjectArchivePayload, WorkspaceProjectUpdatePayload } from "../../api/types.js";
 import { useActionLock } from "../../lib/scramLock.js";
 import { COLUMNS } from "../../lib/board.js";
@@ -136,7 +136,7 @@ export function BoardView() {
       const newLane = change.command === "project.workspace-update" ? change.payload.patch?.lane : undefined;
       const order = LANES.map((l) => l.value as string);
       let assertion: Record<string, unknown> | undefined;
-      if (newLane && activeProject && order.indexOf(newLane) < order.indexOf(defaultLaneFor(activeProject))) {
+      if (newLane && activeProject && order.indexOf(newLane) < order.indexOf(defaultLaneFor(activeProject)) && !(await passkeysDeferred())) {
         const { options } = await api.adminCommandOptions(change.command, change.payload);
         if (!stillCurrent(startedUnder)) return;
         assertion = await browserPasskeys.get(options);

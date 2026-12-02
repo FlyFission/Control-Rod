@@ -6,6 +6,8 @@ Release decision: **approved by the owner** on 2026-12-02 (see Signature below);
 - Monitoring after merge: `node scripts/build-desktop.mjs` keeps producing a .dmg; the board's repo list shows no worktrees.
 - Limits: the .dmg is ad-hoc signed and arm64 only; no CI job builds it; the app was checked reusing a running Control Rod, not starting its own from cold.
 
+After the sign-off, commits on top changed no trust-surface file: services/api/src/prompt.ts and its test, apps/desktop (icon, loading page, window colour, vitest config) and this record.
+
 ## Signature
 
 | Field | Entry |

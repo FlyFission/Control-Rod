@@ -1,6 +1,7 @@
 # Verification: Desktop app builds on a Mac; worktrees out of the repo list; doctor hint names no wrong folder
 
 - E-01: `node --test scripts/test/doctor.test.mjs` 0 failures; `vitest run test/prompt.test.ts` 14/14 against local Postgres 17; `tsc --noEmit` clean for services/api.
+- E-01 (after review fixes): prompt.test.ts 15/15; apps/desktop vitest 10 files, 54 tests; tsc clean.
 - E-02: on the owner's Mac (Apple Silicon, 2026-12-02), `node scripts/build-desktop.mjs` failed at signing before the change (ENOENT on the self-link) and exited 0 after it, printing "dropping link outside the runtime: services/api/node_modules/.pnpm/node_modules/@control-rod/api" and writing Control-Rod-0.1.0-arm64.dmg. A scan of the staged runtime found 319 links, one leaving the runtime.
 - E-03: the app built with `electron-builder --dir` and installed to /Applications passes `codesign --verify --deep`, holds app-runtime/node_modules (commander, graceful-fs, proper-lockfile, retry, signal-exit), and with a Control Rod already running on port 7300 its window loads http://localhost:7300/ (read through the remote-debugging page list). Before this change the window showed the proper-lockfile error.
 

@@ -282,4 +282,15 @@ describe("POST /prompt", () => {
     expect(r.statusCode).toBe(404);
     expect(r.json().message).toContain("is a git worktree");
   });
+
+  it("a linked worktree of a repository whose metadata is kept elsewhere (--separate-git-dir) is also skipped", async () => {
+    const meta = join(scratch, "metadata");
+    const main = join(drive, "sep");
+    execFileSync("git", ["init", "-q", "--separate-git-dir", meta, main], { stdio: "pipe" });
+    execFileSync("git", ["-C", main, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { stdio: "pipe" });
+    execFileSync("git", ["-C", main, "worktree", "add", "-q", join(drive, "sep-wt")], { stdio: "pipe" });
+    await saveFolders([drive]);
+    expect((await local()).map((r) => r.name)).toEqual(["sep"]);
+    expect((await prompt(join(drive, "sep-wt"), "Fix the readme")).json().message).toContain("is a git worktree");
+  });
 });

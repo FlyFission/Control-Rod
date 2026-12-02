@@ -51,8 +51,9 @@ const real = (p: string): string | null => {
 
 /**
  * A git repository: `.git` is a folder, or a file that points to one (`gitdir: ...`). A plain file called .git
- * is not. A linked worktree (its gitdir is under another repository's `.git/worktrees/`) is "worktree": cards make
- * their own worktrees from the main repository, so a worktree is neither listed nor prompted into.
+ * is not. A linked worktree is "worktree": its gitdir holds a `commondir` file pointing at the main repository's
+ * metadata, wherever that is kept (also with `git init --separate-git-dir`). Cards make their own worktrees from the
+ * main repository, so a worktree is neither listed nor prompted into.
  */
 function gitRepoKind(dir: string): "repo" | "worktree" | undefined {
   const g = join(dir, ".git");
@@ -62,7 +63,9 @@ function gitRepoKind(dir: string): "repo" | "worktree" | undefined {
     if (!st.isFile() || st.size >= 4096) return undefined;
     const text = readFileSync(g, "utf8");
     if (!text.startsWith("gitdir:")) return undefined;
-    return /[\\/]\.git[\\/]worktrees[\\/]/.test(text) ? "worktree" : "repo";
+    const target = text.slice("gitdir:".length).trim();
+    const gitdir = isAbsolute(target) ? target : resolve(dir, target);
+    return existsSync(join(gitdir, "commondir")) ? "worktree" : "repo";
   } catch {
     return undefined;
   }

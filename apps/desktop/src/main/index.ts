@@ -168,7 +168,7 @@ if (!gotSingleInstanceLock) {
         : {}),
       minWidth: MIN_WINDOW_WIDTH,
       minHeight: MIN_WINDOW_HEIGHT,
-      backgroundColor: "#0A0A0C",
+      backgroundColor: "#06090F",
       show: false,
       ...(existsSync(iconPath) ? { icon: iconPath } : {}),
       webPreferences: {

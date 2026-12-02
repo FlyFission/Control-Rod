@@ -4,7 +4,10 @@
 2. services/api/src/prompt.ts: `gitRepoKind` tells a linked worktree (`.git` file whose gitdir is under `.git/worktrees/`) from a repository; the list skips it and `POST /prompt` refuses it (404 repo-not-found, "is a git worktree. Choose its main repository").
 3. scripts/lib/doctor.mjs: the hint becomes "If no Repo folder holds it yet, first run: controlrod folders add <the folder that holds it>", with no folder named.
 4. apps/desktop/electron-builder.config.mjs: a second extraResources entry copies runtime/node_modules to app-runtime/node_modules.
-5. Tests: prompt.test.ts "a linked worktree is not listed and is not prompted into"; doctor.test.mjs updated.
+5. Linked worktrees are found by the `commondir` file in their gitdir, so a repository made with `--separate-git-dir` is covered too (Codex review on #281).
+6. Desktop look matches the web app's Cherenkov palette (owner: "the control rod app has orange in it isstead of chrenkov blue like the app? so I'm confused."): icon.svg/png/icns/ico, the loading page and the window background use the web tokens (#00f2ff, #0a8b99, #06090f). The tray's amber waiting dot stays: it is the web's --needs colour.
+7. apps/desktop/vitest.config.mjs skips runtime/, release/ and dist/, so tests after a build run only the shell's own.
+8. Tests: prompt.test.ts "a linked worktree is not listed and is not prompted into"; doctor.test.mjs updated.
 
 ## Required links
 

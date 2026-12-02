@@ -114,10 +114,10 @@ func opencodeConfigJSON(c *opencodeBridgeConfig) ([]byte, error) {
 	}
 	if c.Checker {
 		perm["edit"] = map[string]string{
-			"*":                             "deny",
-			"scratch/verification.json":     "allow",
+			"*":                              "deny",
+			"scratch/verification.json":      "allow",
 			"scratch/criterion-results.json": "allow",
-			"scratch/evidence/*":            "allow",
+			"scratch/evidence/*":             "allow",
 		}
 	} else {
 		perm["edit"] = "allow"

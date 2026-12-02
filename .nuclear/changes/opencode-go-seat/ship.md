@@ -11,6 +11,7 @@ Release decision: **ready for owner review, CI, and live macOS qualification.**
 - Only curated open-weight OpenCode Go models registered in `models.json` are allowed; Anthropic, OpenAI, Google, xAI, and unregistered models are refused so OpenCode Go stays in an independent vendor family (`OpenCode-Go`).
 - macOS only. Linux and Windows keep OpenCode Go listed with a confinement gap and never start it.
 - No authoring in a repository checkout and no custom-host network work: commands are fenced to the workspace folder with no network.
+- Monitoring after merge: the first real OpenCode Go run on a Mac ends with a verdict, the run log shows only `opencode.ai:443` through the egress proxy, and no per-run `OPENCODE_CONFIG` or run home is left behind.
 - Rollback: revert the merge. OpenCode returns to `AwaitingConfinement` with no stored data migration.
 
 ## Signature

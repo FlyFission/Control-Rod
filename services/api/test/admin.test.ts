@@ -131,8 +131,8 @@ describe("signatures", () => {
     expect((await patch({ lane: "nonsense" })).statusCode).toBe(400);
     expect((await patch({ lane: "internal" })).statusCode).toBe(403);
     // Raising the lane is a press.
-    const low = (await unsigned(ben, "project.workspace-create", { name: "Raise me", lane: "internal" })).json().id;
-    const raised = await h.app.inject({ method: "PATCH", url: `/workspace/projects/${low}`, headers: { cookie: ben, origin: ORIGIN }, payload: { payload: { project_id: low, patch: { lane: "proprietary" } } } });
+    const raiseId = (await unsigned(ben, "project.workspace-create", { name: "Raise me", lane: "internal" })).json().id;
+    const raised = await h.app.inject({ method: "PATCH", url: `/workspace/projects/${raiseId}`, headers: { cookie: ben, origin: ORIGIN }, payload: { payload: { project_id: raiseId, patch: { lane: "proprietary" } } } });
     expect(raised.statusCode, raised.body).toBe(200);
     expect(raised.json().lane).toBe("proprietary");
   });

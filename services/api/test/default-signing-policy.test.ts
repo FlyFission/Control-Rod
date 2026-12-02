@@ -138,6 +138,23 @@ describe("the default signing policy", () => {
     expect(await release(id)).toMatchObject({ signature: "direct", step_mode: "passkey" });
   });
 
+  it("keeps each signed version with its request, records the credential, and starts drafts that were already waiting", async () => {
+    // A draft waits under the strict default, then the owner signs a releasing default: it starts.
+    expect((await signedAdmin("settings.default-signing-policy", { preset: "everything" })).statusCode).toBe(200);
+    const waiting = await drafted("WAIT", plain);
+    expect((await view(waiting)).package.status).toBe("draft");
+    const signed = await signedAdmin("settings.default-signing-policy", { preset: "light" });
+    expect(signed.statusCode, signed.body).toBe(200);
+    const version = signed.json().version;
+    expect((await view(waiting)).package.status).toBe("released");
+    const orgId = (await asOwner("GET", "/admin")).json().me.orgId;
+    const kept = await h.admin.query("select value from settings where key = $1", [`default_signing_policy:${orgId}:v${version}`]);
+    const row = JSON.parse(kept.rows[0].value);
+    expect(row).toMatchObject({ request: { preset: "light" }, prior: { version: version - 1 }, policy: { version, preset: "light" } });
+    const ev = await h.admin.query("select body->'data' as d from events where body->>'type' = 'settings.default-signing-policy-set' order by seq desc limit 1");
+    expect(ev.rows[0].d).toMatchObject({ version, subject_digest: signed.json().subject_digest, credential_id: expect.any(String) });
+  });
+
   it("stops applying once the passkey that signed it is no longer valid", async () => {
     const before = await drafted("LIVE", plain);
     expect((await view(before)).package.status).toBe("released");

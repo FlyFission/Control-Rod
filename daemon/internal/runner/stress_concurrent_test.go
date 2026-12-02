@@ -93,6 +93,7 @@ func stressJob(b *CheckoutBinding, id, hang, barrier string) *Job {
 	script += fmt.Sprintf("printf 'run-%s\\n' > project.txt\n", id)
 	script += fmt.Sprintf("cp shared.txt .controlrod-run-%s/out/shared-copy.txt\n", id)
 	script += fmt.Sprintf("git diff > .controlrod-run-%s/out/changes.patch\n", id)
+	script += fmt.Sprintf("touch .controlrod-run-%s/out/wrote\n", id)
 	script += "sleep 0.4\n"
 	if hang != "" {
 		script += hang
@@ -168,7 +169,8 @@ func TestSevenConcurrentRunsAcrossWorktreesStayIsolated(t *testing.T) {
 	}
 
 	// All seven hold at the barrier until every one of them is a live process, so their overlap is
-	// by construction; then the hanging one is cancelled mid-flight.
+	// by construction. Cancellation waits until every run has written its outputs, so a slow worker
+	// cannot kill the hanging run before those writes.
 	deadline := time.Now().Add(30 * time.Second)
 	for started.Load() < concurrentRuns {
 		if time.Now().After(deadline) {
@@ -179,10 +181,21 @@ func TestSevenConcurrentRunsAcrossWorktreesStayIsolated(t *testing.T) {
 	if err := os.WriteFile(barrier, []byte("go\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond)
+	wroteDeadline := time.Now().Add(30 * time.Second)
+	for i := range bindings {
+		wrote := filepath.Join(bindings[i].Path, ".controlrod-run-stress-"+fmt.Sprint(i+1), "out", "wrote")
+		for {
+			if _, err := os.Stat(wrote); err == nil {
+				break
+			}
+			if time.Now().After(wroteDeadline) {
+				t.Fatalf("run stress-%d did not write its outputs within 30 s of the barrier", i+1)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
 	cancelHang()
 	wg.Wait()
-
 
 	// Every run ended: six on their own, the seventh by its cancellation.
 	for i, r := range results {
@@ -319,20 +332,21 @@ func stressAssertConflict(t *testing.T, base, ours, theirs, worktreeA, patchA, w
 }
 
 // TestAWorktreeBranchCannotBeTakenTwice pins the branch-collision guard upstream of the daemon:
-// git itself refuses a second worktree on a branch another worktree already has checked out, so
-// two runs can never be handed the same branch silently.
+// git refuses a second worktree on a branch another worktree already has checked out, the same
+// form the materializer uses (`worktree add <path> <branch>`, no -b), so two runs can never be
+// handed the same branch silently.
 func TestAWorktreeBranchCannotBeTakenTwice(t *testing.T) {
 	bindings := stressRepo(t, 2)
 	path := filepath.Join(bindings[0].Root, "imposter")
-	cmd := exec.Command("git", "worktree", "add", "-b", bindings[0].Branch, path)
+	cmd := exec.Command("git", "worktree", "add", path, bindings[0].Branch)
 	cmd.Dir = filepath.Join(bindings[0].Root, "repo")
 	cmd.Env = append(HostGitEnv(os.Environ()), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
 	b, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Fatalf("git allowed a second worktree on %s: %s", bindings[0].Branch, b)
 	}
-	if !strings.Contains(string(b), "already checked out") && !strings.Contains(string(b), "already exists") {
-		t.Fatalf("the branch collision failed for another reason: %s (%v)", b, err)
+	if !strings.Contains(string(b), "already used by worktree") {
+		t.Fatalf("the branch collision was not the checked-out refusal: %s (%v)", b, err)
 	}
 	if _, serr := os.Stat(path); serr == nil {
 		t.Fatal("a refused worktree was created anyway")

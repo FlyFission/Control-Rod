@@ -1,6 +1,6 @@
 # Ship: Concurrent-agent qualification: the stress suite, conflict visibility and the limits
 
-Release decision: **draft, not yet mergeable.** The pull request stands open as a draft; the sign-off below covered preparing the trust-surface edits, exactly as asked, and merging this head needs its own recorded yes at the pull request, per docs/collaboration.md#sole-maintainer-sign-off. CI is green either way.
+Release decision: **not merged.** The owner said "Yes, sign off and merge #280 at its head" for head `c573470`. That head's CI was red (`gofmt` on the stress file, jobs `go` and `daemon-macos`), so it was not merged. The follow-up that makes CI green also changes `daemon/internal/runner/stress_concurrent_test.go`, a trust surface, so that yes does not cover the new head. Merge waits for a yes on the new head.
 
 - Rollback: revert the merge; the suite, the spec field and the card wording all revert with it, and the regenerated outputs regenerate back.
 - Monitoring after merge: the stress suite runs in CI with the daemon tests (`go test -race ./...` in the gates job); a real conflicted pull request on a real card is the first live read of `mergeable`.
@@ -9,11 +9,21 @@ Release decision: **draft, not yet mergeable.** The pull request stands open as 
 
 | Field | Entry |
 |---|---|
-| Decision | **Approved for preparing the edits**: adding the stress suite to `daemon/internal/runner/` and the additive `conflicts?: boolean` field on `PullRequestWatch` in `spec/`, with regenerated outputs. It did not cover merging the pull request; that yes is asked at its head. Recorded by the agent; not the owner's signature. |
+| Decision | **Approved for preparing the edits**: adding the stress suite to `daemon/internal/runner/` and the additive `conflicts?: boolean` field on `PullRequestWatch` in `spec/`, with regenerated outputs. It did not cover merging. Recorded by the agent; not the owner's signature. |
 | Question | "1. The #119 stress suite: where may it live? The suite needs in-package access to unexported runner internals (Prepare, Command, Execute, NewReceipt), the same as every existing runner test; a Go test outside `daemon/internal/runner/` cannot white-box test it, and `tests/e2e/` today holds practice fixtures, not a Go harness. An e2e harness would drive the daemon binary against a fake control plane: bigger build, weaker assertions. / 2. Merge-conflict visibility on the card: may I touch the spec? One additive optional field on PullRequestWatch in `spec/api.tsp`: `conflicts?: boolean`, true when GitHub reports the branch conflicts with its base. Regenerates `openapi.json` and `schema.d.ts`; pr-watch reads gh's `mergeable`; the card says the PR is conflicted and that Control Rod merges nothing." |
 | Answer | 1: "Yes: add the stress suite to `daemon/internal/runner/stress_concurrent_test.go` (my recorded yes for that gated path)". 2: "Yes: add that exact field and regenerate (my recorded yes for `spec/`)". Both options chosen in the owner's sign-off form by the owner. |
 | When and where | 2026-12-02 02:53 AM America/New_York (UTC-05:00), the owner's sign-off form answered in the owner's chat with the agent |
 | Tree when asked | `4fcb1f1` plus no trust-surface edits: the spec and runner edits were made after the yes, exactly as asked |
+
+## Signature: merge of head c573470
+
+| Field | Entry |
+|---|---|
+| Decision | **Approved to merge head `c573470`.** Not carried out: CI on that head was red (`gofmt`, jobs `go` and `daemon-macos`). Recorded by the agent; not the owner's signature. |
+| Question | "The merge yes: PR #280 at head `c573470`, changing `spec/api.tsp` + regenerated outputs and `daemon/internal/runner/`. Say the word and I record it in the Signature table and mark the PR ready." |
+| Answer | "Yes, sign off and merge #280 at its head" |
+| When and where | 2026-12-02 11:50 AM America/New_York (UTC-05:00), the owner's chat with the agent |
+| Head when asked | `c57347066973358c3ad4cf3b8cc7a3d62f982383` |
 
 ## Required links
 

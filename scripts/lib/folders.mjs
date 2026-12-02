@@ -3,7 +3,7 @@
 // daemon/internal/runner/repofolders.go), and the app takes it as the source of truth. The entry
 // rules are the app's own, ported as they are there: a folder must exist, be a directory, and not be
 // `/`, your home folder (or one that holds it), a hidden folder, or a system folder.
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -57,16 +57,35 @@ export function checkEntry(typed, { userHome = homedir() } = {}) {
 
 const fileOf = (crHome) => join(crHome, "repo-folders.json");
 
-/** The saved folders as typed and real paths. A missing or unreadable file means none are saved. */
+/**
+ * The saved folders as typed and real paths. Only a missing file means none are saved. A file that can't
+ * be trusted (the run daemon refuses the same ones: a link, not ours, writable by others, not version 1,
+ * over 64 KB, not JSON) throws, so add and remove never write over a list they could not read.
+ */
 export function readFolders(crHome) {
+  const path = fileOf(crHome);
+  const bad = (why) => refuse(`repo-folders.json can't be used: ${why}. Fix or delete ${path}, then try again.`);
+  let st;
   try {
-    const v = JSON.parse(readFileSync(fileOf(crHome), "utf8"));
-    return (Array.isArray(v?.folders) ? v.folders : [])
-      .filter((f) => typeof f?.typed === "string" && typeof f?.real === "string" && isAbsolute(f.real))
-      .map((f) => ({ typed: f.typed, real: f.real }));
-  } catch {
-    return [];
+    st = lstatSync(path);
+  } catch (e) {
+    if (e?.code === "ENOENT") return [];
+    return bad(e?.message ?? "it can't be read");
   }
+  if (!st.isFile()) bad("it is not a plain file (a link, for one)");
+  if (typeof process.getuid === "function" && st.uid !== process.getuid()) bad("it is not owned by you");
+  if ((st.mode & 0o022) !== 0) bad("others can write to it; run chmod 600 on it");
+  if (st.size > 64 * 1024) bad("it is too large");
+  let v;
+  try {
+    v = JSON.parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    return bad(e?.message ?? "it can't be read");
+  }
+  if (v?.version !== 1 || !Array.isArray(v.folders)) bad("it is not a version 1 list of folders");
+  return v.folders
+    .filter((f) => typeof f?.typed === "string" && typeof f?.real === "string" && isAbsolute(f.real))
+    .map((f) => ({ typed: f.typed, real: f.real }));
 }
 
 /** The saved folders, each with whether it can be read now (a drive that is gone, or a link since moved, is not available). */

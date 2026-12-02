@@ -1,6 +1,6 @@
 // `controlrod folders`: the Repo folders file, edited from a terminal with the same entry rules as the app.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -63,4 +63,31 @@ test("writes the file 0600", () => {
   addFolder(crHome, drive, opts);
   assert.equal(statSync(join(crHome, "repo-folders.json")).mode & 0o777, 0o600);
   assert.equal(statSync(crHome).mode & 0o077, 0, "the folder keeps others out");
+});
+
+test("a file that cannot be trusted is never overwritten by add or remove", () => {
+  const { crHome, drive, opts } = setup();
+  const path = join(crHome, "repo-folders.json");
+  const mk = (text, mode = 0o600) => { writeFileSync(path, text, { mode }); chmodSync(path, mode); };
+  const keep = JSON.stringify({ version: 1, folders: [{ typed: drive, real: drive }] });
+  for (const [what, make] of [
+    ["not JSON", () => mk("{oops")],
+    ["version 2", () => mk(keep.replace('"version":1', '"version":2'))],
+    ["group-writable", () => mk(keep, 0o664)],
+    ["too large", () => mk(JSON.stringify({ version: 1, folders: [], pad: "x".repeat(70000) }))],
+  ]) {
+    make();
+    const before = readFileSync(path, "utf8");
+    assert.throws(() => addFolder(crHome, drive, opts), /repo-folders\.json can't be used: .*Fix or delete .*, then try again\./, what);
+    assert.throws(() => removeFolder(crHome, drive, opts), FolderError, what);
+    assert.throws(() => listFolders(crHome), FolderError, what);
+    assert.equal(readFileSync(path, "utf8"), before, `${what}: left as it was`);
+  }
+  const target = join(drive, "real.json");
+  writeFileSync(target, keep);
+  rmSync(path);
+  symlinkSync(target, path);
+  assert.throws(() => addFolder(crHome, drive, opts), /plain file/);
+  rmSync(path);
+  assert.deepEqual(listFolders(crHome), [], "a missing file is simply empty");
 });

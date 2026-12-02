@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Db, Tx } from "./db/index.js";
@@ -81,10 +81,10 @@ function refreshFromFile(): void {
   stamp = now;
   let list: { typed: string; real: string }[];
   try {
-    const v = JSON.parse(readFileSync(filePath(), "utf8")) as { folders?: unknown };
-    list = parse(JSON.stringify(v?.folders));
+    list = readTrustedFile();
   } catch (e) {
-    console.error("[control-rod] repo folders file could not be read:", e instanceof Error ? e.message : "failed");
+    // The daemon refuses the same files, so the app never holds a wider list than the daemon does.
+    console.error("[control-rod] repo folders file ignored:", e instanceof Error ? e.message : "failed");
     return;
   }
   const next: { typed: string; real: string }[] = [];
@@ -92,6 +92,8 @@ function refreshFromFile(): void {
     try {
       // A folder on a drive that is not connected stays in the list (shown unavailable, granting nothing).
       const real = checkRepoFolderEntry(f.typed, { allowMissing: true, savedReal: f.real });
+      // The daemon trusts the file's real path, so it must be the folder's own real path (when the folder is there).
+      if (real !== f.real) throw new Refusal(400, "invalid-repo-folder", `its real path is ${real}, not ${f.real}`);
       if (!next.some((n) => n.real === real)) next.push({ typed: f.typed.trim(), real });
     } catch (e) {
       console.error(`[control-rod] repo folders file: ignored ${f.typed}: ${e instanceof Refusal ? e.message : "failed"}`);
@@ -101,6 +103,21 @@ function refreshFromFile(): void {
   if (same) return;
   saved = next.slice(0, MAX_FOLDERS);
 }
+const MAX_FILE_BYTES = 64 * 1024;
+
+/** The file's list, only when it passes the daemon's own gate: a plain file of ours, not writable by others, version 1, not huge. */
+function readTrustedFile(): { typed: string; real: string }[] {
+  const path = filePath();
+  const st = lstatSync(path);
+  if (!st.isFile()) throw new Error("it is not a plain file (a link, for one)");
+  if (typeof process.getuid === "function" && st.uid !== process.getuid()) throw new Error("it is not owned by this user");
+  if ((st.mode & 0o022) !== 0) throw new Error("others can write to it; run chmod 600 on it");
+  if (st.size > MAX_FILE_BYTES) throw new Error("it is too large");
+  const v = JSON.parse(readFileSync(path, "utf8")) as { version?: unknown; folders?: unknown };
+  if (v?.version !== 1) throw new Error("it is not version 1");
+  return parse(JSON.stringify(v.folders));
+}
+
 function parse(value: string | undefined): { typed: string; real: string }[] {
   if (!value) return [];
   try {

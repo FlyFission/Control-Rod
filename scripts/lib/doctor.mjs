@@ -182,24 +182,41 @@ export function checkMachine(d, { me = "controlrod" } = {}) {
   return { lines, agentLines, notes, ok, agentsOk, blocking: problems.some((p) => p.blocking) };
 }
 
-const OWNER_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const LOCAL_NAME = /^[A-Za-z0-9._-]+$/;
 /** The folder name a project's repository lives in (services/api/src/repos.ts localRepoName): `owner/name` is `name`. */
 const localRepoName = (repo) => (OWNER_REPO.test(repo) ? repo.split("/")[1].replace(/\.git$/i, "") : repo);
+/** services/api/src/repos.ts isSafeRepoIdentifier: a GitHub owner/name or a plain folder name, no hidden or dash-led parts. */
+const safeRepo = (repo) =>
+  Boolean(repo) && (OWNER_REPO.test(repo) || LOCAL_NAME.test(repo)) && repo.split("/").every((x) => x && x !== "." && x !== ".." && !x.startsWith(".") && !x.startsWith("-"));
 
 /**
  * One warning row per project whose repository folder is missing: its workspace root (or the default
  * one) plus the repository's folder name is not a folder. A warning only; it never changes the exit code.
  * `projects` is what GET /workspace/projects lists.
  */
-export function projectRepoRows(projects, { defaultRoot, isDir, me = "controlrod" }) {
+export function projectRepoRows(projects, { defaultRoot, isDir, home = "", me = "controlrod" }) {
   const rows = [];
   for (const p of projects) {
-    if (!p.repo) continue;
-    const root = p.workspaceRoot || defaultRoot;
+    if (!p.repo || !safeRepo(p.repo)) continue;
+    const root = (p.workspaceRoot || defaultRoot || "").replace(/^~(?=\/|$)/, home).replace(/(.)\/+$/, "$1");
     if (!root) continue;
-    const path = `${root.replace(/\/+$/, "")}/${localRepoName(p.repo)}`;
+    const path = `${root}/${localRepoName(p.repo)}`;
     if (isDir(path)) continue;
-    rows.push(`--    Project ${p.name}: its repository folder ${path} is missing. Fix it under Repo folders in Setup, or run: ${me} folders add ${root.replace(/\/+$/, "")}`);
+    rows.push(`--    Project ${p.name}: its repository folder ${path} is missing. Fix it under Repo folders in Setup, or run: ${me} folders add ${root}`);
   }
   return rows;
+}
+
+/** The rows for the running app (`call` is the cards client). The default root falls back to what the app would use. */
+export async function projectRepoWarningRows(call, { isDir, env = {}, home = "", me = "controlrod" }) {
+  const projects = (await call("GET", "/workspace/projects")) ?? [];
+  let defaultRoot;
+  try {
+    defaultRoot = (await call("GET", "/repos"))?.workspace_root;
+  } catch {
+    // fall back below
+  }
+  defaultRoot ||= env.CONTROLROD_WORKSPACE_ROOT?.trim() || `${home}/projects`;
+  return projectRepoRows(projects, { defaultRoot, isDir, home, me });
 }

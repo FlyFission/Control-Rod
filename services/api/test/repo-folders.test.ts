@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, writeFileSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -224,6 +224,50 @@ describe("repo folders", () => {
     mkdirSync(a);
     writeFile([{ typed: "/", real: "/" }, { typed: "/etc", real: "/etc" }, { typed: home, real: home }, { typed: a, real: a }]);
     expect(repoFolders().map((f) => f.real)).toEqual([a]);
+  });
+
+  describe("a file the daemon would refuse is ignored, and the last good list kept", () => {
+    const body = (folders: unknown[], version = 1) => JSON.stringify({ version, folders });
+    async function goodThen(bad: (file: string, a: string, b: string) => void) {
+      const a = join(scratch, "a");
+      const b = join(scratch, "b");
+      mkdirSync(a); mkdirSync(b);
+      expect((await saveFolders([a])).statusCode).toBe(200);
+      expect(repoFolders().map((f) => f.real)).toEqual([a]);
+      bad(join(crHome, "repo-folders.json"), a, b);
+      expect(repoFolders().map((f) => f.real)).toEqual([a]);
+    }
+    const entries = (a: string, b: string) => [{ typed: a, real: a }, { typed: b, real: b }];
+    it("a symlinked file", () => goodThen((file, a, b) => {
+      const real = join(scratch, "elsewhere.json");
+      writeFileSync(real, body(entries(a, b)));
+      rmSync(file);
+      symlinkSync(real, file);
+    }));
+    it("a group-writable file", () => goodThen((file, a, b) => { writeFileSync(file, body(entries(a, b))); chmodSync(file, 0o664); }));
+    it("a version 2 file", () => goodThen((file, a, b) => writeFileSync(file, body(entries(a, b), 2))));
+    it("an oversized file", () => goodThen((file, a, b) => writeFileSync(file, body([...entries(a, b), { typed: "x".repeat(70_000), real: "/x" }]))));
+    it("at startup with no good list, the stored setting stays", async () => {
+      const a = join(scratch, "a");
+      const b = join(scratch, "b");
+      mkdirSync(a); mkdirSync(b);
+      expect((await saveFolders([a])).statusCode).toBe(200);
+      writeFileSync(join(crHome, "repo-folders.json"), body(entries(a, b), 2));
+      clearRepoFolders();
+      await loadRepoFolders(h.db);
+      expect(repoFolders().map((f) => f.real)).toEqual([a]);
+    });
+  });
+
+  it("an entry whose real path is not the folder's own real path is refused", async () => {
+    const a = join(scratch, "a");
+    const b = join(scratch, "b");
+    mkdirSync(a); mkdirSync(b);
+    symlinkSync(a, join(scratch, "link"));
+    writeFile([{ typed: join(scratch, "link"), real: b }]);
+    const got = repoFolders().map((f) => f.real);
+    expect(got).not.toContain(a);
+    expect(got).not.toContain(b);
   });
 
   it("startup keeps the file's list over the stored setting", async () => {

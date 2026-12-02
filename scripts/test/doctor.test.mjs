@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CLAUDE_NATIVE_INSTALL, agentCliRows, agentRunProblems, checkMachine, projectRepoRows } from "../lib/doctor.mjs";
+import { CLAUDE_NATIVE_INSTALL, agentCliRows, agentRunProblems, checkMachine, projectRepoRows, projectRepoWarningRows } from "../lib/doctor.mjs";
 
 const ELF = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
 const SCRIPT = Buffer.from("#!/u");
@@ -131,4 +131,21 @@ test("warns about a project whose repo folder is missing, naming Repo folders", 
     "--    Project Other root: its repository folder /elsewhere/gone.git is missing. Fix it under Repo folders in Setup, or run: controlrod folders add /elsewhere",
   ]);
   assert.deepEqual(projectRepoRows(projects, { defaultRoot: "/work", isDir: () => true }), []);
+});
+
+test("project rows skip unsafe repo names, expand ~, and still show when the default root can't be fetched", async () => {
+  const projects = [
+    { name: "Tilde", repo: "app", workspaceRoot: "~/work" },
+    { name: "Hidden", repo: ".ssh", workspaceRoot: "" },
+    { name: "Dashed", repo: "-rf", workspaceRoot: "" },
+    { name: "Default", repo: "svc", workspaceRoot: "" },
+  ];
+  const call = async (method, path) => {
+    if (path === "/workspace/projects") return projects;
+    throw new Error("down");
+  };
+  const rows = await projectRepoWarningRows(call, { isDir: () => false, env: {}, home: "/home/me" });
+  assert.deepEqual(rows.map((r) => r.match(/folder (\S+) is missing/)[1]), ["/home/me/work/app", "/home/me/projects/svc"]);
+  const env = { CONTROLROD_WORKSPACE_ROOT: "/srv/code" };
+  assert.match((await projectRepoWarningRows(call, { isDir: () => false, env, home: "/home/me" }))[1], /\/srv\/code\/svc/);
 });

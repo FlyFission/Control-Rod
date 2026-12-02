@@ -18,7 +18,7 @@
 - Refused as Repo folder entries: hidden folders (any segment starting with `.` below `/`), `/`, `$HOME` itself, `/System`, `/usr`, `/bin`, `/sbin`, `/etc`, `/private/etc`, `/Library`, and anything inside those.
 - Default Repo folders when none saved: `CONTROLROD_WORKSPACE_ROOT` if set, else `~/projects` (today's behaviour).
 - Auto-made project: name = repo folder name, lane Internal, signing preset `balanced`, author/checker from the owner's saved work defaults (fallback Claude Code author, Codex checker).
-- Prompt-made projects skip the extra passkey only at `balanced` or `everything`; never at `light`. The CLI token can never make projects.
+- The first prompt in a repo with no project makes it with one passkey tap (signed `project.workspace-create`, preset `balanced`); no signing rule is loosened. The CLI token can never make projects.
 - Plain-language copy, no jargon; every refusal says what to change (house style in `services/api/src/refusals.ts`).
 - `spec/` changes are additive only; regenerate, never hand-edit generated code.
 - Every change ships with tests; change record at `.nuclear/changes/repo-first-prompt/` validating with `ng.py validate --strict-custody`.
@@ -85,17 +85,22 @@ Owner decision 2026-12-01: the daemon learns repo folders from a local file it r
 
 ### Task 3: `POST /prompt` and the local repo list
 
+Ruling 2026-12-01 (replaces the spec's "no extra passkey" call): a project's signing preset is signed by the passkey assertion over `project.workspace-create`, and only a signed policy releases cards on its own (`services/api/src/work.ts:~2971`, `admin.ts:~528`). So the first prompt in a repo with no project needs ONE passkey tap, which makes the project via the existing signed `project.workspace-create` with preset `balanced`; later prompts in that repo need none. No signing rule is loosened.
+
 **Files:**
 - Create: `services/api/src/prompt.ts`; `services/api/test/prompt.test.ts`
-- Modify: `services/api/src/app.ts` (routes), `services/api/src/admin.ts` or `workspace-projects.ts` (a create path without assertion for prompt-made Balanced projects), `spec/` additive models.
+- Modify: `services/api/src/app.ts` (routes), `spec/` additive models (regenerate with `pnpm spec`).
 
 **Interfaces:**
-- Consumes: Task 1 `repoFolders()`, `resolveSafeWorkspaceRoot`; existing `createWorkspaceProject`, capture + worktree prepare (port what `apps/web/src/features/board/QuickAdd.tsx` `quickCapture` does client-side), signing presets (`signing-policy.ts`).
-- Produces: `GET /repos/local` → `{ name: string; path: string; folder: string; last_used_at?: string; project_id?: string }[]` (git repos one level under each available folder, most recent first); `POST /prompt` body `{ repo_path: string; text: string }` → `{ card_id: string; project_id: string; project_created: boolean; started: boolean }`. Person session only (`asPerson`); the CLI token is refused with `403 cli-cannot-create-project` when no project exists for the repo, and allowed when one does.
+- Consumes: Task 1 `repoFolders()`, `resolveSafeWorkspaceRoot`; Task 2 `localRepoName` (repos.ts); the capture + worktree logic that `apps/web/src/features/board/QuickAdd.tsx` `quickCapture` runs client-side today (materialize a worktree with `cardBranchName`, capture with `checkout`, remove the worktree on a clear 4xx refusal) — port it server-side, reusing the server functions those API calls hit.
+- Produces:
+  - `GET /repos/local` → `{ name: string; path: string; folder: string; available: boolean; last_used_at?: string; project_id?: string; project_name?: string; author?: string; checker?: string }[]` — git repos one level under each Repo folder, most recently used first (last card capture in a project bound to that repo); unavailable folders contribute nothing and don't fail the call.
+  - `POST /prompt` body `{ repo_path: string; text: string }` → 201 `{ card_id: string; project_id: string; started: boolean }`. Project = most recently used project bound to that repo (match by `localRepoName(project.repo)` + resolved workspace root, so a project with repo "FlyFission/Control-Rod" matches folder `Control-Rod`). No project → 409 `project-needs-passkey` with `{ repo_name, workspace_root, suggested: { name, preset: "balanced", author, checker } }` so the client can run the signed `project.workspace-create` and retry. `started` reflects whether the project's signed policy released the card on its own.
+  - Auth: person session and the CLI token may both call `POST /prompt` (CLI token: only for a repo that already has a project); `GET /repos/local` person session and CLI token.
 
-- [ ] Step 1: Failing tests: `lists git repos under each named folder, most recently used first`; `skips an unavailable folder without failing`; `first prompt in a repo makes a Balanced project named after it, then adds and starts the card`; `a second prompt reuses that project`; `with two projects on one repo, uses the most recently used`; `a project at the light preset is never made without a passkey` (only reachable if the owner's saved default is light: then respond `409 project-needs-passkey`); `refuses a repo_path outside the named folders`; `the CLI token can add to an existing project but cannot make one`.
+- [ ] Step 1: Failing tests: `lists git repos under each named folder, most recently used first`; `skips an unavailable folder without failing`; `a prompt in a repo with no project answers 409 project-needs-passkey with the suggested balanced project`; `after the project is made, a prompt adds the card in its own worktree and it starts under the balanced policy`; `a repo bound as owner/name is matched by its folder name`; `with two projects on one repo, uses the most recently used`; `refuses a repo_path outside the named folders`; `refuses empty text and text over the capture limit, removing the worktree it made`; `the CLI token can prompt into a repo with a project and gets 409 without one`.
 - [ ] Step 2: Run, expect FAIL.
-- [ ] Step 3: Implement. "Started" means the card is released under the project's preset exactly as the board's quick add is today; do not bypass `release` signing for `everything`.
+- [ ] Step 3: Implement.
 - [ ] Step 4: Tests pass; typecheck; `pnpm spec` no drift. Commit.
 
 ### Task 4: `PromptBar` on the board

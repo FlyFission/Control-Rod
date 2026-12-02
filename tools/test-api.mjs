@@ -96,12 +96,6 @@ function buildPostgres() {
     throw new Error(
       "Provide TEST_DATABASE_URL or working PG17 binaries; the source fallback requires non-root Linux.",
     );
-  const missing = buildTools.filter((c) => !onPath(c));
-  if (missing.length)
-    throw new Error(
-      `No usable PostgreSQL 17 was found, and building one from source needs ${missing.join(", ")}, which ${missing.length === 1 ? "is" : "are"} not installed. ` +
-        `Install ${missing.length === 1 ? "it" : "them"}, install PostgreSQL 17, or set TEST_DATABASE_URL to a PostgreSQL 17 test server. See docs/test-database.md.`,
-    );
   const cache = join(homedir(), ".cache/controlrod-test-postgres", sourceHash);
   const bin = join(cache, "install/bin"),
     manifest = join(cache, "build.json");
@@ -131,6 +125,12 @@ function buildPostgres() {
       `Test PostgreSQL cache changed; inspect and remove ${cache} before rebuilding.`,
     );
   }
+  const missing = buildTools.filter((c) => !onPath(c));
+  if (missing.length)
+    throw new Error(
+      `No usable PostgreSQL 17 was found, and building one from source needs ${missing.join(", ")}, which ${missing.length === 1 ? "is" : "are"} not installed. ` +
+        `Install ${missing.length === 1 ? "it" : "them"}, install PostgreSQL 17, or set TEST_DATABASE_URL to a PostgreSQL 17 test server. See docs/test-database.md.`,
+    );
   mkdirSync(cache, { recursive: true, mode: 0o700 });
   const lock = join(cache, "building.lock");
   const fd = openSync(lock, "wx", 0o600);

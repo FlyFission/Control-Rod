@@ -519,7 +519,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
         const current = await projectDefaultLane(c, caller.orgId, id);
         if (current && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(current)) throw new Refusal(403, "signature-required", LOWERING);
       }
-      return updateWorkspaceProject(c, caller, id, patch as Record<string, unknown>);
+      return updateWorkspaceProject(c, caller, id, patch as Record<string, unknown>, Boolean(ctx.assertion));
     },
   },
 
@@ -610,8 +610,8 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
   "project.repoint": {
     label: "Point a project at its repository folder",
     catalog: "admin.project-repoint", signature: "press-or-sign", need: "administrator",
-    async run(c, caller, p) {
-      return repointWorkspaceProject(c, caller, str(p, "project_id")!, p.workspace_root);
+    async run(c, caller, p, ctx) {
+      return repointWorkspaceProject(c, caller, str(p, "project_id")!, p.workspace_root, Boolean(ctx.assertion));
     },
   },
 

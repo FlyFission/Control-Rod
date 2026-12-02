@@ -1,6 +1,6 @@
 # Ship: Concurrent-agent qualification: the stress suite, conflict visibility and the limits
 
-Release decision: **not merged.** The owner said "Yes, sign off and merge #280 at its head" for head `c573470`. That head's CI was red (`gofmt` on the stress file, jobs `go` and `daemon-macos`), so it was not merged. The follow-up that makes CI green also changes `daemon/internal/runner/stress_concurrent_test.go`, a trust surface, so that yes does not cover the new head. Merge waits for a yes on the new head.
+Release decision: **merged.** Pull request #280 merged at head `c228cd7` as merge commit `bac3200`. The owner's yes for that head is in the Signature table below.
 
 - Rollback: revert the merge; the suite, the spec field and the card wording all revert with it, and the regenerated outputs regenerate back.
 - Monitoring after merge: the stress suite runs in CI with the daemon tests (`go test -race ./...` in the gates job); a real conflicted pull request on a real card is the first live read of `mergeable`.
@@ -24,6 +24,16 @@ Release decision: **not merged.** The owner said "Yes, sign off and merge #280 a
 | Answer | "Yes, sign off and merge #280 at its head" |
 | When and where | 2026-12-02 11:50 AM America/New_York (UTC-05:00), the owner's chat with the agent |
 | Head when asked | `c57347066973358c3ad4cf3b8cc7a3d62f982383` |
+
+## Signature: merge of head c228cd7
+
+| Field | Entry |
+|---|---|
+| Decision | **Approved to merge pull request #280 at head `c228cd7`.** Carried out. Merge commit `bac3200`. Recorded by the agent; not the owner's signature. |
+| Question | "Yes or no: sign off and merge PR #280 at head `c228cd7`? Trust surfaces on this new head, unchanged in substance from what you already approved except the test fixes above: `spec/api.tsp` plus regenerated outputs, and `daemon/internal/runner/`." |
+| Answer | "Yes, sign off and merge #280 at c228cd7" |
+| When and where | 2026-12-02, the owner's chat with the agent, before the merge at 12:01 PM America/New_York (UTC-05:00) |
+| Head when asked | `c228cd7ad3615b4da9f92b7b7dec2a6f18d206e6` |
 
 ## Required links
 

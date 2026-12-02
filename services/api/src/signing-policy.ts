@@ -168,12 +168,13 @@ async function captureOf(q: Db | Tx, packageId: string): Promise<{ text: unknown
 /**
  * The policy that governs this package, or null when none does: neither the project nor the owner's
  * default has a signed policy, or the package is not routine work (which includes every package of a
- * Nuclear-grade project, so the default never reaches one). Read inside the caller's transaction, so a policy changed or
+ * Nuclear-grade project, so the default never reaches one). With `ownOnly`, only the project's own
+ * signed policy counts, never the install default. Read inside the caller's transaction, so a policy changed or
  * withdrawn a moment ago is honoured.
  */
-export async function governingPolicy(q: Db | Tx, pkg: { id: string; body: Record<string, unknown> }): Promise<SigningPolicy | null> {
+export async function governingPolicy(q: Db | Tx, pkg: { id: string; body: Record<string, unknown> }, opts: { ownOnly?: boolean } = {}): Promise<SigningPolicy | null> {
   const project = await projectOf(q, pkg);
-  const policy = await policyForProject(q, project);
+  const policy = opts.ownOnly ? policyOf(project) : await policyForProject(q, project);
   if (!policy) return null;
   return (await routinePackage(q, pkg, project)) ? policy : null;
 }

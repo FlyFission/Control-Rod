@@ -2969,11 +2969,13 @@ async function requeueChecks(c: Tx, row: RunRow, packageId: string, unknownSettl
 /**
  * The signing policy under which one agent may check work its own vendor wrote: the owner picked it
  * for the column and signed a policy that takes cards through on its own (release "auto"). Never for
- * high-consequence work, which keeps its independent check or a signed per-run override.
+ * high-consequence work, which keeps its independent check or a signed per-run override. Only the
+ * project's own signed policy counts: the install-wide default is a convenience for press steps and
+ * never lets an agent check its own vendor's work.
  */
-async function policySameAgentCheck(c: Tx, pkg: Json): Promise<SigningPolicy | null> {
+export async function policySameAgentCheck(c: Tx, pkg: Json): Promise<SigningPolicy | null> {
   if (highConsequence(needsOf(pkg.body ?? pkg))) return null;
-  const policy = await governingPolicy(c, pkg);
+  const policy = await governingPolicy(c, pkg, { ownOnly: true });
   return (await policyReleasesNow(c, policy)) ? policy : null;
 }
 

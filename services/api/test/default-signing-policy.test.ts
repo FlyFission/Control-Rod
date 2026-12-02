@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { PRESETS } from "../src/signing-policy.js";
+import { PRESETS, governingPolicy } from "../src/signing-policy.js";
+import { policySameAgentCheck } from "../src/work.js";
 import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 
@@ -39,18 +40,18 @@ async function claimIntake() {
   }
   return null;
 }
-const draftBody = (id: string, project: string) => ({
+const draftBody = (id: string, project: string, lane = "internal") => ({
   schema_version: "0.1.0", id, revision: 0, title: `Package ${id}`, project, mode: "capital-projects", status: "draft", rigor_mode: "standard",
-  data_lane: "internal", objective: `Produce ${id}`, deliverables: [{ id: `${id}-D1`, type: "report", format: ["md"] }], design_inputs: [],
+  data_lane: lane, objective: `Produce ${id}`, deliverables: [{ id: `${id}-D1`, type: "report", format: ["md"] }], design_inputs: [],
   agent_assignment: [{ role: "general-author", agent_baseline: "author", baseline_revision: 0 }], acceptance_criteria: ["The report exists"],
   verification: { method: "agent-pre-check", verifier: "checker", verifier_receives: ["deliverables"], required_custody: { decisive_evidence_generated_by: "verifier", preparer_may_present: false } },
 });
 /** Captures a request in a project and has intake draft it into one package; returns the package id. */
-async function drafted(id: string, project: string): Promise<string> {
-  expect((await asOwner("POST", "/captures", { lane: "internal", text: `[project-id:${project}]\n\nDraft ${id}` })).statusCode).toBe(201);
+async function drafted(id: string, project: string, lane = "internal"): Promise<string> {
+  expect((await asOwner("POST", "/captures", { lane, text: `[project-id:${project}]\n\nDraft ${id}` })).statusCode).toBe(201);
   const intake = await claimIntake();
   const done = await asDaemon(`/runner/runs/${intake.run.id}/complete`, {
-    status: "succeeded", outputs: [{ name: `packages/${id}.json`, content_base64: b64(JSON.stringify(draftBody(id, project))) }],
+    status: "succeeded", outputs: [{ name: `packages/${id}.json`, content_base64: b64(JSON.stringify(draftBody(id, project, lane))) }],
   });
   expect(done.statusCode, done.body).toBe(200);
   return (await asOwner("GET", "/packages")).json().find((p: { id: string }) => p.id.endsWith(`-${id}`)).id;
@@ -110,6 +111,31 @@ describe("the default signing policy", () => {
     expect((await signedAdmin("project.set-signing-policy", { project_id: own, preset: "everything" })).statusCode).toBe(200);
     const id = await drafted("OWN", own);
     expect((await view(id)).package.status).toBe("draft");
+  });
+
+  it("lets a project's own policy beat the install default, and the default never lets an agent check its own vendor's work", async () => {
+    const pkgOf = async (id: string) => (await h.admin.query("select id, body from packages where id = $1 order by revision desc limit 1", [id])).rows[0];
+    // Default is light (release auto): the default governs a plain project's package, but is not its own policy.
+    const viaDefault = await pkgOf(await drafted("SAME1", plain));
+    expect(await governingPolicy(h.db, viaDefault)).not.toBeNull();
+    expect(await governingPolicy(h.db, viaDefault, { ownOnly: true })).toBeNull();
+    expect(await policySameAgentCheck(h.db as never, viaDefault)).toBeNull();
+    // A project with its own auto-release policy may.
+    const mine = (await asOwner("POST", "/admin/commands/project.workspace-create", { payload: { name: "Own light", mode: "software", lane: "internal" } })).json().id;
+    expect((await signedAdmin("project.set-signing-policy", { project_id: mine, preset: "light" })).statusCode).toBe(200);
+    const viaOwn = await pkgOf(await drafted("SAME2", mine));
+    expect(await policySameAgentCheck(h.db as never, viaOwn)).toMatchObject({ steps: PRESETS.light });
+    // Own policy beats a stricter default: the default says "everything", the project's light policy releases.
+    expect((await signedAdmin("settings.default-signing-policy", { preset: "everything" })).statusCode).toBe(200);
+    expect((await view(await drafted("PREC1", mine))).package.status).toBe("released");
+    expect((await view(await drafted("PREC2", plain))).package.status).toBe("draft");
+    expect((await signedAdmin("settings.default-signing-policy", { preset: "light" })).statusCode).toBe(200);
+  });
+
+  it("gives work above the routine lanes no default policy", async () => {
+    const id = await drafted("RESTRICTED", plain, "restricted");
+    expect((await view(id)).package.status).toBe("draft");
+    expect(await release(id)).toMatchObject({ signature: "direct", step_mode: "passkey" });
   });
 
   it("stops applying once the passkey that signed it is no longer valid", async () => {

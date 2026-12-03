@@ -25,7 +25,7 @@ const rows = agentRows(
 );
 
 describe("WorkflowEditor", () => {
-  it("renders stages, Coming soon markers, keyboard stage reorder, and agent assignment with blind-checker validation", async () => {
+  it("renders stages, not-sandboxed markers, keyboard stage reorder, and agent assignment with blind-checker validation", async () => {
     const user = userEvent.setup();
     const initial = buildPresetSpec("superpowers", "light", "start-and-merge");
     const onSave = vi.fn().mockResolvedValue(undefined);
@@ -41,10 +41,11 @@ describe("WorkflowEditor", () => {
       />,
     );
 
-    // All 6 stages rendered with Coming soon markers on unbuilt stages & unrunnable agents
+    // All 6 stages rendered, and agents Control Rod cannot sandbox yet are marked
     const stageNodes = () => [...container.querySelectorAll<HTMLElement>("[data-stage-id]")].map((el) => el.dataset.stageId);
     expect(stageNodes()).toEqual(["brainstorm", "plan", "author", "check", "review", "ship"]);
-    expect(screen.getAllByText("Coming soon").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Not sandboxed yet").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("Coming soon")).toBeNull();
     expect(screen.getByText("No fallback · blind")).toBeTruthy();
 
     // Keyboard stage reorder: move Plan earlier -> Plan comes before Brainstorm

@@ -347,7 +347,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
                       <option value="">Council seat ({defaultAgentName})</option>
                       {AGENTS.map((a) => (
                         <option key={a.id} value={a.id}>
-                          {a.name}{a.runnable ? "" : " (Coming soon)"}
+                          {a.name}{a.runnable ? "" : " (not sandboxed yet)"}
                         </option>
                       ))}
                       {userModels.map((m) => (

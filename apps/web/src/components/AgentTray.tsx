@@ -113,13 +113,13 @@ export function AgentTray({
                 onDragStart={(e) => handleDragStart(e, agent.id)}
                 onClick={() => onSelectAgent(selected ? null : agent.id)}
                 aria-pressed={selected}
-                title={agent.runnable ? `${agent.name} (${agent.vendor})` : `${agent.name} — Coming soon`}
+                title={agent.runnable ? `${agent.name} (${agent.vendor})` : `${agent.name}: not started yet, because Control Rod cannot sandbox it yet`}
               >
                 <AgentMark id={agent.id} name={agent.name} size={24} />
                 <span className="wfe-agent-chip-meta">
                   <strong className="wfe-agent-chip-name">{agent.name}</strong>
                   {!agent.runnable ? (
-                    <span className="wfe-pill wfe-pill-coming">Coming soon</span>
+                    <span className="wfe-pill wfe-pill-coming">Not sandboxed yet</span>
                   ) : (
                     <span className={`wfe-lamp ${ready ? "ready" : "waiting"}`}>
                       {ready ? "Ready" : "Seated"}

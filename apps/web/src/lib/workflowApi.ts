@@ -53,6 +53,8 @@ export interface WorkflowSpecResponse {
   spec: WorkflowSpecV1;
   saved: boolean;
   source?: "saved" | "inherited" | "preset";
+  /** For an inherited spec: the scope whose saved spec is in force here. */
+  inheritedFrom?: "project" | "default";
   offline?: boolean;
 }
 
@@ -127,7 +129,28 @@ export const workflowApi = {
     }
   },
 
+  /**
+   * The spec in force for a scope, in the order a run reads it (services/api work.ts
+   * resolveSavedWorkflowSpec): the card's own saved spec, else its project's, else the default saved for
+   * every project. The server's read stops at the project, so a project or card with nothing of its own
+   * also asks for the default, and the editor shows what a run will really follow.
+   */
   async getSpec(target?: string | WorkflowScope): Promise<WorkflowSpecResponse> {
+    const res = await workflowApi.getScopedSpec(target);
+    const scope = typeof target === "string" ? "project" : (target?.scope ?? "default");
+    if (res.offline || scope === "default") return res;
+    if (res.source === "inherited") return { ...res, inheritedFrom: "project" };
+    if (res.saved) return res;
+    try {
+      const fallback = await workflowApi.getScopedSpec({ scope: "default", id: "default" });
+      if (fallback.saved && !fallback.offline) return { spec: fallback.spec, saved: false, source: "inherited", inheritedFrom: "default" };
+    } catch {
+      // The scope's own answer stands.
+    }
+    return res;
+  },
+
+  async getScopedSpec(target?: string | WorkflowScope): Promise<WorkflowSpecResponse> {
     const query = scopeQuery(target);
     try {
       const res = await request<{ spec?: unknown; saved?: boolean; source?: "saved" | "inherited" | "preset" } & Partial<WorkflowSpecV1>>(

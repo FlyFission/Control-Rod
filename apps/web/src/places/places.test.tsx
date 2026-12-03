@@ -120,6 +120,17 @@ describe("shell and palette", () => {
     expect(screen.getByRole("link", { name: "Registers" }).getAttribute("aria-current")).toBe("page");
   });
 
+  it("still lists the current place when its group is folded, so the navigation always shows where you are", async () => {
+    apiFor();
+    await renderShell("/registers");
+    const nav = screen.getByRole("navigation", { name: "Places" });
+    const audit = within(nav).getByRole("button", { name: "Audit" });
+    if (audit.getAttribute("aria-expanded") === "true") await userEvent.setup().click(audit);
+    expect(audit.getAttribute("aria-expanded")).toBe("false");
+    expect(within(nav).getByRole("link", { name: "Registers" }).getAttribute("aria-current")).toBe("page");
+    expect(within(nav).queryByRole("link", { name: "Records" })).toBeNull();
+  });
+
   it("offers no look picker: the control room look is the only look, and the app stays off the root", async () => {
     apiFor();
     delete document.documentElement.dataset["look"];

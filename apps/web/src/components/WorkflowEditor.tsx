@@ -1,10 +1,12 @@
 import "./workflow.css";
-import { useEffect, useMemo, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useContext, useEffect, useMemo, useState } from "react";
 import type { CheckIn, SigningSteps } from "../api/types.js";
 import { CHECK_IN_CHOICES, type AgentRow } from "../lib/agents.js";
 import { buildCouncilFlow, councilOf } from "../lib/councilFlow.js";
 import { WORKFLOWS, WORKFLOW_LABEL, type Workflow } from "../lib/workflow.js";
 import { workflowApi, type CardWorkflowRunLogEntry, type WorkflowScope } from "../lib/workflowApi.js";
+import { describeWorkflowInForce, type WorkflowInForce } from "../lib/workflowInForce.js";
 import {
   addImportedRepoLane,
   addSkillToStage,
@@ -72,6 +74,11 @@ export function WorkflowEditor({
   const [checkingLaneId, setCheckingLaneId] = useState<string | null>(null);
   const [laneStatus, setLaneStatus] = useState<string | null>(null);
   const [cardRuns, setCardRuns] = useState<CardWorkflowRunLogEntry[]>([]);
+  // What runs follow today, and the spec as it was last read or saved, so the page can say whether
+  // what you see is in force or still needs saving (choosing a preset alone saves nothing).
+  const [inForce, setInForce] = useState<WorkflowInForce | null>(null);
+  const [baseline, setBaseline] = useState<string | null>(() => (initialSpec ? JSON.stringify(initialSpec) : null));
+  const queryClient = useContext(QueryClientContext);
 
   const scopeTarget: WorkflowScope = useMemo(
     () =>
@@ -93,6 +100,8 @@ export function WorkflowEditor({
         let current = res.spec;
         if (!res.offline) {
           setSpec(current);
+          setBaseline(JSON.stringify(current));
+          setInForce(describeWorkflowInForce(res, scopeTarget.scope === "default" ? "default" : "project"));
         }
         // On-start check for lanes with auto-update policy (no background timers or cron).
         if (!res.offline && current.lanes.some((l) => l.enabled && l.updatePolicy === "auto")) {
@@ -162,16 +171,32 @@ export function WorkflowEditor({
     try {
       if (onSaveSpec) {
         await onSaveSpec(spec);
+        setBaseline(JSON.stringify(spec));
       } else {
         const res = await workflowApi.saveSpec(spec, scopeTarget);
+        if (res.offline) {
+          setSaveError("Not saved: Control Rod did not answer, so runs still follow the workflow they did. Is it still running?");
+          return;
+        }
         setSpec(res.spec);
+        setBaseline(JSON.stringify(res.spec));
       }
+      setInForce({
+        name: spec.name,
+        saved: true,
+        from: packageId ? "saved for this card" : projectId ? "saved for this project" : "your default, saved for every project",
+      });
+      void queryClient?.invalidateQueries({ queryKey: ["workflow-in-force"] });
       setSaveStatus(
-        packageId
-          ? `Saved workflow for card ${packageId}.`
-          : projectName
-            ? `Saved workflow for ${projectName}.`
-            : "Workflow saved.",
+        `${
+          packageId
+            ? `Saved workflow for card ${packageId}.`
+            : projectName
+              ? `Saved workflow for ${projectName}.`
+              : "Saved as your default workflow."
+        } Every run that starts from now on ${
+          packageId ? "on this card" : projectName ? `in ${projectName}` : "in a project without its own workflow"
+        } follows it, on new cards and on cards already on the board.`,
       );
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Could not save workflow.");
@@ -333,6 +358,34 @@ export function WorkflowEditor({
           </button>
         </div>
       </div>
+
+      {(() => {
+        const unsaved = baseline !== null && JSON.stringify(spec) !== baseline;
+        const where = packageId ? "this card" : projectName ?? "this project";
+        if (unsaved) {
+          return (
+            <p className="wfe-in-force" data-state="unsaved">
+              <strong>Unsaved changes.</strong> Runs keep following {inForce ? `${inForce.name} (${inForce.from})` : "the workflow in force"} until
+              you press Save as my workflow.
+            </p>
+          );
+        }
+        if (!inForce) return null;
+        if (inForce.saved) {
+          return (
+            <p className="wfe-in-force" data-state="saved">
+              <strong>In force:</strong> {inForce.name}, {inForce.from}. Every run that starts from now on follows it.
+              {(packageId || projectId) && inForce.from.startsWith("your default") ? ` Save here to give ${where} its own.` : ""}
+            </p>
+          );
+        }
+        return (
+          <p className="wfe-in-force" data-state="preset">
+            <strong>Not saved yet.</strong> Until you save, runs follow the {inForce.name} preset. Press Save as my workflow to make
+            what you see here the one they follow.
+          </p>
+        );
+      })()}
 
       <CouncilStrip flow={councilFlow} />
 

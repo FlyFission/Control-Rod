@@ -81,7 +81,9 @@ export function canRequeue(run: Run): boolean {
  * page already holds), not the project selected in the sidebar. Until that view is cached, the open project is used.
  */
 function usePackageLock(packageId: string) {
-  const view = useQuery<PackageView>({ queryKey: ["package", packageId], enabled: false });
+  // Never fetches itself (enabled: false), but carries the query function so a refetch of the shared key that
+  // reaches this observer still has one.
+  const view = useQuery<PackageView>({ queryKey: ["package", packageId], queryFn: () => api.packageView(packageId), enabled: false });
   return useActionLock(view.data?.package.project);
 }
 

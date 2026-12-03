@@ -1,10 +1,11 @@
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, explain } from "../../api/client.js";
-import type { LocalRepo, WorkspaceProjectCreatePayload } from "../../api/types.js";
+import type { LocalRepo, WorkspaceProject, WorkspaceProjectCreatePayload } from "../../api/types.js";
 import { presetLabel, useDefaultSigning } from "../../lib/defaultSigning.js";
 import type { EngineeringMode } from "../../lib/mode.js";
 import { useOpenNewWork } from "../../lib/newWork.js";
+import { useActiveProject } from "../../lib/projects.js";
 import { CLI_ECOSYSTEMS } from "../../lib/runtimes.js";
 import { useActionLock } from "../../lib/scramLock.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
@@ -13,10 +14,30 @@ import { readString, writeString } from "../../lib/storage.js";
 import { PHONE_QUERY, useMedia } from "../../lib/useMedia.js";
 import { loadWorkDefaults } from "../../lib/workDefaults.js";
 import { RepoChip } from "./RepoChip.js";
+import { WorkflowInForceNote } from "./WorkflowInForceNote.js";
 import { inTypingContext, splitPaste } from "./QuickAdd.js";
 
-/** The last repository picked, by its real path. */
+/** The last repository picked, by its real path. With a project selected, the key carries its id. */
 export const PROMPT_REPO_KEY = "cr.prompt.repo";
+
+/** Where the pick is remembered: one per sidebar project, and one for the all-projects board. */
+export function promptRepoKey(projectId: string | undefined): string {
+  return projectId ? `${PROMPT_REPO_KEY}:${encodeURIComponent(projectId)}` : PROMPT_REPO_KEY;
+}
+
+/**
+ * The listed repository a project works in: the one bound to the project, else the one named as its
+ * default repo (a clone's name, or the tail of owner/name), preferring its own Repo folder.
+ */
+export function projectRepo(list: readonly LocalRepo[], project: WorkspaceProject): LocalRepo | undefined {
+  const bound = list.find((r) => r.project_id === project.id);
+  if (bound) return bound;
+  const want = (project.repo ?? "").trim().split("/").pop()?.toLowerCase();
+  if (!want) return undefined;
+  const named = list.filter((r) => r.name.toLowerCase() === want);
+  const root = (project.workspaceRoot ?? "").trim().replace(/\/+$/, "");
+  return named.find((r) => root && (r.folder === root || r.folder_path === root)) ?? named[0];
+}
 
 /** Shown while a repository has no project: what its project will follow. */
 function needsLine(known: boolean, preset: string | undefined): string {
@@ -66,17 +87,23 @@ export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
   const [many, setMany] = useState<string[] | null>(null);
-  const [chosen, setChosen] = useState<string | null>(() => readString(PROMPT_REPO_KEY) ?? null);
+  const activeProject = useActiveProject();
+  const pickKey = promptRepoKey(activeProject?.id);
+  // Picks made in this view, by remembered-pick key, so switching projects switches the pick too.
+  const [picks, setPicks] = useState<Record<string, string>>({});
+  const chosen: string | null = picks[pickKey] ?? readString(pickKey) ?? null;
   const [needs, setNeeds] = useState<{ detail: NeedsProject; texts: string[]; target: LocalRepo } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
   const repos = useQuery({ queryKey: ["local-repos"], queryFn: () => api.localRepos() });
   const list: LocalRepo[] = repos.data ?? [];
-  // The first repository stands in only when none was ever chosen. A remembered one that is not
-  // listed (an unplugged drive) is never swapped for another: the owner picks again.
+  // A remembered pick wins, but never one that is not listed (an unplugged drive): it is not swapped
+  // for another, the owner picks again. With nothing picked, a selected project offers its own
+  // repository, never another project's; the all-projects board offers the first one.
+  const fallback = activeProject ? projectRepo(list, activeProject) : list.find((r) => r.available);
   const repo: LocalRepo | undefined =
-    chosen === null ? list.find((r) => r.available) : list.find((r) => r.path === chosen && r.available);
+    chosen === null ? (fallback?.available ? fallback : undefined) : list.find((r) => r.path === chosen && r.available);
 
   // On a phone, focusing on load would open the keyboard over the board.
   useEffect(() => {
@@ -242,8 +269,8 @@ export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
           disabled={locked}
           title={scramLock.why}
           onChange={(r) => {
-            setChosen(r.path);
-            writeString(PROMPT_REPO_KEY, r.path);
+            setPicks((p) => ({ ...p, [pickKey]: r.path }));
+            writeString(pickKey, r.path);
             setNeeds(null);
             setError(null);
             box.current?.focus();
@@ -276,6 +303,7 @@ export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
       </form>
       <p className="bd-prompt-line small muted">
         <span>{`${agentName(author)} → checked by ${agentName(checker)}`}</span>
+        <WorkflowInForceNote projectId={repo?.project_id} />
         {openNewWork && (
           <>
             {" · "}

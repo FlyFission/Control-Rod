@@ -34,4 +34,22 @@ describe("desktop packaging config", () => {
     expect(html).toContain("Try again");
     expect(html).toContain("Technical details");
   });
+
+  it("signs ad-hoc by default and with a Developer ID under the hardened runtime when a certificate is given", async () => {
+    const { macSigning } = (await import(pathToFileURL(join(desktopDir, "electron-builder.config.mjs")).href)) as {
+      macSigning: (env: NodeJS.ProcessEnv) => Record<string, unknown>;
+    };
+    expect(macSigning({})).toEqual({ identity: "-", hardenedRuntime: false });
+    for (const env of [{ CSC_LINK: "base64-p12" }, { CSC_NAME: "Developer ID Application: Example (TEAM123456)" }]) {
+      const signed = macSigning(env);
+      expect(signed.identity).toBeUndefined();
+      expect(signed.hardenedRuntime).toBe(true);
+      expect(signed.entitlements).toBe("assets/entitlements.mac.plist");
+      expect(signed.entitlementsInherit).toBe("assets/entitlements.mac.plist");
+    }
+    const plist = readFileSync(join(desktopDir, "assets", "entitlements.mac.plist"), "utf8");
+    for (const key of ["allow-jit", "allow-unsigned-executable-memory", "disable-library-validation"]) {
+      expect(plist).toContain(`com.apple.security.cs.${key}`);
+    }
+  });
 });

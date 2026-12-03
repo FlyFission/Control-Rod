@@ -13,6 +13,7 @@ import { readString, writeString } from "../../lib/storage.js";
 import { PHONE_QUERY, useMedia } from "../../lib/useMedia.js";
 import { loadWorkDefaults } from "../../lib/workDefaults.js";
 import { RepoChip } from "./RepoChip.js";
+import { WorkflowInForceNote } from "./WorkflowInForceNote.js";
 import { inTypingContext, splitPaste } from "./QuickAdd.js";
 
 /** The last repository picked, by its real path. */
@@ -276,6 +277,7 @@ export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
       </form>
       <p className="bd-prompt-line small muted">
         <span>{`${agentName(author)} → checked by ${agentName(checker)}`}</span>
+        <WorkflowInForceNote projectId={repo?.project_id} />
         {openNewWork && (
           <>
             {" · "}

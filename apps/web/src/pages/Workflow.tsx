@@ -27,6 +27,14 @@ export function Workflow() {
           {choice.today ? "" : " (saved for later; today what stops a card for you is set under What needs your passkey)"}
           {packageId ? `. Card: ${packageId}` : project ? `. Project: ${project.name}` : ""}. Change seats and check-ins on <Link to="/setup">Setup</Link>.
         </p>
+        <p className="muted small">
+          {packageId
+            ? "What you save here applies to this card only."
+            : project
+              ? `What you save here applies to every card in ${project.name}.`
+              : "What you save here is your default: it applies to every card whose project has no workflow of its own."}{" "}
+          Start work on the <Link to="/">Board</Link>; its prompt names the workflow a new card will follow.
+        </p>
       </header>
       {agents.error && (
         <p role="alert" className="error">

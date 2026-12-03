@@ -230,7 +230,10 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
         </div>
       </div>
 
-      <div className="wfe-stage-skills nodrag nopan" role="list" aria-label={`${stage.label} skills`}>
+      <div
+        className="wfe-stage-skills nodrag nopan"
+        {...(stage.skills.length > 0 ? { role: "list", "aria-label": `${stage.label} skills` } : {})}
+      >
         {stage.skills.length === 0 ? (
           <div className="wfe-stage-empty">Drop skills here from swim lanes</div>
         ) : (
@@ -515,6 +518,38 @@ export function WorkflowEditorCanvas({
     onAssignAgentToSkill,
   ]);
 
+  // Which stages the frame shows. A row of stages wider than the frame scrolls sideways; the toolbar then
+  // says which stages are in view and steps or jumps to the rest, so none sits out of reach past the edge.
+  const [frame, setFrame] = useState({ left: 0, width: 0, max: 0 });
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const read = () =>
+      setFrame((prev) => {
+        const next = { left: el.scrollLeft, width: el.clientWidth, max: Math.max(0, el.scrollWidth - el.clientWidth) };
+        return prev.left === next.left && prev.width === next.width && prev.max === next.max ? prev : next;
+      });
+    read();
+    el.addEventListener("scroll", read, { passive: true });
+    return () => el.removeEventListener("scroll", read);
+  }, [canvasWidth, canvasHeight, width]);
+  const scrolls = direction === "LR" && frame.max > 1;
+  // A stage counts as in view when at least half of it shows.
+  const shown = nodes
+    .map((n, i) => ({ i, x: n.position.x }))
+    .filter(({ x }) => Math.min(x + stageWidth, frame.left + frame.width) - Math.max(x, frame.left) >= stageWidth / 2);
+  const firstShown = shown[0]?.i ?? 0;
+  const lastShown = shown[shown.length - 1]?.i ?? nodes.length - 1;
+  const goToStage = (index: number) => {
+    const el = containerRef.current;
+    const node = nodes[Math.max(0, Math.min(nodes.length - 1, index))];
+    if (!el || !node) return;
+    const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const left = Math.max(0, node.position.x - 16);
+    if (typeof el.scrollTo === "function") el.scrollTo({ left, behavior: reduce ? "auto" : "smooth" });
+    else el.scrollLeft = left;
+  };
+
   const handleAddStageSubmit = (e: FormEvent) => {
     e.preventDefault();
     const label = newStageLabel.trim();
@@ -536,6 +571,48 @@ export function WorkflowEditorCanvas({
         </div>
 
         <div className="wfe-canvas-toolbar-actions">
+          {scrolls && (
+            <div className="wfe-stage-nav" role="group" aria-label="Move through the stages">
+              <button
+                type="button"
+                className="wfe-btn"
+                disabled={frame.left <= 1}
+                onClick={() => goToStage(firstShown - 1)}
+              >
+                <span aria-hidden="true">←</span> Earlier
+              </button>
+              <span className="wfe-stage-nav-status" aria-live="polite">
+                {firstShown === lastShown ? `Stage ${firstShown + 1}` : `Stages ${firstShown + 1}–${lastShown + 1}`} of{" "}
+                {spec.stages.length} in view
+              </span>
+              <button
+                type="button"
+                className="wfe-btn"
+                disabled={frame.left >= frame.max - 1}
+                onClick={() => goToStage(firstShown + 1)}
+              >
+                Later <span aria-hidden="true">→</span>
+              </button>
+              <label className="sr-only" htmlFor="wfe-jump-stage">
+                Jump to stage
+              </label>
+              <select
+                id="wfe-jump-stage"
+                className="wfe-select"
+                value=""
+                onChange={(e) => goToStage(Number(e.target.value))}
+              >
+                <option value="" disabled>
+                  Jump to stage
+                </option>
+                {spec.stages.map((st, i) => (
+                  <option key={st.id} value={i}>
+                    {i + 1}. {st.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           {!addingStage ? (
             <button
               type="button"
@@ -592,10 +669,18 @@ export function WorkflowEditorCanvas({
         </div>
       </div>
 
+      {/* The frame fades at an edge with more stages past it. When the row is wider than the frame it is a
+          labelled, focusable region, so a keyboard can scroll it with the arrow keys. */}
+      <div
+        className="wfe-canvas-frame"
+        data-more-before={scrolls && frame.left > 1 ? "" : undefined}
+        data-more-after={scrolls && frame.left < frame.max - 1 ? "" : undefined}
+      >
       <div
         ref={containerRef}
         className={`wf-canvas wfe-canvas${direction === "LR" ? " wf-scrolls" : " wfe-canvas-vertical"}`}
-        style={{ height: canvasHeight }}
+        style={{ height: canvasHeight + (scrolls ? 14 : 0) }}
+        {...(scrolls ? { role: "region", "aria-label": "Stages, scrolls sideways", tabIndex: 0 } : {})}
       >
         <div className="wfe-canvas-inner" style={{ width: canvasWidth, height: canvasHeight }}>
           <ReactFlow
@@ -620,6 +705,7 @@ export function WorkflowEditorCanvas({
             <Background variant={BackgroundVariant.Lines} gap={24} className="wf-grid" />
           </ReactFlow>
         </div>
+      </div>
       </div>
     </section>
   );

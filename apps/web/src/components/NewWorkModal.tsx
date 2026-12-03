@@ -10,6 +10,7 @@ import type { DataLane, NewCapture, WorkspaceProject } from "../api/types.js";
 import { CAPTURE_LIMIT } from "./CaptureBox.js";
 import { LOCAL_ONLY, LanePicker } from "./LanePicker.js";
 import { WORKFLOWS, WORKFLOW_DESCRIPTION, WORKFLOW_LABEL, type Workflow } from "../lib/workflow.js";
+import { useWorkflowInForce } from "../lib/workflowInForce.js";
 import { MODE_COPY, type EngineeringMode } from "../lib/mode.js";
 import { projectCaptureTag, useActiveProject, useProjects } from "../lib/projects.js";
 import { ALL_SIGNED, cardFlowLine, projectSteps } from "../lib/signing.js";
@@ -115,6 +116,10 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
   const [prefillProjectId, setPrefillProjectId] = useState<string | null | undefined>(undefined);
   const activeProject =
     prefillProjectId === undefined ? sidebarProject : (allProjects.find((p) => p.id === prefillProjectId) ?? null);
+  // A workflow saved on the Workflow page (for this project, or the default for every project) is what
+  // runs follow, ahead of a per-card choice, so the choice is shown as taken rather than offered.
+  const workflowInForce = useWorkflowInForce(activeProject?.id ?? null, open);
+  const savedWorkflow = workflowInForce.data?.saved ? workflowInForce.data : null;
   const [pinnedFields, setPinnedFields] = useState(false);
   // Lock on the project this capture will really target (the editable field), not the sidebar's.
   const targetProject = project.trim();
@@ -458,7 +463,7 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
         repo ? `[repo:${repo}]` : null,
         repo ? `[branch:${cardBranch}]` : null,
         repo ? `[outfall:${repoStrategy}]` : null,
-        workflow ? `[workflow:${workflow}]` : null,
+        workflow && !savedWorkflow ? `[workflow:${workflow}]` : null,
         `[stage:${stage}]`,
         `[purpose:${purpose}]`,
         discipline && discipline !== "Unspecified" ? `[discipline:${discipline}]` : null,
@@ -776,8 +781,8 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
                 </label>
                 <div className="field">
                   <label htmlFor="new-work-workflow"><span>Workflow</span></label>
-                  <select id="new-work-workflow" value={workflow} onChange={(e) => setWorkflow(e.target.value as Workflow | "")} aria-describedby="new-work-workflow-help">
-                    <option value="">Project default</option>
+                  <select id="new-work-workflow" value={savedWorkflow ? "" : workflow} disabled={Boolean(savedWorkflow)} onChange={(e) => setWorkflow(e.target.value as Workflow | "")} aria-describedby="new-work-workflow-help">
+                    <option value="">{savedWorkflow ? `${savedWorkflow.name} (saved on Workflow)` : "Project default"}</option>
                     {WORKFLOWS.map((w) => (
                       <option key={w} value={w}>
                         {WORKFLOW_LABEL[w]}
@@ -785,7 +790,11 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
                     ))}
                   </select>
                   <span id="new-work-workflow-help" className="small muted">
-                    {workflow ? WORKFLOW_DESCRIPTION[workflow] : "The project's workflow, else Playbook."}
+                    {savedWorkflow
+                      ? `This card follows ${savedWorkflow.name}, ${savedWorkflow.from}. Change it on the Workflow page.`
+                      : workflow
+                        ? WORKFLOW_DESCRIPTION[workflow]
+                        : "The project's workflow, else Playbook. Save a workflow on the Workflow page to make it the one every card follows."}
                   </span>
                 </div>
                 <label className="field">

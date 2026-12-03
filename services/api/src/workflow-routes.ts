@@ -20,6 +20,7 @@ import {
   rollbackLane,
   syncStageSkillsFromLaneUpdate,
   validateWorkflowSpec,
+  withCatalogLanes,
   type ContextDepth,
   type CouncilSeats,
   type LaneSkillEntry,
@@ -199,7 +200,9 @@ export function workflowRoutes(
 
     const saved = await loadSavedWorkflowSpec(db, caller.orgId, scope, id);
     if (saved) {
-      return { spec: saved, saved: true, source: "saved" as const, validation: validateWorkflowSpec(saved, council) };
+      // A spec saved before a built-in lane shipped still offers that lane, switched off, to drag from.
+      const offered = withCatalogLanes(saved, buildCatalog(rootDir));
+      return { spec: offered, saved: true, source: "saved" as const, validation: validateWorkflowSpec(offered, council) };
     }
 
     // Package falls back to its project's saved spec if present (scoped to caller's org)
@@ -220,7 +223,8 @@ export function workflowRoutes(
       if (projectId) {
         const projSpec = await loadSavedWorkflowSpec(db, caller.orgId, "project", projectId);
         if (projSpec) {
-          return { spec: projSpec, saved: false, source: "inherited" as const, validation: validateWorkflowSpec(projSpec, council) };
+          const offered = withCatalogLanes(projSpec, buildCatalog(rootDir));
+          return { spec: offered, saved: false, source: "inherited" as const, validation: validateWorkflowSpec(offered, council) };
         }
         const projRow = await db.query<{ body: Record<string, unknown> }>(
           "select body from projects where org_id = $1 and id = $2",

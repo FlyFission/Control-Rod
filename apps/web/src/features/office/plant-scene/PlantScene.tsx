@@ -293,8 +293,7 @@ function RoomControls({ room: r, figures, titles: names, selected, hot, onHot, o
             r.byState.map(([s, n]) => (
               <span key={s} className="plant-count-row" data-state={s} aria-hidden="true">
                 <StateMark kind={s} size={10} title={STATE_INFO[s].label} />
-                <b>{n}</b>
-                <span>{CHIP_WORD[s]}</span>
+                <b>{n}</b> <span>{CHIP_WORD[s]}</span>
               </span>
             ))
           ) : (

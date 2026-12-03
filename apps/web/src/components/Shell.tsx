@@ -735,9 +735,10 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
                 ) : (
                   <div className="places-group-label">{group}</div>
                 )}
-                {!isCollapsed && (
+                {/* A collapsed group still lists the place you are on, so the navigation always shows where you are. */}
+                {(!isCollapsed || PLACES.some((p) => p.group === group && p === activePlace)) && (
                   <ul>
-                    {PLACES.filter((p) => p.group === group).map((p) => (
+                    {PLACES.filter((p) => p.group === group && (!isCollapsed || p === activePlace)).map((p) => (
                       <li key={p.to}>
                         <Link
                           to={p.to}

@@ -18,6 +18,8 @@ export const server = setupServer(
   http.get("*/scrams", () => HttpResponse.json({ scrams: [] })),
   // The board's prompt lists repositories; a test that is not about it sees none.
   http.get("*/repos/local", () => HttpResponse.json([])),
+  // The workflow in force (the board's prompt line, New change): none saved unless a test says otherwise.
+  http.get("*/workflows/spec", () => HttpResponse.json({ code: "not-found", message: "Not mocked in this test." }, { status: 404 })),
   // Pages that read the administration view (the signing default) see it as unavailable unless a test says otherwise.
   http.get("*/admin", () => HttpResponse.json({ code: "unavailable", message: "Not mocked in this test." }, { status: 503 })),
 );

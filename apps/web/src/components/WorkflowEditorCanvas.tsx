@@ -16,7 +16,11 @@ import type { Council } from "../lib/councilFlow.js";
 import {
   displayNameForAgent,
   formatSkillLabel,
+  isStageBuilt,
+  STAGE_DUTY,
   stageDefaultAgent,
+  stagePerformer,
+  stageTakesSkills,
   type SkillBlockSpec,
   type WorkflowLaneSpec,
   type WorkflowSpecV1,
@@ -104,11 +108,16 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
 
   const isChecker = Boolean(stage.isBlindChecker) || stage.role === "pre-check";
   const isAuthor = stage.role === "author";
+  const performer = stagePerformer(stage.role);
+  const takesSkills = stageTakesSkills(stage);
+  const built = isStageBuilt(stage);
   const defaultAgentId = stageDefaultAgent(stage, council);
   const defaultAgentName = defaultAgentId ? displayNameForAgent(defaultAgentId) : "Unassigned";
   const forkedLaneIds = new Set(lanes.filter((l) => l.forked).map((l) => l.id));
 
   const handleStageDragOver = (e: DragEvent<HTMLDivElement>) => {
+    // Review and ship are not agent work, so a skill cannot be dropped on them.
+    if (!takesSkills) return;
     if (
       e.dataTransfer.types.includes(SKILL_BLOCK_DRAG_MIME) ||
       e.dataTransfer.types.includes(LANE_SKILL_DRAG_MIME)
@@ -122,6 +131,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
   const handleStageDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragOverStage(false);
+    if (!takesSkills) return;
     const blockId = e.dataTransfer.getData(SKILL_BLOCK_DRAG_MIME);
     if (blockId) {
       onMoveSkill(blockId, stage.id);
@@ -171,7 +181,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
 
   return (
     <div
-      className={`wfe-stage${isChecker ? " wfe-stage-checker" : ""}${!stage.built ? " wfe-stage-coming" : ""}${dragOverStage ? " wfe-drop-active" : ""}`}
+      className={`wfe-stage${isChecker ? " wfe-stage-checker" : ""}${!built ? " wfe-stage-coming" : ""}${dragOverStage ? " wfe-drop-active" : ""}`}
       data-stage-id={stage.id}
       onDragOver={handleStageDragOver}
       onDragLeave={() => setDragOverStage(false)}
@@ -218,24 +228,30 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
         </div>
 
         <div className="wfe-stage-meta">
-          <span className="wfe-seat-badge">
-            {defaultAgentId ? (
-              <AgentMark id={defaultAgentId} name={defaultAgentName} size={18} />
-            ) : null}
-            <span>Council seat: {defaultAgentName}</span>
-          </span>
-          {!stage.built && <span className="wfe-pill wfe-pill-coming">Coming soon</span>}
+          {performer === "agents" ? (
+            <span className="wfe-seat-badge">
+              {defaultAgentId ? (
+                <AgentMark id={defaultAgentId} name={defaultAgentName} size={18} />
+              ) : null}
+              <span>Council seat: {defaultAgentName}</span>
+            </span>
+          ) : (
+            <span className="wfe-seat-badge">{performer === "person" ? "You" : "Control Rod"}</span>
+          )}
+          {!built && <span className="wfe-pill wfe-pill-coming">Coming soon</span>}
           {isChecker && <span className="wfe-pill wfe-pill-checker">No fallback · blind</span>}
           {isAuthor && <span className="wfe-pill wfe-pill-fallback">Author fallback</span>}
         </div>
       </div>
 
+      {/* The duty line sits outside the list, which holds only skills, and is a list only when it has some. */}
+      {!takesSkills && <p className="wfe-stage-duty muted small">{STAGE_DUTY[stage.role as "review" | "ship"]}</p>}
       <div
         className="wfe-stage-skills nodrag nopan"
         {...(stage.skills.length > 0 ? { role: "list", "aria-label": `${stage.label} skills` } : {})}
       >
         {stage.skills.length === 0 ? (
-          <div className="wfe-stage-empty">Drop skills here from swim lanes</div>
+          takesSkills ? <div className="wfe-stage-empty">Drop skills here from swim lanes</div> : null
         ) : (
           stage.skills.map((block, idx) => {
             const violations = validation.blockViolations[block.id] ?? [];
@@ -341,7 +357,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
                       value={stage.id}
                       onChange={(e) => onMoveSkill(block.id, e.target.value)}
                     >
-                      {allStages.map((st) => (
+                      {allStages.filter((st) => st.id === stage.id || stageTakesSkills(st)).map((st) => (
                         <option key={st.id} value={st.id}>
                           {st.label}
                         </option>
@@ -648,8 +664,8 @@ export function WorkflowEditorCanvas({
                 <option value="intake">Intake</option>
                 <option value="author">Author</option>
                 <option value="pre-check">Blind check</option>
-                <option value="review">Review (Coming soon)</option>
-                <option value="ship">Ship (Coming soon)</option>
+                <option value="review">Review (you decide)</option>
+                <option value="ship">Ship (opens a pull request)</option>
               </select>
               <button type="submit" className="wfe-btn wfe-btn-primary">
                 Add

@@ -546,8 +546,8 @@ function defaultStages(): WorkflowStageSpec[] {
     { id: "plan", label: "Plan", role: "intake", built: true, allowFallback: true, skills: [] },
     { id: "author", label: "Author", role: "author", built: true, allowFallback: true, skills: [] },
     { id: "check", label: "Check", role: "pre-check", built: true, isBlindChecker: true, allowFallback: false, skills: [] },
-    { id: "review", label: "Review", role: "review", built: false, allowFallback: true, skills: [] },
-    { id: "ship", label: "Ship", role: "ship", built: false, allowFallback: true, skills: [] },
+    { id: "review", label: "Review", role: "review", built: true, allowFallback: true, skills: [] },
+    { id: "ship", label: "Ship", role: "ship", built: true, allowFallback: true, skills: [] },
   ];
 }
 
@@ -737,7 +737,9 @@ function parseStage(raw: unknown, idx: number): WorkflowStageSpec {
     id: assertSafeSlug(o.id, `${path}.id`),
     label: assertString(o.label, `${path}.label`),
     role,
-    built: assertBoolean(o.built, `${path}.built`),
+    // Review (the person's decision) and ship (the draft pull request after acceptance) are performed
+    // by Control Rod today, whatever an older saved spec recorded.
+    built: assertBoolean(o.built, `${path}.built`) || role === "review" || role === "ship",
     allowFallback: assertBoolean(o.allowFallback, `${path}.allowFallback`),
     skills: o.skills.map((s, i) => parseSkillBlock(s, `${path}.skills[${i}]`)),
   };

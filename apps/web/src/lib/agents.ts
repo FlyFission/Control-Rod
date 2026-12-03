@@ -7,7 +7,7 @@ import type { AgentSetupView, CheckIn, RuntimeStatus, SubscriptionView, Writing 
  * is or is not able to work, so the roster and Provider CLIs never disagree.
  */
 
-export type AgentId = "claude" | "codex" | "agy" | "grok" | "opencode" | "ollama";
+export type AgentId = "claude" | "codex" | "agy" | "grok" | "opencode";
 
 export interface AgentInfo {
   id: AgentId;
@@ -38,7 +38,6 @@ export const AGENTS: readonly AgentInfo[] = [
   { id: "agy", name: "Antigravity", vendor: "Google", runnable: true, macOSOnly: true, installWhere: "Install Antigravity from Google's Antigravity download page, then run agy once to sign in.", signIn: "agy" },
   { id: "grok", name: "Grok CLI", vendor: "xAI", runnable: true, macOSOnly: true, install: "npm install -g @xai-official/grok", signIn: "grok" },
   { id: "opencode", name: "OpenCode", vendor: "any provider", runnable: false },
-  { id: "ollama", name: "Local model (Ollama)", vendor: "runs on this computer", runnable: false },
 ];
 
 /**
@@ -203,7 +202,6 @@ const PROVIDER_AGENT: Readonly<Record<string, AgentId>> = {
   antigravity: "agy",
   grok: "grok",
   opencode: "opencode",
-  ollama: "ollama",
 };
 
 export function agentIdForProvider(provider: string | undefined): AgentId | undefined {

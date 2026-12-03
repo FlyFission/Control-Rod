@@ -4,11 +4,11 @@ A lightweight, read-only macOS menu bar indicator for [Control Rod](https://gith
 
 ## What it shows
 
-- **Menu bar:** Lowest cloud fuel reserve percentage (e.g. `CR 84%`), local oMLX/Ollama throughput when online (`· 58t/s`), waiting-on-you indicator (`· ● 2` in amber), or `CR SCRAM` in red / `CR DRILL` in amber.
+- **Menu bar:** Lowest cloud fuel reserve percentage (e.g. `CR 84%`), local oMLX throughput when online (`· 58t/s`), waiting-on-you indicator (`· ● 2` in amber), or `CR SCRAM` in red / `CR DRILL` in amber.
 - **Dropdown:**
   - Active runs, held cards, waiting-on-you count, and burn-rate ahead-of-pace flag
   - Per-provider fuel reserves and refueling countdowns
-  - Local oMLX / Ollama model, `TG/PP tok/s`, and KV cache hit percentage
+  - Local oMLX model, `TG/PP tok/s`, and KV cache hit percentage
   - 1-click links to Open Control Room (`/control-room`), Open Inbox (`/inbox`), and Refresh
 
 ## Security & dependencies

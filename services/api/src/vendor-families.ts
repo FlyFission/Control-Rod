@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
  * The one vendor-family table: the "families" object in daemon/internal/runner/models.json. The
  * daemon's checker-independence check reads the same file, and the API passes the table to the
  * kernel with every pre-check, so all three judge independence from one list (change record
- * kernel-boundary). OpenCode and Ollama are absent on purpose: either can serve any vendor's
- * model, so the runtime alone does not name a family. A blank family is left out.
+ * kernel-boundary). OpenCode is absent on purpose: it can serve any vendor's model, so the
+ * runtime alone does not name a family. A blank family is left out.
  */
 let cache: Readonly<Record<string, string>> | undefined;
 

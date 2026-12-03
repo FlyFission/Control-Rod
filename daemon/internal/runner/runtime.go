@@ -42,7 +42,6 @@ const (
 	RuntimeGrok     = "grok"
 	RuntimeOpenCode = "opencode"
 	RuntimeAgy      = "agy"
-	RuntimeOllama   = "ollama"
 	RuntimeFake     = "fake"
 )
 

@@ -1093,7 +1093,7 @@ union Writing {
 
 @extension("unevaluatedProperties", false)
 model AgentSeat {
-  /** A runtime id as the daemon names it (claude, codex, grok, opencode, agy, ollama). */
+  /** A runtime id as the daemon names it (claude, codex, grok, opencode, agy). */
   @maxLength(40)
   runtime: string;
 
@@ -1199,10 +1199,10 @@ model UsageCostSummary {
   observed_at?: utcDateTime;
 }
 
-/** One local inference node probe (oMLX / Ollama / OpenAI-compatible localhost). */
+/** One local inference node probe (oMLX / OpenAI-compatible localhost). */
 @extension("unevaluatedProperties", false)
 model LocalInferenceNode {
-  engine: "omlx" | "ollama" | "openai-compat";
+  engine: "omlx" | "openai-compat";
   status: "online" | "degraded" | "offline";
 
   @minLength(1) @maxLength(120) @pattern("^[a-zA-Z0-9._:/@-]+$")

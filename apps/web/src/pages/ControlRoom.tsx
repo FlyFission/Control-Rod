@@ -91,7 +91,7 @@ export const MODULES: ModuleDef[] = [
   {
     id: "local-inference",
     title: "On-site generator",
-    caption: "Local oMLX & Ollama",
+    caption: "Local oMLX",
     width: 6,
     render: ({ now, limits, summary }) => (
       <LocalInferenceModule report={limits.data?.local_inference ?? summary.data?.local_inference} now={now} />

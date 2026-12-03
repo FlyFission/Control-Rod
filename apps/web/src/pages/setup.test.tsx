@@ -236,7 +236,8 @@ describe("first-run setup", () => {
     api();
     await renderPage(<Setup />);
     const later = await screen.findByText(/^Not available yet:/);
-    for (const name of ["OpenCode", "Local model (Ollama)"]) expect(later.textContent).toContain(name);
+    expect(later.textContent).toContain("OpenCode");
+    expect(later.textContent).not.toContain("Ollama");
     for (const name of ["Antigravity", "Grok CLI"]) expect(later.textContent).not.toContain(name);
     expect(screen.queryByText("OpenCode", { selector: "li *" })).toBeNull();
   });

@@ -13,8 +13,7 @@ export type DataLane = "public" | "internal" | "proprietary" | "client-confident
 export const LANE_ORDER: readonly DataLane[] = ["public", "internal", "proprietary", "client-confidential", "restricted"];
 
 /** Runtimes that keep everything on this machine: the test runtime, and local model runtimes when they arrive. */
-// Ollama is not here: a model name can route `ollama run` to a hosted model, so it is not local by
-// runtime alone. Local models join through a harness that pins the endpoint.
+// Local models join through a harness that pins the endpoint.
 // The practice runtimes are fixed routines inside the daemon: no model, no network, nothing leaves
 // this computer. The claim gives them work of the practice project only (practice.ts).
 const LOCAL_RUNTIMES = ["fake", "practice", "practice-check"];
@@ -33,28 +32,11 @@ export const LANE_RUNTIMES: Record<DataLane, readonly string[]> = {
 };
 
 /**
- * Local Ollama admission gate: requires locality === "local", pinned loopback endpoint
- * (`127.0.0.1:11434`), and signed Capability Tier 2+.
+ * M0 deciding-checker floor: a deciding checker must be a runtime the lane admits. Unknown runtimes,
+ * including any local model runtime not yet registered, are refused on every lane and grade.
  */
-export function admitsLocalOllama(opts: {
-  locality: string;
-  endpoint: string;
-  capabilityTier: number;
-}): boolean {
-  const ep = opts.endpoint.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
-  return opts.locality === "local" && ep === "127.0.0.1:11434" && opts.capabilityTier >= 2;
-}
-
-/**
- * M0 deciding-checker floor: forbids local Ollama as a deciding checker on Safety or Material grades.
- */
-export function admitsDecidingChecker(lane: unknown, runtime: string, grade: string): boolean {
-  if (!admits(lane, runtime)) return false;
-  const g = grade.trim().toLowerCase();
-  if (runtime === "ollama" && (g === "safety" || g === "material")) {
-    return false;
-  }
-  return true;
+export function admitsDecidingChecker(lane: unknown, runtime: string, _grade: string): boolean {
+  return admits(lane, runtime);
 }
 
 export function isLane(v: unknown): v is DataLane {

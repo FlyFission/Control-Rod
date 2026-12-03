@@ -13,7 +13,7 @@ export interface SkillBlockSpec {
   packId: string;
   skill: string;
   label?: string;
-  /** null/undefined => stage council seat; or "claude"|"codex"|"agy"|"opencode"|"grok"|"ollama"|"user:<model>" */
+  /** null/undefined => stage council seat; or "claude"|"codex"|"agy"|"opencode"|"grok"|"user:<model>" */
   agent?: string | null;
 }
 

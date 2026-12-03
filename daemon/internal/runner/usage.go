@@ -770,7 +770,7 @@ type usageSources struct {
 	cb         atomic.Pointer[codexbarEngine]
 	engineOnce sync.Once
 
-	// local is the local inference prober (oMLX / Ollama), set by startLocalInference.
+	// local is the local inference prober (oMLX), set by startLocalInference.
 	local     atomic.Pointer[localInferenceProber]
 	localOnce sync.Once
 }

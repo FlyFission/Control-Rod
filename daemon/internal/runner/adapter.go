@@ -266,7 +266,6 @@ var registry = []Adapter{
 	grokAdapter{},
 	opencodeAdapter{},
 	agyAdapter{},
-	ollamaAdapter{},
 	ompAdapter{},
 	fakeAdapter{},
 	practiceAuthor,

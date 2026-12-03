@@ -395,7 +395,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
       expect(opt!.textContent).toContain("can't work in a checkout yet");
       expect(Array.from(checkerCli.options).find((o) => o.value === id)!.disabled, `${id} checker`).toBe(false);
     }
-    for (const id of ["opencode", "cursor", "copilot", "aider", "cline", "ollama"]) {
+    for (const id of ["opencode", "cursor", "copilot", "aider", "cline"]) {
       const opt = Array.from(authorCli.options).find((o) => o.value === id);
       expect(opt, id).toBeTruthy();
       expect(opt!.disabled, `${id} disabled`).toBe(true);

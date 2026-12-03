@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { makeAttestation, type Attestation } from "./passkey.js";
 
 export const repoRoot = resolve(fileURLToPath(new URL("../../../../", import.meta.url)));
-const AGENT_BINARIES = ["claude", "codex", "opencode", "grok", "gemini", "antigravity", "ollama", "agy"];
+const AGENT_BINARIES = ["claude", "codex", "opencode", "grok", "gemini", "antigravity", "agy"];
 
 function freePort(): Promise<number> {
   return new Promise((ok, bad) => {

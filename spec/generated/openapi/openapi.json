@@ -9431,7 +9431,7 @@
           "runtime": {
             "type": "string",
             "maxLength": 40,
-            "description": "A runtime id as the daemon names it (claude, codex, grok, opencode, agy, ollama)."
+            "description": "A runtime id as the daemon names it (claude, codex, grok, opencode, agy)."
           },
           "seated": {
             "type": "boolean",
@@ -14660,7 +14660,6 @@
             "type": "string",
             "enum": [
               "omlx",
-              "ollama",
               "openai-compat"
             ]
           },
@@ -14719,7 +14718,7 @@
             "format": "date-time"
           }
         },
-        "description": "One local inference node probe (oMLX / Ollama / OpenAI-compatible localhost)."
+        "description": "One local inference node probe (oMLX / OpenAI-compatible localhost)."
       },
       "LocalInferenceReport": {
         "type": "object",

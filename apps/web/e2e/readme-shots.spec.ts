@@ -129,7 +129,6 @@ const subscriptions = {
     probe("agy", "Antigravity", "Google", "0.9.4"),
     probe("grok", "Grok CLI", "xAI", "0.4.2"),
     probe("opencode", "OpenCode", "OpenCode", "0.8.1"),
-    probe("ollama", "Ollama", "Ollama", "0.6.2"),
   ],
   checkers: [],
   tiers: [],

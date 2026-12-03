@@ -45,7 +45,7 @@ function view(over: Partial<SubscriptionView> = {}): SubscriptionView {
     checkers: [
       { id: "claude-sonnet-4-5", harness: "claude", vendor_family: "Anthropic", deciding: true, local: false, hosts: ["api.anthropic.com"] },
       { id: "gpt-5-codex", harness: "codex", vendor_family: "OpenAI", deciding: true, local: false, hosts: ["api.openai.com"] },
-      { id: "local-ollama", harness: "codex", vendor_family: "local", deciding: true, local: true, hosts: ["127.0.0.1"] },
+      { id: "local-omlx", harness: "codex", vendor_family: "local", deciding: true, local: true, hosts: ["127.0.0.1"] },
     ],
     tiers: [
       { grade: "safety", required: 2, rule: "Safety needs 2 checkers from different vendor families." },
@@ -99,7 +99,7 @@ describe("subscriptions", () => {
     expect(screen.getByText(/Safety needs 2 checkers from different vendor families/)).toBeTruthy();
     expect(screen.getByText("A local model cannot be the deciding checker on Safety or Material.")).toBeTruthy();
     const checkers = screen.getByRole("table", { name: "Models in the daemon registry" });
-    expect(within(checkers).getByRole("row", { name: /local-ollama/ }).textContent).toContain("cannot be the deciding checker");
+    expect(within(checkers).getByRole("row", { name: /local-omlx/ }).textContent).toContain("cannot be the deciding checker");
     expect(screen.queryByText("agy")).toBeNull();
     expect(screen.queryByText("Grok")).toBeNull();
     expect(container.querySelector("input, textarea")).toBeNull();

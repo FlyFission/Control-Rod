@@ -1,9 +1,10 @@
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  HYBRID_PICKS,
   WORKFLOW_SPEC_VERSION,
   buildCatalog,
   buildPresetSpec,
@@ -412,5 +413,100 @@ describe("review and ship stages", () => {
     for (const s of old.stages) if (s.role === "review" || s.role === "ship") s.built = false;
     const parsed = parseWorkflowSpec(JSON.stringify(old));
     expect(parsed.stages.filter((s) => s.role === "review" || s.role === "ship").every((s) => s.built)).toBe(true);
+  });
+});
+
+describe("skill conflicts (packs/workflows/skill-jobs.json)", () => {
+  const council = { author: "claude", checker: "codex", intake: "claude" };
+
+  it("builds every shipped preset with one skill per job", () => {
+    const catalog = buildCatalog(REPO_ROOT);
+    for (const preset of ["superpowers", "pocock", "pocock-superpowers"] as const) {
+      const spec = buildPresetSpec(preset, "light", catalog);
+      const conflicts = validateWorkflowSpec(spec, council).errors.filter((e) => e.code === "skill_job_conflict");
+      expect(conflicts, preset).toEqual([]);
+    }
+  });
+
+  it("keeps the hybrid preset's picks in step with the hybrid pack's own map", () => {
+    const hybrid = JSON.parse(readFileSync(join(REPO_ROOT, "packs/workflows/pocock-superpowers/workflow.json"), "utf8")) as {
+      stages: Record<string, { skills: string[] }>;
+    };
+    const want: Record<string, Set<string>> = {};
+    for (const st of Object.values(hybrid.stages)) {
+      for (const ref of st.skills) {
+        const [pack, skill] = ref.split(":") as [string, string];
+        (want[pack] ??= new Set()).add(skill);
+      }
+    }
+    expect(Object.keys(HYBRID_PICKS).sort()).toEqual(Object.keys(want).sort());
+    for (const [pack, skills] of Object.entries(HYBRID_PICKS)) expect([...skills].sort(), pack).toEqual([...want[pack]!].sort());
+
+    const spec = buildPresetSpec("pocock-superpowers", "light", buildCatalog(REPO_ROOT));
+    const tdd = spec.stages.flatMap((s) => s.skills).filter((b) => b.skill === "tdd" || b.skill === "test-driven-development");
+    expect(tdd.map((b) => `${b.packId}:${b.skill}`)).toEqual(["pocock:tdd"]);
+  });
+
+  it("refuses two test-first rules in one workflow, even across stages and from an imported lane", () => {
+    const spec = buildPresetSpec("superpowers", "light", buildCatalog(REPO_ROOT));
+    const check = spec.stages.find((s) => s.id === "check")!;
+    check.skills.push({ id: "check:addy:tdd", packId: "addyosmani-agent-skills", skill: "test-driven-development" });
+    const result = validateWorkflowSpec(spec, council);
+    const conflict = result.errors.find((e) => e.code === "skill_job_conflict");
+    expect(result.valid).toBe(false);
+    expect(conflict?.message).toMatch(/both set the test-first rule/);
+  });
+
+  it("matches an imported lane by its upstream URL when its id differs", () => {
+    const spec = buildPresetSpec("pocock", "light", buildCatalog(REPO_ROOT));
+    spec.lanes.push({
+      id: "my-addy",
+      name: "Addy",
+      kind: "workflow",
+      enabled: true,
+      source: { type: "git-url", url: "https://github.com/addyosmani/agent-skills.git", commit: "x", digest: "y" },
+      forked: false,
+      updatePolicy: "freeze",
+      nativeSkills: [],
+      skills: [],
+      versions: [],
+    });
+    spec.stages.find((s) => s.id === "check")!.skills.push({ id: "b1", packId: "my-addy", skill: "code-review-and-quality" });
+    const conflict = validateWorkflowSpec(spec, council).errors.find((e) => e.code === "skill_job_conflict");
+    expect(conflict?.message).toMatch(/review format/);
+  });
+
+  it("lets add-ons layer on and only warns about needs a run cannot meet", () => {
+    const spec = buildPresetSpec("superpowers", "light", buildCatalog(REPO_ROOT));
+    const author = spec.stages.find((s) => s.id === "author")!;
+    const check = spec.stages.find((s) => s.id === "check")!;
+    author.skills.push({ id: "a1", packId: "addyosmani-agent-skills", skill: "security-and-hardening" });
+    check.skills.push({ id: "c1", packId: "cloudflare-security-audit-skill", skill: "security-audit" });
+    const result = validateWorkflowSpec(spec, council);
+    expect(result.errors.filter((e) => e.code === "skill_job_conflict")).toEqual([]);
+    const needs = result.warnings.filter((w) => w.code === "skill_need_unmet");
+    expect(needs).toHaveLength(1);
+    expect(needs[0]?.blockId).toBe("c1");
+    expect(needs[0]?.message).toMatch(/sub-agents/);
+  });
+
+  it("ignores skills parked in Review or Ship, which never run", () => {
+    const spec = buildPresetSpec("superpowers", "light", buildCatalog(REPO_ROOT));
+    spec.stages.find((s) => s.id === "ship")!.skills.push({ id: "s1", packId: "pocock", skill: "tdd" });
+    expect(validateWorkflowSpec(spec, council).errors.filter((e) => e.code === "skill_job_conflict")).toEqual([]);
+  });
+
+  it("names a known job and need for every entry in the table", () => {
+    const table = JSON.parse(readFileSync(join(REPO_ROOT, "packs/workflows/skill-jobs.json"), "utf8")) as {
+      jobs: Record<string, string>;
+      needs: Record<string, string>;
+      packs: Record<string, { skills: Record<string, { job?: string; needs?: string[] }> }>;
+    };
+    for (const [pack, p] of Object.entries(table.packs)) {
+      for (const [skill, e] of Object.entries(p.skills)) {
+        if (e.job) expect(table.jobs[e.job], `${pack}:${skill} job`).toBeDefined();
+        for (const n of e.needs ?? []) expect(table.needs[n], `${pack}:${skill} need ${n}`).toBeDefined();
+      }
+    }
   });
 });

@@ -1,6 +1,7 @@
 import { AGENTS, type AgentId } from "./agents.js";
 import type { CheckIn } from "../api/types.js";
 import type { Council } from "./councilFlow.js";
+import { skillJobIssues } from "./skillJobs.js";
 
 export type WorkflowStageRole = "intake" | "author" | "pre-check" | "review" | "ship" | "custom";
 export type UpdatePolicy = "auto" | "freeze";
@@ -344,7 +345,21 @@ function defaultStages(): WorkflowStageSpec[] {
   ];
 }
 
-function populateStagesFromLanes(stages: WorkflowStageSpec[], lanes: WorkflowLaneSpec[]): WorkflowStageSpec[] {
+/**
+ * The skills packs/workflows/pocock-superpowers/workflow.json takes from each parent pack. The hybrid
+ * preset places only these; both parents in full would ship two test-first rules, two review formats
+ * and so on. The API holds the same list and a test keeps it in step with that file.
+ */
+export const HYBRID_PICKS: Readonly<Record<string, readonly string[]>> = {
+  pocock: ["grilling", "domain-modeling", "to-tickets", "tdd", "diagnosing-bugs", "code-review", "retro"],
+  superpowers: ["writing-plans", "subagent-driven-development", "verification-before-completion"],
+};
+
+function populateStagesFromLanes(
+  stages: WorkflowStageSpec[],
+  lanes: WorkflowLaneSpec[],
+  picks?: Readonly<Record<string, readonly string[]>>,
+): WorkflowStageSpec[] {
   const next = stages.map((s) => ({ ...s, skills: [...s.skills] }));
   const stageMap = new Map(next.map((s) => [s.id, s]));
   const usedIds = new Set<string>(next.flatMap((s) => s.skills.map((b) => b.id)));
@@ -352,6 +367,7 @@ function populateStagesFromLanes(stages: WorkflowStageSpec[], lanes: WorkflowLan
   for (const lane of lanes) {
     if (!lane.enabled) continue;
     for (const entry of lane.skills) {
+      if (picks?.[lane.id] && !picks[lane.id]!.includes(entry.skill)) continue;
       const target = stageMap.get(entry.defaultStage) ?? stageMap.get("author") ?? next[0];
       if (!target) continue;
       let idx = 0;
@@ -407,7 +423,7 @@ export function buildPresetSpec(
   lanes.push(cloneLane(BUILTIN_LANE_CATALOG.light!, contextDepth === "light"));
   lanes.push(cloneLane(BUILTIN_LANE_CATALOG["nuclear-grade"]!, contextDepth === "nuclear"));
 
-  const stages = populateStagesFromLanes(defaultStages(), lanes);
+  const stages = populateStagesFromLanes(defaultStages(), lanes, preset === "pocock-superpowers" ? HYBRID_PICKS : undefined);
 
   return {
     schema_version: "1.0.0",
@@ -1417,6 +1433,14 @@ export function validateWorkflowSpec(spec: WorkflowSpecV1, council: Council): Wo
         });
       }
     }
+  }
+
+  // Skill conflicts: one skill per job (test-first rule, review format, plan format, ...) across the workflow.
+  for (const issue of skillJobIssues(spec.stages, spec.lanes)) {
+    const { blockIds, ...rest } = issue;
+    const entry: WorkflowValidationIssue = { ...rest, ...(blockIds.length === 1 ? { blockId: blockIds[0]! } : {}) };
+    (issue.severity === "error" ? errors : warnings).push(entry);
+    for (const id of blockIds) recordBlock(id, entry);
   }
 
   return {

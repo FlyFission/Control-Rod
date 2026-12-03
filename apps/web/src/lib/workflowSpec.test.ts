@@ -272,3 +272,38 @@ describe("workflowSpec engine", () => {
     expect(addStage(spec, { label: "Ship it", role: "ship" }).stages.at(-1)?.built).toBe(true);
   });
 });
+
+describe("skill conflicts", () => {
+  it("builds every preset with one skill per job, the hybrid taking only its own picks", () => {
+    for (const preset of ["superpowers", "pocock", "pocock-superpowers"] as const) {
+      const spec = buildPresetSpec(preset, "light");
+      expect(validateWorkflowSpec(spec, council).errors.filter((e) => e.code === "SKILL_JOB_CONFLICT"), preset).toEqual([]);
+    }
+    const hybrid = buildPresetSpec("pocock-superpowers", "light");
+    const skills = hybrid.stages.flatMap((s) => s.skills.map((b) => `${b.packId}:${b.skill}`));
+    expect(skills).toContain("pocock:tdd");
+    expect(skills).not.toContain("superpowers:test-driven-development");
+    expect(skills).not.toContain("superpowers:brainstorming");
+  });
+
+  it("flags both blocks when an imported skill sets a second review format", () => {
+    const spec = buildPresetSpec("superpowers", "light");
+    const check = spec.stages.find((s) => s.id === "check")!;
+    check.skills.push({ id: "addy-review", packId: "addyosmani-agent-skills", skill: "code-review-and-quality", agent: null });
+    const result = validateWorkflowSpec(spec, council);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => e.code === "SKILL_JOB_CONFLICT" && /review format/.test(e.message))).toBe(true);
+    expect(result.blockViolations["addy-review"]?.[0]?.code).toBe("SKILL_JOB_CONFLICT");
+    const original = check.skills.find((b) => b.skill === "requesting-code-review")!;
+    expect(result.blockViolations[original.id]?.some((i) => i.code === "SKILL_JOB_CONFLICT")).toBe(true);
+  });
+
+  it("layers a security add-on with a warning only for what a run cannot give it", () => {
+    const spec = buildPresetSpec("pocock", "light");
+    spec.stages.find((s) => s.id === "author")!.skills.push({ id: "harden", packId: "addyosmani-agent-skills", skill: "security-and-hardening", agent: null });
+    spec.stages.find((s) => s.id === "check")!.skills.push({ id: "audit", packId: "cloudflare-security-audit-skill", skill: "security-audit", agent: null });
+    const result = validateWorkflowSpec(spec, council);
+    expect(result.errors.filter((e) => e.code === "SKILL_JOB_CONFLICT")).toEqual([]);
+    expect(result.warnings.filter((w) => w.code === "SKILL_NEED_UNMET").map((w) => w.blockId)).toEqual(["audit"]);
+  });
+});

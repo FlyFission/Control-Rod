@@ -13,9 +13,9 @@ The owner moved the local model from Ollama to oMLX, but Control Rod still liste
 
 | # | Decision | Owner's words | Given | Reading | Out of scope |
 |---|---|---|---|---|---|
-| D1 | Ollama goes | "Also, it says our local model is Ollama, but I thought we got rid of all the Ollama stuff and went to OMLX." | 2026-12-03, Claude project thread "Remove leftover Ollama references" | The owner no longer uses Ollama for the local model and expects the product not to offer it. | Whether oMLX becomes a runnable seat |
-| D2 | Remove Ollama, keep oMLX monitoring | "Remove Ollama, keep oMLX" | 2026-12-03, a decision card in the same thread | Remove the Ollama seat, its daemon adapter, its local inference probe and its labels; keep the oMLX probe as it is. | Trust-surface sign-off (recorded in [ship](ship.md)); an oMLX seat that runs work |
-| D3 | Keep provider-neutral guards that name Ollama | none: authoring agent's choice, open to the owner | 2026-12-03, Claude project thread "Remove leftover Ollama references" | Attestation still refuses `OLLAMA_HOST` and an Ollama `base_url`, `AgentEnv` still drops Ollama variables, and the CodexBar usage provider `ollama` (Ollama cloud usage) stays in the usage contract. These guard against a Codex config routed to Ollama, or report cloud usage; none offers Ollama as a local model. | Removing those guards |
+| D1 | Ollama goes | "Also, it says our local model is Ollama, but I thought we got rid of all the Ollama stuff and went to OMLX." | 2026-12-03, the owner's chat with the agent | The owner no longer uses Ollama for the local model and expects the product not to offer it. | Whether oMLX becomes a runnable seat |
+| D2 | Remove Ollama, keep oMLX monitoring | "Remove Ollama, keep oMLX" | 2026-12-03, a decision card in the same chat | Remove the Ollama seat, its daemon adapter, its local inference probe and its labels; keep the oMLX probe as it is. | Trust-surface sign-off (recorded in [ship](ship.md)); an oMLX seat that runs work |
+| D3 | Keep provider-neutral guards that name Ollama | none: authoring agent's choice, open to the owner | 2026-12-03, the owner's chat with the agent | Attestation still refuses `OLLAMA_HOST` and an Ollama `base_url`, `AgentEnv` still drops Ollama variables, and the CodexBar usage provider `ollama` (Ollama cloud usage) stays in the usage contract. These guard against a Codex config routed to Ollama, or report cloud usage; none offers Ollama as a local model. | Removing those guards |
 
 ## Proposal
 

@@ -16,6 +16,7 @@ import type { Council } from "../lib/councilFlow.js";
 import {
   displayNameForAgent,
   formatSkillLabel,
+  customStageRunRole,
   isStageBuilt,
   STAGE_DUTY,
   stageDefaultAgent,
@@ -245,6 +246,13 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
       </div>
 
       <div className="wfe-stage-skills nodrag nopan" role="list" aria-label={`${stage.label} skills`}>
+        {stage.role === "custom" && (
+          <p className="wfe-stage-duty muted small">
+            {customStageRunRole({ stages: allStages }, stage.id) === "intake"
+              ? "Its skills join the planning run, because it comes before the author stage."
+              : "Its skills join the author run, because it comes after the first author stage."}
+          </p>
+        )}
         {!takesSkills && (
           <p className="wfe-stage-duty muted small">{STAGE_DUTY[stage.role as "review" | "ship"]}</p>
         )}
@@ -584,7 +592,7 @@ export function WorkflowEditorCanvas({
                 value={newStageRole}
                 onChange={(e) => setNewStageRole(e.target.value as WorkflowStageRole)}
               >
-                <option value="custom">Custom (Coming soon)</option>
+                <option value="custom">Custom (joins the plan or author run)</option>
                 <option value="intake">Intake</option>
                 <option value="author">Author</option>
                 <option value="pre-check">Blind check</option>

@@ -725,6 +725,18 @@ function parseSkillBlock(raw: unknown, path: string): SkillBlockSpec {
   return block;
 }
 
+/**
+ * The run a custom stage's skills join. A custom stage placed before the first author stage is
+ * planning work, so its skills go to the intake run; anywhere later they go to the author run. They
+ * never join the pre-check: the blind checker reads only its own stage, so a custom stage cannot
+ * weaken its independence (ADR 0024).
+ */
+export function customStageRunRole(spec: Pick<WorkflowSpecV1, "stages">, stageId: string): "intake" | "author" {
+  const at = spec.stages.findIndex((s) => s.id === stageId);
+  const firstAuthor = spec.stages.findIndex((s) => s.role === "author");
+  return firstAuthor >= 0 && at >= 0 && at < firstAuthor ? "intake" : "author";
+}
+
 function parseStage(raw: unknown, idx: number): WorkflowStageSpec {
   const path = `stages[${idx}]`;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Invalid workflow spec: ${path} must be an object`);
@@ -737,9 +749,9 @@ function parseStage(raw: unknown, idx: number): WorkflowStageSpec {
     id: assertSafeSlug(o.id, `${path}.id`),
     label: assertString(o.label, `${path}.label`),
     role,
-    // Review (the person's decision) and ship (the draft pull request after acceptance) are performed
-    // by Control Rod today, whatever an older saved spec recorded.
-    built: assertBoolean(o.built, `${path}.built`) || role === "review" || role === "ship",
+    // Review (the person's decision), ship (the draft pull request after acceptance) and custom stages
+    // (whose skills join the intake or author run) are performed today, whatever an older saved spec recorded.
+    built: assertBoolean(o.built, `${path}.built`) || role === "review" || role === "ship" || role === "custom",
     allowFallback: assertBoolean(o.allowFallback, `${path}.allowFallback`),
     skills: o.skills.map((s, i) => parseSkillBlock(s, `${path}.skills[${i}]`)),
   };

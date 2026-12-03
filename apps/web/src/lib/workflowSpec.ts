@@ -23,7 +23,8 @@ export interface WorkflowStageSpec {
   role: WorkflowStageRole;
   /**
    * true when Control Rod performs the stage: agents run intake, author and pre-check skills; review is
-   * the person's decision on the card; ship opens a draft pull request after acceptance. false for custom.
+   * the person's decision on the card; ship opens a draft pull request after acceptance; a custom stage's
+   * skills join the intake or author run. Every role is performed today; false only in older saved specs.
    */
   built: boolean;
   isBlindChecker?: boolean;
@@ -472,9 +473,20 @@ export function stageTakesSkills(stage: Pick<WorkflowStageSpec, "role">): boolea
   return stagePerformer(stage.role) === "agents";
 }
 
-/** Whether Control Rod performs a stage today. Review and ship are performed whatever an older saved spec recorded. */
+/** Whether Control Rod performs a stage today: every role is, whatever an older saved spec recorded. */
 export function isStageBuilt(stage: Pick<WorkflowStageSpec, "role" | "built">): boolean {
-  return stage.built || stagePerformer(stage.role) !== "agents";
+  return stage.built || stage.role === "review" || stage.role === "ship" || stage.role === "custom";
+}
+
+/**
+ * The run a custom stage's skills join (the same rule as customStageRunRole in the API): before the
+ * first author stage it is planning work and joins the intake run; anywhere later it joins the author
+ * run. Never the pre-check, so the blind checker stays independent (ADR 0024).
+ */
+export function customStageRunRole(spec: { stages: readonly Pick<WorkflowStageSpec, "id" | "role">[] }, stageId: string): "intake" | "author" {
+  const at = spec.stages.findIndex((s) => s.id === stageId);
+  const firstAuthor = spec.stages.findIndex((s) => s.role === "author");
+  return firstAuthor >= 0 && at >= 0 && at < firstAuthor ? "intake" : "author";
 }
 
 /** What a review or ship stage does, in the words the editor shows in place of a skill list. */
@@ -503,7 +515,7 @@ export function addStage(
     id,
     label: stage.label.trim() || "Custom stage",
     role,
-    built: stage.built ?? role !== "custom",
+    built: stage.built ?? true,
     ...(isBlindChecker ? { isBlindChecker: true } : {}),
     allowFallback: !isBlindChecker,
     skills: [],

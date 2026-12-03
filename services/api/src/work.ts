@@ -22,7 +22,7 @@ import { bindingSentence } from "./binding.js";
 import { FOCUS_WRITING, RULES, briefHeader, composeBrief, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
 import { type NuclearPack, loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
 import { type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
-import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, diffLaneFromUpstream, mergeLaneUpdate, syncStageSkillsFromLaneUpdate, validateWorkflowSpec } from "./workflow-spec.js";
+import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, customStageRunRole, diffLaneFromUpstream, mergeLaneUpdate, syncStageSkillsFromLaneUpdate, validateWorkflowSpec } from "./workflow-spec.js";
 import { loadSavedWorkflowSpec } from "./workflow-routes.js";
 import { Refusal } from "./refusal.js";
 import { strictBase64 } from "./base64.js";
@@ -1365,11 +1365,13 @@ type WorkflowResolution = {
   autoUpdatedLanes?: { laneId: string; summary: string }[];
 };
 
-function specStagesForRole(spec: WorkflowSpecV1, role: string) {
-  if (role === "intake") return spec.stages.filter((s) => s.role === "intake");
-  if (role === "author") return spec.stages.filter((s) => s.role === "author");
+export function specStagesForRole(spec: WorkflowSpecV1, role: string) {
+  // A custom stage's skills join the intake or author run by where it sits (customStageRunRole), in order.
+  const own = (r: "intake" | "author") => spec.stages.filter((s) => s.role === r || (s.role === "custom" && customStageRunRole(spec, s.id) === r));
+  if (role === "intake") return own("intake");
+  if (role === "author") return own("author");
   if (role === "pre-check" || role === "checker") {
-    return spec.stages.filter((s) => s.role === "pre-check" || s.isBlindChecker === true);
+    return spec.stages.filter((s) => s.role === "pre-check" || (s.isBlindChecker === true && s.role !== "custom"));
   }
   return [];
 }

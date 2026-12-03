@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   WORKFLOW_SPEC_VERSION,
   buildCatalog,
+  customStageRunRole,
   buildPresetSpec,
   createCustomPackLane,
   diffLaneFromUpstream,
@@ -412,5 +413,26 @@ describe("review and ship stages", () => {
     for (const s of old.stages) if (s.role === "review" || s.role === "ship") s.built = false;
     const parsed = parseWorkflowSpec(JSON.stringify(old));
     expect(parsed.stages.filter((s) => s.role === "review" || s.role === "ship").every((s) => s.built)).toBe(true);
+  });
+});
+
+describe("custom stages", () => {
+  it("join the intake run before the first author stage and the author run after it, never the checker", () => {
+    const spec = buildPresetSpec("superpowers", "light", buildCatalog(REPO_ROOT), "every-step");
+    const stages = [{ ...spec.stages[0]!, id: "research", role: "custom" as const }, ...spec.stages, { ...spec.stages[0]!, id: "audit", role: "custom" as const }];
+    expect(customStageRunRole({ stages }, "research")).toBe("intake");
+    expect(customStageRunRole({ stages }, "audit")).toBe("author");
+  });
+});
+
+describe("which stages a run reads", () => {
+  it("gives a custom stage's skills to the intake or author run, in stage order, and never to the checker", async () => {
+    const { specStagesForRole } = await import("../src/work.js");
+    const spec = buildPresetSpec("superpowers", "light", buildCatalog(REPO_ROOT), "every-step");
+    const custom = (id: string) => ({ ...spec.stages[0]!, id, role: "custom" as const, isBlindChecker: true });
+    const withCustom = { ...spec, stages: [custom("research"), ...spec.stages, custom("audit")] };
+    expect(specStagesForRole(withCustom, "intake").map((s) => s.id)).toEqual(["research", "brainstorm", "plan"]);
+    expect(specStagesForRole(withCustom, "author").map((s) => s.id)).toEqual(["author", "audit"]);
+    expect(specStagesForRole(withCustom, "pre-check").map((s) => s.id)).toEqual(["check"]);
   });
 });

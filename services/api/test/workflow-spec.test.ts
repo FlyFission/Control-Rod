@@ -65,8 +65,8 @@ describe("buildCatalog & buildPresetSpec", () => {
     expect(spec.stages.map((s) => s.id)).toEqual(["brainstorm", "plan", "author", "check", "review", "ship"]);
     expect(spec.stages.find((s) => s.id === "check")?.isBlindChecker).toBe(true);
     expect(spec.stages.find((s) => s.id === "check")?.allowFallback).toBe(false);
-    expect(spec.stages.find((s) => s.id === "review")?.built).toBe(false);
-    expect(spec.stages.find((s) => s.id === "ship")?.built).toBe(false);
+    expect(spec.stages.find((s) => s.id === "review")?.built).toBe(true);
+    expect(spec.stages.find((s) => s.id === "ship")?.built).toBe(true);
 
     // Includes both workflow skills and nuclear-grade skills
     const allBlocks = spec.stages.flatMap((s) => s.skills);
@@ -402,5 +402,15 @@ describe("custom packs & upstream repo URL import", () => {
     });
     expect(fromFrontendEnvelope.id).toBe("qa-pack");
     expect(fromFrontendEnvelope.skills[0]?.skill).toBe("smoke-test");
+  });
+});
+
+describe("review and ship stages", () => {
+  it("reads review and ship as built even where an older saved spec recorded them as not built", () => {
+    const spec = buildPresetSpec("superpowers", "light", buildCatalog(REPO_ROOT), "every-step");
+    const old = JSON.parse(serializeWorkflowSpec(spec)) as { stages: { role: string; built: boolean }[] };
+    for (const s of old.stages) if (s.role === "review" || s.role === "ship") s.built = false;
+    const parsed = parseWorkflowSpec(JSON.stringify(old));
+    expect(parsed.stages.filter((s) => s.role === "review" || s.role === "ship").every((s) => s.built)).toBe(true);
   });
 });

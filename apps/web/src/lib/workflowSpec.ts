@@ -21,7 +21,10 @@ export interface WorkflowStageSpec {
   id: string;
   label: string;
   role: WorkflowStageRole;
-  /** true for intake/author/pre-check; false for review/ship/custom ("Coming soon") */
+  /**
+   * true when Control Rod performs the stage: agents run intake, author and pre-check skills; review is
+   * the person's decision on the card; ship opens a draft pull request after acceptance. false for custom.
+   */
   built: boolean;
   isBlindChecker?: boolean;
   /** ALWAYS false for blind checker (ADR 0024) */
@@ -336,8 +339,8 @@ function defaultStages(): WorkflowStageSpec[] {
     { id: "plan", label: "Plan", role: "intake", built: true, allowFallback: true, skills: [] },
     { id: "author", label: "Author", role: "author", built: true, allowFallback: true, skills: [] },
     { id: "check", label: "Check", role: "pre-check", built: true, isBlindChecker: true, allowFallback: false, skills: [] },
-    { id: "review", label: "Review", role: "review", built: false, allowFallback: true, skills: [] },
-    { id: "ship", label: "Ship", role: "ship", built: false, allowFallback: true, skills: [] },
+    { id: "review", label: "Review", role: "review", built: true, allowFallback: true, skills: [] },
+    { id: "ship", label: "Ship", role: "ship", built: true, allowFallback: true, skills: [] },
   ];
 }
 
@@ -455,6 +458,31 @@ export function parseWorkflowSpec(raw: string | unknown): WorkflowSpecV1 {
 
 /* ─────────────────────────── Stage Reducers ─────────────────────────── */
 
+/** Who performs a stage. Agents run the skills of intake, author and pre-check (and custom) stages. */
+export type StagePerformer = "agents" | "person" | "control-rod";
+
+export function stagePerformer(role: WorkflowStageRole): StagePerformer {
+  if (role === "review") return "person";
+  if (role === "ship") return "control-rod";
+  return "agents";
+}
+
+/** Whether a stage takes skill blocks: only stages that agents run do; review and ship are not agent work. */
+export function stageTakesSkills(stage: Pick<WorkflowStageSpec, "role">): boolean {
+  return stagePerformer(stage.role) === "agents";
+}
+
+/** Whether Control Rod performs a stage today. Review and ship are performed whatever an older saved spec recorded. */
+export function isStageBuilt(stage: Pick<WorkflowStageSpec, "role" | "built">): boolean {
+  return stage.built || stagePerformer(stage.role) !== "agents";
+}
+
+/** What a review or ship stage does, in the words the editor shows in place of a skill list. */
+export const STAGE_DUTY: Record<"review" | "ship", string> = {
+  review: "You review the agent's work, its pre-check and its outputs on the card's Review tab, then accept, return it with a note, or reject it.",
+  ship: "After you accept, Control Rod opens a draft pull request from the accepted revision, for work in a repository on the public or internal lane. You merge it.",
+};
+
 export function addStage(
   spec: WorkflowSpecV1,
   stage: { id?: string; label: string; role?: WorkflowStageRole; built?: boolean },
@@ -475,7 +503,7 @@ export function addStage(
     id,
     label: stage.label.trim() || "Custom stage",
     role,
-    built: stage.built ?? (role === "intake" || role === "author" || role === "pre-check"),
+    built: stage.built ?? role !== "custom",
     ...(isBlindChecker ? { isBlindChecker: true } : {}),
     allowFallback: !isBlindChecker,
     skills: [],
@@ -525,6 +553,8 @@ export function addSkillToStage(
   skill: { packId: string; skill: string; label?: string; agent?: string | null },
   targetIndex?: number,
 ): WorkflowSpecV1 {
+  const target = spec.stages.find((s) => s.id === stageId);
+  if (!target || !stageTakesSkills(target)) return spec;
   const existingIds = new Set(spec.stages.flatMap((s) => s.skills.map((b) => b.id)));
   let idx = 0;
   let id = makeBlockId(skill.packId, skill.skill, idx);
@@ -577,7 +607,8 @@ export function moveSkill(
       break;
     }
   }
-  if (!found || !spec.stages.some((s) => s.id === targetStageId)) return spec;
+  const target = spec.stages.find((s) => s.id === targetStageId);
+  if (!found || !target || !stageTakesSkills(target)) return spec;
 
   const stages = spec.stages.map((s) => {
     const filtered = s.skills.filter((b) => b.id !== blockId);
@@ -1285,6 +1316,17 @@ export function validateWorkflowSpec(spec: WorkflowSpecV1, council: Council): Wo
     effectiveAuthors.add(council.author.id);
   }
   const effectiveAuthorVendors = new Set([...effectiveAuthors].map(vendorForAgent));
+
+  // Review and ship stages are not agent work: a skill left there (from an older saved workflow) never runs.
+  for (const stage of spec.stages) {
+    if (stageTakesSkills(stage) || stage.skills.length === 0) continue;
+    warnings.push({
+      code: "STAGE_RUNS_NO_SKILLS",
+      severity: "warning",
+      stageId: stage.id,
+      message: `"${stage.label}" is ${stage.role === "review" ? "your review" : "opening the pull request"}, not agent work: its ${stage.skills.length === 1 ? "skill does" : "skills do"} not run. Move ${stage.skills.length === 1 ? "it" : "them"} to an agent stage.`,
+    });
+  }
 
   // Validate blind checker stages
   for (const stage of spec.stages) {

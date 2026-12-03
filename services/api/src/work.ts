@@ -1598,6 +1598,13 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
           return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: `the ${packId} add-on pack is not installed on this control plane` };
         }
         addons[packId] = loaded;
+        // A block naming a skill the pinned pack does not ship stops the run, as an unresolved base skill does.
+        for (const b of stageSkills.filter((x) => x.packId === packId)) {
+          const bare = b.skill.includes(":") ? b.skill.slice(b.skill.indexOf(":") + 1) : b.skill;
+          if (!loaded.skills[bare]) {
+            return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: `stage skill ${packId}:${bare} is not in the ${packId} add-on pack` };
+          }
+        }
       } catch (e) {
         return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: (e as Error).message };
       }

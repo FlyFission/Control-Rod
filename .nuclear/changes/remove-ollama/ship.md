@@ -1,6 +1,6 @@
 # Ship: Remove Ollama, keep oMLX
 
-Release decision: **pending**. Merging is the owner's decision.
+Release decision: **pending**. The owner signed the trust-surface files (Signature below); merging is the owner's decision.
 
 - Rollback: revert the merge. No data or migration.
 - Monitoring after merge: Setup lists no Ollama seat; the Control Room "On-site generator" names oMLX only and still shows an oMLX node when oMLX runs on 127.0.0.1:8000.
@@ -10,12 +10,12 @@ Release decision: **pending**. Merging is the owner's decision.
 
 | Field | Entry |
 |---|---|
-| Decision | pending |
+| Decision | **Approved.** The owner's yes counts as sign-off for the trust-surface changes in pull request #285 as it stood when asked. |
 | Trust-surface files | `daemon/internal/runner/` (`adapter.go`, deleted `adapter_ollama.go`, `runtime.go`, `daemon.go`, `local_inference.go`, `check.go`, `usage.go` and tests) and `spec/` (`api.tsp`, generated `openapi.json`) |
-| Question | pending |
-| Answer | pending |
-| When and where | pending |
-| Head when asked | pending |
+| Question | "Should I count your yes as sign-off for the trust-surface changes in PR #285 as it stands now: `daemon/internal/runner/` (removing the Ollama adapter, the Ollama probe and the Ollama egress defaults) and `spec/` (dropping `ollama` from the local engine list, plus the regenerated `openapi.json`)?" |
+| Answer | "yes" |
+| When and where | 2026-12-02 20:41 America/New_York (2026-12-03 01:41 UTC), Ben Huffer's chat with the agent. |
+| Head when asked | `90cc3cda04ea`. Only this signature-recording commit follows. Any other change to a trust-surface file re-opens the question. |
 | Recorded by | The authoring agent (Claude), from the owner's own words once given. No signature or initials are typed for Ben Huffer. |
 ## Required links
 

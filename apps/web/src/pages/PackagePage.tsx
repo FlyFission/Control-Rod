@@ -148,32 +148,7 @@ export function PackagePage({ id }: { id: string }) {
 
       <div className="pkg-grid">
         <div className="pkg-col">
-          <section className="panel" aria-labelledby="obj-title">
-            <h2 id="obj-title">Objective</h2>
-            <p>{pkg.objective}</p>
-            <h3>Deliverables</h3>
-            <ul>
-              {pkg.deliverables.map((d) => (
-                <li key={d.id}>
-                  <span className="mono small">{d.id}</span> {d.type}
-                  {d.format !== undefined && d.format.length > 0 && <span className="muted small"> ({d.format.join(", ")})</span>}
-                </li>
-              ))}
-            </ul>
-            {(pkg.assumptions ?? []).length > 0 && (
-              <>
-                <h3>Assumptions</h3>
-                <ul>
-                  {(pkg.assumptions ?? []).map((a) => (
-                    <li key={a.id}>
-                      <span className="mono small">{a.id}</span> {a.statement}
-                      {a.requires_confirmation && <span className="tag small-tag">confirm</span>}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </section>
+          <Objective pkg={pkg} />
           <Preparation pkg={pkg} view={view} />
           <Criteria pkg={pkg} etag={view.draft_etag} enrolled={view.preparation_enrolled ?? false} />
           <section id="runs" className="panel" aria-labelledby="runs-title">
@@ -204,6 +179,38 @@ export function PackagePage({ id }: { id: string }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** What the package asks for: its objective, deliverables and assumptions. */
+export function Objective({ pkg }: { pkg: WorkPackage }) {
+  return (
+    <section className="panel" aria-labelledby="obj-title">
+      <h2 id="obj-title">Objective</h2>
+      <p>{pkg.objective}</p>
+      <h3>Deliverables</h3>
+      <ul>
+        {pkg.deliverables.map((d) => (
+          <li key={d.id}>
+            <span className="mono small">{d.id}</span> {d.type}
+            {d.format !== undefined && d.format.length > 0 && <span className="muted small"> ({d.format.join(", ")})</span>}
+          </li>
+        ))}
+      </ul>
+      {(pkg.assumptions ?? []).length > 0 && (
+        <>
+          <h3>Assumptions</h3>
+          <ul>
+            {(pkg.assumptions ?? []).map((a) => (
+              <li key={a.id}>
+                <span className="mono small">{a.id}</span> {a.statement}
+                {a.requires_confirmation && <span className="tag small-tag">confirm</span>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -328,7 +335,7 @@ export function Criteria({ pkg, etag, enrolled }: { pkg: WorkPackage; etag?: str
   );
 }
 
-function PreCheck({ record }: { record: VerificationRecord | undefined }) {
+export function PreCheck({ record }: { record: VerificationRecord | undefined }) {
   return (
     <section className="panel" aria-labelledby="pc-title">
       <h2 id="pc-title">Pre-check</h2>
@@ -364,7 +371,7 @@ function PreCheck({ record }: { record: VerificationRecord | undefined }) {
   );
 }
 
-function Decisions({ view }: { view: PackageView }) {
+export function Decisions({ view }: { view: PackageView }) {
   return (
     <section className="panel" aria-labelledby="dec-title">
       <h2 id="dec-title">Decisions</h2>

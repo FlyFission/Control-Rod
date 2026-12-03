@@ -1,0 +1,80 @@
+/* The card view (board redesign M5). Colours come from the app's tokens only. */
+.card-head nav {
+  margin-bottom: 6px;
+}
+.card-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.card-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--line-2);
+  margin-bottom: 14px;
+}
+.card-tab {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font: inherit;
+  padding: 8px 12px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.card-tab:hover {
+  color: inherit;
+}
+.card-tab.selected {
+  color: inherit;
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.card-tab:focus-visible,
+.card-panel:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.card-run-pick {
+  max-width: 40rem;
+  margin-bottom: 14px;
+}
+.card-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 14px;
+}
+.card-usage {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.card-usage dt {
+  color: var(--muted);
+  font-size: 0.85em;
+}
+.card-usage dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.card-claims,
+.card-limits {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+}
+.card-claims li + li,
+.card-limits li + li {
+  margin-top: 4px;
+}
+.card-feed {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.card-activity textarea {
+  width: 100%;
+}

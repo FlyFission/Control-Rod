@@ -22,7 +22,7 @@ import { SignIn } from "./pages/SignIn.js";
  */
 const ControlRoom = lazyRouteComponent(() => import("./pages/ControlRoom.js"), "ControlRoom");
 const Explore = lazyRouteComponent(() => import("./pages/Explore.js"), "Explore");
-const PackagePage = lazyRouteComponent(() => import("./pages/PackagePage.js"), "PackagePage");
+const CardView = lazyRouteComponent(() => import("./features/card/CardView.js"), "CardView");
 const Packages = lazyRouteComponent(() => import("./pages/Packages.js"), "Packages");
 const Policies = lazyRouteComponent(() => import("./pages/Policies.js"), "Policies");
 const Records = lazyRouteComponent(() => import("./pages/Records.js"), "Records");
@@ -120,7 +120,7 @@ const packageRoute = createRoute({
   path: "/packages/$id",
   component: function PackageRoute() {
     const { id } = packageRoute.useParams();
-    return <PackagePage id={id} />;
+    return <CardView id={id} />;
   },
 });
 

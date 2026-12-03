@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { readNote, writeNote } from "../lib/usage.js";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { noteSigned, passkeyHint, signedToday } from "../lib/signing.js";
@@ -70,6 +71,7 @@ export function useDecisionSigner(view: PackageView, passkeys: Passkeys = browse
       setDone(`${decisionLabel(decision.kind)} recorded.`);
       setPending(null);
       setReason("");
+      if (decision.kind === "return") writeNote(pkg.id, pkg.revision, "");
       for (const key of ["package", "office", "inbox", "packages", "actions"]) void qc.invalidateQueries({ queryKey: key === "package" ? [key, pkg.id] : [key] });
     } catch (e) {
       setError(explain(e, "The decision was not recorded."));
@@ -84,6 +86,8 @@ export function useDecisionSigner(view: PackageView, passkeys: Passkeys = browse
     setError(null);
     setDone(null);
     if (NEEDS_REASON.has(kind)) {
+      // A note left for the next run on the card's Activity tab is offered as the return reason.
+      if (kind === "return" && reason.trim().length === 0) setReason(readNote(pkg.id, pkg.revision));
       setPending(kind);
       return;
     }

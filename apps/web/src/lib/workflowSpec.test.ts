@@ -12,6 +12,7 @@ import {
   diffLaneFromUpstream,
   exportPackJson,
   forkLane,
+  customStageRunRole,
   importPackJson,
   isStageBuilt,
   stagePerformer,
@@ -59,7 +60,7 @@ describe("workflowSpec engine", () => {
     let spec = buildPresetSpec("superpowers", "light", "start-and-merge");
     spec = addStage(spec, { label: "Security audit", role: "custom" });
     expect(spec.stages[spec.stages.length - 1]?.label).toBe("Security audit");
-    expect(spec.stages[spec.stages.length - 1]?.built).toBe(false);
+    expect(spec.stages[spec.stages.length - 1]?.built).toBe(true);
 
     spec = reorderStage(spec, "plan", "earlier");
     expect(spec.stages[0]?.id).toBe("plan");
@@ -256,7 +257,7 @@ describe("workflowSpec engine", () => {
     expect(stagePerformer("author")).toBe("agents");
     // An older saved spec that recorded them as not built still reads as built.
     expect(isStageBuilt({ role: "review", built: false })).toBe(true);
-    expect(isStageBuilt({ role: "custom", built: false })).toBe(false);
+    expect(isStageBuilt({ role: "custom", built: false })).toBe(true);
 
     const before = spec;
     spec = addSkillToStage(spec, "review", { packId: "superpowers", skill: "superpowers:writing-plans" });
@@ -270,6 +271,14 @@ describe("workflowSpec engine", () => {
     const result = validateWorkflowSpec(legacy, council);
     expect(result.warnings.map((w) => w.code)).toContain("STAGE_RUNS_NO_SKILLS");
     expect(addStage(spec, { label: "Ship it", role: "ship" }).stages.at(-1)?.built).toBe(true);
+  });
+
+  it("sends a custom stage's skills to the planning run before the author stage, and to the author run after", () => {
+    let spec = buildPresetSpec("superpowers", "light", "start-and-merge");
+    spec = addStage(spec, { label: "Research", role: "custom" }, 0);
+    spec = addStage(spec, { label: "Security audit", role: "custom" });
+    expect(customStageRunRole(spec, "research")).toBe("intake");
+    expect(customStageRunRole(spec, "security-audit")).toBe("author");
   });
 });
 

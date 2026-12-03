@@ -13,6 +13,8 @@ import {
   exportPackJson,
   forkLane,
   importPackJson,
+  isStageBuilt,
+  stagePerformer,
   moveSkill,
   parseWorkflowSpec,
   removeLaneSkill,
@@ -45,8 +47,8 @@ describe("workflowSpec engine", () => {
     const spec = buildPresetSpec("pocock-superpowers", "nuclear", "start-and-merge");
     expect(spec.stages.map((s) => s.id)).toEqual(["brainstorm", "plan", "author", "check", "review", "ship"]);
     expect(spec.stages.find((s) => s.id === "check")?.allowFallback).toBe(false);
-    expect(spec.stages.find((s) => s.id === "review")?.built).toBe(false);
-    expect(spec.stages.find((s) => s.id === "ship")?.built).toBe(false);
+    expect(spec.stages.find((s) => s.id === "review")?.built).toBe(true);
+    expect(spec.stages.find((s) => s.id === "ship")?.built).toBe(true);
     expect(spec.lanes.filter((l) => l.enabled).map((l) => l.id)).toEqual(["pocock", "superpowers", "nuclear-grade"]);
 
     const roundTripped = parseWorkflowSpec(serializeWorkflowSpec(spec));
@@ -245,5 +247,28 @@ describe("workflowSpec engine", () => {
       ),
     };
     expect(validateWorkflowSpec(editedNuc, council).warnings.some((w) => w.code === "NUCLEAR_LANE_MODIFIED")).toBe(true);
+  });
+
+  it("treats review as the person's decision and ship as the pull request, neither taking skills", () => {
+    let spec = buildPresetSpec("superpowers", "light", "start-and-merge");
+    expect(stagePerformer("review")).toBe("person");
+    expect(stagePerformer("ship")).toBe("control-rod");
+    expect(stagePerformer("author")).toBe("agents");
+    // An older saved spec that recorded them as not built still reads as built.
+    expect(isStageBuilt({ role: "review", built: false })).toBe(true);
+    expect(isStageBuilt({ role: "custom", built: false })).toBe(false);
+
+    const before = spec;
+    spec = addSkillToStage(spec, "review", { packId: "superpowers", skill: "superpowers:writing-plans" });
+    expect(spec).toBe(before);
+    spec = addSkillToStage(spec, "author", { packId: "superpowers", skill: "superpowers:writing-plans" });
+    const blockId = spec.stages.find((s) => s.id === "author")!.skills.at(-1)!.id;
+    expect(moveSkill(spec, blockId, "ship")).toBe(spec);
+
+    // A skill an older spec left on a review stage is flagged: it never runs.
+    const legacy = { ...spec, stages: spec.stages.map((s) => (s.id === "review" ? { ...s, built: false, skills: [{ id: "blk_x", packId: "superpowers", skill: "superpowers:x" }] } : s)) };
+    const result = validateWorkflowSpec(legacy, council);
+    expect(result.warnings.map((w) => w.code)).toContain("STAGE_RUNS_NO_SKILLS");
+    expect(addStage(spec, { label: "Ship it", role: "ship" }).stages.at(-1)?.built).toBe(true);
   });
 });

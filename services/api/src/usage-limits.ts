@@ -25,7 +25,7 @@ const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 const STATUSES = ["allowed", "warning", "rejected"] as const;
 /** The closed set of plan names the control room shows; anything else is dropped. */
 const PLANS = ["free", "go", "plus", "pro", "max", "team", "business", "enterprise", "edu"] as const;
-const LOCAL_ENGINES = ["omlx", "ollama", "openai-compat"] as const;
+const LOCAL_ENGINES = ["omlx", "openai-compat"] as const;
 const LOCAL_STATUSES = ["online", "degraded", "offline"] as const;
 const MODEL_ID = /^[a-zA-Z0-9._:/@-]{1,120}$/;
 const MAX_PROVIDERS = 32;

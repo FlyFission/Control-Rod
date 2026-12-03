@@ -6,7 +6,7 @@ import "testing"
 // platform; once it is confined, any refusal (an old version, a missing login) shows in its own
 // words.
 func TestAwaitingConfinementFollowsTheGap(t *testing.T) {
-	for _, rt := range []string{RuntimeClaude, RuntimeCodex, RuntimeAgy, RuntimeGrok, "opencode", "ollama"} {
+	for _, rt := range []string{RuntimeClaude, RuntimeCodex, RuntimeAgy, RuntimeGrok, "opencode"} {
 		a, ok := AdapterFor(rt)
 		if !ok {
 			continue

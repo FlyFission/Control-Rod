@@ -17,8 +17,8 @@ import { getObject, recordObject, transition } from "./workbench.js";
 
 const ROLES = ["intake", "author", "pre-check"] as const;
 /**
- * Runtimes an organization can pin. OpenCode and Ollama join this list when the daemon can confine
- * them; until then the daemon lists them as not ready and starts none. Antigravity and Grok CLI
+ * Runtimes an organization can pin. OpenCode joins this list when the daemon can confine it;
+ * until then the daemon lists it as not ready and starts none. Antigravity and Grok CLI
  * joined with their confinement on macOS (change records agy-seat, grok-seat).
  */
 export const PINNABLE = ["claude", "codex", "agy", "grok"];
@@ -55,7 +55,7 @@ export const CHECKOUT_AUTHORS = ["claude", "codex", "fake"];
 
 /**
  * The model vendor each runtime always reaches, from the one table in models.json
- * (vendor-families.ts). OpenCode and Ollama are absent on purpose: either can serve any vendor's
+ * (vendor-families.ts). OpenCode is absent on purpose: it can serve any vendor's
  * model, so the runtime alone does not name a family.
  */
 export const RUNTIME_FAMILIES: Readonly<Record<string, string>> = vendorFamilies();

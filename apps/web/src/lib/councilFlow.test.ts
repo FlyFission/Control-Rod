@@ -20,7 +20,7 @@ describe("council", () => {
     expect(c.checker?.id).toBe("codex");
     // Antigravity and Grok CLI are not installed here, so they take no seat (RUN-2).
     expect(c.fallbacks.map((s) => s.id)).toEqual(["codex"]);
-    expect(c.later.map((s) => s.id)).toEqual(["opencode", "ollama"]);
+    expect(c.later.map((s) => s.id)).toEqual(["opencode"]);
   });
 
   it("gives an installed agent that is not ready yet a stand-in seat", () => {

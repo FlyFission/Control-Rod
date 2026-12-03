@@ -33,7 +33,7 @@ export const WRITING = ["focus", "standard"] as const;
 export type Writing = (typeof WRITING)[number];
 
 /** Runtimes a seat may name: the daemon's known runtimes. The fake runtime is a test double and has no seat. */
-export const SEATABLE = ["claude", "codex", "grok", "opencode", "agy", "ollama"] as const;
+export const SEATABLE = ["claude", "codex", "grok", "opencode", "agy"] as const;
 
 export interface AgentSeat { runtime: string; seated: boolean }
 export interface AgentSetupView { confirmed: boolean; confirmed_at?: string; seats: AgentSeat[]; check_in: CheckIn; writing: Writing }

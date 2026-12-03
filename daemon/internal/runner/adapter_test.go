@@ -26,7 +26,7 @@ var runtimeNamePattern = regexp.MustCompile(`case\s+Runtime(Claude|Codex|Fake)\b
 
 func TestRegistry(t *testing.T) {
 	regs := RegisteredAdapters()
-	wantOrder := []string{RuntimeClaude, RuntimeCodex, RuntimeGrok, RuntimeOpenCode, RuntimeAgy, RuntimeOllama, RuntimeOMP, RuntimeFake, RuntimePractice, RuntimePracticeCheck}
+	wantOrder := []string{RuntimeClaude, RuntimeCodex, RuntimeGrok, RuntimeOpenCode, RuntimeAgy, RuntimeOMP, RuntimeFake, RuntimePractice, RuntimePracticeCheck}
 	if len(regs) != len(wantOrder) {
 		t.Fatalf("registry %d", len(regs))
 	}
@@ -414,7 +414,7 @@ func TestNoRuntimeNameSwitch(t *testing.T) {
 // preflight (so they show as not ready, with the gap as the reason) and by Command itself.
 func TestAwaitingConfinementIsRefused(t *testing.T) {
 	look := func(string) (string, error) { return "/usr/bin/x", nil }
-	awaiting := []string{RuntimeOpenCode, RuntimeOllama, RuntimeOMP}
+	awaiting := []string{RuntimeOpenCode, RuntimeOMP}
 	if runtime.GOOS != "darwin" {
 		// Antigravity's sandbox and Grok's bridge are measured on macOS only (change records
 		// agy-seat and grok-seat).
@@ -430,9 +430,6 @@ func TestAwaitingConfinementIsRefused(t *testing.T) {
 		}
 		if a.Capabilities().NativeSandbox != "none" && id != RuntimeAgy {
 			t.Fatalf("%s claims a sandbox it does not have: %q", id, a.Capabilities().NativeSandbox)
-		}
-		if id == RuntimeOllama && a.Capabilities().NetworkHostLimit {
-			t.Fatalf("%s claims a network host limit it does not have", id)
 		}
 		err := PreflightHost(id, look, nil)
 		var pe *PreflightError

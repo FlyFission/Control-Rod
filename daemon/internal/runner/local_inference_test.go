@@ -41,7 +41,7 @@ func TestValidateLoopbackURL(t *testing.T) {
 	}
 }
 
-func TestLocalInferenceProbesOMLXAndOllama(t *testing.T) {
+func TestLocalInferenceProbesOMLX(t *testing.T) {
 	omlxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
 			t.Fatalf("unexpected auth/cookie header sent to local probe: %+v", r.Header)
@@ -57,26 +57,12 @@ func TestLocalInferenceProbesOMLXAndOllama(t *testing.T) {
 	}))
 	defer omlxSrv.Close()
 
-	ollamaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
-			t.Fatalf("unexpected auth/cookie header sent to ollama probe: %+v", r.Header)
-		}
-		if r.URL.Path == "/api/ps" {
-			_, _ = w.Write([]byte(`{"models":[{"name":"qwen2.5-coder:32b","size":20000000000,"size_vram":16777216000,"prompt":"PLANTED-OLLAMA-TEXT"}]}`))
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer ollamaSrv.Close()
-
 	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 	p := newLocalInferenceProber()
 	p.getenv = func(k string) string {
 		switch k {
 		case localInferenceOMLXURLEnv:
 			return omlxSrv.URL
-		case localInferenceOllamaURLEnv:
-			return ollamaSrv.URL
 		}
 		return ""
 	}
@@ -84,7 +70,7 @@ func TestLocalInferenceProbesOMLXAndOllama(t *testing.T) {
 
 	p.refresh(context.Background())
 	rep := p.snapshot()
-	if rep == nil || rep.ReadAt != "2026-11-28T10:00:00Z" || len(rep.Nodes) != 2 {
+	if rep == nil || rep.ReadAt != "2026-11-28T10:00:00Z" || len(rep.Nodes) != 1 {
 		t.Fatalf("unexpected report: %+v", rep)
 	}
 
@@ -97,14 +83,6 @@ func TestLocalInferenceProbesOMLXAndOllama(t *testing.T) {
 	}
 	if omlx.KVCacheHitRatio == nil || *omlx.KVCacheHitRatio != 0.89 || omlx.MemoryMB == nil || *omlx.MemoryMB != 18432 || omlx.ActiveStreams == nil || *omlx.ActiveStreams != 2 {
 		t.Fatalf("unexpected omlx cache/memory metrics: %+v", omlx)
-	}
-
-	ollama := rep.Nodes[1]
-	if ollama.Engine != "ollama" || ollama.Status != "online" || ollama.ModelID != "qwen2.5-coder:32b" {
-		t.Fatalf("unexpected ollama node: %+v", ollama)
-	}
-	if ollama.MemoryMB == nil || *ollama.MemoryMB != 16000 {
-		t.Fatalf("unexpected ollama memory_mb: %v", ollama.MemoryMB)
 	}
 
 	b, _ := json.Marshal(rep)
@@ -134,8 +112,6 @@ func TestLocalInferenceDegradedBaselineTracking(t *testing.T) {
 		switch k {
 		case localInferenceOMLXURLEnv:
 			return omlxSrv.URL
-		case localInferenceOllamaURLEnv:
-			return "off"
 		}
 		return ""
 	}
@@ -171,8 +147,6 @@ func TestLocalInferenceRejectsNonLoopbackAndOversizedResponses(t *testing.T) {
 		switch k {
 		case localInferenceOMLXURLEnv:
 			return "http://192.168.1.99:8000"
-		case localInferenceOllamaURLEnv:
-			return "http://evil.example.com:11434"
 		}
 		return ""
 	}
@@ -191,8 +165,6 @@ func TestLocalInferenceRejectsNonLoopbackAndOversizedResponses(t *testing.T) {
 		switch k {
 		case localInferenceOMLXURLEnv:
 			return bigSrv.URL
-		case localInferenceOllamaURLEnv:
-			return "off"
 		}
 		return ""
 	}
@@ -204,11 +176,11 @@ func TestLocalInferenceRejectsNonLoopbackAndOversizedResponses(t *testing.T) {
 func TestLocalInferenceLowBaselineNeverMarksDegraded(t *testing.T) {
 	tracker := newTGBaselineTracker()
 	// Baseline <= 10 tok/s should not mark degraded even if tg_tps drops > 50%.
-	_, hasBase, deg := tracker.observe("ollama:tiny", 8.0)
+	_, hasBase, deg := tracker.observe("omlx:tiny", 8.0)
 	if hasBase || deg {
 		t.Fatalf("unexpected initial state: hasBase=%v deg=%v", hasBase, deg)
 	}
-	base, hasBase, deg := tracker.observe("ollama:tiny", 2.0)
+	base, hasBase, deg := tracker.observe("omlx:tiny", 2.0)
 	if !hasBase || base != 8.0 || deg {
 		t.Fatalf("low baseline should not degrade: base=%v hasBase=%v deg=%v", base, hasBase, deg)
 	}

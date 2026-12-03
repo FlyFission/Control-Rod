@@ -22,7 +22,6 @@ export const AGENT_MARKS: Readonly<Record<AgentId, AgentMark>> = {
   agy: { src: "/agent-marks/agy.svg", mono: false },
   grok: { src: "/agent-marks/grok.svg", mono: true },
   opencode: { src: "/agent-marks/opencode.svg", mono: true },
-  ollama: { src: "/agent-marks/ollama.svg", mono: true },
 };
 
 export function markOf(id: string): AgentMark | undefined {

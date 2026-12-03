@@ -149,12 +149,12 @@ describe("spoofed checks", () => {
 
   it("refuses a local model on Safety or Material", () => {
     setModelRegistryForTest({
-      models: [{ id: "local-ollama", harness: "codex", names: ["local-ollama"], hosts: ["127.0.0.1:11434"], deciding: false, local: true }],
+      models: [{ id: "local-omlx", harness: "codex", names: ["local-omlx"], hosts: ["127.0.0.1:8000"], deciding: false, local: true }],
     });
     try {
-      const body = baseBody({ effective_endpoint: "127.0.0.1:11434", observed_models: ["local-ollama"], requested_model: "local-ollama" });
-      expect(judgeAttestation(facts(body, { model: "local-ollama", grade: "safety" })).code).toBe("not-deciding");
-      expect(judgeAttestation(facts(body, { model: "local-ollama", grade: "material" })).code).toBe("not-deciding");
+      const body = baseBody({ effective_endpoint: "127.0.0.1:8000", observed_models: ["local-omlx"], requested_model: "local-omlx" });
+      expect(judgeAttestation(facts(body, { model: "local-omlx", grade: "safety" })).code).toBe("not-deciding");
+      expect(judgeAttestation(facts(body, { model: "local-omlx", grade: "material" })).code).toBe("not-deciding");
     } finally {
       setModelRegistryForTest(undefined);
     }

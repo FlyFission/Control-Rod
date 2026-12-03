@@ -1,7 +1,35 @@
 // Electron-builder configuration for Control Rod.
-// macOS unsigned .dmg is built first; Windows, Linux, signing, notarization, and auto-update
+// macOS .dmg first (ad-hoc signed, or Developer ID signed and notarized for releases); Windows, Linux, signing, notarization, and auto-update
 // are structured here as config additions / documented follow-ups (no redesign needed).
 // Patterned on anomalyco/opencode (MIT) desktop packaging layout.
+
+/**
+ * How the macOS app is signed, chosen from the environment so the same config serves everyone.
+ *
+ * - Default (contributors, local builds, pull request builds): ad-hoc signed ("-"). Skipping
+ *   signing entirely (`identity: null`) leaves the Electron binary's original signature broken
+ *   after electron-builder renames it, and Apple Silicon then refuses to open the app as
+ *   "damaged". A build made on your own Mac is not quarantined, so it opens normally; a
+ *   downloaded ad-hoc build needs the one-time "Open Anyway" in System Settings.
+ * - Release builds: when `CSC_LINK` (a base64 .p12 or path) or `CSC_NAME` (a keychain identity) names
+ *   a Developer ID Application certificate, electron-builder signs with it under the hardened
+ *   runtime. It then notarizes and staples when `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
+ *   `APPLE_TEAM_ID` are set (or `APPLE_KEYCHAIN_PROFILE`), so a download opens with no warning.
+ *   No certificate, team id or Apple ID lives in this repository.
+ *
+ * @param {NodeJS.ProcessEnv} env
+ */
+export function macSigning(env = process.env) {
+  const developerId = Boolean(env.CSC_LINK || env.CSC_NAME);
+  if (!developerId) return { identity: "-", hardenedRuntime: false };
+  return {
+    // Left unset so electron-builder takes the certificate from CSC_LINK / CSC_NAME.
+    hardenedRuntime: true,
+    gatekeeperAssess: false,
+    entitlements: "assets/entitlements.mac.plist",
+    entitlementsInherit: "assets/entitlements.mac.plist",
+  };
+}
 
 /** @type {import("electron-builder").Configuration} */
 const config = {
@@ -49,16 +77,9 @@ const config = {
         arch: [process.arch === "x64" ? "x64" : "arm64"],
       },
     ],
-    // Ad-hoc signed ("-"), not Developer ID signed. Skipping signing entirely (`identity: null`)
-    // leaves the Electron binary's original signature broken after electron-builder renames it,
-    // and Apple Silicon then refuses to open the app as "damaged". An ad-hoc signature opens
-    // after the one-time "Open Anyway" step in System Settings, Privacy & Security.
-    // Follow-up (code signing): set a Developer ID identity, enable `hardenedRuntime: true`,
-    // add `entitlements` / `entitlementsInherit` plist files, and set CSC_LINK + CSC_KEY_PASSWORD.
-    identity: "-",
-    hardenedRuntime: false,
-    // Follow-up (notarization): configure `notarize: true` (or an `afterSign` hook) with
-    // APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, and APPLE_TEAM_ID in release CI.
+    // Signing: see macSigning() below. Ad-hoc by default; Developer ID + notarized when the
+    // release build provides a certificate.
+    ...macSigning(),
     extendInfo: {
       NSAppTransportSecurity: {
         NSAllowsArbitraryLoads: false,

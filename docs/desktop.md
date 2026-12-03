@@ -24,13 +24,26 @@ pnpm install --frozen-lockfile
 node scripts/build-desktop.mjs
 ```
 
-The `.dmg` (ad-hoc signed, for the build machine's own architecture) is written to `apps/desktop/release/`. On first open, macOS blocks an app without a Developer ID signature: open **System Settings -> Privacy & Security** and press **Open Anyway**. To run the shell from source instead, fetch Electron's binary once with `node apps/desktop/node_modules/electron/install.js` (pnpm skips its install script), then `pnpm --filter @control-rod/desktop dev`. Use `node scripts/build-desktop.mjs --stage-only` on Linux or macOS to verify runtime staging without running `electron-builder`.
+The `.dmg` (ad-hoc signed, for the build machine's own architecture) is written to `apps/desktop/release/`. A build made on your own Mac is not quarantined, so it opens normally; a copy downloaded from elsewhere needs **System Settings -> Privacy & Security -> Open Anyway** once. To run the shell from source instead, fetch Electron's binary once with `node apps/desktop/node_modules/electron/install.js` (pnpm skips its install script), then `pnpm --filter @control-rod/desktop dev`. Use `node scripts/build-desktop.mjs --stage-only` on Linux or macOS to verify runtime staging without running `electron-builder`.
+
+## Signed releases
+
+`macSigning()` in `apps/desktop/electron-builder.config.mjs` signs ad-hoc unless a Developer ID certificate is given, so nobody needs an Apple account to build. When `CSC_LINK` (a base64 `.p12`) or `CSC_NAME` (a keychain identity) is set, the app is signed with that certificate under the hardened runtime (`assets/entitlements.mac.plist`). When `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` (or `APPLE_KEYCHAIN_PROFILE`) are also set, electron-builder notarizes and staples it, and a downloaded copy opens with no warning.
+
+The `desktop-dmg` workflow builds the `.dmg` on an Apple Silicon and an Intel Mac. On a pull request that touches the desktop build it is ad-hoc signed and kept as a run artifact. When a GitHub release is published, it is built from the release tag, signed and notarized if the repository has these Actions secrets, and attached to the release:
+
+| Secret | What it holds |
+| --- | --- |
+| `MAC_CERT_P12_BASE64` | The Developer ID Application certificate and its private key, exported from Keychain Access as `.p12`, then `base64 -i cert.p12` |
+| `MAC_CERT_PASSWORD` | The password chosen during that export |
+| `APPLE_ID` | The Apple Account email of a member of the developer team |
+| `APPLE_APP_SPECIFIC_PASSWORD` | An app-specific password for that account (account.apple.com, Sign-In and Security) |
+| `APPLE_TEAM_ID` | The team's 10-character id (developer.apple.com, Membership details) |
+
+Without them, the release still gets an ad-hoc signed `.dmg`. Nothing account-specific is stored in the repository.
 
 ## Documented follow-ups
 
-0. **Prebuilt `.dmg` from CI:** a pull request workflow on `macos-15` (Apple Silicon) and `macos-15-intel` that runs `node scripts/build-desktop.mjs` and keeps the `.dmg` as an artifact. It must set `CSC_FOR_PULL_REQUEST=true`, or electron-builder skips even the ad-hoc signature on pull request builds and Apple Silicon reports the app as damaged. It lives under `.github/workflows/`, a trust surface, so it lands in its own pull request with the maintainer's recorded yes.
-
-1. **Apple Developer code signing & notarization:** replace the ad-hoc `mac.identity: "-"` with a Developer ID identity in `apps/desktop/electron-builder.config.mjs`, enable `hardenedRuntime: true`, add entitlements plists, and configure `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` in release CI.
-2. **macOS in-app passkey entitlements:** once code-signed, evaluate Apple's AuthenticationServices/WebAuthn entitlements for in-window Touch ID passkeys; until then, **Control Rod -> Open in Browser** (`Cmd+Shift+O`) opens the same local instance in Safari/Chrome.
-3. **Windows & Linux installers:** `win.target` (`nsis`) and `linux.target` (`AppImage`, `deb`) are already stubbed in `apps/desktop/electron-builder.config.mjs`; add platform runners to the packaging workflow and stage the corresponding `@embedded-postgres` and Go daemon binaries.
-4. **Auto-update:** wire `electron-updater` and `publish: [{ provider: "github" }]` once signed releases are published.
+1. **macOS in-app passkey entitlements:** now that releases can be Developer ID signed, evaluate Apple's AuthenticationServices/WebAuthn entitlements for in-window Touch ID passkeys; until then, **Control Rod -> Open in Browser** (`Cmd+Shift+O`) opens the same local instance in Safari/Chrome.
+2. **Windows & Linux installers:** `win.target` (`nsis`) and `linux.target` (`AppImage`, `deb`) are already stubbed in `apps/desktop/electron-builder.config.mjs`; add platform runners to the `desktop-dmg` workflow and stage the corresponding `@embedded-postgres` and Go daemon binaries.
+3. **Auto-update:** wire `electron-updater` and `publish: [{ provider: "github" }]` on top of the signed releases.

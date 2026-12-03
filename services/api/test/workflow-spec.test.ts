@@ -435,6 +435,9 @@ describe("which stages a run reads", () => {
     expect(specStagesForRole(withCustom, "intake").map((s) => s.id)).toEqual(["research", "brainstorm", "plan"]);
     expect(specStagesForRole(withCustom, "author").map((s) => s.id)).toEqual(["author", "audit"]);
     expect(specStagesForRole(withCustom, "pre-check").map((s) => s.id)).toEqual(["check"]);
+  });
+});
+
 describe("skill conflicts (packs/workflows/skill-jobs.json)", () => {
   const council = { author: "claude", checker: "codex", intake: "claude" };
 

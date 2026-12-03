@@ -101,14 +101,64 @@ def fmt_countdown(iso):
     except Exception:
         return None
 
+LOW_AT = 20
+CRITICAL_AT = 5
+
+def parse_time(iso):
+    try:
+        return datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+def judge_provider(p):
+    """Lowest live window of a provider (GET /control-room/summary carries raw usage windows).
+    A refused window counts as zero; a window that has already reset is skipped."""
+    if p.get("source") == "none":
+        return None, None, "ok"
+    now = datetime.now(timezone.utc)
+    best = None
+    tone = "ok"
+    for w in p.get("windows") or []:
+        used = w.get("used_percent")
+        if not isinstance(used, (int, float)):
+            continue
+        reset = parse_time(w.get("resets_at")) if w.get("resets_at") else None
+        if reset is not None and reset <= now:
+            continue
+        left = 0 if w.get("status") == "rejected" else max(0, min(100, round(100 - used)))
+        wtone = "stuck" if (w.get("status") == "rejected" or left <= CRITICAL_AT) else (
+            "needs" if (left <= LOW_AT or w.get("status") == "warning") else "ok")
+        if wtone == "stuck" or (wtone == "needs" and tone == "ok"):
+            tone = wtone
+        if best is None or left < best[0]:
+            best = (left, w.get("resets_at"))
+    if best is None:
+        return None, None, "ok"
+    return best[0], best[1], tone
+
+def pick_local(report):
+    if not isinstance(report, dict):
+        return None
+    nodes = [n for n in (report.get("nodes") or []) if isinstance(n, dict)]
+    for want in ("online", "degraded"):
+        for n in nodes:
+            if n.get("status") == want:
+                return n
+    return nodes[0] if nodes else None
+
 scram = data.get("scram") or {}
 scram_active = bool(scram.get("active"))
 scram_drill = bool(scram.get("drill"))
 waiting = int(data.get("waiting_on_you") or 0)
 active_runs = int(data.get("active_runs") or 0)
 held_cards = int(data.get("held_cards") or 0)
-lowest = data.get("lowest_reserve")
-local = data.get("local_inference")
+local = pick_local(data.get("local_inference"))
+providers = data.get("providers") or []
+judged = [(p, *judge_provider(p)) for p in providers if isinstance(p, dict)]
+lowest = None
+for p, left, resets, tone in judged:
+    if left is not None and (lowest is None or left < lowest["left_percent"]):
+        lowest = {"provider_id": p.get("id", ""), "left_percent": left, "tone": tone}
 
 parts = ["CR"]
 bar_color = None
@@ -148,25 +198,18 @@ if scram_active:
 else:
     print(f"Shift: {active_runs} active · {held_cards} held · {waiting} waiting on you")
 
-if isinstance(lowest, dict) and lowest.get("ahead_of_pace"):
-    pname = NAMES.get(lowest.get("provider_id", ""), lowest.get("provider_id", ""))
-    print(f"Burn rate ahead of pace ({pname}) | color=#ffb020")
-
-providers = data.get("providers") or []
 print("---")
 print("Fuel reserves | size=11 color=#8b9db0")
 if not providers:
     print("No provider reserves reported | color=#9eb0c4")
 else:
-    for p in providers:
+    for p, left, resets, tone in judged:
         pid = p.get("id", "unknown")
         name = NAMES.get(pid, pid)
-        left = p.get("left_percent")
-        pct_s = f"{round(float(left))}%" if isinstance(left, (int, float)) else "—"
-        cd = fmt_countdown(p.get("resets_at"))
-        paused = " [paused]" if p.get("paused") else ""
+        pct_s = f"{left}%" if isinstance(left, (int, float)) else "—"
+        cd = fmt_countdown(resets)
         suffix = f" (refuels in {cd})" if cd else ""
-        tone = p.get("tone", "ok")
+        paused = ""
         tcolor = " color=#ff6b6b" if tone == "stuck" else (" color=#ffb020" if tone == "needs" else "")
         print(f"{name}: {pct_s}{suffix}{paused} | font=Menlo size=12{tcolor}")
 
@@ -208,10 +251,13 @@ render_with_jq() {
   waiting="$(printf '%s' "$JSON_PAYLOAD" | jq -r '.waiting_on_you // 0')"
   active="$(printf '%s' "$JSON_PAYLOAD" | jq -r '.active_runs // 0')"
   held="$(printf '%s' "$JSON_PAYLOAD" | jq -r '.held_cards // 0')"
-  low_pct="$(printf '%s' "$JSON_PAYLOAD" | jq -r 'if .lowest_reserve.left_percent != null then (.lowest_reserve.left_percent | round | tostring) else "" end')"
-  low_tone="$(printf '%s' "$JSON_PAYLOAD" | jq -r '.lowest_reserve.tone // "ok"')"
-  local_status="$(printf '%s' "$JSON_PAYLOAD" | jq -r '.local_inference.status // ""' | tr '[:upper:]' '[:lower:]')"
-  local_tg="$(printf '%s' "$JSON_PAYLOAD" | jq -r 'if .local_inference.tg_tps != null then (.local_inference.tg_tps | round | tostring) else "" end')"
+  low_pct="$(printf '%s' "$JSON_PAYLOAD" | jq -r 'if .lowest_reserve.remaining_percent != null then (.lowest_reserve.remaining_percent | round | tostring) else "" end')"
+  low_tone="ok"
+  if [ -n "$low_pct" ]; then
+    if [ "$low_pct" -le 5 ] 2>/dev/null; then low_tone="stuck"; elif [ "$low_pct" -le 20 ] 2>/dev/null; then low_tone="needs"; fi
+  fi
+  local_status="$(printf '%s' "$JSON_PAYLOAD" | jq -r '([.local_inference.nodes[]? | select(.status == "online")][0].status) // ""')"
+  local_tg="$(printf '%s' "$JSON_PAYLOAD" | jq -r '([.local_inference.nodes[]? | select(.status == "online")][0].tg_tps) as $t | if $t != null then ($t | round | tostring) else "" end')"
 
   local title="CR"
   local color=""
@@ -259,7 +305,7 @@ render_with_jq() {
   echo "Shift: ${active} active · ${held} held · ${waiting} waiting on you"
   echo "---"
   echo "Fuel reserves | size=11 color=#8b9db0"
-  printf '%s' "$JSON_PAYLOAD" | jq -r '.providers[]? | "\(.id): \(if .left_percent != null then ((.left_percent | round | tostring) + "%") else "—" end)\(if .paused then " [paused]" else "" end) | font=Menlo size=12"'
+  printf '%s' "$JSON_PAYLOAD" | jq -r '.providers[]? | ([.windows[]? | 100 - .used_percent] | min) as $left | "\(.id): \(if .source != "none" and $left != null then (($left | round | tostring) + "%") else "—" end) | font=Menlo size=12"'
   echo "---"
   echo "Open Control Room | href=${CONTROLROD_URL}/control-room"
   echo "Open Inbox (${waiting}) | href=${CONTROLROD_URL}/inbox"

@@ -13,6 +13,7 @@ import {
   type ControlRoomSummary,
   type DesktopNotifier,
 } from "./notifications.js";
+import { normalizeControlRoomSummary } from "./control-room-summary.js";
 
 const mainDir = dirname(fileURLToPath(import.meta.url));
 const desktopPkgDir = resolve(mainDir, "..", "..");
@@ -542,12 +543,7 @@ export class DesktopTrayController {
         this.applySummary(null);
         return this.state;
       }
-      const data = (await res.json()) as ControlRoomSummary;
-      if (!data || typeof data.read_at !== "string" || !data.scram) {
-        this.applySummary(null);
-        return this.state;
-      }
-      this.applySummary(data);
+      this.applySummary(normalizeControlRoomSummary(await res.json()));
       return this.state;
     } catch {
       this.applySummary(null);

@@ -1,10 +1,12 @@
 # Ship: Downloadable, signed macOS app
 
-Release decision: **waiting on the owner's recorded yes for `.github/workflows/desktop-dmg.yml`.**
+Release decision: **owner signed off on `.github/workflows/desktop-dmg.yml`; merge on green CI after review.**
 
 ## Signature
 
-Pending. The question to the sole maintainer names this pull request and `.github/workflows/desktop-dmg.yml`.
+| Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
+| --- | --- | --- | --- | --- | --- |
+| Add `.github/workflows/desktop-dmg.yml` in PR #301 (sole-maintainer sign-off) | "I need one yes from you: reply "yes to PR 301 adding .github/workflows/desktop-dmg.yml". [...] PR: https://github.com/FlyFission/Control-Rod/pull/301" | "Yes" | 2026-12-03 15:50 America/New_York (20:50 UTC) | Ben's project thread with the agent | Recorded by the agent; not the maintainer's signature or initials |
 
 ## Rollback and monitoring
 

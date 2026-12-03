@@ -1,0 +1,108 @@
+{
+  "note": "Which job each known upstream skill does, and what it expects that a Control Rod run does not give it. Two different skills with the same job in one workflow set two rules for one thing (two test-first rules, two review formats), so the workflow editor and the API refuse them. A skill with no job is an add-on that layers onto any workflow. Ours, reviewed like the stage maps; see docs/patterns/skill-conflicts.md.",
+  "jobs": {
+    "interview": "the opening interview that settles what to build",
+    "spec": "the spec document format",
+    "slicing": "how work is cut into packages or tickets",
+    "task-plan": "the task-by-task plan format",
+    "build-loop": "how the author works through the plan",
+    "tdd": "the test-first rule",
+    "debugging": "the root-cause debugging method",
+    "code-review": "the review format and its axes",
+    "verification": "what counts as evidence that work is done",
+    "adr": "how decisions and the glossary are written down",
+    "retro": "the end-of-work retrospective",
+    "adversarial-review": "the fresh-context challenge of each decision",
+    "security-audit": "the vulnerability review method",
+    "context-setup": "how the agent's context is loaded",
+    "skill-router": "which skill applies when",
+    "git-flow": "branching, committing and integrating"
+  },
+  "needs": {
+    "subagents": "starts sub-agents inside the run, which Control Rod does between runs instead (C1)",
+    "live-person": "stops to ask a person mid-run, but runs are one-shot; questions belong in guided preparation (C2)",
+    "remote-git": "commits, pushes, merges or manages worktrees itself, which the daemon and a person's Accept do (C3)",
+    "skill-router": "picks skills on its own, but the stage decides which skills ship (C5)",
+    "installs": "installs tools with npx or similar during the run",
+    "external-network": "fetches pages from the internet during the run"
+  },
+  "packs": {
+    "superpowers": {
+      "upstream": "https://github.com/obra/superpowers",
+      "aliases": ["obra-superpowers"],
+      "skills": {
+        "brainstorming": { "job": "interview" },
+        "writing-plans": { "job": "task-plan" },
+        "subagent-driven-development": { "job": "build-loop" },
+        "executing-plans": { "job": "build-loop" },
+        "test-driven-development": { "job": "tdd" },
+        "systematic-debugging": { "job": "debugging" },
+        "requesting-code-review": { "job": "code-review" },
+        "verification-before-completion": { "job": "verification" },
+        "using-superpowers": { "job": "skill-router", "needs": ["skill-router"] },
+        "dispatching-parallel-agents": { "needs": ["subagents"] },
+        "using-git-worktrees": { "job": "git-flow", "needs": ["remote-git"] },
+        "finishing-a-development-branch": { "job": "git-flow", "needs": ["remote-git"] }
+      }
+    },
+    "pocock": {
+      "upstream": "https://github.com/mattpocock/skills",
+      "aliases": ["mattpocock-skills"],
+      "skills": {
+        "grilling": { "job": "interview" },
+        "grill-me": { "job": "interview" },
+        "grill-with-docs": { "job": "interview" },
+        "to-spec": { "job": "spec" },
+        "to-tickets": { "job": "slicing" },
+        "implement": { "job": "build-loop" },
+        "implement-spec": { "job": "build-loop", "needs": ["subagents"] },
+        "tdd": { "job": "tdd" },
+        "diagnosing-bugs": { "job": "debugging" },
+        "code-review": { "job": "code-review" },
+        "domain-modeling": { "job": "adr" },
+        "retro": { "job": "retro" },
+        "setup-matt-pocock-skills": { "job": "skill-router", "needs": ["skill-router"] },
+        "ask-matt": { "job": "skill-router", "needs": ["skill-router"] }
+      }
+    },
+    "agent-skills": {
+      "upstream": "https://github.com/addyosmani/agent-skills",
+      "aliases": ["addyosmani-agent-skills"],
+      "skills": {
+        "interview-me": { "job": "interview", "needs": ["live-person"] },
+        "idea-refine": { "job": "interview", "needs": ["live-person"] },
+        "spec-driven-development": { "job": "spec" },
+        "planning-and-task-breakdown": { "job": "task-plan" },
+        "incremental-implementation": { "job": "build-loop" },
+        "test-driven-development": { "job": "tdd" },
+        "debugging-and-error-recovery": { "job": "debugging" },
+        "code-review-and-quality": { "job": "code-review" },
+        "documentation-and-adrs": { "job": "adr" },
+        "doubt-driven-development": { "job": "adversarial-review", "needs": ["subagents"] },
+        "context-engineering": { "job": "context-setup" },
+        "using-agent-skills": { "job": "skill-router", "needs": ["skill-router", "live-person"] },
+        "git-workflow-and-versioning": { "job": "git-flow", "needs": ["remote-git"] },
+        "shipping-and-launch": { "needs": ["remote-git"] },
+        "constraint-driven-development": { "needs": ["live-person"] },
+        "source-driven-development": { "needs": ["external-network"] },
+        "browser-testing-with-devtools": { "needs": ["installs"] },
+        "accessibility-engineering": { "needs": ["installs"] },
+        "security-and-hardening": {},
+        "api-and-interface-design": {},
+        "frontend-ui-engineering": {},
+        "performance-optimization": {},
+        "observability-and-instrumentation": {},
+        "deprecation-and-migration": {},
+        "code-simplification": {},
+        "ci-cd-and-automation": {}
+      }
+    },
+    "cloudflare-security": {
+      "upstream": "https://github.com/cloudflare/security-audit-skill",
+      "aliases": ["cloudflare-security-audit-skill"],
+      "skills": {
+        "security-audit": { "job": "security-audit", "needs": ["subagents"], "note": "guidance mode fits a Check stage; only full audit mode starts sub-agents and writes outside the worktree" }
+      }
+    }
+  }
+}

@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadNuclearPack } from "./context-profile.js";
+import { skillJobIssues } from "./skill-jobs.js";
 import { loadWorkflowPacks, type PackWorkflow, type WorkflowPack } from "./workflow.js";
 
 export const WORKFLOW_SPEC_VERSION = "1.0.0" as const;
@@ -551,6 +552,15 @@ function defaultStages(): WorkflowStageSpec[] {
   ];
 }
 
+/**
+ * The skills packs/workflows/pocock-superpowers/workflow.json takes from each parent pack, in any
+ * stage. A test keeps this in step with that file.
+ */
+export const HYBRID_PICKS: Readonly<Record<string, readonly string[]>> = {
+  pocock: ["grilling", "domain-modeling", "to-tickets", "tdd", "diagnosing-bugs", "code-review", "retro"],
+  superpowers: ["writing-plans", "subagent-driven-development", "verification-before-completion"],
+};
+
 const PRESET_NAMES: Record<WorkflowPreset, string> = {
   playbook: "Plain Playbook",
   superpowers: "Superpowers",
@@ -613,10 +623,13 @@ export function buildPresetSpec(
     }),
   ];
 
-  // Populate stages from enabled lanes
+  // Populate stages from enabled lanes. The hybrid takes only the skills its own map picks from each
+  // parent; both parents in full would ship two test-first rules, two review formats and so on.
+  const picks = preset === "pocock-superpowers" ? HYBRID_PICKS : null;
   for (const lane of lanes) {
     if (!lane.enabled) continue;
     for (const entry of lane.skills) {
+      if (picks && lane.kind === "workflow" && !picks[lane.id]?.includes(entry.skill)) continue;
       const target = stageById.get(entry.defaultStage) ?? stageById.get("author")!;
       const block: SkillBlockSpec = {
         id: `${target.id}:${lane.id}:${entry.skill}`,
@@ -977,6 +990,8 @@ export function diffLaneFromUpstream(lane: WorkflowLaneSpec): LaneDiff {
  * - ERROR: Blind checker skill or seat resolves to the same vendor/agent as the Author stage.
  * - ERROR: `contextDepth === "nuclear"` and a required Nuclear lane has `packError` or is missing.
  * - WARNING: Nuclear lane is forked or modified from its native upstream skills.
+ * - ERROR: two different skills do the same job in one workflow (packs/workflows/skill-jobs.json).
+ * - WARNING: a skill expects something a run does not give it (sub-agents, a person mid-run, pushing).
  */
 export function validateWorkflowSpec(spec: WorkflowSpecV1, council?: CouncilSeats): WorkflowValidationResult {
   const errors: WorkflowRuleViolation[] = [];
@@ -1114,6 +1129,18 @@ export function validateWorkflowSpec(spec: WorkflowSpecV1, council?: CouncilSeat
         message: `Nuclear lane "${lane.name}" has been modified from upstream${parts.length ? ` (${parts.join("; ")})` : " (forked)"}. This modification will be recorded on every run.`,
       });
     }
+  }
+
+  // 5. Skill conflicts: one skill per job (test-first rule, review format, plan format, ...) across the workflow.
+  for (const issue of skillJobIssues(spec.stages, spec.lanes)) {
+    const violation: WorkflowRuleViolation = {
+      code: issue.code,
+      severity: issue.severity,
+      message: issue.message,
+      ...(issue.stageId ? { stageId: issue.stageId } : {}),
+      ...(issue.blockIds.length === 1 ? { blockId: issue.blockIds[0]! } : {}),
+    };
+    (issue.severity === "error" ? errors : warnings).push(violation);
   }
 
   return { valid: errors.length === 0, errors, warnings };

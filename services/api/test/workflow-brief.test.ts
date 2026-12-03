@@ -486,6 +486,26 @@ describe("a workflow picked for one card", () => {
     }
   });
 
+  it("does not start a run whose stage names a skill the add-on pack does not ship", async () => {
+    const id = await releasedPackage("ADDON2");
+    const org = await orgOf("package", id);
+    const spec = { ...buildPresetSpec("pocock", "light", buildCatalog(root)), name: "Missing add-on skill" };
+    spec.stages.find((s) => s.id === "author")!.skills.push({ id: "author:cloudflare-security:gone", packId: "cloudflare-security", skill: "gone" });
+    await h.admin.query(
+      `insert into workflow_specs (scope_kind, scope_id, org_id, schema_version, body) values ('default', 'default', $1, $2, $3)
+       on conflict (org_id, scope_kind, scope_id) do update set body = excluded.body`,
+      [org, spec.schema_version, spec],
+    );
+    try {
+      await claim();
+      const run = (await h.db.query<{ status: string; body: { error?: string } }>("select status, body from runs where package_id = $1 and role = 'author'", [id])).rows[0]!;
+      expect(run.status).toBe("failed");
+      expect(run.body.error).toMatch(/stage skill cloudflare-security:gone is not in the cloudflare-security add-on pack/);
+    } finally {
+      await h.admin.query("delete from workflow_specs where org_id = $1 and scope_kind = 'default'", [org]);
+    }
+  });
+
   it("counts the card's Workflow switch as the card's own choice, and a cleared switch as none", async () => {
     const { ids } = await intake("Make SWITCH1", [draft("SWITCH1")]);
     const id = ids[0]!;

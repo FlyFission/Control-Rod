@@ -1,5 +1,5 @@
 {
-  "note": "Which job each known upstream skill does, and what it expects that a Control Rod run does not give it. Two different skills with the same job in one workflow set two rules for one thing (two test-first rules, two review formats), so the workflow editor and the API refuse them. A skill with no job is an add-on that layers onto any workflow. Ours, reviewed like the stage maps; see docs/patterns/skill-conflicts.md.",
+  "note": "Which job each known upstream skill does, and what it expects that a Control Rod run does not give it. Two different skills with the same job in one workflow set two rules for one job, such as two test-first rules or two review formats, so the workflow editor and the API refuse them. A skill with no job is an add-on that layers onto any workflow. Ours, reviewed like the stage maps; see docs/patterns/skill-conflicts.md.",
   "jobs": {
     "interview": "the opening interview that settles what to build",
     "spec": "the spec document format",

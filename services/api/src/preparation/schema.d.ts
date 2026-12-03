@@ -1777,7 +1777,7 @@ export interface components {
             href: components["schemas"]["AttentionTarget"];
         };
         AgentSeat: {
-            /** @description A runtime id as the daemon names it (claude, codex, grok, opencode, agy, ollama). */
+            /** @description A runtime id as the daemon names it (claude, codex, grok, opencode, agy). */
             runtime: string;
             /** @description False benches the agent: no new run is offered to it. Benching never makes a checker the author's runtime. */
             seated: boolean;
@@ -3521,10 +3521,10 @@ export interface components {
             status: "ok";
             version: string;
         };
-        /** @description One local inference node probe (oMLX / Ollama / OpenAI-compatible localhost). */
+        /** @description One local inference node probe (oMLX / OpenAI-compatible localhost). */
         LocalInferenceNode: {
             /** @enum {string} */
-            engine: "omlx" | "ollama" | "openai-compat";
+            engine: "omlx" | "openai-compat";
             /** @enum {string} */
             status: "online" | "degraded" | "offline";
             model_id?: string;

@@ -30,8 +30,7 @@ export type CliEcosystemId =
   | "cursor"
   | "copilot"
   | "aider"
-  | "cline"
-  | "ollama";
+  | "cline";
 export type ReasoningLevel =
   | "default"
   | "off"
@@ -251,25 +250,6 @@ export const CLI_ECOSYSTEMS: readonly CliEcosystem[] = [
     modelDefaultReasoning: {
       "claude-sonnet-4-5": "medium",
       "deepseek-r1": "medium",
-    },
-  },
-  {
-    id: "ollama",
-    label: "Ollama Local",
-    cliCommand: "ollama",
-    runnable: false,
-    models: ["qwen2.5-coder:32b", "deepseek-r1:32b", "llama3.3:70b"],
-    reasoningLevels: ["off", "low", "medium", "high"],
-    modelReasoningLevels: {
-      "qwen2.5-coder:32b": ["off", "low", "medium", "high"],
-      "deepseek-r1:32b": ["low", "medium", "high"],
-      "llama3.3:70b": ["off"],
-    },
-    defaultModel: "qwen2.5-coder:32b",
-    defaultReasoning: "off",
-    modelDefaultReasoning: {
-      "deepseek-r1:32b": "medium",
-      "llama3.3:70b": "off",
     },
   },
 ];

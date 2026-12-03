@@ -205,7 +205,7 @@ describe("usage limits", () => {
               raw_prompt: secret,
             },
             {
-              engine: "ollama",
+              engine: "openai-compat",
               status: "degraded",
               model_id: "bad model name with spaces",
               tg_tps: -5,
@@ -250,7 +250,7 @@ describe("usage limits", () => {
           observed_at: "2026-11-28T09:59:55.000Z",
         },
         {
-          engine: "ollama",
+          engine: "openai-compat",
           status: "degraded",
         },
       ],

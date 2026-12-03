@@ -41,10 +41,11 @@ describe("WorkflowEditor", () => {
       />,
     );
 
-    // All 6 stages rendered with Coming soon markers on unbuilt stages & unrunnable agents
+    // All 6 stages rendered with Coming soon markers on unbuilt stages & unrunnable agents (OpenCode)
     const stageNodes = () => [...container.querySelectorAll<HTMLElement>("[data-stage-id]")].map((el) => el.dataset.stageId);
     expect(stageNodes()).toEqual(["brainstorm", "plan", "author", "check", "review", "ship"]);
-    expect(screen.getAllByText("Coming soon").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Coming soon").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTitle("OpenCode — Coming soon")).toBeTruthy();
     expect(screen.getByText("No fallback · blind")).toBeTruthy();
 
     // Keyboard stage reorder: move Plan earlier -> Plan comes before Brainstorm

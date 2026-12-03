@@ -28,8 +28,8 @@ var ErrCheckUsage = errors.New("invalid check configuration")
 // vendorFamilies is the one vendor-family table, the "families" object in models.json. The
 // control plane reads the same file and passes the table to the kernel with every pre-check,
 // so the daemon, the API and the kernel judge checker independence from one list. OpenCode
-// and Ollama are absent on purpose: either can serve any vendor's model, so the runtime name
-// alone does not identify a vendor family. A registry that does not load leaves the table
+// is absent on purpose: it can serve any vendor's model, so the runtime name alone does not
+// identify a vendor family. A registry that does not load leaves the table
 // empty, and every family check then fails closed.
 func vendorFamilies() map[string]string {
 	r, err := DefaultModels()

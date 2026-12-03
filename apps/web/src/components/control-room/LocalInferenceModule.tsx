@@ -8,7 +8,6 @@ export interface LocalInferenceModuleProps {
 
 const ENGINE_LABELS: Record<LocalInferenceNode["engine"], string> = {
   omlx: "oMLX",
-  ollama: "Ollama",
   "openai-compat": "OpenAI-compatible",
 };
 
@@ -53,7 +52,7 @@ function nodeDiagnostics(n: LocalInferenceNode): string[] {
 }
 
 /**
- * "On-Site Generator" instrument for oMLX / Ollama / localhost OpenAI-compatible nodes:
+ * "On-Site Generator" instrument for oMLX / localhost OpenAI-compatible nodes:
  * loaded model, decode TG tok/s, prefill PP tok/s, TTFT, KV/prefix cache hit %, active streams,
  * memory footprint, degradation lamp, and measured-only token-rate optimization hints.
  */
@@ -65,7 +64,7 @@ export function LocalInferenceModule({ report, now }: LocalInferenceModuleProps)
       <div className="cr-local-empty">
         <p className="cr-local-empty-title">No on-site generator detected</p>
         <p className="muted small">
-          Start oMLX or Ollama on localhost to monitor decode throughput (tok/s), KV prefix cache hits, and offload headroom here.
+          Start oMLX on localhost to monitor decode throughput (tok/s), KV prefix cache hits, and offload headroom here.
         </p>
       </div>
     );

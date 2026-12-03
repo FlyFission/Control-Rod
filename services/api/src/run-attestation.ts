@@ -49,14 +49,13 @@ export function harnessName(provider: string): string {
   if (p === "xai" || p === "grok" || p === "grok-cli") return "grok";
   if (p === "opencode") return "opencode";
   if (p === "agy" || p === "antigravity" || p === "gemini-cli") return "agy";
-  if (p === "ollama" || p === "local-ollama") return "ollama";
   return p;
 }
 
 export function countedProvider(provider: unknown): boolean {
   const n = harnessName(String(provider ?? ""));
-  // OpenCode and Ollama are named above but not counted: they have no registered models and the
-  // daemon does not start them yet, so a pre-check on one cannot count. Antigravity and Grok CLI
+  // OpenCode is named above but not counted: it has no registered models and the daemon does not
+  // start it yet, so a pre-check on it cannot count. Any provider not named here never counts. Antigravity and Grok CLI
   // count with the models models.json registers for them (change records agy-seat, grok-seat).
   return n === "claude" || n === "codex" || n === "agy" || n === "grok";
 }

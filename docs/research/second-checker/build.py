@@ -338,7 +338,7 @@ def build_council_loop_svg() -> str:
         f'<text x="54" y="392" font-family="{MONO}" font-size="11" font-weight="600" fill="{MUTED}">SEATS TODAY:</text>',
         f'<text x="148" y="392" font-family="{MONO}" font-size="11" fill="{DONE}">Claude Code ● Runnable</text>',
         f'<text x="312" y="392" font-family="{MONO}" font-size="11" fill="{DONE}">Codex CLI ● Runnable</text>',
-        f'<text x="468" y="392" font-family="{MONO}" font-size="11" fill="{MUTED}">Antigravity · Grok · OpenCode · Ollama ○ Detected (held until sandboxed)</text>',
+        f'<text x="468" y="392" font-family="{MONO}" font-size="11" fill="{MUTED}">Antigravity · Grok · OpenCode ○ Detected (held until sandboxed)</text>',
         f'<rect x="974" y="356" width="94" height="38" rx="4" fill="#2b0d12" stroke="{STUCK}"/>',
         f'<text x="1021" y="379" text-anchor="middle" font-family="{MONO}" font-size="12" font-weight="700" fill="{STUCK}">SCRAM</text>',
         "</svg>",

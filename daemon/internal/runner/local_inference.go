@@ -17,15 +17,13 @@ import (
 	"time"
 )
 
-// Read-only local inference probe for oMLX and Ollama (spec/api.tsp LocalInferenceReport).
+// Read-only local inference probe for oMLX (spec/api.tsp LocalInferenceReport).
 // Strictly loopback-only (127.0.0.1 / ::1 / localhost), 2s HTTP timeout, 256 KiB cap, zero
 // tokens or Authorization headers, and only numeric diagnostics + validated model IDs are kept.
 
 const (
-	localInferenceOMLXURLEnv    = "CONTROLROD_OMLX_URL"
-	localInferenceOllamaURLEnv  = "CONTROLROD_OLLAMA_URL"
-	localInferenceDefaultOMLX   = "http://127.0.0.1:8000"
-	localInferenceDefaultOllama = PinnedOllamaHost // http://127.0.0.1:11434
+	localInferenceOMLXURLEnv  = "CONTROLROD_OMLX_URL"
+	localInferenceDefaultOMLX = "http://127.0.0.1:8000"
 
 	localInferenceTimeout      = 2 * time.Second
 	localInferenceMaxBytes     = 256 << 10 // 256 KiB
@@ -245,18 +243,6 @@ func (p *localInferenceProber) probeOnce(ctx context.Context) *LocalInferenceRep
 		}
 	}
 
-	ollamaRaw := strings.TrimSpace(p.getenv(localInferenceOllamaURLEnv))
-	if ollamaRaw == "" {
-		ollamaRaw = localInferenceDefaultOllama
-	}
-	if !strings.EqualFold(ollamaRaw, "off") {
-		if base, err := validateLoopbackURL(ollamaRaw); err == nil {
-			if n, ok := p.probeOllama(ctx, base, now); ok {
-				nodes = append(nodes, n...)
-			}
-		}
-	}
-
 	if len(nodes) == 0 {
 		return nil
 	}
@@ -372,64 +358,6 @@ func (p *localInferenceProber) probeOMLX(ctx context.Context, base string, now t
 
 	p.applyBaseline(&node)
 	return []LocalInferenceNode{node}, true
-}
-
-// ollamaPSResp decodes only model name and numeric VRAM/size fields from Ollama /api/ps.
-type ollamaPSResp struct {
-	Models []struct {
-		Name       string   `json:"name"`
-		Model      string   `json:"model"`
-		Size       float64  `json:"size"`
-		SizeVRAM   float64  `json:"size_vram"`
-		EvalRate   *float64 `json:"tg_tps"`
-		PromptRate *float64 `json:"pp_tps"`
-	} `json:"models"`
-}
-
-func (p *localInferenceProber) probeOllama(ctx context.Context, base string, now time.Time) ([]LocalInferenceNode, bool) {
-	body, code, err := p.fetchJSON(ctx, base+"/api/ps")
-	if err != nil || code < 200 || code >= 300 {
-		return nil, false
-	}
-	var ps ollamaPSResp
-	if json.Unmarshal(body, &ps) != nil {
-		return nil, false
-	}
-	if len(ps.Models) == 0 {
-		return []LocalInferenceNode{{
-			Engine:     "ollama",
-			Status:     "online",
-			ObservedAt: now.Format(time.RFC3339),
-		}}, true
-	}
-	var nodes []LocalInferenceNode
-	for _, m := range ps.Models {
-		if len(nodes) >= localInferenceMaxNodes {
-			break
-		}
-		node := LocalInferenceNode{
-			Engine:     "ollama",
-			Status:     "online",
-			ObservedAt: now.Format(time.RFC3339),
-		}
-		if id := cleanLocalModelID(m.Name); id != "" {
-			node.ModelID = id
-		} else if id := cleanLocalModelID(m.Model); id != "" {
-			node.ModelID = id
-		}
-		memBytes := m.SizeVRAM
-		if memBytes <= 0 {
-			memBytes = m.Size
-		}
-		if memBytes > 0 && !math.IsNaN(memBytes) && !math.IsInf(memBytes, 0) {
-			node.MemoryMB = nonNegFloatPtr(memBytes / (1024 * 1024))
-		}
-		node.TGTps = firstNonNegFloat(m.EvalRate)
-		node.PPTps = firstNonNegFloat(m.PromptRate)
-		p.applyBaseline(&node)
-		nodes = append(nodes, node)
-	}
-	return nodes, true
 }
 
 func (p *localInferenceProber) applyBaseline(node *LocalInferenceNode) {

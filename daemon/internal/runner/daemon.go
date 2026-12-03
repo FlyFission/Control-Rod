@@ -1106,7 +1106,7 @@ func runtimeProviderHosts(runtime string) []string {
 // authorEgressHosts returns the host:port allowlist for an author egress filter.
 // When a sandbox policy is present, its AllowedHosts are combined with the
 // runtime's own model-provider endpoint hosts (without mutating the policy).
-// When sandbox is nil, local Ollama defaults are included alongside any provider hosts.
+// When sandbox is nil, only the provider and sign-in hosts are allowed.
 func authorEgressHosts(runtime string, sandbox *SandboxPolicy) []string {
 	seen := map[string]bool{}
 	var hosts []string
@@ -1126,10 +1126,6 @@ func authorEgressHosts(runtime string, sandbox *SandboxPolicy) []string {
 	}
 	if sandbox != nil {
 		for _, h := range sandbox.AllowedHosts {
-			add(h)
-		}
-	} else {
-		for _, h := range []string{"127.0.0.1:11434", "localhost:11434"} {
 			add(h)
 		}
 	}

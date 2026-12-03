@@ -284,7 +284,7 @@ export interface CouncilReadiness {
   totalFamilies: number;
   /** Whether two independent vendor families are available (required for independent author/checker verification). */
   independentReady: boolean;
-  /** Whether an on-site local generator (oMLX / Ollama) is online. */
+  /** Whether an on-site local generator (oMLX) is online. */
   localOnline: boolean;
   /** Plain-English summary of council readiness. */
   summary: string;

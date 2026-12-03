@@ -21,9 +21,11 @@ import {
   serializeWorkflowSpec,
   syncStageSkillsFromLaneUpdate,
   validateWorkflowSpec,
+  withCatalogLanes,
   type RepoFetcher,
   type WorkflowLaneSpec,
 } from "../src/workflow-spec.js";
+import { loadAddonPack } from "../src/workflow.js";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 
@@ -43,7 +45,7 @@ afterEach(() => {
 describe("buildCatalog & buildPresetSpec", () => {
   it("loads built-in workflow and context packs with real commits and SHA-256 digests", () => {
     const catalog = buildCatalog(REPO_ROOT);
-    expect(catalog.workflowLanes.map((l) => l.id)).toEqual(["superpowers", "pocock"]);
+    expect(catalog.workflowLanes.map((l) => l.id)).toEqual(["superpowers", "pocock", "agent-skills", "cloudflare-security"]);
     expect(catalog.contextLanes.map((l) => l.id)).toEqual(["light", "nuclear-grade"]);
 
     const sp = catalog.workflowLanes.find((l) => l.id === "superpowers")!;
@@ -530,5 +532,48 @@ describe("skill conflicts (packs/workflows/skill-jobs.json)", () => {
         for (const n of e.needs ?? []) expect(table.needs[n], `${pack}:${skill} need ${n}`).toBeDefined();
       }
     }
+  });
+});
+
+describe("add-on packs (agent-skills, cloudflare-security)", () => {
+  it("offers each as a switched-off lane of verified skills that no preset places", () => {
+    const catalog = buildCatalog(REPO_ROOT);
+    for (const id of ["agent-skills", "cloudflare-security"]) {
+      const lane = catalog.workflowLanes.find((l) => l.id === id)!;
+      expect(lane.packError, id).toBeNull();
+      expect(lane.enabled).toBe(false);
+      expect(lane.source.commit).toMatch(/^[0-9a-f]{40}$/);
+      expect(lane.source.license).toBe("MIT");
+    }
+    const addy = catalog.workflowLanes.find((l) => l.id === "agent-skills")!;
+    expect(addy.skills.find((e) => e.skill === "security-and-hardening")?.defaultStage).toBe("author");
+    const cf = catalog.workflowLanes.find((l) => l.id === "cloudflare-security")!;
+    expect(cf.skills.map((e) => [e.skill, e.defaultStage])).toEqual([["security-audit", "check"]]);
+    for (const preset of ["superpowers", "pocock", "pocock-superpowers"] as const) {
+      const blocks = buildPresetSpec(preset, "light", catalog).stages.flatMap((s) => s.skills);
+      expect(blocks.some((b) => b.packId === "agent-skills" || b.packId === "cloudflare-security"), preset).toBe(false);
+    }
+  });
+
+  it("ships Markdown only, each file checked against its manifest digest", () => {
+    const pack = loadAddonPack(join(REPO_ROOT, "packs", "workflows"), "cloudflare-security")!;
+    const names = pack.skills["security-audit"]!.map((f) => f.name);
+    expect(names).toContain("SKILL.md");
+    expect(names.every((n) => n.endsWith(".md"))).toBe(true);
+
+    const scratch = makeScratchRepo();
+    writeFileSync(join(scratch, "packs/workflows/cloudflare-security/reference/security-audit/SKILL.md"), "tampered\n");
+    expect(() => loadAddonPack(join(scratch, "packs", "workflows"), "cloudflare-security")).toThrow(/manifest digest/);
+    expect(buildCatalog(scratch).workflowLanes.find((l) => l.id === "cloudflare-security")?.packError).toMatch(/manifest digest/);
+  });
+
+  it("offers lanes a saved spec predates without touching its stages", () => {
+    const catalog = buildCatalog(REPO_ROOT);
+    const saved = buildPresetSpec("superpowers", "light", catalog);
+    saved.lanes = saved.lanes.filter((l) => l.id !== "agent-skills" && l.id !== "cloudflare-security");
+    const offered = withCatalogLanes(saved, catalog);
+    expect(offered.lanes.filter((l) => l.id === "agent-skills" || l.id === "cloudflare-security").map((l) => l.enabled)).toEqual([false, false]);
+    expect(offered.stages).toEqual(saved.stages);
+    expect(withCatalogLanes(offered, catalog)).toBe(offered);
   });
 });

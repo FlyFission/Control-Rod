@@ -1,6 +1,6 @@
 # Skill conflicts: one skill per job, add-ons on top
 
-> **Provenance.** Source-level reading on 2026-12-03 of every `SKILL.md` in [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) at `e997ac5b9a74eab332d5e9793bb38a38c8cfdd74` (MIT, 26 skills) and of [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) at `c1c8a8c1471069fb0e188eeaff69b8e8db6564a8` (MIT, one skill and 13 companion guides), set against the Superpowers and Pocock packs in [skill-workflows.md](skill-workflows.md). Ideas only, in our own words. Nothing from either source is vendored yet.
+> **Provenance.** Source-level reading on 2026-12-03 of every `SKILL.md` in [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) at `e997ac5b9a74eab332d5e9793bb38a38c8cfdd74` (MIT, 26 skills) and of [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) at `c1c8a8c1471069fb0e188eeaff69b8e8db6564a8` (MIT, one skill and 13 companion guides), set against the Superpowers and Pocock packs in [skill-workflows.md](skill-workflows.md). Ideas only, in our own words. Both now ship as add-on packs (below).
 
 ## The rule
 
@@ -39,6 +39,8 @@ Security is the first add-on lane: agent-skills' **security-and-hardening** at A
 
 Cloudflare's skill has two modes. Guidance mode, a focused review using only the parts that apply, fits a one-shot Check run. Full audit mode starts hunter and verifier sub-agents, writes to a directory outside the worktree and runs its own validators in an OS sandbox; that waits for its own run role. Its Markdown is about 183 KB, so a stage should ship `SKILL.md` and only the companion guides it names.
 
-## Next: shipping the packs
+## Shipped as add-on packs
 
-Pinning either source as a shipped pack goes through `scripts/generate-workflow-packs.mjs`, whose pack list is fixed, and adding either as a selectable workflow changes the workflow list in `spec/`. Both are trust surfaces and need the owner's signature. Until then, both can be added in the editor with Import URL, and this check applies to them.
+Both sources ship as pinned add-on packs, `packs/workflows/agent-skills/` and `packs/workflows/cloudflare-security/` (see [the packs README](../../packs/workflows/README.md)). They have no stage map: the editor offers them as switched-off lanes, a person drags skills onto any workflow, and a run ships the files of the skills its stage names, each checked against its manifest digest. Only Markdown ships, so agent-skills' helper scripts and Cloudflare's validators stay upstream. A lane added with Import URL, by contrast, ships only a pointer to the skill, not its text.
+
+Making Agent Skills a selectable workflow of its own would change the workflow list in `spec/` and was not taken.

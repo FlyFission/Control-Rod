@@ -4,6 +4,7 @@ import { api, explain } from "../../api/client.js";
 import type { PackageView, WorkPackage } from "../../api/types.js";
 import { sessionGeneration } from "../../lib/session.js";
 import { WORKFLOWS, WORKFLOW_DESCRIPTION, WORKFLOW_LABEL, type Workflow, resolveWorkflow } from "../../lib/workflow.js";
+import { useWorkflowInForce } from "../../lib/workflowInForce.js";
 
 interface WorkflowSwitchProps {
   pkg: WorkPackage;
@@ -19,6 +20,10 @@ interface WorkflowSwitchProps {
 export function WorkflowSwitch({ pkg, view, projectDefault }: WorkflowSwitchProps) {
   const qc = useQueryClient();
   const wf = resolveWorkflow(pkg, projectDefault);
+  // A workflow saved on the Workflow page for the card's project (or for every project) is what the card
+  // follows unless a person picks one for it here or in New change; that pick wins.
+  const inForce = useWorkflowInForce(pkg.project || null);
+  const saved = inForce.data?.saved ? inForce.data : null;
   const save = useMutation({
     // An empty choice clears the card's own value, so the package follows its project's default again.
     mutationFn: (workflow: Workflow | "") => {
@@ -62,7 +67,7 @@ export function WorkflowSwitch({ pkg, view, projectDefault }: WorkflowSwitchProp
             if (next !== (pkg.workflow ?? "")) save.mutate(next);
           }}
         >
-          <option value="">Project default ({WORKFLOW_LABEL[projectDefault ?? "playbook"]})</option>
+          <option value="">{saved ? `Saved workflow (${saved.name})` : `Project default (${WORKFLOW_LABEL[projectDefault ?? "playbook"]})`}</option>
           {WORKFLOWS.map((w) => (
             <option key={w} value={w}>
               {WORKFLOW_LABEL[w]}
@@ -76,6 +81,9 @@ export function WorkflowSwitch({ pkg, view, projectDefault }: WorkflowSwitchProp
       <p id={descId} className="small muted bd-ctx-note">
         {WORKFLOW_DESCRIPTION[wf.workflow]}
         {wf.reason ? ` ${wf.reason}.` : ""}
+        {saved
+          ? ` Saved workflow in force: ${saved.name}, ${saved.from}. A workflow picked for this card, here or in New change, is used instead.`
+          : ""}
       </p>
       {note && (
         <p id={noteId} className="small muted bd-ctx-note">

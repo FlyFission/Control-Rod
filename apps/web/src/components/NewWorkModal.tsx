@@ -116,8 +116,8 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
   const [prefillProjectId, setPrefillProjectId] = useState<string | null | undefined>(undefined);
   const activeProject =
     prefillProjectId === undefined ? sidebarProject : (allProjects.find((p) => p.id === prefillProjectId) ?? null);
-  // A workflow saved on the Workflow page (for this project, or the default for every project) is what
-  // runs follow, ahead of a per-card choice, so the choice is shown as taken rather than offered.
+  // A workflow saved on the Workflow page (for this project, or the default for every project) is what a
+  // card follows unless one is picked for it here; a pick for this card wins.
   const workflowInForce = useWorkflowInForce(activeProject?.id ?? null, open);
   const savedWorkflow = workflowInForce.data?.saved ? workflowInForce.data : null;
   const [pinnedFields, setPinnedFields] = useState(false);
@@ -463,7 +463,7 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
         repo ? `[repo:${repo}]` : null,
         repo ? `[branch:${cardBranch}]` : null,
         repo ? `[outfall:${repoStrategy}]` : null,
-        workflow && !savedWorkflow ? `[workflow:${workflow}]` : null,
+        workflow ? `[workflow:${workflow}]` : null,
         `[stage:${stage}]`,
         `[purpose:${purpose}]`,
         discipline && discipline !== "Unspecified" ? `[discipline:${discipline}]` : null,
@@ -781,8 +781,8 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
                 </label>
                 <div className="field">
                   <label htmlFor="new-work-workflow"><span>Workflow</span></label>
-                  <select id="new-work-workflow" value={savedWorkflow ? "" : workflow} disabled={Boolean(savedWorkflow)} onChange={(e) => setWorkflow(e.target.value as Workflow | "")} aria-describedby="new-work-workflow-help">
-                    <option value="">{savedWorkflow ? `${savedWorkflow.name} (saved on Workflow)` : "Project default"}</option>
+                  <select id="new-work-workflow" value={workflow} onChange={(e) => setWorkflow(e.target.value as Workflow | "")} aria-describedby="new-work-workflow-help">
+                    <option value="">{savedWorkflow ? `Saved workflow: ${savedWorkflow.name}` : "Project default"}</option>
                     {WORKFLOWS.map((w) => (
                       <option key={w} value={w}>
                         {WORKFLOW_LABEL[w]}
@@ -790,10 +790,10 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
                     ))}
                   </select>
                   <span id="new-work-workflow-help" className="small muted">
-                    {savedWorkflow
-                      ? `This card follows ${savedWorkflow.name}, ${savedWorkflow.from}. Change it on the Workflow page.`
-                      : workflow
-                        ? WORKFLOW_DESCRIPTION[workflow]
+                    {workflow
+                      ? `${WORKFLOW_DESCRIPTION[workflow]}${savedWorkflow ? ` Picked for this card, so it is used instead of ${savedWorkflow.name}.` : ""}`
+                      : savedWorkflow
+                        ? `This card follows ${savedWorkflow.name}, ${savedWorkflow.from}. Pick another here to use it for this card only.`
                         : "The project's workflow, else Playbook. Save a workflow on the Workflow page to make it the one every card follows."}
                   </span>
                 </div>

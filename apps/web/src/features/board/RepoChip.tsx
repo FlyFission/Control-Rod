@@ -102,7 +102,7 @@ export function RepoChip({ repos, value, onChange, disabled, title }: RepoChipPr
         ref={chip}
         type="button"
         className="bd-chip-btn"
-        aria-label={current ? `Repository: ${current.name}. Change` : "Repository: none chosen. Choose one"}
+        aria-label={current ? `Repository: ${current.name}. Change` : "Choose a repository (none chosen yet)"}
         aria-haspopup="listbox"
         aria-expanded={open}
         disabled={disabled}

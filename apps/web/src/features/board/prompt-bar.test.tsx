@@ -399,7 +399,7 @@ describe("PromptBar: the same-named repo, the remembered repo, focus and mode", 
     const { prompts } = setup();
     window.localStorage.setItem("cr.prompt.repo", "/unplugged/app");
     await renderPage(<PromptBar />);
-    await screen.findByRole("button", { name: "Repository: none chosen. Choose one" });
+    await screen.findByRole("button", { name: "Choose a repository (none chosen yet)" });
     expect(screen.getByText("Choose a repository")).toBeTruthy();
     const box = screen.getByRole("textbox", { name: "What should it do?" });
     await userEvent.setup().type(box, "hello{Enter}");
@@ -498,7 +498,7 @@ describe("PromptBar: follows the project selected in the sidebar", () => {
     window.localStorage.setItem("cr.prompt.repo", "/r/alpha");
     withProjects("prj_c");
     await renderPage(bar);
-    await screen.findByRole("button", { name: "Repository: none chosen. Choose one" });
+    await screen.findByRole("button", { name: "Choose a repository (none chosen yet)" });
     await userEvent.setup().type(screen.getByRole("textbox", { name: "What should it do?" }), "hello{Enter}");
     expect(prompts).toHaveLength(0);
   });
@@ -515,7 +515,7 @@ describe("PromptBar: follows the project selected in the sidebar", () => {
     act(() => selectProject("ben", "prj_a"));
     expect(await screen.findByRole("button", { name: /Repository: alpha/ })).toBeTruthy();
     act(() => selectProject("ben", "prj_c"));
-    expect(await screen.findByRole("button", { name: "Repository: none chosen. Choose one" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Choose a repository (none chosen yet)" })).toBeTruthy();
     act(() => selectProject("ben", "prj_b"));
     expect(await screen.findByRole("button", { name: /Repository: alpha/ })).toBeTruthy();
   });

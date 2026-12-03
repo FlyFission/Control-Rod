@@ -15,7 +15,7 @@ Release decision: **pending**. The owner signed the trust-surface files (Signatu
 | Question | "Should I count your yes as sign-off for the trust-surface changes in PR #285 as it stands now: `daemon/internal/runner/` (removing the Ollama adapter, the Ollama probe and the Ollama egress defaults) and `spec/` (dropping `ollama` from the local engine list, plus the regenerated `openapi.json`)?" |
 | Answer | "yes" |
 | When and where | 2026-12-02 20:41 America/New_York (2026-12-03 01:41 UTC), Ben Huffer's chat with the agent. |
-| Head when asked | `90cc3cda04ea`. Only this signature-recording commit follows. Any other change to a trust-surface file re-opens the question. |
+| Head when asked | `90cc3cda04ea`. Only the readme-shots workflow's screenshot commit (`6648341`, PNGs under `docs/assets/readme/app/`) and this signature-recording commit follow; neither touches a trust-surface file. Any other change to a trust-surface file re-opens the question. |
 | Recorded by | The authoring agent (Claude), from the owner's own words once given. No signature or initials are typed for Ben Huffer. |
 ## Required links
 

@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within, fireEvent } from "@testing-library/react";
+import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import { server } from "../../test/server.js";
 import { renderPage } from "../../test/render.js";
-import type { LocalRepo } from "../../api/types.js";
+import type { LocalRepo, WorkspaceProject } from "../../api/types.js";
+import { WorkspaceProjectUser, hydrateServerProjects, selectProject } from "../../lib/projects.js";
 import { browserPasskeys } from "../../lib/decide.js";
 import { NewWorkContext } from "../../lib/newWork.js";
 import { NewWorkModal } from "../../components/NewWorkModal.js";
@@ -451,5 +452,71 @@ describe("PromptBar: the same-named repo, the remembered repo, focus and mode", 
     await user.click(await screen.findByRole("button", { name: "Make project and start" }));
     await waitFor(() => expect(created).toHaveLength(1));
     expect((created[0] as { payload: { mode: string } }).payload.mode).toBe("capital-projects");
+  });
+});
+
+describe("PromptBar: follows the project selected in the sidebar", () => {
+  const project = (id: string, name: string, repo: string): WorkspaceProject => ({
+    id,
+    name,
+    mode: "software",
+    status: "active",
+    repo,
+    repoStrategy: "worktree",
+    workspaceRoot: "/r",
+    lane: "internal",
+    author: { ecosystem: "claude" },
+    checker: { ecosystem: "codex" },
+    createdAt: "2026-12-01T00:00:00Z",
+  } as WorkspaceProject);
+
+  function withProjects(active: string | null) {
+    hydrateServerProjects("ben", [project("prj_a", "Alpha", "alpha"), project("prj_b", "Beta work", "beta"), project("prj_c", "Empty", "")]);
+    selectProject("ben", active);
+  }
+  const bar = <WorkspaceProjectUser.Provider value="ben"><PromptBar /></WorkspaceProjectUser.Provider>;
+
+  it("offers the selected project's repo, not the one last picked on another board", async () => {
+    setup();
+    window.localStorage.setItem("cr.prompt.repo", "/r/alpha");
+    withProjects("prj_b");
+    await renderPage(bar);
+    expect(await screen.findByRole("button", { name: /Repository: beta/ })).toBeTruthy();
+  });
+
+  it("prefers the repo bound to the project over a name match", async () => {
+    setup();
+    withProjects(null);
+    hydrateServerProjects("ben", [project("prj_a", "Alpha", "beta")]);
+    selectProject("ben", "prj_a");
+    await renderPage(bar);
+    expect(await screen.findByRole("button", { name: /Repository: alpha/ })).toBeTruthy();
+  });
+
+  it("a project with no repo of its own offers none rather than another project's", async () => {
+    const { prompts } = setup();
+    window.localStorage.setItem("cr.prompt.repo", "/r/alpha");
+    withProjects("prj_c");
+    await renderPage(bar);
+    await screen.findByRole("button", { name: "Repository: none chosen. Choose one" });
+    await userEvent.setup().type(screen.getByRole("textbox", { name: "What should it do?" }), "hello{Enter}");
+    expect(prompts).toHaveLength(0);
+  });
+
+  it("a pick is remembered per project and switching projects switches the repo", async () => {
+    setup();
+    withProjects("prj_b");
+    await renderPage(bar);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Repository: beta/ }));
+    await user.click(await screen.findByRole("option", { name: /alpha/ }));
+    expect(window.localStorage.getItem("cr.prompt.repo:prj_b")).toBe("/r/alpha");
+    expect(window.localStorage.getItem("cr.prompt.repo")).toBeNull();
+    act(() => selectProject("ben", "prj_a"));
+    expect(await screen.findByRole("button", { name: /Repository: alpha/ })).toBeTruthy();
+    act(() => selectProject("ben", "prj_c"));
+    expect(await screen.findByRole("button", { name: "Repository: none chosen. Choose one" })).toBeTruthy();
+    act(() => selectProject("ben", "prj_b"));
+    expect(await screen.findByRole("button", { name: /Repository: alpha/ })).toBeTruthy();
   });
 });

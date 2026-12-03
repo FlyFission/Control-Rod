@@ -468,6 +468,28 @@ describe("a workflow picked for one card", () => {
     }
   });
 
+  it("ships an add-on pack's skill files, checked against its manifest, when a saved workflow places one", async () => {
+    const id = await releasedPackage("ADDON1");
+    const org = await orgOf("package", id);
+    const spec = { ...buildPresetSpec("pocock", "light", buildCatalog(root)), name: "With security" };
+    spec.stages.find((s) => s.id === "author")!.skills.push({ id: "author:cloudflare-security:security-audit", packId: "cloudflare-security", skill: "security-audit" });
+    await h.admin.query(
+      `insert into workflow_specs (scope_kind, scope_id, org_id, schema_version, body) values ('default', 'default', $1, $2, $3)
+       on conflict (org_id, scope_kind, scope_id) do update set body = excluded.body`,
+      [org, spec.schema_version, spec],
+    );
+    try {
+      const job = await claimFor(id);
+      expect(names(job)).toEqual(expect.arrayContaining(["workflow/cloudflare-security/security-audit/SKILL.md", "workflow/cloudflare-security/security-audit/HUNTING.md"]));
+      const skill = job.inputs.find((i) => i.name === "workflow/cloudflare-security/security-audit/SKILL.md")!;
+      expect(Buffer.from(skill.content_base64, "base64").toString("utf8")).toContain("SKILL-MARKER-cloudflare-security");
+      expect(input(job, "BRIEF.md")).toContain("`cloudflare-security:security-audit`");
+      await finish(job);
+    } finally {
+      await h.admin.query("delete from workflow_specs where org_id = $1 and scope_kind = 'default'", [org]);
+    }
+  });
+
   it("counts the card's Workflow switch as the card's own choice, and a cleared switch as none", async () => {
     const { ids } = await intake("Make SWITCH1", [draft("SWITCH1")]);
     const id = ids[0]!;

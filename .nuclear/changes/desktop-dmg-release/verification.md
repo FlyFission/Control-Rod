@@ -1,7 +1,7 @@
 # Verification: Downloadable, signed macOS app
 
-- `@control-rod/desktop` `vitest run`: all passed, including the new signing-mode test.
-- The real signing and notarization path can only run on a Mac with the owner's certificate. It is checked by the first release run of the workflow, which ends with `codesign --verify` and `spctl --assess`.
+- Status: pass. `@control-rod/desktop` `vitest run`: 66 passed, including the new signing-mode test.
+- Status: deferred. The real signing and notarization path can only run on a Mac with the owner's certificate. It is checked by the first release run of the workflow, which ends with `codesign --verify` and `spctl --assess`.
 
 ## Evidence custody and coupling
 

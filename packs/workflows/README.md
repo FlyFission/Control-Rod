@@ -8,6 +8,10 @@ A package runs one workflow: the plain playbook (no pack), or one of these. A wo
 | `pocock/` | Matt Pocock | https://github.com/mattpocock/skills | MIT (`pocock/LICENSE`) |
 | `pocock-superpowers/` | the hybrid of the two | references the two packs; holds no copies | as above |
 
+## Skill conflicts
+
+Packs disagree on the same jobs (the test-first rule, the review format, the plan format). `skill-jobs.json` tags each known skill with its job, and a workflow may hold only one skill per job; skills with no job are add-ons that layer onto any workflow, such as the security lane. See [docs/patterns/skill-conflicts.md](../../docs/patterns/skill-conflicts.md).
+
 ## What is generated and what is ours
 
 - **Generated, never hand-edited:** each pack's `reference/` (the upstream skill folders, Markdown only, byte for byte), its `LICENSE`, and `manifest.json` (the upstream commit and a sha256 for every generated file). `scripts/generate-workflow-packs.mjs` writes them from a pinned checkout; `--check` fails on any hand edit.

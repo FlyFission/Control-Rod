@@ -767,7 +767,9 @@ export async function updateDraft(db: Db, cfg: WorkConfig, user: string, id: str
     // Only a lane the person actually changed is a raise; an untouched lane keeps any declassification.
     const lane = changed ? next.data_lane : (effective ?? next.data_lane);
     await markObject(c, "package", id, lane, `draft edited by ${user}`, await packageInputs(c, next), { explicit: changed });
-    await appendEvent(c, "package.edited", id, { kind: "human", id: user }, { revision: pkg.revision });
+    // A person's change of the card's workflow is its own choice, which wins over a saved workflow spec.
+    const workflowChanged = (next.workflow ?? null) !== (pkg.body.workflow ?? null);
+    await appendEvent(c, "package.edited", id, { kind: "human", id: user }, { revision: pkg.revision, ...(workflowChanged ? { workflow_chosen: next.workflow ?? null } : {}) });
     return { body: next, etag: draftEtag(next) };
   });
 }
@@ -1388,8 +1390,36 @@ function specStageAgent(spec: WorkflowSpecV1 | null, role: string): string | und
   return undefined;
 }
 
+/**
+ * The workflow a person picked for this one card, if any: the request's `[workflow:...]` tag (New
+ * change), or the card's Workflow switch on a draft (recorded on its package.edited event). It wins
+ * over a workflow saved for the project or for every project, as the card's own choice; a spec saved
+ * on the Workflow page for this very card still comes first. A tag the card no longer carries (a later
+ * edit cleared or changed it) chooses nothing.
+ */
+async function chosenCardWorkflow(c: Tx, run: Json, body: Json | undefined): Promise<Workflow | undefined> {
+  if (run.role === "intake") {
+    const cap = (await c.query<{ body: Json }>("select body from captures where id = $1", [run.package_id])).rows[0]?.body;
+    return captureWorkflow(cap?.text);
+  }
+  const own = body?.workflow;
+  if (!(WORKFLOWS as readonly string[]).includes(own)) return undefined;
+  const edited = (await c.query<{ chosen: string | null }>(
+    `select body->'data'->>'workflow_chosen' as chosen from events
+      where body->>'type' = 'package.edited' and body->>'subject' = $1 and body->'data' ? 'workflow_chosen'
+      order by seq desc limit 1`, [run.package_id])).rows[0];
+  if (edited) return edited.chosen === own ? (own as Workflow) : undefined;
+  const cap = (await c.query<{ text: unknown }>(
+    `select c.body->'text' as text from packages p join captures c on c.id = p.capture_id
+      where p.id = $1 and p.capture_id is not null order by p.revision limit 1`, [run.package_id])).rows[0];
+  const tagged = captureWorkflow(typeof cap?.text === "string" ? cap.text : undefined);
+  return tagged === own ? tagged : undefined;
+}
+
 async function resolveSavedWorkflowSpec(c: Tx, run: Json, body: Json | undefined): Promise<WorkflowSpecV1 | null> {
   if (run.role === "intake") {
+    // A request tagged with a workflow follows it, not a saved spec.
+    if (await chosenCardWorkflow(c, run, body)) return null;
     const capOwner = await ownerOf(c, "capture", String(run.package_id));
     const cap = (await c.query<{ body: Json }>("select body from captures where id = $1", [run.package_id])).rows[0]?.body;
     const named = captureProject(cap?.text);
@@ -1414,6 +1444,8 @@ async function resolveSavedWorkflowSpec(c: Tx, run: Json, body: Json | undefined
   if (!owner) return null;
   const pkgSpec = await loadSavedWorkflowSpec(c, owner.org_id, "package", String(run.package_id));
   if (pkgSpec) return pkgSpec;
+  // A workflow picked for this card wins over one saved for its project or for every project.
+  if (await chosenCardWorkflow(c, run, body)) return null;
   if (typeof body?.project === "string" && body.project) {
     const projSpec = await loadSavedWorkflowSpec(c, owner.org_id, "project", body.project);
     if (projSpec) return projSpec;

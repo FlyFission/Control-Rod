@@ -196,7 +196,7 @@ export function WorkflowEditor({
               : "Saved as your default workflow."
         } Every run that starts from now on ${
           packageId ? "on this card" : projectName ? `in ${projectName}` : "in a project without its own workflow"
-        } follows it, on new cards and on cards already on the board.`,
+        } follows it, on new cards and on cards already on the board, except a card with a workflow picked for it.`,
       );
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Could not save workflow.");
@@ -374,7 +374,8 @@ export function WorkflowEditor({
         if (inForce.saved) {
           return (
             <p className="wfe-in-force" data-state="saved">
-              <strong>In force:</strong> {inForce.name}, {inForce.from}. Every run that starts from now on follows it.
+              <strong>In force:</strong> {inForce.name}, {inForce.from}. Every run that starts from now on follows it, except on a
+              card with a workflow picked for it in New change or on the card.
               {(packageId || projectId) && inForce.from.startsWith("your default") ? ` Save here to give ${where} its own.` : ""}
             </p>
           );

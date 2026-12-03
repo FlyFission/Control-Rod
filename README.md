@@ -54,6 +54,8 @@ controlrod check \
 
 Full quickstart, exit codes (`0` pass, `1` fail/inconclusive, `2` refused), GitHub Actions YAML, and offline `pnpm cr verify --receipt` walkthrough: **[docs/quickstart-check.md](docs/quickstart-check.md)**.
 
+Already working inside Claude Code or Codex? A preview plugin adds the check as a skill, so you can ask your agent for one and it sets up the command, shows you the plan and reports the verdict unchanged: **[plugins/controlrod](plugins/controlrod/README.md)**.
+
 ---
 
 ## The evidence behind it
@@ -217,6 +219,7 @@ Every state change is decided by pure Rust functions in [`kernel/`](kernel/) com
 | `kernel/` | Pure Rust state-decision kernel (compiled to WASM; CODEOWNERS protected) |
 | `daemon/` | Go runner daemon, `controlrod check` standalone CLI, worktree & native sandbox confinement |
 | `packages/check-action/` | Reusable composite GitHub Action for cross-vendor blind PR checks |
+| `plugins/controlrod/` | Preview plugin for Claude Code and Codex: ask for a blind check from inside your agent session |
 | `packs/` | Role baselines and digest-locked `Superpowers`, `Matt Pocock`, and `Nuclear-Grade` packs |
 | `bench/cross-check/` | Repeatable $0-API-spend SWE-bench cross-vendor checking benchmark (`pnpm cr bench`); harness ready, first study not yet run |
 | `spec/` | Contract-first TypeSpec definitions generating OpenAPI and JSON Schemas |

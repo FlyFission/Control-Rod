@@ -175,11 +175,17 @@ describe("launch inputs", () => {
     try {
       mkdirSync(base);
       git(base, "init", "-b", "main");
-      git(base, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "Initial commit");
+      writeFileSync(join(base, "go.mod"), "module demo\n");
+      git(base, "add", "go.mod");
+      git(base, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "Initial commit");
       mkdirSync(dirname(path), { recursive: true });
       git(base, "worktree", "add", "-b", "topic", path);
       const id = await releasedPackage("WHOLE", "general-author", { repo: "demo", branch: "topic", local_path: path, workspace_root: root });
       const author = await claim(["fake"], true);
+      const authorBrief = Buffer.from((author as unknown as { inputs: { name: string; content_base64: string }[] }).inputs.find((i) => i.name === "BRIEF.md")!.content_base64, "base64").toString();
+      // The repository's own check commands reach the author and the checker.
+      expect(authorBrief).toContain("## Check your work before you finish");
+      expect(authorBrief).toContain("- Tests: `go test ./...` (from go.mod)");
       const frozen = (author!.run as unknown as { checkout: { head: string } }).checkout;
       const patch = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n # Demo\n+Hello\n";
       const done = await asDaemon(`/runner/runs/${author!.run.id}/complete`, { status: "succeeded", trace: trace(author!, { checkout: frozen, checkout_final: { branch: "topic", head: frozen.head } }), outputs: [{ name: "changes.patch", content_base64: b64(patch) }] });
@@ -190,6 +196,7 @@ describe("launch inputs", () => {
       expect(brief).toContain("## The whole change");
       expect(brief).toContain("inputs/deliverables/changes.patch");
       expect(brief).toContain("- `README.md`");
+      expect(brief).toContain("## How this repository checks itself");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

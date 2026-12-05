@@ -32,7 +32,8 @@ import {
 } from "./auth.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
-import { CardTerminals, INPUT_MAX, TERMINAL_HIGH_WATER, cardFolder, terminalSize, type TerminalSink } from "./card-terminals.js";
+import { CardTerminals, INPUT_MAX, TERMINAL_HIGH_WATER, cardFolder, shellEnv, terminalSize, type TerminalSink } from "./card-terminals.js";
+import { terminalStatus } from "./terminal-status.js";
 import { extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
 import { command } from "./commands/executor.js";
 import { RUN_ACTIVITY_EVENT, type RunActivityNotice, STREAM_MAX, bus, eventPosition, listEvents, listEventsBefore, verifyOrganizationEvents } from "./events.js";
@@ -1085,6 +1086,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     }
   });
   app.get<{ Params: { id: string } }>("/terminals/:id", async (req) => terminals.view(await person(req), req.params.id));
+  /** The status bar: branch and changes, the card's agent and model, and the one-press actions for this folder. */
+  app.get<{ Params: { id: string } }>("/terminals/:id/status", async (req) => {
+    const v = terminals.view(await person(req), req.params.id);
+    return terminalStatus(db, v.package_id, v.folder, shellEnv(process.env));
+  });
   app.post<{ Params: { id: string }; Body: { data?: unknown } | undefined }>("/terminals/:id/input", { bodyLimit: INPUT_MAX * 2 }, async (req, reply) => {
     terminals.input(await person(req), req.params.id, req.body?.data);
     return reply.code(204).send();

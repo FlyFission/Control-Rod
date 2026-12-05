@@ -617,7 +617,6 @@ function TerminalRow({ packageId, title }: { packageId: string; title: string })
           openScreen({
             key: `terminal:${packageId}`,
             title: "Terminal",
-            meta: <span>A shell in this card's folder. It keeps running when you go back; End terminal stops it.</span>,
             body: <CardTerminal packageId={packageId} />,
           })
         }

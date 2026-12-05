@@ -65,6 +65,27 @@ export type {
   RemoveWorktreeResult,
 };
 
+/** What a card terminal's status bar shows (services/api/src/terminal-status.ts). */
+export interface CardTerminalAction {
+  id: string;
+  label: string;
+  command: string;
+}
+export interface CardTerminalStatus {
+  git: { branch: string | null; changed: number; ahead: number; behind: number; upstream: string | null } | null;
+  agent: { runtime: string; model: string | null; role: string; status: string } | null;
+  live: {
+    runtime: string;
+    model: string | null;
+    context_used: number | null;
+    context_limit: number | null;
+    limits: { name: string; used_percent: number; resets_at: string | null }[];
+    updated_at: string;
+  } | null;
+  run: CardTerminalAction[];
+  resume: CardTerminalAction[];
+}
+
 /** A card terminal as the server describes it. */
 export interface CardTerminalView {
   id: string;
@@ -337,6 +358,7 @@ export const api = {
   terminalResize: (id: string, size: { cols: number; rows: number }) => call<void>("POST", `/terminals/${enc(id)}/resize`, size),
   closeTerminal: (id: string) => call<void>("DELETE", `/terminals/${enc(id)}`),
   terminalStreamUrl: (id: string) => url(`/terminals/${enc(id)}/stream`),
+  terminalStatus: (id: string) => call<CardTerminalStatus>("GET", `/terminals/${enc(id)}/status`),
   streamUrl: (after?: string) => url(after ? `/events/stream?after=${encodeURIComponent(after)}` : "/events/stream"),
 };
 

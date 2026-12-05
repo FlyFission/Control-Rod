@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { InputTracker, ago, runWords, shownOn, usageFor, withoutPrompt } from "./card-terminal-model.js";
+
+describe("the last line sent", () => {
+  it("follows typing, backspace and Ctrl-U, and returns the line on Enter", () => {
+    const t = new InputTracker();
+    expect(t.feed("git statsu")).toEqual([]);
+    expect(t.feed("\x7f\x7fus")).toEqual([]);
+    expect(t.feed("\r")).toEqual(["git status"]);
+    t.feed("rm -rf x\x15");
+    expect(t.feed("ls\r")).toEqual(["ls"]);
+  });
+
+  it("drops arrows and paste markers, and takes a line recalled from history off the screen", () => {
+    const t = new InputTracker();
+    expect(t.feed("\x1b[200~echo hi\x1b[201~\r")).toEqual(["echo hi"]);
+    t.feed("\x1b[A");
+    expect(t.feed("\r", () => "pnpm test")).toEqual(["pnpm test"]);
+    expect(t.feed("\r", () => "ignored")).toEqual([]);
+    expect(t.feed("\x03")).toEqual([]);
+  });
+
+  it("keeps a line only when the screen shows it, so a password never shows", () => {
+    expect(shownOn("~/app $ git status", "git status")).toBe(true);
+    expect(shownOn("Password:", "hunter2")).toBe(false);
+    expect(shownOn("│ > fix the   failing test", "fix the failing test")).toBe(true);
+  });
+
+  it("takes a shell prompt off a recalled line", () => {
+    expect(withoutPrompt("ben@mac ~/app % git log")).toBe("git log");
+    expect(withoutPrompt("❯ cargo test")).toBe("cargo test");
+    expect(withoutPrompt("plain")).toBe("plain");
+  });
+
+  it("says how long ago briefly", () => {
+    expect(ago(1000, 1000 + 10_000)).toBe("now");
+    expect(ago(0, 4 * 60_000)).toBe("4m ago");
+    expect(ago(0, 2 * 3600_000)).toBe("2h ago");
+  });
+});
+
+describe("the status bar", () => {
+  const providers = [
+    { id: "claude", source: "codexbar", windows: [
+      { id: "five_hour", window_minutes: 300, used_percent: 42.4, resets_at: "2026-12-05T15:10:00Z" },
+      { id: "seven_day", window_minutes: 10080, used_percent: 12 },
+    ] },
+    { id: "codex", source: "cli-log", windows: [{ id: "primary", window_minutes: 300, used_percent: 91, status: "warning" }] },
+  ] as never;
+
+  it("shows the agent's fullest usage window and its level", () => {
+    expect(usageFor("claude", providers)).toMatchObject({ text: "5h 42%", level: "ok" });
+    expect(usageFor("claude", providers)?.resets).toBeTruthy();
+    expect(usageFor("codex", providers)).toMatchObject({ text: "5h 91%", level: "warn", resets: null });
+    expect(usageFor("grok", providers)).toBeNull();
+    expect(usageFor(undefined, providers)).toBeNull();
+  });
+
+  it("says how the card's run stands in a few words", () => {
+    expect(runWords("author", "running")).toBe("author running");
+    expect(runWords("pre-check", "succeeded")).toBe("check done");
+  });
+});
+
+describe("the running agent's segment", async () => {
+  const { contextWords, liveUsage, tokens } = await import("./card-terminal-model.js");
+  it("shows context used, as a share of the window when the agent reports it", () => {
+    expect(tokens(84_012)).toBe("84k");
+    expect(tokens(1_200_000)).toBe("1.2M");
+    expect(contextWords(84_012, null)).toEqual({ text: "ctx 84k", level: "ok" });
+    expect(contextWords(61_000, 272_000)).toEqual({ text: "ctx 22% of 272k", level: "ok" });
+    expect(contextWords(250_000, 272_000)?.level).toBe("full");
+    expect(contextWords(null, 272_000)).toBeNull();
+  });
+  it("shows the agent's own fullest usage window", () => {
+    expect(liveUsage([{ name: "5h", used_percent: 42, resets_at: null }, { name: "1w", used_percent: 88, resets_at: null }])).toMatchObject({ text: "1w 88%", level: "warn" });
+    expect(liveUsage([])).toBeNull();
+  });
+});

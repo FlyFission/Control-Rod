@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
 import type { WorkspaceProject } from "../api/types.js";
 import { usePopover } from "../lib/popover.js";
+import { sessionGeneration, stillCurrent } from "../lib/session.js";
 import { WorkspaceProjectUser, deleteProject, hydrateServerProjects, loadProjects, replaceProject, selectProject } from "../lib/projects.js";
 
 /**
@@ -33,42 +34,53 @@ export function RailProjects({ projects, active, allLabel, onNew }: { projects: 
     void qc.invalidateQueries({ queryKey: ["admin"] });
   };
 
-  async function run(fallback: string, step: () => Promise<void>) {
+  /**
+   * Runs one change. `current()` turns false once the signed-in person changes mid-flight: from then
+   * on nothing is read or written for the person who started it (lib/session.ts).
+   */
+  async function run(fallback: string, step: (current: () => boolean) => Promise<void>) {
     if (busy) return;
+    const startedUnder = sessionGeneration();
+    const current = () => stillCurrent(startedUnder);
     setBusy(true);
     setError(null);
     try {
-      await step();
+      await step(current);
     } catch (err) {
-      setError(explain(err, fallback));
+      if (current()) setError(explain(err, fallback));
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   }
 
   const rename = (p: WorkspaceProject, name: string) =>
-    run("Could not rename the project.", async () => {
+    run("Could not rename the project.", async (current) => {
       const trimmed = name.trim();
       setRenaming(null);
       if (!user || !trimmed || trimmed === p.name) return;
-      replaceProject(user, await api.updateWorkspaceProject({ project_id: p.id, patch: { name: trimmed } }));
+      const saved = await api.updateWorkspaceProject({ project_id: p.id, patch: { name: trimmed } });
+      if (!current()) return;
+      replaceProject(user, saved);
       refresh();
     });
 
   const archive = (p: WorkspaceProject) =>
-    run("Could not archive the project.", async () => {
+    run("Could not archive the project.", async (current) => {
       await api.archiveWorkspaceProject({ project_id: p.id });
+      if (!current()) return;
       if (user) deleteProject(user, p.id);
       setJustArchived({ id: p.id, name: p.name });
       refresh();
     });
 
   const restore = (id: string) =>
-    run("Could not restore the project.", async () => {
+    run("Could not restore the project.", async (current) => {
       await api.restoreWorkspaceProject(id);
+      if (!current()) return;
       setJustArchived(null);
       // Read the list now rather than wait for the shell's next refetch, so it is back at once.
       const list = await api.workspaceProjects();
+      if (!current()) return;
       if (user) {
         hydrateServerProjects(user, list);
         qc.setQueryData(["workspace-projects", user], list);

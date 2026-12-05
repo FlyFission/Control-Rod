@@ -1,6 +1,6 @@
 # Risk: Close things out: one way to close, Close card, archive and restore projects
 
-- R-01: Rename strands cards that name the project by its old name. Mitigated: new cards name the project by its ID; only old records use names.
+- R-01: Rename strands cards that name the project by its old name. Mitigated: new cards name the project by its ID, and a rename is refused, with the count, while any older card names the project by its name.
 - R-02: Restore brings back a project whose cards changed meanwhile. Mitigated: archive is refused while any card awaits a check or sign-off, and cards are untouched by archive.
 - R-03: Close card is pressed by mistake. Mitigated: it is the same signed `reject` decision as before, behind Other choices, and the card stays openable under Closed cards.
 - Trust surface: `spec/` (additive, no breaking change). Needs the sole maintainer's recorded yes naming this pull request and `spec/`.

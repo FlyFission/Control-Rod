@@ -395,6 +395,17 @@ export async function updateWorkspaceProject(
     const name = typeof patch.name === "string" ? patch.name.trim() : "";
     if (!name || name.length > 120) throw new Refusal(400, "invalid", "Project name is required (max 120 chars)");
     if (name !== body.name) {
+      // Older cards may name the project by its name instead of its ID; a rename would cut them off.
+      const legacy = await c.query<{ count: string }>(
+        `select count(*)::text as count from packages p
+         join object_owners o on o.object_kind = 'package' and o.object_id = p.id and o.org_id = $1
+         where p.body->>'project' <> $2 and lower(p.body->>'project') = lower($3)`,
+        [caller.orgId, projectId, String(body.name ?? "")],
+      );
+      const n = Number(legacy.rows[0]?.count ?? 0);
+      if (n > 0) {
+        throw new Refusal(409, "invalid", `${n} older ${n === 1 ? "card names" : "cards name"} this project by its name, so renaming it would separate ${n === 1 ? "it" : "them"} from the project. Keep the name for now.`);
+      }
       body = { ...body, name };
       checkSchema("Project.json", body);
       await c.query("update projects set body = $2 where id = $1", [projectId, body]);

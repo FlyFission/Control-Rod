@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { parse } from "yaml";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -98,6 +99,17 @@ describe("signatures", () => {
     const listed = (await h.app.inject({ method: "GET", url: "/workspace/projects", headers: { cookie: ben } })).json().find((p: Json) => p.id === id);
     expect(listed.name).toBe("New name");
     expect((await patch("   ")).statusCode).toBe(400);
+  });
+
+  it("refuses a rename that would cut off older cards naming the project by its name", async () => {
+    const made = await unsigned(ben, "project.workspace-create", { name: "Legacy named" });
+    const id = made.json().id;
+    const example = parse(readFileSync(new URL("../../../spec/examples/work-package.hvac-load-calc.yaml", import.meta.url), "utf8"));
+    await h.admin.query("insert into object_owners (object_kind, object_id, org_id) values ('package', 'WP-LEGACY-NAME', $1)", [LOCAL_ORG]);
+    await h.admin.query("insert into packages (id, revision, status, body) values ('WP-LEGACY-NAME', 0, 'draft', $1)", [{ ...example, id: "WP-LEGACY-NAME", revision: 0, status: "draft", project: "legacy NAMED" }]);
+    const r = await h.app.inject({ method: "PATCH", url: `/workspace/projects/${id}`, headers: { cookie: ben, origin: ORIGIN }, payload: { payload: { project_id: id, patch: { name: "Renamed" } } } });
+    expect(r.statusCode, r.body).toBe(409);
+    expect(r.json().message).toContain("1 older card names this project by its name");
   });
 
   it("lowering a project's default data lane needs a passkey over the request; raising, keeping or other edits stay a press", async () => {

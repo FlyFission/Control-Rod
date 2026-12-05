@@ -1,6 +1,7 @@
 import { useOpenNewWork } from "../../lib/newWork.js";
 import { CLI_ECOSYSTEMS, runnableHere, unavailableNote } from "../../lib/runtimes.js";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useRouterState } from "@tanstack/react-router";
 import { AutonomyOffer } from "./AutonomyOffer.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../../api/client.js";
@@ -125,6 +126,14 @@ export function BoardView() {
     (m) => m !== mode,
   );
   const [projectError, setProjectError] = useState<string | null>(null);
+  // "Project settings" in a project's ⋯ menu lands here with #project-settings: open it and show it.
+  const projectSettings = useRef<HTMLDetailsElement>(null);
+  const hash = useRouterState({ select: (st) => st.location.hash });
+  useEffect(() => {
+    if (hash !== "project-settings" || !projectSettings.current) return;
+    projectSettings.current.open = true;
+    projectSettings.current.scrollIntoView({ block: "nearest" });
+  }, [hash, activeProject?.id]);
   const [projectPending, setProjectPending] = useState(false);
 
   async function applyProjectChange(change: ProjectChange, fallback: string) {
@@ -704,7 +713,7 @@ export function BoardView() {
         {activeProject && (
           <div className="bd-project-bar" role="region" aria-label="Active project settings">
             {/* Set once and rarely touched: folded away so the board leads with the work. */}
-            <details className="bd-project-settings">
+            <details className="bd-project-settings" id="project-settings" ref={projectSettings}>
               <summary className="btn small">Project settings</summary>
             <div className="bd-project-bar-left">
               <span className="tag">{copy.label}</span>
@@ -780,17 +789,7 @@ export function BoardView() {
                   }, "Could not update the Plant bays.")
                 }
               />
-              <button
-                type="button"
-                className="btn small"
-                disabled={projectPending}
-                onClick={() => void applyProjectChange({
-                  command: "project.workspace-archive",
-                  payload: { project_id: activeProject.id },
-                }, "Could not archive project.")}
-              >
-                Archive project
-              </button>
+              <p className="small muted">Rename or archive it from the ⋯ beside its name under Projects.</p>
             </div>
             </details>
             <div className="bd-project-bar-actions">

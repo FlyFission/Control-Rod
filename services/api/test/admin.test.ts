@@ -87,6 +87,19 @@ describe("signatures", () => {
     expect(r.json().code).toBe("signature-required");
   });
 
+  it("renames a project with a press; its cards keep their place, and an empty name is refused", async () => {
+    const made = await unsigned(ben, "project.workspace-create", { name: "Old name" });
+    expect(made.statusCode, made.body).toBe(200);
+    const id = made.json().id;
+    const patch = (name: unknown) => h.app.inject({ method: "PATCH", url: `/workspace/projects/${id}`, headers: { cookie: ben, origin: ORIGIN }, payload: { payload: { project_id: id, patch: { name } } } });
+    const ok = await patch("  New name ");
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(ok.json()).toMatchObject({ id, name: "New name" });
+    const listed = (await h.app.inject({ method: "GET", url: "/workspace/projects", headers: { cookie: ben } })).json().find((p: Json) => p.id === id);
+    expect(listed.name).toBe("New name");
+    expect((await patch("   ")).statusCode).toBe(400);
+  });
+
   it("lowering a project's default data lane needs a passkey over the request; raising, keeping or other edits stay a press", async () => {
     const made = await unsigned(ben, "project.workspace-create", { name: "Lane floor", lane: "proprietary" });
     expect(made.statusCode, made.body).toBe(200);
@@ -141,7 +154,7 @@ describe("signatures", () => {
     const by = (sig: string) => Object.entries(ADMIN_COMMANDS).filter(([, c]) => c.signature === sig).map(([n]) => n).sort();
     expect(by("press-or-sign")).toEqual([
       "budget.set", "delegation.revoke", "member.remove", "member.suspend", "project.create", "project.practice-start", "project.repoint",
-      "project.workspace-archive", "project.workspace-create", "project.workspace-update", "repo.bind", "repo.unbind", "scram.pull", "settings.repo-folders",
+      "project.workspace-archive", "project.workspace-create", "project.workspace-restore", "project.workspace-update", "repo.bind", "repo.unbind", "scram.pull", "settings.repo-folders",
     ]);
     expect(by("direct")).toEqual([
       "chain.seal", "credential.revoke", "daemon.enroll-key", "daemon.retire-key", "delegation.create", "marking.approve-declassification", "member.enroll",
@@ -248,9 +261,19 @@ describe("commands", () => {
     expect(archived.statusCode, archived.body).toBe(200);
     expect(archived.json()).toEqual({ id, status: "archived" });
     const stored = await h.db.query("select body->>'status' as status from projects where id = $1", [id]);
-    expect(stored.rows[0]?.status).toBe("retired");
+    expect(stored.rows[0]?.status).toBe("suspended");
     expect(await projectRuntimePrefs(h.db, LOCAL_ORG, payload.name)).toBeNull();
     expect(await projectRuntimePrefs(h.db, otherOrg, payload.name)).toMatchObject({ author: "claude", checker: "codex" });
+    // Archive is never a dead end: the project is listed, and a press brings it back with its settings.
+    const listed = await h.app.inject({ method: "GET", url: "/workspace/projects/archived", headers: { cookie: ben } });
+    expect(listed.statusCode, listed.body).toBe(200);
+    expect(listed.json()).toContainEqual(expect.objectContaining({ id, name: payload.name, restorable: true }));
+    const restored = await post(ben, `/workspace/projects/${id}/restore`, await signedPayload(ben, benKey, "project.workspace-restore", { project_id: id }));
+    expect(restored.statusCode, restored.body).toBe(200);
+    expect(restored.json()).toEqual({ id, status: "active" });
+    expect(await projectRuntimePrefs(h.db, LOCAL_ORG, payload.name)).toMatchObject({ author: "codex", checker: "claude" });
+    const after = await h.app.inject({ method: "GET", url: "/workspace/projects/archived", headers: { cookie: ben } });
+    expect(after.json()).not.toContainEqual(expect.objectContaining({ id }));
   });
 
   it("proposes work lanes from the repository at setup, stores them on the project, and lets an administrator change them", async () => {

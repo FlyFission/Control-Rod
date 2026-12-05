@@ -8879,6 +8879,88 @@
         }
       }
     },
+    "/workspace/projects/archived": {
+      "get": {
+        "operationId": "WorkspaceProjects_archived",
+        "description": "Archived projects, newest first, so archive is never a dead end.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceProjects.ArchivedProjectEntry"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/workspace/projects/repairs": {
       "get": {
         "operationId": "WorkspaceProjects_repairs",
@@ -9078,6 +9160,104 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WorkspaceProjects.ArchivedProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceProjects.SignedProjectArchive"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspace/projects/{id}/restore": {
+      "post": {
+        "operationId": "WorkspaceProjects_restore",
+        "description": "Brings an archived project back, with its settings and cards. A press, like archive.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProjects.RestoredProject"
                 }
               }
             }
@@ -17207,6 +17387,36 @@
           }
         }
       },
+      "WorkspaceProjects.ArchivedProjectEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "mode",
+          "restorable"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "software",
+              "capital-projects",
+              "nuclear-grade"
+            ]
+          },
+          "restorable": {
+            "type": "boolean",
+            "description": "False for a project archived before archives could be undone: it stays archived."
+          }
+        },
+        "description": "An archived project, listed so it can be found and restored."
+      },
       "WorkspaceProjects.CreateProject": {
         "type": "object",
         "required": [
@@ -17355,6 +17565,24 @@
         },
         "description": "A project whose local repository folder cannot be found, and where a repository of the same name was found under a Repo folder."
       },
+      "WorkspaceProjects.RestoredProject": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active"
+            ]
+          }
+        }
+      },
       "WorkspaceProjects.RuntimeSelection": {
         "type": "object",
         "required": [
@@ -17409,6 +17637,12 @@
       "WorkspaceProjects.UpdateProject": {
         "type": "object",
         "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Renames the project. Its cards keep their place: they name the project by its ID."
+          },
           "repo": {
             "type": "string"
           },

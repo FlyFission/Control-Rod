@@ -33,6 +33,8 @@ import type { LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair,
   WorkspaceProject,
   PracticeCard,
   WorkspaceProjectArchive,
+  WorkspaceProjectRestored,
+  ArchivedProjectEntry,
   WorkspaceProjectArchivePayload,
   WorkspaceProjectCreatePayload,
   WorkspaceProjectUpdatePayload,
@@ -303,6 +305,11 @@ export const api = {
     call<WorkspaceProject>("PATCH", `/workspace/projects/${enc(payload.project_id)}`, assertion ? { payload, assertion } : { payload }),
   archiveWorkspaceProject: (payload: WorkspaceProjectArchivePayload, assertion?: Record<string, unknown>) =>
     call<WorkspaceProjectArchive>("POST", `/workspace/projects/${enc(payload.project_id)}/archive`, assertion ? { payload, assertion } : { payload }),
+  /** Archived projects, newest first, so archive is never a dead end. */
+  archivedWorkspaceProjects: () => call<ArchivedProjectEntry[]>("GET", "/workspace/projects/archived"),
+  /** A press, like archive: the project comes back with its settings and cards. */
+  restoreWorkspaceProject: (projectId: string) =>
+    call<WorkspaceProjectRestored>("POST", `/workspace/projects/${enc(projectId)}/restore`, { payload: { project_id: projectId } }),
   roster: () => call<RosterView>("GET", "/roster"),
   usage: () => call<UsageView>("GET", "/usage"),
   usageLimits: () => call<UsageLimitsView>("GET", "/usage/limits"),

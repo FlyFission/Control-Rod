@@ -60,7 +60,7 @@ import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsage
 import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
 import { loadRepoFolders, repoFolders, syncRepoFoldersFile } from "./repo-folders.js";
-import { listWorkspaceProjects, projectRepairs } from "./workspace-projects.js";
+import { listArchivedProjects, listWorkspaceProjects, projectRepairs } from "./workspace-projects.js";
 import { defaultPolicyOf, policySummary } from "./signing-policy.js";
 import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
@@ -601,6 +601,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     executeAdminCommand(req, "project.workspace-update", req.params.id));
   app.post<{ Params: { id: string }; Body: AdminCommandBody }>("/workspace/projects/:id/archive", async (req) =>
     executeAdminCommand(req, "project.workspace-archive", req.params.id));
+  app.get("/workspace/projects/archived", async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return listArchivedProjects(db, caller.orgId);
+  });
+  app.post<{ Params: { id: string }; Body: AdminCommandBody }>("/workspace/projects/:id/restore", async (req) =>
+    executeAdminCommand(req, "project.workspace-restore", req.params.id));
 
   /* ---- practice (change record practice-agent) ---- */
   // A new practice card on the practice project: the fixed request, with the sample's files attached.

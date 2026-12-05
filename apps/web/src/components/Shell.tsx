@@ -24,6 +24,7 @@ import {
 } from "../lib/projects.js";
 import { PLACES, type PlaceGroup } from "../places/places.js";
 import { ActiveRuns } from "./ActiveRuns.js";
+import { RailProjects } from "./RailProjects.js";
 import { closeAllPopovers, usePopover } from "../lib/popover.js";
 import { ScramSwitch } from "./ScramSwitch.js";
 import { CommandPalette } from "./CommandPalette.js";
@@ -675,48 +676,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           {!onBoard && <kbd>C</kbd>}
         </button>
 
-        <div className="rail-projects" aria-label="Projects">
-          <div className="rail-projects-head">
-            <span className="places-group-label" style={{ padding: 0 }}>
-              Projects
-            </span>
-            <button
-              type="button"
-              className="rail-proj-add"
-              title="New project"
-              aria-label="New project"
-              onClick={() => setNewProjectOpen(true)}
-            >
-              +
-            </button>
-          </div>
-          <ul className="rail-projects-list">
-            <li>
-              <button
-                type="button"
-                className={activeProject === null ? "rail-proj-btn active" : "rail-proj-btn"}
-                aria-pressed={activeProject === null}
-                onClick={() => selectProject(projectUser, null)}
-              >
-                <span className="rail-proj-name">All {modeCopy.label}</span>
-              </button>
-            </li>
-            {modeProjects.map((proj) => (
-              <li key={proj.id}>
-                <button
-                  type="button"
-                  className={activeProject?.id === proj.id ? "rail-proj-btn active" : "rail-proj-btn"}
-                  aria-pressed={activeProject?.id === proj.id}
-                  title={proj.repo ? `${proj.name} (${proj.repo})` : proj.name}
-                  onClick={() => selectProject(projectUser, proj.id)}
-                >
-                  <span className="rail-proj-name">{proj.name}</span>
-                  {proj.repo && <span className="rail-proj-repo mono">{proj.repo.split("/").pop()}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <RailProjects projects={modeProjects} active={activeProject} allLabel={modeCopy.label} onNew={() => setNewProjectOpen(true)} />
 
         <nav aria-label="Places" className="places nav-scroll">
           {PLACE_GROUPS.map((group) => {

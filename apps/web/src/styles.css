@@ -2925,3 +2925,108 @@ select {
 .repo-folder-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--line-2); }
 .repo-folder-list li .btn { margin-left: auto; }
 .repo-folders .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* A project's row in the rail: its name, and the same ⋯ menu on every project. */
+.rail-proj-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+.rail-proj-row > .rail-proj-btn,
+.rail-proj-row > .rail-proj-rename {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.rail-proj-more > summary {
+  list-style: none;
+  cursor: pointer;
+  width: 26px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.rail-proj-more > summary::-webkit-details-marker {
+  display: none;
+}
+.rail-proj-more > summary:hover,
+.rail-proj-more[open] > summary,
+.rail-proj-more > summary:focus-visible {
+  background: var(--panel);
+  color: var(--text);
+}
+.rail-proj-menu {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 30;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+}
+.rail-proj-menu > button {
+  text-align: left;
+  font: inherit;
+  font-size: var(--fs-small);
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+.rail-proj-menu > button:hover:not(:disabled),
+.rail-proj-menu > button:focus-visible {
+  background: var(--panel);
+}
+.rail-proj-menu > button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.rail-proj-menu > p {
+  margin: 4px 10px 6px;
+}
+.rail-proj-rename > input {
+  width: 100%;
+  font: inherit;
+  font-size: var(--fs-small);
+  padding: 5px 8px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+}
+.rail-proj-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 10px;
+}
+.rail-proj-archived {
+  padding: 0 10px;
+}
+.rail-proj-archived > summary {
+  cursor: pointer;
+}
+.rail-proj-archived ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.rail-proj-archived li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}

@@ -46,5 +46,11 @@ test.describe("@functional", () => {
     await rail.getByRole("button", { name: "Project settings" }).click();
     await expect(page.locator("#project-settings")).toHaveAttribute("open", "");
     await shot("4-settings");
+    // Closed by hand, then asked for again from the same page: it opens again.
+    await page.locator("#project-settings > summary").click();
+    await expect(page.locator("#project-settings")).not.toHaveAttribute("open", "");
+    await rail.getByLabel("Options for Site v2").click();
+    await rail.getByRole("button", { name: "Project settings" }).click();
+    await expect(page.locator("#project-settings")).toHaveAttribute("open", "");
   });
 });

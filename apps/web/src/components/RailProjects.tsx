@@ -181,7 +181,15 @@ function ProjectMenu({ project, busy, onRename, onArchive }: { project: Workspac
           type="button"
           onClick={pick(() => {
             selectProject(user, project.id);
-            void navigate({ to: "/", hash: "project-settings" });
+            // The hash opens it when the Board mounts; on the Board already, open it here, since the
+            // same address again changes nothing the Board can see.
+            void navigate({ to: "/", hash: "project-settings" }).then(() => {
+              const el = document.getElementById("project-settings");
+              if (el instanceof HTMLDetailsElement) {
+                el.open = true;
+                el.scrollIntoView({ block: "nearest" });
+              }
+            });
           })}
         >
           Project settings

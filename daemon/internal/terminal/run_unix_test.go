@@ -116,7 +116,8 @@ func TestClosingInputEndsEverythingTheShellStarted(t *testing.T) {
 	// One job ignores the hang-up; the other is an ordinary background job.
 	send(inW, "nohup sleep 397 >/dev/null 2>&1 &\n")
 	send(inW, "sleep 398 &\n")
-	send(inW, "echo started\n")
+	// The quotes keep the terminal's echo of the typed line from matching: only the command's output does.
+	send(inW, "echo st''arted\n")
 	waitFor(t, out, "started")
 	_ = inW.Close()
 	select {
@@ -139,7 +140,7 @@ func TestClosingInputEndsAShellThatIsNotReading(t *testing.T) {
 		defer close(done)
 		_, _ = Run(shCommand(t), 80, 24, inR, out)
 	}()
-	send(inW, "stty -echo; echo ready; sleep 30\n")
+	send(inW, "stty -echo; echo re''ady; sleep 30\n")
 	waitFor(t, out, "ready")
 	chunk := strings.Repeat("x", 64*1024)
 	for i := 0; i < 40; i++ {

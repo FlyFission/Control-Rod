@@ -118,12 +118,18 @@ func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer) (int, error
 // process still in the session, then the group. The kernel does not reuse an id while a group or
 // session still has members, so signalling them reaches only what this shell started.
 func endGroup(pid int) {
+	// A child the shell forked as it was hung up can be between fork and exec, or between joining
+	// the session and showing in a process listing, for a moment: the session counts as empty only
+	// when two looks 100 ms apart both find nothing.
 	deadline := time.Now().Add(Grace)
+	emptyOnce := false
 	for time.Now().Before(deadline) {
-		if syscall.Kill(-pid, 0) != nil && len(sessionMembers(pid)) == 0 {
+		empty := syscall.Kill(-pid, 0) != nil && len(sessionMembers(pid)) == 0
+		if empty && emptyOnce {
 			return
 		}
-		time.Sleep(50 * time.Millisecond)
+		emptyOnce = empty
+		time.Sleep(100 * time.Millisecond)
 	}
 	for _, p := range sessionMembers(pid) {
 		_ = syscall.Kill(p, syscall.SIGKILL)

@@ -1,4 +1,5 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { QUESTION_GUIDE } from "../src/questions.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -144,6 +145,8 @@ const beforeBrief = (id: string, key: string) =>
     `# Control Rod brief\n\nRole: author · Package ${id} revision 0 · Round 1\n`,
     readFileSync(join(repo, "packs", "general", "roles", "general-author.md"), "utf8"),
     `## The work package\n\nSee inputs/PACKAGE.json. Objective: Produce ${key}\n`,
+    // An author may stop to ask the owner (src/questions.ts).
+    QUESTION_GUIDE,
     // Focus writing is the install default (setup.ts), so it sits just before the rules.
     FOCUS_WRITING,
     RULES_BEFORE,

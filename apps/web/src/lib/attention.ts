@@ -11,6 +11,7 @@ export const ATTENTION_LABEL: Record<AttentionItem["kind"], string> = {
   scram: "SCRAM",
   confirm: "Confirm requirements",
   permission: "Waiting agent",
+  question: "Agent question",
   lost: "Lost run",
   dispute: "Dispute",
   accept: "Accept",

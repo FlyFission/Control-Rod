@@ -1,0 +1,190 @@
+// An agent asks the person a question mid-run, as "park and resume": the author run ends with a
+// question in QUESTION.json instead of finished work, the card waits on the person (Needs you), and
+// their answer starts the next author run with the answer in its brief. Nothing is steered live; the
+// run that asked has already ended, so the question never holds a process, a lease or a sandbox open.
+//
+// The question and the answer are events on the package (package.question, package.answer), so they
+// are on the record with everything else and need no table or contract change.
+import type { Db, Tx } from "./db/index.js";
+import { type Actor, appendEvent } from "./events.js";
+import { Refusal } from "./refusal.js";
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- records are validated JSON */
+type Json = any;
+
+/** The output an author writes to ask instead of finishing. */
+export const QUESTION_FILE = "QUESTION.json";
+
+export interface QuestionOption {
+  label: string;
+  consequence?: string;
+}
+export interface AgentQuestion {
+  question: string;
+  options: QuestionOption[];
+  /** Index of the option the agent recommends, when it gave one. */
+  recommended?: number;
+  /** Why it recommends that option, briefly. */
+  reason?: string;
+}
+export interface OpenQuestion extends AgentQuestion {
+  package_id: string;
+  revision: number;
+  round: number;
+  run_id: string;
+  asked_at: string;
+}
+
+const clip = (s: unknown, n: number) => (typeof s === "string" ? s.trim().slice(0, n) : "");
+
+/**
+ * The question in an author's QUESTION.json, or null when it is not one this can show (then the run's
+ * output is handled as finished work, as before). Two to four options; one may be recommended.
+ */
+export function parseQuestion(bytes: Buffer): AgentQuestion | null {
+  let v: Json;
+  try {
+    v = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== "object") return null;
+  const question = clip(v.question, 500);
+  if (!question || !Array.isArray(v.options)) return null;
+  const options: QuestionOption[] = [];
+  for (const o of v.options.slice(0, 4)) {
+    const label = clip(typeof o === "string" ? o : o?.label, 80);
+    if (!label) continue;
+    const consequence = clip(o?.consequence, 240);
+    options.push(consequence ? { label, consequence } : { label });
+  }
+  if (options.length < 2) return null;
+  const r = v.recommended;
+  const recommended = Number.isInteger(r) && r >= 0 && r < options.length ? (r as number) : undefined;
+  const reason = clip(v.reason, 240);
+  return { question, options, ...(recommended !== undefined ? { recommended } : {}), ...(reason ? { reason } : {}) };
+}
+
+/** The author's question among its outputs, if it asked one. */
+export function questionIn(outputs: { name: string; bytes: Buffer }[]): AgentQuestion | null {
+  const f = outputs.find((o) => o.name === QUESTION_FILE);
+  return f ? parseQuestion(f.bytes) : null;
+}
+
+/** Records the question; the card then waits on the person. */
+export async function recordQuestion(c: Tx, row: Json, q: AgentQuestion, agent: Actor): Promise<void> {
+  await appendEvent(c, "package.question", row.package_id, agent, {
+    revision: row.package_revision,
+    round: row.round,
+    run: row.id,
+    ...q,
+  });
+}
+
+interface Asked {
+  run: string;
+  revision: number;
+  round: number;
+  data: Json;
+  at: string;
+  answer?: { choice?: number; text?: string; by: Actor; at: string };
+}
+
+/** Every question asked on these packages, with its answer when there is one, oldest first. */
+async function asked(q: Db | Tx, packageIds: string[]): Promise<Map<string, Asked[]>> {
+  const out = new Map<string, Asked[]>();
+  if (packageIds.length === 0) return out;
+  const { rows } = await q.query<{ body: Json }>(
+    `select body from events where body->>'type' in ('package.question', 'package.answer') and body->>'subject' = any($1::text[]) order by seq`,
+    [packageIds],
+  );
+  for (const { body } of rows) {
+    const list = out.get(body.subject) ?? [];
+    const d = body.data ?? {};
+    if (body.type === "package.question") {
+      list.push({ run: String(d.run), revision: Number(d.revision), round: Number(d.round), data: d, at: String(body.at) });
+    } else {
+      const it = list.find((x) => x.run === d.run);
+      if (it) it.answer = { ...(d.choice !== undefined ? { choice: d.choice } : {}), ...(d.text ? { text: d.text } : {}), by: body.actor, at: String(body.at) };
+    }
+    out.set(body.subject, list);
+  }
+  return out;
+}
+
+function shape(pkg: string, a: Asked): OpenQuestion {
+  const d = a.data;
+  return {
+    package_id: pkg,
+    revision: a.revision,
+    round: a.round,
+    run_id: a.run,
+    asked_at: a.at,
+    question: String(d.question),
+    options: Array.isArray(d.options) ? d.options : [],
+    ...(d.recommended !== undefined ? { recommended: d.recommended } : {}),
+    ...(d.reason ? { reason: d.reason } : {}),
+  };
+}
+
+/**
+ * The question each package waits on: asked by its latest author run at the current revision, and
+ * not yet answered. A later run (a requeue, a return) means the question no longer stands.
+ */
+export async function openQuestions(q: Db | Tx, current: { id: string; revision: number; latestRunId?: string | undefined }[]): Promise<Map<string, OpenQuestion>> {
+  const all = await asked(q, current.map((p) => p.id));
+  const open = new Map<string, OpenQuestion>();
+  for (const p of current) {
+    const last = (all.get(p.id) ?? []).at(-1);
+    if (!last || last.answer || last.revision !== p.revision) continue;
+    if (p.latestRunId !== undefined && p.latestRunId !== last.run) continue;
+    open.set(p.id, shape(p.id, last));
+  }
+  return open;
+}
+
+/** The answered question the next author run at this revision and round picks up, if any. */
+export async function answeredFor(q: Db | Tx, packageId: string, revision: number, round: number): Promise<(OpenQuestion & { answer: { choice?: number; text?: string } }) | null> {
+  const list = (await asked(q, [packageId])).get(packageId) ?? [];
+  const last = list.at(-1);
+  if (!last?.answer || last.revision !== revision || last.round !== round) return null;
+  return { ...shape(packageId, last), answer: last.answer };
+}
+
+/** The brief section that carries the person's answer to the next author run. */
+export function answerSection(a: OpenQuestion & { answer: { choice?: number; text?: string } }): string {
+  const chose = a.answer.choice !== undefined ? a.options[a.answer.choice]?.label : undefined;
+  const lines = [
+    "## The owner answered your question",
+    "",
+    `Your last run stopped to ask: ${a.question}`,
+    "",
+    ...(chose ? [`They chose: **${chose}**.`] : []),
+    ...(a.answer.text ? [`They added: ${a.answer.text}`] : []),
+    "",
+    "Carry on from where that run stopped (its work is in previous/ and in the checkout) and finish the task with this answer. Do not ask the same question again.",
+    "",
+  ];
+  return lines.join("\n");
+}
+
+/** What tells an author it may ask, and when not to. */
+export const QUESTION_GUIDE = [
+  "## If you need the owner to decide",
+  "",
+  "Make every routine call yourself, choosing the safe, conventional option, and say what you chose in your summary. Stop to ask only when a choice would change what the owner asked for, or cannot be undone, and no reasonable default exists.",
+  "",
+  `To ask, write ${QUESTION_FILE} in your outputs and end the run without finishing the work: {"question": "...", "options": [{"label": "...", "consequence": "..."}], "recommended": 0, "reason": "..."}. Give two to four options, one sentence each on what happens, and recommend one. Keep the work you have done; the next run continues from it with the owner's answer.`,
+  "",
+].join("\n");
+
+/** Checks an answer against the open question: one of its options, a note, or both. */
+export function readAnswer(q: OpenQuestion, body: Json): { choice?: number; text?: string } {
+  const choice = body?.choice;
+  const text = clip(body?.text, 2000);
+  if (choice !== undefined && !(Number.isInteger(choice) && choice >= 0 && choice < q.options.length)) {
+    throw new Refusal(400, "invalid", "Choose one of the question's options");
+  }
+  if (choice === undefined && !text) throw new Refusal(400, "invalid", "Choose an option or write an answer");
+  return { ...(choice !== undefined ? { choice } : {}), ...(text ? { text } : {}) };
+}

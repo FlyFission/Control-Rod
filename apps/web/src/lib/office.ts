@@ -3,6 +3,7 @@ import type { OfficeItem } from "../api/types.js";
 /** Things that hold an agent come first, then lost runs, disputes, work to accept and releases. */
 const KIND_ORDER: Record<OfficeItem["kind"], number> = {
   permission: 0,
+  question: 0,
   lost: 1,
   dispute: 2,
   accept: 3,
@@ -11,6 +12,7 @@ const KIND_ORDER: Record<OfficeItem["kind"], number> = {
 
 export const KIND_LABEL: Record<OfficeItem["kind"], string> = {
   permission: "Permission",
+  question: "Question",
   lost: "Lost run",
   dispute: "Dispute",
   accept: "Accept",

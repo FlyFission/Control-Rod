@@ -354,6 +354,9 @@ model PackageView {
   /** Set once accepted work bound to a repository checkout goes out as a pull request. */
   pull_request?: PackagePullRequest;
 
+  /** The question the work waits on: its author stopped to ask the owner. */
+  question?: AgentQuestion;
+
   /** Strong ETag of the current draft's content; send it as If-Match to edit the draft. */
   draft_etag?: string;
 
@@ -532,6 +535,20 @@ namespace Packages {
     assertion: Record<unknown>;
   }): Run | Refused;
 
+  /** Answers the question an author run stopped on; the next author run starts with the answer. */
+  @route("/{id}/runs/{runId}/answer")
+  @post
+  op answer(@path id: string, @path runId: string, @body body: {
+    /** One of the question's options, by index. */
+    choice?: int32;
+
+    /** A note of the owner's own, with or instead of a choice. */
+    text?: string;
+  }): {
+    @statusCode _: 201;
+    @body result: { answered: boolean; run: Run };
+  } | Refused;
+
   @route("/{id}/runs/{runId}/requeue")
   @post
   op requeue(@path id: string, @path runId: string): {
@@ -669,8 +686,32 @@ model PersonVerificationEntry {
 }
 
 /** One entry in your office: something that needs a person. */
+/** A question an author run stopped to ask the owner (park and resume); its answer starts the next author run. */
+model AgentQuestion {
+  package_id: string;
+  revision: int32;
+  round: int32;
+
+  /** The author run that asked; the answer names it. */
+  run_id: string;
+
+  asked_at: utcDateTime;
+  question: string;
+
+  /** Two to four choices, each with what happens if chosen. */
+  options: { label: string; consequence?: string }[];
+
+  /** The option the agent recommends, by index. */
+  recommended?: int32;
+
+  reason?: string;
+}
+
 model OfficeItem {
-  kind: "release" | "accept" | "dispute" | "permission" | "lost";
+  kind: "release" | "accept" | "dispute" | "permission" | "lost" | "question";
+
+  /** For a question: what the agent asked. */
+  question?: AgentQuestion;
   package_id: string;
   package_revision: int32;
   title: string;
@@ -693,7 +734,10 @@ model AttentionTarget {
  * risk orders the Inbox (gate risk, then age).
  */
 model AttentionItem {
-  kind: "release" | "accept" | "dispute" | "permission" | "lost" | "scram" | "confirm";
+  kind: "release" | "accept" | "dispute" | "permission" | "lost" | "scram" | "confirm" | "question";
+
+  /** For a question: what the agent asked. */
+  question?: AgentQuestion;
   package_id?: string;
   package_revision?: int32;
   scram_id?: string;

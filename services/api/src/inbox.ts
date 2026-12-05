@@ -43,6 +43,8 @@ export function gateRisk(kind: string, pkg: Json | undefined, outcomeUnknown = f
       return { rank: 10, label: "Holds an agent" };
     case "lost":
       return outcomeUnknown ? { rank: 20, label: "Outcome unknown" } : { rank: 21, label: "Run lost" };
+    case "question":
+      return { rank: 15, label: "An agent asked you" };
     case "dispute":
       return { rank: 30, label: "Dispute" };
   }
@@ -130,6 +132,14 @@ export async function inbox(db: Db, cfg: WorkConfig, user: string, since?: numbe
       const resolver = it.kind === "permission" ? await holdResolver(db, cfg, user, lastRun, body, standing, authorities) : null;
       if (resolver === null) mine.push(item);
       else others.push({ ...item, waiting_on: resolver.who, reason: resolver.why });
+      continue;
+    }
+    if (it.kind === "question") {
+      // An agent's question is the owner's to answer, unless SCRAM holds the work.
+      const item = { ...it, risk: gateRisk("question", body), href: { to: "/packages/$id", id: it.package_id, hash: "question" } };
+      const held = await scramHolding(db, { kind: "package", id: pkg.id, ...(body.discipline ? { discipline: String(body.discipline) } : {}) });
+      if (held) others.push({ ...item, waiting_on: "a restart after SCRAM", scram_id: held.id, reason: `SCRAM ${held.id} has stopped this work: ${held.reason}` });
+      else mine.push(item);
       continue;
     }
     const risk = gateRisk(it.kind, body);

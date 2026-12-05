@@ -821,6 +821,13 @@
   padding-bottom: 4px;
   border-bottom: 1px solid var(--line);
 }
+.bd-lane-head:has(.agent-mark) {
+  align-items: center;
+}
+.bd-lane-council {
+  margin-left: auto;
+  color: var(--text-2);
+}
 .bd-lane-head h2 {
   margin: 0;
   font-size: var(--fs-ui);
@@ -2716,4 +2723,40 @@
     flex-basis: 100%;
     order: 3;
   }
+}
+
+/* An agent's question (BoardReviewDrawer AnswerQuestion): its options stacked, each with what happens. */
+.bd-answer {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+.bd-answer-options {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bd-answer-options li {
+  display: grid;
+  grid-template-columns: minmax(160px, max-content) 1fr;
+  align-items: center;
+  gap: 4px 12px;
+}
+.bd-answer-options .btn {
+  justify-content: flex-start;
+  text-align: left;
+}
+.bd-answer-rec {
+  margin-inline-start: 8px;
+  opacity: 0.85;
+}
+.bd-answer-note {
+  display: grid;
+  gap: 6px;
+}
+.bd-answer-note textarea {
+  width: 100%;
+  font: inherit;
 }

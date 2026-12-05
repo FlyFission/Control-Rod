@@ -198,3 +198,13 @@ describe("an accepted card's pull request (change record pr-watch)", () => {
     expect(line(opened({ state: "closed", checks: "failing" }))).toEqual({ tone: "ok", text: "Pull request closed" });
   });
 });
+
+describe("a card whose agent asked a question", () => {
+  it("reads Needs you until the person answers, and not while a run is going", () => {
+    const base = input({ status: "in-work" });
+    const q: OfficeItem = { kind: "question", package_id: base.pkg.id, package_revision: base.pkg.revision, title: "t", detail: "Metric or imperial?", since: "2026-12-05T10:00:00Z" };
+    expect(nextLine({ ...base, office: [q] })).toEqual({ tone: "needs", text: "An agent asked you a question" });
+    expect(nextLine({ ...base, office: [q], runActive: true }).text).not.toBe("An agent asked you a question");
+    expect(nextLine({ ...base, office: [{ ...q, package_revision: base.pkg.revision + 1 }] }).text).not.toBe("An agent asked you a question");
+  });
+});

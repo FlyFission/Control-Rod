@@ -73,6 +73,7 @@ export function plainError(raw: string | undefined): PlainError | undefined {
 const KIND_TAG: Record<string, string> = {
   scram: "Stopped for safety",
   permission: "An agent is waiting",
+  question: "An agent asked you",
   lost: "Lost track of a run",
   dispute: "The check found problems",
   release: "Ready to start",

@@ -50,6 +50,7 @@ export const COMMANDS = {
   "run.reconcile-evidence": entry("agent-via-daemon", "none", "Reconcile (daemon restart evidence)"),
   "run.reconcile": entry("member", "direct", "Reconcile"),
   "run.requeue": entry("member", "none", "Requeue", "read"),
+  "run.answer-question": entry("member", "none", "Answer an agent's question (starts its next run)", "read"),
   "run.stop": entry("member", "none", "Stop run"),
   "run.override-independence": entry("member", "direct", "Override independence"),
   "check.request": entry("member", "none", "Request checker attempt"),

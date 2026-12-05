@@ -30,7 +30,23 @@ Run on Ben's Mac Studio by Claude Code (Opus 5.5). No merges, no fixes; observat
 
 ## 3. Card terminal
 
-(Done after the cards started; see below.)
+How I drove it: I couldn't click the Electron window myself (`osascript` has no assistive access on this Mac and the Chrome
+extension wasn't connected). Instead I launched **the same v0.2.0 app binary** (`/tmp/cr-dmg/app/Control Rod.app`) with
+Playwright's Electron launcher and drove its real window: project Control ROd -> card "Desktop docs: Troubleshooting
+section" (card 9 below, opened only after its author run had already failed, so nothing was racing it) -> Terminal.
+None of the older cards had a terminal: their folders were removed after acceptance, or they had no folder.
+
+| Check | Result |
+|---|---|
+| Terminal opens in the card's worktree | **Works.** Prompt is `cr-docs-desktop-md-add-a-short-troubles-268c1c %` |
+| `git status` | **Works.** `On branch cr/docs-desktop-md-add-a-short-troubles-268c1c` / `nothing to commit, working tree clean` |
+| `pnpm -v` | **Works.** `10.28.0` |
+| Status bar | **Works, two nits.** Shows `Live`, branch, `Claude Code · claude-sonnet-4-6 · author failed`, usage `1w 89% · resets 2:00 AM`, `112×37`. (1) No folder segment appeared. (2) In a 1600 px window the right end is clipped (`resets 2:00 A`, and the size segment is cut off). |
+| Pinned last line | **Works.** It shows `↳ pnpm -v  now` above the screen, with Run ▾ / Resume ▾ / ⋯ |
+| Search (Cmd+F) | **Works, one nit.** The search box opens; `branch` is highlighted in the output, with prev/next/close. The box sits over the top-right of the first output line and hides the end of the prompt. |
+
+The drawer header for this project reads "Claude Code -> checked by Claude Code", so author and checker are the same vendor.
+Screenshots are local only: /private/tmp/claude-501/-Users-benhuffer/4fd0bd41-a4df-4169-b12b-941bfe902413/scratchpad/t-*.png.
 
 ## 4. Ten cards: how they were added and started
 

@@ -96,6 +96,9 @@ jobs:
             echo "Ad-hoc signed: a downloaded copy needs Open Anyway once."
           fi
 
+      - name: Prove the .dmg mounts and starts
+        run: node apps/desktop/verify-dmg.mjs apps/desktop/release/*.dmg
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: control-rod-dmg-${{ matrix.os }}
@@ -121,4 +124,6 @@ jobs:
           path: dmg
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$RELEASE_TAG" dmg/*.dmg --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          (cd dmg && shasum -a 256 *.dmg > SHA256SUMS)
+          gh release upload "$RELEASE_TAG" dmg/*.dmg dmg/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"

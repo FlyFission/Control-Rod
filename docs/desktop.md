@@ -32,7 +32,7 @@ Every packed app carries `licenses/` in its resources (`Control Rod.app/Contents
 
 ## Install check
 
-`node apps/desktop/verify-dmg.mjs apps/desktop/release/*.dmg` (macOS) proves each .dmg before it ships: it mounts it read-only, finds exactly one app, checks the signature (`codesign --verify --deep --strict`), the bundled runtime and license notices, then runs the bundled launcher under the app's own Electron (as the app runs it) and the bundled daemon. It writes `SHA256SUMS` beside the .dmg files. Wiring it into `.github/workflows/desktop-dmg.yml` (before the upload, and adding SHA256SUMS to the release) is a trust-surface change that waits for the maintainer's signature.
+`node apps/desktop/verify-dmg.mjs apps/desktop/release/*.dmg` (macOS) proves each .dmg before it ships: it mounts it read-only, finds exactly one app, checks the signature (`codesign --verify --deep --strict`), the bundled runtime and license notices, then runs the bundled launcher under the app's own Electron (as the app runs it) and the bundled daemon. It writes `SHA256SUMS` beside the .dmg files. The `desktop-dmg` workflow runs it on every build before the .dmg is uploaded, and a release gets `SHA256SUMS` for all its .dmg files.
 
 ## Signed releases
 

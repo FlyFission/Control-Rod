@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { captureSummaryText } from "../features/board/CaptureCard.js";
 import { CardLink } from "./CardPanel.js";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -75,7 +76,7 @@ function CaptureRow({ c }: { c: CaptureView }) {
         {c.effective_lane !== undefined && <span className="tag" title="Data lane">{c.effective_lane} lane</span>}
         <span className="muted small">{time(c.created_at)}</span>
       </div>
-      {shown.text.length > 0 && <p className="capture-text">{shown.text}</p>}
+      {shown.text.length > 0 && <p className="capture-text">{captureSummaryText(shown.text)}</p>}
       {!c.lane && <Classify id={c.id} text={c.text} />}
       {disposition === "pending" && intake !== undefined && RETRYABLE.has(intake.status) && (
         <div className="capture-intake" role="alert">

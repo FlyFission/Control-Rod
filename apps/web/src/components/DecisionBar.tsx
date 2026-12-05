@@ -148,7 +148,7 @@ const REASON_PROMPT: Record<DecisionKind, string> = {
   release: "Reason",
   accept: "Reason",
   return: "What should change in the next revision?",
-  reject: "Why reject this work?",
+  reject: "Why close this card?",
   "accept-with-findings": "Why accept with these findings?",
 };
 

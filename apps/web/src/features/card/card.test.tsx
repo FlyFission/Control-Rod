@@ -198,7 +198,7 @@ describe("card view", () => {
   it("lists lawful decisions as header buttons that open the Review tab", async () => {
     await renderCard(view({ runs: [] }, { status: "in-verification", revision: 1 }));
     const head = await screen.findByRole("group", { name: "Open now" });
-    await userEvent.click(within(head).getByRole("button", { name: "Reject" }));
+    await userEvent.click(within(head).getByRole("button", { name: "Close card" }));
     expect(screen.getByRole("tab", { name: "Review", selected: true })).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "Your decision" })).toBeTruthy();
   });

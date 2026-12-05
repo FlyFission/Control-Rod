@@ -7,6 +7,7 @@ import type { WorkPackage } from "../api/types.js";
 import { CaptureBox } from "../components/CaptureBox.js";
 import { RecentCaptures } from "../components/Captures.js";
 import { STATUS_LABEL } from "../lib/format.js";
+import { projectDisplayName, useProjects } from "../lib/projects.js";
 import { readSession, writeSession } from "../lib/storage.js";
 
 const FILTER_KEY = "cr.packages.filter";
@@ -37,6 +38,7 @@ function PackageList() {
   const [status, setStatus] = useState(() => readSession(STATUS_KEY, "open"));
   const all = q.data ?? [];
   const shown = useMemo(() => filterPackages(all, text, status), [all, text, status]);
+  const projects = useProjects();
   return (
     <section className="panel" aria-labelledby="pkg-list-title">
       <div className="panel-head">
@@ -97,7 +99,7 @@ function PackageList() {
                 {p.id} · version {p.revision + 1}
               </span>
               <span className="small muted">
-                {STATUS_LABEL[p.status]} · {p.project} · {p.rigor_mode}
+                {STATUS_LABEL[p.status]} · {projectDisplayName(p.project, projects)} · {p.rigor_mode}
                 {p.discipline !== undefined ? ` · ${p.discipline}` : ""}
               </span>
             </CardLink>

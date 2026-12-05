@@ -1077,9 +1077,23 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
+}
+/* The column's name always gets the room it needs: the agent picker shrinks, and wraps under the
+   name when the column is narrow, never the other way round (it squeezed the name to one letter). */
+.bd-col-head:has(.bd-col-agent-select) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.bd-col-head :is(h2, h3) {
+  flex: 1 0 auto;
 }
 .bd-col-agent-select {
+  min-height: 0;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
   font: inherit;
   font-size: var(--fs-chip);
   color: var(--text);
@@ -2759,4 +2773,34 @@
 .bd-answer-note textarea {
   width: 100%;
   font: inherit;
+}
+
+/* Closed cards: off the board, one click away. */
+.bd-closed {
+  margin-top: 10px;
+}
+.bd-closed > summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.bd-closed-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.bd-closed-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--text-2);
+  text-decoration: none;
+}
+.bd-closed-row:hover,
+.bd-closed-row:focus-visible {
+  background: var(--panel);
+  color: var(--text);
 }

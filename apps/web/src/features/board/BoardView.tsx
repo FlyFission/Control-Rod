@@ -57,6 +57,7 @@ import { OPEN_MODAL, singleKeysOn } from "../../lib/singleKeys.js";
 import { type BoardCard, useBoardData } from "./useBoardData.js";
 import { readString, writeString } from "../../lib/storage.js";
 import { WorkLanesSetting } from "./WorkLanesSetting.js";
+import { CardLink } from "../../components/CardPanel.js";
 import { LANES, LOCAL_ONLY, defaultLaneFor, laneEffect } from "../../components/LanePicker.js";
 import "./board.css";
 
@@ -173,6 +174,10 @@ export function BoardView() {
     enabled: activeProject !== null,
   });
 
+  const closedHere = useMemo(
+    () => data.closed.filter((p) => packageMatchesScope(p, mode, activeProject)),
+    [data.closed, mode, activeProject],
+  );
   const scopedCards = useMemo(
     () => data.cards.filter((c) => packageMatchesScope(c.pkg, mode, activeProject)),
     [data.cards, mode, activeProject],
@@ -1042,6 +1047,21 @@ export function BoardView() {
               : `${filteredCards.length} of ${scopedCards.length}`}
         </span>
       </div>
+      {closedHere.length > 0 && (
+        <details className="bd-closed">
+          <summary className="bd-link small">Closed cards ({closedHere.length})</summary>
+          <ul className="bd-closed-list">
+            {closedHere.map((p) => (
+              <li key={p.id}>
+                <CardLink id={p.id} className="bd-closed-row">
+                  <span>{p.title}</span>
+                  <span className="mono small muted">{p.id}</span>
+                </CardLink>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }

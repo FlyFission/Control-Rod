@@ -12,7 +12,7 @@
  * Findings go to LIVE_FINDINGS_DIR (default apps/web/test-results/live-findings), one JSON file per
  * test, read by tools/break-loop/findings.mjs. A finding is a candidate; the loop decides.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type APIRequestContext, type Page, type TestInfo } from "@playwright/test";
@@ -60,8 +60,10 @@ type WorkerFixtures = { stack: Stack; owner: SoftPasskey };
 export async function setUpMachine(page: Page, stack: Stack, name = "Owner"): Promise<void> {
   await page.goto(stack.url + "/");
   await expect(page.getByRole("heading", { name: "Set up this machine" })).toBeVisible({ timeout: 30000 });
-  const field = page.getByRole("textbox").first();
-  await field.fill(name);
+  await page.getByRole("textbox", { name: "Your name" }).fill(name);
+  // The first start prints a setup code and writes it to the setup-code file in Control Rod's folder.
+  const code = page.getByRole("textbox", { name: "Setup code" });
+  if (await code.isVisible().catch(() => false)) await code.fill(readFileSync(join(stack.home, "setup-code"), "utf8").trim());
   await page.getByRole("button", { name: /set up|register|create/i }).first().click();
   await expect(page.getByRole("heading", { name: "Set up this machine" })).toBeHidden({ timeout: 30000 });
 }

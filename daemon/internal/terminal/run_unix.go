@@ -38,6 +38,13 @@ func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer, quit <-chan
 	}
 	pid := cmd.Process.Pid
 	grace := Grace
+	// pty.StartWithSize gives the shell the terminal's other end as its stdin.
+	tty := ""
+	if t, ok := cmd.Stdin.(*os.File); ok {
+		tty = strings.TrimPrefix(t.Name(), "/dev/")
+	}
+	sess := &session{pid: pid, tty: tty, known: map[int]bool{}}
+	sess.look()
 
 	exited := make(chan struct{})
 	stopping := make(chan struct{})
@@ -47,13 +54,17 @@ func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer, quit <-chan
 	stop := func() {
 		once.Do(func() {
 			close(stopping)
+			// Note who is on the terminal while it is still open: once it closes, a process left
+			// on it may no longer show as on it, and on macOS a session whose leader has ended may
+			// not be listed by its id.
+			sess.look()
 			_ = syscall.Kill(-pid, syscall.SIGHUP)
 			_ = f.Close()
 			go func() {
 				select {
 				case <-exited:
 				case <-time.After(grace):
-					killSession(pid)
+					sess.kill()
 				}
 			}()
 		})
@@ -115,7 +126,8 @@ func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer, quit <-chan
 	case <-time.After(500 * time.Millisecond):
 	}
 	stop()
-	endGroup(pid, grace)
+	sess.look()
+	endGroup(sess, grace)
 	code := 0
 	if waitErr != nil {
 		var exit *exec.ExitError
@@ -136,34 +148,76 @@ func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer, quit <-chan
 // started with nohup ignores the hang-up. So wait up to Grace for the group to go, then kill every
 // process still in the session, then the group. The kernel does not reuse an id while a group or
 // session still has members, so signalling them reaches only what this shell started.
-func endGroup(pid int, grace time.Duration) {
+func endGroup(s *session, grace time.Duration) {
 	// A child the shell forked as it was hung up can be between fork and exec, or between joining
 	// the session and showing in a process listing, for a moment: the session counts as empty only
 	// when two looks 100 ms apart both find nothing.
 	deadline := time.Now().Add(grace)
 	emptyOnce := false
 	for time.Now().Before(deadline) {
-		empty := syscall.Kill(-pid, 0) != nil && len(sessionMembers(pid)) == 0
+		empty := syscall.Kill(-s.pid, 0) != nil && len(s.alive()) == 0
 		if empty && emptyOnce {
 			return
 		}
 		emptyOnce = empty
 		time.Sleep(100 * time.Millisecond)
 	}
-	killSession(pid)
+	s.kill()
 }
 
-// killSession kills every process still in the shell's session, then its process group.
-func killSession(pid int) {
-	for _, p := range sessionMembers(pid) {
+// session is what one shell started: its session and the processes seen on its terminal.
+type session struct {
+	pid   int
+	tty   string
+	mu    sync.Mutex
+	known map[int]bool
+}
+
+// look lists the shell's session and its terminal now, and remembers every process it finds.
+func (s *session) look() []int {
+	found := pgrep("-s", strconv.Itoa(s.pid))
+	if s.tty != "" {
+		found = append(found, pgrep("-t", s.tty)...)
+	}
+	s.mu.Lock()
+	for _, p := range found {
+		s.known[p] = true
+	}
+	s.mu.Unlock()
+	return found
+}
+
+// alive is every process of the session still running: those listed now and those seen before.
+func (s *session) alive() []int {
+	s.look()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []int
+	for p := range s.known {
+		if syscall.Kill(p, 0) == nil && !zombie(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// kill kills every process of the session still running, then the shell's process group.
+func (s *session) kill() {
+	for _, p := range s.alive() {
 		_ = syscall.Kill(p, syscall.SIGKILL)
 	}
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	_ = syscall.Kill(-s.pid, syscall.SIGKILL)
 }
 
-// sessionMembers lists the processes in session sid, using pgrep (macOS and Linux both have it).
-func sessionMembers(sid int) []int {
-	out, err := exec.Command("pgrep", "-s", strconv.Itoa(sid)).Output()
+// zombie reports whether p has ended and only waits for its parent to collect it.
+func zombie(p int) bool {
+	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(p)).Output()
+	return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
+}
+
+// pgrep lists the processes matching the flags (macOS and Linux both have pgrep).
+func pgrep(args ...string) []int {
+	out, err := exec.Command("pgrep", args...).Output()
 	if err != nil {
 		return nil
 	}

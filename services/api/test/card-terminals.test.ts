@@ -1,0 +1,259 @@
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import type { ChildProcess } from "node:child_process";
+import { describe, expect, it } from "vitest";
+import { CardTerminals, INPUT_MAX, type SpawnFn, type TerminalSink, shellEnv, terminalSize } from "../src/card-terminals.js";
+import { Refusal } from "../src/refusal.js";
+
+/** A stand-in for `controlrod pty`: records stdin lines, lets the test print and exit. */
+class FakeHelper extends EventEmitter {
+  stdin = new PassThrough();
+  stdout = new PassThrough();
+  stderr = new PassThrough();
+  lines: string[] = [];
+  ended = false;
+  /** Set to make the helper ignore the end of its input, as a stuck helper would. */
+  stuck = false;
+  killed: string[] = [];
+  constructor(readonly args: string[], readonly options: { cwd?: string; env?: NodeJS.ProcessEnv }) {
+    super();
+    let buf = "";
+    this.stdin.on("data", (b: Buffer) => {
+      buf += b.toString();
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        this.lines.push(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+      }
+    });
+    this.stdin.on("finish", () => {
+      this.ended = true;
+      if (!this.stuck) this.emit("close", 129);
+    });
+  }
+  kill(sig: string) {
+    this.killed.push(sig);
+    // The real helper ends the shell on SIGTERM; a stuck one only goes on SIGKILL.
+    if (sig === "SIGTERM" && this.stuck) return true;
+    this.emit("exit", null);
+    this.emit("close", null);
+    return true;
+  }
+  print(text: string) {
+    this.stdout.write(Buffer.from(text));
+  }
+}
+
+function hub(opts: { max?: number; scrollback?: number; binary?: string | null; killAfterMs?: number } = {}) {
+  const helpers: FakeHelper[] = [];
+  const spawn: SpawnFn = (_cmd, args, options) => {
+    const f = new FakeHelper(args, options as { cwd?: string; env?: NodeJS.ProcessEnv });
+    helpers.push(f);
+    return f as unknown as ChildProcess;
+  };
+  const t = new CardTerminals({
+    spawn,
+    binary: () => (opts.binary === undefined ? "/opt/cr/controlrod" : opts.binary),
+    env: () => ({ PATH: "/usr/bin" }),
+    ...(opts.max !== undefined ? { max: opts.max } : {}),
+    ...(opts.scrollback !== undefined ? { scrollback: opts.scrollback } : {}),
+    ...(opts.killAfterMs !== undefined ? { killAfterMs: opts.killAfterMs } : {}),
+  });
+  return { t, helpers };
+}
+
+/** A view that records what it is sent; `full` makes it report a full buffer. */
+function recorder(full = false) {
+  const got: { out: string[]; exit: (number | null)[]; drains: (() => void)[] } = { out: [], exit: [], drains: [] };
+  const sink: TerminalSink = {
+    output: (c) => {
+      got.out.push(c.toString());
+      return !full;
+    },
+    exit: (code) => void got.exit.push(code),
+    onceDrain: (cb) => void got.drains.push(cb),
+  };
+  return { sink, got };
+}
+
+const tick = () => new Promise((r) => setImmediate(r));
+const size = { cols: 100, rows: 30 };
+
+describe.skipIf(process.platform === "win32")("card terminals", () => {
+  it("starts the daemon's pty helper in the card's folder at the asked size", () => {
+    const { t, helpers } = hub();
+    const v = t.open("ben", "pkg-1", "/work/.worktrees/app/cr-x", size);
+    expect(v).toMatchObject({ package_id: "pkg-1", folder: "/work/.worktrees/app/cr-x", running: true, exit_code: null });
+    expect(v.id).toMatch(/^[0-9a-f]{32}$/);
+    expect(helpers[0]!.args).toEqual(["pty", "--cwd", "/work/.worktrees/app/cr-x", "--cols", "100", "--rows", "30"]);
+    expect(helpers[0]!.options.cwd).toBe("/work/.worktrees/app/cr-x");
+  });
+
+  it("reuses the running terminal for the same person and card, and keeps people apart", () => {
+    const { t, helpers } = hub();
+    const a = t.open("ben", "pkg-1", "/f", size);
+    expect(t.open("ben", "pkg-1", "/f", size).id).toBe(a.id);
+    const other = t.open("sam", "pkg-1", "/f", size);
+    expect(other.id).not.toBe(a.id);
+    expect(helpers).toHaveLength(2);
+    expect(() => t.view("sam", a.id)).toThrow(Refusal);
+    expect(() => t.input("sam", a.id, "ls\n")).toThrow(/No such terminal/);
+    expect(() => t.close("sam", a.id)).toThrow(/No such terminal/);
+  });
+
+  it("sends typing and resizes to the helper as one JSON message per line", async () => {
+    const { t, helpers } = hub();
+    const { id } = t.open("ben", "p", "/f", size);
+    t.input("ben", id, 'echo "hi"\n');
+    t.resize("ben", id, { cols: 120, rows: 40 });
+    await tick();
+    expect(helpers[0]!.lines.map((l) => JSON.parse(l))).toEqual([{ i: 'echo "hi"\n' }, { r: [120, 40] }]);
+  });
+
+  it("refuses input that is not text or is too large", () => {
+    const { t } = hub();
+    const { id } = t.open("ben", "p", "/f", size);
+    expect(() => t.input("ben", id, 42)).toThrow(/as a string/);
+    expect(() => t.input("ben", id, "x".repeat(INPUT_MAX + 1))).toThrow(/too large/);
+  });
+
+  it("replays the scrollback to a view that opens later, keeping only the newest bytes", async () => {
+    const { t, helpers } = hub({ scrollback: 10 });
+    const { id } = t.open("ben", "p", "/f", size);
+    helpers[0]!.print("0123456789");
+    helpers[0]!.print("abcdef");
+    await tick();
+    const { sink, got } = recorder();
+    t.attach("ben", id, sink);
+    expect(got.out).toEqual(["6789abcdef"]);
+    helpers[0]!.print("live");
+    await tick();
+    expect(got.out).toEqual(["6789abcdef", "live"]);
+  });
+
+  it("pauses reading from the shell while a view is full, and resumes when it drains or leaves", async () => {
+    const { t, helpers } = hub();
+    const { id } = t.open("ben", "p", "/f", size);
+    const slow = recorder(true);
+    const detach = t.attach("ben", id, slow.sink);
+    helpers[0]!.print("a");
+    await tick();
+    expect(helpers[0]!.stdout.isPaused()).toBe(true);
+    expect(slow.got.drains).toHaveLength(1);
+    slow.got.drains[0]!();
+    expect(helpers[0]!.stdout.isPaused()).toBe(false);
+    helpers[0]!.print("b");
+    await tick();
+    expect(helpers[0]!.stdout.isPaused()).toBe(true);
+    detach();
+    expect(helpers[0]!.stdout.isPaused()).toBe(false);
+  });
+
+  it("tells open views when the shell ends, and a later view gets the ending too", async () => {
+    const { t, helpers } = hub();
+    const { id } = t.open("ben", "p", "/f", size);
+    const live = recorder();
+    t.attach("ben", id, live.sink);
+    helpers[0]!.print("bye");
+    await tick();
+    helpers[0]!.emit("close", 3);
+    expect(live.got.exit).toEqual([3]);
+    expect(t.view("ben", id)).toMatchObject({ running: false, exit_code: 3 });
+    const late = recorder();
+    t.attach("ben", id, late.sink);
+    expect(late.got).toMatchObject({ out: ["bye"], exit: [3] });
+    expect(() => t.input("ben", id, "ls\n")).toThrow(/has ended/);
+    // A new open replaces the ended one.
+    expect(t.open("ben", "p", "/f", size).id).not.toBe(id);
+  });
+
+  it("closing a terminal closes the helper's input, which ends the shell and all it started", () => {
+    const { t, helpers } = hub();
+    const { id } = t.open("ben", "p", "/f", size);
+    t.close("ben", id);
+    expect(helpers[0]!.stdin.writableEnded).toBe(true);
+    expect(() => t.view("ben", id)).toThrow(/No such terminal/);
+  });
+
+  it("ends every terminal when the server stops", () => {
+    const { t, helpers } = hub();
+    t.open("ben", "a", "/f", size);
+    t.open("ben", "b", "/g", size);
+    t.closeAll();
+    expect(helpers.every((h) => h.stdin.writableEnded)).toBe(true);
+  });
+
+  it("caps how many terminals run at once, counting only running ones", () => {
+    const { t, helpers } = hub({ max: 2 });
+    t.open("ben", "a", "/f", size);
+    t.open("ben", "b", "/f", size);
+    expect(() => t.open("ben", "c", "/f", size)).toThrow(/2 terminals are open already/);
+    helpers[0]!.emit("close", 0);
+    expect(t.open("ben", "c", "/f", size).running).toBe(true);
+  });
+
+  it("says plainly when the daemon's program is missing", () => {
+    const { t } = hub({ binary: null });
+    expect(() => t.open("ben", "a", "/f", size)).toThrow(/controlrod doctor/);
+  });
+
+  it("keeps Control Rod's own settings out of the person's shell", () => {
+    const env = shellEnv({ PATH: "/bin", HOME: "/h", SHELL: "/bin/zsh", LANG: "en_US.UTF-8", CONTROLROD_HOME: "/h/.controlrod", CONTROLROD_DAEMON_TOKEN: "x", PGPASSWORD: "p", PGHOST: "h", DATABASE_URL: "postgres://x", npm_config_user_agent: "pnpm", INIT_CWD: "/r" });
+    expect(env).toEqual({ PATH: "/bin", HOME: "/h", SHELL: "/bin/zsh", LANG: "en_US.UTF-8" });
+  });
+
+  it("accepts sizes in range and refuses the rest", () => {
+    expect(terminalSize(80, 24)).toEqual({ cols: 80, rows: 24 });
+    expect(terminalSize(undefined, undefined, { cols: 80, rows: 24 })).toEqual({ cols: 80, rows: 24 });
+    for (const [c, r] of [[1, 24], [80, 1], [1001, 24], [80, 501], [80.5, 24], ["80", 24], [undefined, 24]] as const) {
+      expect(() => terminalSize(c, r)).toThrow(Refusal);
+    }
+  });
+
+  it("starts a replay at a line start when the cut lands mid-line", async () => {
+    const { t, helpers } = hub({ scrollback: 12 });
+    const { id } = t.open("ben", "p", "/f", size);
+    helpers[0]!.print("\x1b[31mred one\nline two\n");
+    await tick();
+    const { sink, got } = recorder();
+    t.attach("ben", id, sink);
+    expect(got.out).toEqual(["line two\n"]);
+  });
+
+  it("kills a helper that does not finish after its terminal is ended", async () => {
+    const { t, helpers } = hub({ killAfterMs: 20 });
+    const { id } = t.open("ben", "p", "/f", size);
+    helpers[0]!.stuck = true;
+    const { sink, got } = recorder();
+    t.attach("ben", id, sink);
+    t.close("ben", id);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(helpers[0]!.killed).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(got.exit).toEqual([null]);
+  });
+
+  it("refuses typing once a terminal is closed, and leaves a helper that finished alone", async () => {
+    const { t, helpers } = hub({ killAfterMs: 20 });
+    const { id } = t.open("ben", "p", "/f", size);
+    helpers[0]!.stuck = true;
+    t.closeAll();
+    expect(() => t.input("ben", id, "ls\n")).toThrow(Refusal);
+    const b = hub({ killAfterMs: 20 });
+    const other = b.t.open("ben", "p", "/f", size);
+    b.t.close("ben", other.id);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(b.helpers[0]!.killed).toEqual(["SIGTERM"]);
+  });
+
+  it("reads the helper's last output once it exits, even while a view is full", async () => {
+    const { t, helpers } = hub();
+    const { id } = t.open("ben", "p", "/f", size);
+    const slow = recorder(true);
+    t.attach("ben", id, slow.sink);
+    helpers[0]!.print("a");
+    await tick();
+    expect(helpers[0]!.stdout.isPaused()).toBe(true);
+    helpers[0]!.emit("exit", 0);
+    expect(helpers[0]!.stdout.isPaused()).toBe(false);
+  });
+});

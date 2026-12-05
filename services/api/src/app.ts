@@ -32,6 +32,7 @@ import {
 } from "./auth.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
+import { CardTerminals, INPUT_MAX, TERMINAL_HIGH_WATER, cardFolder, terminalSize, type TerminalSink } from "./card-terminals.js";
 import { extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
 import { command } from "./commands/executor.js";
 import { RUN_ACTIVITY_EVENT, type RunActivityNotice, STREAM_MAX, bus, eventPosition, listEvents, listEventsBefore, verifyOrganizationEvents } from "./events.js";
@@ -155,6 +156,8 @@ export interface AppOptions {
   onSetupDone?: () => void;
   /** Control Rod's own folder for the practice project's sample copy. Default ~/.controlrod/practice. */
   practiceDir?: string;
+  /** The card terminals (tests pass one with a stand-in for the daemon's pty helper). */
+  cardTerminals?: CardTerminals;
 }
 
 /** Whether a typed setup code matches, ignoring case, spaces and dashes, compared in constant time. */
@@ -1057,6 +1060,97 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
 
   /* ---- events ---- */
+  /* ---- card terminal (a live shell in the card's own folder; card-terminals.ts) ---- */
+  // Only a signed-in browser session opens one: these routes are not command-line routes, and the
+  // daemon's token is refused by person(). Every terminal belongs to the person who opened it.
+  const terminals = opts.cardTerminals ?? new CardTerminals();
+  app.addHook("onClose", async () => terminals.closeAll());
+  app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown } | undefined }>("/packages/:id/terminal", async (req, reply) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    const folder = await cardFolder(db, caller.orgId, req.params.id);
+    const size = terminalSize(req.body?.cols, req.body?.rows, { cols: 80, rows: 24 });
+    return reply.code(201).send(terminals.open(user, req.params.id, folder, size));
+  });
+  /** Whether the card has a folder a terminal can open in, and the person's terminal there if one runs. */
+  app.get<{ Params: { id: string } }>("/packages/:id/terminal", async (req) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    try {
+      const folder = await cardFolder(db, caller.orgId, req.params.id);
+      return { folder, terminal: terminals.find(user, req.params.id) };
+    } catch (e) {
+      if (e instanceof Refusal && e.status === 409) return { folder: null, terminal: null, reason: e.message };
+      throw e;
+    }
+  });
+  app.get<{ Params: { id: string } }>("/terminals/:id", async (req) => terminals.view(await person(req), req.params.id));
+  app.post<{ Params: { id: string }; Body: { data?: unknown } | undefined }>("/terminals/:id/input", { bodyLimit: INPUT_MAX * 2 }, async (req, reply) => {
+    terminals.input(await person(req), req.params.id, req.body?.data);
+    return reply.code(204).send();
+  });
+  app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown } | undefined }>("/terminals/:id/resize", async (req, reply) => {
+    terminals.resize(await person(req), req.params.id, terminalSize(req.body?.cols, req.body?.rows));
+    return reply.code(204).send();
+  });
+  app.delete<{ Params: { id: string } }>("/terminals/:id", async (req, reply) => {
+    terminals.close(await person(req), req.params.id);
+    return reply.code(204).send();
+  });
+  /** The terminal's output as an event stream: its scrollback, then what it prints next, base64 per frame. */
+  app.get<{ Params: { id: string } }>("/terminals/:id/stream", async (req, reply) => {
+    const user = await person(req);
+    terminals.view(user, req.params.id);
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-content-type-options": "nosniff" });
+    res.write(": connected\n\n");
+    let closed = false;
+    const sink: TerminalSink = {
+      output: (chunk) => {
+        if (closed || res.destroyed) return true;
+        res.write(`event: out\ndata: ${chunk.toString("base64")}\n\n`);
+        return res.writableLength < TERMINAL_HIGH_WATER;
+      },
+      exit: (code) => {
+        if (closed || res.destroyed) return;
+        res.write(`event: exit\ndata: ${JSON.stringify({ code })}\n\n`);
+        // The view closes its stream on this event; ending the response frees it here too.
+        cleanup();
+        res.end();
+      },
+      onceDrain: (cb) => {
+        if (closed || res.destroyed) return cb();
+        const once = () => {
+          res.off("drain", once);
+          res.off("close", once);
+          cb();
+        };
+        res.on("drain", once);
+        res.on("close", once);
+      },
+    };
+    const ping = setInterval(() => {
+      if (!closed && !res.destroyed) res.write(": ping\n\n");
+    }, 15000);
+    let detach: () => void = () => undefined;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(ping);
+      detach();
+    };
+    req.raw.on("close", cleanup);
+    try {
+      detach = terminals.attach(user, req.params.id, sink);
+    } catch {
+      cleanup();
+      res.end();
+      return;
+    }
+    if (req.raw.destroyed || res.destroyed) cleanup();
+  });
+
   app.get<{ Querystring: { after?: string; before?: string } }>("/events", async (req) => {
     const caller = await callerFor(db, await person(req));
     // `before` pages back from the newest entry (the Records page); `after` reads forward from a cursor.

@@ -20,6 +20,7 @@ import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, tool
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
 import { bindingSentence } from "./binding.js";
 import { FOCUS_WRITING, RULES, briefHeader, composeBrief, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
+import { detectRepoCommands, repoCommandsSection } from "./repo-commands.js";
 import { type NuclearPack, loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
 import { type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
 import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, customStageRunRole, diffLaneFromUpstream, mergeLaneUpdate, syncStageSkillsFromLaneUpdate, validateWorkflowSpec } from "./workflow-spec.js";
@@ -1755,6 +1756,15 @@ async function projectSetupOn(c: Tx, pkg: { id: string; body: Json }): Promise<b
   return (await projectRuntimePrefs(c, owner.org_id, project))?.setup !== false;
 }
 
+/** The repository folder a card works in: the author's bound checkout, else the card's capture's. "" when it has none. */
+async function checkoutFolder(c: Tx, run: Json, captureId: string | null | undefined): Promise<string> {
+  const own = run.checkout?.path;
+  if (typeof own === "string" && own) return own;
+  if (!captureId) return "";
+  const r = await c.query<{ path: string | null }>("select body->'checkout'->>'path' as path from captures where id = $1", [captureId]);
+  return r.rows[0]?.path ?? "";
+}
+
 async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, hosts: string[]) {
   const inputs: Input[] = fakeScript(run, runtime);
   const header = briefHeader(run);
@@ -1851,6 +1861,8 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
     );
     if (ret.rows[0] && pkg.revision > 0) extra.push(`## Direction from the owner\n\n${ret.rows[0].body.reason ?? ""}\n`);
   }
+  const commands = repoCommandsSection(detectRepoCommands(await checkoutFolder(c, run, pkg.capture_id)), run.role);
+  if (commands) extra.push(commands);
   const workflow = await workflowContext(c, cfg, run, pkg.body);
   inputs.push(...workflow.inputs);
   const nuclear = await nuclearContext(c, cfg, run, pkg.body);

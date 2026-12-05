@@ -7,6 +7,7 @@
 //	controlrod attestation-public
 //	controlrod agents [check] | controlrod agents update [--all] [--yes] [agent...]
 //	controlrod runtimes
+//	controlrod pty --cwd DIR [--cols 80] [--rows 24]
 //
 // The daemon claims jobs from the control plane, runs an agent runtime in a per-job workspace
 // and reports outputs with an execution trace. It never makes a decision.
@@ -31,6 +32,7 @@ import (
 
 	"github.com/flyfission/control-rod/daemon/internal/agentupdate"
 	"github.com/flyfission/control-rod/daemon/internal/runner"
+	"github.com/flyfission/control-rod/daemon/internal/terminal"
 	"github.com/flyfission/control-rod/daemon/internal/version"
 )
 
@@ -56,6 +58,9 @@ func main() {
 		os.Exit(agents(os.Args[2:]))
 	case "runtimes":
 		os.Exit(runtimesCheck())
+	case "pty":
+		// The card terminal: the control plane starts it and speaks over stdin and stdout.
+		os.Exit(ptyMain(os.Args[2:]))
 	case "grok-bridge":
 		// Hidden: the daemon starts it for a Grok CLI run (change record grok-seat).
 		os.Exit(runner.GrokBridgeMain(os.Args[2:], os.Stdout, os.Stderr))
@@ -362,4 +367,34 @@ func shutdownContextOn(sigs chan os.Signal, notify bool, say func(string), exit 
 			cancel()
 		})
 	}
+}
+
+// ptyMain runs the card terminal's shell in --cwd until it exits or stdin closes.
+func ptyMain(args []string) int {
+	fs := flag.NewFlagSet("pty", flag.ContinueOnError)
+	cwd := fs.String("cwd", "", "folder the shell starts in (absolute)")
+	cols := fs.Int("cols", 80, "terminal width in columns")
+	rows := fs.Int("rows", 24, "terminal height in rows")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	cmd, err := terminal.Command(terminal.Shell(os.Getenv), *cwd)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err.Error())
+		return 1
+	}
+	// The control plane ends a terminal with SIGTERM, which works even while the shell is not
+	// reading and stdin is backed up; closing stdin ends it too.
+	quit := make(chan struct{})
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	go func() {
+		<-sig
+		close(quit)
+	}()
+	code, err := terminal.Run(cmd, *cols, *rows, os.Stdin, os.Stdout, quit)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err.Error())
+	}
+	return code
 }

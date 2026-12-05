@@ -32,7 +32,10 @@ export function PanelScreenView({ screen, onBack }: { screen: PanelScreen; onBac
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open], .palette")) {
+      // A screen that keeps Escape for itself (the card terminal: vim and less need it) is left by
+      // its Back button instead.
+      const own = e.target instanceof Element && e.target.closest("[data-own-escape]");
+      if (e.key === "Escape" && !own && !e.defaultPrevented && !document.querySelector("dialog[open], .palette")) {
         // Before the panel's own Esc (which closes it): one level at a time.
         e.preventDefault();
         e.stopImmediatePropagation();

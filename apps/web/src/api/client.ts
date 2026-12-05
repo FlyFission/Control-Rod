@@ -65,6 +65,15 @@ export type {
   RemoveWorktreeResult,
 };
 
+/** A card terminal as the server describes it. */
+export interface CardTerminalView {
+  id: string;
+  package_id: string;
+  folder: string;
+  running: boolean;
+  exit_code: number | null;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -320,6 +329,14 @@ export const api = {
   removeRepo: (body: RemoveWorktreeRequest) =>
     call<RemoveWorktreeResult>("POST", "/repos/remove", body),
   /** The event stream; `after` resumes after that event id (the server replays what was missed). */
+  /** The card terminal (a live shell in the card's own folder): opens it, or returns the one already running. */
+  /** Whether the card has a folder a terminal can open in, and the person's terminal there. */
+  terminalFor: (packageId: string) => call<{ folder: string | null; terminal: CardTerminalView | null; reason?: string }>("GET", `/packages/${enc(packageId)}/terminal`),
+  openTerminal: (packageId: string, size: { cols: number; rows: number }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
+  terminalInput: (id: string, data: string) => call<void>("POST", `/terminals/${enc(id)}/input`, { data }),
+  terminalResize: (id: string, size: { cols: number; rows: number }) => call<void>("POST", `/terminals/${enc(id)}/resize`, size),
+  closeTerminal: (id: string) => call<void>("DELETE", `/terminals/${enc(id)}`),
+  terminalStreamUrl: (id: string) => url(`/terminals/${enc(id)}/stream`),
   streamUrl: (after?: string) => url(after ? `/events/stream?after=${encodeURIComponent(after)}` : "/events/stream"),
 };
 

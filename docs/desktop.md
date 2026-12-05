@@ -26,6 +26,14 @@ node scripts/build-desktop.mjs
 
 The `.dmg` (ad-hoc signed, for the build machine's own architecture) is written to `apps/desktop/release/`. A build made on your own Mac is not quarantined, so it opens normally; a copy downloaded from elsewhere needs **System Settings -> Privacy & Security -> Open Anyway** once. To run the shell from source instead, fetch Electron's binary once with `node apps/desktop/node_modules/electron/install.js` (pnpm skips its install script), then `pnpm --filter @control-rod/desktop dev`. Use `node scripts/build-desktop.mjs --stage-only` on Linux or macOS to verify runtime staging without running `electron-builder`.
 
+## License notices
+
+Every packed app carries `licenses/` in its resources (`Control Rod.app/Contents/Resources/licenses/` on macOS): Control Rod's `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`, and `THIRD-PARTY-LICENSES.txt`, generated when the app is packed from what is actually inside it: every npm package in the staged runtime and every Go module built into the daemon (`go version -m`), each with its version, license and the license and notice files it ships. electron-builder's `afterPack` hook writes it (`apps/desktop/notices.mjs`), before the app is signed. Electron and Chromium ship their own license files in the app.
+
+## Install check
+
+`node apps/desktop/verify-dmg.mjs apps/desktop/release/*.dmg` (macOS) proves each .dmg before it ships: it mounts it read-only, finds exactly one app, checks the signature (`codesign --verify --deep --strict`), the bundled runtime and license notices, then runs the bundled launcher under the app's own Electron (as the app runs it) and the bundled daemon. It writes `SHA256SUMS` beside the .dmg files. Wiring it into `.github/workflows/desktop-dmg.yml` (before the upload, and adding SHA256SUMS to the release) is a trust-surface change that waits for the maintainer's signature.
+
 ## Signed releases
 
 `macSigning()` in `apps/desktop/electron-builder.config.mjs` signs ad-hoc unless a Developer ID certificate is given, so nobody needs an Apple account to build. When `CSC_LINK` (a base64 `.p12`) or `CSC_NAME` (a keychain identity) is set, the app is signed with that certificate under the hardened runtime (`assets/entitlements.mac.plist`). When `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` (or `APPLE_KEYCHAIN_PROFILE`) are also set, electron-builder notarizes and staples it, and a downloaded copy opens with no warning.

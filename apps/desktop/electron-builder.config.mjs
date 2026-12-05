@@ -33,6 +33,8 @@ export function macSigning(env = process.env) {
 
 /** @type {import("electron-builder").Configuration} */
 const config = {
+  // License notices for everything bundled, generated from the packed app itself (notices.mjs).
+  afterPack: async (context) => (await import("./notices.mjs")).writeNotices(context),
   appId: "com.flyfission.control-rod",
   productName: "Control Rod",
   copyright: "Copyright © FlyFission Consulting Group",

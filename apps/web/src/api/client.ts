@@ -262,6 +262,9 @@ export const api = {
   reconcileRun: (id: string, runId: string, body: { reason: string; assertion?: Record<string, unknown> }) =>
     call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/reconcile`, body),
   requeueRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/requeue`),
+  /** Answers the question an author run stopped on; the next author run starts with the answer. */
+  answerQuestion: (id: string, runId: string, answer: { choice?: number; text?: string }) =>
+    call<{ answered: boolean; run: Run }>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/answer`, answer),
   verificationEvidenceUrl: (id:string,runId:string,name:string) => url(`/packages/${enc(id)}/verification-evidence/${enc(runId)}/${name.split("/").map(enc).join("/")}`),
   outputUrl: (id: string, path: string) => url(`/packages/${enc(id)}/outputs/${path.split("/").map(enc).join("/")}`),
   decisionOptions: (id: string, req: DecisionRequest) =>

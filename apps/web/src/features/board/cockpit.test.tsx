@@ -50,6 +50,14 @@ describe("drawerStep and stepKey", () => {
     expect(refusalReason("in-verification", [{ command: "release", reason: "wrong state" }])).toBeUndefined();
     expect(drawerStep(v({ pre_check: { outcome: "fail", verifier: "v", method: "m", findings: [] } as never }), ["return"], undefined).action).toEqual({ kind: "decide", decision: "return" });
   });
+  it("puts an agent's question first, with answering as the step", () => {
+    const question = { package_id: "WP-1", revision: 0, round: 1, run_id: "R-ask", asked_at: "2026-12-05T10:00:00Z", question: "Metric or imperial?", options: [{ label: "Metric" }, { label: "Imperial" }], recommended: 0 };
+    const step = drawerStep(v({ question } as never), [], undefined);
+    expect(step).toMatchObject({ tone: "needs", text: "An agent asked you: Metric or imperial?", action: { kind: "answer", runId: "R-ask" } });
+    expect(stepKey(step)).toContain("answer:R-ask");
+    // A run already going (the answer started it) leads instead.
+    expect(drawerStep(v({ question, runs: [run({ status: "running" })] } as never), [], undefined).action?.kind).not.toBe("answer");
+  });
   it("keys a running step by what it offers, not by its changing label", () => {
     const a = drawerStep(v({ runs: [run({ status: "running", label: "Reading files" })] }), [], undefined);
     const b = drawerStep(v({ runs: [run({ status: "running", label: "Writing tests" })] }), [], undefined);

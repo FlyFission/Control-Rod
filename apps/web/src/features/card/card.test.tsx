@@ -167,6 +167,15 @@ describe("card view", () => {
     expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
   });
 
+  it("shows an agent's open question at the top, so Open and answer from the Inbox lands on it", async () => {
+    const v = { ...view({ runs: [run()] }, { status: "in-work", revision: 1 }), question: { package_id: "WP-0001", revision: 1, round: 1, run_id: "R-1", asked_at: "2026-11-02T10:00:00Z", question: "Metric or imperial?", options: [{ label: "Metric", consequence: "SI" }, { label: "Imperial", consequence: "US" }], recommended: 0 } } as PackageView;
+    await renderCard(v, [], "/packages/WP-0001#question");
+    const section = await screen.findByRole("region", { name: "An agent asked you" });
+    expect(section.id).toBe("question");
+    expect(within(section).getByText("Metric or imperial?")).toBeTruthy();
+    expect(within(section).getByRole("button", { name: /Metric/ })).toBeTruthy();
+  });
+
   it("says usage was not reported for a run without usage events", async () => {
     await renderCard(view({ runs: [run()] }, { status: "in-verification", revision: 1 }), seq([{ kind: "message", at: "t", text: "done" }]));
     expect(await screen.findByText("Usage not reported.")).toBeTruthy();

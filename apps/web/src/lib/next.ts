@@ -164,6 +164,10 @@ export function nextLine(i: NextInput): NextLine {
   const stalled = i.runActive ? undefined : stalledRun(i.runs);
   if (stalled) return stalledLine(stalled, i.checkBlocked);
 
+  // The author stopped to ask: the card waits on the person's answer.
+  const asked = i.runActive ? undefined : i.office.find((o) => o.kind === "question" && o.package_id === pkg.id && o.package_revision === pkg.revision);
+  if (asked) return { tone: "needs", text: "An agent asked you a question" };
+
   const verified = i.verified !== undefined ? i.verified : isVerified(pkg, i.verifications);
   const column = boardColumn(pkg, preCheckState(pkg, i.office), verified);
   // O6: shown to every viewer, since nobody can clear the step, and naming who is excluded and why.

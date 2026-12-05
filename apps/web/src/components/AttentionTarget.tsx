@@ -5,6 +5,7 @@ import type { AttentionItem } from "../api/types.js";
 export function attentionTargetLabel(item: AttentionItem): string {
   return item.kind === "scram" ? "Open SCRAM commands"
     : item.kind === "confirm" ? "Open and confirm"
+    : item.kind === "question" ? "Open and answer"
     : item.capture_id !== undefined ? (item.href.to === "/roster" ? "Open the roster" : "Open Packages")
     : item.binds !== undefined ? "Open and decide"
     : "Open the runs";

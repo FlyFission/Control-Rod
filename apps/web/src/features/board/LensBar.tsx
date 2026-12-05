@@ -131,6 +131,7 @@ export function LensBar({ lens, cards, countsStatus = "current", views, onChange
               <option value="kind">Kind</option>
               <option value="person">Person</option>
               <option value="project">Project</option>
+              <option value="agent">Agent (council)</option>
             </select>
           </label>
 

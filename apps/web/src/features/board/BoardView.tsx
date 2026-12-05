@@ -46,6 +46,8 @@ import { CaptureCard } from "./CaptureCard.js";
 import { CaptureDrawer } from "./CaptureDrawer.js";
 import { CardActions } from "./CardActions.js";
 import { LensBar } from "./LensBar.js";
+import { AgentMark } from "../../components/AgentMark.js";
+import { NOT_STARTED, councilLanes, laneCounts, laneWords } from "../../lib/council.js";
 import { PromptBar } from "./PromptBar.js";
 import { QuickAdd } from "./QuickAdd.js";
 import { type SavedView, deleteView, loadViews, saveView } from "./savedViews.js";
@@ -72,7 +74,7 @@ function readInitialLens(): Lens {
   return parseLens(new URLSearchParams(window.location.search));
 }
 
-type Swimlane = { key: string; label: string; cards: BoardCard[] };
+type Swimlane = { key: string; label: string; cards: BoardCard[]; agent?: boolean };
 
 function BoardColumns({
   children,
@@ -366,6 +368,8 @@ export function BoardView() {
         }))
         .filter((l) => l.cards.length > 0);
     }
+    // The council: one lane per agent at the table, with what each is doing and waiting on you for.
+    if (lens.groupBy === "agent") return councilLanes(filteredCards).map((l) => ({ ...l, agent: l.key !== NOT_STARTED }));
     if (lens.groupBy === "person") {
       const map = new Map<string, BoardCard[]>();
       for (const c of filteredCards) {
@@ -968,10 +972,12 @@ export function BoardView() {
             {lanes.map((lane, idx) => (
               <section key={lane.key} className="bd-lane" aria-labelledby={`bd-lane-${lane.key}`}>
                 <div className="bd-lane-head">
+                  {lane.agent && <AgentMark id={lane.key} name={lane.label} size={22} />}
                   <h2 id={`bd-lane-${lane.key}`}>{lane.label}</h2>
                   <span className="mono muted">
                     {data.counts === "last-known" ? `Last known: ${lane.cards.length}` : lane.cards.length}
                   </span>
+                  {lens.groupBy === "agent" && laneWords(laneCounts(lane.cards)) && <span className="bd-lane-council small">{laneWords(laneCounts(lane.cards))}</span>}
                 </div>
                 <BoardColumns label={`${lane.label} stages`} columnLabels={copy.boardColumns}>
                   {renderColumns(lane.cards, idx === 0, "h3", `bd-col-${lane.key}`)}

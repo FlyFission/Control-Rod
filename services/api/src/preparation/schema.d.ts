@@ -779,6 +779,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/{id}/runs/{runId}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Answers the question an author run stopped on; the next author run starts with the answer. */
+        post: operations["Packages_answer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/{id}/runs/{runId}/events": {
         parameters: {
             query?: never;
@@ -1776,6 +1793,30 @@ export interface components {
             stop_requested?: boolean;
             href: components["schemas"]["AttentionTarget"];
         };
+        /** @description One entry in your office: something that needs a person.A question an author run stopped to ask the owner (park and resume); its answer starts the next author run. */
+        AgentQuestion: {
+            package_id: string;
+            /** Format: int32 */
+            revision: number;
+            /** Format: int32 */
+            round: number;
+            /** @description The author run that asked; the answer names it. */
+            run_id: string;
+            /** Format: date-time */
+            asked_at: string;
+            question: string;
+            /** @description Two to four choices, each with what happens if chosen. */
+            options: {
+                label: string;
+                consequence?: string;
+            }[];
+            /**
+             * Format: int32
+             * @description The option the agent recommends, by index.
+             */
+            recommended?: number;
+            reason?: string;
+        };
         AgentSeat: {
             /** @description A runtime id as the daemon names it (claude, codex, grok, opencode, agy). */
             runtime: string;
@@ -1816,7 +1857,9 @@ export interface components {
          */
         AttentionItem: {
             /** @enum {string} */
-            kind: "release" | "accept" | "dispute" | "permission" | "lost" | "scram" | "confirm";
+            kind: "release" | "accept" | "dispute" | "permission" | "lost" | "scram" | "confirm" | "question";
+            /** @description For a question: what the agent asked. */
+            question?: components["schemas"]["AgentQuestion"];
             package_id?: string;
             /** Format: int32 */
             package_revision?: number;
@@ -3587,10 +3630,11 @@ export interface components {
             /** Format: int32 */
             quick_answers: number;
         };
-        /** @description One entry in your office: something that needs a person. */
         OfficeItem: {
             /** @enum {string} */
-            kind: "release" | "accept" | "dispute" | "permission" | "lost";
+            kind: "release" | "accept" | "dispute" | "permission" | "lost" | "question";
+            /** @description For a question: what the agent asked. */
+            question?: components["schemas"]["AgentQuestion"];
             package_id: string;
             /** Format: int32 */
             package_revision: number;
@@ -3620,6 +3664,8 @@ export interface components {
         PackageView: {
             /** @description Set once accepted work bound to a repository checkout goes out as a pull request. */
             pull_request?: components["schemas"]["PackagePullRequest"];
+            /** @description The question the work waits on: its author stopped to ask the owner. */
+            question?: components["schemas"]["AgentQuestion"];
             /** @description Strong ETag of the current draft's content; send it as If-Match to edit the draft. */
             draft_etag?: string;
             /** @description The package's effective lane: its own lane raised by everything it was derived from (11.3 M-1). */
@@ -7688,6 +7734,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControlRod.Records.Run"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Packages_answer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: int32
+                     * @description One of the question's options, by index.
+                     */
+                    choice?: number;
+                    /** @description A note of the owner's own, with or instead of a choice. */
+                    text?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        answered: boolean;
+                        run: components["schemas"]["ControlRod.Records.Run"];
+                    };
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */

@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../../api/client.js";
 import { projectDisplayName, useProjects } from "../../lib/projects.js";
 import { versionLabel } from "../../lib/format.js";
-import type { DecisionKind, PackageView, Run, WorkPackage } from "../../api/types.js";
+import type { AgentQuestion, DecisionKind, PackageView, Run, WorkPackage } from "../../api/types.js";
 import { AgentPanel, pickRun } from "../../components/AgentPanel.js";
 import { Blocked, PasskeyHint, ReasonBox, useDecisionSigner, type DecisionSigner } from "../../components/DecisionBar.js";
 import { PullRequestLine } from "../../components/PullRequestLine.js";
@@ -46,7 +46,7 @@ export type DrawerStep = {
   raw?: string;
   /** The runner's error in plain words, with what to do about it. */
   plain?: { what: string; fix?: string };
-  action?: { kind: "requeue"; runId: string } | { kind: "open-case"; label: string; hash?: string } | { kind: "decide"; decision: DecisionKind };
+  action?: { kind: "requeue"; runId: string } | { kind: "open-case"; label: string; hash?: string } | { kind: "decide"; decision: DecisionKind } | { kind: "answer"; runId: string };
 };
 
 const sentence = (s: string) => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
@@ -66,7 +66,7 @@ export function refusalReason(status: string, refused: readonly { command: strin
 /** What a step offers, for resetting its notes and toggles only when that changes. */
 export function stepKey(step: DrawerStep): string {
   const a = step.action;
-  const what = !a ? "none" : a.kind === "requeue" ? `requeue:${a.runId}` : a.kind === "decide" ? `decide:${a.decision}` : `open:${a.label}:${a.hash ?? ""}`;
+  const what = !a ? "none" : a.kind === "requeue" ? `requeue:${a.runId}` : a.kind === "answer" ? `answer:${a.runId}` : a.kind === "decide" ? `decide:${a.decision}` : `open:${a.label}:${a.hash ?? ""}`;
   return `${step.tone}:${what}:${step.raw ?? ""}`;
 }
 
@@ -101,6 +101,8 @@ export function drawerStep(view: PackageView, allowed: readonly DecisionKind[], 
       action: { kind: "open-case", label: "Allow it", hash: `run-${held.id}` },
     };
   }
+  // The author stopped to ask the owner: their answer is the step, and the question is the text.
+  if (!active && view.question) return { tone: "needs", text: `An agent asked you: ${view.question.question}`, action: { kind: "answer", runId: view.question.run_id } };
   const stalled = active ? undefined : stalledRun(runs);
   if (stalled) {
     const line = stalledLine(stalled, view.check_blocked);
@@ -312,6 +314,7 @@ function NextStep({ view, step, d }: { view: PackageView; step: DrawerStep; d: D
             {requeue.isPending ? "Starting…" : "Run again"}
           </button>
         )}
+        {step.action?.kind === "answer" && view.question && <AnswerQuestion packageId={pkg.id} question={view.question} onDone={refresh} />}
         {step.action?.kind === "open-case" && (
           <Link to="/packages/$id" params={{ id: pkg.id }} {...(step.action.hash ? { hash: step.action.hash } : {})} className="btn primary">
             {step.action.label}
@@ -380,6 +383,62 @@ function NextStep({ view, step, d }: { view: PackageView; step: DrawerStep; d: D
         </p>
       )}
     </section>
+  );
+}
+
+/**
+ * An agent's question, answered in one press: its options as buttons (the one it recommends first and
+ * marked), each with what happens; a note can go with a choice, or instead of one.
+ */
+export function AnswerQuestion({ packageId, question, onDone }: { packageId: string; question: AgentQuestion; onDone: () => void }) {
+  const [note, setNote] = useState("");
+  const [writing, setWriting] = useState(false);
+  const answer = useMutation({
+    mutationFn: (choice: number | undefined) => api.answerQuestion(packageId, question.run_id, { ...(choice !== undefined ? { choice } : {}), ...(note.trim() ? { text: note.trim() } : {}) }),
+    onSuccess: onDone,
+  });
+  const order = question.options.map((o, i) => ({ ...o, i })).sort((a, b) => (a.i === question.recommended ? -1 : b.i === question.recommended ? 1 : a.i - b.i));
+  if (answer.isSuccess)
+    return (
+      <p role="status" className="ok small">
+        Answered. The agent picks the work up again with your answer.
+      </p>
+    );
+  return (
+    <div className="bd-answer" role="group" aria-label="Answer the agent">
+      <ul className="bd-answer-options">
+        {order.map((o) => (
+          <li key={o.i}>
+            <button type="button" className={o.i === question.recommended ? "btn primary" : "btn ghost"} disabled={answer.isPending} onClick={() => answer.mutate(o.i)}>
+              {o.label}
+              {o.i === question.recommended && <span className="bd-answer-rec small"> Recommended</span>}
+            </button>
+            {o.consequence && <span className="muted small">{o.consequence}</span>}
+          </li>
+        ))}
+      </ul>
+      {question.reason && <p className="muted small">Why the agent recommends it: {question.reason}</p>}
+      {writing ? (
+        <div className="bd-answer-note">
+          <label className="small" htmlFor="bd-answer-note">
+            Your note (sent with the option you press, or alone)
+          </label>
+          <textarea id="bd-answer-note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
+          <button type="button" className="btn ghost small" disabled={answer.isPending || !note.trim()} onClick={() => answer.mutate(undefined)}>
+            Send the note only
+          </button>
+        </div>
+      ) : (
+        <button type="button" className="bd-link small" onClick={() => setWriting(true)}>
+          Add a note
+        </button>
+      )}
+      {answer.error && (
+        <p role="alert" className="error small">
+          {explain(answer.error, "The answer did not go through.")}
+        </p>
+      )}
+    </div>
   );
 }
 

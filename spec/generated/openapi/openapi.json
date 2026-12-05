@@ -4246,6 +4246,135 @@
         }
       }
     },
+    "/packages/{id}/runs/{runId}/answer": {
+      "post": {
+        "operationId": "Packages_answer",
+        "description": "Answers the question an author run stopped on; the next author run starts with the answer.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The request has succeeded and a new resource has been created as a result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "answered": {
+                      "type": "boolean"
+                    },
+                    "run": {
+                      "$ref": "#/components/schemas/ControlRod.Records.Run"
+                    }
+                  },
+                  "required": [
+                    "answered",
+                    "run"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "choice": {
+                    "type": "integer",
+                    "format": "int32",
+                    "description": "One of the question's options, by index."
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "A note of the owner's own, with or instead of a choice."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/packages/{id}/runs/{runId}/events": {
       "get": {
         "operationId": "Packages_runEvents",
@@ -9421,6 +9550,69 @@
         },
         "description": "One agent on the office floor (AgentFigure, specification 13 and 18; plan task 4.6), projected only\nfrom recorded data: the package (or, for intake, the capture), its latest run at the current\nrevision, what the Inbox routes to the viewer, SCRAM holds, effective markings, recorded\ndependencies and the revisions a preparation basis pinned. Never guessed from terminal output."
       },
+      "AgentQuestion": {
+        "type": "object",
+        "required": [
+          "package_id",
+          "revision",
+          "round",
+          "run_id",
+          "asked_at",
+          "question",
+          "options"
+        ],
+        "properties": {
+          "package_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "The author run that asked; the answer names it."
+          },
+          "asked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "question": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "consequence": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label"
+              ]
+            },
+            "description": "Two to four choices, each with what happens if chosen."
+          },
+          "recommended": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The option the agent recommends, by index."
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "description": "One entry in your office: something that needs a person.A question an author run stopped to ask the owner (park and resume); its answer starts the next author run."
+      },
       "AgentSeat": {
         "type": "object",
         "required": [
@@ -9540,8 +9732,13 @@
               "permission",
               "lost",
               "scram",
-              "confirm"
+              "confirm",
+              "question"
             ]
+          },
+          "question": {
+            "$ref": "#/components/schemas/AgentQuestion",
+            "description": "For a question: what the agent asked."
           },
           "package_id": {
             "type": "string"
@@ -14844,8 +15041,13 @@
               "accept",
               "dispute",
               "permission",
-              "lost"
+              "lost",
+              "question"
             ]
+          },
+          "question": {
+            "$ref": "#/components/schemas/AgentQuestion",
+            "description": "For a question: what the agent asked."
           },
           "package_id": {
             "type": "string"
@@ -14868,8 +15070,7 @@
             "type": "string",
             "description": "For a run a SCRAM holds: that SCRAM, so a view that must not show its reason knows these words carry it."
           }
-        },
-        "description": "One entry in your office: something that needs a person."
+        }
       },
       "PackagePullRequest": {
         "type": "object",
@@ -14921,6 +15122,10 @@
           "pull_request": {
             "$ref": "#/components/schemas/PackagePullRequest",
             "description": "Set once accepted work bound to a repository checkout goes out as a pull request."
+          },
+          "question": {
+            "$ref": "#/components/schemas/AgentQuestion",
+            "description": "The question the work waits on: its author stopped to ask the owner."
           },
           "draft_etag": {
             "type": "string",

@@ -99,6 +99,7 @@ import {
   parseRuntimeStatus,
   claimProtocolRefusal,
   requeueRun,
+  answerQuestion,
   runLog,
   runtimeStatus,
   stopRun,
@@ -899,6 +900,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       signed = { subject_digest: String(ok.data.subject_digest), assertion: req.body.assertion };
     }
     return reconcileRun(db, cfg, user, req.params.id, req.params.runId, req.body?.reason, signed);
+  });
+
+  /** Answers the question an author run stopped on; the next author run starts with the answer. */
+  app.post<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/answer", async (req, reply) => {
+    const user = await runUser(req, req.params.id, req.params.runId);
+    return reply.code(201).send(await answerQuestion(db, cfg, user, req.params.id, req.params.runId, req.body));
   });
 
   app.post<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/requeue", async (req, reply) => {

@@ -3,7 +3,7 @@ import { COLUMNS, type ColumnId } from "./board.js";
 import type { Kind } from "./kind.js";
 
 export type ColorBy = "kind" | "state" | "agent" | "person" | "none";
-export type GroupBy = "none" | "kind" | "person" | "project";
+export type GroupBy = "none" | "kind" | "person" | "project" | "agent";
 export type Density = "comfortable" | "compact";
 
 export type Lens = {
@@ -26,7 +26,7 @@ export const DEFAULT_LENS: Lens = {
 
 const KINDS: readonly ("all" | Kind)[] = ["all", "code", "doc"];
 const COLOR_BYS: readonly ColorBy[] = ["kind", "state", "agent", "person", "none"];
-const GROUP_BYS: readonly GroupBy[] = ["none", "kind", "person", "project"];
+const GROUP_BYS: readonly GroupBy[] = ["none", "kind", "person", "project", "agent"];
 const DENSITIES: readonly Density[] = ["comfortable", "compact"];
 
 function pick<T extends string>(value: string | null, allowed: readonly T[], fallback: T): T {

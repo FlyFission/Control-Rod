@@ -15,6 +15,7 @@ import { type DataLane, LANE_ORDER, admitted, hasLaneAuthority, isLane, laneHold
 import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
 import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
+import { QUESTION_FILE, QUESTION_GUIDE, answerSection, answeredFor, openQuestions, questionIn, readAnswer, recordQuestion } from "./questions.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
@@ -670,6 +671,7 @@ export async function packageView(db: Db, id: string, cfg?: WorkConfig) {
     ...(warning ? { check_warning: warning } : {}),
     ...(drift?.outside.length ? { scope_drift: drift } : {}),
     decisions: decisions.rows.map((d) => d.body),
+    ...(await openQuestionOf(db, pkg, runs.rows.at(-1)?.body?.id)),
     ...(await pullRequestOf(db, id, pkg.revision)),
     subject_digest: { algorithm: "sha256", value: s.digest },
     // What a signature on this revision binds, in words; for statuses with a gate decision.
@@ -1860,6 +1862,21 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
       [pkg.id],
     );
     if (ret.rows[0] && pkg.revision > 0) extra.push(`## Direction from the owner\n\n${ret.rows[0].body.reason ?? ""}\n`);
+    if (!run.preparation_manifest_digest) {
+      // The owner answered the question the last run stopped on: carry the answer, and that run's work.
+      const answered = await answeredFor(c, pkg.id, pkg.revision, run.round);
+      if (answered) {
+        extra.push(answerSection(answered));
+        // The run that stopped to ask: its work replaces any older round's copy of the same file.
+        for (const o of answered.latest ? await outputsOf(c, answered.latest.run_id) : []) {
+          if (o.name === QUESTION_FILE) continue;
+          const at = inputs.findIndex((i) => i.name === `previous/${o.name}`);
+          if (at >= 0) inputs.splice(at, 1);
+          inputs.push(file(`previous/${o.name}`, o.bytes));
+        }
+      }
+      extra.push(QUESTION_GUIDE);
+    }
   }
   const commands = repoCommandsSection(detectRepoCommands(await checkoutFolder(c, run, pkg.capture_id)), run.role);
   if (commands) extra.push(commands);
@@ -2934,6 +2951,35 @@ export async function sweepLost(db: Db, cfg: WorkConfig): Promise<string[]> {
 }
 
 /** The owner queues a new run in place of a lost, failed or stopped one. Repeating is harmless. */
+/** The question the card waits on, for the package view. */
+async function openQuestionOf(db: Db, pkg: PackageRow, latestRunId: string | undefined) {
+  if (pkg.status !== "in-work") return {};
+  const q = (await openQuestions(db, [{ id: pkg.id, revision: pkg.revision, latestRunId }])).get(pkg.id);
+  return q ? { question: q } : {};
+}
+
+/**
+ * The person answers the question an author stopped on: the answer goes on the record and the next
+ * author run starts at the same round, with the answer and the asking run's work in its brief.
+ */
+export async function answerQuestion(db: Db, cfg: WorkConfig, user: string, packageId: string, runId: string, body: unknown) {
+  return command(db, "run.answer-question", async (c) => {
+    await enterScramGate(c);
+    const pkg = await currentPackage(c, packageId, true);
+    if (!pkg) throw new Refusal(404, "not-found", "No such package");
+    const latest = (await c.query<{ id: string }>("select id from runs where package_id = $1 and package_revision = $2 order by created_at desc limit 1", [pkg.id, pkg.revision])).rows[0];
+    const open = pkg.status === "in-work" ? (await openQuestions(c, [{ id: pkg.id, revision: pkg.revision, latestRunId: latest?.id }])).get(pkg.id) : undefined;
+    if (!open || open.run_id !== runId) throw new Refusal(409, "no-question", "This card is not waiting on an answer to that question any more.");
+    const answer = readAnswer(open, body);
+    if (await scramHolding(c, { kind: "package", id: pkg.id, ...(pkg.body.discipline ? { discipline: String(pkg.body.discipline) } : {}) })) {
+      throw new Refusal(409, "scram-stopped", "SCRAM has stopped this work; the answer can be given after a restart.");
+    }
+    await appendEvent(c, "package.answer", pkg.id, { kind: "human", id: user }, { revision: pkg.revision, round: open.round, run: runId, ...answer });
+    const next = await queueRun(c, cfg, pkg.id, pkg.revision, "author", open.round);
+    return { answered: true, run: next };
+  });
+}
+
 export async function requeueRun(db: Db, cfg: WorkConfig, user: string, packageId: string, runId: string) {
   return command(db, "run.requeue", async (c) => {
     await enterScramGate(c);
@@ -3654,7 +3700,7 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
   if (mismatch) await appendEvent(c, "run.model-mismatch", runId, SYSTEM, { package: row.package_id, ...mismatch });
   if (finished.status === "succeeded") {
     if (row.role === "intake") await finishIntake(c, cfg, row, outputs, body, agent);
-    else if (row.role === "author") await finishAuthor(c, cfg, row, agent);
+    else if (row.role === "author") await finishAuthor(c, cfg, row, agent, outputs);
     else if(row.role === "pre-check") await finishPreCheck(c, cfg, row, body, outputs, agent);
     else throw new Refusal(409,"unsupported-run-role","Unsupported completion role");
   }
@@ -3865,9 +3911,16 @@ async function finishIntake(c: Tx, cfg: WorkConfig, row: Json, outputs: { name: 
   for (const id of created) await autoDecide(c, cfg, id, 0, "release");
 }
 
-async function finishAuthor(c: Tx, cfg: WorkConfig, row: Json, agent: Actor) {
+async function finishAuthor(c: Tx, cfg: WorkConfig, row: Json, agent: Actor, outputs: { name: string; bytes: Buffer }[] = []) {
   const pkg = await currentPackage(c, row.package_id, true);
   if (!pkg || pkg.revision !== row.package_revision) return;
+  // The author stopped to ask the owner (park and resume): the card stays in work and waits on the
+  // person; their answer starts the next author run. A prepared run's path is left as it is.
+  const asked = row.body.preparation_manifest_digest ? null : questionIn(outputs);
+  if (asked && pkg.status === "in-work") {
+    await recordQuestion(c, row, asked, agent);
+    return;
+  }
   const preparation=await preparedExecutionGuard(c,cfg,pkg,row.body);
   // The claim on this round's work is held by the author run the server dispatched for it: the
   // latest author run of this revision. Any other run, or none, holds no claim.
@@ -4343,9 +4396,16 @@ export async function office(db: Db, orgId: string) {
   const verifications = new Map((await db.query<{ package_id: string; round: number; body: Json; created_at: Date }>(
     `select distinct on (v.package_id, v.round) v.package_id, v.round, v.body, v.created_at from verifications v join ${current} c on c.id = v.package_id and c.revision = v.package_revision
       order by v.package_id, v.round, v.created_at desc`, [orgId])).rows.map((v) => [`${v.package_id}#${v.round}`, v]));
+  // Questions an author stopped to ask, still waiting on the person.
+  const questions = await openQuestions(db, pk.rows.filter((p) => p.status === "in-work").map((p) => ({ id: p.id, revision: p.revision, latestRunId: latestRuns.get(p.id)?.id })));
   for (const p of pk.rows) {
     const title = String(p.body.title ?? p.id);
     const since = new Date(p.updated_at).toISOString();
+    const asked = questions.get(p.id);
+    if (asked) {
+      items.push({ kind: "question", package_id: p.id, package_revision: p.revision, title, detail: asked.question, question: asked, since: asked.asked_at });
+      continue;
+    }
     if (p.status === "draft") {
       items.push({ kind: "release", package_id: p.id, package_revision: p.revision, title, detail: "Draft ready to review and release", since });
       continue;
@@ -4415,7 +4475,7 @@ export async function office(db: Db, orgId: string) {
       }
     }
   }
-  const rank: Record<string, number> = { lost: 0, dispute: 0, accept: 1, release: 2, permission: 3 };
+  const rank: Record<string, number> = { lost: 0, dispute: 0, question: 1, accept: 1, release: 2, permission: 3 };
   return items.sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9) || a.since.localeCompare(b.since));
 }
 

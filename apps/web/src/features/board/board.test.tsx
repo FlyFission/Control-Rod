@@ -42,7 +42,7 @@ function Page() {
 
 const accept: ActionDescriptor = { command: "accept", label: "Accept", allowed: true, signature: "direct" };
 
-type Setup = { packages: WorkPackage[]; actions?: Record<string, ActionDescriptor[]>; originators?: Record<string, string[]>; runs?: Record<string, "running" | "succeeded" | "stopping" | "queued" | "held"> };
+type Setup = { packages: WorkPackage[]; actions?: Record<string, ActionDescriptor[]>; originators?: Record<string, string[]>; runs?: Record<string, "running" | "succeeded" | "stopping" | "queued" | "held">; providers?: Record<string, string> };
 function api(s: Setup) {
   const pkgs = s.packages.map((p) => ({ ...p, mode: "software" as const }));
   server.use(
@@ -64,7 +64,7 @@ function api(s: Setup) {
           ? [
               run === "held"
                 ? { id: "R-1", package_id: id, package_revision: 0, role: "pre-check", status: "queued", waiting_reason: "Waiting for an independent runtime" }
-                : { id: "R-1", package_id: id, package_revision: 0, role: "author", status: run === "stopping" ? "running" : run, ...(run === "stopping" ? { stop_requested_at: "2026-11-21T10:00:00Z" } : {}) },
+                : { id: "R-1", package_id: id, package_revision: 0, role: "author", status: run === "stopping" ? "running" : run, ...(s.providers?.[id] ? { runtime: { kind: "local", provider: s.providers[id], model: "any" } } : {}), ...(run === "stopping" ? { stop_requested_at: "2026-11-21T10:00:00Z" } : {}) },
             ]
           : [],
       });
@@ -1230,6 +1230,31 @@ describe("board lenses (M2)", () => {
     expect(legend.textContent).toContain("Color: Person");
     expect(legend.textContent).toContain("ana");
     expect(legend.textContent).toContain("ben");
+  });
+
+  it("groups by agent into council lanes: the agent's mark, what it is doing, and Not started last", async () => {
+    api({
+      packages: [
+        pkg({ id: "WP-1", title: "Alpha work", status: "in-work", deliverables: [{ id: "D1", type: "patch" }] }),
+        pkg({ id: "WP-2", title: "Beta work", status: "in-work", deliverables: [{ id: "D1", type: "patch" }] }),
+        pkg({ id: "WP-3", title: "Gamma work", deliverables: [{ id: "D1", type: "patch" }] }),
+      ],
+      runs: { "WP-1": "running", "WP-2": "succeeded" },
+      providers: { "WP-1": "claude", "WP-2": "codex" },
+    });
+    await renderPage(<Page />);
+    await screen.findByText("Alpha work");
+    const user = userEvent.setup();
+    await user.click(screen.getByText("View options", { exact: false }));
+    await user.selectOptions(screen.getByLabelText("Group by"), "agent");
+    expect(window.location.search).toContain("groupBy=agent");
+    await waitFor(() => expect(document.querySelectorAll(".bd-lane").length).toBe(3));
+    const lanes = Array.from(document.querySelectorAll(".bd-lane"));
+    expect(lanes.map((el) => el.querySelector("h2")!.textContent)).toEqual(["Claude Code", "Codex", "Not started"]);
+    expect(lanes[0]!.querySelector(".agent-mark")).toBeTruthy();
+    expect(lanes[2]!.querySelector(".agent-mark")).toBeNull();
+    expect(within(lanes[0] as HTMLElement).getByText("1 working")).toBeTruthy();
+    expect(within(lanes[2] as HTMLElement).getByText("Gamma work")).toBeTruthy();
   });
 
   it("enforces the default-view guard for kind, Needs you, Mine, all three together, and a saved view, keeping color/group/density on Show", async () => {

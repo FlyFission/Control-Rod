@@ -1,12 +1,12 @@
 # Ship: Cards start when a denied folder sits beside the checkout
 
-Release decision: **pending the owner's recorded yes.**
+Release decision: **approved by the owner.**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 |---|---|---|---|---|---|
-| deferred: awaiting the owner | Merge this PR, which changes the trust surface daemon/internal/runner/checkout.go? | deferred | deferred | project thread | agent |
+| approve merge of PR #310 | "Merge PR #310 (changes trust surface daemon/internal/runner/checkout.go) once CI is green?" | "Yes, merge when green" (Ben, sole maintainer, chosen on a decision card in his own client) | 2026-12-05 20:39 UTC (3:39 PM America/New_York) | Control Rod project thread "Prove cards finish without Ben" | recorded by the implementing agent |
 
 - Rollback: revert the merge. No data, route or migration change.
 - Monitoring after merge: after `controlrod update`, the ten-card scoreboard reruns on the Mac and author runs start.

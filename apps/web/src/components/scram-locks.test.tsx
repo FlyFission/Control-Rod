@@ -69,7 +69,7 @@ describe.each(SCOPES)("under %s", (_name, scrams) => {
     expect(accept.title).toMatch(/SCRAM is in force/);
     // A phone has no hover, so the reason is also written beside the buttons.
     expect(screen.getByText(/SCRAM is in force/, { selector: ".lock-note" })).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Reject" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Close card" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("disables the card's primary button and every decision in its menu", async () => {

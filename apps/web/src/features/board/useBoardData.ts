@@ -83,6 +83,8 @@ export type BoardData = {
   me: string;
   /** Map of project id to project name from admin view. */
   projects: Record<string, string>;
+  /** Cards someone closed: off the board, still one click away under "Closed cards". */
+  closed: WorkPackage[];
 };
 
 /**
@@ -287,6 +289,7 @@ export function useBoardData(): BoardData {
     agentsRunning: cards.filter((c) => c.runActive).length,
     me: session.data?.user ?? "",
     projects: Object.fromEntries((admin.data?.projects ?? []).map((p) => [p.id, p.name])),
+    closed: (packages.data ?? []).filter((p) => p.status === "closed"),
   };
 }
 

@@ -98,7 +98,7 @@ export const STEP_LABEL: Record<keyof SigningSteps, string> = {
   release: "Start a card (release)",
   accept: "Accept work that passed its check",
   return: "Send a card back",
-  reject: "Reject a card",
+  reject: "Close a card",
 };
 
 export const MODE_LABEL: Record<StepMode, string> = {

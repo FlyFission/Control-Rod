@@ -123,7 +123,6 @@ describe("BoardView", () => {
   it.each([
     { action: "repository", command: "project.workspace-update", patch: { repo: "RepoA" } },
     { action: "data lane", command: "project.workspace-update", patch: { lane: "proprietary" } },
-    { action: "archive", command: "project.workspace-archive", patch: undefined },
   ])("applies the $action change with a press: no passkey is asked for and none is sent", async ({ action, command, patch }) => {
     api({ packages: [] });
     const project: WorkspaceProject = {

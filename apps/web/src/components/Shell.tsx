@@ -24,6 +24,8 @@ import {
 } from "../lib/projects.js";
 import { PLACES, type PlaceGroup } from "../places/places.js";
 import { ActiveRuns } from "./ActiveRuns.js";
+import { RailProjects } from "./RailProjects.js";
+import { closeAllPopovers, usePopover } from "../lib/popover.js";
 import { ScramSwitch } from "./ScramSwitch.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { NewWorkModal } from "./NewWorkModal.js";
@@ -547,6 +549,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   const path = useRouterState({ select: (st) => st.location.pathname });
   const onBoard = path === "/";
   useEffect(() => setMoreOpen(false), [path]);
+  useEffect(() => closeAllPopovers(), [path]);
   // A card opened from anywhere (CardPanel.tsx) shows in the side panel; moving to another page
   // closes it, as the page's own selection would.
   const [panelCard, setPanelCard] = useState<CardOpen | undefined>(undefined);
@@ -631,6 +634,8 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const workspaceOptions = useRef<HTMLDetailsElement>(null);
+  usePopover(workspaceOptions);
   const [pendingSignOut, setPendingSignOut] = useState(false);
   async function logout(everywhere = false) {
     setPendingSignOut(true);
@@ -671,48 +676,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           {!onBoard && <kbd>C</kbd>}
         </button>
 
-        <div className="rail-projects" aria-label="Projects">
-          <div className="rail-projects-head">
-            <span className="places-group-label" style={{ padding: 0 }}>
-              Projects
-            </span>
-            <button
-              type="button"
-              className="rail-proj-add"
-              title="New project"
-              aria-label="New project"
-              onClick={() => setNewProjectOpen(true)}
-            >
-              +
-            </button>
-          </div>
-          <ul className="rail-projects-list">
-            <li>
-              <button
-                type="button"
-                className={activeProject === null ? "rail-proj-btn active" : "rail-proj-btn"}
-                aria-pressed={activeProject === null}
-                onClick={() => selectProject(projectUser, null)}
-              >
-                <span className="rail-proj-name">All {modeCopy.label}</span>
-              </button>
-            </li>
-            {modeProjects.map((proj) => (
-              <li key={proj.id}>
-                <button
-                  type="button"
-                  className={activeProject?.id === proj.id ? "rail-proj-btn active" : "rail-proj-btn"}
-                  aria-pressed={activeProject?.id === proj.id}
-                  title={proj.repo ? `${proj.name} (${proj.repo})` : proj.name}
-                  onClick={() => selectProject(projectUser, proj.id)}
-                >
-                  <span className="rail-proj-name">{proj.name}</span>
-                  {proj.repo && <span className="rail-proj-repo mono">{proj.repo.split("/").pop()}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <RailProjects projects={modeProjects} active={activeProject} allLabel={modeCopy.label} onNew={() => setNewProjectOpen(true)} />
 
         <nav aria-label="Places" className="places nav-scroll">
           {PLACE_GROUPS.map((group) => {
@@ -835,20 +799,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
             )}
             <span className="console-live-dot" aria-hidden="true" />
             <span className="crumb">{activePlace?.label ?? "Control Rod"}</span>
-            <details
-              className="workspace-options"
-              onBlur={(event) => {
-                if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
-                  event.currentTarget.open = false;
-                }
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || !event.currentTarget.open) return;
-                event.preventDefault();
-                event.currentTarget.open = false;
-                event.currentTarget.querySelector("summary")?.focus();
-              }}
-            >
+            <details className="workspace-options" ref={workspaceOptions}>
               <summary className="stream-pill" aria-label={`${modeCopy.label} workspace options`}>
                 {modeCopy.label}
               </summary>

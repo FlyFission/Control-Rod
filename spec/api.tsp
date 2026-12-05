@@ -180,6 +180,11 @@ namespace WorkspaceProjects {
   }
 
   model UpdateProject {
+    /** Renames the project. Its cards keep their place: they name the project by its ID. */
+    @minLength(1)
+    @maxLength(120)
+    name?: string;
+
     repo?: string;
     repoStrategy?: RepoStrategy;
     workspaceRoot?: string;
@@ -203,7 +208,7 @@ namespace WorkspaceProjects {
     name: string;
 
     mode?: EngineeringMode;
-    ...OmitProperties<UpdateProject, "laneAgents">;
+    ...OmitProperties<UpdateProject, "laneAgents" | "name">;
     laneAgents?: Record<string>;
 
     /** What needs a passkey on routine cards. Setting it needs a passkey assertion: a press that carries it is refused. Left out, the project follows the owner's signed default. Ignored for Nuclear-grade. */
@@ -242,6 +247,21 @@ namespace WorkspaceProjects {
     status: "archived";
   }
 
+  model RestoredProject {
+    id: string;
+    status: "active";
+  }
+
+  /** An archived project, listed so it can be found and restored. */
+  model ArchivedProjectEntry {
+    id: string;
+    name: string;
+    mode: EngineeringMode;
+
+    /** False for a project archived before archives could be undone: it stays archived. */
+    restorable: boolean;
+  }
+
   /** A project whose local repository folder cannot be found, and where a repository of the same name was found under a Repo folder. */
   model ProjectRepair {
     project_id: string;
@@ -262,6 +282,10 @@ namespace WorkspaceProjects {
   } | Refused;
   @route("/{id}") @patch op update(@path id: string, @body body: SignedProjectUpdate): WorkspaceProject | Refused;
   @route("/{id}/archive") @post op archive(@path id: string, @body body: SignedProjectArchive): ArchivedProject | Refused;
+  /** Archived projects, newest first, so archive is never a dead end. */
+  @route("/archived") @get op archived(): ArchivedProjectEntry[] | Refused;
+  /** Brings an archived project back, with its settings and cards. A press, like archive. */
+  @route("/{id}/restore") @post op restore(@path id: string, @body body: SignedProjectArchive): RestoredProject | Refused;
 }
 
 @route("/captures")

@@ -296,9 +296,9 @@ describe("decision flow", () => {
     const signed: unknown[] = [];
     offer(["release", "reject"]);
     await renderPage(<DecisionBar view={view({}, { status: "draft", revision: 0 })} passkeys={passkeys(signed)} />);
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Reject" }));
-    expect(screen.getByRole("textbox", { name: "Why reject this work?" })).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Sign: Reject" }) as HTMLButtonElement).disabled).toBe(false);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Close card" }));
+    expect(screen.getByRole("textbox", { name: "Why close this card?" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Sign: Close card" }) as HTMLButtonElement).disabled).toBe(false);
     expect(signed).toEqual([]);
   });
 

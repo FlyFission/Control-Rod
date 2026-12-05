@@ -24,7 +24,7 @@ import { checkBudget } from "./budgets.js";
 import { getObject, recordObject, transition } from "./workbench.js";
 import { Refusal, type WorkConfig, autoDecide } from "./work.js";
 import { enterScramGate } from "./scram.js";
-import { archiveWorkspaceProject, createWorkspaceProject, projectDefaultLane, repointWorkspaceProject, updateWorkspaceProject } from "./workspace-projects.js";
+import { archiveWorkspaceProject, createWorkspaceProject, restoreWorkspaceProject, projectDefaultLane, repointWorkspaceProject, updateWorkspaceProject } from "./workspace-projects.js";
 import { defaultPracticeDir, startPracticeProject } from "./practice.js";
 import { resolveChoice } from "./work-lanes.js";
 import { saveRepoFolders } from "./repo-folders.js";
@@ -528,6 +528,12 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     label: "Archive a workspace project",
     catalog: "admin.project-update", signature: "press-or-sign", need: "administrator",
     run: (c, caller, p) => archiveWorkspaceProject(c, caller, str(p, "project_id")!),
+  },
+
+  "project.workspace-restore": {
+    label: "Restore an archived workspace project",
+    catalog: "admin.project-update", signature: "press-or-sign", need: "administrator",
+    run: (c, caller, p) => restoreWorkspaceProject(c, caller, str(p, "project_id")!),
   },
 
   "project.set-signing-policy": {

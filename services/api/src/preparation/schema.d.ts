@@ -1579,6 +1579,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspace/projects/archived": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Archived projects, newest first, so archive is never a dead end. */
+        get: operations["WorkspaceProjects_archived"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspace/projects/repairs": {
         parameters: {
             query?: never;
@@ -1622,6 +1639,23 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["WorkspaceProjects_archive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspace/projects/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Brings an archived project back, with its settings and cards. A press, like archive. */
+        post: operations["WorkspaceProjects_restore"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4367,6 +4401,15 @@ export interface components {
             /** @enum {string} */
             status: "archived";
         };
+        /** @description An archived project, listed so it can be found and restored. */
+        "WorkspaceProjects.ArchivedProjectEntry": {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            mode: "software" | "capital-projects" | "nuclear-grade";
+            /** @description False for a project archived before archives could be undone: it stays archived. */
+            restorable: boolean;
+        };
         /** @description A press. A passkey assertion is needed only with a signing preset, and then it binds the payload through the project.workspace-create admin command. */
         "WorkspaceProjects.CreateProject": {
             payload: components["schemas"]["WorkspaceProjects.CreateProjectPayload"];
@@ -4419,6 +4462,11 @@ export interface components {
             /** @description The same-named repository found directly under an available Repo folder, when there is one. */
             suggested_path?: string;
         };
+        "WorkspaceProjects.RestoredProject": {
+            id: string;
+            /** @enum {string} */
+            status: "active";
+        };
         "WorkspaceProjects.RuntimeSelection": {
             ecosystem: string;
             model: string;
@@ -4439,6 +4487,8 @@ export interface components {
             };
         };
         "WorkspaceProjects.UpdateProject": {
+            /** @description Renames the project. Its cards keep their place: they name the project by its ID. */
+            name?: string;
             repo?: string;
             /** @enum {string} */
             repoStrategy?: "worktree" | "fresh-clone" | "branch";
@@ -11022,6 +11072,80 @@ export interface operations {
             };
         };
     };
+    WorkspaceProjects_archived: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceProjects.ArchivedProjectEntry"][];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     WorkspaceProjects_repairs: {
         parameters: {
             query?: never;
@@ -11198,6 +11322,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceProjects.ArchivedProject"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    WorkspaceProjects_restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceProjects.SignedProjectArchive"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceProjects.RestoredProject"];
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */

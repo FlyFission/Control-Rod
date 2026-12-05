@@ -1,11 +1,12 @@
 # Ship: Close things out: one way to close, Close card, archive and restore projects
 
-Release decision: **waiting on the owner's yes for `spec/` in PR #309; merge on green CI once given.**
+Release decision: **owner signed off on `spec/` in PR #309; merge on green CI.**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
+| Change `spec/` in PR #309 and merge once CI is green (sole-maintainer sign-off) | Decision card: "Merge PR 309 once its checks are green, including the API spec addition?" (option: "I merge PR 309 as soon as CI passes. That counts as your sign-off on the spec/api.tsp addition (rename, list archived, restore).") | Chose "Yes, merge when green" | 2026-12-05 15:38 America/New_York (20:38 UTC) | Ben's project thread with the agent | Recorded by the agent; not the maintainer's signature or initials |
 
 ## Rollback and monitoring
 

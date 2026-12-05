@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { type CardTerminalAction, type CardTerminalView, api, explain } from "../api/client.js";
+import { markOf } from "../lib/agentMarks.js";
+import { AgentMark } from "./AgentMark.js";
 import { AGENT_NAMES, InputTracker, ago, contextWords, echoed, liveUsage, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
 import "./card-terminal.css";
 
@@ -293,9 +295,17 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   const liveAgent = s?.live ?? null;
   const ctx = contextWords(liveAgent?.context_used ?? null, liveAgent?.context_limit ?? null);
   const use = liveUsage(liveAgent?.limits) ?? usageFor(liveAgent?.runtime ?? s?.agent?.runtime, usage.data?.providers);
+  // The frame takes the colour of the agent this terminal belongs to: the one running in it now, else
+  // the card's own. A plain shell, or an agent with no colour of its own (user-named), stays neutral.
+  const owner = liveAgent?.runtime ?? s?.agent?.runtime ?? null;
+  const tint = owner ? markOf(owner)?.color : undefined;
 
   return (
-    <div className="card-terminal" onKeyDown={(e) => e.key === "Escape" && menu && setMenu(null)}>
+    <div
+      className="card-terminal"
+      data-agent={tint ? owner! : undefined}
+      style={tint ? ({ "--ct-tint": tint } as React.CSSProperties) : undefined}
+      onKeyDown={(e) => e.key === "Escape" && menu && setMenu(null)}>
       <div className="ct-top small">
         {pinShown && last ? (
           <button type="button" className="ct-pin mono" title={`Last thing you sent, ${ago(last.at)}. Click to type it again; Enter runs it.`} onClick={() => typeRef.current(last.text, false)} disabled={!live}>
@@ -373,7 +383,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         )}
         {liveAgent && (
           <span className="ct-seg ct-live" title={`${name(liveAgent.runtime)} is running in this folder (its own session record, updated ${ago(Date.parse(liveAgent.updated_at))})`}>
-            ◉ {name(liveAgent.runtime)}
+            <AgentMark id={liveAgent.runtime} name={name(liveAgent.runtime)} size={14} /> {name(liveAgent.runtime)}
             {liveAgent.model && <span className="muted"> · {liveAgent.model}</span>}
             {ctx && (
               <span className="ct-ctx" data-level={ctx.level}>
@@ -385,7 +395,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         )}
         {s?.agent && (
           <span className="ct-seg" data-run={s.agent.status} title="The card's agent, its model, and how its latest run stands">
-            {liveAgent ? "card: " : ""}
+            {liveAgent ? "card: " : <><AgentMark id={s.agent.runtime} name={name(s.agent.runtime)} size={14} /> </>}
             {liveAgent?.runtime === s.agent.runtime ? "" : name(s.agent.runtime)}
             {!liveAgent && s.agent.model && <span className="muted"> · {s.agent.model}</span>}
             <span className="muted">

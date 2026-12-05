@@ -97,3 +97,12 @@ describe("the running agent's segment", async () => {
     expect(liveUsage([])).toBeNull();
   });
 });
+
+describe("the terminal frame's colour", () => {
+  it("has a colour for every built-in agent, and none for an agent named by the person", async () => {
+    const { AGENT_MARKS, markOf } = await import("../lib/agentMarks.js");
+    for (const [id, m] of Object.entries(AGENT_MARKS)) expect(m.color, id).toMatch(/^#[0-9A-F]{6}$/i);
+    expect(markOf("claude")?.color).toBe("#D97757");
+    expect(markOf("my-local-llama")).toBeUndefined();
+  });
+});

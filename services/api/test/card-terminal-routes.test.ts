@@ -117,6 +117,12 @@ describe("card terminal routes", () => {
     expect((await post(`/terminals/${id}/input`, { data: "ls\n" })).statusCode).toBe(204);
     expect((await post(`/terminals/${id}/resize`, { cols: 120, rows: 40 })).statusCode).toBe(204);
     expect((await post(`/terminals/${id}/resize`, { cols: 0, rows: 40 })).statusCode).toBe(400);
+    // The status bar: the card's worktree branch, its agent, and the folder's actions.
+    const st = await h.app.inject({ method: "GET", url: `/terminals/${id}/status`, headers: { cookie: ben } });
+    expect(st.statusCode, st.body).toBe(200);
+    expect(st.json().git?.branch).toBeTruthy();
+    expect(st.json()).toHaveProperty("agent");
+    expect(Array.isArray(st.json().run) && Array.isArray(st.json().resume)).toBe(true);
     await new Promise((r) => setImmediate(r));
     expect(lines.map((l) => JSON.parse(l))).toEqual([{ i: "ls\n" }, { r: [120, 40] }]);
     const del = await h.app.inject({ method: "DELETE", url: `/terminals/${id}`, headers: { cookie: ben, origin: ORIGIN } });

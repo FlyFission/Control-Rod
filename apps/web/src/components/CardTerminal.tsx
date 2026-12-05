@@ -1,13 +1,23 @@
 import { useEffect, useRef, useState } from "react";
-import { type CardTerminalView, api, explain } from "../api/client.js";
+import { useQuery } from "@tanstack/react-query";
+import { type CardTerminalAction, type CardTerminalView, api, explain } from "../api/client.js";
+import { AGENT_NAMES, InputTracker, ago, contextWords, echoed, liveUsage, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
 import "./card-terminal.css";
 
 /**
  * The card terminal: a live shell in the card's own folder (services/api/src/card-terminals.ts).
  *
+ * Laid out as a cockpit that looks the same whichever agent the card uses:
+ * - a pinned line at the top with the last thing typed (it is often lost in scrollback), hideable;
+ * - the terminal itself, with search (Cmd+F) and clickable links;
+ * - a status bar at the bottom: state, folder, branch and changes, the card's agent and model and
+ *   how its run stands, that agent's usage window, and the terminal size.
+ * One-press actions type a command into the shell, visibly: the repository's own checks (Run) and
+ * reopening an agent's last session here (Resume). Each agent's own settings and status line run
+ * untouched inside its own screen.
+ *
  * The shell keeps running when this view closes; opening it again replays what it printed (the last
- * 1 MB). "End terminal" stops the shell and everything it started. Escape stays with the shell (vim,
- * less and the like need it); "Back to the card" leaves.
+ * 1 MB). Escape stays with the shell (vim, less and agents need it).
  */
 export function CardTerminal({ packageId }: { packageId: string }) {
   const host = useRef<HTMLDivElement>(null);
@@ -15,7 +25,37 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   const [state, setState] = useState<"opening" | "live" | "ended" | "failed">("opening");
   const [note, setNote] = useState<string>("");
   const [attempt, setAttempt] = useState(0);
+  const [size, setSize] = useState<{ cols: number; rows: number } | null>(null);
+  const [last, setLast] = useState<{ text: string; at: number } | null>(null);
+  const [pinShown, setPinShown] = useState(() => {
+    try {
+      return localStorage.getItem(PIN_KEY) !== "hidden";
+    } catch {
+      return true;
+    }
+  });
+  const [searching, setSearching] = useState(false);
+  const [menu, setMenu] = useState<"run" | "resume" | "more" | null>(null);
+  const [, tick] = useState(0);
   const endedByYou = useRef(false);
+  const typeRef = useRef<(text: string, run?: boolean) => void>(() => undefined);
+  const searchRef = useRef<{ next: (q: string) => void; prev: (q: string) => void; clear: () => void } | null>(null);
+  const focusRef = useRef<() => void>(() => undefined);
+
+  const live = state === "live" && term !== null;
+  const status = useQuery({
+    queryKey: ["terminal-status", term?.id],
+    queryFn: () => api.terminalStatus(term!.id),
+    enabled: live,
+    refetchInterval: 5000,
+  });
+  const usage = useQuery({ queryKey: ["usage-limits"], queryFn: () => api.usageLimits(), enabled: live, refetchInterval: 60_000 });
+
+  // "4m ago" stays true.
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, []);
 
   useEffect(() => {
     const el = host.current;
@@ -27,21 +67,32 @@ export function CardTerminal({ packageId }: { packageId: string }) {
     let stopTimers: () => void = () => undefined;
     setState("opening");
     setNote("");
+    setSearching(false);
     endedByYou.current = false;
     void (async () => {
-      const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
+      const [{ Terminal }, { FitAddon }, { SearchAddon }, { WebLinksAddon }, { Unicode11Addon }] = await Promise.all([
+        import("@xterm/xterm"),
+        import("@xterm/addon-fit"),
+        import("@xterm/addon-search"),
+        import("@xterm/addon-web-links"),
+        import("@xterm/addon-unicode11"),
+      ]);
       await import("@xterm/xterm/css/xterm.css");
       if (disposed) return;
       const css = getComputedStyle(document.documentElement);
       const token = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
       const xterm = new Terminal({
+        allowProposedApi: true,
         cursorBlink: true,
         fontFamily: token("--mono", "ui-monospace, Menlo, monospace"),
         fontSize: 13,
-        scrollback: 5000,
+        lineHeight: 1.15,
+        scrollback: 10000,
         // Option acts as Meta, as in macOS Terminal with that setting: Alt-based shortcuts work on a
         // Windows-layout keyboard.
         macOptionIsMeta: true,
+        // Option-click moves the cursor on the prompt; Option-drag selects a block.
+        altClickMovesCursor: true,
         theme: {
           background: token("--surface", "#0b111b"),
           foreground: token("--text", "#edf4fc"),
@@ -50,7 +101,13 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         },
       });
       const fit = new FitAddon();
+      const search = new SearchAddon();
       xterm.loadAddon(fit);
+      xterm.loadAddon(search);
+      xterm.loadAddon(new WebLinksAddon((_e, uri) => window.open(uri, "_blank", "noopener,noreferrer")));
+      const unicode = new Unicode11Addon();
+      xterm.loadAddon(unicode);
+      xterm.unicode.activeVersion = "11";
       xterm.open(el);
       try {
         fit.fit();
@@ -58,6 +115,23 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         /* not laid out yet */
       }
       cleanupTerm = () => xterm.dispose();
+      focusRef.current = () => xterm.focus();
+      const opts = { decorations: { matchOverviewRuler: "#888", activeMatchColorOverviewRuler: "#00f2ff", matchBackground: "#2a4a6a", activeMatchBackground: "#00727a" } };
+      searchRef.current = {
+        next: (q) => void search.findNext(q, opts),
+        prev: (q) => void search.findPrevious(q, opts),
+        clear: () => search.clearDecorations(),
+      };
+      // Cmd+F searches (the browser's own find cannot see inside the terminal). Everything else,
+      // Escape and Ctrl keys included, goes to the shell.
+      xterm.attachCustomKeyEventHandler((e) => {
+        if (e.type === "keydown" && e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f") {
+          e.preventDefault();
+          setSearching(true);
+          return false;
+        }
+        return true;
+      });
 
       let opened: CardTerminalView;
       try {
@@ -71,6 +145,10 @@ export function CardTerminal({ packageId }: { packageId: string }) {
       if (disposed) return;
       setTerm(opened);
       setState("live");
+      setSize({ cols: xterm.cols, rows: xterm.rows });
+      const stored = readLast(opened.id);
+      const tracker = new InputTracker();
+      setLast(stored);
       xterm.focus();
 
       // Typing goes out in order, a few keystrokes at a time.
@@ -84,12 +162,48 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         if (!data) return;
         sending = sending.then(() => api.terminalInput(opened.id, data)).catch((e) => setNote(explain(e, "What you typed did not reach the terminal.")));
       };
-      xterm.onData((d) => {
+      // The whole logical line through a row: a long command wraps over several rows, above and below.
+      const lineAt = (row: number) => {
+        const b = xterm.buffer.active;
+        let start = row;
+        while (start > 0 && b.getLine(start)?.isWrapped) start--;
+        let text = "";
+        for (let r = start; r === start || b.getLine(r)?.isWrapped; r++) {
+          const line = b.getLine(r);
+          if (!line) break;
+          text += line.translateToString(!b.getLine(r + 1)?.isWrapped);
+        }
+        return text;
+      };
+      // What the line held before the person typed on it (the prompt), so a word the prompt itself
+      // shows is never taken for echoed input.
+      let before = "";
+      const send = (d: string) => {
+        const b = xterm.buffer.active;
+        const row = b.baseY + b.cursorY;
+        if (tracker.empty) before = lineAt(row);
+        const prompt = before;
+        for (const text of tracker.feed(d, () => withoutPrompt(lineAt(row)))) {
+          // Kept only once the line it was typed on shows it, and did not before: a password at a
+          // prompt that does not echo never reaches the pinned line.
+          const at = Date.now();
+          setTimeout(() => {
+            if (disposed || !echoed(prompt, lineAt(row), text)) return;
+            const v = { text, at };
+            setLast(v);
+            writeLast(opened.id, v);
+          }, 250);
+        }
         pending += d;
         timer ??= setTimeout(flush, 8);
-      });
+      };
+      xterm.onData(send);
+      typeRef.current = (text: string, run = true) => {
+        send(run ? `${text}\r` : text);
+        xterm.focus();
+      };
 
-      let size = { cols: xterm.cols, rows: xterm.rows };
+      let current = { cols: xterm.cols, rows: xterm.rows };
       let resizeTimer: ReturnType<typeof setTimeout> | undefined;
       observer = new ResizeObserver(() => {
         try {
@@ -97,10 +211,11 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         } catch {
           return;
         }
-        if (xterm.cols === size.cols && xterm.rows === size.rows) return;
-        size = { cols: xterm.cols, rows: xterm.rows };
+        if (xterm.cols === current.cols && xterm.rows === current.rows) return;
+        current = { cols: xterm.cols, rows: xterm.rows };
+        setSize(current);
         clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => void api.terminalResize(opened.id, size).catch(() => undefined), 100);
+        resizeTimer = setTimeout(() => void api.terminalResize(opened.id, current).catch(() => undefined), 100);
       });
       observer.observe(el);
       stopTimers = () => {
@@ -137,10 +252,12 @@ export function CardTerminal({ packageId }: { packageId: string }) {
       source?.close();
       observer?.disconnect();
       cleanupTerm?.();
+      searchRef.current = null;
     };
   }, [packageId, attempt]);
 
   const end = async () => {
+    setMenu(null);
     if (!term) return;
     endedByYou.current = true;
     try {
@@ -154,22 +271,72 @@ export function CardTerminal({ packageId }: { packageId: string }) {
     setNote(ENDED_BY_YOU);
   };
 
+  const togglePin = () => {
+    const next = !pinShown;
+    setPinShown(next);
+    try {
+      localStorage.setItem(PIN_KEY, next ? "shown" : "hidden");
+    } catch {
+      /* storage off */
+    }
+  };
+
+  const runAction = (a: CardTerminalAction) => {
+    setMenu(null);
+    typeRef.current(a.command);
+  };
+
+  const s = status.data;
+  const name = (runtime: string) => AGENT_NAMES[runtime] ?? runtime;
+  // The agent running in this terminal now (from its own session record) leads; the card's own run
+  // follows. Usage is the running agent's own report where it gives one, else the fuel gauge's.
+  const liveAgent = s?.live ?? null;
+  const ctx = contextWords(liveAgent?.context_used ?? null, liveAgent?.context_limit ?? null);
+  const use = liveUsage(liveAgent?.limits) ?? usageFor(liveAgent?.runtime ?? s?.agent?.runtime, usage.data?.providers);
+
   return (
-    <div className="card-terminal">
-      <div className="card-terminal-bar small">
-        <span className="card-terminal-state" data-state={state}>
-          {state === "opening" ? "Opening…" : state === "live" ? "Live" : state === "ended" ? "Ended" : "Not connected"}
-        </span>
-        {term && (
-          <span className="mono muted card-terminal-folder" title={term.folder}>
-            {shortFolder(term.folder)}
-          </span>
+    <div className="card-terminal" onKeyDown={(e) => e.key === "Escape" && menu && setMenu(null)}>
+      <div className="ct-top small">
+        {pinShown && last ? (
+          <button type="button" className="ct-pin mono" title={`Last thing you sent, ${ago(last.at)}. Click to type it again; Enter runs it.`} onClick={() => typeRef.current(last.text, false)} disabled={!live}>
+            <span className="ct-pin-mark" aria-hidden="true">↳</span>
+            <span className="ct-pin-text">{last.text}</span>
+            <span className="ct-pin-age muted">{ago(last.at)}</span>
+          </button>
+        ) : (
+          <span className="ct-pin-empty muted">{pinShown ? "Your last command or prompt stays here." : ""}</span>
         )}
-        <span className="card-terminal-actions">
+        <span className="ct-actions">
+          {live && s && s.run.length > 0 && (
+            <Menu label="Run" open={menu === "run"} onToggle={() => setMenu(menu === "run" ? null : "run")}>
+              {s.run.map((a) => (
+                <button key={a.id} type="button" role="menuitem" onClick={() => runAction(a)}>
+                  {a.label}
+                </button>
+              ))}
+            </Menu>
+          )}
+          {live && s && s.resume.length > 0 && (
+            <Menu label="Resume" open={menu === "resume"} onToggle={() => setMenu(menu === "resume" ? null : "resume")}>
+              {s.resume.map((a) => (
+                <button key={a.id} type="button" role="menuitem" onClick={() => runAction(a)}>
+                  {a.label}
+                </button>
+              ))}
+            </Menu>
+          )}
           {state === "live" ? (
-            <button type="button" className="btn ghost small" onClick={() => void end()}>
-              End terminal
-            </button>
+            <Menu label="⋯" aria="More" open={menu === "more"} onToggle={() => setMenu(menu === "more" ? null : "more")}>
+              <button type="button" role="menuitem" onClick={() => { setMenu(null); setSearching(true); }}>
+                Search <kbd>⌘F</kbd>
+              </button>
+              <button type="button" role="menuitem" onClick={() => { setMenu(null); togglePin(); }}>
+                {pinShown ? "Hide the last-sent line" : "Show the last-sent line"}
+              </button>
+              <button type="button" role="menuitem" className="danger" onClick={() => void end()}>
+                End terminal
+              </button>
+            </Menu>
           ) : state !== "opening" ? (
             <button type="button" className="btn small" onClick={() => setAttempt((n) => n + 1)}>
               Start again
@@ -182,12 +349,144 @@ export function CardTerminal({ packageId }: { packageId: string }) {
           {note}
         </p>
       )}
-      <div ref={host} className="card-terminal-screen" aria-label="Terminal" data-own-escape="" />
+      <div className="ct-screen-wrap">
+        {searching && <SearchBar onFind={searchRef} onClose={() => { searchRef.current?.clear(); setSearching(false); focusRef.current(); }} />}
+        <div ref={host} className="card-terminal-screen" aria-label="Terminal" data-own-escape="" />
+      </div>
+      <div className="ct-status mono" aria-label="Terminal status">
+        <span className="ct-seg" data-state={state}>
+          <span className="ct-dot" aria-hidden="true" />
+          {state === "opening" ? "Opening" : state === "live" ? "Live" : state === "ended" ? "Ended" : "Not connected"}
+        </span>
+        {term && !s?.git?.branch && (
+          <span className="ct-seg ct-folder" title={term.folder}>
+            {term.folder.split(/[\\/]/).filter(Boolean).pop() ?? term.folder}
+          </span>
+        )}
+        {s?.git?.branch && (
+          <span className="ct-seg" title={`${term?.folder ?? ""}\n${s.git.upstream ? `Tracking ${s.git.upstream}` : "No upstream branch"}`}>
+            ⎇ {s.git.branch}
+            {s.git.changed > 0 && <span className="ct-warn"> ✱{s.git.changed}</span>}
+            {s.git.ahead > 0 && <span> ↑{s.git.ahead}</span>}
+            {s.git.behind > 0 && <span> ↓{s.git.behind}</span>}
+          </span>
+        )}
+        {liveAgent && (
+          <span className="ct-seg ct-live" title={`${name(liveAgent.runtime)} is running in this folder (its own session record, updated ${ago(Date.parse(liveAgent.updated_at))})`}>
+            ◉ {name(liveAgent.runtime)}
+            {liveAgent.model && <span className="muted"> · {liveAgent.model}</span>}
+            {ctx && (
+              <span className="ct-ctx" data-level={ctx.level}>
+                {" "}
+                · {ctx.text}
+              </span>
+            )}
+          </span>
+        )}
+        {s?.agent && (
+          <span className="ct-seg" data-run={s.agent.status} title="The card's agent, its model, and how its latest run stands">
+            {liveAgent ? "card: " : ""}
+            {liveAgent?.runtime === s.agent.runtime ? "" : name(s.agent.runtime)}
+            {!liveAgent && s.agent.model && <span className="muted"> · {s.agent.model}</span>}
+            <span className="muted">
+              {liveAgent?.runtime === s.agent.runtime ? "" : " · "}
+              {runWords(s.agent.role, s.agent.status)}
+            </span>
+          </span>
+        )}
+        {use && (
+          <span className="ct-seg" data-level={use.level} title={use.resets ? `Usage window resets at ${use.resets}` : "Usage window"}>
+            {use.text}
+            {use.resets && <span className="muted"> · resets {use.resets}</span>}
+          </span>
+        )}
+        {size && <span className="ct-seg ct-size muted">{size.cols}×{size.rows}</span>}
+      </div>
+    </div>
+  );
+}
+
+function Menu({ label, aria, open, onToggle, children }: { label: string; aria?: string; open: boolean; onToggle: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  // A click anywhere else closes it.
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onToggle();
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open, onToggle]);
+  return (
+    // Escape closes the menu, not the panel.
+    <span className="ct-menu" ref={ref} data-own-escape="">
+      <button type="button" className="btn ghost small" aria-haspopup="menu" aria-expanded={open} aria-label={aria} onClick={onToggle}>
+        {label}
+        {aria ? null : " ▾"}
+      </button>
+      {open && (
+        <span className="ct-menu-list" role="menu">
+          {children}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function SearchBar({ onFind, onClose }: { onFind: React.RefObject<{ next: (q: string) => void; prev: (q: string) => void } | null>; onClose: () => void }) {
+  const [q, setQ] = useState("");
+  return (
+    <div className="ct-search small" data-own-escape="">
+      <input
+        autoFocus
+        aria-label="Search the terminal"
+        placeholder="Search"
+        value={q}
+        onChange={(e) => {
+          setQ(e.target.value);
+          if (e.target.value) onFind.current?.next(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.shiftKey ? onFind.current?.prev : onFind.current?.next)?.(q);
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            onClose();
+          }
+        }}
+      />
+      <button type="button" className="btn ghost small" aria-label="Previous match" onClick={() => onFind.current?.prev(q)}>
+        ↑
+      </button>
+      <button type="button" className="btn ghost small" aria-label="Next match" onClick={() => onFind.current?.next(q)}>
+        ↓
+      </button>
+      <button type="button" className="btn ghost small" aria-label="Close search" onClick={onClose}>
+        ✕
+      </button>
     </div>
   );
 }
 
 const ENDED_BY_YOU = "Terminal ended. Everything it started has stopped.";
+const PIN_KEY = "controlrod.terminal.pin";
+
+/** The last line sent in a terminal, kept for this browser tab so reopening the drawer keeps it. */
+function readLast(id: string): { text: string; at: number } | null {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(`controlrod.terminal.last.${id}`) ?? "null") as { text?: unknown; at?: unknown } | null;
+    return v && typeof v.text === "string" && typeof v.at === "number" ? { text: v.text, at: v.at } : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLast(id: string, v: { text: string; at: number } | null) {
+  try {
+    if (v) sessionStorage.setItem(`controlrod.terminal.last.${id}`, JSON.stringify(v));
+  } catch {
+    /* storage full or off */
+  }
+}
 
 /** The last three parts of a folder path, so the card's own folder name stays readable in a narrow bar. */
 export function shortFolder(folder: string): string {

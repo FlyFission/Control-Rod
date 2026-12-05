@@ -179,6 +179,9 @@ func (s *session) look() []int {
 	if s.tty != "" {
 		found = append(found, pgrep("-t", s.tty)...)
 	}
+	// The shell's descendants too: listing by session or terminal is not reliable on every system,
+	// but parentage is, while the shell lives.
+	found = append(found, descendants(s.pid)...)
 	s.mu.Lock()
 	for _, p := range found {
 		s.known[p] = true
@@ -190,6 +193,11 @@ func (s *session) look() []int {
 // alive is every process of the session still running: those listed now and those seen before.
 func (s *session) alive() []int {
 	s.look()
+	return s.aliveKnown()
+}
+
+// aliveKnown is every remembered process still running, without looking again.
+func (s *session) aliveKnown() []int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []int
@@ -207,6 +215,44 @@ func (s *session) kill() {
 		_ = syscall.Kill(p, syscall.SIGKILL)
 	}
 	_ = syscall.Kill(-s.pid, syscall.SIGKILL)
+	// SIGKILL is delivered at once but a process takes a moment to go; wait so that "ended" is true
+	// when Run returns.
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline) && len(s.aliveKnown()) > 0; {
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// descendants lists every process below pid, from one ps listing of all processes.
+func descendants(pid int) []int {
+	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+	if err != nil {
+		return nil
+	}
+	children := map[int][]int{}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			continue
+		}
+		c, err1 := strconv.Atoi(f[0])
+		p, err2 := strconv.Atoi(f[1])
+		if err1 == nil && err2 == nil {
+			children[p] = append(children[p], c)
+		}
+	}
+	var found []int
+	queue := []int{pid}
+	for len(queue) > 0 && len(found) < 10000 {
+		p := queue[0]
+		queue = queue[1:]
+		for _, c := range children[p] {
+			if c > 1 && c != os.Getpid() {
+				found = append(found, c)
+				queue = append(queue, c)
+			}
+		}
+	}
+	return found
 }
 
 // zombie reports whether p has ended and only waits for its parent to collect it.

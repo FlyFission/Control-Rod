@@ -383,7 +383,16 @@ func ptyMain(args []string) int {
 		fmt.Fprintln(os.Stderr, err.Error())
 		return 1
 	}
-	code, err := terminal.Run(cmd, *cols, *rows, os.Stdin, os.Stdout)
+	// The control plane ends a terminal with SIGTERM, which works even while the shell is not
+	// reading and stdin is backed up; closing stdin ends it too.
+	quit := make(chan struct{})
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	go func() {
+		<-sig
+		close(quit)
+	}()
+	code, err := terminal.Run(cmd, *cols, *rows, os.Stdin, os.Stdout, quit)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
 	}

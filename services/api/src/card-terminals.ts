@@ -284,12 +284,14 @@ export class CardTerminals {
   }
 
   /**
-   * Ends a terminal: closing the helper's input makes it hang up the shell and end everything the
-   * shell started. Output keeps being read so the helper is never stuck writing it, and a helper that
+   * Ends a terminal: SIGTERM (and closing its input) makes the helper hang up the shell and end
+   * everything the shell started. Output keeps being read so the helper is never stuck writing it, and a helper that
    * has not finished in time is killed.
    */
   private end(s: Session) {
     if (!s.running || s.killTimer) return;
+    // SIGTERM ends it even while the shell is not reading and the helper's input is backed up.
+    s.child.kill("SIGTERM");
     s.child.stdin?.end();
     s.blocked.clear();
     s.child.stdout?.resume();

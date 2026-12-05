@@ -15,7 +15,7 @@ let ben: string;
 const key = new VirtualAuthenticator();
 const spawned: { args: string[]; cwd?: string; stdin: PassThrough; stdout: PassThrough; child: EventEmitter }[] = [];
 const spawn: SpawnFn = (_cmd, args, options) => {
-  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), killed: [] as string[], kill(sig: string) { this.killed.push(sig); return true; } });
   spawned.push({ args, cwd: options.cwd as string, stdin: child.stdin, stdout: child.stdout, child });
   return child as unknown as ChildProcess;
 };
@@ -122,6 +122,7 @@ describe("card terminal routes", () => {
     const del = await h.app.inject({ method: "DELETE", url: `/terminals/${id}`, headers: { cookie: ben, origin: ORIGIN } });
     expect(del.statusCode).toBe(204);
     expect(helper.stdin.writableEnded).toBe(true);
+    expect((helper.child as unknown as { killed: string[] }).killed).toEqual(["SIGTERM"]);
     expect((await h.app.inject({ method: "GET", url: `/terminals/${id}`, headers: { cookie: ben } })).statusCode).toBe(404);
   });
 

@@ -60,7 +60,7 @@ func TestRunEchoesAndReturnsExitCode(t *testing.T) {
 	out := &syncBuffer{}
 	done := make(chan int, 1)
 	go func() {
-		code, err := Run(shCommand(t), 80, 24, inR, out)
+		code, err := Run(shCommand(t), 80, 24, inR, out, nil)
 		if err != nil {
 			t.Error(err)
 		}
@@ -85,7 +85,7 @@ func TestRunAppliesResize(t *testing.T) {
 	out := &syncBuffer{}
 	done := make(chan struct{})
 	go func() {
-		_, _ = Run(shCommand(t), 80, 24, inR, out)
+		_, _ = Run(shCommand(t), 80, 24, inR, out, nil)
 		close(done)
 	}()
 	fmt.Fprintln(inW, `{"r":[123,45]}`)
@@ -97,7 +97,7 @@ func TestRunAppliesResize(t *testing.T) {
 }
 
 func TestRunRefusesBadSize(t *testing.T) {
-	if _, err := Run(shCommand(t), 0, 0, strings.NewReader(""), io.Discard); err == nil {
+	if _, err := Run(shCommand(t), 0, 0, strings.NewReader(""), io.Discard, nil); err == nil {
 		t.Error("a 0x0 terminal was accepted")
 	}
 }
@@ -110,7 +110,7 @@ func TestClosingInputEndsEverythingTheShellStarted(t *testing.T) {
 	out := &syncBuffer{}
 	done := make(chan struct{})
 	go func() {
-		_, _ = Run(shCommand(t), 80, 24, inR, out)
+		_, _ = Run(shCommand(t), 80, 24, inR, out, nil)
 		close(done)
 	}()
 	// One job ignores the hang-up; the other is an ordinary background job.
@@ -138,7 +138,7 @@ func TestClosingInputEndsAShellThatIsNotReading(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = Run(shCommand(t), 80, 24, inR, out)
+		_, _ = Run(shCommand(t), 80, 24, inR, out, nil)
 	}()
 	send(inW, "stty -echo; echo re''ady; sleep 30\n")
 	waitFor(t, out, "ready")
@@ -152,4 +152,56 @@ func TestClosingInputEndsAShellThatIsNotReading(t *testing.T) {
 	case <-time.After(Grace + 5*time.Second):
 		t.Fatal("the terminal did not end after its input closed")
 	}
+}
+
+// A shell that ignores the hang-up is killed once Grace has passed, with what it runs.
+func TestAShellIgnoringTheHangUpIsKilledAfterGrace(t *testing.T) {
+	old := Grace
+	Grace = 500 * time.Millisecond
+	t.Cleanup(func() { Grace = old })
+	inR, inW := io.Pipe()
+	out := &syncBuffer{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = Run(shCommand(t), 80, 24, inR, out, nil)
+	}()
+	send(inW, "trap '' HUP; echo tr''apped; sleep 396\n")
+	waitFor(t, out, "trapped")
+	_ = inW.Close()
+	select {
+	case <-done:
+	case <-time.After(Grace + 5*time.Second):
+		t.Fatal("a shell ignoring SIGHUP kept the terminal open")
+	}
+	if b, _ := exec.Command("pgrep", "-f", "sleep 396").Output(); len(bytes.TrimSpace(b)) > 0 {
+		t.Errorf("processes outlived the terminal: %s", b)
+	}
+}
+
+// Quit ends the terminal even while input is backed up and stdin is not being read.
+func TestQuitEndsATerminalWhoseInputIsBackedUp(t *testing.T) {
+	inR, inW := io.Pipe()
+	out := &syncBuffer{}
+	quit := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = Run(shCommand(t), 80, 24, inR, out, quit)
+	}()
+	send(inW, "stty -echo; echo re''ady; sleep 30\n")
+	waitFor(t, out, "ready")
+	go func() {
+		for i := 0; i < writeQueue*4; i++ {
+			send(inW, strings.Repeat("y", 4096))
+		}
+	}()
+	time.Sleep(300 * time.Millisecond)
+	close(quit)
+	select {
+	case <-done:
+	case <-time.After(Grace + 5*time.Second):
+		t.Fatal("quit did not end the terminal")
+	}
+	_ = inW.Close()
 }

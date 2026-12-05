@@ -20,13 +20,13 @@ import (
 // Grace is how long a hung-up shell has to end before its process group is killed.
 var Grace = 2 * time.Second
 
-// writeQueue is how many inputs may wait for a shell that is not reading before more are dropped.
+// writeQueue is how many inputs may wait for a shell that is not reading before reading stdin waits.
 const writeQueue = 256
 
 // Run starts cmd on a new pseudo-terminal of the given size, copies its output to out, applies the
 // messages read from in, and returns the shell's exit code. When in ends first, the shell's whole
 // process group is hung up and then killed.
-func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer) (int, error) {
+func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer, quit <-chan struct{}) (int, error) {
 	if !ValidSize(cols, rows) {
 		return 1, fmt.Errorf("terminal size %dx%d is out of range", cols, rows)
 	}
@@ -37,19 +37,35 @@ func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer) (int, error
 		return 1, fmt.Errorf("could not start the shell: %w", err)
 	}
 	pid := cmd.Process.Pid
+	grace := Grace
 
-	var mu sync.Mutex
-	closed := false
+	exited := make(chan struct{})
+	stopping := make(chan struct{})
+	var once sync.Once
+	// stop hangs up the shell and closes its terminal. A shell that ignores the hang-up (trap '' HUP)
+	// and keeps running gets Grace to end before its whole session is killed.
 	stop := func() {
-		mu.Lock()
-		if closed {
-			mu.Unlock()
-			return
-		}
-		closed = true
-		mu.Unlock()
-		_ = syscall.Kill(-pid, syscall.SIGHUP)
-		_ = f.Close()
+		once.Do(func() {
+			close(stopping)
+			_ = syscall.Kill(-pid, syscall.SIGHUP)
+			_ = f.Close()
+			go func() {
+				select {
+				case <-exited:
+				case <-time.After(grace):
+					killSession(pid)
+				}
+			}()
+		})
+	}
+	if quit != nil {
+		go func() {
+			select {
+			case <-quit:
+				stop()
+			case <-exited:
+			}
+		}()
 	}
 
 	copied := make(chan struct{})
@@ -59,8 +75,10 @@ func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer) (int, error
 	}()
 
 	// Writes to the terminal can block while the shell is not reading, so they happen on their own
-	// goroutine. The reader never waits on them: it always sees the end of stdin and stops the
-	// shell, and stop closes the terminal, which ends a blocked write.
+	// goroutine. When writeQueue inputs are waiting, reading stdin waits too, so the control plane
+	// sees its pipe fill and tells the person the terminal is busy; nothing typed is dropped. Ending
+	// never depends on stdin being read: quit (the helper's SIGTERM) stops the shell directly, and
+	// stop closes the terminal, which ends a blocked write.
 	writes := make(chan []byte, writeQueue)
 	go func() {
 		for b := range writes {
@@ -78,7 +96,7 @@ func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer) (int, error
 			if m.Input != nil {
 				select {
 				case writes <- []byte(*m.Input):
-				default: // the shell has not read the last writeQueue inputs; drop this one
+				case <-stopping:
 				}
 			}
 			if len(m.Resize) == 2 && ValidSize(m.Resize[0], m.Resize[1]) {
@@ -89,6 +107,7 @@ func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer) (int, error
 	}()
 
 	waitErr := cmd.Wait()
+	close(exited)
 	// The shell has ended; give its output a moment to drain, then make sure nothing it left in its
 	// process group keeps running.
 	select {
@@ -96,7 +115,7 @@ func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer) (int, error
 	case <-time.After(500 * time.Millisecond):
 	}
 	stop()
-	endGroup(pid)
+	endGroup(pid, grace)
 	code := 0
 	if waitErr != nil {
 		var exit *exec.ExitError
@@ -117,11 +136,11 @@ func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer) (int, error
 // started with nohup ignores the hang-up. So wait up to Grace for the group to go, then kill every
 // process still in the session, then the group. The kernel does not reuse an id while a group or
 // session still has members, so signalling them reaches only what this shell started.
-func endGroup(pid int) {
+func endGroup(pid int, grace time.Duration) {
 	// A child the shell forked as it was hung up can be between fork and exec, or between joining
 	// the session and showing in a process listing, for a moment: the session counts as empty only
 	// when two looks 100 ms apart both find nothing.
-	deadline := time.Now().Add(Grace)
+	deadline := time.Now().Add(grace)
 	emptyOnce := false
 	for time.Now().Before(deadline) {
 		empty := syscall.Kill(-pid, 0) != nil && len(sessionMembers(pid)) == 0
@@ -131,6 +150,11 @@ func endGroup(pid int) {
 		emptyOnce = empty
 		time.Sleep(100 * time.Millisecond)
 	}
+	killSession(pid)
+}
+
+// killSession kills every process still in the shell's session, then its process group.
+func killSession(pid int) {
 	for _, p := range sessionMembers(pid) {
 		_ = syscall.Kill(p, syscall.SIGKILL)
 	}

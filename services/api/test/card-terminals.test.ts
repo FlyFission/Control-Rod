@@ -33,6 +33,8 @@ class FakeHelper extends EventEmitter {
   }
   kill(sig: string) {
     this.killed.push(sig);
+    // The real helper ends the shell on SIGTERM; a stuck one only goes on SIGKILL.
+    if (sig === "SIGTERM" && this.stuck) return true;
     this.emit("exit", null);
     this.emit("close", null);
     return true;
@@ -226,7 +228,7 @@ describe.skipIf(process.platform === "win32")("card terminals", () => {
     t.attach("ben", id, sink);
     t.close("ben", id);
     await new Promise((r) => setTimeout(r, 60));
-    expect(helpers[0]!.killed).toEqual(["SIGKILL"]);
+    expect(helpers[0]!.killed).toEqual(["SIGTERM", "SIGKILL"]);
     expect(got.exit).toEqual([null]);
   });
 
@@ -240,7 +242,7 @@ describe.skipIf(process.platform === "win32")("card terminals", () => {
     const other = b.t.open("ben", "p", "/f", size);
     b.t.close("ben", other.id);
     await new Promise((r) => setTimeout(r, 60));
-    expect(b.helpers[0]!.killed).toEqual([]);
+    expect(b.helpers[0]!.killed).toEqual(["SIGTERM"]);
   });
 
   it("reads the helper's last output once it exits, even while a view is full", async () => {

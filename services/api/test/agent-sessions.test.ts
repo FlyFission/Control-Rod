@@ -127,5 +127,9 @@ describe("the agent running in a card's folder", () => {
     writeFileSync(join(at, "signals.json"), "{}");
     writeFileSync(join(at, "updates.jsonl"), JSON.stringify({ params: { update: { sessionUpdate: "turn_completed" } }, usage: { inputTokens: 9_000 } }) + "\n");
     expect(grokSession(folder, { HOME: h }, Date.now())?.context_used).toBe(9_000);
+    // Files it cannot read are no session, so they never hide a readable agent.
+    writeFileSync(join(at, "summary.json"), "{not json");
+    writeFileSync(join(at, "updates.jsonl"), "garbage\n");
+    expect(grokSession(folder, { HOME: h }, Date.now())).toBeNull();
   });
 });

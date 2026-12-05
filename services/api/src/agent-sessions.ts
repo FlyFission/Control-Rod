@@ -317,6 +317,7 @@ export function opencodeSession(folder: string, env: NodeJS.ProcessEnv, now = Da
 function opencodeResult(model: unknown, tokens: Record<string, any> | undefined, updated: number, now: number): AgentSession | null {
   if (!updated || now - updated > LIVE_MS) return null;
   const used = tokens ? num(tokens.input) + num(tokens.cache?.read) + num(tokens.cache?.write) : 0;
+  if (typeof model !== "string" && !used) return null;
   return {
     runtime: "opencode",
     model: typeof model === "string" ? model : null,
@@ -361,10 +362,13 @@ export function grokSession(folder: string, env: NodeJS.ProcessEnv, now = Date.n
       if (u) used = num(u.inputTokens);
     }
   }
-  const model = summary?.current_model_id ?? (Array.isArray(signals?.modelsUsed) ? signals!.modelsUsed.at(-1) : null);
+  const found = summary?.current_model_id ?? (Array.isArray(signals?.modelsUsed) ? signals!.modelsUsed.at(-1) : null);
+  const model = typeof found === "string" ? found : null;
+  // A session whose files this cannot read is no session: it must not hide a readable one.
+  if (model === null && !used) return null;
   return {
     runtime: "grok",
-    model: typeof model === "string" ? model : null,
+    model,
     context_used: used || null,
     context_limit: null,
     limits: [],

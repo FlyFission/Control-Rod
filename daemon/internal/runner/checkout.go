@@ -181,27 +181,62 @@ func validateCheckoutHost(b *CheckoutBinding, at SandboxPaths, p *SandboxPolicy)
 			return errors.New("checkout and workspace root must be inside the home folder")
 		}
 	}
-	// Paths that must not overlap the checkout or its root, in either direction.
-	keep := append([]string{}, at.Logins...)
+	// The daemon's home and the CLI login folders must not overlap the checkout or its root, in
+	// either direction.
+	strict := append([]string{}, at.Logins...)
 	if at.DaemonHome != "" {
-		keep = append(keep, at.DaemonHome)
+		strict = append(strict, at.DaemonHome)
 	}
+	// Other denied paths (the policy's, and the real targets of links inside a login folder) must
+	// not overlap the checkout or its Git folders, in either direction, and the root must not sit
+	// inside one. The root may hold one beside the checkout, as the home folder holds ~/.ssh: the
+	// root is only an anchor and nothing in it but the checkout is handed to the run, and the
+	// sandbox still denies reading the path itself. Refusing that refused every card in a repos
+	// folder that also held a skill folder linked from ~/.claude.
+	var beside []string
 	if p != nil {
 		for _, d := range p.Denied(at) {
 			if d != home && d != filepath.Clean(at.Home) { // the home folder itself holds every checkout
-				keep = append(keep, d)
+				beside = append(beside, d)
 			}
+		}
+	}
+	given := []string{b.Path}
+	for _, g := range []string{b.GitDir, b.CommonDir} {
+		if g != "" {
+			given = append(given, g)
 		}
 	}
 	// Each protected path is compared as configured and as it really resolves: an alias (a linked
 	// daemon home, say) whose target lies in the checkout would otherwise pass.
-	for _, k := range keep {
+	overlaps := func(k string, rootBothWays bool) error {
 		for _, cand := range []string{k, resolveOrClean(k)} {
-			for _, path := range []string{b.Root, b.Path} {
+			if within(b.Root, cand) || (rootBothWays && within(cand, b.Root)) {
+				return fmt.Errorf("checkout overlaps a protected location (%s)", k)
+			}
+			for _, path := range given {
 				if within(path, cand) || within(cand, path) {
 					return fmt.Errorf("checkout overlaps a protected location (%s)", k)
 				}
 			}
+		}
+		return nil
+	}
+	for _, k := range strict {
+		if err := overlaps(k, true); err != nil {
+			return err
+		}
+	}
+	isStrict := map[string]bool{}
+	for _, k := range strict {
+		isStrict[filepath.Clean(k)] = true
+	}
+	for _, k := range beside {
+		if isStrict[filepath.Clean(k)] {
+			continue
+		}
+		if err := overlaps(k, false); err != nil {
+			return err
 		}
 	}
 	return nil

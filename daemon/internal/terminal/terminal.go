@@ -30,9 +30,10 @@ type Message struct {
 	Resize []int   `json:"r,omitempty"`
 }
 
-// MaxLine is the longest message line read from stdin. A paste larger than this is refused rather
-// than buffered without end.
-const MaxLine = 1 << 20
+// MaxLine is the longest message line read from stdin. The API caps one input at 256 KB, which
+// JSON escaping can grow to about 1.5 MB, so this leaves room; a longer line ends the read rather
+// than being buffered without end.
+const MaxLine = 8 << 20
 
 // Size bounds what a resize may ask for.
 const (

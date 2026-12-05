@@ -14,7 +14,7 @@
 // - ending: closing a terminal ends everything its shell started (the helper kills the whole session).
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { accessSync, constants as fsConstants, existsSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import type { Db } from "./db/index.js";
 import { requireOwnPackage } from "./person-verification.js";
@@ -29,6 +29,12 @@ export const TERMINAL_MAX = 12;
 const HIGH_WATER = 256 * 1024;
 /** The largest single input message (a paste). */
 export const INPUT_MAX = 256 * 1024;
+/** Bytes of input waiting for the helper before more is refused. */
+const INPUT_QUEUE_MAX = 4 * 1024 * 1024;
+/** How long an ended terminal's helper has to finish before it is killed (its own grace is 2 s). */
+const KILL_AFTER_MS = 5000;
+/** How long after the helper exits its output may take to finish before the terminal is marked ended anyway. */
+const CLOSE_AFTER_EXIT_MS = 1000;
 
 export interface TerminalView {
   id: string;
@@ -62,6 +68,8 @@ interface Session {
   blocked: Set<TerminalSink>;
   running: boolean;
   exitCode: number | null;
+  /** Set once the terminal was asked to end: kills the helper if it has not finished in time. */
+  killTimer?: NodeJS.Timeout;
 }
 
 /** Environment names Control Rod uses for itself, kept out of the person's shell. */
@@ -77,14 +85,27 @@ export function shellEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 /** Finds the daemon binary: CONTROLROD_DAEMON_BIN, or `controlrod` on PATH (the launcher puts the daemon's folder first). */
 export function daemonBinary(env: NodeJS.ProcessEnv = process.env): string | null {
   const set = env.CONTROLROD_DAEMON_BIN;
-  if (set && isAbsolute(set) && existsSync(set)) return set;
+  if (set && isAbsolute(set) && isProgram(set)) return set;
   const name = process.platform === "win32" ? "controlrod.exe" : "controlrod";
+  // Only absolute PATH entries count, so a relative entry (such as ".") never picks a program out of
+  // whatever folder the server happens to run in.
   for (const dir of (env.PATH ?? "").split(delimiter)) {
     if (!dir || !isAbsolute(dir)) continue;
     const p = join(dir, name);
-    if (existsSync(p)) return p;
+    if (isProgram(p)) return p;
   }
   return null;
+}
+
+/** A regular file this process may run. */
+function isProgram(p: string): boolean {
+  try {
+    if (!statSync(p).isFile()) return false;
+    accessSync(p, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Parses a terminal size, or refuses it. */
@@ -109,15 +130,16 @@ export async function cardFolder(db: Db, orgId: string, packageId: string): Prom
   );
   const path = r.rows[0]?.path;
   if (!path) throw new Refusal(409, "no-card-folder", "This card has no folder of its own, so there is nowhere to open a terminal. Cards made on a repository get one.");
+  const gone = () => new Refusal(409, "card-folder-gone", "This card's folder is no longer there. It may have been removed after the work was accepted.");
   let real: string;
   try {
     real = resolveWithoutSymlinks(path);
   } catch {
-    throw new Refusal(409, "card-folder-gone", "This card's folder is no longer there. It may have been removed after the work was accepted.");
+    throw gone();
   }
-  if (real !== path || !existsSync(path) || !statSync(path).isDirectory()) {
-    throw new Refusal(409, "card-folder-gone", "This card's folder is no longer there. It may have been removed after the work was accepted.");
-  }
+  if (!existsSync(path) || !statSync(path).isDirectory()) throw gone();
+  // The folder is there, but reached through a link: the terminal would open somewhere else.
+  if (real !== path) throw new Refusal(409, "card-folder-moved", "This card's folder now leads somewhere else through a link, so the terminal will not open there.");
   return path;
 }
 
@@ -128,13 +150,15 @@ export class CardTerminals {
   private readonly env: () => NodeJS.ProcessEnv;
   private readonly max: number;
   private readonly scrollback: number;
+  private readonly killAfterMs: number;
 
-  constructor(opts: { spawn?: SpawnFn; binary?: () => string | null; env?: () => NodeJS.ProcessEnv; max?: number; scrollback?: number } = {}) {
+  constructor(opts: { spawn?: SpawnFn; binary?: () => string | null; env?: () => NodeJS.ProcessEnv; max?: number; scrollback?: number; killAfterMs?: number } = {}) {
     this.spawn = opts.spawn ?? nodeSpawn;
     this.binary = opts.binary ?? (() => daemonBinary());
     this.env = opts.env ?? (() => shellEnv(process.env));
     this.max = opts.max ?? TERMINAL_MAX;
     this.scrollback = opts.scrollback ?? SCROLLBACK_BYTES;
+    this.killAfterMs = opts.killAfterMs ?? KILL_AFTER_MS;
   }
 
   /** Opens the card's terminal, or returns the one already running for this person and card. */
@@ -174,6 +198,7 @@ export class CardTerminals {
     child.stderr?.on("data", (chunk: Buffer) => this.output(s, chunk));
     child.stdin?.on("error", () => undefined);
     const ended = (code: number | null) => {
+      clearTimeout(s.killTimer);
       if (!s.running) return;
       s.running = false;
       s.exitCode = code;
@@ -183,6 +208,13 @@ export class CardTerminals {
     };
     // "close" comes after the helper's output has all been read, so the ending is never shown before the last line.
     child.on("close", (code) => ended(code));
+    // A paused stream never ends, so once the helper has exited its last output is read whether or
+    // not a view keeps up; and if the output still does not finish, the terminal ends anyway.
+    child.on("exit", (code) => {
+      s.blocked.clear();
+      child.stdout?.resume();
+      setTimeout(() => ended(code), CLOSE_AFTER_EXIT_MS).unref();
+    });
     child.on("error", (err) => {
       this.output(s, Buffer.from(`\r\nThe terminal could not start: ${err.message}\r\n`));
       ended(null);
@@ -212,13 +244,15 @@ export class CardTerminals {
     const s = this.own(owner, id);
     if (typeof data !== "string") throw new Refusal(400, "invalid", "Send the typed text as a string.");
     if (Buffer.byteLength(data) > INPUT_MAX) throw new Refusal(413, "too-large", "That paste is too large for the terminal. Paste it in parts.");
-    if (!s.running) throw new Refusal(409, "terminal-ended", "This terminal has ended. Open a new one.");
+    if (!s.running || s.killTimer) throw new Refusal(409, "terminal-ended", "This terminal has ended. Open a new one.");
+    // The helper is not taking input as fast as it comes (the shell is busy and not reading).
+    if ((s.child.stdin?.writableLength ?? 0) > INPUT_QUEUE_MAX) throw new Refusal(409, "terminal-busy", "The terminal is not taking input yet. Wait for the running command, then try again.");
     s.child.stdin?.write(`${JSON.stringify({ i: data })}\n`);
   }
 
   resize(owner: string, id: string, size: { cols: number; rows: number }): void {
     const s = this.own(owner, id);
-    if (s.running) s.child.stdin?.write(`${JSON.stringify({ r: [size.cols, size.rows] })}\n`);
+    if (s.running && !s.killTimer) s.child.stdin?.write(`${JSON.stringify({ r: [size.cols, size.rows] })}\n`);
   }
 
   /** Closes the terminal: the helper hangs up the shell and ends everything it started. */
@@ -249,8 +283,20 @@ export class CardTerminals {
     this.sessions.clear();
   }
 
+  /**
+   * Ends a terminal: closing the helper's input makes it hang up the shell and end everything the
+   * shell started. Output keeps being read so the helper is never stuck writing it, and a helper that
+   * has not finished in time is killed.
+   */
   private end(s: Session) {
-    if (s.running) s.child.stdin?.end();
+    if (!s.running || s.killTimer) return;
+    s.child.stdin?.end();
+    s.blocked.clear();
+    s.child.stdout?.resume();
+    s.killTimer = setTimeout(() => {
+      if (s.running) s.child.kill("SIGKILL");
+    }, this.killAfterMs);
+    s.killTimer.unref();
   }
 
   private output(s: Session, chunk: Buffer) {
@@ -263,8 +309,12 @@ export class CardTerminals {
         s.chunks.shift();
         s.bytes -= first.length;
       } else {
-        s.chunks[0] = first.subarray(over);
-        s.bytes -= over;
+        // Cut at the start of a line where one is near, so a replay does not begin inside an
+        // escape sequence or a multi-byte character.
+        const nl = first.indexOf(0x0a, over);
+        const cut = nl >= 0 && nl - over < 4096 ? nl + 1 : over;
+        s.chunks[0] = first.subarray(cut);
+        s.bytes -= cut;
       }
     }
     for (const sink of s.sinks) {

@@ -128,3 +128,27 @@ func TestClosingInputEndsEverythingTheShellStarted(t *testing.T) {
 		t.Errorf("processes outlived the terminal: %s", b)
 	}
 }
+
+// A shell that is not reading cannot hold up the end of the terminal: after a paste far larger
+// than the terminal's buffer, closing input still ends the shell.
+func TestClosingInputEndsAShellThatIsNotReading(t *testing.T) {
+	inR, inW := io.Pipe()
+	out := &syncBuffer{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = Run(shCommand(t), 80, 24, inR, out)
+	}()
+	send(inW, "stty -echo; echo ready; sleep 30\n")
+	waitFor(t, out, "ready")
+	chunk := strings.Repeat("x", 64*1024)
+	for i := 0; i < 40; i++ {
+		send(inW, chunk)
+	}
+	_ = inW.Close()
+	select {
+	case <-done:
+	case <-time.After(Grace + 5*time.Second):
+		t.Fatal("the terminal did not end after its input closed")
+	}
+}

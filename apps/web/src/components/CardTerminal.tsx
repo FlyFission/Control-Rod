@@ -24,6 +24,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
     let source: EventSource | undefined;
     let observer: ResizeObserver | undefined;
     let cleanupTerm: (() => void) | undefined;
+    let stopTimers: () => void = () => undefined;
     setState("opening");
     setNote("");
     endedByYou.current = false;
@@ -102,6 +103,10 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         resizeTimer = setTimeout(() => void api.terminalResize(opened.id, size).catch(() => undefined), 100);
       });
       observer.observe(el);
+      stopTimers = () => {
+        clearTimeout(timer);
+        clearTimeout(resizeTimer);
+      };
 
       // Each connection starts with the whole scrollback, so a reconnect starts from a clean screen.
       let connections = 0;
@@ -128,6 +133,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
     })();
     return () => {
       disposed = true;
+      stopTimers();
       source?.close();
       observer?.disconnect();
       cleanupTerm?.();
@@ -149,7 +155,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   };
 
   return (
-    <div className="card-terminal" data-own-escape="">
+    <div className="card-terminal">
       <div className="card-terminal-bar small">
         <span className="card-terminal-state" data-state={state}>
           {state === "opening" ? "Opening…" : state === "live" ? "Live" : state === "ended" ? "Ended" : "Not connected"}
@@ -176,7 +182,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
           {note}
         </p>
       )}
-      <div ref={host} className="card-terminal-screen" aria-label="Terminal" />
+      <div ref={host} className="card-terminal-screen" aria-label="Terminal" data-own-escape="" />
     </div>
   );
 }

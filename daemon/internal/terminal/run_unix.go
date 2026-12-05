@@ -20,6 +20,9 @@ import (
 // Grace is how long a hung-up shell has to end before its process group is killed.
 var Grace = 2 * time.Second
 
+// writeQueue is how many inputs may wait for a shell that is not reading before more are dropped.
+const writeQueue = 256
+
 // Run starts cmd on a new pseudo-terminal of the given size, copies its output to out, applies the
 // messages read from in, and returns the shell's exit code. When in ends first, the shell's whole
 // process group is hung up and then killed.
@@ -55,10 +58,28 @@ func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer) (int, error
 		_, _ = io.Copy(out, f)
 	}()
 
+	// Writes to the terminal can block while the shell is not reading, so they happen on their own
+	// goroutine. The reader never waits on them: it always sees the end of stdin and stops the
+	// shell, and stop closes the terminal, which ends a blocked write.
+	writes := make(chan []byte, writeQueue)
 	go func() {
+		for b := range writes {
+			if _, err := f.Write(b); err != nil {
+				for range writes {
+				}
+				return
+			}
+		}
+	}()
+
+	go func() {
+		defer close(writes)
 		_ = ReadMessages(in, func(m Message) {
 			if m.Input != nil {
-				_, _ = f.Write([]byte(*m.Input))
+				select {
+				case writes <- []byte(*m.Input):
+				default: // the shell has not read the last writeQueue inputs; drop this one
+				}
 			}
 			if len(m.Resize) == 2 && ValidSize(m.Resize[0], m.Resize[1]) {
 				_ = pty.Setsize(f, &pty.Winsize{Cols: uint16(m.Resize[0]), Rows: uint16(m.Resize[1])})

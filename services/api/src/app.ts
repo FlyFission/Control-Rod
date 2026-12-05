@@ -1115,11 +1115,19 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       exit: (code) => {
         if (closed || res.destroyed) return;
         res.write(`event: exit\ndata: ${JSON.stringify({ code })}\n\n`);
+        // The view closes its stream on this event; ending the response frees it here too.
+        cleanup();
+        res.end();
       },
       onceDrain: (cb) => {
         if (closed || res.destroyed) return cb();
-        res.once("drain", cb);
-        res.once("close", cb);
+        const once = () => {
+          res.off("drain", once);
+          res.off("close", once);
+          cb();
+        };
+        res.on("drain", once);
+        res.on("close", once);
       },
     };
     const ping = setInterval(() => {

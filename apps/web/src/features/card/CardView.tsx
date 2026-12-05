@@ -17,6 +17,7 @@ import { STATUS_LABEL } from "../../lib/format.js";
 import { useOfferedActions } from "../../lib/offered.js";
 import { projectDisplayName, useProjects } from "../../lib/projects.js";
 import { menuItems } from "../board/actions.js";
+import { AnswerQuestion } from "../board/BoardReviewDrawer.js";
 import { Criteria, Decisions, Objective, PackagePage, PreCheck, Preparation } from "../../pages/PackagePage.js";
 import { Activity } from "./Activity.js";
 import "./card.css";
@@ -72,6 +73,13 @@ function CardBody({ id, hash }: { id: string; hash: string }) {
   return (
     <div className="package card-view">
       <CardHeader view={view} onAct={(t) => setTab(t)} />
+      {view.question && (
+        <section id="question" className="card-question" aria-labelledby="card-question-h">
+          <h2 id="card-question-h">An agent asked you</h2>
+          <p>{view.question.question}</p>
+          <AnswerQuestion packageId={view.package.id} question={view.question} onDone={() => void q.refetch()} />
+        </section>
+      )}
       <Tabs tab={tab} onChange={setTab} />
       <div role="tabpanel" id={`card-panel-${tab}`} aria-labelledby={`card-tab-${tab}`} tabIndex={0} className="card-panel">
         {tab === "activity" && <Activity view={view} />}

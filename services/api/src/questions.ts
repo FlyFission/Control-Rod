@@ -143,28 +143,48 @@ export async function openQuestions(q: Db | Tx, current: { id: string; revision:
   return open;
 }
 
-/** The answered question the next author run at this revision and round picks up, if any. */
-export async function answeredFor(q: Db | Tx, packageId: string, revision: number, round: number): Promise<(OpenQuestion & { answer: { choice?: number; text?: string } }) | null> {
-  const list = (await asked(q, [packageId])).get(packageId) ?? [];
-  const last = list.at(-1);
-  if (!last?.answer || last.revision !== revision || last.round !== round) return null;
-  return { ...shape(packageId, last), answer: last.answer };
+type Answered = OpenQuestion & { answer: { choice?: number; text?: string } };
+
+/**
+ * What the owner has answered at this revision, for the next author run: `latest` is the question
+ * the last run at this round stopped on (that run's work is picked up), and `earlier` holds every other
+ * answer at this revision, oldest first. Each author run starts fresh, so the owner's earlier
+ * direction must travel in every brief, not only the one right after it was given.
+ */
+export async function answeredFor(q: Db | Tx, packageId: string, revision: number, round: number): Promise<{ latest: Answered | null; earlier: Answered[] } | null> {
+  const list = ((await asked(q, [packageId])).get(packageId) ?? []).filter((a) => a.revision === revision && a.answer);
+  if (list.length === 0) return null;
+  const all = list.map((a) => ({ ...shape(packageId, a), answer: a.answer! }));
+  const last = all.at(-1)!;
+  const latest = last.round === round ? last : null;
+  return { latest, earlier: latest ? all.slice(0, -1) : all };
 }
 
-/** The brief section that carries the person's answer to the next author run. */
-export function answerSection(a: OpenQuestion & { answer: { choice?: number; text?: string } }): string {
+function chosen(a: Answered): string[] {
   const chose = a.answer.choice !== undefined ? a.options[a.answer.choice]?.label : undefined;
-  const lines = [
-    "## The owner answered your question",
-    "",
-    `Your last run stopped to ask: ${a.question}`,
-    "",
-    ...(chose ? [`They chose: **${chose}**.`] : []),
-    ...(a.answer.text ? [`They added: ${a.answer.text}`] : []),
-    "",
-    "Carry on from where that run stopped (its work is in previous/ and in the checkout) and finish the task with this answer. Do not ask the same question again.",
-    "",
-  ];
+  return [...(chose ? [`They chose: **${chose}**.`] : []), ...(a.answer.text ? [`They added: ${a.answer.text}`] : [])];
+}
+
+/** The brief section that carries the person's answers to the next author run. */
+export function answerSection(a: { latest: Answered | null; earlier: Answered[] }): string {
+  const lines: string[] = [];
+  if (a.latest) {
+    lines.push(
+      "## The owner answered your question",
+      "",
+      `Your last run stopped to ask: ${a.latest.question}`,
+      "",
+      ...chosen(a.latest),
+      "",
+      "Carry on from where that run stopped (its work is in previous/ and in the checkout) and finish the task with this answer. Do not ask the same question again.",
+      "",
+    );
+  }
+  if (a.earlier.length > 0) {
+    lines.push(a.latest ? "## The owner's earlier answers, which still stand" : "## The owner's answers, which still stand", "");
+    for (const e of a.earlier) lines.push(`- Asked: ${e.question} ${chosen(e).join(" ")}`.trimEnd());
+    lines.push("", "Follow these answers too. Do not ask any of these questions again.", "");
+  }
   return lines.join("\n");
 }
 

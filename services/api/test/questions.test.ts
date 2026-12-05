@@ -173,6 +173,25 @@ describe("park and resume", () => {
     expect(after.question).toBeUndefined();
   });
 
+  it("keeps every earlier answer in the brief when the agent asks again", async () => {
+    const id = await drafted("TWICE");
+    const ask = async (text: string) => {
+      const run = await claimFor("author", ["fake"], id);
+      const q = { question: text, options: [{ label: "Yes", consequence: "do it" }, { label: "No", consequence: "skip it" }], recommended: 0 };
+      expect((await asDaemon(`/runner/runs/${run.run.id}/complete`, { status: "succeeded", outputs: [{ name: "QUESTION.json", content_base64: b64(JSON.stringify(q)) }] })).statusCode).toBe(200);
+      return run;
+    };
+    const a = await ask("Metric units?");
+    expect((await asOwner("POST", `/packages/${id}/runs/${a.run.id}/answer`, { choice: 0 })).statusCode).toBe(201);
+    const b = await ask("Include a cover page?");
+    expect((await asOwner("POST", `/packages/${id}/runs/${b.run.id}/answer`, { choice: 1 })).statusCode).toBe(201);
+    const third = await claimFor("author", ["fake"], id);
+    const brief = Buffer.from(third.inputs.find((i: Json) => i.name === "BRIEF.md").content_base64, "base64").toString();
+    expect(brief).toContain("Your last run stopped to ask: Include a cover page?");
+    expect(brief).toContain("They chose: **No**.");
+    expect(brief).toContain("- Asked: Metric units? They chose: **Yes**.");
+  });
+
   it("treats a QUESTION.json that is not a question as ordinary output", async () => {
     const id = await drafted("NOTQ");
     const run = await claimFor("author", ["fake"], id);

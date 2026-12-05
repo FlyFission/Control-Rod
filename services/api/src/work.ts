@@ -1867,8 +1867,8 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
       const answered = await answeredFor(c, pkg.id, pkg.revision, run.round);
       if (answered) {
         extra.push(answerSection(answered));
-        // That run's work replaces any older round's copy of the same file.
-        for (const o of await outputsOf(c, answered.run_id)) {
+        // The run that stopped to ask: its work replaces any older round's copy of the same file.
+        for (const o of answered.latest ? await outputsOf(c, answered.latest.run_id) : []) {
           if (o.name === QUESTION_FILE) continue;
           const at = inputs.findIndex((i) => i.name === `previous/${o.name}`);
           if (at >= 0) inputs.splice(at, 1);

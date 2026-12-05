@@ -9,8 +9,16 @@
 // - Codex writes ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl: session_meta and turn_context name the
 //   folder and model, and token_count events give the last turn's usage, the model's context window
 //   and the subscription's rate-limit windows.
+// - opencode keeps its sessions in a SQLite database (~/.local/share/opencode/opencode.db): the
+//   session row names the folder and model, and the last assistant message carries its tokens.
+//   Read-only, with node:sqlite; both the current (session_v2) and the older (session) tables.
+// - Grok Build writes ~/.grok/sessions/<url-encoded folder>/<session>/ with summary.json
+//   (current_model_id) and signals.json (contextTokensUsed).
+// - Antigravity keeps its sessions as protobuf inside SQLite with no published layout, so it is not
+//   read; the bar still shows the card's agent and its usage from the fuel gauge.
 // Only sessions written to in the last LIVE_MS count, and only the tail of each file is read.
-import { closeSync, fstatSync, openSync, readSync, readdirSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 
 /** A session counts as the one on screen while it was written to this recently. */
@@ -19,7 +27,7 @@ export const LIVE_MS = 30 * 60 * 1000;
 const TAIL = 512 * 1024;
 
 export interface AgentSession {
-  runtime: "claude" | "codex";
+  runtime: "claude" | "codex" | "opencode" | "grok";
   model: string | null;
   /** Tokens the context window holds after the last turn. */
   context_used: number | null;
@@ -201,7 +209,7 @@ const CACHE_MS = 4000;
 
 /** The agent session most recently written to in this folder, of any agent this can read. */
 export function liveAgentSession(folder: string, env: NodeJS.ProcessEnv, now = Date.now()): AgentSession | null {
-  const key = [folder, env.HOME ?? "", env.CLAUDE_CONFIG_DIR ?? "", env.CODEX_HOME ?? ""].join("\0");
+  const key = [folder, ...HOME_VARS.map((k) => env[k] ?? "")].join("\0");
   const hit = cache.get(key);
   if (hit && now - hit.at >= 0 && now - hit.at < CACHE_MS) return hit.value;
   const value = findLiveAgentSession(folder, env, now);
@@ -211,7 +219,159 @@ export function liveAgentSession(folder: string, env: NodeJS.ProcessEnv, now = D
 }
 
 function findLiveAgentSession(folder: string, env: NodeJS.ProcessEnv, now: number): AgentSession | null {
-  const found = [claudeSession(folder, env, now), codexSession(folder, env, now)].filter((s): s is AgentSession => s !== null);
+  const found = [
+    claudeSession(folder, env, now),
+    codexSession(folder, env, now),
+    opencodeSession(folder, env, now),
+    grokSession(folder, env, now),
+  ].filter((s): s is AgentSession => s !== null);
   found.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   return found[0] ?? null;
+}
+
+/** The variables that move an agent's files; the cache is keyed by them. */
+const HOME_VARS = ["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_DATA_HOME", "OPENCODE_DB", "GROK_HOME"] as const;
+
+/** Whatever an agent reader cannot make sense of (a newer layout, a locked file) reads as no session. */
+function quietly<T>(f: () => T | null): T | null {
+  try {
+    return f();
+  } catch {
+    return null;
+  }
+}
+
+type Sqlite = { prepare(sql: string): { get(...a: unknown[]): any; all(...a: unknown[]): any[] }; close(): void };
+let openSqlite: ((path: string) => Sqlite) | null | undefined;
+
+/** node:sqlite, read-only, or null where this Node has none. */
+function sqlite(path: string): Sqlite | null {
+  if (openSqlite === undefined) {
+    openSqlite = null;
+    try {
+      const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+      openSqlite = (p) => new DatabaseSync(p, { readOnly: true, timeout: 200 });
+    } catch {
+      // no node:sqlite
+    }
+  }
+  return openSqlite ? openSqlite(path) : null;
+}
+
+function jsonOf(x: unknown): Record<string, any> | null {
+  if (typeof x !== "string") return null;
+  return parse(x);
+}
+
+export function opencodeSession(folder: string, env: NodeJS.ProcessEnv, now = Date.now()): AgentSession | null {
+  const data = env.XDG_DATA_HOME || (env.HOME ? join(env.HOME, ".local", "share") : null);
+  const path = env.OPENCODE_DB || (data ? join(data, "opencode", "opencode.db") : null);
+  if (!path) return null;
+  try {
+    // The database is written to on every turn: an old one has no live session to read.
+    const mtime = Math.max(statSync(path).mtimeMs, quietly(() => statSync(`${path}-wal`).mtimeMs) ?? 0);
+    if (now - mtime > LIVE_MS) return null;
+  } catch {
+    return null;
+  }
+  return quietly(() => {
+    const db = sqlite(path);
+    if (!db) return null;
+    try {
+      const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name as string));
+      if (tables.has("session_v2") && tables.has("session_message")) {
+        const row = db
+          .prepare(
+            `SELECT s.model AS model, s.time_updated AS updated,
+               (SELECT m.data FROM session_message m WHERE m.session_id = s.id AND m.type = 'assistant' ORDER BY m.seq DESC LIMIT 1) AS last
+             FROM session_v2 s WHERE s.directory = ? AND s.parent_id IS NULL ORDER BY s.time_updated DESC LIMIT 1`,
+          )
+          .get(folder);
+        if (row) {
+          const last = jsonOf(row.last);
+          const model = jsonOf(row.model)?.id ?? last?.model?.id ?? null;
+          return opencodeResult(model, last?.tokens, num(row.updated), now);
+        }
+      }
+      if (tables.has("session") && tables.has("message")) {
+        const row = db
+          .prepare(
+            `SELECT s.time_updated AS updated,
+               (SELECT m.data FROM message m WHERE m.session_id = s.id AND json_extract(m.data, '$.role') = 'assistant'
+                ORDER BY m.time_created DESC LIMIT 1) AS last
+             FROM session s WHERE s.directory = ? AND s.parent_id IS NULL ORDER BY s.time_updated DESC LIMIT 1`,
+          )
+          .get(folder);
+        if (row) {
+          const last = jsonOf(row.last);
+          return opencodeResult(typeof last?.modelID === "string" ? last.modelID : null, last?.tokens, num(row.updated), now);
+        }
+      }
+      return null;
+    } finally {
+      db.close();
+    }
+  });
+}
+
+function opencodeResult(model: unknown, tokens: Record<string, any> | undefined, updated: number, now: number): AgentSession | null {
+  if (!updated || now - updated > LIVE_MS) return null;
+  const used = tokens ? num(tokens.input) + num(tokens.cache?.read) + num(tokens.cache?.write) : 0;
+  if (typeof model !== "string" && !used) return null;
+  return {
+    runtime: "opencode",
+    model: typeof model === "string" ? model : null,
+    context_used: used || null,
+    context_limit: null,
+    limits: [],
+    updated_at: new Date(updated).toISOString(),
+  };
+}
+
+export function grokSession(folder: string, env: NodeJS.ProcessEnv, now = Date.now()): AgentSession | null {
+  const home = env.GROK_HOME || (env.HOME ? join(env.HOME, ".grok") : null);
+  if (!home) return null;
+  const root = join(home, "sessions");
+  let names: string[];
+  try {
+    names = readdirSync(root);
+  } catch {
+    return null;
+  }
+  // The folder's directory name is the folder URL-encoded; decode rather than guess the encoder.
+  const dir = names.find((n) => quietly(() => decodeURIComponent(n)) === folder);
+  if (!dir) return null;
+  let best: { path: string; mtime: number } | null = null;
+  for (const id of quietly(() => readdirSync(join(root, dir))) ?? []) {
+    for (const f of ["updates.jsonl", "signals.json", "summary.json"]) {
+      const m = quietly(() => statSync(join(root, dir, id, f)).mtimeMs);
+      if (m !== null && (!best || m > best.mtime)) best = { path: join(root, dir, id), mtime: m };
+    }
+  }
+  if (!best || now - best.mtime > LIVE_MS) return null;
+  const at = best.path;
+  const summary = quietly(() => parse(readFileSync(join(at, "summary.json"), "utf8")));
+  const signals = quietly(() => parse(readFileSync(join(at, "signals.json"), "utf8")));
+  let used = num(signals?.contextTokensUsed);
+  if (!used) {
+    // Fall back to the last finished turn's input in the updates log.
+    const lines = quietly(() => tail(join(at, "updates.jsonl"))) ?? [];
+    for (let i = lines.length - 1; i >= 0 && !used; i--) {
+      const v = parse(lines[i]!);
+      const u = v?.usage ?? v?.params?.usage ?? v?.params?.update?.usage;
+      if (u) used = num(u.inputTokens);
+    }
+  }
+  const found = summary?.current_model_id ?? (Array.isArray(signals?.modelsUsed) ? signals!.modelsUsed.at(-1) : null);
+  const model = typeof found === "string" ? found : null;
+  // A session whose files this cannot read is no session: it must not hide a readable one.
+  if (model === null && !used) return null;
+  return {
+    runtime: "grok",
+    model,
+    context_used: used || null,
+    context_limit: null,
+    limits: [],
+    updated_at: new Date(best.mtime).toISOString(),
+  };
 }

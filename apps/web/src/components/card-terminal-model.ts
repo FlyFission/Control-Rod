@@ -3,7 +3,7 @@
 import type { UsageProvider } from "../api/types.js";
 
 /** Escape sequences in typed input: arrows, function keys, bracketed-paste markers, focus reports. */
-const ESCAPES = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|O[@-~]|[@-Z\\-_])/g;
+const ESCAPES = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|O[@-~]|[@-Z\\-_a-z])/g;
 
 /**
  * Follows what the person types into the terminal and returns each line they send with Enter,
@@ -16,11 +16,16 @@ export class InputTracker {
   private line = "";
   private recalled = false;
 
+  /** True when nothing of the next line has been typed yet. */
+  get empty(): boolean {
+    return this.line === "" && !this.recalled;
+  }
+
   /** Feeds typed data; returns the lines sent with Enter in it. */
   feed(data: string, screenLine: () => string = () => ""): string[] {
     const hadEscape = data.includes("\x1b");
     const plain = data.replace(ESCAPES, "");
-    if (hadEscape && plain === "" && /\x1b\[[AB]/.test(data)) {
+    if (hadEscape && plain === "" && /\x1b[[O][AB]/.test(data)) {
       // Up or down: the shell shows a line from history that the typed keys do not hold.
       this.line = "";
       this.recalled = true;
@@ -29,7 +34,7 @@ export class InputTracker {
     const sent: string[] = [];
     for (const ch of plain) {
       if (ch === "\r" || ch === "\n") {
-        const text = (this.line.trim() || (this.recalled ? screenLine().trim() : "")).trim();
+        const text = (this.recalled ? screenLine() : this.line).trim();
         if (text) sent.push(text);
         this.line = "";
         this.recalled = false;
@@ -39,6 +44,9 @@ export class InputTracker {
         // Ctrl-U clears the line; Ctrl-C abandons it.
         this.line = "";
         this.recalled = false;
+      } else if (ch === "\t") {
+        // Completion changes the line in ways the keys do not show: take it off the screen.
+        this.recalled = true;
       } else if (ch >= " ") {
         this.line += ch;
       }
@@ -52,6 +60,14 @@ export function shownOn(screenLine: string, text: string): boolean {
   const squash = (x: string) => x.replace(/\s+/g, " ").trim();
   const tail = squash(text.split("\n").pop() ?? "").slice(-30);
   return tail.length > 0 && squash(screenLine).includes(tail);
+}
+
+/**
+ * Whether to keep a sent line: the screen shows it now, and did not already before it was typed
+ * (at "[sudo] password for alice:" a password "alice" is on the line without being echoed).
+ */
+export function echoed(before: string, after: string, text: string): boolean {
+  return shownOn(after, text) && !shownOn(before, text);
 }
 
 /** A shell prompt in front of a recalled line ("~/app $ ", "user@host:~% ", "❯ "), removed. */

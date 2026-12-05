@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { InputTracker, ago, runWords, shownOn, usageFor, withoutPrompt } from "./card-terminal-model.js";
+import { InputTracker, ago, echoed, runWords, shownOn, usageFor, withoutPrompt } from "./card-terminal-model.js";
 
 describe("the last line sent", () => {
   it("follows typing, backspace and Ctrl-U, and returns the line on Enter", () => {
@@ -20,6 +20,26 @@ describe("the last line sent", () => {
     expect(t.feed("\x03")).toEqual([]);
   });
 
+  it("takes the line off the screen after Tab completion or an application-mode arrow", () => {
+    const t = new InputTracker();
+    expect(t.empty).toBe(true);
+    t.feed("git chec");
+    expect(t.empty).toBe(false);
+    t.feed("\t");
+    expect(t.feed("\r", () => "git checkout")).toEqual(["git checkout"]);
+    expect(t.empty).toBe(true);
+    t.feed("\x1bOA");
+    expect(t.empty).toBe(false);
+    expect(t.feed("\r", () => "make build")).toEqual(["make build"]);
+  });
+
+  it("keeps a line only when it was not already on screen before it was typed", () => {
+    expect(echoed("~/app $ ", "~/app $ ls", "ls")).toBe(true);
+    // A password that matches the name in the prompt is on the line without being echoed.
+    expect(echoed("[sudo] password for alice:", "[sudo] password for alice:", "alice")).toBe(false);
+    expect(echoed("Password:", "Password:", "hunter2")).toBe(false);
+  });
+
   it("keeps a line only when the screen shows it, so a password never shows", () => {
     expect(shownOn("~/app $ git status", "git status")).toBe(true);
     expect(shownOn("Password:", "hunter2")).toBe(false);
@@ -27,7 +47,7 @@ describe("the last line sent", () => {
   });
 
   it("takes a shell prompt off a recalled line", () => {
-    expect(withoutPrompt("ben@mac ~/app % git log")).toBe("git log");
+    expect(withoutPrompt("dev@host ~/app % git log")).toBe("git log");
     expect(withoutPrompt("❯ cargo test")).toBe("cargo test");
     expect(withoutPrompt("plain")).toBe("plain");
   });

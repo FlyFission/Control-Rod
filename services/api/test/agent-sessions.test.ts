@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { claudeProjectName, claudeSession, codexSession, liveAgentSession } from "../src/agent-sessions.js";
 
-const folder = "/Users/ben/repos/.worktrees/app/cr-add-health";
+const folder = "/Users/dev/repos/.worktrees/app/cr-add-health";
 const now = Date.parse("2026-12-05T15:00:00Z");
 
 function home() {
@@ -37,6 +37,24 @@ describe("the agent running in a card's folder", () => {
     expect(claudeSession(folder, { HOME: h }, now)).toMatchObject({ runtime: "claude", model: "claude-sonnet-5-5", context_used: 84_012, context_limit: null });
     expect(claudeSession(folder, { HOME: h }, now + 2 * 3600_000)).toBeNull();
     expect(claudeSession("/other", { HOME: h }, now)).toBeNull();
+  });
+
+  it("skips a subagent's turns, which are not the session's own model or context", () => {
+    const h = home();
+    claude(h, [
+      { type: "assistant", cwd: folder, message: { model: "claude-opus-5-5", usage: { input_tokens: 90_000 } } },
+      { type: "assistant", cwd: folder, isSidechain: true, message: { model: "claude-haiku-5-5", usage: { input_tokens: 3_000 } } },
+    ]);
+    expect(claudeSession(folder, { HOME: h }, now)).toMatchObject({ model: "claude-opus-5-5", context_used: 90_000 });
+  });
+
+  it("passes over a Codex rollout that started in another folder", () => {
+    const h = home();
+    codex(h, [
+      { type: "session_meta", payload: { cwd: "/elsewhere" } },
+      { type: "turn_context", payload: { cwd: folder, model: "gpt-5.5" } },
+    ]);
+    expect(codexSession(folder, { HOME: h }, now)).toBeNull();
   });
 
   it("reads Codex's model, context window and usage windows from its rollout", () => {

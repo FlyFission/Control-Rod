@@ -89,7 +89,8 @@ export function claudeSession(folder: string, env: NodeJS.ProcessEnv, now = Date
     const v = parse(lines[i]!);
     const msg = v?.type === "assistant" ? v.message : null;
     const u = msg?.usage;
-    if (!u || typeof msg.model !== "string" || msg.model === "<synthetic>") continue;
+    // A subagent's turn (sidechain) is not the session's own model or context.
+    if (!u || v!.isSidechain === true || typeof msg.model !== "string" || msg.model === "<synthetic>") continue;
     if (typeof v!.cwd === "string" && v!.cwd !== folder) return null;
     const used = num(u.input_tokens) + num(u.cache_read_input_tokens) + num(u.cache_creation_input_tokens);
     return { runtime: "claude", model: msg.model, context_used: used || null, context_limit: null, limits: [], updated_at: new Date(file.mtime).toISOString() };
@@ -124,6 +125,9 @@ export function codexSession(folder: string, env: NodeJS.ProcessEnv, now = Date.
   }
   files.sort((a, b) => b.mtime - a.mtime);
   for (const f of files.slice(0, 20)) {
+    // The folder is named at the start of the file: skip other folders' sessions before reading more.
+    const first = firstCwd(f.path);
+    if (first !== null && first !== folder) continue;
     const lines = tail(f.path);
     let cwd: string | null = null;
     let model: string | null = null;
@@ -191,8 +195,22 @@ function windowName(minutes: number): string {
   return `${minutes}m`;
 }
 
+const cache = new Map<string, { at: number; value: AgentSession | null }>();
+/** How long one look at the session files is reused (the status bar asks every few seconds). */
+const CACHE_MS = 4000;
+
 /** The agent session most recently written to in this folder, of any agent this can read. */
 export function liveAgentSession(folder: string, env: NodeJS.ProcessEnv, now = Date.now()): AgentSession | null {
+  const key = [folder, env.HOME ?? "", env.CLAUDE_CONFIG_DIR ?? "", env.CODEX_HOME ?? ""].join("\0");
+  const hit = cache.get(key);
+  if (hit && now - hit.at >= 0 && now - hit.at < CACHE_MS) return hit.value;
+  const value = findLiveAgentSession(folder, env, now);
+  cache.set(key, { at: now, value });
+  if (cache.size > 100) cache.delete(cache.keys().next().value!);
+  return value;
+}
+
+function findLiveAgentSession(folder: string, env: NodeJS.ProcessEnv, now: number): AgentSession | null {
   const found = [claudeSession(folder, env, now), codexSession(folder, env, now)].filter((s): s is AgentSession => s !== null);
   found.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   return found[0] ?? null;

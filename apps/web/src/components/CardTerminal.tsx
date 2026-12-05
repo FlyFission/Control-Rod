@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { type CardTerminalAction, type CardTerminalView, api, explain } from "../api/client.js";
-import { AGENT_NAMES, InputTracker, ago, contextWords, liveUsage, runWords, shownOn, usageFor, withoutPrompt } from "./card-terminal-model.js";
+import { AGENT_NAMES, InputTracker, ago, contextWords, echoed, liveUsage, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
 import "./card-terminal.css";
 
 /**
@@ -27,12 +27,18 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   const [attempt, setAttempt] = useState(0);
   const [size, setSize] = useState<{ cols: number; rows: number } | null>(null);
   const [last, setLast] = useState<{ text: string; at: number } | null>(null);
-  const [pinShown, setPinShown] = useState(() => localStorage.getItem(PIN_KEY) !== "hidden");
+  const [pinShown, setPinShown] = useState(() => {
+    try {
+      return localStorage.getItem(PIN_KEY) !== "hidden";
+    } catch {
+      return true;
+    }
+  });
   const [searching, setSearching] = useState(false);
   const [menu, setMenu] = useState<"run" | "resume" | "more" | null>(null);
   const [, tick] = useState(0);
   const endedByYou = useRef(false);
-  const typeRef = useRef<(text: string) => void>(() => undefined);
+  const typeRef = useRef<(text: string, run?: boolean) => void>(() => undefined);
   const searchRef = useRef<{ next: (q: string) => void; prev: (q: string) => void; clear: () => void } | null>(null);
   const focusRef = useRef<() => void>(() => undefined);
 
@@ -156,22 +162,33 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         if (!data) return;
         sending = sending.then(() => api.terminalInput(opened.id, data)).catch((e) => setNote(explain(e, "What you typed did not reach the terminal.")));
       };
-      // The whole logical line ending at a row: a long command wraps over several rows.
+      // The whole logical line through a row: a long command wraps over several rows, above and below.
       const lineAt = (row: number) => {
         const b = xterm.buffer.active;
-        let text = b.getLine(row)?.translateToString(true) ?? "";
-        for (let r = row; r > 0 && b.getLine(r)?.isWrapped; r--) text = (b.getLine(r - 1)?.translateToString(false) ?? "") + text;
+        let start = row;
+        while (start > 0 && b.getLine(start)?.isWrapped) start--;
+        let text = "";
+        for (let r = start; r === start || b.getLine(r)?.isWrapped; r++) {
+          const line = b.getLine(r);
+          if (!line) break;
+          text += line.translateToString(!b.getLine(r + 1)?.isWrapped);
+        }
         return text;
       };
+      // What the line held before the person typed on it (the prompt), so a word the prompt itself
+      // shows is never taken for echoed input.
+      let before = "";
       const send = (d: string) => {
         const b = xterm.buffer.active;
         const row = b.baseY + b.cursorY;
+        if (tracker.empty) before = lineAt(row);
+        const prompt = before;
         for (const text of tracker.feed(d, () => withoutPrompt(lineAt(row)))) {
-          // Kept only once the line it was typed on shows it: a password at a prompt that does not
-          // echo never reaches the pinned line.
+          // Kept only once the line it was typed on shows it, and did not before: a password at a
+          // prompt that does not echo never reaches the pinned line.
           const at = Date.now();
           setTimeout(() => {
-            if (disposed || !shownOn(lineAt(row), text)) return;
+            if (disposed || !echoed(prompt, lineAt(row), text)) return;
             const v = { text, at };
             setLast(v);
             writeLast(opened.id, v);
@@ -181,8 +198,8 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         timer ??= setTimeout(flush, 8);
       };
       xterm.onData(send);
-      typeRef.current = (text: string) => {
-        send(`${text}\r`);
+      typeRef.current = (text: string, run = true) => {
+        send(run ? `${text}\r` : text);
         xterm.focus();
       };
 
@@ -257,7 +274,11 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   const togglePin = () => {
     const next = !pinShown;
     setPinShown(next);
-    localStorage.setItem(PIN_KEY, next ? "shown" : "hidden");
+    try {
+      localStorage.setItem(PIN_KEY, next ? "shown" : "hidden");
+    } catch {
+      /* storage off */
+    }
   };
 
   const runAction = (a: CardTerminalAction) => {
@@ -277,7 +298,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
     <div className="card-terminal" onKeyDown={(e) => e.key === "Escape" && menu && setMenu(null)}>
       <div className="ct-top small">
         {pinShown && last ? (
-          <button type="button" className="ct-pin mono" title={`Last thing you sent, ${ago(last.at)}. Click to type it again.`} onClick={() => typeRef.current(last.text)} disabled={!live}>
+          <button type="button" className="ct-pin mono" title={`Last thing you sent, ${ago(last.at)}. Click to type it again; Enter runs it.`} onClick={() => typeRef.current(last.text, false)} disabled={!live}>
             <span className="ct-pin-mark" aria-hidden="true">↳</span>
             <span className="ct-pin-text">{last.text}</span>
             <span className="ct-pin-age muted">{ago(last.at)}</span>
@@ -386,8 +407,19 @@ export function CardTerminal({ packageId }: { packageId: string }) {
 }
 
 function Menu({ label, aria, open, onToggle, children }: { label: string; aria?: string; open: boolean; onToggle: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  // A click anywhere else closes it.
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onToggle();
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open, onToggle]);
   return (
-    <span className="ct-menu">
+    // Escape closes the menu, not the panel.
+    <span className="ct-menu" ref={ref} data-own-escape="">
       <button type="button" className="btn ghost small" aria-haspopup="menu" aria-expanded={open} aria-label={aria} onClick={onToggle}>
         {label}
         {aria ? null : " ▾"}

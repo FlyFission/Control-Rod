@@ -66,13 +66,15 @@ export function parseGitStatus(out: string): GitStatus {
   return s;
 }
 
-export async function gitStatus(folder: string): Promise<GitStatus | null> {
+export async function gitStatus(folder: string, env: NodeJS.ProcessEnv = process.env): Promise<GitStatus | null> {
   try {
-    const { stdout } = await run("git", ["-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"], {
+    // The person's environment without Control Rod's own settings; no fsmonitor, no system config,
+    // no index lock taken.
+    const { stdout } = await run("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"], {
       cwd: folder,
       timeout: 5000,
       maxBuffer: 4 * 1024 * 1024,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      env: { ...env, GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
     });
     return parseGitStatus(stdout);
   } catch {
@@ -104,7 +106,19 @@ export async function cardAgent(db: Db, packageId: string): Promise<CardAgent | 
   return { runtime: runtimeName(row.body.runtime?.provider), model: model && model !== "any" ? model : null, role: row.role, status: row.status };
 }
 
+const pathCache = new Map<string, { at: number; found: boolean }>();
+
+/** Whether a program is on PATH, remembered for a minute (the status bar asks every few seconds). */
 function onPath(name: string, env: NodeJS.ProcessEnv): boolean {
+  const key = `${name}\0${env.PATH ?? ""}`;
+  const hit = pathCache.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.found;
+  const found = lookPath(name, env);
+  pathCache.set(key, { at: Date.now(), found });
+  return found;
+}
+
+function lookPath(name: string, env: NodeJS.ProcessEnv): boolean {
   for (const dir of (env.PATH ?? "").split(delimiter)) {
     if (!dir || !isAbsolute(dir)) continue;
     try {
@@ -141,6 +155,6 @@ export function runActions(folder: string): TerminalAction[] {
 }
 
 export async function terminalStatus(db: Db, packageId: string, folder: string, env: NodeJS.ProcessEnv): Promise<TerminalStatus> {
-  const [git, agent] = await Promise.all([gitStatus(folder), cardAgent(db, packageId)]);
+  const [git, agent] = await Promise.all([gitStatus(folder, env), cardAgent(db, packageId)]);
   return { git, agent, live: liveAgentSession(folder, env), run: runActions(folder), resume: resumeActions(agent, env) };
 }

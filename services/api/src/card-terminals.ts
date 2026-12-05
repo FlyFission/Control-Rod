@@ -1,0 +1,286 @@
+// The card terminal: a live shell in a card's own folder, shown in the card's drawer.
+//
+// The shell runs on a pseudo-terminal in the daemon binary (`controlrod pty`, daemon/internal/terminal),
+// which this module starts and talks to over pipes. It is the person's own login shell, opened by them
+// from a signed-in browser session; it is not an agent run, and no agent can open one (the routes take
+// neither the daemon's token nor the command line's).
+//
+// What it keeps, after the onixlabs-studio terminal manager (MIT; ideas only, no code copied):
+// - scrollback: the last 1 MB of output, replayed to a view that opens or reopens, so closing the
+//   drawer loses nothing;
+// - backpressure: when a view cannot keep up, reading from the shell pauses until it drains, so a
+//   runaway command cannot grow memory without end;
+// - one terminal per card and person, reused while it runs;
+// - ending: closing a terminal ends everything its shell started (the helper kills the whole session).
+import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
+import type { Db } from "./db/index.js";
+import { requireOwnPackage } from "./person-verification.js";
+import { Refusal } from "./refusal.js";
+import { resolveWithoutSymlinks } from "./repos.js";
+
+/** Output kept for replay, per terminal. */
+export const SCROLLBACK_BYTES = 1024 * 1024;
+/** Terminals open at once, across every card. */
+export const TERMINAL_MAX = 12;
+/** Bytes queued for one view before reading from the shell pauses. */
+const HIGH_WATER = 256 * 1024;
+/** The largest single input message (a paste). */
+export const INPUT_MAX = 256 * 1024;
+
+export interface TerminalView {
+  id: string;
+  package_id: string;
+  folder: string;
+  running: boolean;
+  exit_code: number | null;
+}
+
+/** Where a terminal's output goes: one open view (an event stream). */
+export interface TerminalSink {
+  /** Sends output; false when the view's buffer is full and it will call onDrain when it empties. */
+  output(chunk: Buffer): boolean;
+  /** The shell ended. */
+  exit(code: number | null): void;
+  /** Calls back once the view's buffer has drained. */
+  onceDrain(cb: () => void): void;
+}
+
+export type SpawnFn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
+
+interface Session {
+  id: string;
+  owner: string;
+  packageId: string;
+  folder: string;
+  child: ChildProcess;
+  chunks: Buffer[];
+  bytes: number;
+  sinks: Set<TerminalSink>;
+  blocked: Set<TerminalSink>;
+  running: boolean;
+  exitCode: number | null;
+}
+
+/** Environment names Control Rod uses for itself, kept out of the person's shell. */
+const PRIVATE_ENV = /^(CONTROLROD_|PG[A-Z]*$|DATABASE_URL$|npm_|PNPM_|INIT_CWD$)/;
+
+/** The person's environment for the shell: the server's, without Control Rod's own settings. */
+export function shellEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && !PRIVATE_ENV.test(k)) out[k] = v;
+  return out;
+}
+
+/** Finds the daemon binary: CONTROLROD_DAEMON_BIN, or `controlrod` on PATH (the launcher puts the daemon's folder first). */
+export function daemonBinary(env: NodeJS.ProcessEnv = process.env): string | null {
+  const set = env.CONTROLROD_DAEMON_BIN;
+  if (set && isAbsolute(set) && existsSync(set)) return set;
+  const name = process.platform === "win32" ? "controlrod.exe" : "controlrod";
+  for (const dir of (env.PATH ?? "").split(delimiter)) {
+    if (!dir || !isAbsolute(dir)) continue;
+    const p = join(dir, name);
+    if (existsSync(p)) return p;
+  }
+  return null;
+}
+
+/** Parses a terminal size, or refuses it. */
+export function terminalSize(cols: unknown, rows: unknown, fallback?: { cols: number; rows: number }): { cols: number; rows: number } {
+  if (cols === undefined && rows === undefined && fallback) return fallback;
+  const ok = (n: unknown, max: number): n is number => typeof n === "number" && Number.isInteger(n) && n >= 2 && n <= max;
+  if (!ok(cols, 1000) || !ok(rows, 500)) throw new Refusal(400, "invalid", "The terminal size must be whole columns (2 to 1000) and rows (2 to 500).");
+  return { cols, rows };
+}
+
+/**
+ * The card's own folder: the worktree bound to its capture, when it still exists. Cards that were not
+ * made on a repository have none.
+ */
+export async function cardFolder(db: Db, orgId: string, packageId: string): Promise<string> {
+  await requireOwnPackage(db, orgId, packageId);
+  const r = await db.query<{ path: string | null }>(
+    `select c.body->'checkout'->>'path' as path
+       from packages p join captures c on c.id = p.capture_id
+      where p.id = $1 order by p.revision desc limit 1`,
+    [packageId],
+  );
+  const path = r.rows[0]?.path;
+  if (!path) throw new Refusal(409, "no-card-folder", "This card has no folder of its own, so there is nowhere to open a terminal. Cards made on a repository get one.");
+  let real: string;
+  try {
+    real = resolveWithoutSymlinks(path);
+  } catch {
+    throw new Refusal(409, "card-folder-gone", "This card's folder is no longer there. It may have been removed after the work was accepted.");
+  }
+  if (real !== path || !existsSync(path) || !statSync(path).isDirectory()) {
+    throw new Refusal(409, "card-folder-gone", "This card's folder is no longer there. It may have been removed after the work was accepted.");
+  }
+  return path;
+}
+
+export class CardTerminals {
+  private sessions = new Map<string, Session>();
+  private readonly spawn: SpawnFn;
+  private readonly binary: () => string | null;
+  private readonly env: () => NodeJS.ProcessEnv;
+  private readonly max: number;
+  private readonly scrollback: number;
+
+  constructor(opts: { spawn?: SpawnFn; binary?: () => string | null; env?: () => NodeJS.ProcessEnv; max?: number; scrollback?: number } = {}) {
+    this.spawn = opts.spawn ?? nodeSpawn;
+    this.binary = opts.binary ?? (() => daemonBinary());
+    this.env = opts.env ?? (() => shellEnv(process.env));
+    this.max = opts.max ?? TERMINAL_MAX;
+    this.scrollback = opts.scrollback ?? SCROLLBACK_BYTES;
+  }
+
+  /** Opens the card's terminal, or returns the one already running for this person and card. */
+  open(owner: string, packageId: string, folder: string, size: { cols: number; rows: number }): TerminalView {
+    for (const s of this.sessions.values()) {
+      if (s.owner === owner && s.packageId === packageId && s.running && s.folder === folder) return view(s);
+    }
+    // Ended terminals are kept only so a view can read how they ended; a new one replaces them.
+    for (const [id, s] of this.sessions) if (s.owner === owner && s.packageId === packageId && !s.running) this.sessions.delete(id);
+    if ([...this.sessions.values()].filter((s) => s.running).length >= this.max) {
+      throw new Refusal(409, "too-many-terminals", `${this.max} terminals are open already. Close one you no longer need, then try again.`);
+    }
+    if (process.platform === "win32") throw new Refusal(409, "terminal-unsupported", "The card terminal runs on macOS and Linux for now.");
+    const bin = this.binary();
+    if (!bin) throw new Refusal(409, "daemon-missing", "The run daemon's program was not found, so a terminal cannot start. Run controlrod doctor.");
+    const child = this.spawn(bin, ["pty", "--cwd", folder, "--cols", String(size.cols), "--rows", String(size.rows)], {
+      cwd: folder,
+      env: this.env(),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const s: Session = {
+      id: randomBytes(16).toString("hex"),
+      owner,
+      packageId,
+      folder,
+      child,
+      chunks: [],
+      bytes: 0,
+      sinks: new Set(),
+      blocked: new Set(),
+      running: true,
+      exitCode: null,
+    };
+    this.sessions.set(s.id, s);
+    child.stdout?.on("data", (chunk: Buffer) => this.output(s, chunk));
+    // The helper's own complaints (a folder it could not open) are shown in the terminal itself.
+    child.stderr?.on("data", (chunk: Buffer) => this.output(s, chunk));
+    child.stdin?.on("error", () => undefined);
+    const ended = (code: number | null) => {
+      if (!s.running) return;
+      s.running = false;
+      s.exitCode = code;
+      for (const sink of s.sinks) sink.exit(code);
+      s.sinks.clear();
+      s.blocked.clear();
+    };
+    // "close" comes after the helper's output has all been read, so the ending is never shown before the last line.
+    child.on("close", (code) => ended(code));
+    child.on("error", (err) => {
+      this.output(s, Buffer.from(`\r\nThe terminal could not start: ${err.message}\r\n`));
+      ended(null);
+    });
+    return view(s);
+  }
+
+  /** The terminal, if it is this person's. */
+  private own(owner: string, id: string): Session {
+    const s = this.sessions.get(id);
+    if (!s || s.owner !== owner) throw new Refusal(404, "not-found", "No such terminal. It may have been closed.");
+    return s;
+  }
+
+  /** The person's newest terminal on the card, running or ended, or null. */
+  find(owner: string, packageId: string): TerminalView | null {
+    let found: Session | undefined;
+    for (const s of this.sessions.values()) if (s.owner === owner && s.packageId === packageId && (!found || s.running)) found = s;
+    return found ? view(found) : null;
+  }
+
+  view(owner: string, id: string): TerminalView {
+    return view(this.own(owner, id));
+  }
+
+  input(owner: string, id: string, data: unknown): void {
+    const s = this.own(owner, id);
+    if (typeof data !== "string") throw new Refusal(400, "invalid", "Send the typed text as a string.");
+    if (Buffer.byteLength(data) > INPUT_MAX) throw new Refusal(413, "too-large", "That paste is too large for the terminal. Paste it in parts.");
+    if (!s.running) throw new Refusal(409, "terminal-ended", "This terminal has ended. Open a new one.");
+    s.child.stdin?.write(`${JSON.stringify({ i: data })}\n`);
+  }
+
+  resize(owner: string, id: string, size: { cols: number; rows: number }): void {
+    const s = this.own(owner, id);
+    if (s.running) s.child.stdin?.write(`${JSON.stringify({ r: [size.cols, size.rows] })}\n`);
+  }
+
+  /** Closes the terminal: the helper hangs up the shell and ends everything it started. */
+  close(owner: string, id: string): void {
+    const s = this.own(owner, id);
+    this.end(s);
+    this.sessions.delete(id);
+  }
+
+  /** Shows the terminal in one more view: its scrollback first, then what comes next. */
+  attach(owner: string, id: string, sink: TerminalSink): () => void {
+    const s = this.own(owner, id);
+    if (s.bytes > 0) sink.output(Buffer.concat(s.chunks));
+    if (!s.running) {
+      sink.exit(s.exitCode);
+      return () => undefined;
+    }
+    s.sinks.add(sink);
+    return () => {
+      s.sinks.delete(sink);
+      if (s.blocked.delete(sink) && s.blocked.size === 0) s.child.stdout?.resume();
+    };
+  }
+
+  /** Ends every terminal (the server is stopping). */
+  closeAll(): void {
+    for (const s of this.sessions.values()) this.end(s);
+    this.sessions.clear();
+  }
+
+  private end(s: Session) {
+    if (s.running) s.child.stdin?.end();
+  }
+
+  private output(s: Session, chunk: Buffer) {
+    s.chunks.push(chunk);
+    s.bytes += chunk.length;
+    while (s.bytes > this.scrollback && s.chunks.length > 0) {
+      const over = s.bytes - this.scrollback;
+      const first = s.chunks[0]!;
+      if (first.length <= over) {
+        s.chunks.shift();
+        s.bytes -= first.length;
+      } else {
+        s.chunks[0] = first.subarray(over);
+        s.bytes -= over;
+      }
+    }
+    for (const sink of s.sinks) {
+      if (sink.output(chunk) || s.blocked.has(sink)) continue;
+      s.blocked.add(sink);
+      s.child.stdout?.pause();
+      sink.onceDrain(() => {
+        if (s.blocked.delete(sink) && s.blocked.size === 0) s.child.stdout?.resume();
+      });
+    }
+  }
+}
+
+function view(s: Session): TerminalView {
+  return { id: s.id, package_id: s.packageId, folder: s.folder, running: s.running, exit_code: s.exitCode };
+}
+
+/** Bytes a view may have queued before the shell is paused for it. */
+export const TERMINAL_HIGH_WATER = HIGH_WATER;

@@ -11,7 +11,8 @@ import { AgentPanel, pickRun } from "../../components/AgentPanel.js";
 import { Blocked, PasskeyHint, ReasonBox, useDecisionSigner, type DecisionSigner } from "../../components/DecisionBar.js";
 import { PullRequestLine } from "../../components/PullRequestLine.js";
 import { DrawerOutputs } from "./DrawerOutputs.js";
-import { PanelScreenContext, PanelScreenView, type PanelScreen } from "../../components/PanelScreen.js";
+import { PanelScreenContext, PanelScreenView, type PanelScreen, usePanelScreen } from "../../components/PanelScreen.js";
+import { CardTerminal } from "../../components/CardTerminal.js";
 import { AgentBadge } from "../../components/AgentBadge.js";
 import { RunCard, canStop, runLogScreen } from "../../components/RunLog.js";
 import { projectContextDefault } from "../../lib/context-profile.js";
@@ -592,7 +593,43 @@ function DrawerDetails({ view, mode, d }: { view: PackageView; mode: Engineering
           )}
         </>,
       )}
+      <TerminalRow packageId={pkg.id} title={pkg.title} />
     </section>
+  );
+}
+
+/**
+ * Opens a live shell in the card's own folder over the card (CardTerminal.tsx). Shown only for a card
+ * that has a folder: cards made on a repository get their own worktree.
+ */
+function TerminalRow({ packageId, title }: { packageId: string; title: string }) {
+  const openScreen = usePanelScreen();
+  const q = useQuery({ queryKey: ["card-terminal", packageId], queryFn: () => api.terminalFor(packageId), retry: false });
+  if (!openScreen || !q.data?.folder) return null;
+  const running = q.data.terminal?.running === true;
+  const folderName = q.data.folder.split(/[\\/]/).filter(Boolean).pop() ?? q.data.folder;
+  return (
+    <div className="bd-fold">
+      <button
+        type="button"
+        className="bd-fold-head"
+        onClick={() =>
+          openScreen({
+            key: `terminal:${packageId}`,
+            title: "Terminal",
+            meta: <span>A shell in this card's folder. It keeps running when you go back; End terminal stops it.</span>,
+            body: <CardTerminal packageId={packageId} />,
+          })
+        }
+        aria-label={`Open a terminal in the folder of ${title}`}
+      >
+        <span className="bd-fold-chev" aria-hidden="true">
+          {">_"}
+        </span>
+        <span className="bd-fold-label">Terminal</span>
+        <span className="bd-fold-sum small muted">{running ? "Running" : <>Opens in <span className="mono">{folderName}</span></>}</span>
+      </button>
+    </div>
   );
 }
 

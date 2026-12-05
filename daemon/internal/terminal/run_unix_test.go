@@ -1,0 +1,130 @@
+//go:build !windows
+
+package terminal
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"os/exec"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// syncBuffer is a bytes.Buffer safe to read while the terminal writes to it.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func shCommand(t *testing.T) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command("/bin/sh")
+	cmd.Dir = t.TempDir()
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "PS1=$ ", "TERM=dumb"}
+	return cmd
+}
+
+func send(w io.Writer, input string) {
+	fmt.Fprintf(w, "{\"i\":%q}\n", input)
+}
+
+func waitFor(t *testing.T, out *syncBuffer, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(out.String(), want) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("output never showed %q; got:\n%s", want, out.String())
+}
+
+func TestRunEchoesAndReturnsExitCode(t *testing.T) {
+	inR, inW := io.Pipe()
+	out := &syncBuffer{}
+	done := make(chan int, 1)
+	go func() {
+		code, err := Run(shCommand(t), 80, 24, inR, out)
+		if err != nil {
+			t.Error(err)
+		}
+		done <- code
+	}()
+	send(inW, "echo marker-$((40+2))\n")
+	waitFor(t, out, "marker-42")
+	send(inW, "exit 7\n")
+	select {
+	case code := <-done:
+		if code != 7 {
+			t.Errorf("exit code %d, want 7", code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("shell did not exit")
+	}
+	_ = inW.Close()
+}
+
+func TestRunAppliesResize(t *testing.T) {
+	inR, inW := io.Pipe()
+	out := &syncBuffer{}
+	done := make(chan struct{})
+	go func() {
+		_, _ = Run(shCommand(t), 80, 24, inR, out)
+		close(done)
+	}()
+	fmt.Fprintln(inW, `{"r":[123,45]}`)
+	time.Sleep(100 * time.Millisecond)
+	send(inW, "stty size\n")
+	waitFor(t, out, "45 123")
+	_ = inW.Close()
+	<-done
+}
+
+func TestRunRefusesBadSize(t *testing.T) {
+	if _, err := Run(shCommand(t), 0, 0, strings.NewReader(""), io.Discard); err == nil {
+		t.Error("a 0x0 terminal was accepted")
+	}
+}
+
+func TestClosingInputEndsEverythingTheShellStarted(t *testing.T) {
+	old := Grace
+	Grace = 500 * time.Millisecond
+	t.Cleanup(func() { Grace = old })
+	inR, inW := io.Pipe()
+	out := &syncBuffer{}
+	done := make(chan struct{})
+	go func() {
+		_, _ = Run(shCommand(t), 80, 24, inR, out)
+		close(done)
+	}()
+	// One job ignores the hang-up; the other is an ordinary background job.
+	send(inW, "nohup sleep 397 >/dev/null 2>&1 &\n")
+	send(inW, "sleep 398 &\n")
+	send(inW, "echo started\n")
+	waitFor(t, out, "started")
+	_ = inW.Close()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after input closed")
+	}
+	if b, _ := exec.Command("pgrep", "-f", "sleep 39[78]").Output(); len(bytes.TrimSpace(b)) > 0 {
+		t.Errorf("processes outlived the terminal: %s", b)
+	}
+}

@@ -187,6 +187,12 @@ tests run: Linux (this suite, under the race detector) and macOS (the same suite
 containment paths it exercises are the ones `checkout_hardening_test.go` pins per platform).
 Windows runs neither the daemon's unix process groups nor this suite.
 
+## Card terminal
+
+`controlrod pty --cwd DIR [--cols 80] [--rows 24]` runs the card terminal's shell: the person's own login shell (`$SHELL -l`, else zsh, bash or sh) on a pseudo-terminal in a card's worktree. The control plane starts it when someone opens **Terminal** in a card's drawer, and talks to it over pipes: one JSON message per line on stdin (`{"i":"typed text"}`, `{"r":[cols,rows]}`), raw terminal output on stdout. It is not an agent run and is not sandboxed; only a signed-in browser session can open one (`docs/threat-model.md`).
+
+When stdin closes (the person pressed **End terminal**, or the control plane stopped), the shell's process group is hung up, and after two seconds everything still in its session is killed, `nohup` jobs included, so nothing it started outlives it. The control plane keeps the last 1 MB of output and replays it when the terminal is opened again, and pauses reading while a view falls behind. macOS and Linux only for now. Code: `daemon/internal/terminal`, `services/api/src/card-terminals.ts`, `apps/web/src/components/CardTerminal.tsx`.
+
 ## Recovery matrix
 
 What happens when a fault lands on a run, traced in `daemon/internal/runner/daemon.go` and pinned by a deterministic test (a fake control plane and the fake runtime; a real Postgres behind the API tests). Every lost or recovered run is visibly identified: a lost run carries its reason on the record and in the office, a late or quarantined completion keeps its digests, and no fault path double-records a completion.

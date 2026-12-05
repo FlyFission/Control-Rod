@@ -37,6 +37,14 @@ export const REASONS: Record<string, Reason> = {
   "missing-pre-check": r("Acceptance was asked for before any pre-check exists.", "Let the agent pre-check finish, then decide."),
   "reason-required": r("This action needs a written reason.", "Write why, then try again."),
 
+  // The card terminal (card-terminals.ts).
+  "no-card-folder": r("This card has no folder of its own, so a terminal has nowhere to open.", "Cards made on a repository get their own folder; add the work from the repository prompt."),
+  "card-folder-gone": r("This card's folder is no longer there.", "It may have been removed after the work was accepted; open a terminal from a card whose folder still exists."),
+  "terminal-ended": r("This terminal has ended.", "Press Start again to open a new one in the card's folder."),
+  "terminal-unsupported": r("The card terminal runs on macOS and Linux for now.", "Use a terminal of your own in the card's folder."),
+  "too-many-terminals": r("Too many terminals are open at once.", "End a terminal you no longer need, then try again."),
+  "daemon-missing": r("The run daemon's program was not found, so a terminal cannot start.", "Run controlrod doctor, or reinstall Control Rod."),
+
   // Sessions, passkeys and requests.
   "signed-out": r("You are not signed in.", "Sign in with your passkey."),
   unauthorized: r("This route is for the runner daemon and needs its token.", "Call it from the daemon, which holds the token."),

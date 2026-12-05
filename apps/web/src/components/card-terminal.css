@@ -1,0 +1,51 @@
+/* The card terminal (CardTerminal.tsx): a bar, then the screen filling the rest of the panel. */
+.card-terminal {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  min-height: 320px;
+}
+
+.card-terminal-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.card-terminal-state {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.card-terminal-state[data-state="live"] {
+  color: var(--accent);
+}
+
+.card-terminal-folder {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-terminal-actions {
+  margin-left: auto;
+  flex: none;
+}
+
+.card-terminal-note {
+  margin: 0;
+}
+
+.card-terminal-screen {
+  flex: 1 1 auto;
+  min-height: 280px;
+  padding: 6px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--text-2) 20%, transparent);
+  overflow: hidden;
+}

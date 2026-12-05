@@ -831,7 +831,8 @@ export function BoardView() {
           </p>
         )}
       </header>
-      {activeProject && <AutonomyOffer key={activeProject.id} project={activeProject} />}
+      {/* One banner above the columns at a time: the first-run guide comes first, the autonomy offer after it. */}
+      {activeProject && !showGuide && <AutonomyOffer key={activeProject.id} project={activeProject} />}
       <p className="sr-only" role="status">
         {jumpNote ?? ""}
       </p>

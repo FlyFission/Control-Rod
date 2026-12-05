@@ -112,10 +112,8 @@ describe("shell and palette", () => {
     await renderShell("/registers");
     const nav = screen.getByRole("navigation", { name: "Places" });
     const user = userEvent.setup();
-    for (const group of ["Audit", "Control / Setup"]) {
-      const toggle = within(nav).getByRole("button", { name: group });
-      if (toggle.getAttribute("aria-expanded") === "false") await user.click(toggle);
-    }
+    const more = within(nav).getByRole("button", { name: "More" });
+    if (more.getAttribute("aria-expanded") === "false") await user.click(more);
     for (const p of PLACES) expect(nav.textContent).toContain(p.label);
     expect(screen.getByRole("link", { name: "Registers" }).getAttribute("aria-current")).toBe("page");
   });
@@ -124,11 +122,25 @@ describe("shell and palette", () => {
     apiFor();
     await renderShell("/registers");
     const nav = screen.getByRole("navigation", { name: "Places" });
-    const audit = within(nav).getByRole("button", { name: "Audit" });
+    const audit = within(nav).getByRole("button", { name: "More" });
     if (audit.getAttribute("aria-expanded") === "true") await userEvent.setup().click(audit);
     expect(audit.getAttribute("aria-expanded")).toBe("false");
     expect(within(nav).getByRole("link", { name: "Registers" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).queryByRole("link", { name: "Records" })).toBeNull();
+  });
+
+  it("keeps the menu short: Work and Setup open, everything else folded under More", async () => {
+    localStorage.setItem("cr.nav-collapsed", JSON.stringify({ Audit: false, "Control / Setup": false }));
+    apiFor();
+    await renderShell("/today");
+    const nav = screen.getByRole("navigation", { name: "Places" });
+    const shown = within(nav).getAllByRole("link").map((a) => a.textContent?.trim());
+    expect(shown).toEqual(["Today", "Board", "Inbox", "Plant", "Setup", "Workflow", "Agents roster"]);
+    const more = within(nav).getByRole("button", { name: "More" });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.setup().click(more);
+    expect(within(nav).getAllByRole("link")).toHaveLength(PLACES.length);
+    localStorage.removeItem("cr.nav-collapsed");
   });
 
   it("offers no look picker: the control room look is the only look, and the app stays off the root", async () => {
@@ -236,8 +248,6 @@ describe("shell and palette", () => {
     apiFor();
     await renderShell();
     const user = userEvent.setup();
-    const control = screen.getByRole("button", { name: "Control / Setup" });
-    if (control.getAttribute("aria-expanded") === "false") await user.click(control);
     await user.keyboard("{Control>}k{/Control}");
     const input = await screen.findByRole("combobox");
     await user.type(input, "pin a runtime");

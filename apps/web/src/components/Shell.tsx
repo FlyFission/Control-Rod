@@ -53,18 +53,19 @@ import {
 import "./shell.css";
 
 const COLLAPSED_GROUPS_KEY = "cr.nav-collapsed";
-const COLLAPSIBLE_GROUPS = new Set<PlaceGroup>(["Audit", "Control / Setup"]);
+const COLLAPSIBLE_GROUPS = new Set<PlaceGroup>(["More"]);
 
 function loadCollapsedGroups(): Record<string, boolean> {
   const raw = readString(COLLAPSED_GROUPS_KEY);
-  if (!raw) return { Audit: true };
+  if (!raw) return { More: true };
   try {
     const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, boolean>)
-      : { Audit: true };
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { More: true };
+    // More starts folded; only a saved choice for More opens it (older saves named other groups).
+    const more = (parsed as Record<string, unknown>).More;
+    return { More: typeof more === "boolean" ? more : true };
   } catch {
-    return { Audit: true };
+    return { More: true };
   }
 }
 
@@ -86,7 +87,7 @@ function scramStopping(scrams: readonly { scram: { scope: string; drill?: boolea
   return described.some((x) => !x.stopped);
 }
 
-const PLACE_GROUPS: readonly PlaceGroup[] = ["Work", "Audit", "Control / Setup"];
+const PLACE_GROUPS: readonly PlaceGroup[] = ["Work", "Setup", "More"];
 
 const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 

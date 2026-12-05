@@ -72,7 +72,8 @@ export async function setUpMachine(page: Page, stack: Stack, name = "Owner"): Pr
 export async function signIn(page: Page, stack: Stack): Promise<void> {
   await page.goto(stack.url + "/");
   const button = page.getByRole("button", { name: /sign in with passkey/i });
-  const signedIn = page.getByRole("link", { name: /packages/i }).first();
+  // Board is always in the menu; the places under More are folded away at first.
+  const signedIn = page.getByRole("navigation", { name: "Places" }).getByRole("link", { name: "Board", exact: true });
   await expect(button.or(signedIn).first()).toBeVisible({ timeout: 30000 });
   if (await button.isVisible()) await button.click();
   // The shell can render before the session cookie lands; wait for the server to agree.

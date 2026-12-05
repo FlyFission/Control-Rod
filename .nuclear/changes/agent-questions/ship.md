@@ -1,11 +1,12 @@
 # Ship: Agents ask the owner mid-run, and a lane per agent
 
-Release decision: **pending the sole maintainer's recorded yes on `spec/`; merge on green CI after review.**
+Release decision: **owner signed off on `spec/` in PR #308; merge on green CI.**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
+| Change `spec/` in PR #308 and merge once CI is green (sole-maintainer sign-off) | Decision card: "Sign off on PR 308 changing spec/, and merge it once CI is green?" (option: "I record your yes for PR 308 changing spec/ (an additive contract change) and merge once CI is green.") | Chose "Yes, sign spec/ and merge" | 2026-12-05 09:06 America/New_York (14:06 UTC) | Ben's project thread with the agent | Recorded by the agent; not the maintainer's signature or initials |
 
 ## Rollback and monitoring
 

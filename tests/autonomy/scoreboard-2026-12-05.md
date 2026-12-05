@@ -144,7 +144,7 @@ started, each needs a "Run it again" press, and nothing moved in 22 minutes.
 **Other observations (not scored):**
 - Author and checker are both Claude (`claude-sonnet-4-6` / `claude-haiku-4-5`). The independence pre-check was never reached,
   so it's unknown whether it would have held these runs.
-- Two older cards (B3B13612-ISSUE-FIX, 7BC69C49-OPENCODE-IMPL) sit in "active runs" as queued authors with no folder. That's why
+- Two older cards (B3B13612-ISSUE-FIX, 7BC69C49-OPENCODE-IMPL) sit in "active runs" as queued authors with no folder. That is probably why
   the Today/board counters show "1 agent running or queued" with nothing actually running.
 - Card 5's subject showed up live: each of these failures is labelled a "dispute" in the Inbox, though no check disagreed.
 

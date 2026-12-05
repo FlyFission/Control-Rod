@@ -87,3 +87,65 @@ Each answered "Added to Control ROd; it starts on its own." Nothing was pressed 
 | 8 | C-e66dc426 | Markdown viewer: collapsible heading outline |
 | 9 | C-0fdcd884 | docs/desktop.md Troubleshooting |
 | 10 | C-16e0cccb | repo-commands: Python + Makefile detection, with tests |
+
+## 5. Results
+
+Watched with the session API (`GET /captures`, `/packages/:id`, `/packages/:id/runs/:id`, `/inbox`) at 12:40, 12:41, 12:42, 12:43,
+then every 5 min from 12:48 to 13:04. Nothing was pressed.
+
+What happened, in order, for every card:
+1. Intake (plan drafting) ran and finished for all ten, so each capture became a package.
+2. **Release was signed automatically** by the project's policy (`decision kind=release, actor=policy:SP-4d5756db, system`).
+3. Author run round 1 (`claude / claude-sonnet-4-6`) was queued, then **failed about 0.2 s after starting, before the agent ran**:
+   ```
+   status: failed   label: Done
+   error: checkout refused: checkout overlaps a protected location (/Volumes/P7/dev/repos/universal-skills/skills/repo-siphon)
+   ```
+   (Run logs are empty because no agent process ever started; the error is on the run record.)
+4. The card stays `in-work`. Inbox shows it as `kind: "dispute"`, detail `Run failed: checkout refused: ...`. The board shows
+   "Needs you · Run it again". **Nothing retries on its own:** no state changed for any card from 12:42 to 13:04.
+
+| # | package | final state | accepted? | draft PR? | stopped at | author run |
+|---|---|---|---|---|---|---|
+| 1 | FA760576-CSS-VARS | in-work, author failed | no | none | author run start (checkout check) | R-8f732780 |
+| 2 | C63F9773-BOARD-WAITING-ON | in-work, author failed | no | none | same | R-729633f6 |
+| 3 | 41438951-DESKTOP-QUIT-GUARD | in-work, author failed | no | none | same | R-6215dff8 |
+| 4 | CB8BB7D4-MD-ALERTS | in-work, author failed | no | none | same | R-33c5d3cd |
+| 5 | 4FD656C4-COPY-DISPUTES | in-work, author failed | no | none | same | R-87d14c2e |
+| 6 | 21F51B16-TODAY-QUEUED | in-work, author failed | no | none | same | R-1406ee65 |
+| 7 | 57DDB355-RUNLOG-FILELINK | in-work, author failed | no | none | same | R-793d0823 |
+| 8 | E66DC426-MDVIEW-OUTLINE | in-work, author failed | no | none | same | R-b67c8eb1 |
+| 9 | 0FDCD884-DOCS-DESKTOP-TROUBLESHOOT | in-work, author failed | no | none | same | R-15941d6f |
+| 10 | 16E0CCCB-REPO-CMDS-PY-MAKE | in-work, author failed | no | none | same | R-f9341440 |
+
+No PRs were opened on FlyFission/Control-Rod after 17:00 UTC, and the card branches have 0 commits ahead of origin/main.
+
+**Root cause (one cause for all ten):**
+- `~/.claude/skills/repo-siphon` and `~/.agents/skills/repo-siphon` are symlinks to
+  `~/dev/repos/universal-skills/skills/repo-siphon`, which really lives at `/Volumes/P7/dev/repos/universal-skills/skills/repo-siphon`
+  (the universal-skills setup).
+- `SandboxPolicy.DeniedChecked` (daemon/internal/runner/sandbox.go) walks the named credential/agent stores and adds the
+  **real target of every link inside them** to the denied paths ("A named credential store that is a link, or that holds links,
+  is denied at the real paths too").
+- The daemon's checkout rule (daemon/internal/runner/checkout.go ~L196-203) then refuses when any denied path overlaps the
+  checkout **or its workspace root, in either direction** (`within(path, cand) || within(cand, path)`, with path in `{b.Root, b.Path}`).
+  The root is `/Volumes/P7/dev/repos`, which *contains* the denied skill folder, so every checkout under it is refused, even though the
+  card worktree (`/Volumes/P7/dev/repos/.worktrees/Control-Rod/...`) doesn't overlap the skill folder itself.
+- So, on this Mac, **no card in any project rooted at `/Volumes/P7/dev/repos` can start an author run**. NG Context Engineering
+  uses the same root. The project's previous root (`~/projects`) doesn't exist, so with this setup there was no root that worked.
+  (I did not fix this.)
+
+**Questions (PR #308):** no card stopped to ask a question. No run got far enough to ask one, and `/inbox` holds only
+`dispute` items. So the answer-and-resume path wasn't exercised.
+
+**Watch window:** I stopped watching at 13:04 rather than at 2 hours. All ten failed deterministically before the agent
+started, each needs a "Run it again" press, and nothing moved in 22 minutes.
+
+**Other observations (not scored):**
+- Author and checker are both Claude (`claude-sonnet-4-6` / `claude-haiku-4-5`). The independence pre-check was never reached,
+  so it's unknown whether it would have held these runs.
+- Two older cards (B3B13612-ISSUE-FIX, 7BC69C49-OPENCODE-IMPL) sit in "active runs" as queued authors with no folder. That's why
+  the Today/board counters show "1 agent running or queued" with nothing actually running.
+- Card 5's subject showed up live: each of these failures is labelled a "dispute" in the Inbox, though no check disagreed.
+
+Score: 0 of 10 finished alone.

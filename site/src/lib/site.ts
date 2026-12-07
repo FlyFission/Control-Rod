@@ -14,4 +14,10 @@ export const download = {
   intel: facts.release.x64 ?? facts.release.page,
   page: facts.release.page,
   version: facts.release.tag,
+  name: facts.release.name,
 };
+
+/** The star count, shown only once it means something. */
+export const starLabel = typeof facts.stars === "number" && facts.stars >= 100
+  ? new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(facts.stars)
+  : null;

@@ -43,23 +43,43 @@ function coreSkills() {
   return out;
 }
 
-async function latestRelease() {
-  const fallback = { tag: null, page: `https://github.com/${REPO}/releases/latest`, arm64: null, x64: null, sums: null };
+function githubHeaders() {
+  const headers = { Accept: "application/vnd.github+json", "User-Agent": "control-rod-site-build" };
+  if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  return headers;
+}
+
+async function githubJson(path) {
+  const url = `https://api.github.com/${path}`;
+  const headers = githubHeaders();
+  let res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+  if (res.status === 401 && headers.Authorization) {
+    // The repo is public: a stale token should not cost the page its links.
+    delete headers.Authorization;
+    res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+  }
+  if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+  return res.json();
+}
+
+/** Star count for the GitHub button, or null when it cannot be read. */
+async function stars() {
   try {
-    const headers = { Accept: "application/vnd.github+json", "User-Agent": "control-rod-site-build" };
-    if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-    const url = `https://api.github.com/repos/${REPO}/releases/latest`;
-    let res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
-    if (res.status === 401 && headers.Authorization) {
-      // The repo is public: a stale token should not cost the download buttons.
-      delete headers.Authorization;
-      res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
-    }
-    if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-    const rel = await res.json();
+    const repo = await githubJson(`repos/${REPO}`);
+    return typeof repo.stargazers_count === "number" ? repo.stargazers_count : null;
+  } catch {
+    return null;
+  }
+}
+
+async function latestRelease() {
+  const fallback = { tag: null, name: null, page: `https://github.com/${REPO}/releases/latest`, arm64: null, x64: null, sums: null };
+  try {
+    const rel = await githubJson(`repos/${REPO}/releases/latest`);
     const pick = (re) => rel.assets?.find((a) => re.test(a.name))?.browser_download_url ?? null;
     return {
       tag: rel.tag_name ?? null,
+      name: rel.name ?? null,
       page: rel.html_url ?? fallback.page,
       arm64: pick(/arm64\.dmg$/),
       x64: pick(/x64\.dmg$/),
@@ -94,6 +114,7 @@ export async function prepareAssets() {
 
   const facts = {
     release: await latestRelease(),
+    stars: await stars(),
     repo: `https://github.com/${REPO}`,
     method: {
       upstream: manifest.upstream,

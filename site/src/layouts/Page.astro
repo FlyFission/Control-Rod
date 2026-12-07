@@ -1,0 +1,74 @@
+---
+import "../styles/fonts.css";
+import "../styles/site.css";
+import { download, facts, href } from "../lib/site";
+
+interface Props {
+  title: string;
+  description: string;
+  current?: "home" | "method";
+}
+const { title, description, current = "home" } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const ogImage = new URL(href("og.jpg"), Astro.site);
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" href={href("shared/favicon.svg")} type="image/svg+xml" />
+    <meta name="theme-color" content="#05080d" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="nav">
+      <div class="wrap">
+        <a class="brand" href={href()} aria-label="Control Rod home">
+          <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="12" y="2" width="4" height="24" rx="2" fill="#00f2ff"/><rect x="4" y="8" width="4" height="12" rx="2" fill="#0a8b99"/><rect x="20" y="8" width="4" height="12" rx="2" fill="#0a8b99"/></svg>
+          Control Rod
+        </a>
+        <nav class="nav-links" aria-label="Main">
+          <a href={href("method/")} aria-current={current === "method" ? "page" : undefined}>The method</a>
+          <a class="hide-xs" href={href("docs/install/")}>Docs</a>
+          <a class="hide-sm" href={facts.repo}>GitHub</a>
+          <a class="btn btn-primary" href={download.primary}>Download</a>
+        </nav>
+      </div>
+    </header>
+    <main id="main">
+      <slot />
+    </main>
+    <footer class="footer">
+      <div class="wrap">
+        <p>
+          Control Rod is free and open source under the Apache 2.0 license. It is pre-alpha and built in the open:{" "}
+          <a href={`${facts.repo}/blob/main/docs/status.md`}>see what works today</a>.
+          Control Rod is not affiliated with Anthropic, OpenAI, Google, xAI or the makers of OpenCode. Agent logos are from{" "}
+          <a href={href("shared/agent-marks/LICENSE")}>Lobe Icons (MIT)</a> and belong to their owners.
+        </p>
+        <nav aria-label="Footer">
+          <a href={href("method/")}>The method</a>
+          <a href={href("docs/install/")}>Docs</a>
+          <a href={facts.repo}>GitHub</a>
+          <a href={download.page}>Releases</a>
+        </nav>
+      </div>
+    </footer>
+    <script>
+      // Motion stops in a hidden tab, as it does in the app.
+      document.addEventListener("visibilitychange", () => {
+        document.documentElement.classList.toggle("paused", document.hidden);
+      });
+    </script>
+  </body>
+</html>

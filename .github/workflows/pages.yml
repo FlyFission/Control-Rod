@@ -1,0 +1,71 @@
+# Builds the public website (site/) and publishes it to GitHub Pages.
+# It runs when the site or what it shows changes on main, and when a release is published, so the
+# Download buttons always point at the newest .dmg. No schedule.
+# One-time setup by the maintainer: Settings -> Pages -> Source: "GitHub Actions".
+# For a custom domain later: add it under Settings -> Pages, then set SITE_BASE to "/" and
+# SITE_URL to "https://<domain>" below.
+
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "scripts/build-site.mjs"
+      - "docs/assets/readme/app/**"
+      - "apps/web/public/fonts/**"
+      - "apps/web/public/agent-marks/**"
+      - "apps/web/public/plant/**"
+      - "packs/nuclear-grade/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/pages.yml"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      SITE_BASE: /Control-Rod/
+      SITE_URL: https://flyfission.github.io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: node pnpm
+      - run: pnpm install --frozen-lockfile --filter @control-rod/site...
+      - name: Build the website
+        env:
+          # Read-only, used only to look up the newest release for the Download buttons.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/build-site.mjs
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
+        with:
+          path: site/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

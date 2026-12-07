@@ -1,12 +1,12 @@
 # Ship: Public website on GitHub Pages
 
-Release decision: **waiting on the owner's yes.**
+Release decision: **approved by the owner.**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 |---|---|---|---|---|---|
-| deferred | deferred: asked in the project thread once the pull request is open | deferred | deferred | deferred | recorded by the implementing agent |
+| approve merge of PR #313 | "Merge PR 313 once CI is green? It adds .github/workflows/pages.yml and edits scripts/ site build and test." | "Yes, merge when green" (Ben, sole maintainer, chosen on a decision card in his own client) | 2026-12-07 14:41 UTC (9:41 AM America/New_York) | Control Rod project thread "Build the Control Rod website" | recorded by the implementing agent |
 
 - Rollback: revert the merge, or turn Pages off under Settings. No data, route or migration change.
 - Monitoring after merge: the pages workflow run, and the live site at https://flyfission.github.io/Control-Rod/.

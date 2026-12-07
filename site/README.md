@@ -1,28 +1,26 @@
-# Control Rod Landing Site (`site/`)
+# Control Rod website (`site/`)
 
-Self-hosted, zero-dependency static marketing and interactive demo site for Control Rod.
+The public site: landing page, The method (nuclear-grade context engineering), and short docs. Built with [Astro](https://astro.build) and [Starlight](https://starlight.astro.build) (both MIT), published to GitHub Pages at https://flyfission.github.io/Control-Rod/.
 
-## Design & trust rules
+## Rules
 
-- **Zero third-party network requests:** fonts (`Inter`, `JetBrains Mono`), vendor marks (`Lobe Icons` MIT + `LICENSE`), deterministic SVGs, and release-build screenshots are assembled from repository-registered assets by `scripts/build-site.mjs`. No external CDNs, analytics, or trackers.
-- **Same claim discipline as `README.md`:** `scripts/test/site.test.mjs` applies a JavaScript copy of `tools/check_public_claims.py`'s claim rules (keep the two in step) and `tools/check_offline_assets.py`'s remote-URL check against the built `site/dist/` bundle.
-- **Visual bar:** built to [`design/references/README.md`](../design/references/README.md) and [`design/references/screens.md`](../design/references/screens.md) (ISA-101 calm control-room surfaces, Cherenkov cyan for active state, warm amber reserved for human gates, `prefers-reduced-motion` and hidden-tab pause, 1440px and 390px layouts).
+- **Nothing from another host.** Fonts, agent marks, Plant art and screenshots are copied in from the app at build time by `prepare-assets.mjs` (into the git-ignored `public/shared/` and `src/generated/`). No font CDN, analytics or trackers.
+- **No typed numbers.** Token counts come from `packs/nuclear-grade/budgets.json`, Core skill names from the generated pack, and Download links from the newest GitHub release (falling back to the releases page).
+- **Same claim discipline as the README.** `scripts/test/site.test.mjs` runs the public-claims rules over the built pages.
+- **Calm.** One primary action per screen (Download), plain words, details folded. Visual bar: [`design/references/`](../design/references/README.md).
 
-## Build and preview locally
+## Work on it
 
 ```sh
-node scripts/build-site.mjs   # writes self-contained static bundle to site/dist/
-node scripts/serve-site.mjs   # builds and serves http://localhost:7310 with self-only CSP
+pnpm --filter @control-rod/site dev   # live reload at http://localhost:4321/Control-Rod/
+node scripts/serve-site.mjs           # production build served at http://localhost:7310 with a self-only CSP
 node --test scripts/test/site.test.mjs
 ```
 
+Pages: `src/pages/index.astro` (home), `src/pages/method.astro`, docs in `src/content/docs/docs/*.md` (sidebar in `astro.config.mjs`). The social card is `public/og.jpg`.
+
 ## Deploy
 
-See [`deploy/github-pages.yml`](../deploy/github-pages.yml) for the SHA-pinned GitHub Pages workflow.
+`.github/workflows/pages.yml` builds and publishes on pushes to main that touch the site, and on each published release. One-time setup: Settings, Pages, Source "GitHub Actions".
 
-The site is not live yet. Two steps publish it, and both are the maintainer's:
-
-1. Copy `deploy/github-pages.yml` to `.github/workflows/pages.yml`. `.github/` is a trust surface, so that pull request needs the maintainer's recorded yes (see `docs/collaboration.md`).
-2. In the repository's Settings, under Pages, set Source to "GitHub Actions".
-
-Until then, build and preview it locally with the commands above.
+For a custom domain later: add it under Settings, Pages, then set `SITE_BASE` to `/` and `SITE_URL` to `https://<domain>` in the workflow.

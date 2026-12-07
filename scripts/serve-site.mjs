@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
- * Serves the static landing site locally (default http://localhost:7310), building
- * `site/dist/` first so fonts, agent marks, SVGs, and screenshots are served from one root
- * with zero external requests.
+ * Serves the website locally (default http://localhost:7310), building `site/dist/` first with the
+ * root as its base, under a self-only Content Security Policy so any request to another host shows
+ * up as a console error.
  */
 import { createServer } from "node:http";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, normalize, resolve, sep } from "node:path";
 import { buildSite } from "./build-site.mjs";
 
-const DIST = realpathSync(buildSite());
+const DIST = realpathSync(buildSite({ base: "/" }));
 const PORT = Number(process.env.SITE_PORT || 7310);
 // Loopback by default: a local preview should not be reachable from the network.
 const HOST = process.env.SITE_HOST || "127.0.0.1";
@@ -23,6 +23,13 @@ const MIME = {
   ".png": "image/png",
   ".webp": "image/webp",
   ".woff2": "font/woff2",
+  ".jpg": "image/jpeg",
+  ".xml": "application/xml; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".pf_meta": "application/octet-stream",
+  ".pf_index": "application/octet-stream",
+  ".pf_fragment": "application/octet-stream",
   ".md": "text/markdown; charset=utf-8",
   "": "text/plain; charset=utf-8",
 };
@@ -70,11 +77,11 @@ const server = createServer((req, res) => {
   res.writeHead(200, {
     "Content-Type": MIME[ext] || "application/octet-stream",
     "Cache-Control": "no-cache",
-    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self'",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self'",
   });
   res.end(body);
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Control Rod landing page listening on http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT}`);
+  console.log(`Control Rod website listening on http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT}`);
 });

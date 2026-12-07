@@ -46,4 +46,6 @@ You need at least one, and two from different companies so one can check the oth
 
 The first time you open Control Rod it asks you to make a passkey (Touch ID or a security key). That passkey is how you sign off on work. Nothing is sent anywhere: your data stays in `~/.controlrod` on your Mac.
 
+Passkeys work in your browser, not inside the app window. When a step needs yours, choose **Control Rod → Open in Browser** (`Cmd+Shift+O`) and do it there. It's the same Control Rod, just in Safari or Chrome.
+
 Next: [run your first card](../first-card/).

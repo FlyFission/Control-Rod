@@ -47,3 +47,4 @@ h1#_top { letter-spacing: -.03em; }
 .sl-markdown-content table { display: table; width: 100%; }
 .sl-markdown-content th { color: var(--sl-color-gray-3); font-weight: 500; font-size: .85rem; }
 .sidebar-content a[aria-current="page"], .sidebar-content a[aria-current="page"]:hover { color: var(--sl-color-text-invert); }
+.sidebar-content a.sb-download { color: var(--sl-color-text-accent); font-weight: 600; }

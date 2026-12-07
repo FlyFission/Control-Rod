@@ -27,6 +27,7 @@ export default defineConfig({
         {
           label: "Start here",
           items: [
+            { label: "Download for Mac", link: "https://github.com/FlyFission/Control-Rod/releases/latest", attrs: { class: "sb-download" } },
             { label: "Install on a Mac", slug: "docs/install" },
             { label: "Your first card", slug: "docs/first-card" },
             { label: "Updating", slug: "docs/updating" },

@@ -212,6 +212,8 @@ What happens when a fault lands on a run, traced in `daemon/internal/runner/daem
 | The control plane no longer holds the run | The refusal to a log post ends the agent process; nothing further is applied | The daemon treats the refusal as the run's end and stops its processes | `daemon/internal/runner/custody_test.go` `TestARunTheControlPlaneNoLongerHoldsIsEnded` |
 | A run's processes cannot be confirmed gone | The completion is withheld (the lease lapses and the outcome stays unknown for a person), and a bound checkout stays in custody for the daemon's lifetime | `execute` returns `ErrUncontained`; `Handle` sends nothing and the release of checkout custody is skipped | `daemon/internal/runner/checkout_hardening_test.go` `TestUncontainedRunKeepsCheckoutCustody`; `receipt_test.go` |
 
+For which file owns the process and lease lifecycles, see [module-boundaries.md](module-boundaries.md).
+
 ## Tests
 
 `go test ./...` runs a fake control plane and the fake runtime: workspace layout, path-escape refusal, label derivation from a recorded stream, output and trace digests, schema validation of the trace and verification record against `spec/generated/json-schema`, timeout and process-group kill, graceful shutdown, and checks that the token never reaches the agent, the logs or a request body.

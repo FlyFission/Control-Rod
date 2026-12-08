@@ -3,6 +3,7 @@
 - E-01: `node scripts/generate-workflow-packs.mjs --check` passes; `scripts/test/workflow-packs.test.mjs` passes; `measure-workflow-briefs.mjs --check` holds after re-measuring.
 - E-02: API and web typecheck pass; API and web suites pass (counts in the pull request).
 - E-03: `check_originality.py`, `check_public_claims.py`, `license-gate.mjs` and the SPDX tests pass.
+- Review fixes (PR #293): saved add-on lanes are refreshed from the catalog in `withCatalogLanes`; the vendored Markdown is hash-pinned and left byte-identical, so skills that name scripts the pack does not ship (`validate-findings.cjs`, `validate-coverage-ledger.cjs`, `report-schema.json`, `idea-refine.sh`, `audit-a11y.sh`, `quality-gate.mjs`) carry a `scripts-not-shipped` need that raises the existing pre-run warning. Tests added in `workflow-spec.test.ts`; `bareSkillName` folds three copies in `work.ts`.
 - Blind check: none yet. The owner decides on a reviewer.
 
 ## Evidence custody and coupling

@@ -727,14 +727,45 @@ export function buildPresetSpec(
   };
 }
 
+/** A built-in add-on lane the user has not forked: the catalog is its only source of truth. */
+function isUntouchedAddonLane(lane: WorkflowLaneSpec): boolean {
+  return (ADDON_PACKS as readonly string[]).includes(lane.id) && lane.source.type === "builtin" && !lane.forked;
+}
+
+/**
+ * Brings an untouched built-in add-on lane saved in a spec up to the catalog: its pack error, source
+ * and native skills. A pack that now fails verification (or was removed) keeps its saved skill lists
+ * and shows the error. The lane's enabled flag, update policy and history stay as saved.
+ */
+function refreshAddonLane(saved: WorkflowLaneSpec, current: WorkflowLaneSpec): WorkflowLaneSpec {
+  const next: WorkflowLaneSpec = { ...saved, source: { ...current.source }, packError: current.packError ?? null };
+  if (!current.packError) {
+    next.nativeSkills = cloneSkills(current.nativeSkills);
+    next.skills = cloneSkills(current.skills);
+  }
+  return JSON.stringify(next) === JSON.stringify(saved) ? saved : next;
+}
+
 /**
  * The spec with every built-in workflow or add-on lane it lacks appended, switched off and on no
- * stage, so a spec saved before a pack shipped can still drag from it. Nothing on its stages changes.
+ * stage, so a spec saved before a pack shipped can still drag from it. Untouched (not forked)
+ * built-in add-on lanes already in the spec are refreshed from the catalog, so a changed or removed
+ * pack shows its digest and error in the editor instead of failing only at dispatch. Nothing on the
+ * spec's stages changes.
  */
 export function withCatalogLanes(spec: WorkflowSpecV1, catalog: WorkflowCatalog): WorkflowSpecV1 {
   const have = new Set(spec.lanes.map((l) => l.id));
+  const current = new Map(catalog.workflowLanes.map((l) => [l.id, l]));
+  let changed = false;
+  const lanes = spec.lanes.map((lane) => {
+    const fresh = current.get(lane.id);
+    if (!fresh || !isUntouchedAddonLane(lane)) return lane;
+    const next = refreshAddonLane(lane, fresh);
+    if (next !== lane) changed = true;
+    return next;
+  });
   const missing = catalog.workflowLanes.filter((l) => !have.has(l.id)).map((l) => ({ ...cloneLane(l), enabled: false }));
-  return missing.length ? { ...spec, lanes: [...spec.lanes, ...missing] } : spec;
+  return changed || missing.length ? { ...spec, lanes: [...lanes, ...missing] } : spec;
 }
 
 /* ---------- serialization & parsing ---------- */

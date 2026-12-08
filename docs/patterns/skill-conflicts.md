@@ -10,7 +10,7 @@ So every known skill is tagged with the **job** it does, in [`packs/workflows/sk
 
 - **One skill per job per workflow.** Two different skills with the same job in the agent stages of one workflow are an error. The editor marks both blocks and will not save; the API refuses the spec and will not dispatch it. The same skill in two stages is fine.
 - **Add-ons have no job.** Security, frontend, API design, performance, accessibility, observability and migration skills cover ground no workflow pack covers, so they layer onto any workflow.
-- **Needs warn.** A skill that expects what a Control Rod run does not give (sub-agents inside the run, a person to answer mid-run, pushing or managing worktrees, installing tools, fetching the web) shows a warning naming the gap, the C1 to C5 conflicts of [skill-workflows.md](skill-workflows.md#what-has-to-change-to-run-them-in-control-rod).
+- **Needs warn.** A skill that expects what a Control Rod run does not give (sub-agents inside the run, a person to answer mid-run, pushing or managing worktrees, installing tools, fetching the web, calling helper scripts the pack does not ship) shows a warning naming the gap, the C1 to C5 conflicts of [skill-workflows.md](skill-workflows.md#what-has-to-change-to-run-them-in-control-rod).
 - **Unknown skills are not checked.** Custom packs and imports the table does not name pass through as before. An import is matched by its lane id or its upstream URL.
 - **Review and Ship never conflict.** Skills parked there do not run.
 

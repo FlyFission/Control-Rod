@@ -123,6 +123,11 @@ const FENCE = /```attachment name="([^"\n]{1,200})" encoding="base64"\n([A-Za-z0
 export const CAPTURE_LIMITS = captureLimits();
 const CAPTURE_SOURCES = ["web", "cli", "voice", "chat"] as const;
 
+/** A stage skill reference without its pack prefix: "pocock:tdd" is "tdd". */
+function bareSkillName(skill: string): string {
+  return skill.includes(":") ? skill.slice(skill.indexOf(":") + 1) : skill;
+}
+
 function safeName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? "";
   if (!/^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,150}$/.test(base)) throw new Refusal(400, "invalid", `bad file name ${name}`);
@@ -1525,7 +1530,7 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
     const stageSkills = specStagesForRole(spec, String(run.role)).flatMap((s) => s.skills);
     const skillVersions: SkillVersionRecord[] = stageSkills.map((block) => {
       const lane = laneById.get(block.packId);
-      const bare = block.skill.includes(":") ? block.skill.slice(block.skill.indexOf(":") + 1) : block.skill;
+      const bare = bareSkillName(block.skill);
       const entry = lane?.skills.find((e) => e.skill === block.skill || e.skill === bare);
       return {
         lane: block.packId,
@@ -1600,7 +1605,7 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
         addons[packId] = loaded;
         // A block naming a skill the pinned pack does not ship stops the run, as an unresolved base skill does.
         for (const b of stageSkills.filter((x) => x.packId === packId)) {
-          const bare = b.skill.includes(":") ? b.skill.slice(b.skill.indexOf(":") + 1) : b.skill;
+          const bare = bareSkillName(b.skill);
           if (!loaded.skills[bare]) {
             return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: `stage skill ${packId}:${bare} is not in the ${packId} add-on pack` };
           }
@@ -1702,7 +1707,7 @@ function specWorkflowBriefSections(n: WorkflowResolution, role: string): { secti
   };
 
   for (const block of ordered) {
-    const bareSkill = block.skill.includes(":") ? block.skill.slice(block.skill.indexOf(":") + 1) : block.skill;
+    const bareSkill = bareSkillName(block.skill);
     if (block.packId === "superpowers" || block.packId === "pocock") {
       const files = n.packs[block.packId]?.skills[block.skill] ?? n.packs[block.packId]?.skills[bareSkill];
       if (files) {

@@ -24,7 +24,8 @@
     "remote-git": "commits, pushes, merges or manages worktrees itself, which the daemon and a person's Accept do (C3)",
     "skill-router": "picks skills on its own, but the stage decides which skills ship (C5)",
     "installs": "installs tools with npx or similar during the run",
-    "external-network": "fetches pages from the internet during the run"
+    "external-network": "fetches pages from the internet during the run",
+    "scripts-not-shipped": "refers to helper scripts or schemas that Control Rod does not ship with this pack, so a run cannot call them"
   },
   "packs": {
     "superpowers": {
@@ -70,7 +71,7 @@
       "aliases": ["addyosmani-agent-skills"],
       "skills": {
         "interview-me": { "job": "interview", "needs": ["live-person"] },
-        "idea-refine": { "job": "interview", "needs": ["live-person"] },
+        "idea-refine": { "job": "interview", "needs": ["live-person", "scripts-not-shipped"], "note": "scripts/idea-refine.sh is not shipped" },
         "spec-driven-development": { "job": "spec" },
         "planning-and-task-breakdown": { "job": "task-plan" },
         "incremental-implementation": { "job": "build-loop" },
@@ -83,10 +84,10 @@
         "using-agent-skills": { "job": "skill-router", "needs": ["skill-router", "live-person"] },
         "git-workflow-and-versioning": { "job": "git-flow", "needs": ["remote-git"] },
         "shipping-and-launch": { "needs": ["remote-git"] },
-        "constraint-driven-development": { "needs": ["live-person"] },
+        "constraint-driven-development": { "needs": ["live-person", "scripts-not-shipped"], "note": "scripts/quality-gate.mjs is not shipped" },
         "source-driven-development": { "needs": ["external-network"] },
         "browser-testing-with-devtools": { "needs": ["installs"] },
-        "accessibility-engineering": { "needs": ["installs"] },
+        "accessibility-engineering": { "needs": ["installs", "scripts-not-shipped"], "note": "scripts/audit-a11y.sh is not shipped" },
         "security-and-hardening": {},
         "api-and-interface-design": {},
         "frontend-ui-engineering": {},
@@ -101,7 +102,7 @@
       "upstream": "https://github.com/cloudflare/security-audit-skill",
       "aliases": ["cloudflare-security-audit-skill"],
       "skills": {
-        "security-audit": { "job": "security-audit", "needs": ["subagents"], "note": "guidance mode fits a Check stage; only full audit mode starts sub-agents and writes outside the worktree" }
+        "security-audit": { "job": "security-audit", "needs": ["subagents", "scripts-not-shipped"], "note": "validate-findings.cjs, validate-coverage-ledger.cjs and report-schema.json are not shipped; guidance mode fits a Check stage; only full audit mode starts sub-agents and writes outside the worktree" }
       }
     }
   }

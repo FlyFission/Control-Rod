@@ -5,7 +5,7 @@ This is a self-check written by an AI agent from the code at commit `f0e238ba`. 
 ## Summary
 
 - Five lists: duplicated state (D), abstractions with no implementation (U), dead or stub paths (X), inconsistent enforcement (E), and mismatches between the web app and the API (W). Every item cites `path:line`, a test name, or a command output saved under `inputs/`.
-- The biggest item is E-1. With `CONTROLROD_PASSKEYS` unset, which is the default, a person's press stands in for a passkey on accept, release and most of the 21 administrative commands that are marked `direct` (at least three still ask for one). The README, `docs/getting-started.md` and `docs/threat-model.md` describe a passkey on those steps. No document outside code comments names the variable.
+- The biggest item is E-1. With `CONTROLROD_PASSKEYS` unset, which is the default, a person's press stands in for a passkey on accept, release and most of the 21 administrative commands that are marked `direct` (E-1 lists the ones that still ask: choosing signing policies, sealing the chain and the independence override; SCRAM was not read). The README, `docs/getting-started.md` and `docs/threat-model.md` describe a passkey on those steps. No document outside code comments names the variable.
 - The three questions Task 1 left open are settled from code: E-3 (an attestation is skipped when the verdict arrives only as `verification.json`), E-2 (a server flag stands in for the kernel's "signed" fact when passkeys are off) and E-8 (author and checker on one daemon share more than the vendor-family rule).
 - Two safety rules for Safety and Material grade work are held only on the screen or only for signed decisions (E-4, E-5).
 - Several modules and folders exist with no production caller: three whole TypeScript modules, 12 of 29 workbench tables, four placeholder folders, two agent CLIs that are listed but never started (U-1 to U-5, X-1 to X-4).
@@ -37,7 +37,7 @@ The same fact stored or worked out in more than one place.
 - **Test.** The family table is pinned in one place (`daemon/internal/runner/families_test.go:10`, `:51`; `services/api/test/kernel-boundary.test.ts:28`). I found no test that compares the other lists with each other.
 - Severity low. Confidence confirmed in code. Effort M.
 
-### D-3. Independence is worked out in four places
+### D-3. Independence is worked out in five places
 
 - **Where.** At claim by runtime name (`services/api/src/work.ts:916-923`, `pickChecker` at `:938-947`). At completion by vendor family in the kernel (`kernel/src/transition.rs:135-147`, `:236-258`). A third copy "for the record only" (`services/api/src/work.ts:959-962`, `services/api/src/vendor-families.ts:50-55`). A fourth in Go for the standalone check (`daemon/internal/runner/check.go:54-72`) and a fifth name, `distinctFamily`, in `services/api/src/runtimes.ts:64-66`.
 - **Test.** The API and kernel agree for every pair of ten providers (`services/api/test/kernel-boundary.test.ts:38`). The Go copy is checked against the table (`daemon/internal/runner/check_test.go:17`, `TestDistinctFamilyEnforcesIndependentVendors`). I found no test that compares the Go copy with the kernel.
@@ -163,7 +163,7 @@ A rule enforced on one path and not on another.
 - **Code.** With passkeys off, `pressed` becomes `policy_signed: true` in the kernel request (`services/api/src/work.ts:4252`, `:4283`). That makes the `Unsigned` refusal unreachable for release and accept (`kernel/src/transition.rs:270-278`). The stored decision has empty assertion fields and no `signing_policy` (`services/api/src/work.ts:4297`; test `services/api/test/passkeys-off.test.ts:118-135`, the last two assertions).
 - **Kernel comment.** The field is documented as set "only from that stored, verified record" of the owner's policy (`kernel/src/transition.rs:193-196`). The API also sets it for a press. The kernel cannot tell the two apart.
 - **What the record keeps.** The `decision.<kind>` event does not say whether the step was a press or a passkey (`services/api/src/work.ts:4352-4358`; only a policy adds `signing_policy`). A receipt built from a bundle reports `passkeyVerified: false` for every acceptance and says "per-decision WebAuthn assertion not in bundle" (`services/api/src/pr-receipt.ts:198`, `:513`). So a receipt cannot tell a press from a passkey acceptance.
-- **A policy that asks for a passkey is also met by a press.** In the decision path `byPolicy` is false when the step's mode is `passkey`, so `pressed` is true whenever passkeys are off (`services/api/src/work.ts:4252`, `services/api/src/signing-policy.ts:183`). Detail and the missing test: `03-threat-model-recheck.md`, row 7. Read, not run.
+- **A policy that asks for a passkey is also met by a press.** In the decision path `byPolicy` is false when the step's mode is `passkey`, so `pressed` is true whenever passkeys are off (`services/api/src/work.ts:4252`, `services/api/src/signing-policy.ts:183-187`). Detail and the missing test: `03-threat-model-recheck.md`, row 7. Read, not run.
 - **Compare with the docs.** E-1.
 - Severity medium. Confidence confirmed in code. Effort M (record the mode on the decision and event).
 
@@ -174,7 +174,7 @@ A rule enforced on one path and not on another.
 - **Test.** The attestation tests send the field (`services/api/test/run-attestation.test.ts:211-253`, "does not count a Codex pre-check with no attestation"). I found no test that sends the file alone. Searched `verification.json` under `services/api/test`.
 - **Why it matters.** The attestation is the check that an enrolled daemon key signed the checker's executable, model and workspace hashes. For a file-only completion that check does not happen.
 - Not run. Whether the schema or the daemon blocks a file-only completion earlier is not confirmed; I read `applyCompletion` (`services/api/src/work.ts:3547-3705`) and `finishPreCheck`.
-- Severity medium. Confidence confirmed in code. Effort S (treat a file verdict as counting).
+- Severity medium. Confidence: the skip is confirmed in code; the exploit path was not run and an earlier block was not ruled out. Effort S (treat a file verdict as counting).
 
 ### E-4. The hardware-key rule for Safety and Material work applies only to a signed decision
 

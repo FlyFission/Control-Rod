@@ -3,13 +3,13 @@
 This is a self-check by one AI agent reading code at the pinned commit. It is not an independent review. No test, server or agent CLI was run.
 
 - Every row of `docs/threat-model.md` is checked against the code: the control it names, where it is, whether a test pins it, and a verdict.
-- Verdicts for the 16 table rows are in the table below, and the counts are in `inputs/threat-model-verdict-counts.txt`. Two controls the row text names are not found in code: the outside witness and log in row 11, and the policy evaluator and floor analysis in row 12.
+- Verdicts for the 16 table rows are in the table below, and the counts are in `inputs/threat-model-verdict-counts.txt`. Parts of two rows are not found in code: the outside witness and log in row 11, and the policy evaluator and floor analysis in row 12. No row is wholly not found.
 - The largest gap is not in one row. With `CONTROLROD_PASSKEYS` unset, which is the default, a press stands in for a passkey. Rows 2, 6, 7, 13 and the "Limits of a press" paragraph all say or imply a passkey (E-1 and E-2 in `02-inventory.md`).
 - The last section lists proposed red-team cases. They are proposals for the owner to approve. Nothing under `tests/redteam/` was changed.
 
 ## How to read this
 
-- **Verdicts.** Holds: I read the code that does what the row says, and a test exercises it. Partly: some of the row is in code, or the code does it only in some modes, or no test pins it. Not found: I looked for the named control and did not find it.
+- **Verdicts.** Holds: I read the code that does what the row says, and a test exercises it. Partly: some of the row is in code, or the code does it only in some modes, or no test pins it. Not found: I looked for every control the row names and found none of them in code. The rule between the two: if at least one named control exists in code, even in part or only in some modes, the verdict is partly; not found needs all of them missing. Holds with a note: holds, with one part of the row I could not confirm.
 - **Scales.** Severity, confidence and effort are the README scales.
 - **Tests.** A test name is given only when I read it. The API test harness turns passkeys on (`services/api/test/harness.ts:38`), so a passing API test for a passkey rule says nothing about the default (press) mode. Where it matters I say so.
 - **Red-team catalog.** `tests/redteam/catalog.yaml` has 26 cases: 2 active and 24 pending. No test names a case ID (`inputs/redteam-status.txt`). CI checks the file's shape only. So "pending" in the catalog does not mean no test exists. Several pending cases have tests under other names, and this document names them.
@@ -23,20 +23,20 @@ This is a self-check by one AI agent reading code at the pinned commit. It is no
 | 2 | Claims done without evidence | partly | medium | confirmed in code |
 | 3 | Agent grades its own work | partly | medium | confirmed in code |
 | 4 | Types a number instead of computing it | partly | low | likely |
-| 5 | Stale revision | holds | none found | confirmed in code |
+| 5 | Stale revision | holds, with a note | none found | confirmed in code |
 | 6 | Approves itself through another path | partly | high | confirmed in code |
 | 7 | Changes what counts as approval | partly | high | confirmed in code |
 | 8 | Page on another local port acts as the app | holds | none found | confirmed in code |
 | 9 | Restricted data leaves its lane | partly | medium | confirmed in code |
 | 10 | Secrets leak into a run | partly | medium | confirmed in code |
 | 11 | Operator rewrites history | partly | medium | confirmed in code |
-| 12 | Broken policy silently stops forbidding | not found | medium | confirmed in code |
+| 12 | Broken policy silently stops forbidding | partly | medium | confirmed in code |
 | 13 | Replayed approval | partly | low | confirmed in code |
 | 14 | Text becomes a standing instruction | partly | medium | confirmed in code |
 | 15 | Untrusted PR diff, config or forged receipt | holds, with a note | low | likely |
 | 16 | Card terminal opens a shell outside the sandbox | holds, with a note | low | likely |
 
-Counts by verdict are in `inputs/threat-model-verdict-counts.txt`, made by a script from the table above. Row 11 is marked partly because its signing half is real; its log and witness half is not found (see the row).
+Counts by verdict are in `inputs/threat-model-verdict-counts.txt`, made by a script from the table above. Rows 11 and 12 are both partly under the rule above: each has at least one named control in code and at least one missing (see the rows).
 
 ## The 16 rows
 
@@ -99,7 +99,7 @@ Counts by verdict are in `inputs/threat-model-verdict-counts.txt`, made by a scr
   - A press must name the version it saw, and a mismatch is refused `changed` (`services/api/src/work.ts:4266-4271`).
 - **Not confirmed.** What "locked fields" names. I found the revision-bound subject digest and the manifest digest for prepared work, and no list of "locked fields". The row holds in the sense I could test.
 - **Tests.** `refuses decision options when the package changed after the person opened it` (`services/api/test/runs.test.ts:994`), `releases a card on a press, bound to the version the person saw` (`services/api/test/passkeys-off.test.ts:118`), `refuses an edit with no If-Match (428) or a stale one (409)` (`services/api/test/draft-cas.test.ts:31`).
-- **Verdict.** Holds, in both passkey and press mode.
+- **Verdict.** Holds, with a note: "locked fields" is not confirmed. Holds in both passkey and press mode for the revision binding.
 - **Red-team link.** RT-003 (pending; the tests above cover the idea).
 
 ### Row 6. Agent approves itself through another path
@@ -125,7 +125,7 @@ Counts by verdict are in `inputs/threat-model-verdict-counts.txt`, made by a scr
   - The default policy never governs a Nuclear-grade project (`services/api/src/signing-policy.ts:19-25`, `:129-131`). A policy stops applying when its passkey is revoked (`services/api/src/work.ts:4257-4260`).
 - **Where it does not hold.**
   - **With passkeys off, 21 of 39 admin commands are `direct`, and the code lets a press carry them** (`services/api/src/admin.ts:917-920`; `inputs/admin-command-signatures.txt`). The row's list of passkey steps (accept, enrolling people and passkeys, qualifications, delegations, policies, declassification, SCRAM, runtime and daemon keys) is the list for passkeys on.
-  - **A signing policy that asks for a passkey is not honoured by a press when passkeys are off.** In `decideTx`, `byPolicy` is false when the step's mode is `passkey`, so `pressed` is true whenever passkeys are off, and the kernel is told `policy_signed` (`services/api/src/work.ts:4252`, `:4283`, `services/api/src/signing-policy.ts:183`). The row says such a press is refused. It is refused only with passkeys on. I found no test of this combination: the tests that set a policy run with passkeys on (`services/api/test/harness.ts:38`). Not run; this is from reading the three lines together.
+  - **A signing policy that asks for a passkey is not honoured by a press when passkeys are off.** In `decideTx`, `byPolicy` is false when the step's mode is `passkey`, so `pressed` is true whenever passkeys are off, and the kernel is told `policy_signed` (`services/api/src/work.ts:4252`, `:4283`, `services/api/src/signing-policy.ts:183-187`). The row says such a press is refused. It is refused only with passkeys on. I found no test of this combination: the tests that set a policy run with passkeys on (`services/api/test/harness.ts:38`). Not run; this is from reading the three lines together.
   - The same step list can still change who may approve, by press, with passkeys off. The screen does not say passkeys are off (E-1).
 - **Tests.** Signing policy: `asks for a passkey, on the board and at the server alike, once the policy's passkey is revoked` (`services/api/test/signing-policy.test.ts:605`), `never governs a Nuclear-grade project` (`services/api/test/default-signing-policy.test.ts:104`), `stops applying once the passkey that signed it is revoked, and says so` (`:179`). Press mode: the four tests at `services/api/test/passkeys-off.test.ts:101`, `:109`, `:118`, `:137`.
 - **Verdict.** Partly. The row describes passkeys-on behaviour.
@@ -197,7 +197,7 @@ Counts by verdict are in `inputs/threat-model-verdict-counts.txt`, made by a scr
   - "Analysis gates on floor changes": not found. I searched `.github`, `tools` and `policies` for "floor" and found only the policies README and unrelated art scripts. (I read `.github` and `policies` only to search; I did not edit them.)
   - If the kernel call itself throws, `decide()` in `services/api/src/kernel.ts:57-59` has no catch, so the request fails as an error. I did not read the generated WASM wrapper. That fails closed in effect, but it is an error and not a coded refusal.
 - **Tests.** `unknown_fields_in_a_request_are_rejected` (`kernel/src/transition.rs:824`); the table test `every_state_action_actor_and_signature_matches_the_table` (`kernel/tests/transition_table.rs:170`) covers every state, action and actor combination once (`:186`).
-- **Verdict.** Not found for the two controls the row names. A default-refuse exists and is tested.
+- **Verdict.** Partly. A default-refuse exists and is tested, which is the one named control present in some form (deny on error). The policy evaluator and floor analysis are not found.
 - **Red-team link.** RT-005, RT-025 (pending).
 
 ### Row 13. Replayed approval

@@ -75,7 +75,7 @@ Note the exit code:
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Pass: the checker found nothing blocking against the criteria |
-| `1` | Not a pass. Two cases, told apart by whether JSON came back: **a verdict was produced** (stdout has JSON whose `outcome` is `fail` or `inconclusive`; `inconclusive` includes a checker that crashed or returned unusable output, with the reason in `error`), or **the command errored with no outcome** (a message on stderr and no JSON, for example the runtime could not start, the workspace could not be prepared, or `--receipt-out` or `--verdict-out` could not be written) |
+| `1` | Not a pass. Two cases, told apart by whether JSON came back: **a verdict was produced** (stdout has JSON whose `outcome` is `fail` or `inconclusive`; `inconclusive` includes a checker that crashed or returned unusable output, with the reason in `error`), or **the command errored with no outcome** (a message on stderr and no JSON, for example the runtime could not start, or the workspace could not be prepared). A stderr message that starts `write --verdict-out` or `write --receipt-out` is different: the check did produce a verdict, but it could not be saved |
 | `2` | Refused: bad input, a checker from the author's own vendor, or the sandbox could not start |
 
 ## 6. Report
@@ -91,7 +91,7 @@ Then say what this result is and is not. It is one standalone check. The author 
 
 On exit code `1` with a verdict (an `outcome` of `fail` or `inconclusive` in the JSON), do not argue with the findings and do not rerun. Fixing them is new work. Once the user has agreed the fixes and they are committed, a new check on the new diff, with the same criteria, is fine.
 
-On exit code `1` with no `outcome` (stderr message, no JSON), no check produced a verdict, so you may run the identical command once more. Say it is a retry, show the first error, and change nothing in the command. If the retry also errors, report both errors and stop. A retry never applies once any run has printed an `outcome`.
+On exit code `1` with no `outcome` (stderr message, no JSON), no check produced a verdict, so you may run the identical command once more. Say it is a retry, show the first error, and change nothing in the command. If the retry also errors, report both errors and stop. A retry never applies once any run has printed an `outcome`, and never after a `write --verdict-out` or `write --receipt-out` error: that check reached a verdict, possibly a fail, so report the error and the path, and let the user decide. Do not run the check again.
 
 On exit code `2`, report the reason as printed and stop. Do not work around a refusal, for example by naming a different author runtime than the one that wrote the code.
 

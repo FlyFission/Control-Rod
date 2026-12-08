@@ -63,7 +63,7 @@ What holds even if the agent ignores all of the above, because `controlrod check
   - `git diff origin/main...HEAD --stat` over the CODEOWNERS paths;
   - `python -I <nuclear-grade>/tools/ng.py validate --strict-custody` on this record.
 - Expected result: one per check.
-  - 8 tests pass, and the mutation fails the two tests that read flags and subcommands;
+  - 8 tests passed at the first commit (10 after the review fixes; see proof.md), and the mutation fails the two tests that read flags and subcommands;
   - both validations pass;
   - every repository check passes;
   - no shared six-word run of prose beyond names and the URL;

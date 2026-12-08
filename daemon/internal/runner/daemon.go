@@ -2099,9 +2099,10 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 						return &r, perr
 					}
 					// Fail closed: a run not proven to execute the verified bytes is stopped whole.
-					// A checker is bubblewrap around that binary; the child is what must match.
+					// A checker is bubblewrap around that binary, and the Grok bridge starts Grok in a
+					// sandbox of its own; for both a descendant is what must match.
 					confirm := verified.Confirm
-					if ws.Checker {
+					if ws.Checker || bridgeExeIndex(cmd.Args) > 0 {
 						confirm = verified.ConfirmSandbox
 					}
 					if cerr := confirm(pid); cerr != nil {

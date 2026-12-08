@@ -23,7 +23,17 @@ const (
 	helperBridge   = "CONTROLROD_TEST_GROK_BRIDGE"
 )
 
+// testProbe is the fence probe, set on platforms whose tests have one (grok_fence_linux_test.go).
+var testProbe func(args []string) int
+
 func TestMain(m *testing.M) {
+	// Inside the Linux fence the relay starts first and runs the fake agent below it.
+	if len(os.Args) > 1 && os.Args[1] == grokRelayCommand {
+		os.Exit(GrokRelayMain(os.Args[2:]))
+	}
+	if testProbe != nil && os.Getenv("CONTROLROD_TEST_PROBE") == "1" {
+		os.Exit(testProbe(os.Args[1:]))
+	}
 	if s := os.Getenv(helperFakeGrok); s != "" {
 		os.Exit(fakeGrokAgent(s))
 	}

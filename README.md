@@ -88,7 +88,7 @@ Seat the CLIs on your machine once on **Setup**; Control Rod shows your exact ro
 | **Claude Code** | Anthropic | **Runnable** — plans, authors in git worktrees, and checks blind |
 | **Codex CLI** | OpenAI | **Runnable** — plans, authors in git worktrees, and checks blind |
 | **Antigravity** | Google | **Runnable on macOS** — checks blind and writes work outside a git checkout, inside its own sandbox |
-| **Grok CLI** | xAI | **Runnable on macOS** — checks blind and writes work outside a git checkout, through Control Rod's fenced bridge |
+| **Grok CLI** | xAI | **Runnable on macOS and Linux** — checks blind and writes work outside a git checkout, through Control Rod's fenced bridge |
 | **OpenCode** | Any provider | **Detected & listed** — held switched off until its adapter is qualified to run inside its own sandbox |
 | **Custom local or hosted endpoints** (such as oMLX) | User-named | **Planned** ([ADR 0024](docs/adr/0024-council-first.md)) |
 

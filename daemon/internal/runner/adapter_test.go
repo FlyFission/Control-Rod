@@ -416,9 +416,12 @@ func TestAwaitingConfinementIsRefused(t *testing.T) {
 	look := func(string) (string, error) { return "/usr/bin/x", nil }
 	awaiting := []string{RuntimeOpenCode, RuntimeOMP}
 	if runtime.GOOS != "darwin" {
-		// Antigravity's sandbox and Grok's bridge are measured on macOS only (change records
-		// agy-seat and grok-seat).
-		awaiting = append(awaiting, RuntimeAgy, RuntimeGrok)
+		// Antigravity's sandbox is measured on macOS only (change record agy-seat).
+		awaiting = append(awaiting, RuntimeAgy)
+	}
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		// Grok's bridge is fenced on macOS and Linux (change records grok-seat, grok-seat-linux).
+		awaiting = append(awaiting, RuntimeGrok)
 	}
 	for _, id := range awaiting {
 		a, ok := AdapterFor(id)

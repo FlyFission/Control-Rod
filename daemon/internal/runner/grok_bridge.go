@@ -16,15 +16,18 @@ import (
 const (
 	grokBridgeCommand    = "grok-bridge"
 	grokBridgeConfigFlag = "--bridge-config="
-	grokDebugLog         = "grok-debug.log"
-	grokStderrLog        = "grok-stderr.log"
-	grokTmpDir           = "tmp"
-	grokTermDir          = "t"
-	grokHookID           = "controlrod-gate"
-	grokGateReason       = "blocked by Control Rod seat policy: this tool acts outside the sandbox"
-	grokFenceReason      = "refused by Control Rod's sandbox"
-	grokMaxRead          = 8 << 20
-	grokMaxLine          = 64 << 20
+	// grokRelayCommand is the hidden command that runs inside Grok's Linux sandbox: it joins the
+	// loopback proxy port to the bridge's Unix socket, then starts Grok and waits for it.
+	grokRelayCommand = "grok-bridge-relay"
+	grokDebugLog     = "grok-debug.log"
+	grokStderrLog    = "grok-stderr.log"
+	grokTmpDir       = "tmp"
+	grokTermDir      = "t"
+	grokHookID       = "controlrod-gate"
+	grokGateReason   = "blocked by Control Rod seat policy: this tool acts outside the sandbox"
+	grokFenceReason  = "refused by Control Rod's sandbox"
+	grokMaxRead      = 8 << 20
+	grokMaxLine      = 64 << 20
 )
 
 // grokAllowedTools are the only tools a Grok seat may call: the four Grok hands to the client.

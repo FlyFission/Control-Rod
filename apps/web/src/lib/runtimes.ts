@@ -62,9 +62,10 @@ export const CHECKOUT_AUTHORS: readonly CliEcosystemId[] = ["claude", "codex"];
 
 /**
  * The runtimes Control Rod starts on macOS only: their sandboxes have been checked there alone
- * (daemon adapter_agy.go and adapter_grok.go ConfinementGap). Elsewhere the daemon never starts them.
+ * (daemon adapter_agy.go ConfinementGap). Elsewhere the daemon never starts them. Grok CLI is fenced
+ * on macOS and Linux (adapter_grok.go).
  */
-export const MACOS_ONLY: readonly CliEcosystemId[] = ["agy", "grok"];
+export const MACOS_ONLY: readonly CliEcosystemId[] = ["agy"];
 
 /**
  * Whether Control Rod can start this runtime on the platform the daemon reported ("darwin", "linux",

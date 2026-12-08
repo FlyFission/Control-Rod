@@ -64,6 +64,10 @@ func main() {
 	case "grok-bridge":
 		// Hidden: the daemon starts it for a Grok CLI run (change record grok-seat).
 		os.Exit(runner.GrokBridgeMain(os.Args[2:], os.Stdout, os.Stderr))
+	case "grok-bridge-relay":
+		// Hidden: runs inside Grok's Linux sandbox and joins its proxy port to the bridge (change
+		// record grok-seat-linux).
+		os.Exit(runner.GrokRelayMain(os.Args[2:]))
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)

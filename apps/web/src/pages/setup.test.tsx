@@ -119,21 +119,20 @@ describe("agent rows", () => {
     expect(agentRows(runtimes.runtimes, subscriptions as never, benched as never).find((r) => r.info.id === "grok")!.seated).toBe(false);
   });
 
-  it("marks Antigravity and Grok not available on Linux, even when installed there (RUN-3)", () => {
-    const linux = { ...subscriptions, platform: "linux", probes: [...subscriptions.probes, probe("grok", "Grok CLI", "xAI", "1.0.92")] };
-    const rt = [...runtimes.runtimes, { runtime: "grok", ready: false, version: "1.0.92", login_checked: true, reason: "Grok CLI cannot run work yet" }];
+  it("marks Antigravity not available on Linux, even when installed there, and keeps Grok (RUN-3)", () => {
+    const linux = { ...subscriptions, platform: "linux", probes: [...subscriptions.probes, probe("agy", "Antigravity", "Google", "1.5.16"), probe("grok", "Grok CLI", "xAI", "1.0.106")] };
+    const rt = [...runtimes.runtimes, { runtime: "agy", ready: false, version: "1.5.16", login_checked: true, reason: "Antigravity cannot run work yet" }];
     const rows = agentRows(rt, linux as never, fresh as never);
-    for (const id of ["agy", "grok"]) {
-      const row = rows.find((r) => r.info.id === id)!;
-      expect(row.state).toBe("not-here");
-      expect(row.seated).toBe(false);
-      expect(row.unavailableOn).toBe("Linux");
-    }
-    expect(rows.find((r) => r.info.id === "grok")!.status).toMatch(/^Installed, but not available on Linux\. Control Rod runs Grok CLI on macOS only/);
-    expect(rows.find((r) => r.info.id === "agy")!.status).toMatch(/^Not available on Linux\./);
+    const agy = rows.find((r) => r.info.id === "agy")!;
+    expect(agy.state).toBe("not-here");
+    expect(agy.seated).toBe(false);
+    expect(agy.unavailableOn).toBe("Linux");
+    expect(agy.status).toMatch(/^Installed, but not available on Linux\. Control Rod runs Antigravity on macOS only/);
+    // Grok CLI is fenced on Linux too, so it is an ordinary agent there.
+    expect(rows.find((r) => r.info.id === "grok")!.state).not.toBe("not-here");
     expect(agentRows(rt, { ...linux, platform: "wsl2" } as never, fresh as never).find((r) => r.info.id === "agy")!.unavailableOn).toBe("Linux");
-    // On macOS they are ordinary agents.
-    expect(agentRows(rt, subscriptions as never, fresh as never).find((r) => r.info.id === "grok")!.state).toBe("held");
+    // On macOS Antigravity is an ordinary agent.
+    expect(agentRows(rt, subscriptions as never, fresh as never).find((r) => r.info.id === "agy")!.state).not.toBe("not-here");
   });
 
   it("gives the native install when Claude Code starts through a script Control Rod cannot pin (DMN-3, RM-6)", () => {
@@ -254,14 +253,14 @@ describe("first-run setup", () => {
     expect(screen.getAllByText("Not installed").length).toBeGreaterThan(0);
   });
 
-  it("on Linux, lists Antigravity and Grok in one line as macOS only (RUN-3)", async () => {
+  it("on Linux, lists Antigravity alone as macOS only (RUN-3)", async () => {
     api();
     server.use(http.get("*/subscriptions", () => HttpResponse.json({ ...subscriptions, platform: "linux" })));
     await renderPage(<Setup />);
     const line = await screen.findByText(/^Not available on Linux:/);
-    expect(line.textContent).toContain("Antigravity, Grok CLI");
+    expect(line.textContent).toContain("Antigravity");
+    expect(line.textContent).not.toContain("Grok CLI");
     expect(line.textContent).toContain("on macOS only");
-    expect(screen.queryByText("Grok CLI", { selector: "li *" })).toBeNull();
   });
 });
 

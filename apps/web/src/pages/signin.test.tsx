@@ -416,6 +416,8 @@ describe("first run with passkeys off (name only)", () => {
       expect(screen.getByRole("heading", { name: "Set up Control Rod" })).toBeTruthy();
       expect(screen.getByText("Type your name and you are in. You can add a passkey later for extra protection.")).toBeTruthy();
       expect(screen.queryByRole("textbox", { name: "Setup code" })).toBeNull();
+      // Nothing at all about the code: a name field and Start.
+      expect(document.body.textContent).not.toMatch(/setup code|Type it instead/i);
       expect(document.body.textContent).not.toMatch(/Touch ID|Mac password/);
       expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Your name" }));
       const start = screen.getByRole("button", { name: "Start" }) as HTMLButtonElement;

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
-import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
+import { CLI_TOKEN, type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 
 /**
  * Passkeys deferred (services/api/src/passkeys.ts): with CONTROLROD_PASSKEYS unset, a signed-in
@@ -13,19 +13,8 @@ const passkey = new VirtualAuthenticator();
 let project = "";
 const before = process.env.CONTROLROD_PASSKEYS;
 
-beforeAll(async () => {
-  delete process.env.CONTROLROD_PASSKEYS;
-  h = await startHarness();
-  cookie = await signIn(h.app, passkey);
-}, 120_000);
-afterAll(async () => {
-  if (before === undefined) delete process.env.CONTROLROD_PASSKEYS;
-  else process.env.CONTROLROD_PASSKEYS = before;
-  await h?.stop();
-});
-
 type Json = Record<string, any>;
-const asOwner = (method: "GET" | "POST" | "PATCH", url: string, payload?: unknown) =>
+const asOwner = (method: "GET" | "POST" | "PATCH" | "PUT", url: string, payload?: unknown) =>
   h.app.inject({
     method,
     url,
@@ -97,7 +86,28 @@ async function drafted(id: string, extra: Json = {}, lane = "internal"): Promise
 const view = async (id: string) => (await asOwner("GET", `/packages/${id}`)).json();
 const actions = async (id: string) => (await asOwner("GET", `/packages/${id}/actions`)).json() as Json[];
 
-describe("passkeys deferred", () => {
+/**
+ * The whole scenario twice: for an owner who holds a passkey, and for one set up with a name and the
+ * setup code through POST /auth/setup, who never holds one. The second must be able to do all the work.
+ */
+describe.each(["with a passkey", "with no passkey at all"] as const)("passkeys deferred, owner %s", (kind) => {
+  beforeAll(async () => {
+    delete process.env.CONTROLROD_PASSKEYS;
+    project = "";
+    h = await startHarness(kind === "with a passkey" ? {} : { setupCode: "AB12-CD34-EF56-7890" });
+    if (kind === "with a passkey") cookie = await signIn(h.app, passkey);
+    else {
+      const r = await h.app.inject({ method: "POST", url: "/auth/setup", headers: { origin: ORIGIN }, payload: { name: "ben", setup_code: "AB12-CD34-EF56-7890" } });
+      if (r.statusCode !== 200) throw new Error(`setup failed: ${r.body}`);
+      cookie = `cr_session=${r.cookies.find((c) => c.name === "cr_session")!.value}`;
+    }
+  }, 120_000);
+  afterAll(async () => {
+    if (before === undefined) delete process.env.CONTROLROD_PASSKEYS;
+    else process.env.CONTROLROD_PASSKEYS = before;
+    await h?.stop();
+  });
+
   it("says so in the session, and offers every administrative command as a press", async () => {
     expect((await asOwner("GET", "/auth/session")).json()).toMatchObject({ signed_in: true, passkeys: "off" });
     const admin = (await asOwner("GET", "/admin")).json() as Json;
@@ -137,5 +147,42 @@ describe("passkeys deferred", () => {
   it("still refuses a press from someone who is not signed in", async () => {
     const r = await h.app.inject({ method: "POST", url: "/admin/commands/project.update", headers: { origin: ORIGIN }, payload: { payload: { project_id: project, name: "Nobody" } } });
     expect(r.statusCode).toBe(401);
+  });
+
+  it("does first-run setup: seats the agents and picks how to be asked", async () => {
+    const put = await asOwner("PUT", "/setup", { seats: [{ runtime: "claude", seated: true }], check_in: "start" });
+    expect(put.statusCode, put.body).toBe(200);
+    expect(put.json()).toMatchObject({ confirmed: true, check_in: "start" });
+    const seat = await asOwner("PUT", "/setup/seats/codex", { seated: false });
+    expect(seat.statusCode, seat.body).toBe(200);
+    expect((await asOwner("GET", "/setup")).json().seats).toEqual(expect.arrayContaining([expect.objectContaining({ runtime: "claude", seated: true })]));
+  });
+
+  it("closes a card on a press too, and the log keeps what the person saw", async () => {
+    const id = await drafted("CLOSED");
+    const v = await view(id);
+    const r = await asOwner("POST", `/packages/${id}/decisions`, { kind: "reject", package_revision: 0, reason: "Not needed", expected_subject_digest: v.subject_digest });
+    expect(r.statusCode, r.body).toBe(201);
+    expect((await view(id)).decisions.find((x: Json) => x.kind === "reject")).toMatchObject({ actor: { kind: "human" } });
+  });
+
+  it("signs out and back in through the terminal's link, and keeps working", async () => {
+    const out = await asOwner("POST", "/auth/logout");
+    expect(out.statusCode).toBe(200);
+    expect((await asOwner("GET", "/auth/session")).json()).toMatchObject({ signed_in: false });
+    const link = await h.app.inject({ method: "POST", url: "/auth/cli/sign-in-link", headers: { authorization: `Bearer ${CLI_TOKEN}` } });
+    expect(link.statusCode, link.body).toBe(200);
+    const code = /#signin=([A-Za-z0-9_-]+)$/.exec(link.json().url)![1];
+    const back = await h.app.inject({ method: "POST", url: "/auth/sign-in-link", headers: { origin: ORIGIN }, payload: { code } });
+    expect(back.statusCode, back.body).toBe(200);
+    cookie = `cr_session=${back.cookies.find((c) => c.name === "cr_session")!.value}`;
+    expect((await asOwner("GET", "/packages")).statusCode).toBe(200);
+    expect((await asOwner("POST", "/admin/commands/project.update", { payload: { project_id: project, name: "Back in" } })).statusCode).toBe(200);
+  });
+
+  it.runIf(kind === "with no passkey at all")("did all of it without ever holding a passkey", async () => {
+    expect((await h.admin.query("select 1 from credentials")).rowCount).toBe(0);
+    expect((await h.admin.query("select 1 from authenticator_credentials")).rowCount).toBe(0);
+    expect((await asOwner("GET", "/auth/session")).json()).toMatchObject({ signed_in: true, has_passkey: false });
   });
 });

@@ -242,7 +242,7 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
               <span>Your name</span>
               <input ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
             </label>
-            {needsCode && linkedCode !== undefined && (
+            {needsCode && linkedCode !== undefined && !passkeysOff && (
               <p className="small muted signin-prefilled">
                 Setup code filled in from this Mac.{" "}
                 <button type="button" className="signin-linkbutton" onClick={() => setTypeInstead(true)}>

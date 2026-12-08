@@ -2597,7 +2597,7 @@ export async function reconcileRun(db: Db, cfg: WorkConfig, user: string, packag
   return command(db, "run.reconcile", async (c) => {
     const pkg = await currentPackage(c, packageId);
     const policy = signed ? null : await reconcilePressPolicy(c, pkg);
-    if (!signed && !policy) throw new Refusal(403, "unsigned", "Reconciling an unknown outcome must be signed with your passkey");
+    if (!signed && !policy) throw new Refusal(403, "unsigned", "This step needs a passkey");
     if (signed) await lockSigner(c, user, String(signed.assertion.id ?? ""));
     const row = await lockRun(c, runId);
     if (row.package_id !== packageId) throw new Refusal(404, "not-found", "No such run");
@@ -3302,7 +3302,7 @@ export async function recordRecheckOverride(
     const subject = { package_id: pkg.id, package_revision: pkg.revision, deliverable_digest: current.digest, act: "recheck-override", reason: why };
     const d = digest(subject);
     if (!signed || signed.subject_digest !== d) {
-      throw new Refusal(403, "unsigned", "An override to check a failed deliverable again needs a verified passkey signature over that deliverable");
+      throw new Refusal(403, "unsigned", "This step needs a passkey");
     }
     if (!(await hasStickyFail(c, pkg.id, pkg.revision, current.digest))) {
       throw new Refusal(409, "wrong-state", "This deliverable has no failed check to override");
@@ -3317,7 +3317,7 @@ export async function recordRecheckOverride(
       client_data_json: String(a.response?.clientDataJSON ?? ""),
       signature: String(a.response?.signature ?? ""),
     };
-    if (!assertion.signature) throw new Refusal(403, "unsigned", "An override to check a failed deliverable again needs a verified passkey signature over that deliverable");
+    if (!assertion.signature) throw new Refusal(403, "unsigned", "This step needs a passkey");
     const unused = await c.query(
       `select 1 from checker_recheck_overrides o
         where o.package_id = $1 and o.package_revision = $2 and o.deliverable_digest = $3

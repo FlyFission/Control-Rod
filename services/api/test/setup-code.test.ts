@@ -44,7 +44,7 @@ describe("first-run setup code", () => {
     const reg = await h.app.inject({ method: "POST", url: "/auth/register/verify", headers: { origin: ORIGIN }, payload: key.register(o.json().options) });
     expect(reg.statusCode, reg.body).toBe(200);
     expect(done).toBe(1);
-    expect((await h.app.inject({ method: "GET", url: "/auth/session" })).json()).toEqual({ registered: true, signed_in: false, passkeys: "on" });
+    expect((await h.app.inject({ method: "GET", url: "/auth/session" })).json()).toEqual({ registered: true, signed_in: false, passkeys: "on", has_passkey: true });
     // Once a passkey exists, the code opens nothing: the usual rule for a second passkey applies.
     const again = await options({ name: "stranger", setup_code: CODE });
     expect(again.statusCode).toBe(403);

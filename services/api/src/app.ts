@@ -22,6 +22,11 @@ import {
   PASSKEY_CODE_SECONDS,
   cliUser,
   isRegistered,
+  anyUsablePasskey,
+  holdsNoPasskey,
+  NO_PASSKEY,
+  setupFirstPerson,
+  startSessionWithoutPasskey,
   registrationOptions,
   passkeyRefused,
   registrationVerify,
@@ -427,7 +432,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get("/auth/session", async (req) => {
     const user = await sessionUser(db, req);
     const registered = await isRegistered(db);
-    return { registered, signed_in: user !== null, ...(user ? { user } : {}), ...(!registered && opts.setupCode ? { setup_code_required: true } : {}), passkeys: passkeysOn() ? "on" : "off" };
+    return { registered, signed_in: user !== null, ...(user ? { user } : {}), ...(!registered && opts.setupCode ? { setup_code_required: true } : {}), passkeys: passkeysOn() ? "on" : "off",
+      // Whether anyone here can sign in with a passkey: the page chooses its sign-in screen from it.
+      ...(registered ? { has_passkey: await anyUsablePasskey(db) } : {}) };
   });
   /** Proves a signed-in person holds one of their passkeys right now, before they add another. */
   app.post("/auth/step-up/options", async (req) => {
@@ -440,6 +447,23 @@ export function buildApp(opts: AppOptions): FastifyInstance {
    * administrator's invitation; or a signed-in Member adding one to their own account, signed with
    * a passkey they already hold. Nothing else registers.
    */
+  /**
+   * First run with passkeys off: a name and the setup code, nothing else. The first person is set up
+   * with the founding authorities a first passkey brings, and signed in. Refused while passkeys are on
+   * (the first person then registers a passkey) and once anyone is set up. The code is checked exactly
+   * as strictly as for the first passkey.
+   */
+  app.post<{ Body: { name?: string; setup_code?: string } }>("/auth/setup", async (req, reply) => {
+    if (passkeysOn()) throw new Refusal(409, "passkey-required", "Passkeys are on, so the first person registers a passkey");
+    if (await isRegistered(db)) throw new Refusal(409, "already-set-up", "Control Rod is already set up");
+    if (opts.setupCode && !setupCodeMatches(opts.setupCode, req.body?.setup_code))
+      throw new Refusal(403, "setup-code", "That setup code doesn't match");
+    const name = String(req.body?.name ?? "owner").slice(0, 60) || "owner";
+    await setupFirstPerson(db, name);
+    opts.onSetupDone?.();
+    await startSessionWithoutPasskey(db, reply, name, secureSessionCookie).catch(() => { throw new Refusal(403, "member-inactive", "This membership is not active"); });
+    return { registered: true, signed_in: true, user: name };
+  });
   app.post<{ Body: { name?: string; invitation?: string; step_up?: Record<string, unknown>; setup_code?: string } }>("/auth/register/options", async (req) => {
     if (!(await isRegistered(db))) {
       if (opts.setupCode && !setupCodeMatches(opts.setupCode, req.body?.setup_code))
@@ -503,10 +527,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
    */
   const terminalLink = async (req: FastifyRequest, purpose: "sign-in" | "passkey") => {
     if (!isCli(auth, req)) throw new Refusal(401, "unauthorized", "Only the controlrod command on this Mac can ask for this");
+    const base = (auth.origins[0] ?? "http://localhost:7300").replace(/\/+$/, "");
+    // Nobody is set up yet: the sign-in link lands on the setup page with the setup code filled in. Only
+    // the holder of the command-line token gets here, and the code travels in the fragment (never sent to a server).
+    if (purpose === "sign-in" && opts.setupCode && !(await isRegistered(db)))
+      return { url: `${base}/#setup=${opts.setupCode}`, expires_in_seconds: SIGN_IN_LINK_SECONDS };
     const user = await terminalOwner(db);
     if (!user) throw new Refusal(409, "not-registered", "Set up Control Rod in the browser first, as its owner");
     const code = issueTerminalCode(user, purpose);
-    const base = (auth.origins[0] ?? "http://localhost:7300").replace(/\/+$/, "");
     return { url: `${base}/#${purpose === "sign-in" ? "signin" : "invitation"}=${code}`, expires_in_seconds: purpose === "sign-in" ? SIGN_IN_LINK_SECONDS : PASSKEY_CODE_SECONDS };
   };
   app.post("/auth/cli/sign-in-link", async (req) => terminalLink(req, "sign-in"));
@@ -516,8 +544,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const user = takeTerminalCode(req.body?.code, "sign-in");
     if (!user) throw new Refusal(401, "sign-in-link-expired", "This sign-in link has expired or was already used. Run controlrod open again.");
     const credentialId = await usableCredentialOf(db, user);
-    if (!credentialId) throw new Refusal(409, "no-passkey", "Your account has no usable passkey. Run controlrod passkey add to register one.");
-    await startSession(db, reply, user, credentialId, secureSessionCookie).catch(() => { throw new Refusal(403, "member-inactive", "This membership is not active"); });
+    // The owner holds no passkey and passkeys are off: the link signs them in without one.
+    const bare = !credentialId && !passkeysOn() && (await holdsNoPasskey(db, user));
+    if (!credentialId && !bare) throw new Refusal(409, "no-passkey", NO_PASSKEY);
+    await (credentialId ? startSession(db, reply, user, credentialId, secureSessionCookie) : startSessionWithoutPasskey(db, reply, user, secureSessionCookie))
+      .catch(() => { throw new Refusal(403, "member-inactive", "This membership is not active"); });
     return { registered: true, signed_in: true, user };
   });
   app.post("/auth/logout", async (req, reply) => {

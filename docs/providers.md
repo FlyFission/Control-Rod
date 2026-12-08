@@ -71,3 +71,13 @@ Outside the interface, the daemon does these itself for every runtime:
 ## The web list
 
 The runtime list in the web app (`apps/web/src/lib/runtimes.ts`) is maintained by hand. Its `runnable` flag and `unavailableNote` function are not generated from this table. Its model lists are read from `daemon/internal/runner/models.json`. When you change which runtimes are enabled, update that file by hand as well.
+
+## Proposed next steps that need the owner's signature
+
+Each item edits `daemon/internal/runner/`, which is a trust surface, so none of them is started without the owner's yes. These are options with a rough size, not commitments.
+
+1. **A contract version constant, shown in the daemon's runtime listing.** A number that changes when the `Adapter` contract changes, so a client can tell which contract a daemon speaks. Size: small (under a day, one constant, one field in the listing, one test). Value: lets this page and the web app check they match the daemon.
+2. **One env-gated real-login smoke test for each enabled adapter.** Today `agy` has a live qualification test (`daemon/internal/runner/adapter_agy_darwin_test.go:27`, switched on by `CONTROLROD_QUALIFY_AGY=1`). The idea is a short test of the same kind for each runtime the daemon starts (`claude`, `codex`, `grok`), skipped unless its variable is set. Size: medium (about one day for each adapter, plus a few prompts on the owner's login each time). Value: catches a CLI update that breaks a run before a user does.
+3. **The OpenCode decision (pull request #277).** Choose one: build OpenCode's confinement and qualify it (large, a change record and a live test run), leave it listed as not ready (none), or remove it from the registry (small). The code now says it cannot run work (`adapter_opencode.go:12`).
+4. **A Gemini CLI adapter, if the spike is taken up.** Read the spike in `docs/research/2026-12-gemini-cli-adapter-spike.md` first. The first step is only its qualification test (about one day). An adapter after that is medium to large and depends on what the test finds. The spike's confidence is low to medium that it is worth doing next to `agy`.
+

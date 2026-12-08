@@ -17,13 +17,13 @@ import "./card-terminal.css";
  * - the terminal itself, with search (Cmd+F) and clickable links;
  * - a status bar at the bottom: state, folder, branch and changes, the card's agent and model and
  *   how its run stands, that agent's usage window, and the terminal size.
- * One-press actions type a command into the shell, visibly: the repository's own checks (Run) and
+ * One-press actions type a command into the shell, visibly: the repository's own checks (Checks) and
  * reopening an agent's last session here (Resume). Each agent's own settings and status line run
  * untouched inside its own screen.
  *
  * A switch in the top row chooses what the pane shows: Run, the card's agent at work (CardTerminalRun.tsx),
  * or Shell, the person's own terminal. The shell stays open and keeps its screen while Run is shown; the
- * pinned line, Run and Resume menus and search belong to the shell and are hidden in Run.
+ * pinned line, Checks and Resume menus and search belong to the shell and are hidden in Run.
  *
  * The shell keeps running when this view closes; opening it again replays what it printed (the last
  * 1 MB). Escape stays with the shell (vim, less and agents need it).
@@ -389,7 +389,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         {inShell && (
         <span className="ct-actions">
           {live && s && s.run.length > 0 && (
-            <Menu label="Run" open={menu === "run"} onToggle={() => setMenu(menu === "run" ? null : "run")}>
+            <Menu label="Checks" open={menu === "run"} onToggle={() => setMenu(menu === "run" ? null : "run")}>
               {s.run.map((a) => (
                 <button key={a.id} type="button" role="menuitem" onClick={() => runAction(a)}>
                   {a.label}

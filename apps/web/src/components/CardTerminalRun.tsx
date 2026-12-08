@@ -9,6 +9,8 @@ import { ROLE_WORDS } from "./AgentPanel.js";
 import { runState, runStatusText } from "./RunLog.js";
 import { StateMark } from "./StateMark.js";
 import { type TranscriptEntry, SERVER_LINE_LIMIT, transcript } from "./run-transcript-model.js";
+import { runtimeName } from "../lib/runtimeName.js";
+import { runTokens, tokensText } from "./run-usage.js";
 import { TailContext, isLive, useRunEvents, useTailFollow } from "./run-tail.js";
 
 /**
@@ -132,6 +134,15 @@ function Elapsed({ run }: { run: Run }) {
   );
 }
 
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** The run's token total, from the same recorded events Condensed reads; nothing when they cannot give a trustworthy one. */
+function Tokens({ packageId, run }: { packageId: string; run: Run }) {
+  const events = useRunEvents(packageId, run);
+  const total = events.data ? runTokens(events.data, runtimeName(run.runtime.provider)) : null;
+  return total ? <span className="muted mono" title="Tokens the agent reported for this run">{tokensText(total)}</span> : null;
+}
+
 /** The Run view: a header naming the run, the Condensed or Full switch, and the transcript. */
 export function RunPane({ packageId, run, detail, onDetail }: { packageId: string; run: Run | undefined; detail: RunDetail; onDetail: (d: RunDetail) => void }) {
   if (!run) {
@@ -148,8 +159,9 @@ export function RunPane({ packageId, run, detail, onDetail }: { packageId: strin
         <StateMark kind={runState(run)} />
         <span className="tag">{role}</span>
         <span className="mono">{run.runtime.provider}</span>
-        <span className="muted">{runStatusText(run)}</span>
+        <span className="muted">{capital(runStatusText(run))}</span>
         <Elapsed run={run} />
+        <Tokens packageId={packageId} run={run} />
         <Switch label="Level of detail" kind="radio" value={detail} options={DETAILS} onChange={(d) => onDetail(d)} />
       </div>
       {/* The run is the key, so a new run starts with its own scroll and window. */}
@@ -267,7 +279,7 @@ function FullBody({ packageId, run }: { packageId: string; run: Run }) {
 }
 
 /** Long text starts at its first lines, with a button for the rest. Opening it keeps the reader's place. */
-export function Block({ text }: { text: string }) {
+export function Block({ text, diff = false }: { text: string; diff?: boolean }) {
   const [all, setAll] = useState(false);
   const tail = useContext(TailContext);
   const lines = useMemo(() => text.split("\n"), [text]);
@@ -276,7 +288,7 @@ export function Block({ text }: { text: string }) {
   useLayoutEffect(() => tail.restore(), [all, tail]);
   return (
     <>
-      <pre className="ct-block">{shown}</pre>
+      <pre className="ct-block">{diff ? <DiffLines text={shown} /> : shown}</pre>
       {long && (
         <button
           type="button"
@@ -292,6 +304,27 @@ export function Block({ text }: { text: string }) {
           {all ? "Show fewer lines" : `Show all ${lines.length} lines`}
         </button>
       )}
+    </>
+  );
+}
+
+/** How a line of a diff reads: added, removed, or a header. Only used where the model marked the body a diff. */
+export function diffLineKind(line: string): "add" | "del" | "head" | "ctx" {
+  if (/^(\+\+\+|---|@@|\*\*\*)/.test(line)) return "head";
+  if (line === "+" || line.startsWith("+ ") || line.startsWith("+\t") || (line.startsWith("+") && !line.startsWith("++"))) return "add";
+  if (line === "-" || line.startsWith("- ") || line.startsWith("-\t") || (line.startsWith("-") && !line.startsWith("--"))) return "del";
+  return "ctx";
+}
+
+function DiffLines({ text }: { text: string }) {
+  return (
+    <>
+      {text.split("\n").map((line, i, all) => (
+        <span key={i} className={`ct-d-${diffLineKind(line)}`}>
+          {line}
+          {i < all.length - 1 ? "\n" : ""}
+        </span>
+      ))}
     </>
   );
 }
@@ -364,7 +397,7 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
             <span aria-hidden="true">▸ </span>
             {e.title ?? e.tool ?? "Tool call"}
           </div>
-          {e.text && <Block text={e.text} />}
+          {e.text && <Block text={e.text} diff={e.diff === true} />}
           {e.answered === false && <div className="ct-e-none">{live ? "Waiting for the result…" : "No result: the run ended first."}</div>}
           {cut}
         </li>

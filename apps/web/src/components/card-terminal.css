@@ -461,3 +461,18 @@
 .ct-more {
   margin-top: 2px;
 }
+
+/* A diff body: added lines in the success colour, removed in the danger colour, headers muted. Colour is
+   never the only signal: every changed line also starts with its + or - . */
+.ct-d-add {
+  color: var(--done);
+}
+
+.ct-d-del {
+  color: var(--stuck);
+}
+
+.ct-d-head {
+  color: var(--text-2);
+  opacity: 0.8;
+}

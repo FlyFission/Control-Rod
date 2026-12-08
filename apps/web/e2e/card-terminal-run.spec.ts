@@ -244,11 +244,11 @@ test("shows the shell, with its own controls, and keeps it when flipping views",
   await page.getByRole("tab", { name: "Shell" }).click();
   await expect(page.locator(".xterm")).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("README.md");
-  await expect(page.locator(".ct-top").getByRole("button", { name: /^Run/ })).toBeVisible();
+  await expect(page.locator(".ct-top").getByRole("button", { name: /^Checks/ })).toBeVisible();
   await shot(page, "shell");
   await page.getByRole("tab", { name: "Run" }).click();
   await expect(page.locator(".ct-top").getByRole("button", { name: "More", exact: true })).toHaveCount(0);
-  await expect(page.locator(".ct-top").getByRole("button", { name: /^Run/ })).toHaveCount(0);
+  await expect(page.locator(".ct-top").getByRole("button", { name: /^Checks/ })).toHaveCount(0);
   await expect(page.locator(".xterm")).toBeHidden();
   await page.getByRole("tab", { name: "Shell" }).click();
   await expect(page.locator(".xterm-rows")).toContainText("README.md");

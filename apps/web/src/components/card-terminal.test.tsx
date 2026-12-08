@@ -136,7 +136,7 @@ describe("which view opens first", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: "Run" }).getAttribute("aria-selected")).toBe("true"));
     expect(await screen.findByText("Condensed story line")).toBeTruthy();
     expect(screen.getByText(/Author/)).toBeTruthy();
-    expect(screen.getByText("running")).toBeTruthy();
+    expect(screen.getByText("Running")).toBeTruthy();
   });
 
   it("is Shell when the card's agent is not working", async () => {
@@ -203,10 +203,10 @@ describe("switching views", () => {
     serve([done, live]);
     await renderPage(<CardTerminal packageId="WP-1" />);
     await tab("Run");
-    expect(screen.queryByRole("button", { name: /^Run/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Checks/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "More" })).toBeNull();
     await userEvent.click(screen.getByRole("tab", { name: "Shell" }));
-    expect(await screen.findByRole("button", { name: /^Run/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /^Checks/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
     await userEvent.click(screen.getByRole("tab", { name: "Run" }));
     expect(screen.queryByRole("button", { name: "More" })).toBeNull();
@@ -494,5 +494,40 @@ describe("time on the run", () => {
     const first = clock.textContent;
     expect(first).toMatch(/^1:0\d$/);
     await waitFor(() => expect(clock.textContent).not.toBe(first), { timeout: 3000 });
+  });
+});
+
+describe("the run header's token total", () => {
+  it("shows the run's own total, and nothing for a live Claude run that has only per-message counts", async () => {
+    serve([done]);
+    server.use(http.get("*/packages/:id/runs/:runId/events", () => HttpResponse.json({ events: [ev(1, { kind: "usage", input_tokens: 12_400, output_tokens: 3100, cumulative: true })] })));
+    const first = await renderPage(<CardTerminal packageId="WP-1" />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Shell" }).getAttribute("aria-selected")).toBe("true"));
+    await userEvent.click(screen.getByRole("tab", { name: "Run" }));
+    expect(await screen.findByText("12.4k in · 3.1k out")).toBeTruthy();
+    first.unmount();
+    serve([live]);
+    server.use(http.get("*/packages/:id/runs/:runId/events", () => HttpResponse.json({ events: [ev(1, { kind: "usage", input_tokens: 10, output_tokens: 5 }), ev(2, { kind: "usage", input_tokens: 10, output_tokens: 5 })] })));
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await screen.findByText("Running");
+    expect(screen.queryByText(/ in · /)).toBeNull();
+  });
+});
+
+describe("diffs in Full", () => {
+  it("colours an edit's added and removed lines, and leaves a command's output plain", async () => {
+    serve([done, live]);
+    const lines = [
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "e", name: "Edit", input: { file_path: "a.ts", old_string: "old", new_string: "new" } }, { type: "tool_use", id: "b", name: "Bash", input: { command: "printf" } }] } }),
+      JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "b", content: "- item\n+ item" }] } }),
+    ];
+    server.use(http.get("*/packages/:id/runs/:runId/log", () => HttpResponse.json({ lines })));
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await userEvent.click(await screen.findByRole("radio", { name: "Full" }));
+    const log = await screen.findByRole("log", { name: "Run, full log" });
+    await waitFor(() => expect(log.querySelector(".ct-d-add")).not.toBeNull());
+    expect(log.querySelector(".ct-d-add")?.textContent).toBe("+ new");
+    expect(log.querySelector(".ct-d-del")?.textContent).toBe("- old\n");
+    expect(log.querySelectorAll(".ct-d-add, .ct-d-del")).toHaveLength(2);
   });
 });

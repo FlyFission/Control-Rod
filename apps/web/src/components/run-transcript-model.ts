@@ -45,6 +45,8 @@ export interface TranscriptEntry {
   orphan?: boolean | undefined;
   /** The tool's name, on a call and on the result that answers it. */
   tool?: string | undefined;
+  /** The body is a diff: lines starting "+ " or "- " (an edit) or "+", "-", "@@" (a patch). Only set by the model, from the tool, never guessed from the text. */
+  diff?: boolean | undefined;
   /** A short fact beside the result, such as "exit code 2". */
   detail?: string | undefined;
   /** The server cuts a log line at this many characters; a cut line is cut mid-JSON. */
@@ -78,7 +80,7 @@ function tokens(input?: number, output?: number, cached?: number): string {
 }
 
 /** The headline and whole input of one tool call. */
-export function describeTool(name: string, input: unknown): { title: string; body: string } {
+export function describeTool(name: string, input: unknown): { title: string; body: string; diff?: true } {
   const r = isRec(input) ? input : undefined;
   const path = str(r, "file_path") || str(r, "notebook_path") || str(r, "path");
   const rest = (...omit: string[]) => {
@@ -96,24 +98,29 @@ export function describeTool(name: string, input: unknown): { title: string; bod
     case "Write":
       return { title: `Write ${path}`.trim(), body: str(r, "content") };
     case "Edit":
-      return { title: `Edit ${path}`.trim(), body: change(str(r, "old_string"), str(r, "new_string")) + (r?.["replace_all"] === true ? "\n(every match)" : "") };
+      return { title: `Edit ${path}`.trim(), body: change(str(r, "old_string"), str(r, "new_string")) + (r?.["replace_all"] === true ? "\n(every match)" : ""), diff: true };
     case "MultiEdit":
       return {
         title: `Edit ${path}`.trim(),
         body: arr(r, "edits").map((e) => (isRec(e) ? change(str(e, "old_string"), str(e, "new_string")) : pretty(e))).join("\n---\n"),
+        diff: true,
       };
     case "WebSearch":
       return { title: "WebSearch", body: str(r, "query") || rest() };
     case "WebFetch":
       return { title: `WebFetch ${str(r, "url")}`.trim(), body: str(r, "prompt") || rest("url") };
-    default:
+    default: {
+      // A patch tool (Codex's apply_patch, or any tool that takes a `patch` or `diff` text).
+      const patch = typeof input === "string" && /patch/i.test(name) ? input : str(r, "patch") || str(r, "diff");
+      if (patch) return { title: name || "tool call", body: patch, diff: true };
       return { title: name || "tool call", body: input === undefined ? "" : typeof input === "string" ? input : pretty(input) };
+    }
   }
 }
 
 function call(callId: string | undefined, tool: string, input: unknown): Draft {
-  const { title, body } = describeTool(tool, input);
-  return { kind: "tool_call", callId, tool, title, text: body };
+  const { title, body, diff } = describeTool(tool, input);
+  return { kind: "tool_call", callId, tool, title, text: body, ...(diff ? { diff } : {}) };
 }
 
 /** A tool_result's content: a string, or a list of blocks. */
@@ -160,8 +167,6 @@ function claude(ev: Rec, typ: string): Draft[] | null {
             out.push({ kind: "raw", text: pretty(c) });
         }
       }
-      const usage = isRec(msg?.["usage"]) ? msg["usage"] : undefined;
-      if (usage) out.push({ kind: "usage", text: `Used ${tokens(num(usage, "input_tokens"), num(usage, "output_tokens"), num(usage, "cache_read_input_tokens"))}` });
       return out;
     }
     case "user": {
@@ -205,8 +210,7 @@ function codex(ev: Rec, typ: string): Draft[] | null {
     case "turn.started":
       return [{ kind: "notice", text: "Turn started" }];
     case "turn.completed": {
-      const u = isRec(ev["usage"]) ? ev["usage"] : undefined;
-      return [{ kind: "usage", text: u ? `Turn finished · ${tokens(num(u, "input_tokens"), num(u, "output_tokens"), num(u, "cached_input_tokens"))}` : "Turn finished" }];
+      return [{ kind: "notice", text: "Turn finished" }];
     }
     case "turn.failed": {
       const e = isRec(ev["error"]) ? ev["error"] : undefined;

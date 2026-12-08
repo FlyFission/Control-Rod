@@ -39,8 +39,8 @@ describe("Claude Code stream-json", () => {
 
   it("shows the init, usage and the closing result as short lines", () => {
     expect(entries[0]).toMatchObject({ kind: "unknown", title: "system · init" });
+    // Per-message token counts are not lines of the transcript; the run header carries the total.
     expect(entries.filter((e) => e.kind === "usage").map((e) => e.text)).toEqual([
-      "Used 10 input and 5 output tokens (3 cached)",
       "Failed · 2 turns · in all, 20 input and 7 output tokens",
     ]);
     expect(entries.find((e) => e.kind === "error")?.text).toBe("boom");
@@ -56,7 +56,7 @@ describe("Claude Code stream-json", () => {
   });
 
   it("shows the edit as a diff", () => {
-    expect(describeTool("Edit", { file_path: "a.ts", old_string: "a\nb", new_string: "c" })).toEqual({ title: "Edit a.ts", body: "- a\n- b\n+ c" });
+    expect(describeTool("Edit", { file_path: "a.ts", old_string: "a\nb", new_string: "c" })).toEqual({ title: "Edit a.ts", body: "- a\n- b\n+ c", diff: true });
   });
 });
 
@@ -80,7 +80,7 @@ describe("Codex exec --json", () => {
   it("shows file changes, messages, usage and errors", () => {
     expect(entries.find((e) => e.kind === "file_change")?.text).toBe("add out/report.md");
     expect(entries.find((e) => e.kind === "text")?.text).toBe("Done.");
-    expect(entries.find((e) => e.kind === "usage")?.text).toBe("Turn finished · 100 input and 9 output tokens (40 cached)");
+    expect(entries.find((e) => e.text === "Turn finished")?.kind).toBe("notice");
     expect(entries.filter((e) => e.kind === "error").map((e) => e.text)).toEqual(["rate limited", "stream closed"]);
   });
 
@@ -263,5 +263,23 @@ describe("terminal noise in output", () => {
   it("cleans plain log lines and assistant text too", () => {
     const e = transcript(["[stderr] \u001b[33mwarn\u001b[0m", j({ type: "assistant", message: { content: [{ type: "text", text: "\u001b[1mbold\u001b[0m" }] } })]);
     expect(e.map((x) => x.text)).toEqual(["[stderr] warn", "bold"]);
+  });
+});
+
+describe("which bodies are diffs", () => {
+  it("marks an edit's body, from the tool, and nothing else", () => {
+    const e = transcript([
+      j({ type: "assistant", message: { content: [{ type: "tool_use", id: "a", name: "Edit", input: { file_path: "x.ts", old_string: "a", new_string: "b" } }, { type: "tool_use", id: "b", name: "Bash", input: { command: "printf '- item\\n+ item'" } }] } }),
+      j({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "b", content: "- item\n+ item" }] } }),
+    ]);
+    expect(e.find((x) => x.tool === "Edit")?.diff).toBe(true);
+    expect(e.find((x) => x.tool === "Bash")?.diff).toBeUndefined();
+    expect(e.find((x) => x.kind === "tool_result")?.diff).toBeUndefined();
+  });
+
+  it("marks a patch tool's body", () => {
+    expect(describeTool("apply_patch", "*** Begin Patch\n@@\n-a\n+b").diff).toBe(true);
+    expect(describeTool("Custom", { patch: "@@ -1 +1 @@\n-a\n+b" })).toMatchObject({ diff: true, body: "@@ -1 +1 @@\n-a\n+b" });
+    expect(describeTool("Custom", { command: "ls" }).diff).toBeUndefined();
   });
 });

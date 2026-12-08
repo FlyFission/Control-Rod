@@ -54,6 +54,46 @@ describe("repository commands", () => {
     expect(detectRepoCommands(dir)).toEqual([]);
   });
 
+  it("detects pytest from every supported Python signal", () => {
+    // pyproject.toml: pytest listed as a dependency (AC1)
+    expect(cmds(repo({ "pyproject.toml": '[project]\ndependencies = ["pytest>=7"]\n' }))).toEqual(["test: python -m pytest"]);
+    // pytest.ini alone (AC2)
+    expect(cmds(repo({ "pytest.ini": "[pytest]\n" }))).toEqual(["test: python -m pytest"]);
+    // setup.cfg [tool:pytest] alone (AC2)
+    expect(cmds(repo({ "setup.cfg": "[tool:pytest]\naddopts = '-v'\n" }))).toEqual(["test: python -m pytest"]);
+    // tox.ini [pytest] alone (AC2)
+    expect(cmds(repo({ "tox.ini": "[pytest]\ntestpaths = tests\n" }))).toEqual(["test: python -m pytest"]);
+    // conftest.py alone (AC2)
+    expect(cmds(repo({ "conftest.py": "# fixtures\n" }))).toEqual(["test: python -m pytest"]);
+  });
+
+  it("detects make test only when a Makefile defines a test target", () => {
+    expect(cmds(repo({ Makefile: "test:\n\t./run-tests.sh\n" }))).toEqual(["test: make test"]);
+    // No test target → no make test command (AC4)
+    expect(cmds(repo({ Makefile: "build:\n\tgo build\n" }))).toEqual(["build: make build"]);
+  });
+
+  it("Makefile parsing ignores comments, assignments and recipe lines, and handles multi-target and .PHONY", () => {
+    // Commented-out target is not detected (AC5)
+    expect(cmds(repo({ Makefile: "# test:\nbuild:\n\tgo build\n" }))).toEqual(["build: make build"]);
+    // Variable assignment := is not a target (AC5)
+    expect(cmds(repo({ Makefile: "TEST := ./run-tests.sh\nbuild:\n\tgo build\n" }))).toEqual(["build: make build"]);
+    // Recipe line (tab-indented) is not a target (AC5)
+    expect(cmds(repo({ Makefile: "build:\n\ttest -f bin/app\n" }))).toEqual(["build: make build"]);
+    // Multiple targets on one line: both are detected (AC5)
+    expect(cmds(repo({ Makefile: "test lint:\n\trun-all\n" }))).toEqual(["test: make test", "lint: make lint"]);
+    // .PHONY listing a target adds it to the detected set (AC5)
+    expect(cmds(repo({ Makefile: ".PHONY: test\ntest:\n\tpytest\n" }))).toEqual(["test: make test"]);
+    // .PHONY without an explicit rule still declares the target (AC5)
+    expect(cmds(repo({ Makefile: ".PHONY: test\nall: test\n" }))).toEqual(["test: make test"]);
+  });
+
+  it("Makefile test target is preferred over Python pytest when both are present", () => {
+    // AC6: Makefile wins because it comes first in the detection order
+    const dir = repo({ Makefile: "test:\n\tpytest\n", "pyproject.toml": "[tool.pytest.ini_options]\n" });
+    expect(cmds(dir)).toEqual(["test: make test"]);
+  });
+
   it("tells the author to run them and the checker what passing means", () => {
     const list = detectRepoCommands(repo({ "go.mod": "module x\n" }));
     const author = repoCommandsSection(list, "author");

@@ -51,6 +51,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   const searchRef = useRef<{ next: (q: string) => void; prev: (q: string) => void; clear: () => void } | null>(null);
   const focusRef = useRef<() => void>(() => undefined);
   const fitRef = useRef<() => void>(() => undefined);
+  const focusOnShow = useRef(false);
   const panels = useId();
   const [detail, setDetail] = useState<RunDetail>(readDetail);
   // What the person chose, if they did; else Run while the card's agent is working, else Shell. The
@@ -142,18 +143,14 @@ export function CardTerminal({ packageId }: { packageId: string }) {
       xterm.loadAddon(unicode);
       xterm.unicode.activeVersion = "11";
       xterm.open(el);
+      // Hidden (the Run view is showing) or not yet laid out: there is nothing to measure, and fitting
+      // an empty box would shrink the shell to a sliver.
+      const measurable = () => !el.hidden && el.clientWidth > 0 && el.clientHeight > 0;
       try {
-        fit.fit();
+        if (measurable()) fit.fit();
       } catch {
         /* not laid out yet */
       }
-      fitRef.current = () => {
-        try {
-          fit.fit();
-        } catch {
-          /* not laid out yet */
-        }
-      };
       cleanupTerm = () => xterm.dispose();
       focusRef.current = () => xterm.focus();
       const opts = { decorations: { matchOverviewRuler: "#888", activeMatchColorOverviewRuler: "#00f2ff", matchBackground: "#2a4a6a", activeMatchBackground: "#00727a" } };
@@ -245,7 +242,10 @@ export function CardTerminal({ packageId }: { packageId: string }) {
 
       let current = { cols: xterm.cols, rows: xterm.rows };
       let resizeTimer: ReturnType<typeof setTimeout> | undefined;
-      observer = new ResizeObserver(() => {
+      // Sizes the screen to its box and tells the shell, only when the size really changed. Never while
+      // the screen is hidden or empty: that would reflow the person's shell for nothing.
+      const refit = () => {
+        if (!measurable()) return;
         try {
           fit.fit();
         } catch {
@@ -256,7 +256,9 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         setSize(current);
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => void api.terminalResize(opened.id, current).catch(() => undefined), 100);
-      });
+      };
+      fitRef.current = refit;
+      observer = new ResizeObserver(refit);
       observer.observe(el);
       stopTimers = () => {
         clearTimeout(timer);
@@ -304,9 +306,19 @@ export function CardTerminal({ packageId }: { packageId: string }) {
       setMenu(null);
       return;
     }
-    const frame = requestAnimationFrame(() => fitRef.current());
+    const frame = requestAnimationFrame(() => {
+      fitRef.current();
+      if (focusOnShow.current) focusRef.current();
+      focusOnShow.current = false;
+    });
     return () => cancelAnimationFrame(frame);
   }, [inShell]);
+
+  const choose = (next: PaneView, byPointer: boolean) => {
+    // A click on Shell means the person is about to type; arrow keys keep focus on the tabs.
+    focusOnShow.current = byPointer && next === "shell";
+    setChoice(next);
+  };
 
   const chooseDetail = (d: RunDetail) => {
     setDetail(d);
@@ -362,7 +374,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
       style={tint ? ({ "--ct-tint": tint } as React.CSSProperties) : undefined}
       onKeyDown={(e) => e.key === "Escape" && menu && setMenu(null)}>
       <div className="ct-top small">
-        <Switch label="View" kind="tabs" panelId={panels} value={pane} options={PANES} onChange={setChoice} />
+        <Switch label="View" kind="tabs" panelId={panels} value={pane} options={PANES} onChange={choose} />
         {!inShell ? (
           <span className="ct-top-fill" />
         ) : pinShown && last ? (

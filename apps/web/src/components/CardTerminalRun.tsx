@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
 import type { Run } from "../api/types.js";
@@ -9,7 +9,7 @@ import { ROLE_WORDS } from "./AgentPanel.js";
 import { runState, runStatusText } from "./RunLog.js";
 import { StateMark } from "./StateMark.js";
 import { type TranscriptEntry, SERVER_LINE_LIMIT, transcript } from "./run-transcript-model.js";
-import { isLive, useRunEvents, useTailFollow } from "./run-tail.js";
+import { TailContext, isLive, useRunEvents, useTailFollow } from "./run-tail.js";
 
 /**
  * The Run view of the card terminal: what the card's agent is doing now (or did last), as a
@@ -51,7 +51,7 @@ export function Switch<T extends string>({ label, value, options, onChange, kind
   label: string;
   value: T | null;
   options: readonly { id: T; label: string }[];
-  onChange: (next: T) => void;
+  onChange: (next: T, byPointer: boolean) => void;
   kind: "tabs" | "radio";
   /** For tabs: the id prefix of the panels, so each tab names the panel it shows. */
   panelId?: string;
@@ -59,7 +59,7 @@ export function Switch<T extends string>({ label, value, options, onChange, kind
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const move = (to: number) => {
     const at = (to + options.length) % options.length;
-    onChange(options[at]!.id);
+    onChange(options[at]!.id, false);
     refs.current[at]?.focus();
   };
   return (
@@ -78,7 +78,7 @@ export function Switch<T extends string>({ label, value, options, onChange, kind
             {...(kind === "tabs" ? { "aria-selected": on, ...(panelId ? { "aria-controls": `${panelId}-${o.id}` } : {}) } : { "aria-checked": on })}
             tabIndex={on || (value === null && i === 0) ? 0 : -1}
             data-on={on || undefined}
-            onClick={() => onChange(o.id)}
+            onClick={(e) => onChange(o.id, e.detail > 0)}
             onKeyDown={(e) => {
               const at = Math.max(0, options.findIndex((x) => x.id === value));
               if (e.key === "ArrowRight" || e.key === "ArrowDown") move(at + 1);
@@ -119,7 +119,7 @@ export function RunPane({ packageId, run, detail, onDetail }: { packageId: strin
         <span className="tag">{role}</span>
         <span className="mono">{run.runtime.provider}</span>
         <span className="muted">{runStatusText(run)}</span>
-        <Switch label="Level of detail" kind="radio" value={detail} options={DETAILS} onChange={onDetail} />
+        <Switch label="Level of detail" kind="radio" value={detail} options={DETAILS} onChange={(d) => onDetail(d)} />
       </div>
       {/* The run is the key, so a new run starts with its own scroll and window. */}
       {detail === "full" ? <FullBody key={run.id} packageId={packageId} run={run} /> : <CondensedBody key={run.id} packageId={packageId} run={run} />}
@@ -127,15 +127,40 @@ export function RunPane({ packageId, run, detail, onDetail }: { packageId: strin
   );
 }
 
-function Scroller({ label, live, tail, children, more }: { label: string; live: boolean; tail: unknown; children: React.ReactNode; more?: React.ReactNode }) {
-  const { box, following, onScroll, jump } = useTailFollow(tail);
+function Scroller({ label, live, tail, shown, hidden, onEarlier, children }: {
+  label: string;
+  live: boolean;
+  /** Changes when new content arrives; that alone follows the tail. */
+  tail: unknown;
+  /** How many rows are drawn: when it grows the reader's place is kept. */
+  shown: number;
+  hidden: number;
+  onEarlier: () => void;
+  children: React.ReactNode;
+}) {
+  const { box, following, onScroll, jump, control } = useTailFollow(tail);
+  // Earlier rows go in above the reader: put the view back where it was.
+  useLayoutEffect(() => control.restore(), [shown, control]);
   return (
     <div className="ct-run-body">
       <div ref={box} className="ct-run-scroll" role="log" tabIndex={0} aria-label={label} aria-live="off" onScroll={(e) => onScroll(e.currentTarget)} data-live={live || undefined}>
-        <div>
-          {more}
-          {children}
-        </div>
+        <TailContext.Provider value={control}>
+          <div>
+            {hidden > 0 && (
+              <button
+                type="button"
+                className="btn ghost small ct-earlier"
+                onClick={() => {
+                  control.anchor(box.current?.querySelector("li") ?? null);
+                  onEarlier();
+                }}
+              >
+                Show earlier ({hidden} more)
+              </button>
+            )}
+            {children}
+          </div>
+        </TailContext.Provider>
       </div>
       {!following && (
         <button type="button" className="btn small ct-jump" onClick={jump}>
@@ -153,15 +178,7 @@ function CondensedBody({ packageId, run }: { packageId: string; run: Run }) {
   const shown = steps.length > size ? steps.slice(-size) : steps;
   const hidden = steps.length - shown.length;
   return (
-    <Scroller
-      label="Run, condensed"
-      live={isLive(run)}
-      tail={steps.length}
-      more={hidden > 0 && (
-        <button type="button" className="btn ghost small ct-earlier" onClick={() => setSize((n) => n + RUN_WINDOW)}>
-          Show earlier ({hidden} more)
-        </button>
-      )}>
+    <Scroller label="Run, condensed" live={isLive(run)} tail={`${steps.length}:${steps.at(-1)?.text.length ?? 0}:${steps.at(-1)?.ok}`} shown={shown.length} hidden={hidden} onEarlier={() => setSize((n) => n + RUN_WINDOW)}>
       {events.isLoading ? (
         <p className="ct-run-empty small muted">Loading the run…</p>
       ) : events.isError && events.data === undefined ? (
@@ -200,15 +217,7 @@ function FullBody({ packageId, run }: { packageId: string; run: Run }) {
   const shown = entries.length > size ? entries.slice(-size) : entries;
   const hidden = entries.length - shown.length;
   return (
-    <Scroller
-      label="Run, full log"
-      live={live}
-      tail={entries.length}
-      more={hidden > 0 && (
-        <button type="button" className="btn ghost small ct-earlier" onClick={() => setSize((n) => n + RUN_WINDOW)}>
-          Show earlier ({hidden} more)
-        </button>
-      )}>
+    <Scroller label="Run, full log" live={live} tail={`${entries.length}:${entries.at(-1)?.text.length ?? 0}`} shown={shown.length} hidden={hidden} onEarlier={() => setSize((n) => n + RUN_WINDOW)}>
       {log.isLoading ? (
         <p className="ct-run-empty small muted">Loading the log…</p>
       ) : log.isError && log.data === undefined ? (
@@ -219,26 +228,36 @@ function FullBody({ packageId, run }: { packageId: string; run: Run }) {
         <p className="ct-run-empty small muted">{live ? "No log lines yet; this updates as the agent works." : "No log lines were kept for this run."}</p>
       ) : (
         <ol className="ct-entries">
-          {shown.map((e) => (
-            <EntryRow key={e.key} entry={e} />
-          ))}
+          {rowsOf(shown).map((r) => (r.entries.length === 1 && r.entries[0]!.kind !== "unknown" ? <EntryRow key={r.key} entry={r.entries[0]!} /> : <UnknownRow key={r.key} label={r.label} entries={r.entries} />))}
         </ol>
       )}
     </Scroller>
   );
 }
 
-/** Long text starts at its first lines, with a button for the rest. */
+/** Long text starts at its first lines, with a button for the rest. Opening it keeps the reader's place. */
 export function Block({ text }: { text: string }) {
   const [all, setAll] = useState(false);
+  const tail = useContext(TailContext);
   const lines = useMemo(() => text.split("\n"), [text]);
   const long = lines.length > COLLAPSE_LINES;
   const shown = long && !all ? lines.slice(0, COLLAPSE_LINES).join("\n") : text;
+  useLayoutEffect(() => tail.restore(), [all, tail]);
   return (
     <>
       <pre className="ct-block">{shown}</pre>
       {long && (
-        <button type="button" className="btn ghost small ct-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+        <button
+          type="button"
+          className="btn ghost small ct-more"
+          aria-expanded={all}
+          onClick={(e) => {
+            tail.anchor(e.currentTarget);
+            // Looking at something opened: stay with it, and offer the way back to the tail.
+            if (!all) tail.pause();
+            setAll((v) => !v);
+          }}
+        >
           {all ? "Show fewer lines" : `Show all ${lines.length} lines`}
         </button>
       )}
@@ -246,12 +265,57 @@ export function Block({ text }: { text: string }) {
   );
 }
 
+interface Row {
+  key: string;
+  label: string;
+  entries: TranscriptEntry[];
+}
+
+/** One row per entry, except that a run of unknown lines of the same kind shares one row. */
+export function rowsOf(entries: readonly TranscriptEntry[]): Row[] {
+  const rows: Row[] = [];
+  for (const e of entries) {
+    const last = rows.at(-1);
+    if (e.kind === "unknown" && last && last.entries[0]!.kind === "unknown" && last.label === e.title) last.entries.push(e);
+    else rows.push({ key: e.key, label: e.title ?? "", entries: [e] });
+  }
+  return rows;
+}
+
+/** Valid JSON this view does not read: one muted line naming it, with the JSON behind a button. */
+const UnknownRow = memo(function UnknownRow({ label, entries }: { label: string; entries: TranscriptEntry[] }) {
+  const [open, setOpen] = useState(false);
+  const tail = useContext(TailContext);
+  useLayoutEffect(() => tail.restore(), [open, tail]);
+  return (
+    <li className="ct-e ct-e-muted">
+      {label}
+      {entries.length > 1 ? ` × ${entries.length}` : ""}{" "}
+      <button
+        type="button"
+        className="btn ghost small ct-more"
+        aria-expanded={open}
+        onClick={(e) => {
+          tail.anchor(e.currentTarget);
+          if (!open) tail.pause();
+          setOpen((v) => !v);
+        }}
+      >
+        {open ? "Hide" : "Show"}
+      </button>
+      {open && entries.map((e) => <Block key={e.key} text={e.text} />)}
+    </li>
+  );
+});
+
 const EntryRow = memo(function EntryRow({ entry: e }: { entry: TranscriptEntry }) {
+  const cut = e.clipped ? <div className="ct-e-none">This line was cut at {SERVER_LINE_LIMIT.toLocaleString("en-US")} characters when it was saved.</div> : null;
   switch (e.kind) {
     case "text":
       return (
         <li className="ct-e ct-e-text">
           <pre className="ct-block">{e.text}</pre>
+          {cut}
         </li>
       );
     case "thinking":
@@ -259,6 +323,7 @@ const EntryRow = memo(function EntryRow({ entry: e }: { entry: TranscriptEntry }
         <li className="ct-e ct-e-thinking">
           <div className="ct-e-head">Thinking</div>
           <Block text={e.text} />
+          {cut}
         </li>
       );
     case "tool_call":
@@ -269,6 +334,7 @@ const EntryRow = memo(function EntryRow({ entry: e }: { entry: TranscriptEntry }
             {e.title ?? e.tool ?? "Tool call"}
           </div>
           {e.text && <Block text={e.text} />}
+          {cut}
         </li>
       );
     case "tool_result":
@@ -281,6 +347,7 @@ const EntryRow = memo(function EntryRow({ entry: e }: { entry: TranscriptEntry }
             {e.detail ? ` · ${e.detail}` : ""}
           </div>
           {e.text ? <Block text={e.text} /> : <div className="ct-e-none">No output.</div>}
+          {cut}
         </li>
       );
     case "file_change":
@@ -288,6 +355,7 @@ const EntryRow = memo(function EntryRow({ entry: e }: { entry: TranscriptEntry }
         <li className="ct-e ct-e-call">
           <div className="ct-e-head">Changed files</div>
           <Block text={e.text} />
+          {cut}
         </li>
       );
     case "user":
@@ -295,23 +363,26 @@ const EntryRow = memo(function EntryRow({ entry: e }: { entry: TranscriptEntry }
         <li className="ct-e ct-e-user">
           <div className="ct-e-head">Sent to the agent</div>
           <Block text={e.text} />
+          {cut}
         </li>
       );
     case "usage":
     case "notice":
+    case "unknown":
       return <li className="ct-e ct-e-muted">{e.text}</li>;
     case "error":
       return (
         <li className="ct-e ct-e-error">
           <div className="ct-e-head">Error</div>
           <Block text={e.text} />
+          {cut}
         </li>
       );
     case "raw":
       return (
         <li className="ct-e ct-e-raw">
           <pre className="ct-block">{e.text}</pre>
-          {e.clipped && <div className="ct-e-none">This line was cut at {SERVER_LINE_LIMIT.toLocaleString("en-US")} characters when it was saved.</div>}
+          {cut}
         </li>
       );
   }

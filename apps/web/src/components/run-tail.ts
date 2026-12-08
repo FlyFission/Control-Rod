@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Run } from "../api/types.js";
 import { allRunEvents } from "../features/case/StoryLine.js";
@@ -65,13 +65,28 @@ export function useRunEvents(packageId: string, run: Run, enabled = true) {
   });
 }
 
+/** What a reader's own action inside the transcript can ask of the scroller. */
+export interface TailControl {
+  /** Remember where this element is, before a change that moves it. */
+  anchor: (el: Element | null) => void;
+  /** After the change, scroll so the remembered element is back where it was. */
+  restore: () => void;
+  /** Stop following the tail: the reader is looking at something. */
+  pause: () => void;
+}
+
+export const TailContext = createContext<TailControl>({ anchor: () => undefined, restore: () => undefined, pause: () => undefined });
+
 /**
  * Keeps a scrolling box at its tail while the reader is near the bottom, and stops when they scroll
- * up. `jump` returns to the tail and follows again. `changed` is anything that grows the content.
+ * up. `jump` returns to the tail and follows again. `changed` is anything that means new content has
+ * arrived; only that follows the tail. Growth the reader causes (opening a long result, loading
+ * earlier entries) does not: it goes through `control`, which keeps the reader's place.
  */
 export function useTailFollow(changed: unknown) {
   const box = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const held = useRef<{ el: Element; top: number } | null>(null);
   const [following, setFollowing] = useState(true);
   const toEnd = useCallback(() => {
     const el = box.current;
@@ -80,17 +95,6 @@ export function useTailFollow(changed: unknown) {
   useLayoutEffect(() => {
     if (pinned.current) toEnd();
   }, [changed, toEnd]);
-  // Content that grows after layout (a collapsed result opened) keeps the tail in view too.
-  useEffect(() => {
-    const el = box.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (pinned.current) toEnd();
-    });
-    observer.observe(el);
-    if (el.firstElementChild) observer.observe(el.firstElementChild);
-    return () => observer.disconnect();
-  }, [toEnd]);
   const onScroll = useCallback((el: HTMLElement) => {
     const near = isNearBottom(el);
     pinned.current = near;
@@ -101,5 +105,25 @@ export function useTailFollow(changed: unknown) {
     setFollowing(true);
     toEnd();
   }, [toEnd]);
-  return { box, following, onScroll, jump };
+  const control = useMemo<TailControl>(
+    () => ({
+      anchor: (el) => {
+        held.current = el ? { el, top: el.getBoundingClientRect().top } : null;
+      },
+      restore: () => {
+        const h = held.current;
+        held.current = null;
+        const el = box.current;
+        if (!h || !el || !h.el.isConnected) return;
+        const moved = h.el.getBoundingClientRect().top - h.top;
+        if (moved !== 0) el.scrollTop += moved;
+      },
+      pause: () => {
+        pinned.current = false;
+        setFollowing(false);
+      },
+    }),
+    [],
+  );
+  return { box, following, onScroll, jump, control };
 }

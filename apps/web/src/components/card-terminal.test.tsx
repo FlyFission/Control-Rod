@@ -15,7 +15,7 @@ import { COLLAPSE_LINES, DETAIL_KEY, RUN_WINDOW } from "./CardTerminalRun.js";
  * disposed; what matters here is that flipping views never tears the shell down.
  */
 
-const made = vi.hoisted(() => ({ opened: 0, disposed: 0 }));
+const made = vi.hoisted(() => ({ opened: 0, disposed: 0, focused: 0, cols: 100 }));
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     cols = 80;
@@ -25,9 +25,13 @@ vi.mock("@xterm/xterm", () => ({
     constructor() {
       made.opened++;
     }
-    loadAddon() {}
+    loadAddon(addon: { term?: unknown }) {
+      addon.term = this;
+    }
     open() {}
-    focus() {}
+    focus() {
+      made.focused++;
+    }
     onData() {}
     write() {}
     reset() {}
@@ -37,13 +41,24 @@ vi.mock("@xterm/xterm", () => ({
     }
   },
 }));
-vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
+vi.mock("@xterm/addon-fit", () => ({
+  FitAddon: class {
+    term?: { cols: number };
+    fit() {
+      if (this.term) this.term.cols = made.cols;
+    }
+  },
+}));
 vi.mock("@xterm/addon-search", () => ({ SearchAddon: class { findNext() {} findPrevious() {} clearDecorations() {} } }));
 vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
 vi.mock("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 
+const observers: (() => void)[] = [];
 class FakeObserver {
+  constructor(cb: () => void) {
+    observers.push(cb);
+  }
   observe() {}
   disconnect() {}
   unobserve() {}
@@ -92,11 +107,25 @@ const done = run({ id: "R-1", finished_at: ago(4) });
 beforeEach(() => {
   made.opened = 0;
   made.disposed = 0;
+  made.focused = 0;
+  made.cols = 100;
+  observers.length = 0;
+  // jsdom has no layout: the screen has a size unless a test says otherwise.
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 800 });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 400 });
   localStorage.clear();
   vi.stubGlobal("EventSource", FakeSource);
   vi.stubGlobal("ResizeObserver", FakeObserver);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+  Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+});
+
+const settle = (ms = 160) => new Promise((r) => setTimeout(r, ms));
+const rect = (top: number) => ({ top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
 
 const tab = (name: string) => screen.findByRole("tab", { name });
 
@@ -266,5 +295,116 @@ describe("Condensed and Full", () => {
     expect(screen.queryByText("line number 0")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Show earlier (50 more)" }));
     expect(screen.getByText("line number 0")).toBeTruthy();
+  });
+
+  it("does not drag the reader to the end when they open a long result", async () => {
+    serve([done, live]);
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await userEvent.click(await screen.findByRole("radio", { name: "Full" }));
+    const log = await screen.findByRole("log", { name: "Run, full log" });
+    const more = await screen.findByRole("button", { name: `Show all ${COLLAPSE_LINES + 10} lines` });
+    Object.defineProperty(log, "scrollHeight", { value: 2000, configurable: true });
+    log.scrollTop = 300;
+    // Opening the result pushes everything under the button down by 300 px.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return rect(this.textContent?.startsWith("Show fewer") ? 400 : 100);
+    });
+    await userEvent.click(more);
+    expect(log.scrollTop).toBe(600);
+    expect(await screen.findByRole("button", { name: "Jump to latest" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Show fewer lines" }));
+    expect(log.scrollTop).not.toBe(2000);
+  });
+
+  it("keeps the reader's place when earlier entries are loaded", async () => {
+    serve([done, live]);
+    const lines = Array.from({ length: RUN_WINDOW + 50 }, (_, i) => `line number ${i}`);
+    server.use(http.get("*/packages/:id/runs/:runId/log", () => HttpResponse.json({ lines })));
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await userEvent.click(await screen.findByRole("radio", { name: "Full" }));
+    const log = await screen.findByRole("log", { name: "Run, full log" });
+    const earlier = await screen.findByRole("button", { name: "Show earlier (50 more)" });
+    log.scrollTop = 500;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return rect(this.tagName === "LI" ? document.querySelectorAll("li").length * 20 : 0);
+    });
+    await userEvent.click(earlier);
+    // 50 more rows of 20 px went in above: the view moved down by exactly that.
+    expect(log.scrollTop).toBe(1500);
+  });
+});
+
+describe("unknown JSON in Full", () => {
+  it("shows one muted line per kind, with the JSON behind a button and runs counted", async () => {
+    serve([done, live]);
+    const lines = [
+      JSON.stringify({ type: "system", subtype: "init", model: "m" }),
+      ...Array.from({ length: 3 }, (_, i) => JSON.stringify({ type: "stream_event", n: i })),
+      JSON.stringify({ type: "mystery" }),
+    ];
+    server.use(http.get("*/packages/:id/runs/:runId/log", () => HttpResponse.json({ lines })));
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await userEvent.click(await screen.findByRole("radio", { name: "Full" }));
+    const log = await screen.findByRole("log", { name: "Run, full log" });
+    expect(await within(log).findByText(/system · init/)).toBeTruthy();
+    expect(within(log).getByText(/stream_event × 3/)).toBeTruthy();
+    expect(within(log).getByText(/mystery/)).toBeTruthy();
+    expect(log.textContent).not.toContain('"n": 1');
+    const show = within(within(log).getByText(/stream_event × 3/)).getByRole("button", { name: "Show" });
+    await userEvent.click(show);
+    expect(log.textContent).toContain('"n": 0');
+    expect(log.textContent).toContain('"n": 2');
+  });
+});
+
+describe("the shell's size", () => {
+  it("sends no resize while hidden or when nothing changed, and one when the size changes", async () => {
+    const sizes: unknown[] = [];
+    serve([done]);
+    server.use(
+      http.post("*/terminals/:id/resize", async ({ request }) => {
+        sizes.push(await request.json());
+        return HttpResponse.json({});
+      }),
+    );
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Shell" }).getAttribute("aria-selected")).toBe("true"));
+    await waitFor(() => expect(within(screen.getByLabelText("Terminal status")).getByText("Live")).toBeTruthy());
+    const poke = () => observers.forEach((cb) => cb());
+    // The shell opened while hidden at the default size; the first time it is shown it is fitted once.
+    await waitFor(() => expect(sizes).toEqual([{ cols: 100, rows: 24 }]));
+    sizes.length = 0;
+    await userEvent.click(screen.getByRole("tab", { name: "Run" }));
+    made.cols = 2; // what fitting an empty box would give
+    poke();
+    await settle();
+    expect(sizes).toEqual([]);
+    made.cols = 100;
+    await userEvent.click(screen.getByRole("tab", { name: "Shell" }));
+    poke();
+    await settle();
+    expect(sizes).toEqual([]);
+    made.cols = 120;
+    poke();
+    await settle();
+    expect(sizes).toEqual([{ cols: 120, rows: 24 }]);
+  });
+});
+
+describe("focus after choosing Shell", () => {
+  it("goes to the terminal on a click, and stays on the tabs with the arrow keys", async () => {
+    serve([done, live]);
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await tab("Run");
+    await waitFor(() => expect(made.opened).toBe(1));
+    await waitFor(() => expect(within(screen.getByLabelText("Terminal status")).getByText("Live")).toBeTruthy());
+    const before = made.focused;
+    screen.getByRole("tab", { name: "Run" }).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await settle(50);
+    expect(made.focused).toBe(before);
+    await userEvent.click(screen.getByRole("tab", { name: "Run" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Shell" }));
+    await waitFor(() => expect(made.focused).toBeGreaterThan(before));
   });
 });

@@ -3305,3 +3305,8 @@ select {
   align-items: center;
   gap: 8px;
 }
+
+/* Hosts in the egress note can be long and unbroken. */
+.egress-note {
+  overflow-wrap: anywhere;
+}

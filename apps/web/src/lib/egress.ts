@@ -1,4 +1,4 @@
-import type { RunEgressEvent } from "../api/types.js";
+import type { Run, RunEgressEvent } from "../api/types.js";
 
 /** How many hosts a summary names before "and N more hosts". */
 export const EGRESS_HOSTS_SHOWN = 8;
@@ -70,4 +70,25 @@ export function egressSentences(s: EgressSummary, full = false): string[] {
   if (full && s.laneMismatch) out.push(`Data lane: the daemon said ${s.laneMismatch.daemon}; the package held ${s.laneMismatch.package}.`);
   out.push(EGRESS_COVERAGE);
   return out;
+}
+
+/** How many earlier author runs the drawer line reads, after the latest. */
+export const EGRESS_EARLIER_RUNS_READ = 3;
+
+/** The latest author run, the most recent few before it, and how many older ones are left unread. */
+export function selectEgressRuns(runs: Run[]): { latest?: Run; earlier: Run[]; unread: number } {
+  const authors = runs.filter((r) => r.role === "author").sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at));
+  const earlier = authors.slice(1, 1 + EGRESS_EARLIER_RUNS_READ);
+  return { latest: authors[0], earlier, unread: Math.max(0, authors.length - 1 - earlier.length) };
+}
+
+/** What the earlier runs add to the drawer line: nothing when all were clean or unrecorded. "failed" is a record that could not be read. */
+export function earlierClause(earlier: (EgressSummary | "failed")[], unread: number): string {
+  const parts: string[] = [];
+  if (earlier.some((e) => e !== "failed" && e.state === "watched" && e.connected.length > 0)) parts.push("An earlier run also connected out.");
+  if (earlier.some((e) => e !== "failed" && e.state === "filter-off")) parts.push("An earlier run ran with the filter off.");
+  if (earlier.some((e) => e === "failed")) parts.push("An earlier run's record could not be read.");
+  if (unread > 0) parts.push(`${count(unread, "older author run was", "older author runs were")} not read.`);
+  if (parts.length > 0) parts.push("The case page lists every run.");
+  return parts.join(" ");
 }

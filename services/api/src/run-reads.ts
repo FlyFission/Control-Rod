@@ -53,7 +53,8 @@ export async function runEgress(db: Db, orgId: string, packageId: string, runId:
   const d = rows[0]?.data;
   if (!d) return { recorded: false };
   return { recorded: true, egress: {
-    package: d.package, role: d.role, coverage: d.coverage, lane: d.lane, connections: d.connections, not_itemised: d.not_itemised,
+    package: d.package, role: d.role, coverage: d.coverage, lane: d.lane, connections: d.connections.map((x) => ({ host: x.host, port: x.port, decision: x.decision, bytes_sent: x.bytes_sent,
+      bytes_received: x.bytes_received, started_at: x.started_at, end: x.end })), not_itemised: d.not_itemised,
     ...(d.package_lane ? { package_lane: d.package_lane } : {}),
   } };
 }

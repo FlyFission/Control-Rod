@@ -42,6 +42,7 @@ beforeAll(async () => {
     [captureId, { id: captureId, text: "Capture fixture" }]);
   await addRun("r-intake", captureId, 0, "intake", "queued");
   await addRun("r-failed", packageId, 1, "author", "failed");
+  await addRun("r-history-extra", packageId, 0, "author", "succeeded");
   await addRun("r-check", packageId, 1, "pre-check", "succeeded");
   for (const [run, subject, revision, path, bytes, mismatched] of [
     ["r-history", packageId, 0, "src/summary.txt", Buffer.from("recorded <b>as text</b>"), false],
@@ -191,6 +192,11 @@ it("reads a run's egress record, or says there is none, in the run's own scope",
   const recorded = await get(url);
   expect(recorded.statusCode).toBe(200);
   expect(recorded.json()).toEqual({ recorded: true, egress: data });
+  // A stored connection with a field the contract does not define comes back without it.
+  await tx(harness.admin, (c) => appendEvent(c, "run.egress", "r-history-extra", { kind: "agent", id: "fake" },
+    { ...data, connections: [{ ...data.connections[0]!, path: "/secret" }] }));
+  const trimmed = await get(`${runUrl(packageId, "r-history-extra")}/egress`);
+  expect(trimmed.json().egress.connections[0]).toEqual(data.connections[0]);
   const none = await get(`${runUrl(packageId, "r-current")}/egress`);
   expect(none.statusCode).toBe(200);
   expect(none.json()).toEqual({ recorded: false });

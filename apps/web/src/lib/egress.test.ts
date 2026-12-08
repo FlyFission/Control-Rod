@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { RunEgressEvent } from "../api/types.js";
-import { EGRESS_COVERAGE, EGRESS_FILTER_OFF, EGRESS_HOSTS_SHOWN, EGRESS_NONE, egressSentences, summarizeEgress } from "./egress.js";
+import type { Run, RunEgressEvent } from "../api/types.js";
+import { EGRESS_EARLIER_RUNS_READ, EGRESS_COVERAGE, earlierClause, selectEgressRuns, EGRESS_FILTER_OFF, EGRESS_HOSTS_SHOWN, EGRESS_NONE, egressSentences, summarizeEgress } from "./egress.js";
 
 const conn = (host: string, decision: "allowed" | "refused" = "allowed") => ({
   host, port: 443, decision, bytes_sent: 0, bytes_received: 0, started_at: "2026-12-07T10:00:00Z", end: decision === "refused" ? "refused" : "completed",
@@ -46,5 +46,40 @@ describe("egress summary", () => {
     expect(egressSentences(differ).join(" ")).not.toContain("Data lane");
     expect(egressSentences(differ, true).join(" ")).toContain("daemon said internal; the package held restricted");
     expect(egressSentences(summarizeEgress(rec([], { package_lane: "internal" })), true).join(" ")).not.toContain("Data lane");
+  });
+});
+
+const author = (id: string, queued: string, role = "author") => ({ id, role, queued_at: queued }) as Run;
+
+describe("package drawer line", () => {
+  it("picks the latest author run and ignores other roles", () => {
+    const sel = selectEgressRuns([author("a", "2026-12-01T00:00:00Z"), author("c", "2026-12-03T00:00:00Z", "pre-check"), author("b", "2026-12-02T00:00:00Z")]);
+    expect(sel.latest?.id).toBe("b");
+    expect(sel.earlier.map((r) => r.id)).toEqual(["a"]);
+    expect(sel.unread).toBe(0);
+    expect(selectEgressRuns([author("a", "2026-12-01T00:00:00Z")])).toMatchObject({ earlier: [], unread: 0 });
+    expect(selectEgressRuns([]).latest).toBeUndefined();
+  });
+
+  it("reads at most the cap of earlier runs and counts the rest", () => {
+    const runs = Array.from({ length: EGRESS_EARLIER_RUNS_READ + 3 }, (_, i) => author(`r${i}`, `2026-12-0${i + 1}T00:00:00Z`));
+    const sel = selectEgressRuns(runs);
+    expect(sel.earlier).toHaveLength(EGRESS_EARLIER_RUNS_READ);
+    expect(sel.unread).toBe(2);
+    expect(earlierClause([], sel.unread)).toBe("2 older author runs were not read. The case page lists every run.");
+  });
+
+  it("adds a clause only when an earlier run connected out, ran unfiltered, or could not be read", () => {
+    expect(earlierClause([], 0)).toBe("");
+    expect(earlierClause([summarizeEgress(null), summarizeEgress(rec([conn("x.example.net", "refused")])), summarizeEgress(rec([]))], 0)).toBe("");
+    expect(earlierClause([summarizeEgress(rec([conn("a.example.com")]))], 0)).toBe("An earlier run also connected out. The case page lists every run.");
+    expect(earlierClause([summarizeEgress(rec([], { coverage: "filter-off" }))], 0)).toBe("An earlier run ran with the filter off. The case page lists every run.");
+    expect(earlierClause(["failed"], 1)).toBe("An earlier run's record could not be read. 1 older author run was not read. The case page lists every run.");
+  });
+
+  it("shows hosts that are cut or carry an IPv6 zone as plain text", () => {
+    const s = egressSentences(summarizeEgress(rec([conn("fe80::1%en0"), conn("averyveryverylonghost.example.com...[truncated]")])));
+    expect(s[0]).toContain("fe80::1%en0 (1 connection)");
+    expect(s[0]).toContain("...[truncated] (1 connection)");
   });
 });

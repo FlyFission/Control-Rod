@@ -170,6 +170,18 @@ behind (asserted by reading the process group, not by stopping it), custody is e
 load and re-claimable after release, the eighth run on a held checkout is refused, and git itself
 refuses a second worktree on one branch, so two runs can never be handed the same branch silently.
 
+Setting up a worktree on the API side follows the same rule. If the branch's worktree folder is
+still there, the API refuses, says what holds the folder, and changes nothing. If someone deleted
+that folder by hand, Git still lists it as registered. The API then removes that one stale
+registration and makes a fresh checkout of the branch at the same path. It leaves every other
+worktree's registration alone, and it never removes a registration whose folder exists. If the stale
+registration is locked, the API refuses in plain words and removes nothing; unlock it with
+`git worktree unlock` first. If a queued or running run holds that checkout, the API refuses with a
+409 naming the run and repairs nothing. Worktree creation for one repository is done one at a time,
+fetch included. That queue lives inside one API process, is keyed on the clone's real path (links are
+resolved), and covers worktree creation only: removing a worktree and the other checkout strategies
+are not queued. These cases are pinned in `services/api/test/repos-materialize.test.ts`.
+
 The review gate for overlapping work: Control Rod never merges anything. Accepted work leaves on
 its own branch as a draft pull request; when GitHub reports that branch conflicts with its base,
 the card says so in the pull request line and the person reviewing resolves the branch. Both runs'

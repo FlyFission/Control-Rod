@@ -6,7 +6,7 @@ import { isVisible } from "../lib/live.js";
 import { AgentMark } from "./AgentMark.js";
 import { RunPane, Switch, readDetail, writeDetail, type RunDetail } from "./CardTerminalRun.js";
 import { isLive, pickRun } from "./run-tail.js";
-import { AGENT_NAMES, InputTracker, ago, contextWords, echoed, liveUsage, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
+import { AGENT_NAMES, InputTracker, ago, barPieces, contextWords, echoed, liveUsage, modelName, runTokenWords, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
 import "./card-terminal.css";
 
 /**
@@ -43,6 +43,9 @@ export function CardTerminal({ packageId }: { packageId: string }) {
       return true;
     }
   });
+  const [promptOn, setPromptOn] = useState(readPrompt);
+  const [barWidth, setBarWidth] = useState(0);
+  const barRef = useRef<HTMLDivElement>(null);
   const [searching, setSearching] = useState(false);
   const [menu, setMenu] = useState<"run" | "resume" | "more" | null>(null);
   const [, tick] = useState(0);
@@ -84,6 +87,17 @@ export function CardTerminal({ packageId }: { packageId: string }) {
     refetchInterval: 5000,
   });
   const usage = useQuery({ queryKey: ["usage-limits"], queryFn: () => api.usageLimits(), enabled: live, refetchInterval: 60_000 });
+
+  // The status bar drops its lower-priority pieces as it narrows (see barPieces).
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const measure = () => setBarWidth(el.clientWidth);
+    measure();
+    const o = new ResizeObserver(measure);
+    o.observe(el);
+    return () => o.disconnect();
+  }, []);
 
   // "4m ago" stays true.
   useEffect(() => {
@@ -172,7 +186,8 @@ export function CardTerminal({ packageId }: { packageId: string }) {
 
       let opened: CardTerminalView;
       try {
-        opened = await api.openTerminal(packageId, { cols: Math.max(xterm.cols, 2), rows: Math.max(xterm.rows, 2) });
+        // The person's choice of the card prompt is read now, so it applies to the terminal that starts.
+        opened = await api.openTerminal(packageId, { cols: Math.max(xterm.cols, 2), rows: Math.max(xterm.rows, 2), prompt: readPrompt() ? "on" : "off" });
       } catch (e) {
         if (disposed) return;
         setState("failed");
@@ -340,6 +355,17 @@ export function CardTerminal({ packageId }: { packageId: string }) {
     setNote(ENDED_BY_YOU);
   };
 
+  const togglePrompt = () => {
+    const next = !promptOn;
+    setPromptOn(next);
+    try {
+      localStorage.setItem(PROMPT_KEY, next ? "on" : "off");
+    } catch {
+      /* storage off */
+    }
+    setNote(`Card prompt ${next ? "on" : "off"}. It applies to the next terminal: end this one and start again.`);
+  };
+
   const togglePin = () => {
     const next = !pinShown;
     setPinShown(next);
@@ -365,6 +391,9 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   // The frame takes the colour of the agent this terminal belongs to: the one running in it now, else
   // the card's own. A plain shell, or an agent with no colour of its own (user-named), stays neutral.
   const owner = liveAgent?.runtime ?? s?.agent?.runtime ?? null;
+  const bar = barPieces(barWidth);
+  const cardModel = modelName(s?.agent?.model);
+  const cardTokens = runTokenWords(s?.agent?.tokens);
   const tint = owner ? markOf(owner)?.color : undefined;
 
   return (
@@ -414,6 +443,9 @@ export function CardTerminal({ packageId }: { packageId: string }) {
               <button type="button" role="menuitem" onClick={() => { setMenu(null); togglePin(); }}>
                 {pinShown ? "Hide the last-sent line" : "Show the last-sent line"}
               </button>
+              <button type="button" role="menuitem" title="A short prompt with the card's branch, changes and last exit code. Your own prompt is never replaced. Applies to the next terminal." onClick={() => { setMenu(null); togglePrompt(); }}>
+                Card prompt: {promptOn ? "on" : "off"}
+              </button>
               <button type="button" role="menuitem" className="danger" onClick={() => void end()}>
                 End terminal
               </button>
@@ -453,18 +485,18 @@ export function CardTerminal({ packageId }: { packageId: string }) {
           </div>
         )}
       </div>
-      <div className="ct-status mono" aria-label="Terminal status">
+      <div className="ct-status mono" aria-label="Terminal status" ref={barRef}>
         <span className="ct-seg" data-state={state}>
           <span className="ct-dot" aria-hidden="true" />
           {state === "opening" ? "Opening" : state === "live" ? "Live" : state === "ended" ? "Ended" : "Not connected"}
         </span>
-        {term && !s?.git?.branch && (
+        {term && !s?.git?.branch && bar.folder && (
           <span className="ct-seg ct-folder" title={term.folder}>
             {term.folder.split(/[\\/]/).filter(Boolean).pop() ?? term.folder}
           </span>
         )}
         {s?.git?.branch && (
-          <span className="ct-seg" title={`${term?.folder ?? ""}\n${s.git.upstream ? `Tracking ${s.git.upstream}` : "No upstream branch"}`}>
+          <span className="ct-seg ct-branch" title={`${s.git.branch}\n${term?.folder ?? ""}\n${s.git.upstream ? `Tracking ${s.git.upstream}` : "No upstream branch"}`}>
             ⎇ {s.git.branch}
             {s.git.changed > 0 && <span className="ct-warn"> ✱{s.git.changed}</span>}
             {s.git.ahead > 0 && <span> ↑{s.git.ahead}</span>}
@@ -484,23 +516,28 @@ export function CardTerminal({ packageId }: { packageId: string }) {
           </span>
         )}
         {s?.agent && (
-          <span className="ct-seg" data-run={s.agent.status} title="The card's agent, its model, and how its latest run stands">
+          <span className="ct-seg ct-agent" data-run={s.agent.status} title="The card's agent, its model, and how its latest run stands">
             {liveAgent ? "card: " : <><AgentMark id={s.agent.runtime} name={name(s.agent.runtime)} size={14} /> </>}
             {liveAgent?.runtime === s.agent.runtime ? "" : name(s.agent.runtime)}
-            {!liveAgent && s.agent.model && <span className="muted"> · {s.agent.model}</span>}
+            {!liveAgent && cardModel && bar.model && (
+              <span className="muted ct-model" title={s.agent.model_source === "reported" ? "The model the agent reported using" : "The model this run asked for (the agent has not reported one yet)"}> · {cardModel}</span>
+            )}
+            {!liveAgent && cardTokens && bar.tokens && (
+              <span className="muted ct-tok" title={cardTokens.title}> · {cardTokens.text}</span>
+            )}
             <span className="muted">
               {liveAgent?.runtime === s.agent.runtime ? "" : " · "}
               {runWords(s.agent.role, s.agent.status)}
             </span>
           </span>
         )}
-        {use && (
+        {use && bar.usage && (
           <span className="ct-seg" data-level={use.level} title={use.resets ? `Usage window resets at ${use.resets}` : "Usage window"}>
             {use.text}
             {use.resets && <span className="muted"> · resets {use.resets}</span>}
           </span>
         )}
-        {size && <span className="ct-seg ct-size muted">{size.cols}×{size.rows}</span>}
+        {size && bar.size && <span className="ct-seg ct-size muted">{size.cols}×{size.rows}</span>}
       </div>
     </div>
   );
@@ -579,6 +616,16 @@ const PANES = [
 
 const ENDED_BY_YOU = "Terminal ended. Everything it started has stopped.";
 const PIN_KEY = "controlrod.terminal.pin";
+/** The person's choice of the card prompt, kept in this browser; applied when the next terminal starts. */
+const PROMPT_KEY = "controlrod.terminal.prompt";
+
+function readPrompt(): boolean {
+  try {
+    return localStorage.getItem(PROMPT_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
 
 /** The last line sent in a terminal, kept for this browser tab so reopening the drawer keeps it. */
 function readLast(id: string): { text: string; at: number } | null {

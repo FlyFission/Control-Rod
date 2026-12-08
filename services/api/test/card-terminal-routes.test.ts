@@ -250,8 +250,20 @@ describe("a card's own run in the status bar", () => {
     expect((await cardAgent(h.db, cardPackage))!.tokens).toEqual({ input: 25, output: 9, cached: null, cumulative: true });
   });
 
+  it("shows nothing for a Claude run that has only per-message counts: its steps repeat and cannot be added", async () => {
+    await seat("claude", "default", { events: [{ kind: "usage", input_tokens: 10, output_tokens: 5 }, { kind: "usage", input_tokens: 10, output_tokens: 5 }] });
+    expect((await cardAgent(h.db, cardPackage))!.tokens).toBeNull();
+  });
+
+  it("shows nothing for a runtime it does not know until that runtime reports a whole-run figure", async () => {
+    await seat("newcli", "default", { events: [{ kind: "usage", input_tokens: 7, output_tokens: 3 }] });
+    expect((await cardAgent(h.db, cardPackage))!.tokens).toBeNull();
+    await seat("newcli", "default", { events: [{ kind: "usage", input_tokens: 7, output_tokens: 3 }, { kind: "usage", input_tokens: 9, output_tokens: 4, cumulative: true }] });
+    expect((await cardAgent(h.db, cardPackage))!.tokens).toEqual({ input: 9, output: 4, cached: null, cumulative: true });
+  });
+
   it("reports no tokens when events were lost, because the total would be wrong", async () => {
-    await seat("claude", "default", { events: [{ kind: "usage", input_tokens: 10, output_tokens: 5 }, { kind: "dropped", dropped: 4 }] });
+    await seat("claude", "default", { events: [{ kind: "usage", input_tokens: 10, output_tokens: 5, cumulative: true }, { kind: "dropped", dropped: 4 }] });
     expect((await cardAgent(h.db, cardPackage))!.tokens).toBeNull();
   });
 

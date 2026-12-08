@@ -1,6 +1,7 @@
 // The card terminal's own logic, kept apart from the view so it can be tested: what the person last
 // typed (the pinned line at the top), and the status bar's segments (the same for every agent).
 import type { UsageProvider } from "../api/types.js";
+import { compactCount } from "./run-usage.js";
 
 /** Escape sequences in typed input: arrows, function keys, bracketed-paste markers, focus reports. */
 const ESCAPES = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|O[@-~]|[@-Z\\-_a-z])/g;
@@ -158,4 +159,34 @@ export function liveUsage(limits: readonly { name: string; used_percent: number;
     resets: w.resets_at ? new Date(w.resets_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null,
     level: used >= 100 ? "full" : used >= 80 ? "warn" : "ok",
   };
+}
+
+/** The model to show for the card's agent: what it reported or was asked for, never the word "default". */
+export function modelName(model: string | null | undefined): string | null {
+  const m = model?.trim();
+  return m && !/^(any|default)$/i.test(m) ? m : null;
+}
+
+/** The card run's tokens for the status bar ("15.5k tok", with the split on hover), or null when none were reported. */
+export function runTokenWords(t: { input: number | null; output: number | null; cached: number | null } | null | undefined): { text: string; title: string } | null {
+  if (!t || (t.input === null && t.output === null)) return null;
+  const total = (t.input ?? 0) + (t.output ?? 0);
+  const parts = [t.input !== null && `${compactCount(t.input)} in`, t.output !== null && `${compactCount(t.output)} out`, t.cached !== null && t.cached > 0 && `${compactCount(t.cached)} cached`].filter(Boolean);
+  return { text: `${compactCount(total)} tok`, title: `Tokens the agent reported for this run: ${parts.join(", ")}` };
+}
+
+/**
+ * How much of the status bar fits, from its width. Pieces give way in a fixed order as it narrows, so what
+ * matters stays whole: the size goes first, then the folder, then the usage window, then the run's token
+ * count, then its model. The state, the branch and the agent's name and run state are always kept.
+ */
+export const BAR_STEPS = ["size", "folder", "usage", "tokens", "model"] as const;
+export type BarPiece = (typeof BAR_STEPS)[number];
+/** The width below which each piece is dropped, in px (set by looking at the bar at 390 and 1440 wide). */
+const BAR_DROPS: Record<BarPiece, number> = { size: 640, folder: 560, usage: 500, tokens: 440, model: 400 };
+
+/** The pieces still shown at this width; an unmeasured bar (0) shows everything. */
+export function barPieces(width: number): Record<BarPiece, boolean> {
+  const shown = (p: BarPiece) => width <= 0 || width >= BAR_DROPS[p];
+  return { size: shown("size"), folder: shown("folder"), usage: shown("usage"), tokens: shown("tokens"), model: shown("model") };
 }

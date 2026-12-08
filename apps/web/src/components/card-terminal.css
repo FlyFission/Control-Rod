@@ -211,6 +211,20 @@
   flex: none;
 }
 
+/* What gives way first when the bar is short on room, besides the pieces barPieces drops: the branch
+   and the agent shrink with an ellipsis rather than pushing each other off (the state never shrinks). */
+.ct-branch,
+.ct-agent {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ct-branch {
+  flex-shrink: 2;
+}
+
 /* Segments give way from the right as the panel narrows: size first, then usage. */
 .ct-folder {
   flex: 0 1 auto;
@@ -267,11 +281,6 @@
   /* The panel's header takes more of a phone screen: keep the status bar above the fold. */
   .card-terminal {
     height: max(360px, calc(100dvh - 290px));
-  }
-
-  .ct-size,
-  .ct-seg[data-level] {
-    display: none;
   }
 }
 

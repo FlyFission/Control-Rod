@@ -584,3 +584,112 @@ describe("real-shaped lines in Full", () => {
     expect(log.textContent).toContain('"permissionMode": "plan"');
   });
 });
+
+describe("the status bar for the card's own run", () => {
+  const status = (agent: Record<string, unknown> | null, over: Record<string, unknown> = {}) =>
+    server.use(
+      http.get("*/terminals/:id/status", () =>
+        HttpResponse.json({ git: { branch: "cr-x", changed: 0, ahead: 0, behind: 0, upstream: null }, agent, live: null, run: [], resume: [], ...over }),
+      ),
+    );
+  const bar = async () => {
+    const el = await screen.findByLabelText("Terminal status");
+    await waitFor(() => expect(within(el).getByText("Live")).toBeTruthy());
+    return el;
+  };
+
+  it("shows the model the agent reported and its tokens, and never the word default", async () => {
+    serve([live]);
+    status({ runtime: "claude", model: "claude-opus-5-5", model_source: "reported", role: "author", status: "running", tokens: { input: 12_400, output: 3100, cached: null, cumulative: true } });
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    const el = await bar();
+    await waitFor(() => expect(within(el).getByText(/claude-opus-5-5/)).toBeTruthy());
+    expect(within(el).getByText(/Claude Code/)).toBeTruthy();
+    expect(within(el).getByText(/15\.5k tok/)).toBeTruthy();
+    expect(within(el).getByText(/author running/)).toBeTruthy();
+  });
+
+  it("shows no model when none is known, even if a server still sends the word default", async () => {
+    serve([live]);
+    status({ runtime: "claude", model: "default", role: "author", status: "running" });
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    const el = await bar();
+    await waitFor(() => expect(within(el).getByText(/author running/)).toBeTruthy());
+    expect(el.textContent).not.toMatch(/default/i);
+    expect(el.textContent).not.toMatch(/tok/);
+  });
+
+  it("gives an agent it has no table row for by its id, with the model it reported, and does not crash", async () => {
+    serve([live]);
+    status({ runtime: "newcli", model: "newcli-2.1", model_source: "reported", role: "author", status: "running", tokens: { input: 5, output: 7, cached: null, cumulative: true } });
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    const el = await bar();
+    await waitFor(() => expect(within(el).getByText(/newcli-2\.1/)).toBeTruthy());
+    expect(el.textContent).toMatch(/newcli/);
+    expect(el.textContent).toMatch(/12 tok/);
+  });
+
+  it("drops the size, folder, usage, tokens and model in that order at 390 wide, and keeps the state, branch and agent", async () => {
+    serve([live]);
+    status({ runtime: "claude", model: "claude-opus-5-5", model_source: "reported", role: "author", status: "running", tokens: { input: 12_400, output: 3100, cached: null, cumulative: true } });
+    server.use(http.get("*/usage/limits", () => HttpResponse.json({ providers: [{ id: "claude", windows: [{ id: "five_hour", window_minutes: 300, used_percent: 42, status: "ok" }] }] })));
+    const widthOf = vi.fn(() => 800);
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get() { return (this as HTMLElement).getAttribute("aria-label") === "Terminal status" ? widthOf() : 800; } });
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    const el = await bar();
+    await waitFor(() => expect(el.textContent).toMatch(/5h 42%/));
+    expect(el.textContent).toMatch(/claude-opus-5-5/);
+    expect(el.textContent).toMatch(/tok/);
+    expect(el.textContent).toMatch(/×/);
+    widthOf.mockImplementation(() => 370);
+    observers.forEach((cb) => cb());
+    await waitFor(() => expect(el.textContent).not.toMatch(/claude-opus-5-5/));
+    expect(el.textContent).not.toMatch(/tok/);
+    expect(el.textContent).not.toMatch(/5h 42%/);
+    expect(el.textContent).not.toMatch(/×/);
+    // What stays: the state, the branch, and the agent with how its run stands.
+    expect(el.textContent).toMatch(/Live/);
+    expect(el.textContent).toMatch(/cr-x/);
+    expect(el.textContent).toMatch(/Claude Code/);
+    expect(el.textContent).toMatch(/author running/);
+  });
+});
+
+describe("the card prompt choice", () => {
+  const openedWith: Record<string, unknown>[] = [];
+  beforeEach(() => {
+    openedWith.length = 0;
+    serve([done]);
+    server.use(
+      http.post("*/packages/:id/terminal", async ({ request }) => {
+        openedWith.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ id: "t1", package_id: "WP-1", folder: "/work/cr-x", running: true, exit_code: null });
+      }),
+    );
+  });
+
+  it("is on by default, and offered in the more menu", async () => {
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await waitFor(() => expect(openedWith.length).toBe(1));
+    expect(openedWith[0]).toMatchObject({ prompt: "on" });
+    await userEvent.click(await screen.findByRole("button", { name: "More" }));
+    expect(await screen.findByRole("menuitem", { name: "Card prompt: on" })).toBeTruthy();
+  });
+
+  it("is turned off from the menu, remembered, and applied when the next terminal starts", async () => {
+    const first = await renderPage(<CardTerminal packageId="WP-1" />);
+    await waitFor(() => expect(openedWith.length).toBe(1));
+    await userEvent.click(await screen.findByRole("button", { name: "More" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Card prompt: on" }));
+    expect(localStorage.getItem("controlrod.terminal.prompt")).toBe("off");
+    expect(await screen.findByText(/Card prompt off\. It applies to the next terminal/)).toBeTruthy();
+    // The terminal already running is not touched.
+    expect(openedWith.length).toBe(1);
+    first.unmount();
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await waitFor(() => expect(openedWith.length).toBe(2));
+    expect(openedWith[1]).toMatchObject({ prompt: "off" });
+    await userEvent.click(await screen.findByRole("button", { name: "More" }));
+    expect(await screen.findByRole("menuitem", { name: "Card prompt: off" })).toBeTruthy();
+  });
+});

@@ -27,7 +27,7 @@ export interface RunTokens {
   output: number | null;
   /** Input served from the agent's cache, where it reports that. */
   cached: number | null;
-  /** True when the agent reported the whole run's counts (so far) in one figure; false when these add up its steps. */
+  /** True when the agent reported the whole run's counts in one figure; false when these add up its steps. */
   cumulative: boolean;
 }
 
@@ -116,11 +116,21 @@ function realModel(m: unknown): string | null {
 }
 
 /**
- * What the run's usage events add up to, by the rule the budget record uses: where the agent reported the
- * whole run's counts (a cumulative event), the last of those; otherwise the steps' counts summed. A field
- * is reported only when every counted event carried it, and nothing at all when events were lost.
+ * Runtimes whose usage events are one count per step, so adding them up is the run's total (Codex reports
+ * one turn.completed per turn). Claude Code writes the same message's usage again for each of its content
+ * blocks, so its steps cannot be added; its total is its own closing report. The Run view applies the same
+ * rule (apps/web/src/components/run-usage.ts). A runtime not named here gets a total only from its own
+ * cumulative report.
  */
-export async function runTokens(db: Db, runId: string): Promise<RunTokens | null> {
+const STEPS_ADD_UP = new Set(["codex"]);
+
+/**
+ * The tokens a run has reported so far, or null when its events cannot give a trustworthy total: the last
+ * cumulative report where the agent made one (nothing added to it); else, for a runtime whose steps add
+ * up, the steps' sum. A field is given only when every counted event carried it, and nothing when events
+ * were lost (the same events budgets.ts settles).
+ */
+export async function runTokens(db: Db, runId: string, runtime: string): Promise<RunTokens | null> {
   const lost = await db.query("select 1 from run_events where run_id = $1 and (body->>'kind' = 'dropped' or seq > $2) limit 1", [runId, MAX_RUN_EVENTS]);
   if (lost.rowCount) return null;
   const r = await db.query<{ n: number; cum: boolean; ni: number; no: number; nk: number; i: string | null; o: string | null; k: string | null }>(
@@ -135,6 +145,7 @@ export async function runTokens(db: Db, runId: string): Promise<RunTokens | null
        from counted`, [runId]);
   const t = r.rows[0];
   if (!t || !t.n) return null;
+  if (!t.cum && !STEPS_ADD_UP.has(runtime)) return null;
   const field = (count: number, sum: string | null) => (count === t.n && sum !== null ? Number(sum) : null);
   const out = { input: field(t.ni, t.i), output: field(t.no, t.o), cached: field(t.nk, t.k), cumulative: t.cum };
   return out.input === null && out.output === null ? null : out;
@@ -156,13 +167,14 @@ export async function cardAgent(db: Db, packageId: string): Promise<CardAgent | 
   const reported = realModel(row.body.trace?.reported_model);
   const configured = realModel(row.body.runtime?.model);
   const model = reported ?? configured;
+  const runtime = runtimeName(row.body.runtime?.provider);
   return {
-    runtime: runtimeName(row.body.runtime?.provider),
+    runtime,
     model,
     model_source: reported ? "reported" : configured ? "configured" : null,
     role: row.role,
     status: row.status,
-    tokens: await runTokens(db, row.id),
+    tokens: await runTokens(db, row.id, runtime),
   };
 }
 

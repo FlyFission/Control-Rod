@@ -74,7 +74,7 @@ Antigravity (`agy`) already runs on macOS: `daemon/internal/runner/adapter_agy.g
 
 | Point | `agy` today | Gemini CLI as documented |
 | --- | --- | --- |
-| Login folder | `LoginDir` is `~/.gemini` (`adapter_agy.go:30`) | Also `~/.gemini` (settings, `.env`, trust file). The two tools share a folder name. Whether they share login files is not confirmed. |
+| Login folder | `LoginDir` is `~/.gemini` (`adapter_agy.go:31`) | Also `~/.gemini` (settings, `.env`, trust file). The two tools share a folder name. Whether they share login files is not confirmed. |
 | Headless call | `-p ... --output-format stream-json --sandbox --settings <inline> --disable-slash-commands` (`adapter_agy.go:354`) | `-p`, `-o stream-json`, `-s`. No documented inline settings flag, so config isolation may need `GEMINI_CLI_HOME` pointing at a per-run folder, which would also hide the login. |
 | Sandbox | Always on in print mode; measured on macOS with a live qualification | Opt in; the right profile (`strict-*`) is unmeasured |
 | File tools | Outside the sandbox, so fenced by `--settings` deny rules (`adapter_agy.go:25`) | Not confirmed. Possibly fenced by Policy Engine rules, which can only be loaded from user or admin locations. |
@@ -117,7 +117,7 @@ ADR: `docs/adr/0021-native-cli-sandboxes.md`.
 | Explicit write boundary | Seatbelt limits writes to the project folder | unmeasured |
 | Effective policy integrity (digest, no agent-writable inputs) | Settings files in the workspace are agent-writable unless blocked | unknown |
 | Before, not after (preflight and in-run probe) | Nothing documented | would follow the `agy` pattern |
-| Per pinned version | CLI changes often (not confirmed from changelog; not read) | needs a tested-version constant like `agyTestedVersion` (`adapter_agy.go:100`) |
+| Per pinned version | CLI changes often (not confirmed from changelog; not read) | needs a tested-version constant like `agyTestedVersion` (`adapter_agy.go:104`) |
 | Per platform | Seatbelt on macOS; containers elsewhere | macOS first, as with `agy` and Grok |
 
 ## What is unknown without running it

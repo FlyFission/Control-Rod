@@ -1,0 +1,5 @@
+M	README.md
+A	docs/adr/0026-gate-over-outside-workspaces.md
+M	docs/boundary.md
+ docs/adr/0026-gate-over-outside-workspaces.md | 67 +++++++++++++++++++++++++++
+ 1 file changed, 67 insertions(+)

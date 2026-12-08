@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { publishCheckout } from "../src/repos.js";
-import { prBody } from "../src/work.js";
+import { prBody } from "../src/work-contracts.js";
 
 /** Accepted work goes out as a draft pull request (change record pr-on-accept). */
 const g = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

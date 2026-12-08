@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { digest } from "../src/kernel.js";
-import { draftEtag, modelMismatch, overrideChallenge, publishBranchOf, recheckChallenge } from "../src/work.js";
+import { draftEtag, modelMismatch, overrideChallenge, publishBranchOf, recheckChallenge } from "../src/work-contracts.js";
 
 /**
  * Contracts a later split of work.ts must keep. HTTP and kernel-authority paths are already

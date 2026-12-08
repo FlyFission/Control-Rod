@@ -1,4 +1,5 @@
 import { MAX_RUN_EVENTS } from "./run-limits.js";
+import { draftEtag, fixScope, modelMismatch, outsideScope, prBody, publishBranchOf } from "./work-contracts.js";
 import { authorOutputIntegrity } from "./preparation/artifacts.js";
 import type { VerificationRecord } from "./preparation/types.js";
 import { prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, currentCriterionResults, criterionResultFlags, criterionResultSchemaInputs } from "./preparation/results.js";
@@ -549,31 +550,6 @@ async function wholeChangeSection(c: Tx, captureId: string | null | undefined, d
   return `## The whole change\n\nControl Rod opens the pull request from the checked-out commit plus ${named} and nothing else, so ${patches.length > 1 ? "those patches are" : "that patch is"} the complete change to the repository. Every file and line it does not touch stays exactly as it is. It touches:\n\n${list}\n\nJudge any criterion about other files or lines staying unchanged from this: it is met when the patch touches nothing beyond what the card asked for.\n`;
 }
 
-/** The union of the files a fix may change, from the findings that name any. Sorted. */
-export function fixScope(findings: Json[] | undefined): string[] {
-  const all = new Set<string>();
-  for (const f of findings ?? []) for (const p of Array.isArray(f.scope_paths) ? f.scope_paths : []) all.add(String(p));
-  return [...all].sort();
-}
-
-/** True when a changed path is one of the scope paths or sits under one as a folder. */
-function inScope(path: string, scope: string[]): boolean {
-  return scope.some((s) => path === s || path.startsWith(s.endsWith("/") ? s : `${s}/`));
-}
-
-/** Paths whose bytes differ between two output sets, including ones added or removed. Sorted. */
-export function changedPaths(before: { name: string; sha256: string }[], after: { name: string; sha256: string }[]): string[] {
-  const a = new Map(before.map((o) => [o.name, o.sha256]));
-  const b = new Map(after.map((o) => [o.name, o.sha256]));
-  const names = new Set([...a.keys(), ...b.keys()]);
-  return [...names].filter((n) => a.get(n) !== b.get(n)).sort();
-}
-
-/** Changed paths that fall outside the scope. An empty scope reports nothing: no scope was set. */
-export function outsideScope(changed: string[], scope: string[]): string[] {
-  return scope.length ? changed.filter((p) => !inScope(p, scope)) : [];
-}
-
 async function succeededAuthorRun(q: Db | Tx, id: string, rev: number, round: number) {
   const r = await q.query<{ id: string }>(
     "select id from runs where package_id = $1 and package_revision = $2 and role = 'author' and round = $3 and status = 'succeeded' order by created_at desc, id desc limit 1",
@@ -725,10 +701,6 @@ export async function packageOutput(db: Db, id: string, name: string) {
 }
 
 /** Edits a draft. Identity, revision and status are the server's, never the client's. */
-/** Strong ETag of a draft: its content digest, quoted. Any change to the draft changes it. */
-export function draftEtag(body: Json): string {
-  return `"${digest(body)}"`;
-}
 
 /**
  * Edits a draft by compare and swap: the caller sends the ETag of the draft it edited, and the edit
@@ -3201,10 +3173,6 @@ export async function overrideSubject(db: Db, packageId: string, runId: string, 
   return { digest: t.digest, revision: t.pkg.revision, reason: why };
 }
 
-export function overrideChallenge(subjectDigest: string, revision: number, runId: string, nonce: string): Uint8Array {
-  return new Uint8Array(createHash("sha256").update(`${subjectDigest}|override-independence|${revision}|${runId}|${nonce}`).digest());
-}
-
 /**
  * Step 2: the owner lets a held pre-check run on the author's provider. The kernel allows it only
  * as a signed human act with a reason, bound to the digest. Recorded with the assertion as an
@@ -3303,10 +3271,6 @@ export async function recheckSubject(db: Db, packageId: string, reason: unknown,
   if (user !== undefined) await requireAuthority(db, user, "recheck-override", needsOf(pkg.body));
   const subject = { package_id: pkg.id, package_revision: pkg.revision, deliverable_digest: current.digest, act: "recheck-override", reason: why };
   return { digest: digest(subject), revision: pkg.revision, deliverable: current.digest, reason: why, pkg };
-}
-
-export function recheckChallenge(subjectDigest: string, revision: number, deliverable: string, nonce: string): Uint8Array {
-  return new Uint8Array(createHash("sha256").update(`${subjectDigest}|recheck-override|${revision}|${deliverable}|${nonce}`).digest());
 }
 
 /**
@@ -3427,17 +3391,6 @@ export async function checkerAttempts(db: Db, packageId: string, query?: { limit
 }
 
 const SAFE_OUTPUT = /^[A-Za-z0-9._-][A-Za-z0-9._/ ()-]{0,200}$/;
-
-/**
- * A run asked for one model and the runtime said it used another. A dated variant of the
- * requested name counts as the same model. "default" asks for nothing, so nothing can differ.
- */
-export function modelMismatch(trace: Json): { requested: string; reported: string } | null {
-  const requested = String(trace?.requested_model ?? "");
-  const reported = String(trace?.reported_model ?? "");
-  if (!requested || requested === "default" || !reported) return null;
-  return reported === requested || reported.startsWith(`${requested}-`) ? null : { requested, reported };
-}
 
 /** A refusal raised while applying a completion; the run is then recorded failed with its reason. */
 class ApplyRefusal extends Error {
@@ -4069,10 +4022,6 @@ const HUMAN_ACTIONS: Record<string, Action> = {
   return: "return",
   reject: "reject",
 };
-
-export function decisionChallenge(subjectDigest: string, kind: string, revision: number, nonce: string): Uint8Array {
-  return new Uint8Array(createHash("sha256").update(`${subjectDigest}|${kind}|${revision}|${nonce}`).digest());
-}
 
 export async function decisionSubject(db: Db, id: string, kind: string, revision: number, cfg?: WorkConfig, user?: string) {
   if (!(kind in HUMAN_ACTIONS)) throw new Refusal(400, "invalid", "Unknown decision");
@@ -4807,11 +4756,6 @@ export async function checkoutsHeld(db: Db): Promise<{ run: string; path: string
   return r.rows.map((row) => ({ run: row.id, path: row.path }));
 }
 
-/** The branch only this package revision publishes to. */
-export function publishBranchOf(id: string, revision: number): string {
-  return `controlrod/${id.replace(/[^A-Za-z0-9._-]+/g, "-")}-r${revision}`;
-}
-
 /**
  * Accepted work whose pull request never got an outcome (the server stopped between the accept
  * and the push, or the last attempt failed). Run once when the server starts; no timer.
@@ -4821,26 +4765,6 @@ export async function resumePublishing(db: Db): Promise<void> {
     `select distinct on (p.id) p.id, p.revision from packages p join captures c on c.id = p.capture_id
       where c.body ? 'checkout' order by p.id, p.revision desc`);
   for (const p of r.rows) await publishAccepted(db, p.id, p.revision, true).catch(() => undefined);
-}
-
-/** The pull request's description: what the card asked for, and who checked it. */
-export function prBody(pkg: Json, ver: Json | undefined): string {
-  const criteria = Array.isArray(pkg.acceptance_criteria) ? pkg.acceptance_criteria.map((x: unknown) => `- ${String(x)}`).join("\n") : "";
-  const checker = ver?.independence?.checker_runtime;
-  const checked = ver
-    ? `Blind check: **${String(ver.outcome)}**${checker?.provider ? ` by ${String(checker.provider)}${checker.model ? ` (${String(checker.model)})` : ""}` : ""}, ${Array.isArray(ver.findings) ? ver.findings.length : 0} findings.`
-    : "No blind check on record.";
-  return [
-    `Opened by Control Rod after the card **${String(pkg.title ?? pkg.id)}** (${String(pkg.id)} r${String(pkg.revision ?? 0)}) was accepted.`,
-    "",
-    String(pkg.objective ?? ""),
-    "",
-    criteria ? `**Acceptance criteria**\n\n${criteria}` : "",
-    "",
-    checked,
-    "",
-    "This is a draft: review and merge it when you are happy.",
-  ].filter((l, i, a) => !(l === "" && a[i - 1] === "")).join("\n");
 }
 
 /** The latest pull request attempt for this revision, as the card shows it. */

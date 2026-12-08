@@ -50,6 +50,38 @@ class DistScanTests(unittest.TestCase):
         code, out = self.run_dist({"index.html": '<script src="/assets/a.js"></script>', "assets/a.css": "a{color:red}"})
         self.assertEqual(code, 0, out)
 
+    def assert_fails(self, text, expect):
+        code, out = self.run_dist({"assets/a.js": text})
+        self.assertEqual(code, 1, out)
+        self.assertIn(expect, out)
+
+    def test_lookalike_hosts_fail(self):
+        self.assert_fails('f("http://example.com.evil.test/a")', "example.com.evil.test")
+        self.assert_fails('f("https://leafletjs.com.evil.io/t.png")', "leafletjs.com.evil.io")
+        self.assert_fails('f("https://github.com/obra/superpowers-evil/x")', "superpowers-evil")
+        self.assert_fails('f("http://www.w3.org.evil.test/x")', "w3.org.evil.test")
+
+    def test_subdomain_template_fails(self):
+        self.assert_fails('L("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png")', "{s}.tile.openstreetmap.org")
+
+    def test_protocol_relative_url_fails(self):
+        self.assert_fails('f("//tile.openstreetmap.org/a.png")', "//tile.openstreetmap.org/a.png")
+        self.assert_fails("a{background:url(//fonts.example.com/x.woff2)}", "//fonts.example.com/x.woff2")
+
+    def test_comments_and_regex_slashes_are_not_urls(self):
+        code, out = self.run_dist({"a.js": "var a=1;// note about x.y\nvar b=/a//b/;"})
+        self.assertEqual(code, 0, out)
+
+    def test_template_host_fails(self):
+        self.assert_fails("fetch(`http://${h}/t/{z}.png`)", "http://${h}/t/{z}.png")
+        self.assert_fails("fetch(`http://${e}/t.png`)", "http://${e}/t.png")
+
+    def test_allowlisted_dummy_base_and_prefix_with_path_pass(self):
+        code, out = self.run_dist({"a.js": 'new URL(e,"https://x.invalid/"); new URL(e,"http://example.com");'
+                                           'f("https://react.dev/errors/418"); f("https://react.dev/errors/?args[]=1");'
+                                           "u=`http://${e}`;"})
+        self.assertEqual(code, 0, out)
+
     def test_missing_dist_is_an_error(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):

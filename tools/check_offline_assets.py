@@ -6,15 +6,16 @@ Fonts and styles must be self hosted so the app needs no third-party request
 
 Two modes: with no arguments the HTML and CSS source is scanned; with
 `--dist DIR` every built .js, .mjs, .css and .html file under DIR is scanned
-for absolute http(s) URLs.
+for absolute http(s) URLs and protocol relative `//host` URLs. Files of other
+types in DIR (images, fonts, source maps) are not scanned.
 """
 
 from __future__ import annotations
 
 import re
 import sys
-from typing import Optional
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 REMOTE = re.compile(r"""(?:https?:)?//(?!www\.w3\.org/)[a-z0-9.-]+\.[a-z]{2,}""", re.IGNORECASE)
@@ -30,10 +31,13 @@ def remote_references(text: str) -> list[str]:
     return found
 
 
-# URL prefixes that may appear in the built app because the string is never
-# fetched. Each entry says why. Add one only after checking in the bundle that
-# it is not a run-time request. A prefix is used rather than a bare host so an
-# entry for a repository link does not also excuse a request to that host.
+# URLs that may appear in the built app because the string is never fetched.
+# Each entry says why. Add one only after checking in the bundle that it is not
+# a run-time request. Prefix entries (DIST_ALLOWED_URLS) match a URL that starts
+# with the entry and then ends or continues with `/`, `?` or `#`, or any URL
+# when the entry itself ends in `/`, so `http://a.example` never excuses
+# `http://a.example.evil.test`. Exact entries (DIST_EXACT_URLS) are complete
+# strings and match only themselves.
 DIST_ALLOWED_URLS = {
     "http://www.w3.org/": "XML, SVG and XHTML namespace identifiers, compared as strings",
     "http://schemas.openxmlformats.org/": "Office Open XML namespace and relationship type names in docx-preview",
@@ -42,11 +46,6 @@ DIST_ALLOWED_URLS = {
     "http://ns.adobe.com/": "XDP, XFDF and XMP namespace identifiers in the pdf.js worker",
     "http://www.apache.org/licenses/": "licence URL in a comment",
     "http://www.mozilla.org/keymaster/": "XUL namespace used as an attribute-table key in the PDF text layer sanitizer",
-    "http://docx/": "dummy base so URL() can resolve relative paths inside a docx file, no request",
-    "http://example.com": "dummy base so URL() can validate a link inside a PDF, no request",
-    "https://foo.bar": "dummy base so URL() can parse a PDF file name, no request",
-    "https://x.invalid": "dummy base so URL() can check a markdown link, never a real host",
-    "http://${": "template that prefixes a bare host before URL.parse in pdf.js, parsing only",
     "https://${e}flow.dev/": "error help text in React Flow, shown in a message",
     "https://react.dev/errors/": "error help text built into React messages",
     "https://json-schema.org/draft/": "$schema identifier inside a bundled JSON schema, not loaded",
@@ -56,6 +55,15 @@ DIST_ALLOWED_URLS = {
     "https://github.com/wojtekmaj/react-pdf": "help link inside a react-pdf error message",
     "https://github.com/syntax-tree/hast-util-to-jsx-runtime": "source link attached to a parse error",
     "https://github.com/ionide/ionide-fsgrammar/": "link in a comment inside the F# syntax grammar",
+}
+DIST_EXACT_URLS = {
+    "http://docx/": "dummy base so URL() can resolve relative paths inside a docx file, no request",
+    "http://example.com": "dummy base so URL() can validate a link inside a PDF, no request",
+    "https://foo.bar": "dummy base so URL() can parse a PDF file name, no request",
+    "https://x.invalid": "dummy base so URL() can check a markdown link, never a real host",
+    "https://x.invalid/": "dummy base so URL() can check a markdown link, never a real host",
+    "http://${e}": "pdf.js template that adds a scheme to a bare host before URL.parse, parsing only",
+    "http://${r}": "the same pdf.js template in the PdfView chunk, parsing only",
     "https://leafletjs.com": "attribution link the user can click, not requested",
     "https://reactflow.dev/": "documentation URL passed to a logger that is an empty function in the production build",
     "https://reactflow.dev?utm_source=attribution": "attribution link the user can click, not requested",
@@ -70,15 +78,34 @@ DIST_ALLOWED_URLS = {
 }
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
 DIST_SUFFIXES = {".js", ".mjs", ".css", ".html"}
-ABSOLUTE_URL = re.compile(r"""https?://([^\s/:?#"'`\\<>()\[\]{}]+)[^\s"'`\\<>()]*""", re.IGNORECASE)
+# A host is plain characters or a `{...}` / `${...}` placeholder, so the Leaflet
+# template `https://{s}.tile.example.org/{z}/{x}/{y}.png` is seen. The `//host`
+# form (protocol relative) counts only after a quote, backtick, `(` or `=`, so
+# comments and regex literals in minified code are not read as URLs. The tail
+# stops at `(` and `)` so a call around an unquoted URL is not swallowed; none
+# of the real bundle's URLs needed them.
+URL_HOST = r"(?:[A-Za-z0-9._-]|\$?\{[^}\s]*\})+"
+ABSOLUTE_URL = re.compile(
+    r"(?:https?:(?://)|(?<=[\"'`(=])//(?=" + URL_HOST + r"\.))(" + URL_HOST + r")[^\s\"'`\\<>()]*",
+    re.IGNORECASE,
+)
+
+
+def is_allowed(url: str) -> bool:
+    if url in DIST_EXACT_URLS:
+        return True
+    for entry in DIST_ALLOWED_URLS:
+        if url.startswith(entry) and (entry.endswith("/") or len(url) == len(entry) or url[len(entry)] in "/?#"):
+            return True
+    return False
 
 
 def dist_offenders(text: str) -> list[str]:
-    """Absolute URLs in built text whose host is neither local nor allowlisted."""
+    """Absolute or protocol relative URLs in built text that are neither local nor allowlisted."""
     found = []
     for match in ABSOLUTE_URL.finditer(text):
         url = match.group(0)
-        if match.group(1).lower() in LOCAL_HOSTS or url.startswith(tuple(DIST_ALLOWED_URLS)):
+        if match.group(1).lower() in LOCAL_HOSTS or is_allowed(url):
             continue
         found.append(url)
     return found

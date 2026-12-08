@@ -902,6 +902,90 @@ if (args[0] === "repo" && args[1] === "clone") {
         });
       });
 
+      it("never removes a live dirty worktree standing at the path", async () => {
+        const ws = join(tempHome, "projects");
+        const base = join(ws, "wt");
+        gitInitRepo(base);
+        await withTestApp(async (app) => {
+          const a = await post(app, "feat/a");
+          const dirA = a.json().local_path as string;
+          writeFileSync(join(dirA, "dirty.txt"), "uncommitted\n");
+          const before = listing(base);
+          await clearStaleWorktreeRegistration({ baseCloneDir: base, workspaceRoot: ws, branch: "feat/a" } as never, dirA);
+          expect(readFileSync(join(dirA, "dirty.txt"), "utf8")).toBe("uncommitted\n");
+          expect(listing(base)).toBe(before);
+        });
+      });
+
+      it("handles two concurrent requests for a branch whose folder was deleted by hand", async () => {
+        const ws = join(tempHome, "projects");
+        const base = join(ws, "wt");
+        gitInitRepo(base);
+        await withTestApp(async (app) => {
+          const a = await post(app, "feat/a");
+          const dirA = a.json().local_path as string;
+          rmSync(dirA, { recursive: true, force: true });
+
+          const [one, two] = await Promise.all([post(app, "feat/a"), post(app, "feat/a")]);
+          expect([one.statusCode, two.statusCode].sort()).toEqual([200, 409]);
+          const refused = one.statusCode === 409 ? one : two;
+          expect(refused.json().message).toBe(`Branch feat/a is already checked out at ${dirA}. Use that checkout, or remove it first.`);
+          expect(readFileSync(join(dirA, "README.md"), "utf8")).toBe("# test\n");
+          const after = listing(base);
+          expect(after.split(`worktree ${dirA}`).length).toBe(2);
+          expect(after).not.toContain("prunable");
+        });
+      });
+
+      it("does not let a failed materialize block the next one for the same repository", async () => {
+        const ws = join(tempHome, "projects");
+        const base = join(ws, "wt");
+        gitInitRepo(base, "file:///nonexistent/remote/repo.git");
+        await withTestApp(async (app) => {
+          const failed = await post(app, "feat/a");
+          expect(failed.statusCode).toBe(400);
+          execFileSync("git", ["remote", "remove", "origin"], { cwd: base, stdio: "ignore" });
+          const ok = await post(app, "feat/a");
+          expect(ok.statusCode, ok.body).toBe(200);
+        });
+      });
+
+      it("refuses to clear another branch's stale entry when two names share one folder", async () => {
+        const ws = join(tempHome, "projects");
+        const base = join(ws, "wt");
+        gitInitRepo(base);
+        await withTestApp(async (app) => {
+          const a = await post(app, "feat/a");
+          const dirA = a.json().local_path as string;
+          rmSync(dirA, { recursive: true, force: true });
+          const before = listing(base);
+
+          const other = await post(app, "feat-a");
+          expect(other.statusCode).toBe(409);
+          expect(other.json().message).toBe(
+            `The folder ${dirA} already holds branch feat/a. Branch names that differ only in symbols share one folder. Use another branch name, or remove that checkout first.`,
+          );
+          expect(listing(base)).toBe(before);
+        });
+      });
+
+      it("refuses a branch already checked out in the base clone and creates and removes nothing", async () => {
+        const ws = join(tempHome, "projects");
+        const base = join(ws, "wt");
+        gitInitRepo(base);
+        await withTestApp(async (app) => {
+          const before = listing(base);
+          const res = await post(app, "main");
+          // Git's own refusal, shown as git-failed.
+          expect(res.statusCode).toBe(400);
+          expect(res.json().code).toBe("git-failed");
+          expect(res.json().message).toContain("already used by worktree");
+          expect(existsSync(join(ws, ".worktrees", "wt", "main"))).toBe(false);
+          expect(listing(base)).toBe(before);
+          expect(readFileSync(join(base, "README.md"), "utf8")).toBe("# test\n");
+        });
+      });
+
       it("refuses a locked stale registration in plain words and deletes nothing", async () => {
         const ws = join(tempHome, "projects");
         const base = join(ws, "wt");

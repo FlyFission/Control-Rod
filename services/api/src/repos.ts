@@ -1781,35 +1781,63 @@ export async function clearStaleWorktreeRegistration(ctx: MaterializeContext, ta
     );
   }
   if (!/^prunable/m.test(entry)) return;
+  // Branch names that differ only in symbols share one folder; never clear another branch's entry.
+  const held = /^branch refs\/heads\/(.+)$/m.exec(entry)?.[1];
+  if (held !== ctx.branch) {
+    throw new Refusal(
+      409,
+      "workspace-exists",
+      held
+        ? `The folder ${targetDir} already holds branch ${held}. Branch names that differ only in symbols share one folder. Use another branch name, or remove that checkout first.`
+        : `The folder ${targetDir} is registered with Git as a worktree that is not on ${ctx.branch}. Move it away, or use another branch name.`,
+    );
+  }
   // Checked again right before removing: the folder may have come back since the first check.
   if (pathExistsAny(targetDir)) {
     throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
   }
-  await git(["worktree", "remove", "--force", targetDir], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+  await git(["worktree", "remove", targetDir], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+}
+
+/** Worktree creation runs one at a time per base clone, so a stale-entry repair never meets another request's add. */
+const worktreeQueues = new Map<string, Promise<unknown>>();
+
+async function serializedPerBaseClone<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const previous = worktreeQueues.get(key) ?? Promise.resolve();
+  const run = previous.then(work, work);
+  const tail = run.catch(() => undefined);
+  worktreeQueues.set(key, tail);
+  try {
+    return await run;
+  } finally {
+    if (worktreeQueues.get(key) === tail) worktreeQueues.delete(key);
+  }
 }
 
 async function materializeWorktree(ctx: MaterializeContext): Promise<string> {
   await ensureBaseClone(ctx);
-  const originUrl = await getOriginRemoteUrl(ctx.baseCloneDir, ctx.workspaceRoot);
-  if (originUrl) {
-    await git(["fetch", "--prune", "origin"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
-  }
+  return serializedPerBaseClone(ctx.baseCloneDir, async () => {
+    const originUrl = await getOriginRemoteUrl(ctx.baseCloneDir, ctx.workspaceRoot);
+    if (originUrl) {
+      await git(["fetch", "--prune", "origin"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+    }
 
-  const worktreesRoot = join(ctx.workspaceRoot, ".worktrees", ctx.repoName);
-  assertContainedIn(ctx.workspaceRoot, worktreesRoot, "Worktree directory must stay inside workspace root.");
-  const targetDir = join(worktreesRoot, safeSlug(ctx.branch));
-  assertContainedIn(ctx.workspaceRoot, targetDir, "Worktree target must stay inside workspace root.");
-  if (pathExistsAny(targetDir)) {
-    throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
-  }
-  ensureDirectorySafe(worktreesRoot, "Worktree directory");
-  await clearStaleWorktreeRegistration(ctx, targetDir);
+    const worktreesRoot = join(ctx.workspaceRoot, ".worktrees", ctx.repoName);
+    assertContainedIn(ctx.workspaceRoot, worktreesRoot, "Worktree directory must stay inside workspace root.");
+    const targetDir = join(worktreesRoot, safeSlug(ctx.branch));
+    assertContainedIn(ctx.workspaceRoot, targetDir, "Worktree target must stay inside workspace root.");
+    if (pathExistsAny(targetDir)) {
+      throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
+    }
+    ensureDirectorySafe(worktreesRoot, "Worktree directory");
+    await clearStaleWorktreeRegistration(ctx, targetDir);
 
-  await checkoutOrCreateBranch(ctx.baseCloneDir, ctx.branch, ctx.workspaceRoot, {
-    baseBranch: ctx.baseBranch,
-    worktreeTargetDir: targetDir,
+    await checkoutOrCreateBranch(ctx.baseCloneDir, ctx.branch, ctx.workspaceRoot, {
+      baseBranch: ctx.baseBranch,
+      worktreeTargetDir: targetDir,
+    });
+    return targetDir;
   });
-  return targetDir;
 }
 
 /**

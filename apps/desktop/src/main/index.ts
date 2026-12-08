@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crashRecoveryAction } from "./crash-recovery.js";
+import { navigationAction, permissionAllowed } from "./navigation-policy.js";
 import { installIpcSenderGuard } from "./ipc-guard.js";
 import { DesktopLifecycle, type LifecycleState } from "./lifecycle.js";
 import { DesktopNotifier, type DesktopNotificationPayload } from "./notifications.js";
@@ -237,20 +238,18 @@ if (!gotSingleInstanceLock) {
       }
     });
 
-    win.webContents.on("will-redirect", (details) => {
-      if (isAllowedAppUrl(details.url)) return;
+    // A web page in the side panel's browser frame loads and redirects inside its frame; the whole
+    // window never leaves the app (navigation-policy.ts).
+    const guardFrameNavigation = (details: { url: string; isMainFrame: boolean; preventDefault: () => void }) => {
+      const action = navigationAction(details.url, details.isMainFrame, isAllowedAppUrl);
+      if (action === "allow") return;
       details.preventDefault();
-      if (details.isMainFrame && isExternalHttpUrl(details.url)) {
-        void shell.openExternal(details.url);
-      }
-    });
-
-    win.webContents.on("will-frame-navigate", (details) => {
-      if (isAllowedAppUrl(details.url)) return;
-      details.preventDefault();
-      if (details.isMainFrame && isExternalHttpUrl(details.url)) {
-        void shell.openExternal(details.url);
-      }
+      if (action === "open-external") void shell.openExternal(details.url);
+    };
+    win.webContents.on("will-redirect", guardFrameNavigation);
+    win.webContents.on("will-frame-navigate", guardFrameNavigation);
+    win.webContents.session.setPermissionRequestHandler((_contents, _permission, callback, details) => {
+      callback(permissionAllowed(details.isMainFrame, details.requestingUrl, isAllowedAppUrl));
     });
 
     win.webContents.on("render-process-gone", (_event, details) => {

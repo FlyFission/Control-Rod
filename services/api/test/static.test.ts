@@ -59,6 +59,9 @@ describe("built web serving", () => {
       expect(csp).toContain("object-src 'none'");
       expect(csp).toContain("base-uri 'none'");
       expect(csp).toContain("frame-ancestors 'none'");
+      // The side panel's browser frames web pages; nothing else widens.
+      expect(csp).toContain("frame-src 'self' http: https:");
+      expect(csp).toContain("connect-src 'self'");
       expect(csp).not.toMatch(/script-src[^;]*('unsafe-inline'|'unsafe-eval'|\*|https?:)/);
     }
     // The static plugin's own answer for the shell carries it too.

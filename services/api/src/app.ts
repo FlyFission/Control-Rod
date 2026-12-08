@@ -179,7 +179,9 @@ const OUTPUT_PATH = /^\/packages\/[^/?#]+\/(?:outputs\/|verification-evidence\/[
  * 'unsafe-inline'. That only styles; script-src stays 'self', which is what stops injected code.
  * Fonts may be data: URLs: a DOCX with embedded fonts is drawn with useBase64URL, so docx-preview
  * writes them into @font-face rules as data: URLs. Map tiles come from OpenStreetMap (the one
- * outside host, images only).
+ * outside host, images only). Frames may show web pages: the side panel's browser (BrowserPanel.tsx)
+ * puts a page the person opened in a sandboxed frame. A framed page runs in its own origin, never
+ * this one (the browser refuses this app's own address), and cannot navigate the app.
  */
 export const APP_CSP = [
   "default-src 'self'",
@@ -188,6 +190,7 @@ export const APP_CSP = [
   "img-src 'self' data: blob: https://*.tile.openstreetmap.org",
   "font-src 'self' data:",
   "connect-src 'self'",
+  "frame-src 'self' http: https:",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",

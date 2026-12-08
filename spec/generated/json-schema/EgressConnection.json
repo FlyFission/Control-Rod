@@ -7,7 +7,8 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 253,
-            "description": "The destination host, lowercase. A host cut to fit ends in \"...[truncated]\"."
+            "pattern": "^[a-z0-9._:%-]+(\\.\\.\\.\\[truncated\\])?$",
+            "description": "The destination host as the daemon's filter read it: lowercase letters, digits and . _ - only,\nor an IPv6 address (colons, written without brackets, with an optional %25 zone). A host cut to\nfit ends in \"...[truncated]\". Nothing else is accepted, so no control character, escape\nsequence or space reaches the record."
         },
         "port": {
             "type": "integer",
@@ -31,11 +32,13 @@
         "bytes_sent": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Bytes sent from the run to the destination. Plain HTTP counts bodies only."
         },
         "bytes_received": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Bytes received from the destination. Plain HTTP counts bodies only."
         },
         "started_at": {

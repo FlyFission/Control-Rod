@@ -2797,7 +2797,12 @@ export interface components {
          *     contract change.
          */
         "ControlRod.Records.EgressConnection": {
-            /** @description The destination host, lowercase. A host cut to fit ends in "...[truncated]". */
+            /**
+             * @description The destination host as the daemon's filter read it: lowercase letters, digits and . _ - only,
+             *     or an IPv6 address (colons, written without brackets, with an optional %25 zone). A host cut to
+             *     fit ends in "...[truncated]". Nothing else is accepted, so no control character, escape
+             *     sequence or space reaches the record.
+             */
             host: string;
             /**
              * Format: int32
@@ -3414,7 +3419,7 @@ export interface components {
              * @enum {string}
              */
             coverage: "only-proxy-honouring-programs" | "filter-off";
-            /** @description The data lane the daemon applied to the run. */
+            /** @description The data lane the daemon says was in force for the run. */
             lane: components["schemas"]["ControlRod.Records.DataLane"];
             /** @description The connections, oldest first, at most 1000. */
             connections: components["schemas"]["ControlRod.Records.EgressConnection"][];

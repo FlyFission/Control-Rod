@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { loadValidator } from "../src/schemas.js";
 import { verifyChain } from "../src/events.js";
 import { type Harness, claims, daemonHeaders, startHarness, withClaim } from "./harness.js";
 
@@ -134,5 +135,95 @@ describe("egress record", () => {
     const off = await send(id, record({ coverage: "filter-off" }));
     expect(off.json().code).toBe("egress-contradiction");
     expect(await stored(id)).toHaveLength(0);
+  });
+
+  it("refuses byte counts and not_itemised above 2^53-1, fractional, or given as a string", async () => {
+    const id = await claimed();
+    const MAX = 9007199254740991;
+    for (const field of ["bytes_sent", "bytes_received"]) {
+      for (const bad of [MAX + 2, 1e300, 1.5, "12"]) {
+        const res = await send(id, record({ connections: [conn("a.example", { [field]: bad })] }));
+        expect(res.statusCode, `${field} ${String(bad)}`).toBe(400);
+        // Numbers past 2^53-1 are already turned away by the request reader; the schema is the second wall.
+        expect(["invalid", "not-json"]).toContain(res.json().code);
+      }
+    }
+    for (const bad of [MAX + 2, 1e300, 1.5, "3"]) expect(["invalid", "not-json"], String(bad)).toContain((await send(id, record({ not_itemised: bad }))).json().code);
+    const check = loadValidator().getSchema("RunEgress.json")!;
+    expect(check(record({ not_itemised: MAX + 2 }))).toBe(false);
+    expect(check(record({ connections: [conn("a.example", { bytes_sent: 1e300 })] }))).toBe(false);
+    expect(check(record({ not_itemised: MAX }))).toBe(true);
+    expect(await stored(id)).toHaveLength(0);
+    expect((await send(id, record({ not_itemised: MAX, connections: [conn("a.example", { bytes_sent: MAX, bytes_received: MAX })] }))).statusCode).toBe(200);
+  });
+
+  it("accepts the hosts the daemon records and refuses control characters, spaces and capitals", async () => {
+    const id = await claimed();
+    for (const host of ["bad\nhost", "bad\u001b[31mhost", "bad host", "Example.com", "", "a/b", "a\u00e9.example"]) {
+      const res = await send(id, record({ connections: [conn(host)] }));
+      expect(res.statusCode, JSON.stringify(host)).toBe(400);
+      expect(res.json().code).toBe("invalid");
+    }
+    expect(await stored(id)).toHaveLength(0);
+    const good = ["api.example.com", "10.0.0.1", "::1", "2001:db8::1", "fe80::1%25en0", "my_host-1.local", "a".repeat(239) + "...[truncated]"];
+    const res = await send(id, record({ connections: good.map((x) => conn(x)) }));
+    expect(res.statusCode, res.body).toBe(200);
+  });
+
+  it("adds the package's lane from its own record, refuses one sent by the daemon, and keeps both on a mismatch", async () => {
+    const id = await claimed();
+    const sent = await send(id, record({ package_lane: "public" }));
+    expect(sent.json().code).toBe("egress-unknown-field");
+    expect(sent.json().message).toContain("package_lane");
+    // The daemon says restricted; the package record says internal. Both are stored.
+    expect((await send(id, record({ lane: "restricted" }))).statusCode).toBe(200);
+    const [ev] = await stored(id);
+    expect(ev.data).toMatchObject({ lane: "restricted", package_lane: "internal" });
+  });
+
+  it("refuses a record that contradicts itself about decision and end", async () => {
+    const id = await claimed();
+    const refusedButCompleted = await send(id, record({ connections: [conn("a.example", { decision: "refused", end: "completed" })] }));
+    expect(refusedButCompleted.json().code).toBe("egress-contradiction");
+    const allowedButRefused = await send(id, record({ connections: [conn("a.example", { decision: "allowed", end: "refused" })] }));
+    expect(allowedButRefused.json().code).toBe("egress-contradiction");
+    expect(await stored(id)).toHaveLength(0);
+  });
+
+  it("refuses an egress value that is null, a list or a string", async () => {
+    const id = await claimed();
+    for (const bad of [null, [], [record()], "none", 7]) {
+      const res = await send(id, bad);
+      expect(res.statusCode, JSON.stringify(bad)).toBe(400);
+      expect(res.json().code).toBe("invalid");
+    }
+    expect(await stored(id)).toHaveLength(0);
+  });
+
+  it("takes a resend with its keys in another order as the same record", async () => {
+    const id = await claimed();
+    const rec = record();
+    expect((await send(id, rec)).statusCode).toBe(200);
+    const reordered = { not_itemised: rec.not_itemised, connections: rec.connections.map((c) => Object.fromEntries(Object.entries(c).reverse())), lane: rec.lane, coverage: rec.coverage };
+    expect((await send(id, reordered)).statusCode).toBe(200);
+    expect(await stored(id)).toHaveLength(1);
+    // A package lane edited since does not make the same record a different one.
+    await h.admin.query("update packages set body = jsonb_set(body, '{data_lane}', '\"public\"') where id = (select package_id from runs where id = $1)", [id]);
+    expect((await send(id, rec)).statusCode).toBe(200);
+    expect(await stored(id)).toHaveLength(1);
+  });
+
+  it("refuses another run's valid claim token, a queued run and a lost run", async () => {
+    const a = await claimed();
+    const tokenA = claims.get(a)!;
+    const b = await claimed();
+    expect((await post(`/runner/runs/${b}/log`, { lines: [], egress: record() }, tokenA)).json().code).toBe("stale-claim");
+    await h.admin.query("update runs set status = 'queued' where id = $1", [b]);
+    expect((await send(b, record())).json().code).toBe("not-running");
+    await h.admin.query("update runs set status = 'lost' where id = $1", [b]);
+    const lost = await send(b, record());
+    expect(lost.statusCode).toBe(409);
+    expect(lost.json().code).toBe("not-running");
+    expect(await stored(b)).toHaveLength(0);
   });
 });

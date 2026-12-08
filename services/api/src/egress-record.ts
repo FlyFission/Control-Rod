@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Ajv2020 } from "ajv/dist/2020.js";
 import type { Tx } from "./db/index.js";
 import { appendEvent } from "./events.js";
+import { laneOf } from "./markings.js";
 import { Refusal } from "./refusal.js";
 
 /** The most connections one record lists: the daemon's own cap. Past it the daemon only counts. */
@@ -54,6 +55,15 @@ export async function recordEgress(
   if (rec.coverage === "filter-off" && (rec.connections.length > 0 || rec.not_itemised > 0)) {
     throw new Refusal(400, "egress-contradiction", "A record that says the filter was off cannot list connections");
   }
+  for (const x of rec.connections) {
+    // The filter's own refusals end "refused"; an allowed connection never does.
+    if ((x.decision === "refused") !== (x.end === "refused")) {
+      throw new Refusal(400, "egress-contradiction", `A connection to ${String(x.host).slice(0, 60)} is ${x.decision} but ends ${x.end}; a refused connection ends refused and an allowed one never does`);
+    }
+  }
+  // What the control plane held for the package now; the daemon's own lane stays beside it.
+  const packageLane = await laneOf(c, "package", row.package_id,
+    (await c.query<{ lane: unknown }>("select body->'data_lane' as lane from packages where id = $1 order by revision desc limit 1", [row.package_id])).rows[0]?.lane);
   const data = {
     package: row.package_id,
     role: row.role,
@@ -61,12 +71,15 @@ export async function recordEgress(
     lane: rec.lane,
     connections: rec.connections,
     not_itemised: rec.not_itemised,
+    ...(packageLane ? { package_lane: packageLane } : {}),
   };
   const earlier = await c.query<{ data: Json }>(
     "select body->'data' as data from events where body->>'subject' = $1 and body->>'type' = 'run.egress' order by seq limit 1", [row.id]);
   if (earlier.rows[0]) {
     // A resend after a lost answer is the same record; anything else is a second record.
-    if (isDeepStrictEqual(earlier.rows[0].data, data)) return;
+    const { package_lane: _held, ...before } = earlier.rows[0].data;
+    const { package_lane: _now, ...now } = data as Json;
+    if (isDeepStrictEqual(before, now)) return;
     throw new Refusal(409, "egress-already-recorded", "This run already has an egress record, and this one differs from it");
   }
   await appendEvent(c, "run.egress", row.id, { kind: "agent", id: row.body.agent_baseline }, data);

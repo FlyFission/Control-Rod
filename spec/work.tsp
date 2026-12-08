@@ -398,7 +398,13 @@ model NormalizedEvent {
  */
 @extension("unevaluatedProperties", false)
 model EgressConnection {
-  /** The destination host, lowercase. A host cut to fit ends in "...[truncated]". */
+  /**
+   * The destination host as the daemon's filter read it: lowercase letters, digits and . _ - only,
+   * or an IPv6 address (colons, written without brackets, with an optional %25 zone). A host cut to
+   * fit ends in "...[truncated]". Nothing else is accepted, so no control character, escape
+   * sequence or space reaches the record.
+   */
+  @pattern("^[a-z0-9._:%-]+(\\.\\.\\.\\[truncated\\])?$")
   @minLength(1)
   @maxLength(253)
   host: string;
@@ -413,10 +419,12 @@ model EgressConnection {
 
   /** Bytes sent from the run to the destination. Plain HTTP counts bodies only. */
   @minValue(0)
+  @maxValue(9007199254740991)
   bytes_sent: safeint;
 
   /** Bytes received from the destination. Plain HTTP counts bodies only. */
   @minValue(0)
+  @maxValue(9007199254740991)
   bytes_received: safeint;
 
   started_at: utcDateTime;
@@ -445,7 +453,7 @@ model RunEgress {
    */
   coverage: "only-proxy-honouring-programs" | "filter-off";
 
-  /** The data lane the daemon applied to the run. */
+  /** The data lane the daemon says was in force for the run. */
   lane: DataLane;
 
   /** The connections, oldest first, at most 1000. */
@@ -454,7 +462,27 @@ model RunEgress {
 
   /** How many more connections there were than fit in the list; they are counted, not listed. */
   @minValue(0)
+  @maxValue(9007199254740991)
   not_itemised: safeint;
+}
+
+/**
+ * The egress record as it sits on the run's event chain (run.egress): what the daemon sent, plus
+ * what the control plane adds itself. The daemon cannot set package_lane; a record that carries it
+ * is refused.
+ */
+@extension("unevaluatedProperties", false)
+model RunEgressEvent {
+  ...RunEgress;
+  package: string;
+  role: "author";
+
+  /**
+   * The data lane the control plane held for the package when the record arrived. It can differ
+   * from lane, which is the daemon's word: a lane can be edited while a run is going. Both are kept
+   * and readers compare them. Absent when the package had no lane on record.
+   */
+  package_lane?: DataLane;
 }
 
 /** How an unknown outcome was settled. */

@@ -16,7 +16,7 @@ All citations are against commit `f0e238ba0fe390bac118b98f1a4905431c03ef94` (202
 - `docs/status.md` is dated 2026-11-23 and is out of date in places. It is not used as evidence of current behaviour.
 - No number is typed by hand. Counts (lines, files, routes, kernel actions, tests) come from a command whose output is in `inputs/`. Each file there starts with the command that made it.
 - Trust-surface code (`kernel/`, `services/api/kernel/`, `daemon/internal/runner/`, `spec/`, `policies/`, `docs/adr/`) was read and cited. Nothing under those paths was edited.
-- Citations can be checked by a script: each is `path:line` or `path:line-line`, relative to the repo root.
+- Citations can be checked by a script: each is `path:line` or `path:line-line`, relative to the repo root. `inputs/check-citations.py` confirms only that each cited file exists at the pinned commit and that the line range falls inside it. It does not confirm that the cited lines say what the text claims; that was checked by hand on a sample.
 
 ## Scales
 

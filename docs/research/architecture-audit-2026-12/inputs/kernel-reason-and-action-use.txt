@@ -16,7 +16,7 @@ kernel/src/decision.rs:79:    fn undecided_requests_are_refused() {
 kernel/src/decision.rs:80:        let d = undecided();
 kernel/src/lib.rs:16:pub use decision::{Decision, ReasonCode, undecided};
 
-$ git grep -n -E "action: \"[a-z-]+\"" -- services/api/src/work.ts   (API call sites naming a kernel action; the five human actions go through HUMAN_ACTIONS at work.ts:4067-4073)
+$ git grep -n -E "action: \"[a-z-]+\"" -- services/api/src/work.ts   (API call sites naming a kernel action; the five human actions go through HUMAN_ACTIONS at services/api/src/work.ts:4067-4073)
 services/api/src/work.ts:2244:              decide({ status: pkg.status, action: "claim", actor_kind: "agent", actor_id:
 services/api/src/work.ts:3233:        action: "override-independence",
 services/api/src/work.ts:3929:  const next = kernel(decide({ status: pkg.status, action: "submit-output", actor_kind: "a

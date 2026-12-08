@@ -9,6 +9,7 @@ This is a self-check written by an AI agent from the code at commit `f0e238ba`. 
 - The three questions Task 1 left open are settled from code: E-3 (an attestation is skipped when the verdict arrives only as `verification.json`), E-2 (a server flag stands in for the kernel's "signed" fact when passkeys are off) and E-8 (author and checker on one daemon share more than the vendor-family rule).
 - Two safety rules for Safety and Material grade work are held only on the screen or only for signed decisions (E-4, E-5).
 - Several modules and folders exist with no production caller: three whole TypeScript modules, 12 of 29 workbench tables, four placeholder folders, two agent CLIs that are listed but never started (U-1 to U-5, X-1 to X-4).
+- Late additions, confirmed in code on 2026-12-07: E-9 (dependencies gate only the claim), E-10 and E-11 (presets that take a step with no person, and the author's own agent as checker under a policy), U-6 (a setting nothing reads) and U-7 (three ADR decisions with nothing in code).
 - Limits: the dead-code scans are word matches, not a type-aware analysis. They undercount dead code and can overcount (a name used through a string is missed). Nothing was run.
 
 ## How the lists were built
@@ -106,6 +107,21 @@ Things that are named, documented or built as a shell, with no working part behi
 - **Where.** The server writes `required_custody: { decisive_evidence_generated_by: "verifier", preparer_may_present: false }` into every draft (`services/api/src/work.ts:3886`). The web shows it (`apps/web/src/features/case/CasePage.tsx:358-359`). No code under `services/api/src` or `kernel/` reads it (`git grep -n "decisive_evidence_generated_by\|preparer_may_present\|required_custody" -- services/api/src kernel`: one hit, the write).
 - **Effect.** The threat model's control "decisive evidence from the verifier" (`docs/threat-model.md:27`) is a label on the card. The evidence list a checker sends has its custody fields accepted after a schema check only (`services/api/src/work.ts:3961`). When none is sent, the server writes one item that names the checker as the generator (`services/api/src/work.ts:3986-4003`).
 - Severity medium. Confidence confirmed in code. Effort M.
+
+### U-6. The "When should we check with you?" setting is stored and shown, and no decision reads it
+
+- **Where.** The setup page asks "When should we check with you?" (`apps/web/src/pages/Setup.tsx:103`). The server stores the answer as `check_in` (`services/api/src/setup.ts:25`, `:42`, `:112`). Output: `inputs/adr-code-search.txt` (the `check_in|checkIn` search): in `services/api/src`, the only hits are `setup.ts` and the workflow-spec field `checkIn` (`services/api/src/workflow-spec.ts:101`, `:579`, `:906`). `services/api/src/work.ts` has no hit, so the claim, release and decision paths do not read it.
+- **What the screen says.** Two of the three choices are marked "not built yet" (`apps/web/src/lib/agents.ts:167`, `:174`, `:187-188`; `apps/web/src/pages/AgentsRoster.tsx:85`). The default choice, "At the start and before merge", has `today: true` (`apps/web/src/lib/agents.ts:172`) and its text says cards stop "where What needs your passkey says" (`:171`). That is the signing policy (E-10), not this setting.
+- **Effect.** Choosing a different answer changes only what the page and the roster show. The screen discloses this for the two unbuilt choices. It does not say that the default choice is also a label. Not confirmed: whether the web's council-flow drawing reads it for anything beyond display (`apps/web/src/lib/councilFlow.ts:111-114`, `:281`, `:352` read it; I did not trace further).
+- Severity low. Confidence confirmed in code (for the server). Effort S (say so, or remove the question).
+
+### U-7. Three ADR decisions name parts that are not in the code
+
+- **What the ADRs say.** ADR 0007: durable workflows run on DBOS (`docs/adr/0007-workflows-dbos.md:7`). ADR 0012: the daemon loads the kernel through wazero (`docs/adr/0012-run-daemon-go.md:7`, `:10`, `:13`). ADR 0006: row-level security on `org_id` with a forced policy (`docs/adr/0006-postgres-everywhere.md:7`). All three are "Accepted" (`inputs/adr-status.txt`).
+- **What the code has.** A search of `services`, `daemon`, `apps`, `kernel`, `spec`, `package.json` and `pnpm-lock.yaml` for `dbos` finds nothing. A search of `daemon`, `services`, `kernel` and `apps` for `wazero` finds nothing. A search of `services`, `daemon` and `kernel` for "row level security", "force row", `pg_has_role` and `app.org_id` finds nothing (`inputs/adr-code-search.txt`). The only code mentions are red-team case text in `tests/redteam/catalog.yaml:94` and `:141`.
+- **What stands in.** The daemon does not load the kernel. It has its own Go family check (D-3). Organization separation is by application code and by the separate writer login (`services/api/src/db/migrations/011-roles.ts:19-21`), not by row-level security. Workflows in the code are the workflow-spec and routes files (`services/api/src/workflow-spec.ts`, `services/api/src/workflow-routes.ts`), not a DBOS runtime. I did not read those files in full to say what they do.
+- **Limit.** A word search of tracked files. A dependency under another name, or a policy written in a migration with other words, would be missed. I read `011-roles.ts` and no other migration for this.
+- Severity medium (accepted decisions describe controls that are not there; the same kind of gap as U-1). Confidence confirmed in code for the searches, likely for the reading. Effort S to say so in the ADR index (a trust surface, proposed only), M to build.
 
 ## List 3. Dead or stub paths
 
@@ -207,6 +223,30 @@ A rule enforced on one path and not on another.
 - **Shared.** The same machine and the same OS user: the checker root is keyed by the user id only (`daemon/internal/runner/checker.go:248`). For Claude and Codex, `HOME` is unchanged, so the real login folders are read by absolute path (`daemon/internal/runner/checker.go:239-241`; `RunHome` is set only for Antigravity and Grok, `daemon/internal/runner/runtime.go:410-411`). The daemon's token and signing key sit in its home (`docs/daemon.md:142`); runs are denied that folder (`daemon/internal/runner/sandbox.go:135-136`). Several jobs run at once (`daemon/cmd/controlrod/main.go:86`, default 3; `daemon/internal/runner/daemon.go:312`).
 - **Not confirmed.** Whether one run can read another run's folder under `/var/tmp` on macOS when two runs overlap. I read the profile tests (`daemon/internal/runner/checker_test.go:394`, `:452`) and not the profile text. Separation of author and checker is by vendor family and per-run folder, not by machine.
 - Severity medium. Confidence likely. Effort L to separate by machine, S to say so plainly.
+
+### E-9. Package dependencies gate only a daemon's claim of a queued author run
+
+- **Code.** `dependenciesReady` says a package may start when every package it depends on is accepted (`services/api/src/work.ts:1083-1095`). It is used in three places: the markings object list (`services/api/src/work.ts:342`), the files copied into a job (`:1802`) and the claim gate, which applies only to an author run on a package in `released` (`:2082-2085`). A package already `in-work` skips the gate (`:2085`). Output: `inputs/adr-code-search.txt`.
+- **Not checked.** Release and accept go through `decideTx` (`services/api/src/work.ts:4232-4290`), which does not call it. The kernel's request has no dependency field, and a search of `kernel/src` for "depend" finds only "independence" wording (`kernel/src/decision.rs:24`, `kernel/src/transition.rs:12-13`, `:20`, `:68`). So a person can release or accept a package whose upstream package is not accepted.
+- **What the person sees.** The wait is drawn only in the office figures view: a queued author run on a released package, with the unaccepted dependencies named (`services/api/src/figures.ts:214-216`, `:386-387`). I searched `apps/web/src` for the wait text and did not read every page; not confirmed that no other screen shows it.
+- **Test.** Not looked for. Not confirmed.
+- Severity low. Confidence confirmed in code. Effort S to M (decide whether release or accept should refuse).
+
+### E-10. Two signing presets take a step with no person (by design, and written in the README)
+
+- **Code.** The presets are `light` (release and accept `auto`), `balanced` (release `auto`, accept `passkey`) and `everything` (`services/api/src/signing-policy.ts:43-47`). `balanced` is the preset the create form offers (`:57`). At intake, `autoDecide(.., "release")` runs for each new draft (`services/api/src/work.ts:3908-3911`). After a passing pre-check, `autoDecide(.., "accept")` runs (`:4061-4062`). `autoDecide` does nothing unless the governing policy sets that step to `auto` (`:4201-4205`), and then calls `decideTx` as a `system` actor (`:4222`), which the kernel treats as covered by a signed policy (`:4250`, `:4283`).
+- **Limits on it.** A policy covers only routine work: not Nuclear-grade, not safety or other high-consequence work, and only on the public and internal lanes (`services/api/src/signing-policy.ts:19-22`, `:127-141`). The policy is signed by the owner once with a passkey (`:11-13`), even with passkeys off (E-1, `services/api/src/admin.ts:481`, `:543`, `:578`). It stops applying when that passkey is revoked (`services/api/src/work.ts:4256-4257`).
+- **What the documents say.** `README.md:30` states both: under Balanced a card starts on its own, and under Light a pass is accepted on its own, without a passkey.
+- **Why it is listed.** A package can pass from intake to accepted with no person acting on that package, under Light. The record carries the policy copy (`services/api/src/work.ts:4288-4290`). See E-11 for the part the README does not state.
+- Severity low (disclosed, owner-chosen, scoped). Confidence confirmed in code. Effort S (none needed beyond E-11).
+
+### E-11. Under a policy that releases on its own, the author's own agent may be the checker
+
+- **Code.** `policySameAgentCheck` returns the project's own signed policy when the card is not high-consequence and `policyReleasesNow` is true, which needs release set to `auto` (`services/api/src/work.ts:3062-3073`, `services/api/src/signing-policy.ts:195-199`). At claim, if the owner's chosen checker is the author's runtime and that policy exists, `pickChecker` honours it (`services/api/src/work.ts:938-942`, `:2159-2160`). At completion, `owner_override_verified` is sent to the kernel as `Boolean(override) || samePolicy !== null` (`:3970`, `:4033`), so the kernel's different-family rule is met by a server-computed flag (compare E-2). The record still says the runtime was shared and names the policy (`:3968-3969`).
+- **Effect.** Under Light, release and accept are both `auto` (E-10) and the checker may be the author's own agent. A routine package can then pass with no person and no check by a different vendor. Under Balanced the same-agent check is possible too (release is `auto`), and a person still signs the accept.
+- **What the documents say.** `docs/threat-model.md:27` says the verifier baseline must differ from the author. `README.md:136` calls the cross-vendor blind check "On by default". I found no statement in `README.md`, `docs/getting-started.md` or `docs/threat-model.md` that a signed policy can lift it (searched for "own vendor", "same vendor", "same agent"). The UI text in `apps/web/src/lib/councilFlow.ts:250` ("Never ... own vendor") was not read for whether it covers this.
+- **Test.** Not looked for. Not confirmed. Not run.
+- Severity medium. Confidence confirmed in code. Effort S to say so, M to refuse it under `auto` accept.
 
 ## List 5. Web and API mismatches
 

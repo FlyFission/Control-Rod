@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import type { Db } from "./db/index.js";
 import { type AgentSession, liveAgentSession } from "./agent-sessions.js";
 import { type RepoCommand, detectRepoCommands } from "./repo-commands.js";
+import { MAX_RUN_EVENTS } from "./run-limits.js";
 
 const run = promisify(execFile);
 
@@ -20,12 +21,27 @@ export interface GitStatus {
   upstream: string | null;
 }
 
+/** Tokens the card's newest run reported, as its agent counted them (never an estimate). */
+export interface RunTokens {
+  input: number | null;
+  output: number | null;
+  /** Input served from the agent's cache, where it reports that. */
+  cached: number | null;
+  /** True when the agent reported the whole run's counts in one figure; false when these add up its steps. */
+  cumulative: boolean;
+}
+
 export interface CardAgent {
   /** claude, codex, agy, grok, opencode, or another runtime's name. */
   runtime: string;
+  /** The model the agent reported using, else the one asked for; null when neither is known (never "default"). */
   model: string | null;
+  /** Where the model came from: "reported" (the agent's own report, kept when the run finished), "log" (named in the first lines of a live run's stored log) or "configured" (what was asked for). */
+  model_source: "reported" | "log" | "configured" | null;
   role: string;
   status: string;
+  /** Tokens used by the run so far, or null when it reported none (or events were lost, so a total would be wrong). */
+  tokens: RunTokens | null;
 }
 
 export interface TerminalAction {
@@ -92,18 +108,121 @@ function runtimeName(provider: unknown): string {
   return p;
 }
 
-/** The card's newest run that an agent was seated for: who, which model, and how it stands. */
+/** A model name worth showing: not the placeholders a run carries when no model was named. */
+function realModel(m: unknown): string | null {
+  if (typeof m !== "string") return null;
+  const t = m.trim();
+  return t && !/^(any|default)$/i.test(t) ? t : null;
+}
+
+/**
+ * Runtimes whose usage events are one count per step, so adding them up is the run's total (Codex reports
+ * one turn.completed per turn). Claude Code writes the same message's usage again for each of its content
+ * blocks, so its steps cannot be added; its total is its own closing report. The Run view applies the same
+ * rule (apps/web/src/components/run-usage.ts). A runtime not named here gets a total only from its own
+ * cumulative report.
+ */
+const STEPS_ADD_UP = new Set(["codex"]);
+
+/**
+ * The tokens a run has reported so far, or null when its events cannot give a trustworthy total: the last
+ * cumulative report where the agent made one (nothing added to it); else, for a runtime whose steps add
+ * up, the steps' sum. A field is given only when every counted event carried it, and nothing when events
+ * were lost (the same events budgets.ts settles).
+ */
+export async function runTokens(db: Db, runId: string, runtime: string): Promise<RunTokens | null> {
+  const lost = await db.query("select 1 from run_events where run_id = $1 and (body->>'kind' = 'dropped' or seq > $2) limit 1", [runId, MAX_RUN_EVENTS]);
+  if (lost.rowCount) return null;
+  const r = await db.query<{ n: number; cum: boolean; ni: number; no: number; nk: number; i: string | null; o: string | null; k: string | null }>(
+    `with usage as (select seq, body from run_events where run_id = $1 and body->>'kind' = 'usage'),
+          counted as (
+            select body, true as cum from usage where (body->>'cumulative')::boolean is true and seq = (select max(seq) from usage where (body->>'cumulative')::boolean is true)
+            union all
+            select body, false as cum from usage where not exists (select 1 from usage where (body->>'cumulative')::boolean is true))
+     select count(*)::int as n, coalesce(bool_or(cum), false) as cum,
+            count(body->'input_tokens')::int as ni, count(body->'output_tokens')::int as no, count(body->'cached_tokens')::int as nk,
+            sum((body->>'input_tokens')::numeric)::text as i, sum((body->>'output_tokens')::numeric)::text as o, sum((body->>'cached_tokens')::numeric)::text as k
+       from counted`, [runId]);
+  const t = r.rows[0];
+  if (!t || !t.n) return null;
+  if (!t.cum && !STEPS_ADD_UP.has(runtime)) return null;
+  const field = (count: number, sum: string | null) => (count === t.n && sum !== null ? Number(sum) : null);
+  const out = { input: field(t.ni, t.i), output: field(t.no, t.o), cached: field(t.nk, t.k), cumulative: t.cum };
+  return out.input === null && out.output === null ? null : out;
+}
+
+/** How many stored log lines are read to find a live run's model (never the whole log). */
+const LOG_HEAD_LINES = 60;
+/** A log line longer than this is skipped without parsing. */
+const LOG_LINE_MAX = 64 * 1024;
+const logModels = new Map<string, string>();
+const LOG_MODELS_MAX = 200;
+
+/**
+ * The model a live run's agent has named, from the first lines of its stored log: the first line that is a
+ * JSON object with a non-empty string `model` at the top level or at `message.model`. The rule names no
+ * agent: a stream that never names its model, or whose first lines were trimmed away, gives null. Found
+ * answers are kept per run for the life of the process (a small bounded map).
+ */
+export async function liveRunModel(db: Db, runId: string): Promise<string | null> {
+  const hit = logModels.get(runId);
+  if (hit) return hit;
+  const r = await db.query<{ head: string[] | null }>(`select log[1:${LOG_HEAD_LINES}] as head from runs where id = $1`, [runId]);
+  const found = modelFromLines(r.rows[0]?.head ?? []);
+  if (found) {
+    if (logModels.size >= LOG_MODELS_MAX) logModels.delete(logModels.keys().next().value!);
+    logModels.set(runId, found);
+  }
+  return found;
+}
+
+export function modelFromLines(lines: readonly string[]): string | null {
+  for (const line of lines) {
+    if (line.length > LOG_LINE_MAX || !line.startsWith("{")) continue;
+    let v: unknown;
+    try {
+      v = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof v !== "object" || v === null || Array.isArray(v)) continue;
+    const top = (v as { model?: unknown }).model;
+    const nested = ((v as { message?: unknown }).message as { model?: unknown } | null | undefined)?.model;
+    const m = [top, nested].find((x): x is string => typeof x === "string" && x.trim() !== "");
+    // Kept to a short run of plain characters, as the daemon keeps a reported model.
+    const clean = m?.replace(/[^A-Za-z0-9._:/@-]/g, "").slice(0, 200);
+    if (clean) return clean;
+  }
+  return null;
+}
+
+/** The card's newest run that an agent was seated for: who, which model, how it stands, and what it has used. */
 export async function cardAgent(db: Db, packageId: string): Promise<CardAgent | null> {
-  const r = await db.query<{ role: string; status: string; body: { runtime?: { provider?: string; model?: string } } }>(
-    `select role, status, body from runs
+  const r = await db.query<{ id: string; role: string; status: string; body: { runtime?: { provider?: string; model?: string }; trace?: { reported_model?: unknown } } }>(
+    `select id, role, status, body from runs
       where package_id = $1 and coalesce(body->'runtime'->>'provider', 'any') <> 'any'
       order by created_at desc, id desc limit 1`,
     [packageId],
   );
   const row = r.rows[0];
   if (!row) return null;
-  const model = row.body.runtime?.model;
-  return { runtime: runtimeName(row.body.runtime?.provider), model: model && model !== "any" ? model : null, role: row.role, status: row.status };
+  // The daemon reads the real model from the agent's own stream and reports it in the run's trace when the
+  // run finishes (daemon/internal/runner types.go ReportedModel; work.ts keeps it as trace.reported_model).
+  // Until then only the model asked for is on the run, and "default" there means none was named.
+  const reported = realModel(row.body.trace?.reported_model);
+  const configured = realModel(row.body.runtime?.model);
+  // A live run has no trace yet, but its agent has usually named its model in the first lines it wrote.
+  const fromLog = !reported && row.status === "running" ? realModel(await liveRunModel(db, row.id)) : null;
+  const model = reported ?? fromLog ?? configured;
+  const runtime = runtimeName(row.body.runtime?.provider);
+  return {
+    runtime,
+    model,
+    model_source: reported ? "reported" : fromLog ? "log" : configured ? "configured" : null,
+    role: row.role,
+    status: row.status,
+    tokens: await runTokens(db, row.id, runtime),
+  };
 }
 
 const pathCache = new Map<string, { at: number; found: boolean }>();

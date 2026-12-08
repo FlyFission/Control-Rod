@@ -75,7 +75,16 @@ export interface CardTerminalAction {
 }
 export interface CardTerminalStatus {
   git: { branch: string | null; changed: number; ahead: number; behind: number; upstream: string | null } | null;
-  agent: { runtime: string; model: string | null; role: string; status: string } | null;
+  agent: {
+    runtime: string;
+    /** The model the agent reported (else the one asked for); null when neither is known. Never "default". */
+    model: string | null;
+    model_source?: "reported" | "log" | "configured" | null;
+    role: string;
+    status: string;
+    /** What the run's agent reported using so far: only given when it can be added up honestly. */
+    tokens?: { input: number | null; output: number | null; cached: number | null; cumulative: boolean } | null;
+  } | null;
   live: {
     runtime: string;
     model: string | null;
@@ -412,7 +421,7 @@ export const api = {
   /** The card terminal (a live shell in the card's own folder): opens it, or returns the one already running. */
   /** Whether the card has a folder a terminal can open in, and the person's terminal there. */
   terminalFor: (packageId: string) => call<{ folder: string | null; terminal: CardTerminalView | null; reason?: string }>("GET", `/packages/${enc(packageId)}/terminal`),
-  openTerminal: (packageId: string, size: { cols: number; rows: number }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
+  openTerminal: (packageId: string, size: { cols: number; rows: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
   terminalInput: (id: string, data: string) => call<void>("POST", `/terminals/${enc(id)}/input`, { data }),
   terminalResize: (id: string, size: { cols: number; rows: number }) => call<void>("POST", `/terminals/${enc(id)}/resize`, size),
   closeTerminal: (id: string) => call<void>("DELETE", `/terminals/${enc(id)}`),

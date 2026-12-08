@@ -104,7 +104,7 @@ function script() {
 
 const TERMINAL_STATUS = {
   git: { branch: "cr-controller-patch", changed: 3, ahead: 1, behind: 0, upstream: "origin/main" },
-  agent: { runtime: "claude", model: "claude-opus-5-5", role: "author", status: "running" },
+  agent: { runtime: "claude", model: "claude-opus-5-5", model_source: "reported", role: "author", status: "running", tokens: { input: 12_400, output: 3100, cached: null, cumulative: true } },
   live: null,
   run: [{ id: "checks", label: "Run the checks", command: "pnpm test" }],
   resume: [],
@@ -117,13 +117,20 @@ interface Mock {
   errors: string[];
 }
 
-async function mockApp(page: Page): Promise<Mock> {
+/**
+ * What the shell prints on screen in the browser. RUN_VIEW_SHELL_CAPTURE names a file holding the real
+ * output of a real shell with the card prompt (see the research folder's capture script); without it the
+ * screen shows a stand-in with the plain stock prompt.
+ */
+const STOCK_SHELL = "\u001b[32mben@studio\u001b[0m cr-controller-patch % ls\r\nREADME.md  package.json  src  tests\r\n\u001b[32mben@studio\u001b[0m cr-controller-patch % git status -sb\r\n## cr-controller-patch...origin/main [ahead 1]\r\n M src/controller.ts\r\n\u001b[32mben@studio\u001b[0m cr-controller-patch % ";
+
+async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
   const mock: Mock = { ...script(), resizes: 0, errors: [] };
   page.on("console", (m) => {
     if (m.type() === "error") mock.errors.push(m.text());
   });
   page.on("pageerror", (e) => mock.errors.push(String(e)));
-  await page.addInitScript(() => {
+  await page.addInitScript((shell: string) => {
     window.localStorage.setItem("cr.look", "a");
     window.localStorage.setItem("cr.mode", "capital-projects");
     // The event stream opens and stays quiet; a card terminal's stream prints a few lines of shell.
@@ -137,8 +144,7 @@ async function mockApp(page: Page): Promise<Mock> {
           this.emit(new Event("open"));
           this.onopen?.();
           if (url.includes("/terminals/")) {
-            const text = "\u001b[32mben@studio\u001b[0m cr-controller-patch % ls\r\nREADME.md  package.json  src  tests\r\n\u001b[32mben@studio\u001b[0m cr-controller-patch % git status -sb\r\n## cr-controller-patch...origin/main [ahead 1]\r\n M src/controller.ts\r\n\u001b[32mben@studio\u001b[0m cr-controller-patch % ";
-            this.emit(new MessageEvent("out", { data: btoa(text) }));
+            this.emit(new MessageEvent("out", { data: btoa(unescape(encodeURIComponent(shell))) }));
           }
         }, 30);
       }
@@ -151,7 +157,7 @@ async function mockApp(page: Page): Promise<Mock> {
       close() {}
     }
     Object.defineProperty(window, "EventSource", { value: Source, configurable: true });
-  });
+  }, shellText);
   const ok = (json: unknown) => ({ json });
   await page.route("**/workspace/projects", (r) => r.fulfill(ok([])));
   await page.route("**/workspace/projects/archived", (r) => r.fulfill(ok([])));
@@ -188,7 +194,7 @@ async function mockApp(page: Page): Promise<Mock> {
   await page.route("**/scrams", (r) => r.fulfill(ok({ scrams: [] })));
   await page.route("**/subscriptions", (r) => r.fulfill(ok({ reported: true, platform: "darwin", probes: [], checkers: [], tiers: [], local_rule: "", pins: [] })));
   await page.route("**/update-notice", (r) => r.fulfill(ok(null)));
-  await page.route("**/usage/limits", (r) => r.fulfill(ok({ providers: [] })));
+  await page.route("**/usage/limits", (r) => r.fulfill(ok({ providers: [{ id: "claude", source: "oauth", windows: [{ id: "five_hour", window_minutes: 300, used_percent: 42, resets_at: new Date(Date.now() + 3_600_000).toISOString(), status: "ok" }] }] })));
   return mock;
 }
 
@@ -451,4 +457,86 @@ test("the browser keeps nothing of a no-store log: a plain fetch never sends a v
   } finally {
     server.close();
   }
+});
+
+/** Every piece of the status bar that is shown, with whether its text fits whole. */
+const barState = (page: Page) =>
+  page.getByLabel("Terminal status").evaluate((bar) => ({
+    fits: bar.scrollWidth <= bar.clientWidth + 1,
+    text: bar.textContent ?? "",
+    clipped: [...bar.querySelectorAll<HTMLElement>(".ct-seg")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
+  }));
+
+test("the status bar shows the card run's model, tokens and usage wide, and sheds them in order on a phone", async ({ page }) => {
+  const mock = await mockApp(page);
+  await openTerminal(page, "Controller patch");
+  const bar = page.getByLabel("Terminal status");
+  await expect(bar).toContainText("claude-opus-5-5");
+  await expect(bar).toContainText("15.5k tok");
+  await expect(bar).toContainText("author running");
+  await expect(bar).toContainText("5h 42%");
+  expect(await barState(page)).toMatchObject({ fits: true, clipped: [] });
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await expect(page.locator(".xterm-rows")).toContainText("README.md");
+  await page.waitForTimeout(300);
+  await shot(page, "status-bar", 1440);
+
+  // Phone: the agent's name stays whole, and what gives way gives way in the stated order.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(bar).not.toContainText("5h 42%");
+  const phone = await barState(page);
+  expect(phone.fits).toBe(true);
+  // Only the branch's name may be cut (with an ellipsis, its changes marker kept); the agent never is.
+  expect(phone.clipped.filter((t) => !t!.includes("⎇"))).toEqual([]);
+  expect(await page.locator(".ct-agent").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  // The branch keeps a readable part of its name, not just the marker.
+  expect(await page.locator(".ct-bname").evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(60);
+  for (const kept of ["Live", "⎇", "✱3", "↑1", "Claude Code", "running"]) expect(phone.text).toContain(kept);
+  for (const gone of ["5h 42%", "15.5k tok", "claude-opus-5-5", "×"]) expect(phone.text).not.toContain(gone);
+  await page.waitForTimeout(600);
+  await shot(page, "status-bar", 390);
+
+  // In between, the pieces leave one at a time and only in the stated order: size, usage, tokens, model
+  // (so a piece is never shown while one that goes before it is gone), and none comes back as it narrows.
+  const seen: { room: number; code: string }[] = [];
+  for (const width of [1600, 1440, 1200, 1000, 900, 800, 700, 600, 520, 470, 430, 410, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.waitForTimeout(600);
+    const t = (await barState(page)).text;
+    const room = await page.getByLabel("Terminal status").evaluate((b) => b.clientWidth);
+    seen.push({ room, code: ["×", "5h 42%", "tok", "claude-opus"].map((p) => (t.includes(p) ? "1" : "0")).join("") });
+  }
+  // Judged by the bar's own width: the panel around it is not a straight line of the window's width.
+  seen.sort((a, b) => b.room - a.room);
+  const where = seen.map((s) => `${s.room}px=${s.code}`).join(" ");
+  for (const { code } of seen) expect(code, where).toMatch(/^(1111|0111|0011|0001|0000)$/);
+  const present = seen.map((s) => s.code.split("").filter((x) => x === "1").length);
+  expect(present, where).toEqual([...present].sort((a, b) => b - a));
+  expect(seen.at(-1)!.code, where).toBe("0000");
+  expect(mock.errors).toEqual([]);
+});
+
+test("shows the card prompt in a real shell's own output", async ({ page }) => {
+  const capture = process.env["RUN_VIEW_SHELL_CAPTURE"];
+  test.skip(!capture, "needs RUN_VIEW_SHELL_CAPTURE: the bytes of a real zsh with the card prompt");
+  const { readFileSync } = await import("node:fs");
+  const mock = await mockApp(page, readFileSync(capture!, "utf8"));
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await expect(page.locator(".xterm-rows")).toContainText("❯");
+  await shot(page, "shell-prompt", 1440);
+  expect(mock.errors).toEqual([]);
+});
+
+test("the more menu offers the card prompt choice", async ({ page }) => {
+  const mock = await mockApp(page);
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await page.getByTestId("side").getByRole("button", { name: "More", exact: true }).click();
+  const item = page.getByRole("menuitem", { name: "Card prompt: on" });
+  await expect(item).toBeVisible();
+  await shot(page, "menu-card-prompt", 1440);
+  await item.click();
+  await expect(page.getByText(/Card prompt off\. It applies to the next terminal/)).toBeVisible();
+  expect(mock.errors).toEqual([]);
 });

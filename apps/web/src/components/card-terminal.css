@@ -211,6 +211,26 @@
   flex: none;
 }
 
+/* When even the pieces barPieces can drop are gone, the branch name is cut with an ellipsis (its changes
+   marker stays whole, and the full name is on hover). The state and the agent never shrink. */
+.ct-branch {
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: 0.35em;
+  min-width: 0;
+}
+
+.ct-bname {
+  /* Never squeezed to nothing: about this much of the name always shows. */
+  min-width: 9ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ct-branch > :not(.ct-bname) {
+  flex: none;
+}
+
 /* Segments give way from the right as the panel narrows: size first, then usage. */
 .ct-folder {
   flex: 0 1 auto;
@@ -267,11 +287,6 @@
   /* The panel's header takes more of a phone screen: keep the status bar above the fold. */
   .card-terminal {
     height: max(360px, calc(100dvh - 290px));
-  }
-
-  .ct-size,
-  .ct-seg[data-level] {
-    display: none;
   }
 }
 

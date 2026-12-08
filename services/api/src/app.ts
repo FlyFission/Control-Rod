@@ -1091,12 +1091,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // daemon's token is refused by person(). Every terminal belongs to the person who opened it.
   const terminals = opts.cardTerminals ?? new CardTerminals();
   app.addHook("onClose", async () => terminals.closeAll());
-  app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown } | undefined }>("/packages/:id/terminal", async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown; prompt?: unknown } | undefined }>("/packages/:id/terminal", async (req, reply) => {
     const user = await person(req);
     const caller = await callerFor(db, user);
     const folder = await cardFolder(db, caller.orgId, req.params.id);
     const size = terminalSize(req.body?.cols, req.body?.rows, { cols: 80, rows: 24 });
-    return reply.code(201).send(terminals.open(user, req.params.id, folder, size));
+    // The person's choice of the card prompt, from the terminal's menu: "off" turns it off for this terminal.
+    // Anything else (or nothing) leaves it as the server has it. (These terminal routes are not in spec/.)
+    return reply.code(201).send(terminals.open(user, req.params.id, folder, size, req.body?.prompt !== "off"));
   });
   /** Whether the card has a folder a terminal can open in, and the person's terminal there if one runs. */
   app.get<{ Params: { id: string } }>("/packages/:id/terminal", async (req) => {

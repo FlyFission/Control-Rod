@@ -21,6 +21,7 @@ import type { GithubIssue, IssueImport, LocalRepo, PromptRequest, PromptResult, 
   PersonVerificationEntry,
   Run,
   ActiveRunSummary,
+  RunEgressEvent,
   RunOutput,
   RunOutputPreview,
   RuntimeStatus,
@@ -304,6 +305,8 @@ export const api = {
   updatePackage: (pkg: WorkPackage, etag: string) => callTagged<WorkPackage>("PUT", `/packages/${enc(pkg.id)}`, pkg, { "if-match": etag }),
   activeRuns: () => call<ActiveRunSummary[]>("GET", "/runs/active"),
   exactRun: (id: string, runId: string) => call<Run>("GET", `/packages/${enc(id)}/runs/${enc(runId)}`),
+  runEgress: (id: string, runId: string) =>
+    call<{ recorded: boolean; egress?: RunEgressEvent }>("GET", `/packages/${enc(id)}/runs/${enc(runId)}/egress`),
   runOutputs: (id: string, runId: string, after = "") => call<RunOutput[]>("GET", `/packages/${enc(id)}/runs/${enc(runId)}/outputs${after ? `?after=${enc(after)}` : ""}`),
   runOutputPreview: (id: string, runId: string, path: string) =>
     call<RunOutputPreview>("GET", `/packages/${enc(id)}/runs/${enc(runId)}/outputs/preview?path=${enc(path)}`),

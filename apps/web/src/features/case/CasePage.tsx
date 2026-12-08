@@ -13,6 +13,7 @@ import { isVisible } from "../../lib/live.js";
 import { shortDigest } from "../../lib/format.js";
 import { type Presentation, TIER_LABEL, presentation } from "./scaling.js";
 import { story, traceFacts } from "./story.js";
+import { EgressNote } from "../../components/EgressNote.js";
 import { StoryLine, allRunEvents } from "./StoryLine.js";
 import { PackageLoadError } from "../../components/PackageLoadError.js";
 import { DaemonNotice } from "../../components/DaemonNotice.js";
@@ -253,6 +254,7 @@ function RunStory({ packageId, run, p, open }: { packageId: string; run: Run; p:
             {run.error}
           </p>
         )}
+        <EgressNote packageId={packageId} run={run} full />
         {/* A lost or failed run can be run again from its case, not only from the package page. */}
         <RunActions packageId={packageId} run={run} />
         {outcomeUnknown(run) && (

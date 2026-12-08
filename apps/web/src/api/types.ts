@@ -17,6 +17,8 @@ export type PersonVerificationEntry = S["PersonVerificationEntry"];
 export type Run = S["ControlRod.Records.Run"];
 export type ActiveRunSummary = S["ActiveRunSummary"];
 export type RunOutput = S["RunOutput"];
+/** What an author run's agent connected to, as its daemon's filter saw it. */
+export type RunEgressEvent = S["ControlRod.Records.RunEgressEvent"];
 export type RunOutputPreview = S["RunOutputPreview"];
 export type Artifact = S["ControlRod.Records.Artifact"];
 export type Digest = S["ControlRod.Records.Digest"];

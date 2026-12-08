@@ -2815,6 +2815,9 @@
   padding: 16px;
   gap: 12px;
 }
+@media (min-width: 701px) {
+  .ar-dialog { height: 84vh; }
+}
 .ar-head {
   display: flex;
   align-items: center;
@@ -2842,11 +2845,26 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  cursor: pointer;
 }
+/* The global input rule styles text fields; a checkbox here is a plain checkbox, as in the log viewer. */
+.ar-field input[type="checkbox"] {
+  flex: 0 0 auto;
+  box-shadow: none;
+  border: 0;
+  appearance: auto;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+.ar-dialog:focus { outline: none; }
 .ar-preview {
   flex: 1;
   min-width: 0;
-  height: 56vh;
+  align-self: stretch;
+  min-height: 320px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: #fff;
@@ -2858,4 +2876,5 @@
 @media (max-width: 700px) {
   .ar-body { flex-direction: column; overflow: auto; }
   .ar-fields { flex-basis: auto; }
+  .ar-preview { flex: 0 0 auto; height: 60vh; min-height: 320px; }
 }

@@ -67,6 +67,20 @@ describe("the acceptance receipt action", () => {
     expect(expected).toContain("cannot be checked on its own");
   });
 
+  it("keeps the preview out of the Tab order and takes focus back when the frame grabs it", async () => {
+    serve(acceptedView());
+    await renderPage(<BoardReviewDrawer packageId="WP-1" mode="software" onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Acceptance receipt" }));
+    const dialog = await screen.findByRole("dialog", { name: "Acceptance receipt" });
+    const frame = within(dialog).getByTitle("Receipt preview") as HTMLIFrameElement;
+    expect(frame.tabIndex).toBe(-1);
+    expect(frame.getAttribute("sandbox")).toBe("");
+    frame.focus();
+    expect(document.activeElement).toBe(frame);
+    window.dispatchEvent(new Event("blur"));
+    await waitFor(() => expect(document.activeElement).toBe(dialog));
+  });
+
   it("changes the preview when a field is unticked", async () => {
     serve(acceptedView());
     await renderPage(<BoardReviewDrawer packageId="WP-1" mode="software" onClose={() => {}} />);

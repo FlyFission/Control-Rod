@@ -79,7 +79,20 @@ function ReceiptDialog({ model, onClose }: { model: ReceiptModel; onClose: () =>
   const html = useMemo(() => renderReceiptHtml(model, included), [model, included]);
   const box = useRef<HTMLDivElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => closeBtn.current?.focus(), []);
+  // A click inside the sandboxed preview gives the frame the keyboard, and the frame cannot pass keys on.
+  // The window loses focus to the frame at that moment, so the dialog takes focus back and Escape keeps working.
+  useEffect(() => {
+    const back = () => {
+      // The active element settles just after the blur, so look on the next turn.
+      setTimeout(() => {
+        if (document.activeElement === frame.current) box.current?.focus();
+      }, 0);
+    };
+    window.addEventListener("blur", back);
+    return () => window.removeEventListener("blur", back);
+  }, []);
 
   const toggle = (id: string) => setIncluded((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : REMOVABLE_FIELD_IDS.filter((x) => x === id || cur.includes(x))));
 
@@ -118,7 +131,7 @@ function ReceiptDialog({ model, onClose }: { model: ReceiptModel; onClose: () =>
 
   return (
     <div className="palette-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={box} className="palette ar-dialog" role="dialog" aria-modal="true" aria-labelledby="ar-title" onKeyDown={onKeyDown}>
+      <div ref={box} className="palette ar-dialog" role="dialog" aria-modal="true" aria-labelledby="ar-title" tabIndex={-1} onKeyDown={onKeyDown}>
         <div className="ar-head">
           <h2 id="ar-title">Acceptance receipt</h2>
           <CloseX buttonRef={closeBtn} onClose={onClose} label="Close acceptance receipt" />
@@ -134,7 +147,7 @@ function ReceiptDialog({ model, onClose }: { model: ReceiptModel; onClose: () =>
             ))}
             <p className="small muted">The title, the acceptance and the limits always stay.</p>
           </fieldset>
-          <iframe className="ar-preview" title="Receipt preview" sandbox="" srcDoc={html} />
+          <iframe ref={frame} tabIndex={-1} className="ar-preview" title="Receipt preview" sandbox="" srcDoc={html} />
         </div>
         <div className="ar-actions">
           <button type="button" className="btn primary" onClick={download}>

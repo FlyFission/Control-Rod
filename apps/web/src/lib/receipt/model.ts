@@ -79,7 +79,7 @@ export const LIMITS: readonly string[] = [
 const VERIFY_OFFLINE =
   "To verify offline, run pnpm cr verify with the downloaded proof for this package. The owner can show you how, including how to confirm the signing key from a source other than the file. Verification checks the record chain and the seal's signature. It does not judge the quality of the work.";
 const NOT_VERIFIABLE =
-  "This receipt was made without the package's inclusion proof, so it cannot be checked on its own. Ask the owner for this package's proof bundle; `pnpm cr verify` checks it offline.";
+  "This receipt was made without the package's inclusion proof, so it cannot be checked on its own. Ask the owner for this package's proof bundle; pnpm cr verify checks it offline.";
 
 /** Plain code-unit order, so the same input sorts the same way in every browser and locale. */
 export const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);

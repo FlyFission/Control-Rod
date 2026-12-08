@@ -106,8 +106,9 @@ describe("receipt model", () => {
     expect(with_).toContain("pnpm cr verify");
     expect(with_).not.toContain("docs/auditing.md");
     expect(with_).toContain("The owner can show you how");
+    expect(without).not.toContain("`");
     expect(without).toContain(
-      "This receipt was made without the package&#39;s inclusion proof, so it cannot be checked on its own. Ask the owner for this package&#39;s proof bundle; `pnpm cr verify` checks it offline.",
+      "This receipt was made without the package&#39;s inclusion proof, so it cannot be checked on its own. Ask the owner for this package&#39;s proof bundle; pnpm cr verify checks it offline.",
     );
   });
 

@@ -61,6 +61,6 @@ The same receipt data and the same choice of blocks give the same bytes, in any 
 
 The receipt itself is not proof. Verification works on the package's inclusion proof, not on the HTML.
 
-A receipt made from the review drawer has no inclusion proof loaded, so it says: "This receipt was made without the package's inclusion proof, so it cannot be checked on its own. Ask the owner for this package's proof bundle; `pnpm cr verify` checks it offline." Do not read that as a failed check. It means this page had nothing to check against.
+A receipt made from the review drawer has no inclusion proof loaded, so it says: "This receipt was made without the package's inclusion proof, so it cannot be checked on its own. Ask the owner for this package's proof bundle; pnpm cr verify checks it offline." Do not read that as a failed check. It means this page had nothing to check against.
 
 To verify, the owner opens the **Records** page, enters the package id under "Prove a package is in the record", selects **Prove it**, and then **Download the proof bundle**. The drawer does not offer the proof. The recipient runs `pnpm cr verify` on it. The command recomputes every digest and link in the record chain and checks the seal's signature. It does not judge the quality of the work. [auditing.md](auditing.md) explains how, including how to confirm the signing key from a source other than the file. The digests on the receipt let the recipient match it to the proof's package revision.

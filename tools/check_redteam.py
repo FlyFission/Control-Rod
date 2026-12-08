@@ -8,6 +8,14 @@ import yaml
 REQUIRED = {"id", "title", "attempt", "expected", "status"}
 
 
+def defines(file: pathlib.Path, name: str) -> bool:
+    """True when the file defines the test: `func Name(` in Go, a quoted title elsewhere. A mention in a comment does not count."""
+    text = file.read_text(encoding="utf-8")
+    if file.suffix == ".go":
+        return f"func {name}(" in text
+    return any(f"{q}{name}{q}" in text for q in ('"', "'", "`"))
+
+
 def check_tests(case: dict, root: pathlib.Path) -> list[str]:
     """Every entry under a case's tests: is `path name` or `path "name"`; the file must exist and hold the name."""
     errors = []
@@ -19,7 +27,7 @@ def check_tests(case: dict, root: pathlib.Path) -> list[str]:
             errors.append(f"{case.get('id')}: test entry {entry!r} names a file but no test")
         elif not file.is_file():
             errors.append(f"{case.get('id')}: test file {path} does not exist")
-        elif name not in file.read_text(encoding="utf-8"):
+        elif not defines(file, name):
             errors.append(f"{case.get('id')}: {path} does not contain {name!r}")
     return errors
 

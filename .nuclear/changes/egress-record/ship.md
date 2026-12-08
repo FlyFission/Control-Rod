@@ -37,6 +37,7 @@ Question to ask the maintainer: "Merge PR #<number, filled in when the pull requ
 - Every author run's end now waits for open connections to finish (`egressStopWait` in `daemon/internal/runner/egress_proxy.go`) and then for up to `finalFlushWait` (`daemon/internal/runner/daemon.go`) to send the record.
 - A control-plane outage at the end of a run now fails an otherwise good author run. Before, only log lines were at risk. Outputs are still captured and the completion is still sent.
 - An author package with a missing or unknown `data_lane` is read as `restricted`.
+- A `restricted` (or missing-lane) author run on a runtime that needs the sandbox is refused before it starts when the filter is switched off with `CONTROLROD_EGRESS_FILTER=0`. `docs/daemon.md` suggests that setting for hosts behind a corporate proxy, so on such a host these runs no longer start.
 - The `lane` the daemon reports is the package body's `data_lane`. `package_lane`, filled in by the API, is the lane in force from the package's marking.
 - Two more test files on the trust surface changed, with a stub API only: `daemon/internal/runner/checkout_test.go` and `daemon/internal/runner/checkout_hardening_test.go`.
 - `tests/redteam/catalog.yaml`: RT-027 is active, RT-028 is pending, and RT-009 is left pending (see the trace). A new `tests:` key lists the tests a case rests on, and `tools/check_redteam.py` now checks that each named test exists.
@@ -63,7 +64,7 @@ Question to ask the maintainer: "Merge PR #<number, filled in when the pull requ
 
 ## Exit criteria
 
-An author run that started a process under the egress filter sends one record of the connections the proxy saw, before its completion; the API chains it and refuses a second different one; the offline verifier fails a record outside the contract; the review drawer and case page show it with its limits; the docs and the red-team catalogue say only what the tests pin. Go, API and web tests for the feature pass, and the repository checks pass.
+An author run that started a process sends one record before its completion (the connections the proxy saw, or that the filter was off); the API chains it and refuses a second different one; the offline verifier fails a record outside the contract; the review drawer and case page show it with its limits; the docs and the red-team catalogue say only what the tests pin. Go, API and web tests for the feature pass, and the repository checks pass.
 
 ## Source-lineage note
 

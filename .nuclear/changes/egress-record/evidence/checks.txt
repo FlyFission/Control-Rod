@@ -77,7 +77,7 @@ $ cd tools && python3 -m pytest -q test_check_redteam.py
 ...                                                                      [100%]
 3 passed in 0.01s
 
-$ uv run --python 3.13 --with pyyaml python -I /private/tmp/claude-501/-Users-benhuffer/ff025a67-2d40-4c64-b86e-2af7f961b693/scratchpad/ngpin/tools/ng.py validate --strict-custody .nuclear/changes/egress-record
+$ uv run --python 3.13 --with pyyaml python -I <nuclear-grade checkout at the CI pin>/tools/ng.py validate --strict-custody .nuclear/changes/egress-record
 OK: .nuclear/changes/egress-record
 
 $ git ls-files .superpowers | wc -l

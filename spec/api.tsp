@@ -552,6 +552,17 @@ namespace Packages {
   @get
   op runOutputPreview(@path id: string, @path runId: string, @query path: string): RunOutputPreview | Refused;
 
+  /**
+   * What the run's agent connected to, from the run.egress event on its chain. recorded is false,
+   * with no egress, for a run that has no record: that is a normal state, not an error.
+   */
+  @route("/{id}/runs/{runId}/egress")
+  @get
+  op runEgress(@path id: string, @path runId: string): {
+    recorded: boolean;
+    egress?: RunEgressEvent;
+  } | Refused;
+
   @route("/{id}/runs/{runId}/log")
   @get
   op runLog(@path id: string, @path runId: string): {

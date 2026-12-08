@@ -4,6 +4,7 @@ import type { components } from "./preparation/schema.js";
 import { Refusal } from "./refusal.js";
 
 type Run = components["schemas"]["ControlRod.Records.Run"];
+type RunEgressEvent = components["schemas"]["ControlRod.Records.RunEgressEvent"];
 type ActiveRunSummary = components["schemas"]["ActiveRunSummary"];
 
 const OWNED_RUNS = `from runs r
@@ -42,6 +43,19 @@ export async function runDetail(db: Db, orgId: string, packageId: string, runId:
   );
   const row = rows[0] ?? missingRun();
   return { ...row.body, id: row.id, package_id: packageId, package_revision: row.package_revision, role: row.role, status: row.status };
+}
+
+/** The run's egress record (event run.egress), or none; same ownership scope as runDetail. Uses the events_subject_type index. */
+export async function runEgress(db: Db, orgId: string, packageId: string, runId: string): Promise<{ recorded: false } | { recorded: true; egress: RunEgressEvent }> {
+  await requireOwnedRun(db, orgId, packageId, runId);
+  const { rows } = await db.query<{ data: RunEgressEvent }>(
+    "select body->'data' as data from events where body->>'subject' = $1 and body->>'type' = 'run.egress' order by seq limit 1", [runId]);
+  const d = rows[0]?.data;
+  if (!d) return { recorded: false };
+  return { recorded: true, egress: {
+    package: d.package, role: d.role, coverage: d.coverage, lane: d.lane, connections: d.connections, not_itemised: d.not_itemised,
+    ...(d.package_lane ? { package_lane: d.package_lane } : {}),
+  } };
 }
 
 /** The log of one run and its validator. `lines` is null when the caller already holds this exact log (`known`). */

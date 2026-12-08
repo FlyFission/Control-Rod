@@ -914,6 +914,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/{id}/runs/{runId}/egress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description What the run's agent connected to, from the run.egress event on its chain. recorded is false,
+         *     with no egress, for a run that has no record: that is a normal state, not an error.
+         */
+        get: operations["Packages_runEgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/{id}/runs/{runId}/events": {
         parameters: {
             query?: never;
@@ -3428,6 +3448,39 @@ export interface components {
              * @description How many more connections there were than fit in the list; they are counted, not listed.
              */
             not_itemised: number;
+        };
+        /**
+         * @description The egress record as it sits on the run's event chain (run.egress): what the daemon sent, plus
+         *     what the control plane adds itself. The daemon cannot set package_lane; a record that carries it
+         *     is refused.
+         */
+        "ControlRod.Records.RunEgressEvent": {
+            /**
+             * @description What the record covers. only-proxy-honouring-programs: it lists the connections of programs
+             *     of the author run that use the filter; a program that ignores the proxy is not seen.
+             *     filter-off: the filter was switched off for this run, so nothing is listed and nothing was
+             *     watched.
+             * @enum {string}
+             */
+            coverage: "only-proxy-honouring-programs" | "filter-off";
+            /** @description The data lane the daemon says was in force for the run. */
+            lane: components["schemas"]["ControlRod.Records.DataLane"];
+            /** @description The connections, oldest first, at most 1000. */
+            connections: components["schemas"]["ControlRod.Records.EgressConnection"][];
+            /**
+             * Format: int64
+             * @description How many more connections there were than fit in the list; they are counted, not listed.
+             */
+            not_itemised: number;
+            package: string;
+            /** @enum {string} */
+            role: "author";
+            /**
+             * @description The data lane the control plane held for the package when the record arrived. It can differ
+             *     from lane, which is the daemon's word: a lane can be edited while a run is going. Both are kept
+             *     and readers compare them. Absent when the package had no lane on record.
+             */
+            package_lane?: components["schemas"]["ControlRod.Records.DataLane"];
         };
         /** @enum {string} */
         "ControlRod.Records.RunRole": "intake" | "author" | "pre-check" | "requirements-preparer" | "technical-preparer";
@@ -8611,6 +8664,86 @@ export interface operations {
                     "application/json": {
                         answered: boolean;
                         run: components["schemas"]["ControlRod.Records.Run"];
+                    };
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Packages_runEgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        recorded: boolean;
+                        egress?: components["schemas"]["ControlRod.Records.RunEgressEvent"];
                     };
                 };
             };

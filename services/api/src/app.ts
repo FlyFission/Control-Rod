@@ -124,7 +124,7 @@ import {
 } from "./work.js";
 import { decisionChallenge, overrideChallenge, recheckChallenge } from "./work-contracts.js";
 import { notifySignOff } from "./sign-off-status.js";
-import { activeRuns, activeRunSummaries, ifNoneMatchTags, requireOwnedRun, runDetail, runEvents, runLogRead, type RunEventQuery } from "./run-reads.js";
+import { activeRuns, activeRunSummaries, ifNoneMatchTags, requireOwnedRun, runDetail, runEgress, runEvents, runLogRead, type RunEventQuery } from "./run-reads.js";
 import { runOutputPreview, runOutputs } from "./run-outputs.js";
 import type { updateNoticeFor } from "./update-notice.js";
 
@@ -789,6 +789,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId", async (req) => {
     const caller = await callerFor(db, await person(req));
     return runDetail(db, caller.orgId, req.params.id, req.params.runId);
+  });
+  app.get<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/egress", async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return runEgress(db, caller.orgId, req.params.id, req.params.runId);
   });
   app.get<{ Params: { id: string; runId: string }; Querystring: RunEventQuery }>("/packages/:id/runs/:runId/events", async (req) => {
     const caller = await callerFor(db, await person(req));

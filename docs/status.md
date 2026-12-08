@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-11-23. Control Rod is pre-alpha and runs owner-local: one machine, one person. Nothing here is a compliance claim or an engineering-acceptance claim.
+As of 2026-12-07. Control Rod is pre-alpha and runs owner-local: one machine, one person. Nothing here is a compliance claim or an engineering-acceptance claim.
 
 This page is a map, not a ledger. The evidence for each item is in its change record under `.nuclear/changes/`, and the plan that orders the work is the owner-held Control Rod Platform Plan (see [docs/README.md](README.md)).
 
@@ -33,7 +33,14 @@ This page is a map, not a ledger. The evidence for each item is in its change re
 
 These are failures recorded in merged or open pull requests, not guesses.
 
-- `command-boundary` SEC-01 and SEC-03 in the API suite fail against a test database that uses trust authentication. They fail the same way on `main`, so they are an environment issue; see [test-database.md](test-database.md).
+- `command-boundary` SEC-01 and SEC-03 pass. The run used a test database started from this Mac's own PostgreSQL 17 programs (`CONTROLROD_TEST_PG_DIR=/opt/homebrew/opt/postgresql@17/bin`), which [test-database.md](test-database.md) calls host-server mode. `pnpm test test/command-boundary.test.ts` in `services/api` reported 33 passed. The bundled mode was not run for this check.
+- A `TEST_DATABASE_URL` that points at a trust-authentication server is now refused up front, with a plain message. It no longer fails those tests later. This was checked against throwaway servers. Trust was refused. A password-checking (`scram-sha-256`) server was accepted. A server that was not running got a separate network message. The guard only proves the server rejects a wrong password. It does not prove the server is a test server, so a separate check also refuses a `TEST_DATABASE_URL` whose host is not loopback or a unix socket unless `CONTROLROD_TEST_ALLOW_REMOTE_DB=1` is set. That check reads the host name only and cannot tell a test server from a real one on this machine.
+- Codex feature qualification: if the installed Codex turns on features Control Rod has not qualified, the run switches them off and goes on. If the feature list cannot be read, the run is refused. `TestCodexSwitchesOffNewFeaturesInsteadOfRefusing` covers both, and it passed.
+- On this Mac, `codex --version` prints `codex-cli 0.172.0`. The Go runner tests in `daemon/internal/runner` pass, including `TestInstalledCodexLeavesOnlyQualifiedFeatures`. That test logged "the installed Codex turns on [mcp_lazy_stdio_startup]; runs switch them off".
+- Cross-browser smoke: `apps/web/e2e/smoke-cross-browser.spec.ts` was run by hand with `pnpm exec playwright test e2e/smoke-cross-browser.spec.ts --project=chromium --project=firefox --project=webkit --reporter=list`. Chromium and WebKit passed (8 passed).
+- Firefox did not start on this Mac (macOS 27.2.1, from `sw_vers -productVersion`). Playwright's Firefox exited with "Could not find profile folder." That is a launch failure, not an app failure. Firefox is unverified.
+- `apps/web/e2e/phase3-exit.spec.ts` had stopped working on `main`. Its mocked API answers were out of date, and two of its expectations were stale: the Office place had become the Plant, and the project buttons had become a project combobox. It is repaired. On Chromium it now reports 5 passed, 1 skipped (`phase3-exit-after.txt`).
+- No CI job runs the smoke or phase 3 specs. The only Playwright job in CI is `readme-shots.yml`, which takes the README screenshots on Chromium. A CI job for the other specs is a separate change.
 - Real Claude Code and Codex runs with a real login are verified only on the owner's WSL2 machine. On native Linux and macOS the same launch is qualified against a scripted provider in CI. Starting and running `pnpm cr start` end-to-end on macOS remains unverified live in CI.
 - Pre-marketing hardening fixes (API session/output/repository/seals/run-claiming reliability, daemon egress default-on and shutdown drain, web app Look B/C light-theme contrast, `Compare`/`Snapshots`/`Today`/`Setup`/`SignIn` UX clarity, and offline GeoJSON vector-by-default preview) are staged in `.nuclear/changes/pre-marketing-hardening/`.
 

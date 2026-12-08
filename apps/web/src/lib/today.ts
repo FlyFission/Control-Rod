@@ -16,19 +16,23 @@ export interface Brief {
   working: number | undefined;
   /** Agents stuck, from the Plant's figures, or undefined while unknown. */
   stuck: number | undefined;
+  /** Runs accepted but not yet started (run_status "queued"), or undefined while unknown. */
+  queued: number | undefined;
   headline: string;
   /** True when nothing is known to need the person and nothing is stuck. */
   calm: boolean;
 }
 
-export function countFigures(figures: readonly AgentFigure[]): { working: number; stuck: number } {
+export function countFigures(figures: readonly AgentFigure[]): { working: number; stuck: number; queued: number } {
   let working = 0;
   let stuck = 0;
+  let queued = 0;
   for (const f of figures) {
     if (f.state === "working") working++;
     if (f.state === "stuck") stuck++;
+    if (f.run_status === "queued") queued++;
   }
-  return { working, stuck };
+  return { working, stuck, queued };
 }
 
 /**
@@ -46,18 +50,30 @@ export function brief(
   const counts = floor ? countFigures(floor.figures) : undefined;
   const working = counts?.working;
   const stuck = counts?.stuck;
+  const queued = counts?.queued;
   const parts: string[] = [];
   if (needs !== undefined && needs > 0) parts.push(plural(needs, "decision waiting", "decisions waiting"));
   if (working !== undefined && working > 0) parts.push(plural(working, "agent working", "agents working"));
+  if (queued !== undefined && queued > 0) parts.push(plural(queued, "run queued", "runs queued"));
   if (stuck !== undefined && stuck > 0) parts.push(`${stuck} stuck`);
   const calm = needs === 0 && stuck === 0;
   let headline: string;
   if (needs !== undefined && needs > 0) headline = parts.join(", ");
-  else if (calm) headline = working !== undefined && working > 0 ? `Nothing needs you. ${plural(working, "agent is", "agents are")} working.` : "Nothing needs you.";
+  else if (calm) {
+    if (working !== undefined && working > 0) {
+      headline = queued !== undefined && queued > 0
+        ? `Nothing needs you. ${plural(working, "agent is", "agents are")} working, ${plural(queued, "run", "runs")} queued.`
+        : `Nothing needs you. ${plural(working, "agent is", "agents are")} working.`;
+    } else if (queued !== undefined && queued > 0) {
+      headline = `Nothing needs you. ${plural(queued, "run is", "runs are")} queued.`;
+    } else {
+      headline = "Nothing needs you.";
+    }
+  }
   else if (parts.length > 0) headline = parts.join(", ");
   else if (failed.floor || failed.inbox) headline = "Couldn't read the whole plant";
   else headline = floor === undefined || inbox === undefined ? "Reading the plant" : "Nothing is working.";
-  return { needs, working, stuck, headline: headline.charAt(0).toUpperCase() + headline.slice(1), calm };
+  return { needs, working, stuck, queued, headline: headline.charAt(0).toUpperCase() + headline.slice(1), calm };
 }
 
 export interface RiskBand {

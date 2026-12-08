@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentFigure, AttentionItem, OfficeFloor } from "../api/types.js";
-import { brief, riskBand } from "./today.js";
+import { brief, countFigures, riskBand } from "./today.js";
 
 const fig = (state: AgentFigure["state"]) => ({ id: state + Math.random(), state }) as unknown as AgentFigure;
 const floor = (...states: AgentFigure["state"][]) => ({ figures: states.map(fig), needs_me: 0, inbox_items: 0, hidden: 0, generated_at: "" }) as OfficeFloor;
@@ -32,6 +32,60 @@ describe("the shift brief", () => {
     expect(none).toMatchObject({ needs: undefined, calm: false });
     // The plant is known and the Inbox is not: nothing is claimed about what needs the person.
     expect(brief(floor("working"), undefined).calm).toBe(false);
+  });
+});
+
+/** A figure representing a run that is queued (waiting for a runtime), as the Plant reports it. */
+const figQueued = (): AgentFigure => ({ id: "q" + Math.random(), state: "waiting", run_status: "queued" }) as unknown as AgentFigure;
+const figRunning = (): AgentFigure => ({ id: "r" + Math.random(), state: "working", run_status: "running" }) as unknown as AgentFigure;
+const floorWith = (figures: AgentFigure[]): OfficeFloor => ({ figures, needs_me: 0, inbox_items: 0, hidden: 0, generated_at: "" }) as OfficeFloor;
+
+describe("countFigures — queued runs (regression: before fix, queued would be missing)", () => {
+  it("counts queued runs by run_status, not state", () => {
+    expect(countFigures([figQueued()])).toEqual({ working: 0, stuck: 0, queued: 1 });
+  });
+
+  it("counts running and queued runs independently; no run appears in both", () => {
+    expect(countFigures([figRunning(), figQueued(), figQueued()])).toEqual({ working: 1, stuck: 0, queued: 2 });
+  });
+
+  it("returns queued 0 when no runs are queued", () => {
+    expect(countFigures([figRunning()])).toMatchObject({ working: 1, queued: 0 });
+  });
+});
+
+describe("the shift brief — queued runs", () => {
+  it("populates queued from figures with run_status queued and working stays 0", () => {
+    const b = brief(floorWith([figQueued(), figQueued()]), items(0));
+    expect(b.queued).toBe(2);
+    expect(b.working).toBe(0);
+  });
+
+  it("headline names queued runs when queued > 0 and no decisions wait", () => {
+    const b = brief(floorWith([figQueued()]), items(0));
+    expect(b.headline).toBe("Nothing needs you. 1 run is queued.");
+  });
+
+  it("includes queued in headline parts when decisions also wait", () => {
+    const b = brief(floorWith([figQueued(), figRunning()]), items(1));
+    expect(b.headline).toBe("1 decision waiting, 1 agent working, 1 run queued");
+  });
+
+  it("counts running and queued runs in separate totals with no overlap", () => {
+    const b = brief(floorWith([figRunning(), figRunning(), figQueued()]), items(0));
+    expect(b.working).toBe(2);
+    expect(b.queued).toBe(1);
+  });
+
+  it("queued is 0 and brief is unchanged when no runs are queued", () => {
+    const b = brief(floor("working", "working"), items(0));
+    expect(b.queued).toBe(0);
+    expect(b).toMatchObject({ working: 2, calm: true, headline: "Nothing needs you. 2 agents are working." });
+  });
+
+  it("queued is undefined when the floor read failed", () => {
+    const b = brief(undefined, items(0));
+    expect(b.queued).toBeUndefined();
   });
 });
 

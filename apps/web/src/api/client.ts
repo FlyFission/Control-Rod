@@ -142,14 +142,18 @@ export function setUnauthorizedHandler(fn?: () => void): void {
   onUnauthorized = fn;
 }
 
-async function send<T>(method: string, path: string, body?: unknown, headers: Record<string,string> = {}): Promise<{ data: T; etag: string | null }> {
-  const init: RequestInit = { method, credentials: "same-origin", headers: { ...headers } };
+async function send<T>(method: string, path: string, body?: unknown, headers: Record<string,string> = {}, extra: RequestInit = {}): Promise<{ data: T; etag: string | null; notModified?: true }> {
+  const init: RequestInit = { method, credentials: "same-origin", headers: { ...headers }, ...extra };
   if (body !== undefined) {
     init.headers = { ...headers, "content-type": "application/json" };
     init.body = JSON.stringify(body);
   }
   const res = await fetch(url(path), init);
-  if (res.status === 401 && !path.startsWith("/auth/")) onUnauthorized?.();
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    forgetRunLogs();
+    onUnauthorized?.();
+  }
+  if (res.status === 304) return { data: undefined as T, etag: res.headers.get("etag"), notModified: true };
   if (res.status === 204) return { data: undefined as T, etag: res.headers.get("etag") };
   const text = await res.text();
   let data: unknown;
@@ -172,6 +176,51 @@ async function send<T>(method: string, path: string, body?: unknown, headers: Re
 
 const enc = encodeURIComponent;
 
+/**
+ * The last log of a few runs, in memory only. The API sends the log as `private, no-store`, because
+ * a run's log can hold secrets from a repository and must not reach the browser's disk cache; so the
+ * browser cannot revalidate it. This does it by hand: the tag and the parsed body of the last answer
+ * are kept here, If-None-Match is sent, and a 304 returns the very object returned before, so nothing
+ * downstream sees a change or parses again.
+ */
+const LOG_MEMO_MAX = 6;
+const logMemo = new Map<string, { etag: string; data: { lines: string[] } }>();
+
+/** Forget every remembered log (sign-out, or a refusal that says the session ended). */
+export function forgetRunLogs(): void {
+  logMemo.clear();
+}
+
+async function runLogRevalidated(id: string, runId: string): Promise<{ lines: string[] }> {
+  const path = `/packages/${enc(id)}/runs/${enc(runId)}/log`;
+  const key = `${id}\u0000${runId}`;
+  const held = logMemo.get(key);
+  // cache: "no-store" keeps the browser's HTTP cache out of it, so the header below is the only validator.
+  const res = await send<{ lines: string[] }>("GET", path, undefined, held ? { "if-none-match": held.etag } : {}, { cache: "no-store" });
+  if (res.notModified) {
+    if (held) {
+      // Most recently used last, so the oldest is the one dropped.
+      logMemo.delete(key);
+      logMemo.set(key, held);
+      return held.data;
+    }
+    // A 304 for a request that sent no tag should not happen; ask again, plainly.
+    const again = await send<{ lines: string[] }>("GET", path, undefined, {}, { cache: "no-store" });
+    if (again.notModified) throw new ApiError(304, "invalid_response", "The server answered Not Modified to a request with no tag");
+    return remember(key, again);
+  }
+  return remember(key, res);
+}
+
+function remember(key: string, res: { data: { lines: string[] }; etag: string | null }): { lines: string[] } {
+  logMemo.delete(key);
+  if (res.etag) {
+    logMemo.set(key, { etag: res.etag, data: res.data });
+    while (logMemo.size > LOG_MEMO_MAX) logMemo.delete(logMemo.keys().next().value!);
+  }
+  return res.data;
+}
+
 type UpdateNoticeStatus = { running_commit: string; checked_at?: string; checkout_commit?: string; latest_commit?: string; behind?: number; error?: string };
 
 export const api = {
@@ -187,9 +236,9 @@ export const api = {
     call<T>("POST", `/admin/commands/${enc(name)}`, { payload }),
   loginOptions: () => call<{ options: Record<string, unknown> }>("POST", "/auth/login/options"),
   loginVerify: (body: unknown) => call<Session>("POST", "/auth/login/verify", body),
-  logout: () => call<Session>("POST", "/auth/logout"),
+  logout: () => call<Session>("POST", "/auth/logout").finally(forgetRunLogs),
   /** Ends every session of this person, on every browser. */
-  logoutAll: () => call<Session>("POST", "/auth/logout-all"),
+  logoutAll: () => call<Session>("POST", "/auth/logout-all").finally(forgetRunLogs),
   /** Turns a one-time code from `controlrod open` into a session. */
   signInLink: (code: string) => call<Session>("POST", "/auth/sign-in-link", { code }),
 
@@ -249,7 +298,7 @@ export const api = {
   runEvents: (id: string, runId: string, after = 0) =>
     call<{ events: { seq: number; event: NormalizedEvent }[] }>("GET", `/packages/${enc(id)}/runs/${enc(runId)}/events${after > 0 ? `?after=${after}` : ""}`),
   runLog: (id: string, runId: string) =>
-    call<{ lines: string[] }>("GET", `/packages/${enc(id)}/runs/${enc(runId)}/log`),
+    runLogRevalidated(id, runId),
   stopRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/stop`),
   overrideOptions: (id: string, runId: string, reason: string) =>
     call<{ subject_digest: Digest; options: Record<string, unknown> }>(

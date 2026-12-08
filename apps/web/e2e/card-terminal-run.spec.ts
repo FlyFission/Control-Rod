@@ -399,44 +399,55 @@ test("one 256 KiB line with no newline starts collapsed, and Show all draws the 
   // Only the first 4,000 characters are in the page until the reader asks.
   const drawn = await box.evaluate((el) => el.textContent?.length ?? 0);
   expect(drawn).toBeLessThan(120_000);
-  const more = box.getByRole("button", { name: "Show all 256 KB" });
+  const more = box.getByRole("button", { name: "Show all 256 KB of this line" });
   await expect(more).toBeVisible();
   await more.click();
-  await expect(box.getByRole("button", { name: "Show less" })).toBeVisible();
+  await expect(box.getByRole("button", { name: "Show less of this line" })).toBeVisible();
   expect(await box.evaluate((el) => el.textContent?.length ?? 0)).toBeGreaterThan(SERVER_LINE_LIMIT);
-  await box.getByRole("button", { name: "Show less" }).click();
+  await box.getByRole("button", { name: "Show less of this line" }).click();
   expect(await box.evaluate((el) => el.textContent?.length ?? 0)).toBeLessThan(drawn + 1000);
   expect(mock.errors).toEqual([]);
 });
 
-test("the browser revalidates the log route with its ETag and is told 304", async ({ page }) => {
-  // A real HTTP server with the headers the API sends for this route (private, no-cache and an ETag):
-  // the browser's own cache must send If-None-Match with no help from the page's code.
+test("the app asks for the log with If-None-Match itself, and a 304 changes nothing on screen", async ({ page }) => {
+  const mock = await mockApp(page);
   const seen: { inm: string | undefined; status: number }[] = [];
-  let body = JSON.stringify({ lines: ["one"] });
-  let tag = '"v1"';
-  const server = createServer((req, res) => {
-    const inm = req.headers["if-none-match"];
+  // Replaces the plain answer with one that has a tag, as the API does; the tag changes with the lines.
+  await page.route("**/packages/*/runs/*/log", (r) => {
+    const tag = `"t${mock.lines.length}"`;
+    const inm = r.request().headers()["if-none-match"];
     const status = inm === tag ? 304 : 200;
-    if (req.url?.endsWith("/log")) seen.push({ inm, status });
-    res.writeHead(status, { "cache-control": "private, no-cache", etag: tag, ...(status === 200 ? { "content-type": "application/json" } : {}) });
-    res.end(status === 200 ? body : undefined);
+    seen.push({ inm, status });
+    return status === 304
+      ? r.fulfill({ status, headers: { etag: tag, "cache-control": "private, no-store" } })
+      : r.fulfill({ status, contentType: "application/json", headers: { etag: tag, "cache-control": "private, no-store" }, body: JSON.stringify({ lines: mock.lines }) });
+  });
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("radio", { name: "Full" }).click();
+  await expect(log(page)).toContainText("pnpm test --run src/controller.test.ts");
+  await expect.poll(() => seen.filter((s) => s.status === 304).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  expect(seen[0]).toEqual({ inm: undefined, status: 200 });
+  for (const s of seen.slice(1)) expect(s.inm).toBe(`"t${mock.lines.length}"`);
+  await expect(log(page)).toContainText("pnpm test --run src/controller.test.ts");
+  // A changed log is fetched whole and shown.
+  mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "TAG-CHANGED-LINE" }] } }));
+  await expect(log(page)).toContainText("TAG-CHANGED-LINE");
+  expect(mock.errors).toEqual([]);
+});
+
+test("the browser keeps nothing of a no-store log: a plain fetch never sends a validator", async ({ page }) => {
+  const seen: (string | undefined)[] = [];
+  const server = createServer((req, res) => {
+    if (req.url?.endsWith("/log")) seen.push(req.headers["if-none-match"]);
+    res.writeHead(200, { "cache-control": "private, no-store", etag: '"v1"', "content-type": "application/json" });
+    res.end(JSON.stringify({ lines: ["one"] }));
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const port = (server.address() as { port: number }).port;
   try {
     await page.goto(`http://127.0.0.1:${port}/`);
-    const get = () => page.evaluate(async () => (await fetch("/packages/P/runs/R/log", { credentials: "same-origin" })).json());
-    expect(await get()).toEqual({ lines: ["one"] });
-    // The unchanged log is asked about again and the page still gets its lines, from the cache.
-    expect(await get()).toEqual({ lines: ["one"] });
-    expect(seen.map((s) => s.status)).toEqual([200, 304]);
-    expect(seen[1]!.inm).toBe('"v1"');
-    // A changed log comes through whole.
-    body = JSON.stringify({ lines: ["one", "two"] });
-    tag = '"v2"';
-    expect(await get()).toEqual({ lines: ["one", "two"] });
-    expect(seen.map((s) => s.status)).toEqual([200, 304, 200]);
+    for (let i = 0; i < 3; i++) await page.evaluate(async () => (await fetch("/packages/P/runs/R/log")).json());
+    expect(seen).toEqual([undefined, undefined, undefined]);
   } finally {
     server.close();
   }

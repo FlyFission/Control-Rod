@@ -1,4 +1,4 @@
-import { createContext, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Run } from "../api/types.js";
 import { allRunEvents } from "../features/case/StoryLine.js";
@@ -77,34 +77,101 @@ export interface TailControl {
 
 export const TailContext = createContext<TailControl>({ anchor: () => undefined, restore: () => undefined, pause: () => undefined });
 
+/** A scroll event this soon after a reader's gesture is the reader's (trackpad momentum keeps sending them). */
+export const GESTURE_WINDOW_MS = 1000;
+
+const SCROLL_KEYS = new Set(["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "]);
+const UPWARD_KEYS = new Set(["PageUp", "ArrowUp", "Home"]);
+
 /**
- * Keeps a scrolling box at its tail while the reader is near the bottom, and stops when they scroll
- * up. `jump` returns to the tail and follows again. `changed` is anything that means new content has
- * arrived; only that follows the tail. Growth the reader causes (opening a long result, loading
- * earlier entries) does not: it goes through `control`, which keeps the reader's place.
+ * Follows the tail of a scrolling box while the reader wants that. Following is the reader's intent,
+ * not "is the view near the bottom":
+ * - only a reader's gesture (wheel, touch, a drag on the scrollbar, a scroll key on the box) ends it,
+ *   and a scroll event counts as the reader's only within GESTURE_WINDOW_MS of one;
+ * - the scrolls this hook writes are recognised and never end it;
+ * - new content (`changed`) follows the tail; content growth alone never ends following and never
+ *   drags a reader who left; scrolling back to the bottom by hand resumes it;
+ * - a text selection inside the box holds the view still until it clears.
+ * `jump` returns to the tail. Growth the reader causes (opening a long result, loading earlier
+ * entries) goes through `control`, which keeps their place and, for an opened result, stops following.
  */
 export function useTailFollow(changed: unknown) {
   const box = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
+  const follow = useRef(true);
+  const gestureAt = useRef(-Infinity);
+  const dragging = useRef(false);
+  const written = useRef<number | null>(null);
   const held = useRef<{ el: Element; top: number } | null>(null);
   const [following, setFollowing] = useState(true);
+  const set = useCallback((on: boolean) => {
+    follow.current = on;
+    setFollowing(on);
+  }, []);
+  const write = useCallback((value: number) => {
+    const el = box.current;
+    if (!el) return;
+    el.scrollTop = value;
+    written.current = el.scrollTop;
+  }, []);
+  const selecting = useCallback(() => {
+    const sel = typeof document === "undefined" ? null : document.getSelection();
+    return !!sel && !sel.isCollapsed && sel.toString() !== "" && !!box.current && box.current.contains(sel.anchorNode);
+  }, []);
   const toEnd = useCallback(() => {
     const el = box.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, []);
-  useLayoutEffect(() => {
-    if (pinned.current) toEnd();
-  }, [changed, toEnd]);
-  const onScroll = useCallback((el: HTMLElement) => {
-    const near = isNearBottom(el);
-    pinned.current = near;
-    setFollowing(near);
-  }, []);
-  const jump = useCallback(() => {
-    pinned.current = true;
-    setFollowing(true);
-    toEnd();
+    if (el && follow.current && !selecting()) write(el.scrollHeight);
+  }, [selecting, write]);
+  useLayoutEffect(() => toEnd(), [changed, toEnd]);
+  useEffect(() => {
+    // The view catches up when the selection that held it clears.
+    document.addEventListener("selectionchange", toEnd);
+    return () => document.removeEventListener("selectionchange", toEnd);
   }, [toEnd]);
+  useEffect(() => {
+    const up = () => {
+      if (dragging.current) gestureAt.current = Date.now();
+      dragging.current = false;
+    };
+    document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", up);
+    return () => {
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointercancel", up);
+    };
+  }, []);
+  const handlers = {
+    onScroll: (e: React.UIEvent<HTMLElement>) => {
+      const el = e.currentTarget;
+      // Our own write (the value was remembered): not the reader's.
+      if (written.current !== null && Math.abs(el.scrollTop - written.current) < 1.5) return;
+      written.current = null;
+      if (!dragging.current && Date.now() - gestureAt.current > GESTURE_WINDOW_MS) return;
+      set(isNearBottom(el));
+    },
+    onWheel: (e: React.WheelEvent<HTMLElement>) => {
+      // Sideways, such as along a wide block, does not move the transcript up or down.
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      gestureAt.current = Date.now();
+      if (e.deltaY < 0) set(false);
+    },
+    onTouchMove: () => {
+      gestureAt.current = Date.now();
+    },
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      // On the box itself (its scrollbar), not on something inside it.
+      if (e.target === e.currentTarget) dragging.current = true;
+    },
+    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.target !== e.currentTarget || !SCROLL_KEYS.has(e.key)) return;
+      gestureAt.current = Date.now();
+      if (UPWARD_KEYS.has(e.key)) set(false);
+    },
+  };
+  const jump = useCallback(() => {
+    set(true);
+    const el = box.current;
+    if (el) write(el.scrollHeight);
+  }, [set, write]);
   const control = useMemo<TailControl>(
     () => ({
       anchor: (el) => {
@@ -116,14 +183,11 @@ export function useTailFollow(changed: unknown) {
         const el = box.current;
         if (!h || !el || !h.el.isConnected) return;
         const moved = h.el.getBoundingClientRect().top - h.top;
-        if (moved !== 0) el.scrollTop += moved;
+        if (moved !== 0) write(el.scrollTop + moved);
       },
-      pause: () => {
-        pinned.current = false;
-        setFollowing(false);
-      },
+      pause: () => set(false),
     }),
-    [],
+    [set, write],
   );
-  return { box, following, onScroll, jump, control };
+  return { box, following, handlers, jump, control };
 }

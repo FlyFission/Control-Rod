@@ -277,6 +277,7 @@ describe("Condensed and Full", () => {
     expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
     Object.defineProperty(log, "scrollHeight", { value: 2000, configurable: true });
     Object.defineProperty(log, "clientHeight", { value: 300, configurable: true });
+    fireEvent.wheel(log, { deltaY: -100 });
     log.scrollTop = 0;
     fireEvent.scroll(log);
     const jump = await screen.findByRole("button", { name: "Jump to latest" });
@@ -324,6 +325,8 @@ describe("Condensed and Full", () => {
     await userEvent.click(await screen.findByRole("radio", { name: "Full" }));
     const log = await screen.findByRole("log", { name: "Run, full log" });
     const earlier = await screen.findByRole("button", { name: "Show earlier (50 more)" });
+    Object.defineProperty(log, "scrollHeight", { value: 9000, configurable: true });
+    fireEvent.wheel(log, { deltaY: -100 });
     log.scrollTop = 500;
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
       return rect(this.tagName === "LI" ? document.querySelectorAll("li").length * 20 : 0);
@@ -388,6 +391,25 @@ describe("the shell's size", () => {
     poke();
     await settle();
     expect(sizes).toEqual([{ cols: 120, rows: 24 }]);
+  });
+});
+
+describe("a screen that is too small to fit", () => {
+  it("is never measured, so the shell is never sent a sliver of a size", async () => {
+    const sizes: unknown[] = [];
+    serve([done]);
+    server.use(http.post("*/terminals/:id/resize", async ({ request }) => { sizes.push(await request.json()); return HttpResponse.json({}); }));
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await waitFor(() => expect(sizes).toEqual([{ cols: 100, rows: 24 }]));
+    sizes.length = 0;
+    for (const [w, h] of [[39, 400], [800, 19], [0, 0]] as const) {
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => w });
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => h });
+      made.cols = 3;
+      observers.forEach((cb) => cb());
+    }
+    await settle();
+    expect(sizes).toEqual([]);
   });
 });
 

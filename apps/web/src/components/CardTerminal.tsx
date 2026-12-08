@@ -145,7 +145,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
       xterm.open(el);
       // Hidden (the Run view is showing) or not yet laid out: there is nothing to measure, and fitting
       // an empty box would shrink the shell to a sliver.
-      const measurable = () => !el.hidden && el.clientWidth > 0 && el.clientHeight > 0;
+      const measurable = () => el.isConnected && !el.hidden && el.clientWidth >= MIN_FIT_WIDTH && el.clientHeight >= MIN_FIT_HEIGHT;
       try {
         if (measurable()) fit.fit();
       } catch {
@@ -566,6 +566,10 @@ function SearchBar({ onFind, onClose }: { onFind: React.RefObject<{ next: (q: st
     </div>
   );
 }
+
+/** A screen smaller than this is not a screen: fitting it would send a sliver of a size to the shell. */
+const MIN_FIT_WIDTH = 40;
+const MIN_FIT_HEIGHT = 20;
 
 type PaneView = "run" | "shell";
 const PANES = [

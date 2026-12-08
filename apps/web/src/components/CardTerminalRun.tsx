@@ -138,12 +138,12 @@ function Scroller({ label, live, tail, shown, hidden, onEarlier, children }: {
   onEarlier: () => void;
   children: React.ReactNode;
 }) {
-  const { box, following, onScroll, jump, control } = useTailFollow(tail);
+  const { box, following, handlers, jump, control } = useTailFollow(tail);
   // Earlier rows go in above the reader: put the view back where it was.
   useLayoutEffect(() => control.restore(), [shown, control]);
   return (
     <div className="ct-run-body">
-      <div ref={box} className="ct-run-scroll" role="log" tabIndex={0} aria-label={label} aria-live="off" onScroll={(e) => onScroll(e.currentTarget)} data-live={live || undefined}>
+      <div ref={box} className="ct-run-scroll" role="log" tabIndex={0} aria-label={label} aria-live="off" {...handlers} data-live={live || undefined}>
         <TailContext.Provider value={control}>
           <div>
             {hidden > 0 && (

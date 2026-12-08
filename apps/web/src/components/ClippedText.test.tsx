@@ -32,10 +32,18 @@ describe("text held to its first characters", () => {
     render(<p data-testid="p"><ClippedText text={huge} /></p>);
     const p = screen.getByTestId("p");
     expect(p.textContent!.length).toBeLessThan(SHOW_CHARS + 100);
-    await userEvent.click(screen.getByRole("button", { name: "Show all 256 KB" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Show all 256 KB/ }));
     expect(p.textContent!.length).toBeGreaterThan(SERVER_LINE_LIMIT);
-    await userEvent.click(screen.getByRole("button", { name: "Show less" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Show less/ }));
     expect(p.textContent!.length).toBeLessThan(SHOW_CHARS + 100);
+  });
+});
+
+describe("the names of the buttons", () => {
+  it("say what they open, and start with the visible label", () => {
+    render(<><Block text={huge} what="of this Read result" /><p><ClippedText text={huge} what="of line 7" /></p></>);
+    expect(screen.getByRole("button", { name: "Show all 256 KB of this Read result" }).textContent).toBe("Show all 256 KB");
+    expect(screen.getByRole("button", { name: "Show all 256 KB of line 7" }).textContent).toBe("Show all 256 KB");
   });
 });
 
@@ -44,9 +52,9 @@ describe("a Block with one enormous line", () => {
     const { container } = render(<Block text={huge} />);
     const pre = container.querySelector("pre.ct-block")!;
     expect(pre.textContent).toBe(huge.slice(0, SHOW_CHARS));
-    await userEvent.click(screen.getByRole("button", { name: "Show all 256 KB" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Show all 256 KB/ }));
     expect(pre.textContent).toBe(huge);
-    await userEvent.click(screen.getByRole("button", { name: "Show less" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Show less/ }));
     expect(pre.textContent).toBe(huge.slice(0, SHOW_CHARS));
   });
 
@@ -79,7 +87,7 @@ describe("the other places a long line is drawn", () => {
     expect(items).toHaveLength(3);
     expect(items[1]!.textContent!.length).toBeLessThan(SHOW_CHARS + 100);
     expect(items[0]!.textContent).toBe("before");
-    await userEvent.click(screen.getByRole("button", { name: "Show all 256 KB" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Show all 256 KB/ }));
     expect(items[1]!.textContent!.length).toBeGreaterThan(SERVER_LINE_LIMIT);
   });
 

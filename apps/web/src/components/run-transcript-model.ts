@@ -33,10 +33,20 @@ const utf8 = new TextEncoder();
 /**
  * Whether the API cut this line when it saved it, and at what size. It cuts at 256 KiB of UTF-8 on
  * a character boundary, so a cut line holds 3 to 0 bytes fewer than the limit; an older log was cut
- * at exactly 4,000 characters.
+ * at exactly 4,000 characters, which counts only for a line that starts like JSON and does not parse.
  */
+function parses(line: string): boolean {
+  try {
+    JSON.parse(line);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function cutSize(line: string): string | null {
-  if (line.length === LEGACY_LINE_LIMIT) return LEGACY_LIMIT_WORDS;
+  // An older cut line is JSON that stops short; a plain 4,000-character line is just a line.
+  if (line.length === LEGACY_LINE_LIMIT && line.trimStart().startsWith("{") && !parses(line)) return LEGACY_LIMIT_WORDS;
   // A UTF-16 unit is at most three bytes, so a short line cannot reach the limit.
   if (line.length * 3 < SERVER_LINE_LIMIT - 3) return null;
   return utf8.encode(line).length >= SERVER_LINE_LIMIT - 3 ? LINE_LIMIT_WORDS : null;

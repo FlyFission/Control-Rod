@@ -188,6 +188,16 @@ describe("telling that the server cut a line", () => {
     expect(transcript([line])[0]).toMatchObject({ kind: "raw", clipped: true, cutAt: "4,000 characters" });
   });
 
+  it("does not call an honest 4,000-character line cut: plain text, or JSON that parses", () => {
+    const plain = "p".repeat(LEGACY_LINE_LIMIT);
+    expect(cutSize(plain)).toBeNull();
+    expect(transcript([plain])[0]).toMatchObject({ kind: "raw", text: plain });
+    expect(transcript([plain])[0]!.clipped).toBeUndefined();
+    const whole = '{"a":"' + "x".repeat(LEGACY_LINE_LIMIT - 8) + '"}';
+    expect(whole.length).toBe(LEGACY_LINE_LIMIT);
+    expect(cutSize(whole)).toBeNull();
+  });
+
   it("names the new limit on a line cut at 256 KiB, and salvages what is before the cut", () => {
     const text = "first\\nsecond " + "z".repeat(SERVER_LINE_LIMIT);
     const line = `{"type":"user","message":{"role":"user","content":[{"tool_use_id":"tu_1","type":"tool_result","content":"${text}`.slice(0, SERVER_LINE_LIMIT);

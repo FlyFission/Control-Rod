@@ -9,7 +9,7 @@ import { ROLE_WORDS } from "./AgentPanel.js";
 import { runState, runStatusText } from "./RunLog.js";
 import { StateMark } from "./StateMark.js";
 import { type TranscriptEntry, transcript } from "./run-transcript-model.js";
-import { ClippedText, SHOW_CHARS, headOf, sizeWords } from "./ClippedText.js";
+import { ClippedText, SHOW_CHARS, headOf, moreName, sizeWords } from "./ClippedText.js";
 import { runtimeName } from "../lib/runtimeName.js";
 import { runTokens, tokensText } from "./run-usage.js";
 import { TailContext, isLive, useRunEvents, useTailFollow } from "./run-tail.js";
@@ -280,7 +280,7 @@ function FullBody({ packageId, run }: { packageId: string; run: Run }) {
 }
 
 /** Long text starts at its first lines, with a button for the rest. Opening it keeps the reader's place. */
-export function Block({ text, diff = false, collapseLines = true }: { text: string; diff?: boolean; collapseLines?: boolean }) {
+export function Block({ text, diff = false, collapseLines = true, what = "of this text" }: { text: string; diff?: boolean; collapseLines?: boolean; what?: string }) {
   const [all, setAll] = useState(false);
   const tail = useContext(TailContext);
   const lines = useMemo(() => (collapseLines ? text.split("\n") : [text]), [text, collapseLines]);
@@ -297,6 +297,7 @@ export function Block({ text, diff = false, collapseLines = true }: { text: stri
           type="button"
           className="btn ghost small ct-more"
           aria-expanded={all}
+          {...(!longByLines ? { "aria-label": moreName(all, text.length, what) } : {})}
           onClick={(e) => {
             tail.anchor(e.currentTarget);
             // Looking at something opened: stay with it, and offer the way back to the tail.
@@ -370,7 +371,7 @@ const UnknownRow = memo(function UnknownRow({ label, entries }: { label: string;
       >
         {open ? "Hide" : "Show"}
       </button>
-      {open && entries.map((e) => <Block key={e.key} text={e.text} />)}
+      {open && entries.map((e) => <Block key={e.key} text={e.text} what="of this step" />)}
     </li>
   );
 });
@@ -396,7 +397,7 @@ function Reveal({ label, text, lead }: { label: string; text: string; lead?: str
       >
         {open ? "Hide" : "Show"} {label}
       </button>
-      {open && <Block text={text} />}
+      {open && <Block text={text} what={`of this ${label} text`} />}
     </div>
   );
 }
@@ -412,7 +413,7 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
     case "text":
       return (
         <li className="ct-e ct-e-text">
-          <Block text={e.text} collapseLines={false} />
+          <Block text={e.text} collapseLines={false} what="of this message" />
           {cut}
         </li>
       );
@@ -420,7 +421,7 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
       return (
         <li className="ct-e ct-e-thinking">
           <div className="ct-e-head">Thinking{e.detail ? ` · ${e.detail}` : ""}</div>
-          {e.text ? <Block text={e.text} /> : <div className="ct-e-none">Its reasoning text is not in the log.</div>}
+          {e.text ? <Block text={e.text} what="of this reasoning" /> : <div className="ct-e-none">Its reasoning text is not in the log.</div>}
           {cut}
         </li>
       );
@@ -432,7 +433,7 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
             {e.title ?? e.tool ?? "Tool call"}
             {e.via && <span className="muted"> · via {e.via}</span>}
           </div>
-          {e.text && <Block text={e.text} diff={e.diff === true} />}
+          {e.text && <Block text={e.text} diff={e.diff === true} what={e.tool === "Bash" || e.tool === "command" ? "of this command" : `of this ${e.tool ?? "tool"} call`} />}
           {e.original && <Reveal label="original command" text={e.original} />}
           {e.answered === false && <div className="ct-e-none">{live ? "Waiting for the result…" : "No result: the run ended first."}</div>}
           {cut}
@@ -448,7 +449,7 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
             {e.detail ? ` · ${e.detail}` : ""}
             {e.orphan ? " · its call is not in this log" : ""}
           </div>
-          {e.text ? <Block text={e.text} /> : <div className="ct-e-none">No output.</div>}
+          {e.text ? <Block text={e.text} what={e.tool ? `of this ${e.tool} result` : "of this result"} /> : <div className="ct-e-none">No output.</div>}
           {cut}
         </li>
       );
@@ -456,7 +457,7 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
       return (
         <li className="ct-e ct-e-call">
           <div className="ct-e-head">Changed files</div>
-          <Block text={e.text} />
+          <Block text={e.text} what="of this change" />
           {cut}
         </li>
       );
@@ -464,7 +465,7 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
       return (
         <li className="ct-e ct-e-user">
           <div className="ct-e-head">Sent to the agent</div>
-          <Block text={e.text} />
+          <Block text={e.text} what="of what was sent" />
           {cut}
         </li>
       );
@@ -473,7 +474,7 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
     case "unknown":
       return (
         <li className="ct-e ct-e-muted">
-          <ClippedText text={e.text} />
+          <ClippedText text={e.text} what="of this note" />
           {cut}
         </li>
       );
@@ -481,14 +482,14 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
       return (
         <li className="ct-e ct-e-error">
           <div className="ct-e-head">Error</div>
-          <Block text={e.text} />
+          <Block text={e.text} what="of this error" />
           {cut}
         </li>
       );
     case "raw":
       return (
         <li className="ct-e ct-e-raw">
-          <Block text={e.text} collapseLines={false} />
+          <Block text={e.text} collapseLines={false} what="of this line" />
           {cut}
         </li>
       );

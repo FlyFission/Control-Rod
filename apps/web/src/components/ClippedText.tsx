@@ -19,15 +19,23 @@ export function sizeWords(chars: number): string {
   return chars >= 10 * 1024 ? `${Math.round(chars / 1024).toLocaleString("en-US")} KB` : `${chars.toLocaleString("en-US")} characters`;
 }
 
+/**
+ * The name a screen reader gets for the button that opens or closes long text. It starts with the
+ * visible label and says what it opens, so a log with many of them is not a row of the same name.
+ */
+export function moreName(open: boolean, chars: number, what: string): string {
+  return open ? `Show less ${what}` : `Show all ${sizeWords(chars)} ${what}`;
+}
+
 /** Text that starts at its first `limit` characters, with a button for the rest. Short text is drawn as it is. */
-export function ClippedText({ text, limit = SHOW_CHARS }: { text: string; limit?: number }) {
+export function ClippedText({ text, limit = SHOW_CHARS, what = "of this line" }: { text: string; limit?: number; what?: string }) {
   const [all, setAll] = useState(false);
   if (text.length <= limit) return <>{text}</>;
   return (
     <>
       {all ? text : headOf(text, limit)}
       {!all && "… "}
-      <button type="button" className="btn ghost small ct-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+      <button type="button" className="btn ghost small ct-more" aria-expanded={all} aria-label={moreName(all, text.length, what)} onClick={() => setAll((v) => !v)}>
         {all ? "Show less" : `Show all ${sizeWords(text.length)}`}
       </button>
     </>

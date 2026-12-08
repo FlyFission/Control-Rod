@@ -79,7 +79,7 @@ export interface CardTerminalStatus {
     runtime: string;
     /** The model the agent reported (else the one asked for); null when neither is known. Never "default". */
     model: string | null;
-    model_source?: "reported" | "configured" | null;
+    model_source?: "reported" | "log" | "configured" | null;
     role: string;
     status: string;
     /** What the run's agent reported using so far: only given when it can be added up honestly. */

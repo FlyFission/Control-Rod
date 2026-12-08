@@ -207,7 +207,7 @@ describe("card terminal routes", () => {
 /** The status bar's agent for a card whose own runs were headless (terminal-status.ts cardAgent). */
 describe("a card's own run in the status bar", () => {
   let n = 0;
-  async function seat(provider: string, model: string, opts: { trace?: Record<string, unknown>; events?: Record<string, unknown>[]; status?: string } = {}) {
+  async function seat(provider: string, model: string, opts: { trace?: Record<string, unknown>; events?: Record<string, unknown>[]; status?: string; log?: string[] } = {}) {
     const id = `R-STATUS-${++n}`;
     // One live run per card: the earlier ones in these tests are over.
     await h.admin.query("update runs set status = 'stopped' where package_id = $1 and status in ('queued', 'running')", [cardPackage]);
@@ -216,6 +216,7 @@ describe("a card's own run in the status bar", () => {
       "insert into runs (id, package_id, package_revision, role, round, status, body, created_at) values ($1, $2, 0, 'author', 1, $3, $4, now() + ($5 || ' seconds')::interval)",
       [id, cardPackage, body.status, body, String(n * 10)],
     );
+    if (opts.log) await h.admin.query("update runs set log = $2::text[] where id = $1", [id, opts.log]);
     let seq = 0;
     for (const e of opts.events ?? []) await h.admin.query("insert into run_events (run_id, seq, body) values ($1, $2, $3)", [id, ++seq, { at: new Date().toISOString(), ...e }]);
     return id;
@@ -270,6 +271,67 @@ describe("a card's own run in the status bar", () => {
   it("gives an agent it has never heard of by its own name, with its model if it reported one", async () => {
     await seat("NewCLI", "newcli-1", { trace: { reported_model: "newcli-1.2-big" } });
     expect(await cardAgent(h.db, cardPackage)).toMatchObject({ runtime: "newcli", model: "newcli-1.2-big", model_source: "reported" });
+  });
+});
+
+describe("a live run's model from the first lines of its log", () => {
+  let n = 0;
+  async function live(provider: string, log: string[], over: Record<string, unknown> = {}) {
+    const id = `R-LOGMODEL-${++n}`;
+    await h.admin.query("update runs set status = 'stopped' where package_id = $1 and status in ('queued', 'running')", [cardPackage]);
+    const body = { id, package_id: cardPackage, role: "author", status: "running", runtime: { kind: "subscription", provider, model: "default" }, ...over };
+    await h.admin.query(
+      "insert into runs (id, package_id, package_revision, role, round, status, body, log, created_at) values ($1, $2, 0, 'author', 1, 'running', $3, $4::text[], now() + ($5 || ' seconds')::interval)",
+      [id, cardPackage, body, log, String(1000 + n * 10)],
+    );
+    return id;
+  }
+  const j = (v: unknown) => JSON.stringify(v);
+
+  it("shows a Claude-shaped run's real model, from the line that names it at the top", async () => {
+    await live("claude", [j({ type: "system", subtype: "init", model: "claude-opus-5-5", tools: ["Bash"] }), j({ type: "assistant", message: { content: [] } })]);
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ runtime: "claude", model: "claude-opus-5-5", model_source: "log", status: "running" });
+  });
+
+  it("reads message.model when only the message names it", async () => {
+    await live("someagent", ["plain text", j({ type: "assistant", message: { model: "some-model-2", content: [] } })]);
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ model: "some-model-2", model_source: "log" });
+  });
+
+  it("shows nothing, not the word default, for a stream that never names a model", async () => {
+    await live("codex", [j({ type: "thread.started", thread_id: "t1" }), j({ type: "item.completed", item: { type: "agent_message", text: "hi", model_note: 1 } })]);
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ runtime: "codex", model: null, model_source: null });
+  });
+
+  it("falls back to the model asked for when the first lines were trimmed away", async () => {
+    await live("claude", ["[Control Rod kept only the last 39999 lines of this log. The run's events are all kept.]", j({ type: "user", message: { content: [] } })], { runtime: { kind: "subscription", provider: "claude", model: "claude-opus-4-6" } });
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ model: "claude-opus-4-6", model_source: "configured" });
+  });
+
+  it("skips a line longer than 64 KiB without parsing it", async () => {
+    const huge = j({ type: "system", model: "huge-model", pad: "x".repeat(70 * 1024) });
+    await live("claude", [huge, j({ type: "system", model: "claude-sonnet-5-5" })]);
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ model: "claude-sonnet-5-5", model_source: "log" });
+  });
+
+  it("never selects the whole log, and finds the model only in its first 60 lines", async () => {
+    const lines = Array.from({ length: 5000 }, (_, i) => j({ type: "assistant", message: { content: [{ type: "text", text: `line ${i}` }] } }));
+    lines[60] = j({ type: "system", model: "too-late" });
+    const id = await live("claude", lines);
+    const seen: string[] = [];
+    const spy = { query: (sql: string, params?: unknown[]) => (seen.push(sql), h.db.query(sql, params as never)) } as unknown as typeof h.db;
+    const { liveRunModel } = await import("../src/terminal-status.js");
+    expect(await liveRunModel(spy, id)).toBeNull();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatch(/log\[1:60\]/);
+    expect(seen[0]).not.toMatch(/select\s+(r\.)?log\s+from|select\s+\*/i);
+    lines[59] = j({ type: "system", model: "just-in-time" });
+    await h.admin.query("update runs set log = $2::text[] where id = $1", [id, lines]);
+    expect(await liveRunModel(spy, id)).toBe("just-in-time");
+    // Found once, kept: no second read.
+    const before = seen.length;
+    expect(await liveRunModel(spy, id)).toBe("just-in-time");
+    expect(seen.length).toBe(before);
   });
 });
 

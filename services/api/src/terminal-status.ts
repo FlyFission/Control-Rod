@@ -36,8 +36,8 @@ export interface CardAgent {
   runtime: string;
   /** The model the agent reported using, else the one asked for; null when neither is known (never "default"). */
   model: string | null;
-  /** Where the model came from: "reported" (the agent's own stream, kept when the run finished) or "configured" (what was asked for). */
-  model_source: "reported" | "configured" | null;
+  /** Where the model came from: "reported" (the agent's own report, kept when the run finished), "log" (named in the first lines of a live run's stored log) or "configured" (what was asked for). */
+  model_source: "reported" | "log" | "configured" | null;
   role: string;
   status: string;
   /** Tokens used by the run so far, or null when it reported none (or events were lost, so a total would be wrong). */
@@ -151,6 +151,51 @@ export async function runTokens(db: Db, runId: string, runtime: string): Promise
   return out.input === null && out.output === null ? null : out;
 }
 
+/** How many stored log lines are read to find a live run's model (never the whole log). */
+const LOG_HEAD_LINES = 60;
+/** A log line longer than this is skipped without parsing. */
+const LOG_LINE_MAX = 64 * 1024;
+const logModels = new Map<string, string>();
+const LOG_MODELS_MAX = 200;
+
+/**
+ * The model a live run's agent has named, from the first lines of its stored log: the first line that is a
+ * JSON object with a non-empty string `model` at the top level or at `message.model`. The rule names no
+ * agent: a stream that never names its model, or whose first lines were trimmed away, gives null. Found
+ * answers are kept per run for the life of the process (a small bounded map).
+ */
+export async function liveRunModel(db: Db, runId: string): Promise<string | null> {
+  const hit = logModels.get(runId);
+  if (hit) return hit;
+  const r = await db.query<{ head: string[] | null }>(`select log[1:${LOG_HEAD_LINES}] as head from runs where id = $1`, [runId]);
+  const found = modelFromLines(r.rows[0]?.head ?? []);
+  if (found) {
+    if (logModels.size >= LOG_MODELS_MAX) logModels.delete(logModels.keys().next().value!);
+    logModels.set(runId, found);
+  }
+  return found;
+}
+
+export function modelFromLines(lines: readonly string[]): string | null {
+  for (const line of lines) {
+    if (line.length > LOG_LINE_MAX || !line.startsWith("{")) continue;
+    let v: unknown;
+    try {
+      v = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof v !== "object" || v === null || Array.isArray(v)) continue;
+    const top = (v as { model?: unknown }).model;
+    const nested = ((v as { message?: unknown }).message as { model?: unknown } | null | undefined)?.model;
+    const m = [top, nested].find((x): x is string => typeof x === "string" && x.trim() !== "");
+    // Kept to a short run of plain characters, as the daemon keeps a reported model.
+    const clean = m?.replace(/[^A-Za-z0-9._:/@-]/g, "").slice(0, 200);
+    if (clean) return clean;
+  }
+  return null;
+}
+
 /** The card's newest run that an agent was seated for: who, which model, how it stands, and what it has used. */
 export async function cardAgent(db: Db, packageId: string): Promise<CardAgent | null> {
   const r = await db.query<{ id: string; role: string; status: string; body: { runtime?: { provider?: string; model?: string }; trace?: { reported_model?: unknown } } }>(
@@ -166,12 +211,14 @@ export async function cardAgent(db: Db, packageId: string): Promise<CardAgent | 
   // Until then only the model asked for is on the run, and "default" there means none was named.
   const reported = realModel(row.body.trace?.reported_model);
   const configured = realModel(row.body.runtime?.model);
-  const model = reported ?? configured;
+  // A live run has no trace yet, but its agent has usually named its model in the first lines it wrote.
+  const fromLog = !reported && row.status === "running" ? realModel(await liveRunModel(db, row.id)) : null;
+  const model = reported ?? fromLog ?? configured;
   const runtime = runtimeName(row.body.runtime?.provider);
   return {
     runtime,
     model,
-    model_source: reported ? "reported" : configured ? "configured" : null,
+    model_source: reported ? "reported" : fromLog ? "log" : configured ? "configured" : null,
     role: row.role,
     status: row.status,
     tokens: await runTokens(db, row.id, runtime),

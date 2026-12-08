@@ -534,7 +534,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
             {liveAgent ? "card: " : <><AgentMark id={s.agent.runtime} name={name(s.agent.runtime)} size={14} /> </>}
             {liveAgent?.runtime === s.agent.runtime ? "" : name(s.agent.runtime)}
             {!liveAgent && cardModel && bar.model && (
-              <span className="muted ct-model" title={s.agent.model_source === "reported" ? "The model the agent reported using" : "The model this run asked for (the agent has not reported one yet)"}> · {cardModel}</span>
+              <span className="muted ct-model" title={s.agent.model_source === "reported" || s.agent.model_source === "log" ? "The model the agent reported using" : "The model this run asked for (the agent has not reported one yet)"}> · {cardModel}</span>
             )}
             {!liveAgent && cardTokens && bar.tokens && (
               <span className="muted ct-tok" title={cardTokens.title}> · {cardTokens.text}</span>

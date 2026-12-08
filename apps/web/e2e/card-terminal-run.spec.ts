@@ -527,3 +527,16 @@ test("shows the card prompt in a real shell's own output", async ({ page }) => {
   await shot(page, "shell-prompt", 1440);
   expect(mock.errors).toEqual([]);
 });
+
+test("the more menu offers the card prompt choice", async ({ page }) => {
+  const mock = await mockApp(page);
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await page.getByRole("button", { name: "More" }).click();
+  const item = page.getByRole("menuitem", { name: "Card prompt: on" });
+  await expect(item).toBeVisible();
+  await shot(page, "menu-card-prompt", 1440);
+  await item.click();
+  await expect(page.getByText(/Card prompt off\. It applies to the next terminal/)).toBeVisible();
+  expect(mock.errors).toEqual([]);
+});

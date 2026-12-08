@@ -59,9 +59,12 @@ test("the skip link is the first focusable element and moves focus to the main r
 });
 
 test("navigating to another place renders that place's heading", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
   for (const label of ["Plant", "Inbox", "Agents roster"]) {
     await page.getByRole("navigation").getByRole("link", { name: label }).first().click();
     await expect(page.getByRole("heading", { level: 1, name: label })).toBeVisible();
   }
+  expect(errors).toEqual([]);
 });

@@ -75,8 +75,8 @@ export async function assertServerChecksPasswords(url: string, login: (url: stri
   }
   throw new Error(
     "TEST_DATABASE_URL points at a server that accepts logins without checking passwords (trust authentication). " +
-      "The command-boundary tests need password authentication (scram-sha-256) for TCP logins, so they would fail here for environmental reasons. " +
-      "Point TEST_DATABASE_URL at a server that requires passwords, or unset it to use the bundled server. See docs/test-database.md.",
+      "The command-boundary tests need password authentication (for example scram-sha-256) for TCP logins, so they would fail here for environmental reasons. " +
+      "Point TEST_DATABASE_URL at a server that requires passwords, or unset it so the harness starts its own server. See docs/test-database.md.",
   );
 }
 

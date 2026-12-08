@@ -4,7 +4,7 @@
  * a keyboard journey, reflow at 320 CSS pixels, and the case view with 1,000 run events (set
  * PHASE3_BIG=1). Results are printed and recorded in
  * .nuclear/changes/workbench-ontology/evidence/phase3/exit-checks.md.
- * Run: pnpm exec playwright test e2e/phase3-exit.spec.ts --project=chromium
+ * Run: pnpm exec playwright test e2e/phase3-exit.spec.ts --project=chromium --reporter=list
  */
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";

@@ -15,9 +15,9 @@ This page describes the code. It is not a compliance certification.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `claude` (Claude Code) | author, pre-check, intake | stream-json | yes | command-sandbox | yes | no | --restricted, --strict-mcp-config, --mcp-config, --setting-sources, --disable-slash-commands, --no-session-persistence | yes | none | none | when `claude` is on PATH | yes |
 | `codex` (Codex) | author, pre-check, intake | json | no | permission-profile | no | no | --ignore-user-config, --ignore-rules, --ephemeral | yes | none | none | when `codex` is on PATH | yes |
-| `grok` (Grok CLI) | author, pre-check, intake | grok-bridge | yes | none | yes | no | grok-bridge, agentProfile.tools, x.ai/hooks, HOME, seatbelt | yes | none on macOS | macOS only | when `grok` is on PATH | macOS only |
+| `grok` (Grok CLI) | author, pre-check, intake | grok-bridge | yes | none | yes | no | grok-bridge, agentProfile.tools, x.ai/hooks, HOME, seatbelt | yes | none on macOS; refused elsewhere (reason in the notes below) | macOS only | when `grok` is on PATH | on macOS only |
 | `opencode` (OpenCode) | author, pre-check, intake | json | no | none | yes | yes | OPENCODE_CONFIG | yes | Control Rod does not yet configure OpenCode's permissions from the run's policy or wrap it in a sandbox, and OpenCode's model vendor depends on its own configuration, so the run's disclosure lane cannot be checked. | none | when `opencode` is on PATH | no |
-| `agy` (Antigravity CLI) | author, pre-check, intake | stream-json | yes | terminal-sandbox | no | no | --settings, --disable-slash-commands | yes | none on macOS | macOS only | when `agy` is on PATH | macOS only |
+| `agy` (Antigravity CLI) | author, pre-check, intake | stream-json | yes | terminal-sandbox | no | no | --settings, --disable-slash-commands | yes | none on macOS; refused elsewhere (reason in the notes below) | macOS only | when `agy` is on PATH | on macOS only |
 | `omp` (Oh My Pi) | author, pre-check, intake | ndjson | no | none | yes | yes | OMP_CONFIG_DIR | yes | Control Rod does not yet wrap Oh My Pi (omp) in an outer sandbox bridge (ADR 0021) or enforce single-vendor model-family pinning (O6 quorum) for its multi-provider routing. | none | when `omp` is on PATH | no |
 | `fake` (fake) | author, pre-check, intake | text | no | none | no | no | none | no | none | none | test flag only | yes |
 | `practice` (Practice agent) | intake, author | events | no | none | no | no | none | no | none | none | always | yes |
@@ -28,9 +28,9 @@ How to read the table:
 
 - Capability columns are the fields of `Capabilities` (`adapter.go`). They describe the adapter. Only `ConfigIsolation` is read by attestation.
 - Sandbox required: the daemon refuses the runtime without a sandbox policy.
-- Confinement gap: the reason the daemon will not start the runtime. A macOS-only runtime has no gap on macOS and a gap elsewhere, so the table states that rule rather than the host's text.
-- Offered by Detect: what makes the daemon offer the runtime. It is read by calling the adapter's `Available` with stubbed lookups.
-- Daemon runs it: `yes` means the daemon will start the runtime on a supported platform once the probe passes. `no` means it is listed and never started.
+- Confinement gap: the reason the daemon will not start the runtime. A macOS-only runtime has no gap on macOS and a gap elsewhere. Its reason differs by platform, so the table states the rule and the reasons are in the notes below. A test checks the rule against the code on macOS and on Linux.
+- Offered by Detect: what makes the daemon offer the runtime. It is read by calling the adapter's `Available` with stubbed lookups and no environment variables. "Always" for the practice runtimes means every machine unless `CONTROLROD_PRACTICE=0` (`daemon/internal/runner/adapter_practice.go:69`).
+- Daemon runs it: `yes` means the daemon will start the runtime once the probe passes. `on macOS only` means it will start only where its confinement gap is empty, which is macOS. `no` means it is listed and never started.
 
 ## Not supported, and why
 
@@ -41,7 +41,10 @@ Two registered runtimes are listed as not ready and never started. Each implemen
 
 The code says an adapter leaves this state when its confinement is built and qualified (ADR 0021), under its own change record (`adapter.go:54`). Whether either runtime is enabled is an owner decision and is not made on this page.
 
-Grok CLI and Antigravity CLI run on macOS only. Elsewhere they are listed and never started (`adapter_grok.go:50`, `adapter_agy.go:42`).
+Grok CLI and Antigravity CLI run on macOS only. Elsewhere they are listed and never started. The reasons the code gives off macOS:
+
+- **Grok CLI** (`grok`): Control Rod fences Grok CLI with macOS Seatbelt profiles; on this platform it has no fence for Grok's own file tools, so Grok is not started here. (`daemon/internal/runner/adapter_grok.go:50`)
+- **Antigravity CLI** (`agy`): Antigravity's terminal sandbox has been measured on macOS only; on this platform Control Rod has not checked that its commands cannot read your logins or reach the network. (`daemon/internal/runner/adapter_agy.go:42`)
 
 ## What the adapter contract covers today
 
@@ -61,8 +64,8 @@ Optional interfaces extend an adapter without changing `Adapter`: confinement (`
 
 Outside the interface, the daemon does these itself for every runtime:
 
-- Cancellation: a stop is handled by the daemon, which freezes the run and stops it with the signals named in `contain.go`. An adapter has no cancel method. See `daemon/internal/runner/daemon.go:1938` and the stop signals in `daemon/internal/runner/contain.go:158`.
-- Result extraction: the daemon reads the run's `out/` folder. An adapter returns no result. The one exception is a runtime with no process, which fills `out/` itself (`daemon/internal/runner/daemon.go:1069`).
+- Cancellation: a stop is handled by the daemon, which captures `out/` once the run is frozen (`daemon/internal/runner/daemon.go:1942`) and uses the stop signals named in `daemon/internal/runner/contain.go:160`. An adapter has no cancel method.
+- Result extraction: the daemon reads the run's `out/` folder. An adapter returns no result. The one exception is a runtime with no process, which fills `out/` itself (`daemon/internal/runner/daemon.go:1072`, `daemon/internal/runner/daemon.go:1081`).
 - Usage: token counts come from the shared stream parser's `usage` events (`daemon/internal/runner/events.go:55`, `daemon/internal/runner/events.go:117`). An adapter with its own stream format must emit those events from `Normalize`. The model a runtime reports is read by `ReportedModel` (`daemon/internal/runner/label.go:139`) unless the adapter implements `StreamMetadataParser`.
 
 ## The web list

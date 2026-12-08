@@ -24,6 +24,20 @@ var header = []string{
 
 type row []string
 
+// Column positions in header, used by the tests.
+const (
+	colGap      = 9
+	colPlatform = 10
+	colRuns     = 12
+)
+
+// Cells for a macOS-only runtime. They state a rule that TestConfinementRuleMatchesCode checks on
+// whichever platform it runs: no gap on macOS, a non-empty refusal reason everywhere else.
+const (
+	gapMacOnly  = "none on macOS; refused elsewhere (reason in the notes below)"
+	runsMacOnly = "on macOS only"
+)
+
 func rows() []row {
 	var out []row
 	for _, a := range runner.RegisteredAdapters() {
@@ -37,12 +51,12 @@ func rowFor(a runner.Adapter) row {
 	macOnly := runner.MacOSOnlyRuntime(a.ID())
 
 	// A macOS-only runtime has no gap on macOS and a gap everywhere else, so its gap text depends
-	// on the host that renders the table. The table states the rule instead, so it is the same
-	// on every platform.
+	// on the host that renders the table, and a macOS host cannot read the reason at all. The
+	// table states the rule instead, so it is the same on every platform; the test checks it.
 	gap, runs := "none", "yes"
 	platform := "none"
 	if macOnly {
-		gap, runs, platform = "none on macOS", "macOS only", "macOS only"
+		gap, runs, platform = gapMacOnly, runsMacOnly, "macOS only"
 	} else if w, ok := a.(runner.AwaitingConfinement); ok {
 		if g := w.ConfinementGap(); g != "" {
 			gap, runs = g, "no"

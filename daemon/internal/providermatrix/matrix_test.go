@@ -3,6 +3,7 @@ package providermatrix
 import (
 	"flag"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -64,5 +65,44 @@ func TestSpliceAndExtractRoundTrip(t *testing.T) {
 	}
 	if _, err := Extract("no markers"); err == nil {
 		t.Fatal("Extract without markers must fail")
+	}
+}
+
+// The table states one rule for macOS-only runtimes and prints the same cells on every platform.
+// This test checks that rule against the code on whichever platform it runs on, so macOS and Linux
+// CI together cover both halves of it.
+func TestConfinementRuleMatchesCode(t *testing.T) {
+	for _, a := range runner.RegisteredAdapters() {
+		r := rowFor(a)
+		gap := ""
+		if w, ok := a.(runner.AwaitingConfinement); ok {
+			gap = w.ConfinementGap()
+		}
+		if runner.MacOSOnlyRuntime(a.ID()) {
+			if runtime.GOOS == "darwin" && gap != "" {
+				t.Errorf("%s: macOS-only but has a confinement gap on macOS: %q", a.ID(), gap)
+			}
+			if runtime.GOOS != "darwin" && gap == "" {
+				t.Errorf("%s: macOS-only but has no refusal reason off macOS", a.ID())
+			}
+			if r[colGap] != gapMacOnly || r[colRuns] != runsMacOnly || r[colPlatform] != "macOS only" {
+				t.Errorf("%s: macOS-only cells = %q, %q, %q", a.ID(), r[colGap], r[colPlatform], r[colRuns])
+			}
+			continue
+		}
+		want := gap
+		if want == "" {
+			want = "none"
+		}
+		if r[colGap] != want {
+			t.Errorf("%s: gap cell = %q, ConfinementGap() = %q", a.ID(), r[colGap], gap)
+		}
+		wantRuns := "yes"
+		if gap != "" {
+			wantRuns = "no"
+		}
+		if r[colRuns] != wantRuns {
+			t.Errorf("%s: runs cell = %q, want %q", a.ID(), r[colRuns], wantRuns)
+		}
 	}
 }

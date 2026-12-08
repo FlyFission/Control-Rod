@@ -116,3 +116,16 @@ export function blockUnverifiedAccept(pkg: WorkPackage, actions: ActionDescripto
       : a,
   );
 }
+
+/**
+ * Titles (or fallback IDs) of depends_on packages that are not yet accepted.
+ * Returns an empty array when every dependency is accepted or depends_on is absent.
+ * Falls back to the package id when a dependency is not found in `all`.
+ */
+export function waitingOnTitles(pkg: WorkPackage, all: WorkPackage[]): string[] {
+  if (!pkg.depends_on || pkg.depends_on.length === 0) return [];
+  const byId = new Map(all.map((p) => [p.id, p]));
+  return pkg.depends_on
+    .filter((dep) => byId.get(dep.package_id)?.status !== "accepted")
+    .map((dep) => byId.get(dep.package_id)?.title ?? dep.package_id);
+}

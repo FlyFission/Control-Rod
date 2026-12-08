@@ -610,6 +610,7 @@ export function BoardView() {
               {...(data.unknownSince ? { unknownSince: data.unknownSince } : {})}
               {...(x.owner ? { owner: x.owner } : {})}
               {...(x.retry ? { onRetry: x.retry } : {})}
+              {...(x.waitingOn ? { waitingOn: x.waitingOn } : {})}
               onOpen={() => {
                 triggerRef.current = document.activeElement as HTMLElement | null;
                 setSelectedCaptureId(null);

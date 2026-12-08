@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { OfficeItem, PersonVerificationEntry } from "../api/types.js";
 import { pkg } from "../test/fixtures.js";
-import { COLUMNS, boardColumn, isVerified, needsIndependentCheck, preCheckState, workStep } from "./board.js";
+import { COLUMNS, boardColumn, isVerified, needsIndependentCheck, preCheckState, waitingOnTitles, workStep } from "./board.js";
 
 describe("boardColumn with person verification", () => {
   it("puts Safety work with a passed pre-check and no verification in Person verifies", () => {
@@ -68,5 +68,37 @@ describe("workStep, where a card stands", () => {
     expect(workStep(pkg({ status: "accepted", grade: "safety" }), undefined)).toEqual({ n: 6, of: 6 });
     expect(workStep(pkg({ status: "in-verification", grade: "safety" }), "pass")).toEqual({ n: 5, of: 6 });
     expect(workStep(pkg({ status: "closed" }), undefined)).toBeNull();
+  });
+});
+
+describe("waitingOnTitles", () => {
+  it("returns empty when depends_on is absent", () => {
+    expect(waitingOnTitles(pkg(), [])).toEqual([]);
+  });
+
+  it("returns empty when depends_on is empty", () => {
+    expect(waitingOnTitles(pkg({ depends_on: [] }), [])).toEqual([]);
+  });
+
+  it("returns empty when every dependency is accepted", () => {
+    const dep = pkg({ id: "DEP-1", status: "accepted" });
+    expect(waitingOnTitles(pkg({ depends_on: [{ package_id: "DEP-1" }] }), [dep])).toEqual([]);
+  });
+
+  it("returns the title of a not-yet-accepted dependency", () => {
+    const dep = pkg({ id: "DEP-1", title: "Database schema", status: "in-work" });
+    expect(waitingOnTitles(pkg({ depends_on: [{ package_id: "DEP-1" }] }), [dep])).toEqual(["Database schema"]);
+  });
+
+  it("falls back to the package id when the dependency is not found in the board list", () => {
+    expect(waitingOnTitles(pkg({ depends_on: [{ package_id: "UNKNOWN-1" }] }), [])).toEqual(["UNKNOWN-1"]);
+  });
+
+  it("names every unaccepted dependency and omits accepted ones", () => {
+    const accepted = pkg({ id: "DEP-A", title: "Accepted dep", status: "accepted" });
+    const pending1 = pkg({ id: "DEP-B", title: "In-work dep", status: "in-work" });
+    const pending2 = pkg({ id: "DEP-C", title: "Draft dep", status: "draft" });
+    const p = pkg({ depends_on: [{ package_id: "DEP-A" }, { package_id: "DEP-B" }, { package_id: "DEP-C" }] });
+    expect(waitingOnTitles(p, [accepted, pending1, pending2])).toEqual(["In-work dep", "Draft dep"]);
   });
 });

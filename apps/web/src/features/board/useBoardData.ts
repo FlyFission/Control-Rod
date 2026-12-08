@@ -3,7 +3,7 @@ import { canStop } from "../../components/RunLog.js";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ApiError, api } from "../../api/client.js";
 import type { ActionDescriptor, CaptureView, Digest, PersonVerificationEntry, Run, WorkPackage } from "../../api/types.js";
-import { type ColumnId, acceptVerified, blockUnverifiedAccept, boardColumn, needsIndependentCheck, preCheckState, verificationRead } from "../../lib/board.js";
+import { type ColumnId, acceptVerified, blockUnverifiedAccept, boardColumn, needsIndependentCheck, preCheckState, verificationRead, waitingOnTitles } from "../../lib/board.js";
 import { type Kind, kindsOf } from "../../lib/kind.js";
 import { MODE_COPY, useMode } from "../../lib/mode.js";
 import { useLiveStatus } from "../../lib/live.js";
@@ -46,6 +46,8 @@ export type BoardCard = {
   checker?: string;
   /** The brief carries the Nuclear context (card value, else project default; Safety and Material always). */
   nuclear: boolean;
+  /** Titles of depends_on packages not yet accepted, for the "Waiting on" line; empty when all are accepted or none listed. */
+  waitingOn?: string[];
 };
 
 /** How far a count can be trusted: from current reads, from reads not refreshed since a drop or failed to refresh, or not at all. */
@@ -229,6 +231,7 @@ export function useBoardData(): BoardData {
     }
     if (next === CHECKING || next === NO_NEXT || retry !== undefined) undetermined = true;
     const nuclear = resolveContextProfile(p, projectContextDefault(admin.data?.projects, p.project)).profile === "nuclear";
+    const waitingOn = waitingOnTitles(p, packages.data ?? []);
     // Actions are offered only from current reads: a last-known card shows its line but offers nothing.
     const actionable = cardFresh && live.status === "live" ? { offered, view } : undefined;
     cards.push({
@@ -243,6 +246,7 @@ export function useBoardData(): BoardData {
       ...(retry ? { retry } : {}),
       lastKnown: !cardFresh,
       nuclear,
+      ...(waitingOn.length > 0 ? { waitingOn } : {}),
       ...(actionable?.offered && actionable.view ? { offered: actionable.offered, digest: actionable.view.subject_digest } : {}),
       // Stop only while the run can still be stopped: not after a stop was requested (the run log's rule).
       ...(actionable?.offered && actionable.view && activeRun && canStop(activeRun) ? { activeRunId: activeRun.id } : {}),

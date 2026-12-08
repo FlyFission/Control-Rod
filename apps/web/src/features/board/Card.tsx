@@ -77,10 +77,12 @@ export type CardProps = {
   /** Runtime providers of the author and checker runs, for their icons. */
   author?: string;
   checker?: string;
+  /** Titles of depends_on packages not yet accepted; shown as "Waiting on: …" when non-empty. */
+  waitingOn?: string[];
 };
 
 /** A board card: the small fixed core of spec 6.2. The title opens the review drawer. */
-export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live", unknownSince, onRetry, lastKnown = false, selected = false, nuclear = false, practice = false, actions, edgeColor, compact = false, runRunning = false, author, checker, split }: CardProps) {
+export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live", unknownSince, onRetry, lastKnown = false, selected = false, nuclear = false, practice = false, actions, edgeColor, compact = false, runRunning = false, author, checker, split, waitingOn }: CardProps) {
   const agent = pkg.agent_assignment[0]?.agent_baseline;
   const tone = TONE[next.tone];
   const titleId = `bd-card-${pkg.id}`;
@@ -158,6 +160,9 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
         )}
       </p>
       {stream === "live" && !lastKnown && next.detail && <p className="bd-next-detail small muted">{next.detail}</p>}
+      {waitingOn && waitingOn.length > 0 && (
+        <p className="bd-waiting-on small muted">Waiting on: {waitingOn.join(", ")}</p>
+      )}
       {spin && (
         <span className="bd-progress" role="img" aria-label="Agent running">
           <span aria-hidden="true" />

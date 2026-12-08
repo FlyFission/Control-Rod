@@ -1434,3 +1434,91 @@ describe("board lenses (M2)", () => {
     expect(legend.textContent).toContain("Last known: 1 of 1");
   });
 });
+
+describe("depends_on waiting on", () => {
+  it("shows 'Waiting on: <title>' for a card whose dependency is not accepted", async () => {
+    api({
+      packages: [
+        pkg({ id: "WP-MAIN", title: "Main work", depends_on: [{ package_id: "WP-DEP" }] }),
+        pkg({ id: "WP-DEP", title: "Database schema", status: "in-work" }),
+      ],
+    });
+    await renderPage(<Page />);
+    const card = (await screen.findByText("Main work")).closest("article")!;
+    await waitFor(() => expect(card.dataset["tone"]).not.toBe("unknown"));
+    expect(card.textContent).toContain("Waiting on: Database schema");
+  });
+
+  it("shows no 'Waiting on' text when every dependency is accepted", async () => {
+    api({
+      packages: [
+        pkg({ id: "WP-MAIN", title: "Main work", depends_on: [{ package_id: "WP-DEP" }] }),
+        pkg({ id: "WP-DEP", title: "Database schema", status: "accepted" }),
+      ],
+    });
+    await renderPage(<Page />);
+    const card = (await screen.findByText("Main work")).closest("article")!;
+    await waitFor(() => expect(card.dataset["tone"]).not.toBe("unknown"));
+    expect(card.textContent).not.toMatch(/Waiting on:/);
+  });
+
+  it("shows no 'Waiting on' text when depends_on is absent", async () => {
+    api({ packages: [pkg({ id: "WP-1", title: "No deps" })] });
+    await renderPage(<Page />);
+    const card = (await screen.findByText("No deps")).closest("article")!;
+    await waitFor(() => expect(card.dataset["tone"]).not.toBe("unknown"));
+    expect(card.textContent).not.toMatch(/Waiting on:/);
+  });
+
+  it("names every unaccepted dependency in one line and omits accepted ones", async () => {
+    api({
+      packages: [
+        pkg({ id: "WP-MAIN", title: "Main work", depends_on: [{ package_id: "WP-A" }, { package_id: "WP-B" }, { package_id: "WP-C" }] }),
+        pkg({ id: "WP-A", title: "Accepted dep", status: "accepted" }),
+        pkg({ id: "WP-B", title: "In-work dep", status: "in-work" }),
+        pkg({ id: "WP-C", title: "Draft dep", status: "draft" }),
+      ],
+    });
+    await renderPage(<Page />);
+    const card = (await screen.findByText("Main work")).closest("article")!;
+    await waitFor(() => expect(card.textContent).toContain("Waiting on:"));
+    expect(card.textContent).toContain("In-work dep");
+    expect(card.textContent).toContain("Draft dep");
+    expect(card.textContent).not.toContain("Accepted dep");
+  });
+
+  it("falls back to the package id for a dependency not found on the board", async () => {
+    api({
+      packages: [
+        pkg({ id: "WP-MAIN", title: "Main work", depends_on: [{ package_id: "UNKNOWN-X" }] }),
+      ],
+    });
+    await renderPage(<Page />);
+    const card = (await screen.findByText("Main work")).closest("article")!;
+    await waitFor(() => expect(card.dataset["tone"]).not.toBe("unknown"));
+    expect(card.textContent).toContain("Waiting on: UNKNOWN-X");
+  });
+
+  it("removes the 'Waiting on' line when the blocking package becomes accepted on the next board refresh", async () => {
+    api({
+      packages: [
+        pkg({ id: "WP-MAIN", title: "Main work", depends_on: [{ package_id: "WP-DEP" }] }),
+        pkg({ id: "WP-DEP", title: "Database schema", status: "in-work" }),
+      ],
+    });
+    const { qc } = await renderPage(<Page />);
+    const card = (await screen.findByText("Main work")).closest("article")!;
+    await waitFor(() => expect(card.textContent).toContain("Waiting on: Database schema"));
+
+    server.use(
+      http.get("*/packages", () =>
+        HttpResponse.json([
+          { ...pkg({ id: "WP-MAIN", title: "Main work", depends_on: [{ package_id: "WP-DEP" }] }), mode: "software" as const },
+          { ...pkg({ id: "WP-DEP", title: "Database schema", status: "accepted" }), mode: "software" as const },
+        ]),
+      ),
+    );
+    await act(async () => void qc.invalidateQueries({ queryKey: ["packages"] }));
+    await waitFor(() => expect(screen.getByText("Main work").closest("article")!.textContent).not.toMatch(/Waiting on:/));
+  });
+});

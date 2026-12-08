@@ -1,9 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { passkeysOn } from "./passkeys.js";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type MapTileSource, parseMapTileUrl, withMapTileMeta } from "./mapTile.js";
+import { type MapTileSource, indexSender, parseMapTileUrl } from "./mapTile.js";
 import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -1367,23 +1366,23 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   if (opts.webDir && existsSync(opts.webDir)) {
     // The app's pages share paths with the API (/office, /packages/:id). A browser navigation asks
     // for HTML first; it gets the app, and the app's own fetches get JSON.
-    // The shell is sent through sendIndex so the tile setting reaches the page; with none set it is the file as built.
-    const indexPath = join(opts.webDir, "index.html");
-    const sendIndex = async (reply: FastifyReply) => {
-      if (!tiles.source) return reply.type("text/html").sendFile("index.html");
-      return reply.type("text/html").send(withMapTileMeta(await readFile(indexPath, "utf8"), tiles.source));
-    };
+    // With a tile source set, the shell goes out with the tile meta tag; with none, it is the file as built.
+    const sendIndex = tiles.source ? indexSender(join(opts.webDir, "index.html"), tiles.source) : undefined;
     app.addHook("onRequest", async (req, reply) => {
       const accept = req.headers.accept ?? "";
-      const path = req.url.split("?")[0];
       // Output links open the file itself, never the app.
-      if (req.method === "GET" && (accept.startsWith("text/html") && req.url !== "/health" && !OUTPUT_PATH.test(req.url) || path === "/index.html")) {
-        return sendIndex(reply);
+      if (req.method === "GET" && accept.startsWith("text/html") && req.url !== "/health" && !OUTPUT_PATH.test(req.url)) {
+        return sendIndex ? sendIndex(reply, req) : reply.type("text/html").sendFile("index.html");
       }
     });
+    if (sendIndex) {
+      app.addHook("onRequest", async (req, reply) => {
+        if (req.method === "GET" && req.url.split("?")[0] === "/index.html") return sendIndex(reply, req);
+      });
+    }
     app.register(fastifyStatic, { root: opts.webDir, prefix: "/", wildcard: false });
     app.setNotFoundHandler((req, reply) => {
-      if (req.method === "GET" && req.headers.accept?.includes("text/html")) return sendIndex(reply);
+      if (req.method === "GET" && req.headers.accept?.includes("text/html")) return sendIndex ? sendIndex(reply, req) : reply.sendFile("index.html");
       return reply.code(404).send({ code: "not-found", message: "Not found" });
     });
   }

@@ -93,14 +93,14 @@ describe("built web serving", () => {
   });
 
   it("allows the configured tile origin in img-src and puts the escaped template in a meta tag", async () => {
-    const tiles = await appWithTiles('https://{s}.tiles.example.org/{z}/{x}/{y}.png?a=1&b="2"');
+    const tiles = await appWithTiles('https://{s}.tiles.example.org/{z}/{x}/{y}.png?a=1&b=2');
     for (const url of ["/", "/index.html", "/packages/example"]) {
       const res = await tiles.inject({ url, headers: { accept: "text/html" } });
       const csp = String(res.headers["content-security-policy"]);
       expect(csp, url).toContain("img-src 'self' data: blob: https://*.tiles.example.org;");
       expect(csp).toContain("font-src 'self' data:");
       expect(res.body).toContain(
-        '<meta name="controlrod-map-tile-url" content="https://{s}.tiles.example.org/{z}/{x}/{y}.png?a=1&amp;b=&quot;2&quot;">',
+        '<meta name="controlrod-map-tile-url" content="https://{s}.tiles.example.org/{z}/{x}/{y}.png?a=1&amp;b=2">',
       );
       expect(res.body).toContain("Control Rod fixture");
     }
@@ -119,16 +119,76 @@ describe("built web serving", () => {
         "https://user:pw@tiles.example.org/{z}/{x}/{y}.png",
         "https://tiles.{s}.example.org/{z}/{x}/{y}.png",
         "javascript:alert({z}{x}{y})",
+        "https://a.com;sandbox/{z}/{x}/{y}",
+        "https://a.com,default-src/{z}/{x}/{y}",
+        "https://a.com'/{z}/{x}/{y}",
+        "https://*.a.com/{z}/{x}/{y}",
+        "https://a{s}.com/{z}/{x}/{y}",
+        "https://a.com/{z}/{x}/{y}\nsandbox",
+        "https://a.com/{z}/\t{x}/{y}",
+        "https://a.com/{z}/{x}/{y}\"><script>",
+        "https://a.com/{z}/{x}/{y}`",
+        "http://{s}.localhost/{z}/{x}/{y}",
       ]) {
         warn.mockClear();
         const a = await appWithTiles(bad);
         const res = await a.inject({ url: "/", headers: { accept: "text/html" } });
         expect(res.body, bad).not.toContain("controlrod-map-tile-url");
         expect(String(res.headers["content-security-policy"]), bad).toContain("img-src 'self' data: blob:;");
+        expect(String(res.headers["content-security-policy"]), bad).not.toMatch(/https?:\/\//);
+        expect(String(res.headers["content-security-policy"]).split("; ").length, bad).toBe(10);
         expect(warn, bad).toHaveBeenCalledTimes(1);
       }
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  it("treats an empty tile setting as unset without a warning", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const a = await appWithTiles("");
+      const res = await a.inject({ url: "/", headers: { accept: "text/html" } });
+      expect(res.body).not.toContain("controlrod-map-tile-url");
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("serves GET /index.html with the meta tag and the static plugin's caching headers when a tile source is set", async () => {
+    const tiles = await appWithTiles("https://tiles.example.org/{z}/{x}/{y}.png");
+    const plain = await app.inject({ url: "/index.html" });
+    const res = await tiles.inject({ url: "/index.html" });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('<meta name="controlrod-map-tile-url" content="https://tiles.example.org/{z}/{x}/{y}.png">');
+    expect(res.headers["content-type"]).toContain("text/html");
+    expect(res.headers["cache-control"]).toBe(plain.headers["cache-control"]);
+    expect(res.headers["last-modified"]).toBe(plain.headers["last-modified"]);
+    expect(res.headers["etag"]).toBeTruthy();
+    const again = await tiles.inject({ url: "/index.html", headers: { "if-none-match": String(res.headers["etag"]) } });
+    expect(again.statusCode).toBe(304);
+  });
+
+  it("answers 404, not 500, when index.html is missing and a tile source is set", async () => {
+    const empty = mkdtempSync(join(tmpdir(), "cr-static-empty-"));
+    try {
+      const a = buildApp({
+        db: h.db,
+        root: resolve(fileURLToPath(new URL("../../../", import.meta.url))),
+        auth: { rpID: RP_ID, rpName: "Control Rod", origins: [ORIGIN], daemonTokenHash: hashToken(DAEMON_TOKEN) },
+        webDir: empty,
+        sweepSeconds: 0,
+        mapTileUrl: "https://tiles.example.org/{z}/{x}/{y}.png",
+      });
+      extra.push(a);
+      await a.ready();
+      for (const url of ["/", "/index.html"]) {
+        const res = await a.inject({ url, headers: { accept: "text/html" } });
+        expect(res.statusCode, url).toBe(404);
+      }
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
     }
   });
 

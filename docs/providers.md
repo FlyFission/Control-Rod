@@ -48,6 +48,8 @@ Grok CLI and Antigravity CLI run on macOS only. Elsewhere they are listed and ne
 
 ## Limits on the runtimes the daemon starts
 
+This section is hand-written and no test checks it for drift; its file and line citations were checked by hand against commit `09adc6ee` (the head of this pull request when written), so after later edits to those files they can be off.
+
 The table's Roles column says what an adapter declares. For Grok CLI and Antigravity CLI, `Command` then refuses three kinds of run on macOS, so the declared roles are narrower in practice. A refused run fails before any process starts, with the text in the code.
 
 1. **No repository checkout.** A run whose workspace is a repository checkout is refused: Grok at `daemon/internal/runner/adapter_grok.go:205`, Antigravity at `daemon/internal/runner/adapter_agy.go:322`. Both can check work and can do tasks that need no checkout.

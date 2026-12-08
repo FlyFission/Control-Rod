@@ -96,9 +96,9 @@ describe("seven jobs on one board", () => {
     expect(spinning.sort()).toEqual(["Checking job", "Running job"]);
   });
 
-  it("states the branch and folder on each card that has an author run, and on no other", async () => {
+  it("states the branch and folder on each card whose author run still stands (queued, running or done), and on no other, not a failed run's", async () => {
     await board();
-    const withRun = ["WP-RUN", "WP-WAIT", "WP-FAIL"];
+    const withRun = ["WP-RUN", "WP-WAIT"];
     for (const job of SEVEN_JOBS) {
       const where = within(cardOf(job)).queryByRole("group", { name: "Where the work is" });
       if (!withRun.includes(job.id)) {

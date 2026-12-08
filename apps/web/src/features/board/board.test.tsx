@@ -1518,6 +1518,39 @@ describe("card quiet facts", () => {
     expect(card.querySelector(".bd-facts")).toBeNull();
   });
 
+  const { checkout: _noCheckout, ...authorRunBare } = authorRun;
+  const preRun = (status: "queued" | "running") => ({ ...authorRunBare, id: "R-2", role: "pre-check" as const, status });
+
+  it("says it is still checking while a check of this version is queued or running, not the earlier result", async () => {
+    setup({ pre_check: preCheck("pass", 0), runs: [preRun("running")] });
+    await renderPage(<Page />);
+    const card = (await screen.findByText("Facts card")).closest("article")!;
+    await waitFor(() => expect(within(card).getByLabelText("Checks").textContent).toBe("Checks still checking"));
+  });
+
+  it("does not show an older version's pass as passed", async () => {
+    setup({ pre_check: { ...preCheck("pass", 0), package_revision: 3 } });
+    await renderPage(<Page />);
+    const card = await facts();
+    expect(within(card).queryByLabelText("Checks")).toBeNull();
+    expect(card.textContent).not.toContain("passed");
+  });
+
+  it("claims no result for an outcome it does not know", async () => {
+    setup({ pre_check: { ...preCheck("pass", 0), outcome: "open" } as unknown as NonNullable<PackageView["pre_check"]> });
+    await renderPage(<Page />);
+    const card = await facts();
+    expect(within(card).queryByLabelText("Checks")).toBeNull();
+  });
+
+  it("does not present a failed run's checkout, or another version's, as where the work is", async () => {
+    setup({ runs: [{ ...authorRun, status: "failed" as const }, { ...authorRun, id: "R-3", package_revision: 2, checkout: { ...checkout, branch: "issues/old" } }] });
+    await renderPage(<Page />);
+    const card = (await screen.findByText("Facts card")).closest("article")!;
+    await waitFor(() => expect(card.querySelector(".bd-next")!.textContent).toContain("could not"));
+    expect(within(card).queryByLabelText("Where the work is")).toBeNull();
+  });
+
   it("puts the row after the action in reading order", async () => {
     setup({ runs: [authorRun], pre_check: preCheck("pass", 0) });
     await renderPage(<Page />);

@@ -8,6 +8,10 @@ Two modes: with no arguments the HTML and CSS source is scanned; with
 `--dist DIR` every built .js, .mjs, .css and .html file under DIR is scanned
 for absolute http(s) URLs and protocol relative `//host` URLs. Files of other
 types in DIR (images, fonts, source maps) are not scanned.
+
+This is a tripwire, not a guarantee: a text scan of the bundle can miss a URL
+that code builds at run time, and the Content-Security-Policy the API serves is
+what stops a request at run time.
 """
 
 from __future__ import annotations
@@ -46,6 +50,8 @@ DIST_ALLOWED_URLS = {
     "http://ns.adobe.com/": "XDP, XFDF and XMP namespace identifiers in the pdf.js worker",
     "http://www.apache.org/licenses/": "licence URL in a comment",
     "http://www.mozilla.org/keymaster/": "XUL namespace used as an attribute-table key in the PDF text layer sanitizer",
+    # The variable names below come from the minifier. A rebuild that renames one
+    # fails the build; re-check the bundle context, then update the entry by hand.
     "https://${e}flow.dev/": "error help text in React Flow, shown in a message",
     "https://react.dev/errors/": "error help text built into React messages",
     "https://json-schema.org/draft/": "$schema identifier inside a bundled JSON schema, not loaded",
@@ -57,12 +63,16 @@ DIST_ALLOWED_URLS = {
     "https://github.com/ionide/ionide-fsgrammar/": "link in a comment inside the F# syntax grammar",
 }
 DIST_EXACT_URLS = {
+    "https://github": "regex literal /^https:\\/\\/github\\.com\\//, whose slashes are escaped, in the app chunk; not a URL",
+    "//{2,}/g,": "regex literal that collapses repeated slashes in the link chunk (written /\\/\\/{2,}/g); not a URL",
     "http://docx/": "dummy base so URL() can resolve relative paths inside a docx file, no request",
     "http://example.com": "dummy base so URL() can validate a link inside a PDF, no request",
     "https://foo.bar": "dummy base so URL() can parse a PDF file name, no request",
     "https://x.invalid": "dummy base so URL() can check a markdown link, never a real host",
     "https://x.invalid/": "dummy base so URL() can check a markdown link, never a real host",
+    # Minifier variable name: see the note above.
     "http://${e}": "pdf.js template that adds a scheme to a bare host before URL.parse, parsing only",
+    # Minifier variable name: see the note above.
     "http://${r}": "the same pdf.js template in the PdfView chunk, parsing only",
     "https://leafletjs.com": "attribution link the user can click, not requested",
     "https://reactflow.dev/": "documentation URL passed to a logger that is an empty function in the production build",
@@ -79,19 +89,25 @@ DIST_EXACT_URLS = {
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
 DIST_SUFFIXES = {".js", ".mjs", ".css", ".html"}
 # A host is plain characters or a `{...}` / `${...}` placeholder, so the Leaflet
-# template `https://{s}.tile.example.org/{z}/{x}/{y}.png` is seen. The `//host`
-# form (protocol relative) counts only after a quote, backtick, `(` or `=`, so
-# comments and regex literals in minified code are not read as URLs. The tail
-# stops at `(` and `)` so a call around an unquoted URL is not swallowed; none
-# of the real bundle's URLs needed them.
+# template `https://{s}.tile.example.org/{z}/{x}/{y}.png` is seen. Slashes may be
+# JSON escaped (`https:\/\/host`). The protocol relative `//host` form counts at
+# the start of the text or after whitespace, a comma, a quote, a backtick, `(` or
+# `=` (which covers srcset and image-set lists), and the host must contain a dot
+# or be a placeholder, so `// note` and `a//b` are not read as URLs. Text such as
+# `x = //h.example/x` in a surviving comment is therefore reported; excuse a real
+# one with an exact allowlist entry. The tail stops at `(` and `)` so a call around
+# an unquoted URL is not swallowed; no real URL in the bundle needed them.
 URL_HOST = r"(?:[A-Za-z0-9._-]|\$?\{[^}\s]*\})+"
+SLASHES = r"(?:\\?/){2}"
 ABSOLUTE_URL = re.compile(
-    r"(?:https?:(?://)|(?<=[\"'`(=])//(?=" + URL_HOST + r"\.))(" + URL_HOST + r")[^\s\"'`\\<>()]*",
+    r"(?:https?:" + SLASHES + r"|(?<![^\s\"'`(=,])" + SLASHES + r"(?=\$?\{|" + URL_HOST + r"\.))("
+    + URL_HOST + r")[^\s\"'`\\<>()]*",
     re.IGNORECASE,
 )
 
 
 def is_allowed(url: str) -> bool:
+    url = url.replace("\\", "")
     if url in DIST_EXACT_URLS:
         return True
     for entry in DIST_ALLOWED_URLS:
@@ -107,7 +123,7 @@ def dist_offenders(text: str) -> list[str]:
         url = match.group(0)
         if match.group(1).lower() in LOCAL_HOSTS or is_allowed(url):
             continue
-        found.append(url)
+        found.append(url.replace("\\", ""))
     return found
 
 

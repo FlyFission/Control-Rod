@@ -82,6 +82,28 @@ class DistScanTests(unittest.TestCase):
                                            "u=`http://${e}`;"})
         self.assertEqual(code, 0, out)
 
+    def test_protocol_relative_url_at_start_of_text_fails(self):
+        self.assert_fails("//tile.openstreetmap.org/a.png", "//tile.openstreetmap.org/a.png")
+
+    def test_later_srcset_and_image_set_entries_fail(self):
+        self.assert_fails('<img srcset="a.png 1x, //h.example/b.png 2x">', "//h.example/b.png")
+        self.assert_fails('x="a,//h.example/x"', "//h.example/x")
+        self.assert_fails("a{background:image-set(url(a.png) 1x, url(//h.example/b.png) 2x)}", "//h.example/b.png")
+
+    def test_placeholder_hosts_fail(self):
+        self.assert_fails('f("//${h}/x")', "//${h}/x")
+        self.assert_fails('L("//{s}.tile.example/{z}.png")', "//{s}.tile.example/{z}.png")
+
+    def test_json_escaped_slashes_fail(self):
+        self.assert_fails('{"u":"https:\\/\\/evil.io/x"}', "https://evil.io")
+        self.assert_fails('{"u":"\\/\\/evil.io/x"}', "//evil.io")
+
+    def test_comment_text_with_a_host_is_reported_but_plain_comments_pass(self):
+        # A surviving comment that names a host is treated as a URL; excuse a real one with an exact entry.
+        self.assert_fails("x = //h.example/x", "//h.example/x")
+        code, out = self.run_dist({"a.js": "var a=1; // plain note\nvar b=a//2;"})
+        self.assertEqual(code, 0, out)
+
     def test_missing_dist_is_an_error(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):

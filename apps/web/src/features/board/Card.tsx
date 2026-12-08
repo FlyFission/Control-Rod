@@ -9,6 +9,7 @@ import type { NextLine } from "../../lib/next.js";
 import { AgentBadge } from "../../components/AgentBadge.js";
 import { elapsedText } from "../../lib/format.js";
 import { showsRunSpinner } from "./boardOrder.js";
+import { type CardFacts, truncateMiddle } from "./cardFacts.js";
 
 
 /** One fixed symbol and word per tone; the symbols belong to the meaning, never to a lens. */
@@ -77,10 +78,12 @@ export type CardProps = {
   /** Runtime providers of the author and checker runs, for their icons. */
   author?: string;
   checker?: string;
+  /** The quiet facts row of the full card: branch, worktree folder and what the check said. */
+  facts?: CardFacts;
 };
 
 /** A board card: the small fixed core of spec 6.2. The title opens the review drawer. */
-export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live", unknownSince, onRetry, lastKnown = false, selected = false, nuclear = false, practice = false, actions, edgeColor, compact = false, runRunning = false, author, checker, split }: CardProps) {
+export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live", unknownSince, onRetry, lastKnown = false, selected = false, nuclear = false, practice = false, actions, edgeColor, compact = false, runRunning = false, author, checker, split, facts }: CardProps) {
   const agent = pkg.agent_assignment[0]?.agent_baseline;
   const tone = TONE[next.tone];
   const titleId = `bd-card-${pkg.id}`;
@@ -173,6 +176,7 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
         Focus order (docs/reading-comfort.md): title, what happens next, the one action, then the
         quiet facts. The kind shows in the filter and the drawer; the owner shows in the drawer.
       */}
+      {facts && <QuietFacts facts={facts} lastKnown={lastKnown || stream !== "live"} />}
       <div className="bd-meta bd-meta-quiet">
         {pkg.grade && pkg.grade !== "general-service" && <span className="bd-grade">{pkg.grade}</span>}
         {practice && (
@@ -220,4 +224,32 @@ function agentWord(provider: string): string {
   if (provider === "any") return "The first free agent";
   if (PRACTICE_NAMES[provider]) return `The ${PRACTICE_NAMES[provider]!.toLowerCase()}`;
   return AGENTS.find((a) => a.id === provider)?.name.replace(/ (Code|CLI)$/, "") ?? provider;
+}
+
+/**
+ * Where the work is and what the check said: plain text, each fact with its own label. When the event
+ * stream is not live, or a read behind the card is old, the row is muted and says it is last known.
+ */
+function QuietFacts({ facts, lastKnown }: { facts: CardFacts; lastKnown: boolean }) {
+  return (
+    <p className={lastKnown ? "bd-facts small muted" : "bd-facts small"}>
+      {lastKnown && <span className="bd-fact">Last known: </span>}
+      {facts.where && (
+        <span className="bd-fact" role="group" aria-label="Where the work is">
+          <span className="mono bd-fact-branch" title={facts.where.branch}>{truncateMiddle(facts.where.branch)}</span>
+          {facts.where.folder && (
+            <>
+              <span aria-hidden="true"> {"\u00b7"} </span>
+              <span className="mono bd-fact-folder" title={facts.where.folder}>{truncateMiddle(facts.where.folder)}</span>
+            </>
+          )}
+        </span>
+      )}
+      {facts.checks && (
+        <span className="bd-fact" role="group" aria-label="Checks">
+          {facts.checks.text}
+        </span>
+      )}
+    </p>
+  );
 }

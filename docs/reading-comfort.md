@@ -32,6 +32,10 @@ What agents write for a person to read follows the same aim: something they can 
 
 It shapes prose only. Nothing the work needs is dropped, and each role's required files and sections stay as they are. Standard leaves each agent's own style. The rules are adapted from [i-have-adhd](https://github.com/ayghri/i-have-adhd) by Ayoub Ghriss (MIT; see `THIRD_PARTY_NOTICES.md`). People working on this repository, and the agents they run, write replies, PR descriptions and run summaries the same way.
 
+## The board card
+
+A full card shows the title, what happens next, the one action, then a quiet facts row: the branch, the worktree folder and the check result ("Checks passed", "Checks failed, 2 findings"). When the board is not live the row reads "Last known:" so old facts are not taken for current ones. The row does not show a diff summary or a cost, because the board's reads do not carry either (token counts exist per run elsewhere, but not in what the board loads). `seven-jobs.test.tsx` loads seven jobs in seven states and checks that each can be triaged from the board alone. `board-keyboard.test.tsx` runs the same board from the keyboard: Tab order, names on every control, the drawer's focus trap and return, and the `?` list. It also runs axe on the board, the drawer and the list, and finds nothing.
+
 ## Not decided here
 
 - **Light mode.** The brand palette is charcoal with Cherenkov blue, and `floor.css` carries many fixed colours. A light theme that follows the room rather than the clock is a design decision, not a token swap.

@@ -15,12 +15,12 @@ Importers import each symbol from the module that owns it. `repos.ts` does not r
 | Path safety: symlink-free resolution, containment, the workspace root | `repo-paths.ts`: `resolveWithoutSymlinks`, `isContainedIn`, `resolveSafeWorkspaceRoot`, `defaultWorkspaceRoot`, `unresolvedWorkspaceRoot`, `canonicalPathOrResolve`, `isWithinOrEqual`, `expandHomePath`; private `resolveInNamedFolder`. `repos.ts` keeps private `assertContainedIn`, `ensureDirectorySafe` | `node:fs`, `node:path`, `Refusal`, `repo-folders.ts` |
 | Repository identifier, branch name and GitHub URL validation | `repo-paths.ts`: `SAFE_OWNER_REPO`, `isSafeRepoIdentifier`, `assertValidBranch`, `parseGithubOwnerRepoFromUrl`; private `SAFE_LOCAL_NAME`, `SAFE_BRANCH`, `normalizeGithubOwnerRepoPath`. `repo-paths.ts` owns both path security and these name checks | `Refusal` |
 | Host git environment and process wrappers | `repo-git.ts`: `hostGitEnv`, `pairsToGitConfigEnv`, `HOST_GIT_ARGS`, `git`, `gitWithBytes`, `gh`, `getOriginRemoteUrl`; private `gitConfigEnv` | `node:child_process`, the `gh` and `git` binaries, `repo-paths.ts` |
-| Git config and working-tree safety checks | `repos.ts`: private `isDangerousLocalGitConfig`, `assertSafeGitConfigFile`, `resolveRepoGitDirs`, `assertSafeWorkingTree`, `validateExistingRepoDir`, `inspectRepoDirtiness` | path safety, `git` |
+| Git config and working-tree safety checks | `repos.ts`: private `isDangerousLocalGitConfig`, `assertSafeGitConfigFile`, `resolveRepoGitDirs`, `assertSafeWorkingTree`, `validateExistingRepoDir`, `inspectRepoDirtiness` | path safety, `git`, `gitProblem`, `pathExistsAny`, `splitNullRecords` |
 | Repository discovery | `repos.ts`: `githubListError`; private `scanLocalRepos`, `listGithubRepos` | path safety, `git`, `gh` |
 | Checkout bind (for a card's run) | `repos.ts`: `bindCheckout` | path safety, `git` |
 | Checkout creation (fresh clone, branch, worktree) | `repos.ts`: `materializeCheckout`, `scaffoldCapitalProjectDirs`; private `ensureBaseClone`, `materializeFreshClone`, `materializeBranch`, `materializeWorktree`, `checkoutOrCreateBranch`, `folderTaken` | path safety, git safety checks, `git`, `gh` |
-| Checkout removal | `repos.ts`: `removeWorktreeSafely`, `isDangerousWorktreeRemovalPath`, type `HeldCheckout` | path safety, `git`, a `held` callback |
-| Checkpoints (temporary-index staging of the working tree) | `repos.ts`: `createCheckpoint` | `git`, git safety checks |
+| Checkout removal | `repos.ts`: `removeWorktreeSafely`, `isDangerousWorktreeRemovalPath`, type `HeldCheckout` | path safety, `git`, the git safety checks, `pathExistsAny`, `splitNullRecords`, `filterDisableEnv`, a `held` callback |
+| Checkpoints (temporary-index staging of the working tree) | `repos.ts`: `createCheckpoint` | `git`, the git safety checks, `pathExistsAny`, `splitNullRecords`, `filterDisableEnv` |
 | Repository HTTP routes | `repos.ts`: `repoRoutes` | the rows above except publishing (`repos.ts` does not import `repo-publish.ts`), `freezeWorkspace` from `outfall.ts` |
 | Pull request facts and publishing | `repo-publish.ts`: `readPullRequestFacts`, `readPullRequestHead`, `existingPullRequestListArgs`, `findVerifiedPullRequest`, `publishCheckout`, type `PublishResult`; private type `PublishInput` | `repo-git.ts` (`git`, `gh`, `getOriginRemoteUrl`), `repo-paths.ts` |
 | Which checkouts a run holds | `work.ts`: `checkoutsHeld` (the query), handed to `repoRoutes` and `submitPrompt` as the `held` callback in `app.ts` | the `runs` table |
@@ -34,7 +34,7 @@ The API owns it. The daemon never creates or removes a worktree.
 | Create | `repos.ts` `materializeCheckout`, through private `materializeWorktree`. A branch already checked out elsewhere is refused by private `folderTaken`. |
 | Bind to a run | `repos.ts` `bindCheckout` builds the binding a card's run carries. The daemon re-validates it on its side (`validateCheckout`, `validateCheckoutHost` in `checkout.go`) and takes custody (see the lease and process notes below). |
 | Remove | `repos.ts` `removeWorktreeSafely`. It refuses a worktree a queued or running run holds (the `held` callback) and refuses dangerous paths. |
-| Stale handling | Partial. `removeWorktreeSafely` checks that the registration is gone after removal. Nothing prunes a registered worktree whose directory was deleted by hand; issue #119 tracks it. On the daemon side, `workspace_cleanup.go` (`sweepStaleWorkspaces`) removes stale per-run directories, not worktrees. |
+| Stale handling | At this commit nothing in `repos.ts` clears a stale git registration of a worktree whose directory was deleted by hand. `removeWorktreeSafely` only checks that the registration is gone after its own removal. Pull request #317 (issue #119) adds that repair and a per-repository queue for worktree creation. On the daemon side, `workspace_cleanup.go` (`sweepStaleWorkspaces`) removes stale per-run directories, not worktrees. |
 
 ### Process, lease and the API
 
@@ -78,7 +78,7 @@ The control plane owns the lease. The daemon holds its own conservative view and
 | Claim | `work.ts` `claim`, `claimOnce`, `startRun`: sets `claim_token_hash` and `lease_expires_at`, returns the claim token and `heartbeat_seconds` | `client.go` `ClaimWithUsage`, called from `Run` |
 | Heartbeat | `work.ts` `runLog`: a log batch is also the heartbeat and renews the lease | `daemon.go` `flushLoop`, and `heartbeatWhile` while a run waits for its runtime's other run |
 | Expiry | `work.ts` `sweepLost`: a running run past its lease becomes `lost`. `leaseGrace` and `renewLease` give a bounded grace if the controller itself was absent. | `lease.go` `leaseClock`: the earlier of the advertised end and three heartbeats after the claim request. Past it, `execute` ends the run with `errOutOfContact`. |
-| Release | The control plane releases the lease, when it accepts the run's completion. `work.ts` `complete` takes it only from the holder of the claim token and only for a run still `running`; the run then leaves `running` and its `lease_expires_at` is dropped. A late completion for a run already marked `lost` is refused and its digests are kept. `stopRun` does not release the lease: it records a stop request, which the daemon reads in the reply to its next log batch | The daemon does not release the lease. `Handle` and `report` send the completion. After the run's processes are confirmed gone, `execute`'s deferred cleanup frees checkout custody (`ws.releaseCheckout`) and the run directory. That is separate from the lease |
+| Release | The control plane clears the lease. Every path that does, in `work.ts`: `applyCompletion` (called by `complete`) when it accepts a completion from the holder of the claim token for a run still `running`; `recordRefused` when a completion is refused: the run ends `failed` or `stopped` and keeps the refusal as its error; `sweepLost` on expiry (see the Expiry row); `retainLate` when a completion beats the sweep to an expired run and marks it `lost`; `runEvidence` when the daemon, after a restart, reports that the run's processes remain or are gone: the run is marked `lost`. A late completion for a run already `lost` is kept with its digests and never applied. `stopRun` does not clear the lease: it records a stop request, which the daemon reads in the reply to its next log batch | The daemon never clears the lease. `Handle` and `report` send the completion, or after a restart `sweepOrphans` sends the evidence. After the run's processes are confirmed gone, `execute`'s deferred cleanup frees checkout custody (`ws.releaseCheckout`) and the run directory. That is separate from the lease |
 
 ### Checkout custody
 
@@ -117,17 +117,27 @@ wc -c services/api/src/repos.ts services/api/src/repo-paths.ts services/api/src/
 
 ### What remains in `repos.ts`
 
-| Responsibility | Symbols | Later move? |
-|---|---|---|
-| Git config and working-tree safety checks, including dirtiness and Git LFS pointer handling | `isDangerousLocalGitConfig`, `assertSafeGitConfigFile`, `resolveRepoGitDirs`, `assertSafeWorkingTree`, `validateExistingRepoDir`, `inspectRepoDirtiness` and their private helpers | Candidate. Only `repos.ts` uses them today. |
-| Checkpoints | `createCheckpoint` and its private staging helpers (`prepareTempIndexFlags`, `stageRawWorkingTreeBlobs`, `readSubmoduleHead`, `splitNullRecords`) | Candidate. A large block with one exported entry point, used by `outfall.ts`. |
-| Checkout removal | `removeWorktreeSafely`, `isDangerousWorktreeRemovalPath`, `HeldCheckout`, and private helpers | Candidate, after the checks above move, because it uses them. |
-| Repository discovery | `githubListError`, private `scanLocalRepos`, `listGithubRepos` | Not planned. |
-| Checkout bind | `bindCheckout` | Not planned. |
-| Checkout creation | `materializeCheckout`, `scaffoldCapitalProjectDirs`, private `materializeFreshClone`, `materializeBranch`, `materializeWorktree`, and the helpers they use | Stays. Worktree materialization stays in `repos.ts`. |
-| Repository HTTP routes | `repoRoutes`, `gitProblem` | Stays. It calls the rest. |
+Every export that remains, from `grep -n -E '^export ' services/api/src/repos.ts`:
 
-"Candidate" means worth considering. Nothing is scheduled and each move would need its own issue.
+| Responsibility | Exports and private helpers |
+|---|---|
+| Types and constants | `MaterializeStrategy`, `WorkspaceMode`, `CAPITAL_PROJECT_DIRS`, `LocalRepoInfo`, `GithubRepoInfo` |
+| Shared small helpers | `localRepoName`, `pathExistsAny`, `gitProblem`; private `splitNullRecords`, `filterDisableEnv` (with `CRLF_DISABLE_PAIRS`, `STANDARD_LFS_FILTERS`), `withGitRefusal` |
+| Git config and working-tree safety checks, including dirtiness and Git LFS pointer handling | private `isDangerousLocalGitConfig`, `assertSafeGitConfigFile`, `resolveRepoGitDirs`, `assertSafeWorkingTree`, `validateExistingRepoDir`, `inspectRepoDirtiness` and their helpers |
+| Repository discovery | `githubListError`; private `scanLocalRepos`, `listGithubRepos` |
+| Checkout removal | `removeWorktreeSafely`, `isDangerousWorktreeRemovalPath`, `HeldCheckout`; private helpers |
+| Checkpoints | `createCheckpoint`; private staging helpers (`prepareTempIndexFlags`, `stageRawWorkingTreeBlobs`, `readSubmoduleHead`) |
+| Checkout bind | `bindCheckout` |
+| Checkout creation | `materializeCheckout`, `scaffoldCapitalProjectDirs`; private `materializeFreshClone`, `materializeBranch`, `materializeWorktree` and the helpers they use. Worktree materialization stays in `repos.ts`. |
+| Repository HTTP routes | `repoRoutes` |
+
+Order a later move would have to follow, as the code shows it. Nothing here is scheduled or promised.
+
+1. The shared helpers (`gitProblem`, `pathExistsAny`, `splitNullRecords`, `filterDisableEnv` with its constants) would move to a leaf module first. The safety checks, removal, checkpoints, discovery and creation all call them, so none of those can leave `repos.ts` before them.
+2. Then the git safety checks, which need `gitProblem`, `pathExistsAny` and `splitNullRecords`.
+3. Then checkout removal and checkpoints, which use the safety checks and the shared helpers.
+
+Discovery, bind, creation and the routes have no planned move.
 
 ## Planned moves
 
@@ -136,4 +146,4 @@ Daemon, not started; needs maintainer sign-off because `daemon/internal/runner/`
 - `logBuffer` and its methods to `logbuffer.go`.
 - Outbox and completion delivery (`outboxLoop`, `drainOutbox`, `deliver`, `report`) would move to `outbox.go`, which today holds only the durable store (`Outbox`).
 - Orphan sweep (`sweepOrphans` and the active-run set) to `sweep.go`.
-- `execute`, about 600 lines, is left as it is.
+- `execute` is left as it is.

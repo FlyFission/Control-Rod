@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import type { Db } from "./db/index.js";
 import { type AgentSession, liveAgentSession } from "./agent-sessions.js";
 import { type RepoCommand, detectRepoCommands } from "./repo-commands.js";
+import { MAX_RUN_EVENTS } from "./run-limits.js";
 
 const run = promisify(execFile);
 
@@ -20,12 +21,27 @@ export interface GitStatus {
   upstream: string | null;
 }
 
+/** Tokens the card's newest run reported, as its agent counted them (never an estimate). */
+export interface RunTokens {
+  input: number | null;
+  output: number | null;
+  /** Input served from the agent's cache, where it reports that. */
+  cached: number | null;
+  /** True when the agent reported the whole run's counts (so far) in one figure; false when these add up its steps. */
+  cumulative: boolean;
+}
+
 export interface CardAgent {
   /** claude, codex, agy, grok, opencode, or another runtime's name. */
   runtime: string;
+  /** The model the agent reported using, else the one asked for; null when neither is known (never "default"). */
   model: string | null;
+  /** Where the model came from: "reported" (the agent's own stream, kept when the run finished) or "configured" (what was asked for). */
+  model_source: "reported" | "configured" | null;
   role: string;
   status: string;
+  /** Tokens used by the run so far, or null when it reported none (or events were lost, so a total would be wrong). */
+  tokens: RunTokens | null;
 }
 
 export interface TerminalAction {
@@ -92,18 +108,62 @@ function runtimeName(provider: unknown): string {
   return p;
 }
 
-/** The card's newest run that an agent was seated for: who, which model, and how it stands. */
+/** A model name worth showing: not the placeholders a run carries when no model was named. */
+function realModel(m: unknown): string | null {
+  if (typeof m !== "string") return null;
+  const t = m.trim();
+  return t && !/^(any|default)$/i.test(t) ? t : null;
+}
+
+/**
+ * What the run's usage events add up to, by the rule the budget record uses: where the agent reported the
+ * whole run's counts (a cumulative event), the last of those; otherwise the steps' counts summed. A field
+ * is reported only when every counted event carried it, and nothing at all when events were lost.
+ */
+export async function runTokens(db: Db, runId: string): Promise<RunTokens | null> {
+  const lost = await db.query("select 1 from run_events where run_id = $1 and (body->>'kind' = 'dropped' or seq > $2) limit 1", [runId, MAX_RUN_EVENTS]);
+  if (lost.rowCount) return null;
+  const r = await db.query<{ n: number; cum: boolean; ni: number; no: number; nk: number; i: string | null; o: string | null; k: string | null }>(
+    `with usage as (select seq, body from run_events where run_id = $1 and body->>'kind' = 'usage'),
+          counted as (
+            select body, true as cum from usage where (body->>'cumulative')::boolean is true and seq = (select max(seq) from usage where (body->>'cumulative')::boolean is true)
+            union all
+            select body, false as cum from usage where not exists (select 1 from usage where (body->>'cumulative')::boolean is true))
+     select count(*)::int as n, coalesce(bool_or(cum), false) as cum,
+            count(body->'input_tokens')::int as ni, count(body->'output_tokens')::int as no, count(body->'cached_tokens')::int as nk,
+            sum((body->>'input_tokens')::numeric)::text as i, sum((body->>'output_tokens')::numeric)::text as o, sum((body->>'cached_tokens')::numeric)::text as k
+       from counted`, [runId]);
+  const t = r.rows[0];
+  if (!t || !t.n) return null;
+  const field = (count: number, sum: string | null) => (count === t.n && sum !== null ? Number(sum) : null);
+  const out = { input: field(t.ni, t.i), output: field(t.no, t.o), cached: field(t.nk, t.k), cumulative: t.cum };
+  return out.input === null && out.output === null ? null : out;
+}
+
+/** The card's newest run that an agent was seated for: who, which model, how it stands, and what it has used. */
 export async function cardAgent(db: Db, packageId: string): Promise<CardAgent | null> {
-  const r = await db.query<{ role: string; status: string; body: { runtime?: { provider?: string; model?: string } } }>(
-    `select role, status, body from runs
+  const r = await db.query<{ id: string; role: string; status: string; body: { runtime?: { provider?: string; model?: string }; trace?: { reported_model?: unknown } } }>(
+    `select id, role, status, body from runs
       where package_id = $1 and coalesce(body->'runtime'->>'provider', 'any') <> 'any'
       order by created_at desc, id desc limit 1`,
     [packageId],
   );
   const row = r.rows[0];
   if (!row) return null;
-  const model = row.body.runtime?.model;
-  return { runtime: runtimeName(row.body.runtime?.provider), model: model && model !== "any" ? model : null, role: row.role, status: row.status };
+  // The daemon reads the real model from the agent's own stream and reports it in the run's trace when the
+  // run finishes (daemon/internal/runner types.go ReportedModel; work.ts keeps it as trace.reported_model).
+  // Until then only the model asked for is on the run, and "default" there means none was named.
+  const reported = realModel(row.body.trace?.reported_model);
+  const configured = realModel(row.body.runtime?.model);
+  const model = reported ?? configured;
+  return {
+    runtime: runtimeName(row.body.runtime?.provider),
+    model,
+    model_source: reported ? "reported" : configured ? "configured" : null,
+    role: row.role,
+    status: row.status,
+    tokens: await runTokens(db, row.id),
+  };
 }
 
 const pathCache = new Map<string, { at: number; found: boolean }>();

@@ -44,7 +44,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
+  /* The same height in Run and in Shell, so the screen does not jump when the view changes. */
+  min-height: 38px;
   padding: 2px 6px 2px 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
   background: color-mix(in srgb, var(--surface) 88%, var(--text) 4%);
@@ -263,8 +264,215 @@
 }
 
 @media (max-width: 640px) {
+  /* The panel's header takes more of a phone screen: keep the status bar above the fold. */
+  .card-terminal {
+    height: max(360px, calc(100dvh - 290px));
+  }
+
   .ct-size,
   .ct-seg[data-level] {
     display: none;
   }
+}
+
+/* View switch (Run | Shell, and Condensed | Full): one quiet segmented row in the machined style of
+   the rest of the chrome. The chosen segment is lifted, not coloured; colour stays for state. */
+.ct-switch {
+  display: inline-flex;
+  flex: none;
+  padding: 1px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--text-2) 22%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.ct-switch > button {
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ct-switch > button:hover {
+  color: var(--text);
+}
+
+.ct-switch > button[data-on] {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  color: var(--text);
+}
+
+.ct-switch > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ct-top-fill {
+  flex: 1 1 auto;
+}
+
+.card-terminal-screen[hidden] {
+  display: none;
+}
+
+/* The Run view fills the screen's place. */
+.ct-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 240px;
+  display: flex;
+}
+
+.ct-run {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ct-run-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
+}
+
+.ct-run-head .ct-switch {
+  margin-left: auto;
+}
+
+.ct-run-empty {
+  margin: 0;
+  padding: 10px 12px;
+}
+
+.ct-run-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.ct-run-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 6px 8px 8px 10px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.ct-run-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.ct-jump {
+  position: absolute;
+  right: 18px;
+  bottom: 10px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 30%);
+}
+
+.ct-earlier {
+  margin-bottom: 6px;
+}
+
+/* Condensed: the story's own lines, set in the terminal's type. */
+.ct-story {
+  margin: 0;
+}
+
+.ct-story .story-step .story-text {
+  font-family: var(--mono);
+  font-size: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Full: the agent's own output, entry by entry. */
+.ct-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ct-e {
+  padding: 2px 0 2px 10px;
+  border-left: 1px solid color-mix(in srgb, var(--text-2) 25%, transparent);
+  margin-bottom: 6px;
+}
+
+.ct-e-head {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.ct-e-call .ct-e-head {
+  color: var(--text);
+}
+
+.ct-block {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.ct-e-call .ct-block,
+.ct-e-result .ct-block,
+.ct-e-thinking .ct-block {
+  color: var(--text-2);
+}
+
+.ct-e-thinking .ct-block {
+  font-style: italic;
+}
+
+.ct-e-muted,
+.ct-e-none {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.ct-e-result[data-ok="no"],
+.ct-e-error {
+  border-left-color: var(--stuck);
+}
+
+.ct-e-result[data-ok="no"] .ct-e-head,
+.ct-e-error .ct-e-head,
+.ct-e-error .ct-block {
+  color: var(--stuck);
+}
+
+.ct-e-raw .ct-block {
+  color: var(--text-2);
+}
+
+.ct-more {
+  margin-top: 2px;
+}
+
+/* A diff body: added lines in the success colour, removed in the danger colour, headers muted. Colour is
+   never the only signal: every changed line also starts with its + or - . */
+.ct-d-add {
+  color: var(--done);
+}
+
+.ct-d-del {
+  color: var(--stuck);
+}
+
+.ct-d-head {
+  color: var(--text-2);
+  opacity: 0.8;
 }

@@ -1,0 +1,31 @@
+$ for each ReasonCode: count of "ReasonCode::<Name>" in kernel/src/transition.rs (decide and its helpers, before the test module), and in all kernel/src non-test lines
+Allowed          decide-path uses: 0
+NotImplemented   decide-path uses: 0
+PolicyError      decide-path uses: 0
+Forbidden        decide-path uses: 7
+NotHuman         decide-path uses: 1
+Unsigned         decide-path uses: 1
+WrongState       decide-path uses: 2
+NotIndependent   decide-path uses: 2
+MissingPreCheck  decide-path uses: 3
+ReasonRequired   decide-path uses: 5
+
+$ git grep -n "undecided" -- kernel services daemon
+kernel/src/decision.rs:70:pub const fn undecided() -> Decision {
+kernel/src/decision.rs:79:    fn undecided_requests_are_refused() {
+kernel/src/decision.rs:80:        let d = undecided();
+kernel/src/lib.rs:16:pub use decision::{Decision, ReasonCode, undecided};
+
+$ git grep -n -E "action: \"[a-z-]+\"" -- services/api/src/work.ts   (API call sites naming a kernel action; the five human actions go through HUMAN_ACTIONS at work.ts:4067-4073)
+services/api/src/work.ts:2244:              decide({ status: pkg.status, action: "claim", actor_kind: "agent", actor_id:
+services/api/src/work.ts:3233:        action: "override-independence",
+services/api/src/work.ts:3929:  const next = kernel(decide({ status: pkg.status, action: "submit-output", actor_kind: "a
+services/api/src/work.ts:4025:      action: "submit-pre-check",
+services/api/src/work.ts:4054:      decide({ status: pkg.status, action: "revise", actor_kind: "agent", actor_id: author
+const HUMAN_ACTIONS: Record<string, Action> = {
+  release: "release",
+  accept: "accept",
+  "accept-with-findings": "accept-with-findings",
+  return: "return",
+  reject: "reject",
+};

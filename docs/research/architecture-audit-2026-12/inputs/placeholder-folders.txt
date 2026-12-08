@@ -1,0 +1,20 @@
+$ git ls-files | awk -F/ "NF>1 {c[\$1]++} END {for (k in c) print c[k], k}" | sort -n | head -8   (top-level folders with the fewest tracked files)
+1 connectors
+1 deploy
+1 policies
+1 runtimes
+2 .devcontainer
+4 packages
+6 sdk
+8 tests
+
+$ wc -l deploy/README.md
+       6 deploy/README.md
+$ wc -l runtimes/README.md
+       3 runtimes/README.md
+$ wc -l policies/README.md
+       3 policies/README.md
+$ wc -l connectors/README.md
+       3 connectors/README.md
+
+$ git grep -n -E "policies/|runtimes/|connectors/|deploy/" -- CODEOWNERS .github/CODEOWNERS AGENTS.md README.md | cut -c1-160

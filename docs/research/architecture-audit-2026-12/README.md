@@ -43,9 +43,9 @@ These three scales are used in every later document.
 |---|---|---|
 | `README.md` | This file | done |
 | `01-request-trace.md` | One request from the web form to the offline receipt check, hop by hop | done |
-| `inputs/` | Command output used as evidence (below) | done for Task 1; later tasks add files |
-| `02-inventory.md` | Duplicated state, unfinished abstractions, dead and stub paths, inconsistent enforcement, front-end and back-end mismatches | later task |
-| `03-threat-model-refresh.md` | Each row of `docs/threat-model.md` checked against the code, plus new rows and proposed red-team cases (proposed, not added) | later task |
+| `inputs/` | Command output used as evidence (below) | done for Tasks 1 and 2; later tasks add files |
+| `02-inventory.md` | Duplicated state, unfinished abstractions, dead and stub paths, inconsistent enforcement, front-end and back-end mismatches | done |
+| `03-threat-model-recheck.md` | Each row of `docs/threat-model.md` checked against the code, the six areas, and proposed red-team cases (proposed, not added) | done |
 | `04-findings.md` | Findings ranked by severity, confidence and effort, each with evidence | later task |
 | `05-ledger.md` | Keep, simplify, replace or remove, per component, with migration risk and no rewrite commitment | later task |
 | `06-roadmap.md` | Ordered remediation options and the regression tests each would need | later task |
@@ -68,3 +68,18 @@ The names of the later files are planned and may change as those tasks are writt
 | `inputs/adr-status.txt` | the first Status line of each ADR |
 | `inputs/test-files-per-top-folder.txt` | count of test files per top-level folder |
 | `inputs/daemon-go-files.txt` | non-test Go files per daemon package |
+| `inputs/unused-exports-api.txt` | exported TypeScript values in `services/api/src` with no production user in another file (script at the end) |
+| `inputs/unused-exports-go.txt` | exported Go functions in the daemon with no caller outside tests (script at the end) |
+| `inputs/unimported-api-modules.txt` | API source files no other production file imports |
+| `inputs/web-api-route-match.txt` | web client calls matched against API routes |
+| `inputs/passkeys-sites.txt` | every place the API reads `CONTROLROD_PASSKEYS` or `passkeysOn()` |
+| `inputs/admin-command-signatures.txt` | the signature mode of each administrative command |
+| `inputs/redteam-status.txt` | each red-team case and its status, and any case ID named outside the catalog |
+| `inputs/workbench-kinds-usage.txt` | the workbench record kinds and where each is read or written |
+| `inputs/kernel-reason-and-action-use.txt` | where the kernel's reason codes and actions are produced and used |
+| `inputs/runtime-lists.txt` | the places that list runtimes and provider aliases |
+| `inputs/placeholder-folders.txt` | top-level folders that hold a README and little else |
+| `inputs/unbuilt-controls-search.txt` | search for Cedar, Tessera, Rekor, timestamps and witness in code |
+| `inputs/db-guards.txt` | database triggers per table and what the application login may change |
+| `inputs/secrets-masking-search.txt` | search for masking or redaction of secrets in daemon and API code |
+| `inputs/threat-model-verdict-counts.txt` | counts of verdicts in the verdict table of `03-threat-model-recheck.md` (script at the end) |

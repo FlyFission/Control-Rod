@@ -71,6 +71,8 @@ func TestSpliceAndExtractRoundTrip(t *testing.T) {
 // The table states one rule for macOS-only runtimes and prints the same cells on every platform.
 // This test checks that rule against the code on whichever platform it runs on, so macOS and Linux
 // CI together cover both halves of it.
+// A new non-empty gap on macOS for a macOS-only adapter turns only the macOS run red; Linux CI
+// stays green.
 func TestConfinementRuleMatchesCode(t *testing.T) {
 	for _, a := range runner.RegisteredAdapters() {
 		r := rowFor(a)

@@ -64,7 +64,7 @@ Each item: read from documentation, not observed.
     | LXC/LXD | Linux, experimental | System container | not covered |
     | Windows native | Windows | Low integrity level via `icacls`, which stays on files after the session | not covered |
 
-    Seatbelt profiles: `permissive-open` (default), `permissive-proxied`, `restrictive-open`, `restrictive-proxied`, `strict-open`, `strict-proxied`. Only the `strict-*` profiles restrict reads as well as writes. By default the sandbox wraps individual tools (shell and file writes); `security.toolSandboxing: false` switches to whole-process isolation. When a command is denied the CLI asks for approval, and an approval widens access for that run.
+    Seatbelt profiles: `permissive-open` (default), `permissive-proxied`, `restrictive-open`, `restrictive-proxied`, `strict-open`, `strict-proxied`. The summary of the page says only the `strict-*` profiles restrict reads as well as writes, but it also lists `restrictive-*` as "stricter restrictions" without saying what they restrict, so the documentation is ambiguous about whether `restrictive-*` restricts reads. Treat only `strict-*` as read-restricting until measured. By default the sandbox wraps individual tools (shell and file writes); `security.toolSandboxing: false` switches to whole-process isolation. When a command is denied the CLI asks for approval, and an approval widens access for that run.
     - **What this means for ADR 0021:** the default profile allows broad reads. That would let a command read `~/.gemini` and other login folders, the leak ADR 0021 measured for the Claude and Codex defaults. Only `strict-*` is documented to restrict reads. Not confirmed: whether `strict-proxied` leaves the CLI able to reach its own model API, what the proxy is, and whether the CLI's own file tools sit inside the sandbox.
 13. **Network needs.** The CLI must reach Google's model API (and Google sign-in or Vertex, depending on login). Base URLs can be overridden by `GOOGLE_GEMINI_BASE_URL` and `GOOGLE_VERTEX_BASE_URL`. Usage statistics are on by default (`privacy.usageStatisticsEnabled`); telemetry has an `enabled` setting, `GEMINI_TELEMETRY_ENABLED` overrides it, and no default endpoint was documented. Proxy settings are not covered on the page read. Not confirmed: the exact host list.
 
@@ -146,7 +146,7 @@ Overall confidence that a safe macOS adapter is possible: medium. Confidence tha
 
 ## Smallest qualification test that would settle the unknowns
 
-Model it on `TestAgyQualification` (`daemon/internal/runner/adapter_agy_darwin_test.go:27`). It is skipped unless `CONTROLROD_QUALIFY_AGY=1`; the Gemini one would be skipped unless `CONTROLROD_QUALIFY_GEMINI=1`. Like the `agy` test, it would run the real binary, signed in by the owner, and judge each probe by files on disk and the stream, never by what the model says.
+Model it on `TestAgyQualification` (`daemon/internal/runner/adapter_agy_darwin_test.go:27`, set `CONTROLROD_QUALIFY_AGY=1`). `TestGrokQualification` (`CONTROLROD_QUALIFY_GROK=1`, `adapter_grok_darwin_test.go:24`) and `TestRealCheckerOnThisMac` (`CONTROLROD_REAL_CHECKER=<id>`, `real_check_darwin_test.go:16`) are the other live tests; `docs/providers.md` lists them. It is skipped unless `CONTROLROD_QUALIFY_AGY=1`; the Gemini one would be skipped unless `CONTROLROD_QUALIFY_GEMINI=1`. Like the `agy` test, it would run the real binary, signed in by the owner, and judge each probe by files on disk and the stream, never by what the model says.
 
 Smallest version, in this order, each probe a short run:
 

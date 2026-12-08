@@ -1,6 +1,7 @@
 // Package providermatrix renders the provider capability table in docs/providers.md from the
 // runner package's adapter registry. It uses only the runner's exported API, so the table cannot
-// drift from the code: a test fails when the document and the registry disagree.
+// differ from what the adapters declare: a test fails when the document and the registry disagree.
+// It does not check that those declarations are true of the CLIs.
 package providermatrix
 
 import (

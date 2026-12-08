@@ -18,6 +18,7 @@
 - [`sqa/`](sqa/): the software quality assurance package for Control Rod itself
 - [`patterns/`](patterns/): ideas borrowed from other projects, written under the clean-room rule
 - [`research/`](research/): scripted studies (`second-checker/`, `user-demand-2026-11/`, `outside-perspectives-2026-11/`) with inputs, outputs and digests
+- [`research/architecture-audit-2026-12/`](research/architecture-audit-2026-12/README.md): a code-first architecture, security and simplification audit (issue #127): a request trace, findings, a keep/simplify ledger and a roadmap. A self-check, not an independent review
 - [reading-comfort.md](reading-comfort.md): type, contrast and live-output rules for the web app, and where tests keep them
 
 ## Running and operating it

@@ -1,0 +1,33 @@
+$ python3 docs/research/architecture-audit-2026-12/inputs/component-sizes.py   (script text: component-sizes.py in this folder)
+component | non-test files | non-test lines | test files | test lines
+kernel (Rust crate) | 6 | 1278 | 4 | 975
+WASM binding source (Rust) | 2 | 129 | 1 | 78
+committed WASM build used by the API | 5 | 2496 | 0 | 0
+spec/ TypeSpec sources | 9 | 5170 | 0 | 0
+spec/generated (committed) | 219 | 25660 | 0 | 0
+API generated types (schema.d.ts) | 1 | 11463 | 0 | 0
+API source (services/api, not the generated file) | 133 | 33367 | 189 | 28366
+Go daemon (daemon/) | 176 | 29576 | 85 | 21792
+web app (apps/web) | 959 | 76429 | 151 | 25910
+desktop shell (apps/desktop, Electron) | 27 | 18316 | 14 | 1963
+Python gates (tools/*.py) | 34 | 7510 | 14 | 1778
+tools/ other (mjs, json, folders) | 17 | 1329 | 1 | 28
+Python SDK (sdk/python) | 5 | 288 | 1 | 52
+scripts/ | 21 | 4072 | 19 | 2240
+models/ (Quint and trace converter) | 37 | 2427 | 0 | 0
+
+tracked files by extension (top 12, in the folders above):
+.svg 538
+.ts 499
+.json 394
+.tsx 220
+.go 180
+.md 56
+.py 53
+.mjs 51
+.webp 38
+.txt 32
+.css 18
+.rs 9
+
+files changed since the pinned commit outside the audit folder: 0 []

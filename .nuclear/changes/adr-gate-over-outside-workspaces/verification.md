@@ -13,7 +13,7 @@ Evidence is in `evidence/`.
 |---|---|---|
 | E-001 | `public-claims.log`, `register.log`, `originality.log`, `agents-map.log` | Public claims, originality and agents-map checks pass. The register check reports the same two problems as `main` (`services/api/src/brief.ts`, `services/api/src/preparation/schema.d.ts`) and adds none. |
 | E-002 | `trust-surface-diff.txt` | One new file under `docs/adr/`; no other trust-surface path changed. |
-| E-003 | `ship.md` Signature table | The owner's recorded yes for `docs/adr/`. Pending. |
+| E-003 | `ship.md` Signature table | The owner's recorded yes for `docs/adr/`. Pass: "Accept 322 and 0026", Ben Huffer, 2026-12-08 (`ship.md` Signature). |
 | E-004 | Owner read on the pull request | The owner checks the ADR's statements about today against the cited files. |
 | E-005 | Independent agent review of the branch | An agent that did not write the ADR checked its citations. This is an agent's self-check, not the owner's read; it does not replace E-004. |
 

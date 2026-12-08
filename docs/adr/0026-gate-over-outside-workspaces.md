@@ -1,6 +1,6 @@
 # ADR 0026: Control Rod is the gate and record layer over outside agent workspaces
 
-- Status: Proposed. The owner's recorded yes on the pull request that adds this file is what accepts it, in the `Signature` table of `.nuclear/changes/adr-gate-over-outside-workspaces/ship.md` (`0025-sole-maintainer-sign-off`, `docs/collaboration.md`).
+- Status: Accepted 2026-12-08 by the owner's recorded yes in the `Signature` table of `.nuclear/changes/adr-gate-over-outside-workspaces/ship.md` (`0025-sole-maintainer-sign-off`, `docs/collaboration.md`).
 - Date: 2026-12-07
 - Relates to: ADR 0019 (own workbench, clean room), ADR 0023 (role casting), ADR 0024 (council first). Issue #128.
 

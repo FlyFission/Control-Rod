@@ -24,7 +24,7 @@
 | Register | same two problems as main, none added | E-001 |
 | Trust surfaces | one new file under `docs/adr/` | E-002 |
 | Owner read | pending | E-004 |
-| Owner's recorded yes for `docs/adr/` | pending | E-003, Signature below |
+| Owner's recorded yes for `docs/adr/` | pass | E-003, Signature below |
 
 ## Residual risks and gaps
 
@@ -45,7 +45,7 @@ Revert the commit.
 
 ## Release decision
 
-- **Decision:** hold until the owner's recorded yes is in the Signature table.
+- **Decision:** ship. The owner's yes is recorded in the Signature table (2026-12-08). Accepting ADR 0026 as written includes its recommendation that outside work follows the project's check-in settings (reading 2).
 - **Decision maker:** Ben Huffer.
 - **Rationale:** documentation only and reversible, but `docs/adr/` is a CODEOWNERS path.
 
@@ -56,12 +56,12 @@ Revert the commit.
 | Surface | `docs/adr/` |
 | Decision | Accept ADR 0026 (option A) and approve the pull request that adds it |
 | Question | "Do you accept ADR 0026 (option A) and approve pull request #322 for the trust surface docs/adr/?" |
-| Answer | pending |
-| Name | pending |
-| Date | pending |
-| Head when asked | pending |
-| Later changes | pending |
-| Recorded by | pending |
+| Answer | Yes. "Accept 322 and 0026" |
+| Name | Ben Huffer |
+| Date | 2026-12-08 |
+| Head when asked | `d0b015a6` |
+| Later changes | This commit only: the Signature table and the follow-up edits listed under "Changes to make after a yes" |
+| Recorded by | Claude Code (Opus 5.5), from the owner's message in his own session |
 
 The maintainer will be asked one question, answerable yes or no: "Do you accept ADR 0026 (option A) and approve pull request #322 for the trust surface docs/adr/?"
 

@@ -6,20 +6,23 @@ Rows name files and exported symbols, not line numbers, so the map does not go s
 
 ## API repository module
 
-`services/api/src/repos.ts` holds repository discovery, path safety, git and `gh` wrappers, checkout creation and removal, checkpoints, the repository HTTP routes, and publishing. Eight files import it: `app.ts`, `card-terminals.ts`, `outfall.ts`, `pr-watch.ts`, `prompt.ts`, `sign-off-status.ts`, `work.ts`, `workspace-projects.ts`. Its siblings `repo-folders.ts` (the saved repository folders) and `repo-commands.ts` (detecting test and build commands) are already separate.
+`services/api/src/repos.ts` holds repository discovery, git safety checks, checkout creation and removal, checkpoints, and the repository HTTP routes. Path safety, repository name checks, the git and `gh` wrappers, and publishing now live in three sibling modules: `repo-paths.ts`, `repo-git.ts` and `repo-publish.ts`. The older siblings `repo-folders.ts` (the saved repository folders) and `repo-commands.ts` (detecting test and build commands) were already separate.
+
+Importers import each symbol from the module that owns it. `repos.ts` does not re-export the moved symbols. Five files import `repos.ts`: `app.ts`, `outfall.ts`, `prompt.ts`, `work.ts`, `workspace-projects.ts`. Seven files import one or more of the new modules: `card-terminals.ts`, `outfall.ts`, `pr-watch.ts`, `prompt.ts`, `sign-off-status.ts`, `work.ts`, `workspace-projects.ts`.
 
 | Responsibility | Owner today | Depends on |
 |---|---|---|
-| Path safety: symlink-free resolution, containment, the workspace root | `repos.ts`: `resolveWithoutSymlinks`, `isContainedIn`, `resolveSafeWorkspaceRoot`, `defaultWorkspaceRoot`, `unresolvedWorkspaceRoot`; private `assertContainedIn`, `ensureDirectorySafe` | `node:fs`, `node:path`, `Refusal`, `repo-folders.ts` |
-| Host git environment and process wrappers | `repos.ts`: `hostGitEnv`, `gitConfigEnv`, `HOST_GIT_ARGS`; private `git`, `gitWithBytes`, `gh` | `node:child_process`, the `gh` and `git` binaries |
+| Path safety: symlink-free resolution, containment, the workspace root | `repo-paths.ts`: `resolveWithoutSymlinks`, `isContainedIn`, `resolveSafeWorkspaceRoot`, `defaultWorkspaceRoot`, `unresolvedWorkspaceRoot`, `canonicalPathOrResolve`, `isWithinOrEqual`, `expandHomePath`; private `resolveInNamedFolder`. `repos.ts` keeps private `assertContainedIn`, `ensureDirectorySafe` | `node:fs`, `node:path`, `Refusal`, `repo-folders.ts` |
+| Repository identifier, branch name and GitHub URL validation | `repo-paths.ts`: `SAFE_OWNER_REPO`, `isSafeRepoIdentifier`, `assertValidBranch`, `parseGithubOwnerRepoFromUrl`; private `SAFE_LOCAL_NAME`, `SAFE_BRANCH`, `normalizeGithubOwnerRepoPath`. `repo-paths.ts` owns both path security and these name checks | `Refusal` |
+| Host git environment and process wrappers | `repo-git.ts`: `hostGitEnv`, `pairsToGitConfigEnv`, `HOST_GIT_ARGS`, `git`, `gitWithBytes`, `gh`, `getOriginRemoteUrl`; private `gitConfigEnv` | `node:child_process`, the `gh` and `git` binaries, `repo-paths.ts` |
 | Git config and working-tree safety checks | `repos.ts`: private `isDangerousLocalGitConfig`, `assertSafeGitConfigFile`, `resolveRepoGitDirs`, `assertSafeWorkingTree`, `validateExistingRepoDir`, `inspectRepoDirtiness` | path safety, `git` |
 | Repository discovery | `repos.ts`: `githubListError`; private `scanLocalRepos`, `listGithubRepos` | path safety, `git`, `gh` |
 | Checkout bind (for a card's run) | `repos.ts`: `bindCheckout` | path safety, `git` |
 | Checkout creation (fresh clone, branch, worktree) | `repos.ts`: `materializeCheckout`, `scaffoldCapitalProjectDirs`; private `ensureBaseClone`, `materializeFreshClone`, `materializeBranch`, `materializeWorktree`, `checkoutOrCreateBranch`, `folderTaken` | path safety, git safety checks, `git`, `gh` |
 | Checkout removal | `repos.ts`: `removeWorktreeSafely`, `isDangerousWorktreeRemovalPath`, type `HeldCheckout` | path safety, `git`, a `held` callback |
 | Checkpoints (temporary-index staging of the working tree) | `repos.ts`: `createCheckpoint` | `git`, git safety checks |
-| Repository HTTP routes | `repos.ts`: `repoRoutes` | everything above, `freezeWorkspace` from `outfall.ts` |
-| Pull request facts and publishing | `repos.ts`: `readPullRequestFacts`, `readPullRequestHead`, `findVerifiedPullRequest`, `existingPullRequestListArgs`, `publishCheckout`, types `PublishInput`, `PublishResult` | `git`, `gh`, path safety |
+| Repository HTTP routes | `repos.ts`: `repoRoutes` | the rows above except publishing (`repos.ts` does not import `repo-publish.ts`), `freezeWorkspace` from `outfall.ts` |
+| Pull request facts and publishing | `repo-publish.ts`: `readPullRequestFacts`, `readPullRequestHead`, `existingPullRequestListArgs`, `findVerifiedPullRequest`, `publishCheckout`, type `PublishResult`; private type `PublishInput` | `repo-git.ts` (`git`, `gh`, `getOriginRemoteUrl`), `repo-paths.ts` |
 | Which checkouts a run holds | `work.ts`: `checkoutsHeld` (the query), handed to `repoRoutes` and `submitPrompt` as the `held` callback in `app.ts` | the `runs` table |
 
 ### Worktree lifecycle
@@ -44,7 +47,7 @@ The API owns no processes. It owns the server side of the lease; see the next se
 | Responsibility | Owner today | Depends on |
 |---|---|---|
 | Config, home, token | `daemon.go`: `Config`, `Home`, `TokenFile`, `Token`, `New`, `Daemon` | the environment, `keystore.go` |
-| Claim loop and shutdown | `daemon.go`: `Run`, `Handle`, `Execute`; `client.go`: `ClaimWithUsage` | `Client`, runtime probing |
+| Claim loop and shutdown | `daemon.go`: `Run`, `Handle`; `client.go`: `ClaimWithUsage` | `Client`, runtime probing |
 | Runtime probing and status | `daemon.go`: `probe`, `probeLoop`, `runtimeStatus`, `markNotReady`; `probe.go`, `runtimes_check.go` | adapters, `breaker.go` |
 | Signing-key enrollment | `daemon.go`: `enrollSigningKey`, `offerSigningKey` | `keystore.go`, `Client` |
 | Outbox and completion delivery | `outbox.go`: `Outbox`, `OutboxEntry` (the durable store); `daemon.go`: `outboxLoop`, `drainOutbox`, `deliver`, `report`, `completionContext` | `Client`, `retry.go` |
@@ -53,17 +56,17 @@ The API owns no processes. It owns the server side of the lease; see the next se
 | Author egress filter wiring | `daemon.go`: `authorEgressHosts`, `wireAuthorEgressFilter`, `setProxyEnv`, `egressFilterEnabled`; `egress_proxy.go` | `SandboxPolicy` |
 | Flush, heartbeat and lease loops | `daemon.go`: `flushLoop`, `heartbeatWhile`, `heartbeat`; `lease.go`: `leaseClock` | `Client`, `logBuffer` |
 | Failure classification | `daemon.go`: `failText`, `turnErrorFor`, `failKind`, `turnFailure` | `turnerror.go` |
-| Run lifecycle | `daemon.go`: `execute` (workspace preparation, spawn, containment, completion); `hookTail` | all of the above |
+| Run lifecycle | `daemon.go`: private `execute` (workspace preparation, spawn, containment, completion), which `Handle` calls; the method `Daemon.Execute` wraps it and returns the completion without sending it; `hookTail` | all of the above |
 | Workspace and checkout custody | `workspace.go`: `Prepare`, `Workspace`, `checkoutLockPath`; `checkout_unix.go`: `lockCheckout`; `checkout.go`: `validateCheckout`, `validateCheckoutHost`, `checkoutAfterRun`; `workspace_cleanup.go`: `sweepStaleWorkspaces`, `removeWorkspace` | `git_host.go`, `repo_trust.go` |
-| Process spawn and containment | `runtime.go`: `Command`, `Execute`; `contain.go`: `Container`, `Unit`; `proc_unix.go`: `setProcessGroup`, `StopGracefully`, `killProcessGroup`; `receipt.go`: `NewReceipt`, `SpawnReceipt`, `Receipts` | `adapter_*.go`, `sandbox.go` |
+| Process spawn and containment | `runtime.go`: `Command` and the function `Execute`; `contain.go`: `Container`, `Unit`; `proc_unix.go`: `setProcessGroup`, `StopGracefully`, `killProcessGroup`; `receipt.go`: `NewReceipt`, `SpawnReceipt`, `Receipts` | `adapter_*.go`, `sandbox.go` |
 
 ### Process lifecycle
 
 | Step | Owner |
 |---|---|
-| Spawn | `daemon.go` `execute` builds the command (`runtime.go` `Command`, or the adapter), wraps it with `Container.Wrap` (`contain.go`), and starts it with `Execute` (`runtime.go`). |
+| Spawn | `daemon.go` `execute` builds the command (`runtime.go` `Command`, or the adapter), wraps it with `Container.Wrap` (`contain.go`), and starts it with the function `Execute` in `runtime.go` (not the `Daemon.Execute` method). |
 | Containment | `contain.go` `Container` puts the run in a cgroup scope where it can (`Locate` finds the unit); `proc_unix.go` `setProcessGroup` gives it its own session and process group. `NewReceipt` records its identity and `Receipts.Put` stores it. |
-| Cancel | The lease and flush loops end the run's context with a cause (`errStopped`, `errLost`, `errOutOfContact`, `ErrTimeout`); `Execute` then calls `StopGracefully` and `killProcessGroup`. |
+| Cancel | The lease and flush loops end the run's context with a cause (`errStopped`, `errLost`, `errOutOfContact`, `ErrTimeout`); the function `Execute` in `runtime.go` then calls `StopGracefully` and `killProcessGroup`. |
 | Orphan sweep | `daemon.go` `sweepOrphans`, at start and from `outboxLoop`. It reads the stored receipts and stops runs a previous daemon left. A run whose processes cannot be confirmed gone ends in `ErrUncontained`: no completion is sent and checkout custody is kept. |
 
 ### Lease lifecycle
@@ -75,20 +78,58 @@ The control plane owns the lease. The daemon holds its own conservative view and
 | Claim | `work.ts` `claim`, `claimOnce`, `startRun`: sets `claim_token_hash` and `lease_expires_at`, returns the claim token and `heartbeat_seconds` | `client.go` `ClaimWithUsage`, called from `Run` |
 | Heartbeat | `work.ts` `runLog`: a log batch is also the heartbeat and renews the lease | `daemon.go` `flushLoop`, and `heartbeatWhile` while a run waits for its runtime's other run |
 | Expiry | `work.ts` `sweepLost`: a running run past its lease becomes `lost`. `leaseGrace` and `renewLease` give a bounded grace if the controller itself was absent. | `lease.go` `leaseClock`: the earlier of the advertised end and three heartbeats after the claim request. Past it, `execute` ends the run with `errOutOfContact`. |
-| Release | `work.ts` `complete`: accepts the completion only for the holder of the claim token and a run that is still running; a late one for a lost run is refused with its digests kept. `stopRun` asks the daemon to stop | `Handle` and `report` send the completion; `execute`'s deferred cleanup frees checkout custody (`ws.releaseCheckout`) and the run directory |
+| Release | The control plane releases the lease, when it accepts the run's completion. `work.ts` `complete` takes it only from the holder of the claim token and only for a run still `running`; the run then leaves `running` and its `lease_expires_at` is dropped. A late completion for a run already marked `lost` is refused and its digests are kept. `stopRun` does not release the lease: it records a stop request, which the daemon reads in the reply to its next log batch | The daemon does not release the lease. `Handle` and `report` send the completion. After the run's processes are confirmed gone, `execute`'s deferred cleanup frees checkout custody (`ws.releaseCheckout`) and the run directory. That is separate from the lease |
 
 ### Checkout custody
 
 A bound checkout is held by a lock file in the daemon's own home (`checkoutLockPath`, `lockCheckout`), taken in `Prepare` and released when the run's processes are confirmed gone. It is separate from the lease: custody stops a second run from sharing a checkout on this machine, and the lease stops a run the control plane gave up on.
 
-## Planned moves
+## What moved in issue #122
 
-These are plans, to be confirmed by the final task of issue #122. Each is a pure move: no signature changes, and `repos.ts` re-exports so the eight importers do not change.
+Each move below is a pure move: no signature changes and no change in behaviour. Importers were pointed at the new modules; `repos.ts` does not re-export.
 
 API, not a trust surface:
 
-- Task 2 extracts `services/api/src/repo-paths.ts` (`resolveWithoutSymlinks`, `isContainedIn`, `resolveSafeWorkspaceRoot` and their private helpers) and `services/api/src/repo-git.ts` (`hostGitEnv`, `git`, `gitWithBytes`, `gh` and their private helpers).
-- Task 3 extracts `services/api/src/repo-publish.ts` (`readPullRequestFacts`, `findVerifiedPullRequest`, `publishCheckout`).
+| Module | What it owns now | Moved from `repos.ts` |
+|---|---|---|
+| `services/api/src/repo-paths.ts` | Path security, and repository identifier, branch name and GitHub URL validation | `resolveWithoutSymlinks`, `isContainedIn`, `resolveSafeWorkspaceRoot`, `defaultWorkspaceRoot`, `unresolvedWorkspaceRoot`, `canonicalPathOrResolve`, `isWithinOrEqual`, `expandHomePath`, `SAFE_OWNER_REPO`, `isSafeRepoIdentifier`, `assertValidBranch`, `parseGithubOwnerRepoFromUrl` |
+| `services/api/src/repo-git.ts` | The host git environment and the `git` and `gh` process wrappers | `hostGitEnv`, `pairsToGitConfigEnv`, `HOST_GIT_ARGS`, `git`, `gitWithBytes`, `gh`, `getOriginRemoteUrl` |
+| `services/api/src/repo-publish.ts` | Pull request facts, finding a verified pull request, and publishing a checkout | `readPullRequestFacts`, `readPullRequestHead`, `existingPullRequestListArgs`, `findVerifiedPullRequest`, `publishCheckout`, type `PublishResult` |
+
+### Size of `repos.ts`
+
+Measured with these commands. The base is `f0e238ba`, the branch base; "after" is the branch head when this was written.
+
+```
+git show f0e238ba:services/api/src/repos.ts | wc -l      # 2183
+git show f0e238ba:services/api/src/repos.ts | wc -c      # 91190
+wc -l services/api/src/repos.ts services/api/src/repo-paths.ts services/api/src/repo-git.ts services/api/src/repo-publish.ts
+wc -c services/api/src/repos.ts services/api/src/repo-paths.ts services/api/src/repo-git.ts services/api/src/repo-publish.ts
+```
+
+| File | Lines | Bytes |
+|---|---|---|
+| `repos.ts` before | 2183 | 91190 |
+| `repos.ts` after | 1559 | 58747 |
+| `repo-paths.ts` | 244 | 9430 |
+| `repo-git.ts` | 181 | 6264 |
+| `repo-publish.ts` | 237 | 17987 |
+
+### What remains in `repos.ts`
+
+| Responsibility | Symbols | Later move? |
+|---|---|---|
+| Git config and working-tree safety checks, including dirtiness and Git LFS pointer handling | `isDangerousLocalGitConfig`, `assertSafeGitConfigFile`, `resolveRepoGitDirs`, `assertSafeWorkingTree`, `validateExistingRepoDir`, `inspectRepoDirtiness` and their private helpers | Candidate. Only `repos.ts` uses them today. |
+| Checkpoints | `createCheckpoint` and its private staging helpers (`prepareTempIndexFlags`, `stageRawWorkingTreeBlobs`, `readSubmoduleHead`, `splitNullRecords`) | Candidate. A large block with one exported entry point, used by `outfall.ts`. |
+| Checkout removal | `removeWorktreeSafely`, `isDangerousWorktreeRemovalPath`, `HeldCheckout`, and private helpers | Candidate, after the checks above move, because it uses them. |
+| Repository discovery | `githubListError`, private `scanLocalRepos`, `listGithubRepos` | Not planned. |
+| Checkout bind | `bindCheckout` | Not planned. |
+| Checkout creation | `materializeCheckout`, `scaffoldCapitalProjectDirs`, private `materializeFreshClone`, `materializeBranch`, `materializeWorktree`, and the helpers they use | Stays. Worktree materialization stays in `repos.ts`. |
+| Repository HTTP routes | `repoRoutes`, `gitProblem` | Stays. It calls the rest. |
+
+"Candidate" means worth considering. Nothing is scheduled and each move would need its own issue.
+
+## Planned moves
 
 Daemon, not started; needs maintainer sign-off because `daemon/internal/runner/` is a trust surface:
 

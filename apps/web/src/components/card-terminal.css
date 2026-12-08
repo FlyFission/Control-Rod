@@ -211,18 +211,24 @@
   flex: none;
 }
 
-/* What gives way first when the bar is short on room, besides the pieces barPieces drops: the branch
-   and the agent shrink with an ellipsis rather than pushing each other off (the state never shrinks). */
-.ct-branch,
-.ct-agent {
+/* When even the pieces barPieces can drop are gone, the branch name is cut with an ellipsis (its changes
+   marker stays whole, and the full name is on hover). The state and the agent never shrink. */
+.ct-branch {
+  display: inline-flex;
   flex: 0 1 auto;
+  gap: 0.35em;
   min-width: 0;
+}
+
+.ct-bname {
+  /* Never squeezed to nothing: about this much of the name always shows. */
+  min-width: 9ch;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.ct-branch {
-  flex-shrink: 2;
+.ct-branch > :not(.ct-bname) {
+  flex: none;
 }
 
 /* Segments give way from the right as the panel narrows: size first, then usage. */

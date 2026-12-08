@@ -87,6 +87,7 @@ describe("the status bar", () => {
   it("says how the card's run stands in a few words", () => {
     expect(runWords("author", "running")).toBe("author running");
     expect(runWords("pre-check", "succeeded")).toBe("check done");
+    expect(runWords("author", "running", true)).toBe("running");
   });
 });
 
@@ -128,18 +129,17 @@ describe("the status bar's agent pieces", async () => {
     expect(runTokenWords({ input: null, output: null, cached: 5 })).toBeNull();
     expect(runTokenWords(null)).toBeNull();
   });
-  it("drops the size first, then the folder, then usage, then tokens, then the model as the bar narrows", () => {
-    expect([...BAR_STEPS]).toEqual(["size", "folder", "usage", "tokens", "model"]);
-    const gone = (w: number) => BAR_STEPS.filter((p) => !barPieces(w)[p]);
-    expect(gone(1200)).toEqual([]);
-    expect(gone(620)).toEqual(["size"]);
-    expect(gone(540)).toEqual(["size", "folder"]);
-    expect(gone(480)).toEqual(["size", "folder", "usage"]);
-    expect(gone(420)).toEqual(["size", "folder", "usage", "tokens"]);
-    expect(gone(390)).toEqual(["size", "folder", "usage", "tokens", "model"]);
-    // The pieces kept are never part of this list: state, branch and the agent's name and run state.
-    expect(gone(100)).toEqual([...BAR_STEPS]);
-    // Unmeasured (0) shows everything.
+  it("drops the size first, then the folder, then the reset time, then usage, then tokens, then the model, then the role word", () => {
+    expect([...BAR_STEPS]).toEqual(["size", "folder", "resets", "usage", "tokens", "model", "role"]);
+    const gone = (n: number) => BAR_STEPS.filter((p) => !barPieces(n)[p]);
     expect(gone(0)).toEqual([]);
+    expect(gone(1)).toEqual(["size"]);
+    expect(gone(2)).toEqual(["size", "folder"]);
+    expect(gone(3)).toEqual(["size", "folder", "resets"]);
+    expect(gone(4)).toEqual(["size", "folder", "resets", "usage"]);
+    expect(gone(5)).toEqual(["size", "folder", "resets", "usage", "tokens"]);
+    expect(gone(6)).toEqual(["size", "folder", "resets", "usage", "tokens", "model"]);
+    expect(gone(7)).toEqual([...BAR_STEPS]);
+    expect(gone(99)).toEqual([...BAR_STEPS]);
   });
 });

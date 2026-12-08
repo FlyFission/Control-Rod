@@ -128,10 +128,10 @@ function windowName(minutes: number): string {
 }
 
 /** The run's state in a few words. */
-export function runWords(role: string, status: string): string {
+export function runWords(role: string, status: string, short = false): string {
   const who = role === "pre-check" ? "check" : role === "intake" ? "planning" : "author";
   const how: Record<string, string> = { queued: "waiting", running: "running", succeeded: "done", failed: "failed", stopped: "stopped", lost: "lost" };
-  return `${who} ${how[status] ?? status}`;
+  return short ? (how[status] ?? status) : `${who} ${how[status] ?? status}`;
 }
 
 /** Tokens briefly: 84k, 1.2M. */
@@ -176,17 +176,16 @@ export function runTokenWords(t: { input: number | null; output: number | null; 
 }
 
 /**
- * How much of the status bar fits, from its width. Pieces give way in a fixed order as it narrows, so what
- * matters stays whole: the size goes first, then the folder, then the usage window, then the run's token
- * count, then its model. The state, the branch and the agent's name and run state are always kept.
+ * What the status bar gives up when it is short of room. Pieces leave in a fixed order, one more at each
+ * step, until the rest fits: the size first, then the folder, then the reset time beside the usage window
+ * (the window itself stays a little longer), then the usage window, then the run's token count, then its model, and last the word for its role ("running" for "author running"). The state, the branch and the agent's name and run state are never on this list:
+ * they stay, and shrink with an ellipsis before anything else leaves.
  */
-export const BAR_STEPS = ["size", "folder", "usage", "tokens", "model"] as const;
+export const BAR_STEPS = ["size", "folder", "resets", "usage", "tokens", "model", "role"] as const;
 export type BarPiece = (typeof BAR_STEPS)[number];
-/** The width below which each piece is dropped, in px (set by looking at the bar at 390 and 1440 wide). */
-const BAR_DROPS: Record<BarPiece, number> = { size: 640, folder: 560, usage: 500, tokens: 440, model: 400 };
 
-/** The pieces still shown at this width; an unmeasured bar (0) shows everything. */
-export function barPieces(width: number): Record<BarPiece, boolean> {
-  const shown = (p: BarPiece) => width <= 0 || width >= BAR_DROPS[p];
-  return { size: shown("size"), folder: shown("folder"), usage: shown("usage"), tokens: shown("tokens"), model: shown("model") };
+/** Which pieces are shown once `dropped` of them (from the front of BAR_STEPS) have given way. */
+export function barPieces(dropped: number): Record<BarPiece, boolean> {
+  const shown = (p: BarPiece) => BAR_STEPS.indexOf(p) >= dropped;
+  return { size: shown("size"), folder: shown("folder"), resets: shown("resets"), usage: shown("usage"), tokens: shown("tokens"), model: shown("model"), role: shown("role") };
 }

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { type CardTerminalAction, type CardTerminalView, api, explain } from "../api/client.js";
 import { markOf } from "../lib/agentMarks.js";
@@ -6,7 +6,7 @@ import { isVisible } from "../lib/live.js";
 import { AgentMark } from "./AgentMark.js";
 import { RunPane, Switch, readDetail, writeDetail, type RunDetail } from "./CardTerminalRun.js";
 import { isLive, pickRun } from "./run-tail.js";
-import { AGENT_NAMES, InputTracker, ago, barPieces, contextWords, echoed, liveUsage, modelName, runTokenWords, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
+import { AGENT_NAMES, BAR_STEPS, InputTracker, ago, barPieces, contextWords, echoed, liveUsage, modelName, runTokenWords, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
 import "./card-terminal.css";
 
 /**
@@ -45,6 +45,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   });
   const [promptOn, setPromptOn] = useState(readPrompt);
   const [barWidth, setBarWidth] = useState(0);
+  const [fit, setFit] = useState({ key: "", dropped: 0 });
   const barRef = useRef<HTMLDivElement>(null);
   const [searching, setSearching] = useState(false);
   const [menu, setMenu] = useState<"run" | "resume" | "more" | null>(null);
@@ -391,7 +392,20 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   // The frame takes the colour of the agent this terminal belongs to: the one running in it now, else
   // the card's own. A plain shell, or an agent with no colour of its own (user-named), stays neutral.
   const owner = liveAgent?.runtime ?? s?.agent?.runtime ?? null;
-  const bar = barPieces(barWidth);
+  // The status bar sheds pieces, one more at a time in a fixed order (BAR_STEPS), until the rest fits.
+  // The check runs after every change to what it shows or to its width, and starts from everything.
+  const fitKey = JSON.stringify([barWidth, state, size, s?.git, s?.agent, s?.live?.model, use?.text, term?.folder]);
+  const dropped = fit.key === fitKey ? fit.dropped : 0;
+  const bar = barPieces(dropped);
+  useLayoutEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    // Too wide: the bar itself runs over, or a piece that may shrink (the branch, the agent) is already cut.
+    const cut = (c: Element) => c.scrollWidth > c.clientWidth + 1;
+    const over = cut(el) || Array.from(el.children).some(cut) || Array.from(el.querySelectorAll(".ct-bname")).some(cut);
+    if (over && dropped < BAR_STEPS.length) setFit({ key: fitKey, dropped: dropped + 1 });
+    else if (fit.key !== fitKey) setFit({ key: fitKey, dropped });
+  });
   const cardModel = modelName(s?.agent?.model);
   const cardTokens = runTokenWords(s?.agent?.tokens);
   const tint = owner ? markOf(owner)?.color : undefined;
@@ -497,7 +511,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         )}
         {s?.git?.branch && (
           <span className="ct-seg ct-branch" title={`${s.git.branch}\n${term?.folder ?? ""}\n${s.git.upstream ? `Tracking ${s.git.upstream}` : "No upstream branch"}`}>
-            ⎇ {s.git.branch}
+            <span className="ct-bname">⎇ {s.git.branch}</span>
             {s.git.changed > 0 && <span className="ct-warn"> ✱{s.git.changed}</span>}
             {s.git.ahead > 0 && <span> ↑{s.git.ahead}</span>}
             {s.git.behind > 0 && <span> ↓{s.git.behind}</span>}
@@ -527,14 +541,14 @@ export function CardTerminal({ packageId }: { packageId: string }) {
             )}
             <span className="muted">
               {liveAgent?.runtime === s.agent.runtime ? "" : " · "}
-              {runWords(s.agent.role, s.agent.status)}
+              {runWords(s.agent.role, s.agent.status, !bar.role)}
             </span>
           </span>
         )}
         {use && bar.usage && (
           <span className="ct-seg" data-level={use.level} title={use.resets ? `Usage window resets at ${use.resets}` : "Usage window"}>
             {use.text}
-            {use.resets && <span className="muted"> · resets {use.resets}</span>}
+            {use.resets && bar.resets && <span className="muted"> · resets {use.resets}</span>}
           </span>
         )}
         {size && bar.size && <span className="ct-seg ct-size muted">{size.cols}×{size.rows}</span>}

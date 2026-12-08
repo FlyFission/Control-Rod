@@ -629,29 +629,46 @@ describe("the status bar for the card's own run", () => {
     expect(el.textContent).toMatch(/12 tok/);
   });
 
-  it("drops the size, folder, usage, tokens and model in that order at 390 wide, and keeps the state, branch and agent", async () => {
+  it("sheds the size, folder, reset time, usage, tokens and model in that order as the bar runs out of room, and keeps the state, branch and agent", async () => {
     serve([live]);
     status({ runtime: "claude", model: "claude-opus-5-5", model_source: "reported", role: "author", status: "running", tokens: { input: 12_400, output: 3100, cached: null, cumulative: true } });
     server.use(http.get("*/usage/limits", () => HttpResponse.json({ providers: [{ id: "claude", windows: [{ id: "five_hour", window_minutes: 300, used_percent: 42, status: "ok" }] }] })));
-    const widthOf = vi.fn(() => 800);
-    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get() { return (this as HTMLElement).getAttribute("aria-label") === "Terminal status" ? widthOf() : 800; } });
-    await renderPage(<CardTerminal packageId="WP-1" />);
-    const el = await bar();
-    await waitFor(() => expect(el.textContent).toMatch(/5h 42%/));
-    expect(el.textContent).toMatch(/claude-opus-5-5/);
-    expect(el.textContent).toMatch(/tok/);
-    expect(el.textContent).toMatch(/×/);
-    widthOf.mockImplementation(() => 370);
-    observers.forEach((cb) => cb());
-    await waitFor(() => expect(el.textContent).not.toMatch(/claude-opus-5-5/));
-    expect(el.textContent).not.toMatch(/tok/);
-    expect(el.textContent).not.toMatch(/5h 42%/);
-    expect(el.textContent).not.toMatch(/×/);
-    // What stays: the state, the branch, and the agent with how its run stands.
-    expect(el.textContent).toMatch(/Live/);
-    expect(el.textContent).toMatch(/cr-x/);
-    expect(el.textContent).toMatch(/Claude Code/);
-    expect(el.textContent).toMatch(/author running/);
+    // jsdom has no layout: the bar's content is as wide as its text (7px a character), and its room is set here.
+    const room = { px: 2000 };
+    const isBar = (el: HTMLElement) => el.getAttribute("aria-label") === "Terminal status";
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get() { return isBar(this as HTMLElement) ? room.px : 800; } });
+    Object.defineProperty(HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return isBar(this as HTMLElement) ? (this as HTMLElement).textContent!.length * 7 : 0; } });
+    try {
+      await renderPage(<CardTerminal packageId="WP-1" />);
+      const el = await bar();
+      await waitFor(() => expect(el.textContent).toMatch(/5h 42%/));
+      for (const shown of [/claude-opus-5-5/, /tok/, /×/]) expect(el.textContent).toMatch(shown);
+      const narrow = async (px: number) => {
+        room.px = px;
+        observers.forEach((cb) => cb());
+        await settle(30);
+      };
+      await narrow(540);
+      await waitFor(() => expect(el.textContent).not.toMatch(/×/));
+      expect(el.textContent).toMatch(/5h 42%/);
+      await narrow(500);
+      await waitFor(() => expect(el.textContent).not.toMatch(/5h 42%/));
+      expect(el.textContent).toMatch(/tok/);
+      expect(el.textContent).toMatch(/claude-opus-5-5/);
+      await narrow(450);
+      await waitFor(() => expect(el.textContent).not.toMatch(/tok/));
+      expect(el.textContent).toMatch(/claude-opus-5-5/);
+      await narrow(300);
+      await waitFor(() => expect(el.textContent).not.toMatch(/claude-opus-5-5/));
+      // What stays: the state, the branch, and the agent with how its run stands.
+      for (const kept of [/Live/, /cr-x/, /Claude Code/, /author running/]) expect(el.textContent).toMatch(kept);
+      // And it all comes back when there is room again.
+      await narrow(2000);
+      await waitFor(() => expect(el.textContent).toMatch(/5h 42%/));
+      expect(el.textContent).toMatch(/claude-opus-5-5/);
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollWidth");
+    }
   });
 });
 

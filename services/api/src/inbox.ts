@@ -7,7 +7,8 @@ import { pendingConfirmation } from "./preparation/subjects.js";
 import { currentQualification } from "./tenancy.js";
 import { runSubject, scramAttention, scramHolding, scramOfHold } from "./scram.js";
 import { budgetOfHold } from "./budgets.js";
-import { type PackageRow, type WorkConfig, currentPackage, office, packageActions, subjectOf } from "./work.js";
+import { currentPackage, office, packageActions, subjectOf } from "./work.js";
+import type { PackageRow, WorkConfig } from "./work-types.js";
 
 /**
  * The Inbox (specification 12, AttentionItem in 5.11; plan task 3.3): what waits on the viewing

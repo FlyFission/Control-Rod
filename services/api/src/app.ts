@@ -68,9 +68,9 @@ import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
 import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, bundledThemes, callerFor, needsBootstrap, runAdmin } from "./admin.js";
 import { DEFAULT_HARDWARE_FORMATS, currentPolicySet, currentQualification } from "./tenancy.js";
+import { Refusal } from "./refusal.js";
+import type { WorkConfig } from "./work-types.js";
 import {
-  Refusal,
-  type WorkConfig,
   applyDecision,
   claim,
   complete,
@@ -78,17 +78,14 @@ import {
   captureRequest,
   createCapture,
   dismissCapture,
-  decisionChallenge,
   decisionSubject,
   listCaptures,
   listPackages,
   metrics,
   office,
-  overrideChallenge,
   overrideIndependence,
   overrideSubject,
   checkerAttempts,
-  recheckChallenge,
   recheckSubject,
   recordRecheckOverride,
   requestCheck,
@@ -114,6 +111,7 @@ import {
   publishAccepted,
   resumePublishing,
 } from "./work.js";
+import { decisionChallenge, overrideChallenge, recheckChallenge } from "./work-contracts.js";
 import { notifySignOff } from "./sign-off-status.js";
 import { activeRuns, activeRunSummaries, requireOwnedRun, runDetail, runEvents, runLogLines, type RunEventQuery } from "./run-reads.js";
 import { runOutputPreview, runOutputs } from "./run-outputs.js";

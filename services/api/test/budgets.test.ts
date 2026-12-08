@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { budgetUse, settleEnded } from "../src/budgets.js";
-import { MAX_RUN_EVENTS } from "../src/work.js";
+import { MAX_RUN_EVENTS } from "../src/run-limits.js";
 import { command } from "../src/commands/executor.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 

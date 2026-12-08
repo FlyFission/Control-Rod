@@ -6,7 +6,8 @@ import {
   confirmRequirements,
 } from "./subjects.js";
 import type { Db } from "../db/index.js";
-import { Refusal, type WorkConfig } from "../work.js";
+import { Refusal } from "../refusal.js";
+import type { WorkConfig } from "../work-types.js";
 import {
   enrollPreparation,
   editPreparation,

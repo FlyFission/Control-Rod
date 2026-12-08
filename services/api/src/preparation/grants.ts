@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Db } from "../db/index.js";
 import { appendEvent } from "../events.js";
 import { digest } from "../kernel.js";
-import { Refusal } from "../work.js";
+import { Refusal } from "../refusal.js";
 import {
   armGrant,
   currentGrant,

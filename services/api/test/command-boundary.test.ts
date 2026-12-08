@@ -193,7 +193,7 @@ describe("database logins", () => {
 describe("faults are not refusals", () => {
   it("reports a database fault in the preparation guard as a fault, not as a stale preparation", async () => {
     const { staleUnlessDatabaseFault } = await import("../src/preparation/lifecycle.js");
-    const { Refusal } = await import("../src/work.js");
+    const { Refusal } = await import("../src/refusal.js");
     const fault = new pg.DatabaseError("permission denied for table packages", 0, "error");
     expect(staleUnlessDatabaseFault(fault)).toBe(fault);
     const stale = staleUnlessDatabaseFault(new Error("Release manifest changed or is missing"));

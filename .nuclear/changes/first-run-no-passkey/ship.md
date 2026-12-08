@@ -1,21 +1,22 @@
 # Ship: first run needs no passkey while passkeys are off
 
-Release decision: **pull request for owner review; no merge or release is authorized by this record.**
+Release decision: **merge to main, on the owner's sign-off recorded below.**
 
-- **Proposed:** merge to main after the owner's sign-off below.
-- **Not claimed:** independent review; CI green (no pull request yet); behaviour in Firefox and WebKit.
+- **Decided:** merge pull request #350 to main.
+- **Not claimed:** independent review; behaviour in Firefox and WebKit.
 - **Cost, stated:** with passkeys off, whoever can read `setup-code` or `cli.token` on this Mac can set up or sign in as the owner (`docs/threat-model.md`).
 
 ## Signature
 
 | Field | Entry |
 |---|---|
-| Decision | Pending: approve merging the pull request that carries this change, which edits `services/api/src/auth.ts` and `spec/` |
-| Question | Not asked yet. It must name the pull request and each trust surface by path (`services/api/src/auth.ts`, `spec/api.tsp`, `spec/generated/openapi/openapi.json`) |
-| Answer | Pending: only the owner's own words count |
-| Head when asked | Pending |
-| Limit | The owner's earlier yes (basis D2) was relayed by the coordinating agent and covers editing the two paths, not merging |
-| Recorded by | Pending: the agent fills this in from the owner's message; no signature or initials are typed for the owner |
+| Decision | Approved: merge pull request #350, which edits `services/api/src/auth.ts`, `spec/api.tsp` and `spec/generated/openapi/openapi.json` |
+| Question | "The only thing left before I merge is your sign-off, since the PR touches owner-signed files. Reply with: Yes, merge PR #350, including its changes to `services/api/src/auth.ts`, `spec/api.tsp` and `spec/generated/openapi/openapi.json`." |
+| Answer | "merge" |
+| Given | 2026-12-08 14:44 EST, in the owner's chat session with the agent |
+| Head when asked | abf3b727617bbbd4d621237502b32a0267fef447, CI green (12 checks passed) |
+| Limit | Covers the pull request as it stood at that head. No trust-surface file has changed since; the only later commit fills in this table |
+| Recorded by | The agent, from the owner's message. No signature or initials are typed for the owner |
 
 Rollback: revert the merge. No migration; no stored data changes. A person set up without a passkey stays a valid member.
 

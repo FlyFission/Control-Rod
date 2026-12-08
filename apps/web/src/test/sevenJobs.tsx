@@ -119,7 +119,7 @@ export function serveSevenJobs() {
     http.get("*/runtimes", () => HttpResponse.json({ reported_at: "2026-12-05T10:00:00Z", pins: [], runtimes: [{ runtime: "claude", ready: true, login_checked: true }] })),
     http.get("*/subscriptions", () => HttpResponse.json({ reported: true, platform: "linux", probes: [], checkers: [], tiers: [], local_rule: "", pins: [] })),
     http.get("*/setup", () => HttpResponse.json({ confirmed: true, seats: [], check_in: "start-and-merge", writing: "focus" })),
-    http.get("*/admin", () => HttpResponse.json({ members: [{ id: "mem_ben", org_id: "o", user_name: "ben", display_name: "Ben", status: "active" }], registry: { qualifications: [] }, projects: [] })),
+    http.get("*/admin", () => HttpResponse.json({ actions: [], members: [{ id: "mem_ben", org_id: "o", user_name: "ben", display_name: "Ben", status: "active" }], registry: { qualifications: [] }, projects: [] })),
     http.get("*/packages/:id/actions", ({ params }) => HttpResponse.json(params["id"] === "WP-DECIDE" ? [accept] : [])),
     http.get("*/packages/:id/person-verifications", () => HttpResponse.json([])),
     // Every card has a folder and no terminal open yet: each drawer offers one, and the tests never use it.

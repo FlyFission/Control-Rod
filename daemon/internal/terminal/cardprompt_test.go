@@ -106,7 +106,7 @@ func shellSession(t *testing.T, shell, dir, home string, prompt bool, extraEnv [
 
 // shows pulls out what the script printed between @@ markers, by name.
 func shows(out, name string) string {
-	m := regexp.MustCompile(`(?s)@@` + name + `=(.*?)@@`).FindAllStringSubmatch(out, -1)
+	m := regexp.MustCompile(`(?s)@@`+name+`=(.*?)@@`).FindAllStringSubmatch(out, -1)
 	if len(m) == 0 {
 		return "<missing>"
 	}
@@ -329,17 +329,17 @@ func TestZshLeavesAPromptThePersonAlreadyHas(t *testing.T) {
 	zsh := needShell(t, "zsh")
 	dir := repo(t, "cr/x-c5845a", false)
 	cases := map[string]string{
-		"a PROMPT of their own":       "PROMPT='mine> '\n",
-		"a PS1 of their own":          "PS1='mine> '\n",
-		"an RPROMPT":                  "RPROMPT='%~'\n",
-		"a precmd that sets it":       "precmd() { PROMPT='hook> ' }\n",
-		"a precmd hook that sets it":  "autoload -Uz add-zsh-hook\n_mine() { PROMPT='hook> ' }\nadd-zsh-hook precmd _mine\n",
-		"a theme from promptinit":     "autoload -Uz promptinit && promptinit && prompt adam1\n",
-		"starship's function":         "starship_precmd() { :; }\n",
-		"oh-my-zsh's variable":        "ZSH_THEME=robbyrussell\n",
-		"powerlevel10k's variable":    "POWERLEVEL9K_MODE=nerdfont-complete\n",
-		"oh-my-posh's function":       "_omp_precmd() { :; }\n",
-		"pure's setup function":       "prompt_pure_setup() { :; }\n",
+		"a PROMPT of their own":      "PROMPT='mine> '\n",
+		"a PS1 of their own":         "PS1='mine> '\n",
+		"an RPROMPT":                 "RPROMPT='%~'\n",
+		"a precmd that sets it":      "precmd() { PROMPT='hook> ' }\n",
+		"a precmd hook that sets it": "autoload -Uz add-zsh-hook\n_mine() { PROMPT='hook> ' }\nadd-zsh-hook precmd _mine\n",
+		"a theme from promptinit":    "autoload -Uz promptinit && promptinit && prompt adam1\n",
+		"starship's function":        "starship_precmd() { :; }\n",
+		"oh-my-zsh's variable":       "ZSH_THEME=robbyrussell\n",
+		"powerlevel10k's variable":   "POWERLEVEL9K_MODE=nerdfont-complete\n",
+		"oh-my-posh's function":      "_omp_precmd() { :; }\n",
+		"pure's setup function":      "prompt_pure_setup() { :; }\n",
 	}
 	for name, rc := range cases {
 		t.Run(name, func(t *testing.T) {

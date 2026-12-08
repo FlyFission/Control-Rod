@@ -95,10 +95,14 @@ const STATUS: Record<string, WorkPackage["status"]> = {
   "WP-DONE": "accepted",
 };
 
+/** The branch an author run was bound to, and its worktree, so the card can say where the work is. */
+export const sevenBranchOf = (id: string) => `issues/${id.toLowerCase()}`;
+const checkoutOf = (id: string) => ({ repo: "app", root: "/work/app", path: sevenFolderOf(id), branch: sevenBranchOf(id), head: "abc", git_dir: "/g", common_dir: "/c" });
+
 const RUNS: Record<string, Run[]> = {
-  "WP-RUN": [run({ id: "R-run", package_id: "WP-RUN", status: "running" })],
-  "WP-WAIT": [run({ id: "R-wait", package_id: "WP-WAIT", status: "queued", waiting_cause: "budget", waiting_reason: "Today's budget is used up" })],
-  "WP-FAIL": [run({ id: "R-fail", package_id: "WP-FAIL", status: "failed" })],
+  "WP-RUN": [run({ id: "R-run", package_id: "WP-RUN", status: "running", checkout: checkoutOf("WP-RUN") })],
+  "WP-WAIT": [run({ id: "R-wait", package_id: "WP-WAIT", status: "queued", waiting_cause: "budget", waiting_reason: "Today's budget is used up", checkout: checkoutOf("WP-WAIT") })],
+  "WP-FAIL": [run({ id: "R-fail", package_id: "WP-FAIL", status: "failed", checkout: checkoutOf("WP-FAIL") })],
   "WP-CHECK": [run({ id: "R-check", package_id: "WP-CHECK", role: "pre-check", status: "running" })],
 };
 

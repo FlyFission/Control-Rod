@@ -3,7 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "../../test/server.js";
 import { renderPage } from "../../test/render.js";
-import { BLOCKED_EVIDENCE, FakeSource, SEVEN_JOBS, SevenJobsBoard, serveSevenJobs, sevenFolderOf, type SevenJob } from "../../test/sevenJobs.js";
+import { BLOCKED_EVIDENCE, FakeSource, SEVEN_JOBS, SevenJobsBoard, serveSevenJobs, sevenBranchOf, sevenFolderOf, type SevenJob } from "../../test/sevenJobs.js";
 import { resetLiveStatus } from "../../lib/live.js";
 import { saveMode } from "../../lib/mode.js";
 
@@ -96,6 +96,20 @@ describe("seven jobs on one board", () => {
     expect(spinning.sort()).toEqual(["Checking job", "Running job"]);
   });
 
+  it("states the branch and folder on each card that has an author run, and on no other", async () => {
+    await board();
+    const withRun = ["WP-RUN", "WP-WAIT", "WP-FAIL"];
+    for (const job of SEVEN_JOBS) {
+      const where = within(cardOf(job)).queryByRole("group", { name: "Where the work is" });
+      if (!withRun.includes(job.id)) {
+        expect(where, job.title).toBeNull();
+        continue;
+      }
+      expect(where?.textContent, job.title).toContain(sevenBranchOf(job.id));
+      expect(where?.textContent, job.title).toContain(sevenFolderOf(job.id).split("/").pop());
+    }
+  });
+
   it("opens the drawer for each card, with its own diff and evidence where the card has outputs", async () => {
     await board();
     const user = userEvent.setup();
@@ -141,7 +155,7 @@ describe("seven jobs on one board", () => {
       await user.click(screen.getByRole("button", { name: job.title }));
       const drawer = await screen.findByRole("complementary", { name: `Review ${job.id}` });
       // The way in is there: the card has a folder and a terminal could be opened from it.
-      const entry = await within(drawer).findByRole("button", { name: `Open a terminal in the folder of ${job.title}` });
+      const entry = await within(drawer).findByRole("button", { name: `Terminal, opens in ${sevenFolderOf(job.id).split("/").pop()}, for ${job.title}` });
       expect(entry.textContent).toContain(sevenFolderOf(job.id).split("/").pop());
       if (job.outputs.length > 0) {
         await user.click(await within(drawer).findByRole("button", { name: /^.?\s*Outputs/ }));

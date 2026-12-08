@@ -5,7 +5,7 @@ import axe from "axe-core";
 import { http, HttpResponse } from "msw/http";
 import { server } from "../../test/server.js";
 import { renderPage } from "../../test/render.js";
-import { FakeSource, SEVEN_JOBS, SevenJobsBoard, serveSevenJobs } from "../../test/sevenJobs.js";
+import { FakeSource, SEVEN_JOBS, SevenJobsBoard, serveSevenJobs, sevenFolderOf } from "../../test/sevenJobs.js";
 import { resetLiveStatus } from "../../lib/live.js";
 import { saveMode } from "../../lib/mode.js";
 import { Shell } from "../../components/Shell.js";
@@ -185,7 +185,7 @@ describe("the review drawer from the keyboard", () => {
     const user = await board();
     const drawer = await openWithEnter(user, "WP-DECIDE");
     // The terminal entry loads a moment after the drawer; wait for the full set of controls.
-    await within(drawer).findByRole("button", { name: `Open a terminal in the folder of ${titleOf("WP-DECIDE")}` });
+    await within(drawer).findByRole("button", { name: `Terminal, opens in ${sevenFolderOf("WP-DECIDE").split("/").pop()}, for ${titleOf("WP-DECIDE")}` });
     const stops = stopsIn(drawer);
     expect(stops.length).toBeGreaterThan(2);
     const first = stops[0]!;
@@ -221,24 +221,11 @@ describe("the review drawer from the keyboard", () => {
     expectNamedAndShown(drawer, "drawer");
   });
 
-  // A real failure of the app: the terminal row shows "Terminal Opens in <folder>" but its button is
-  // named "Open a terminal in the folder of <title>", which does not contain what is shown (WCAG 2.5.3,
-  // label in name: someone who says what they read cannot press it). Kept visible until the label is
-  // fixed; the next test pins that it is the only thing axe finds, so nothing new hides behind it.
-  it.fails("has no axe violations when open", async () => {
+  it("has no axe violations when open", async () => {
     const user = await board();
     const drawer = await openWithEnter(user, "WP-BLOCK");
     await within(drawer).findByRole("button", { name: /Check result/ });
     await expectNoViolations(drawer);
-  });
-
-  it("has one known axe violation when open: the terminal row's label does not contain its visible text", async () => {
-    const user = await board();
-    const drawer = await openWithEnter(user, "WP-BLOCK");
-    await within(drawer).findByRole("button", { name: /Check result/ });
-    const found = await axeViolationsIn(drawer);
-    const terminalRow = within(drawer).getByRole("button", { name: `Open a terminal in the folder of ${titleOf("WP-BLOCK")}` });
-    expect(found.map((v) => ({ rule: v.id, elements: v.nodes.map((n) => n.element) }))).toEqual([{ rule: "label-content-name-mismatch", elements: [terminalRow] }]);
   });
 });
 

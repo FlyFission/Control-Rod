@@ -34,7 +34,7 @@ It shapes prose only. Nothing the work needs is dropped, and each role's require
 
 ## The board card
 
-A full card shows the title, what happens next, the one action, then a quiet facts row: the branch, the worktree folder and the check result ("Checks passed", "Checks failed, 2 findings"). When the board is not live the row reads "Last known:" so old facts are not taken for current ones. The row does not show a diff summary or a cost, because the board has no data for either. `seven-jobs.test.tsx` loads seven jobs in seven states and checks that each can be triaged from the board alone. `board-keyboard.test.tsx` runs the same board from the keyboard: Tab order, names on every control, the drawer's focus trap and return, and the `?` list. It also runs axe on the board, the drawer and the list; it knows of one open finding, the terminal button's label in the drawer.
+A full card shows the title, what happens next, the one action, then a quiet facts row: the branch, the worktree folder and the check result ("Checks passed", "Checks failed, 2 findings"). When the board is not live the row reads "Last known:" so old facts are not taken for current ones. The row does not show a diff summary or a cost, because the board's reads do not carry either (token counts exist per run elsewhere, but not in what the board loads). `seven-jobs.test.tsx` loads seven jobs in seven states and checks that each can be triaged from the board alone. `board-keyboard.test.tsx` runs the same board from the keyboard: Tab order, names on every control, the drawer's focus trap and return, and the `?` list. It also runs axe on the board, the drawer and the list, and finds nothing.
 
 ## Not decided here
 

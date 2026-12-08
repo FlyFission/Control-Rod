@@ -1,0 +1,15 @@
+$ sed -n '/^pub enum Action/,/^}/p' kernel/src/transition.rs
+pub enum Action {
+    Release,
+    Claim,
+    SubmitOutput,
+    SubmitPreCheck,
+    /// The author takes its work back to fix a pre-check that did not pass.
+    Revise,
+    Accept,
+    AcceptWithFindings,
+    Return,
+    Reject,
+    /// The owner lets a pre-check run on the author's provider. Signed like a decision.
+    OverrideIndependence,
+}

@@ -1,0 +1,9 @@
+$ git ls-files | grep -E '(_test\.go|\.test\.(ts|tsx|mjs)|^kernel/tests/.*\.rs|^tests/.*)$' | awk -F/ '{n[$1]++} END{for(k in n) print n[k], k}' | sort -rn
+135 apps
+124 services
+85 daemon
+15 scripts
+8 tests
+3 kernel
+1 tools
+1 packages

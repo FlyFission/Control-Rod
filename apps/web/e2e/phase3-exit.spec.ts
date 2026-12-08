@@ -85,6 +85,7 @@ test.beforeEach(async ({ page }) => {
         { topic: "spend", text: "No spend recorded.", count: 0 },
       ] } }));
     if (p === "/admin") return r.fulfill(json(admin));
+    if (p === "/scrams") return r.fulfill(json({ scrams: [] }));
     if (p === "/captures") return r.fulfill(json([]));
     if (p.startsWith("/events")) return r.fulfill(json([]));
     if (p === "/runtimes") return r.fulfill(json({ runtimes: [{ runtime: "claude", ready: true, version: "2.1.316 (Claude Code)", login_checked: false, artifact: { path: "/home/ben/.npm-global/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe", digest: { algorithm: "sha256", value: "fd13c70000fec3f2116dfbcbb6121210b4a29328bf0e46210a59dd594a67d824" } } }, { runtime: "codex", ready: false, login_checked: true, reason: "codex is installed but not signed in" }], pins: [] }));

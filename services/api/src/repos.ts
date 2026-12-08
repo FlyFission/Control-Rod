@@ -1756,6 +1756,25 @@ async function materializeBranch(ctx: MaterializeContext): Promise<string> {
   return ctx.baseCloneDir;
 }
 
+/**
+ * A worktree folder deleted by hand stays registered with Git, and Git then refuses to add it again.
+ * The folder is known to be missing here, so only that one registration is removed. Other worktrees
+ * are left as they are, and a locked registration is refused, never removed.
+ */
+async function clearStaleWorktreeRegistration(ctx: MaterializeContext, targetDir: string): Promise<void> {
+  const listing = await git(["worktree", "list", "--porcelain"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+  const entry = listing.split(/\n\s*\n/).find((block) => block.split("\n")[0] === `worktree ${targetDir}`);
+  if (!entry) return;
+  if (/^locked/m.test(entry)) {
+    throw new Refusal(
+      409,
+      "workspace-exists",
+      `Git has ${targetDir} registered as a locked worktree whose folder is gone. Unlock it with "git worktree unlock", or use another branch name.`,
+    );
+  }
+  await git(["worktree", "remove", "--force", targetDir], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+}
+
 async function materializeWorktree(ctx: MaterializeContext): Promise<string> {
   await ensureBaseClone(ctx);
   const originUrl = await getOriginRemoteUrl(ctx.baseCloneDir, ctx.workspaceRoot);
@@ -1771,6 +1790,7 @@ async function materializeWorktree(ctx: MaterializeContext): Promise<string> {
     throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
   }
   ensureDirectorySafe(worktreesRoot, "Worktree directory");
+  await clearStaleWorktreeRegistration(ctx, targetDir);
 
   await checkoutOrCreateBranch(ctx.baseCloneDir, ctx.branch, ctx.workspaceRoot, {
     baseBranch: ctx.baseBranch,

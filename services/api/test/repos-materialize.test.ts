@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -753,6 +754,105 @@ if (args[0] === "repo" && args[1] === "clone") {
         });
         expect(failRes.statusCode).toBe(400);
         expect(failRes.json().code).toBe("git-failed");
+      });
+    });
+
+    describe("worktree collisions and stale registrations", () => {
+      const post = (app: FastifyInstance, branch: string) =>
+        app.inject({
+          method: "POST",
+          url: "/repos/materialize",
+          payload: { repo: "wt", branch, strategy: "worktree" },
+        });
+      const listing = (base: string) =>
+        execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: base, encoding: "utf8" });
+
+      it("refuses a branch already checked out in a worktree and leaves that worktree alone", async () => {
+        const ws = join(tempHome, "projects");
+        const base = join(ws, "wt");
+        gitInitRepo(base);
+        await withTestApp(async (app) => {
+          const first = await post(app, "feat/a");
+          expect(first.statusCode).toBe(200);
+          const dir = first.json().local_path as string;
+          writeFileSync(join(dir, "mine.txt"), "keep\n");
+          const before = listing(base);
+
+          const again = await post(app, "feat/a");
+          expect(again.statusCode).toBe(409);
+          expect(again.json().code).toBe("workspace-exists");
+          expect(again.json().message).toBe(`Branch feat/a is already checked out at ${dir}. Use that checkout, or remove it first.`);
+          expect(readdirSync(join(ws, ".worktrees", "wt"))).toEqual(["feat-a"]);
+          expect(readFileSync(join(dir, "mine.txt"), "utf8")).toBe("keep\n");
+          expect(listing(base)).toBe(before);
+        });
+      });
+
+      it("makes a working checkout again when the directory was deleted by hand, touching no other worktree", async () => {
+        const ws = join(tempHome, "projects");
+        const base = join(ws, "wt");
+        gitInitRepo(base);
+        await withTestApp(async (app) => {
+          const a = await post(app, "feat/a");
+          const b = await post(app, "feat/b");
+          expect(a.statusCode).toBe(200);
+          expect(b.statusCode).toBe(200);
+          const dirA = a.json().local_path as string;
+          const dirB = b.json().local_path as string;
+          rmSync(dirA, { recursive: true, force: true });
+          expect(listing(base)).toContain("prunable");
+
+          const again = await post(app, "feat/a");
+          expect(again.statusCode, again.body).toBe(200);
+          expect(again.json().local_path).toBe(dirA);
+          expect(
+            execFileSync("git", ["symbolic-ref", "--short", "HEAD"], { cwd: dirA, encoding: "utf8" }).trim(),
+          ).toBe("feat/a");
+          expect(readFileSync(join(dirA, "README.md"), "utf8")).toBe("# test\n");
+          const after = listing(base);
+          expect(after).toContain(`worktree ${dirB}`);
+          expect(after.split(`worktree ${dirA}`).length).toBe(2);
+          expect(after).not.toContain("prunable");
+        });
+      });
+
+      it("never lets a stale-registration repair hide a checkout whose directory still exists", async () => {
+        const ws = join(tempHome, "projects");
+        const base = join(ws, "wt");
+        gitInitRepo(base);
+        await withTestApp(async (app) => {
+          const a = await post(app, "feat/a");
+          const dirA = a.json().local_path as string;
+          const b = await post(app, "feat/b");
+          rmSync(b.json().local_path as string, { recursive: true, force: true });
+          writeFileSync(join(dirA, "mine.txt"), "keep\n");
+
+          const again = await post(app, "feat/a");
+          expect(again.statusCode).toBe(409);
+          expect(again.json().message).toContain("is already checked out at");
+          expect(readFileSync(join(dirA, "mine.txt"), "utf8")).toBe("keep\n");
+          expect(listing(base)).toContain(`worktree ${dirA}`);
+        });
+      });
+
+      it("refuses a locked stale registration in plain words and deletes nothing", async () => {
+        const ws = join(tempHome, "projects");
+        const base = join(ws, "wt");
+        gitInitRepo(base);
+        await withTestApp(async (app) => {
+          const a = await post(app, "feat/a");
+          const dirA = a.json().local_path as string;
+          execFileSync("git", ["worktree", "lock", dirA], { cwd: base, stdio: "ignore" });
+          rmSync(dirA, { recursive: true, force: true });
+          const before = listing(base);
+
+          const again = await post(app, "feat/a");
+          expect(again.statusCode).toBeGreaterThanOrEqual(400);
+          expect(again.json().message).toMatch(/locked/i);
+          expect(again.json().message).not.toContain("Command failed");
+          expect(listing(base)).toBe(before);
+          expect(existsSync(join(base, ".git", "worktrees", "feat-a"))).toBe(true);
+        });
       });
     });
 

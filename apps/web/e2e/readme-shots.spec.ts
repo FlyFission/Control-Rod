@@ -82,10 +82,10 @@ const pkgs = [
 ];
 
 const admin = {
-  me: { userName: "ben", memberId: "m", orgId: "o" },
+  me: { userName: "you", memberId: "m", orgId: "o" },
   bootstrap: false,
   qualification: null,
-  members: [{ id: "m", org_id: "o", user_name: "ben", display_name: "Ben Huffer", status: "active" }],
+  members: [{ id: "m", org_id: "o", user_name: "you", display_name: "You", status: "active" }],
   projects: [],
   policy: null,
   hardware_formats_in_force: ["packed", "fido-u2f", "tpm"],
@@ -184,7 +184,7 @@ test.beforeEach(async ({ page }) => {
       return r.fallback();
     }
     const p = u.pathname;
-    if (p === "/auth/session") return r.fulfill(json({ registered: true, signed_in: true, user: "ben" }));
+    if (p === "/auth/session") return r.fulfill(json({ registered: true, signed_in: true, user: "you" }));
     if (p === "/setup") return r.fulfill(json(confirmedSetup));
     if (p === "/subscriptions") return r.fulfill(json(subscriptions));
     if (p === "/usage/limits") return r.fulfill(json(usageLimits));
@@ -307,6 +307,16 @@ test.beforeEach(async ({ page }) => {
         }),
       );
     }
+    if (p === "/control-room/summary") {
+      return r.fulfill(
+        json({ read_at: nowIso(), scram: { active: false, drill: false }, waiting_on_you: 2, active_runs: 3, held_cards: 0, providers: usageLimits.providers }),
+      );
+    }
+    if (p === "/repos/local") {
+      return r.fulfill(
+        json([{ name: "web-app", path: "/home/you/code/web-app", folder: "~/code", folder_path: "/home/you/code", available: true, last_used_at: nowIso(-HOUR), author: "claude", checker: "codex" }]),
+      );
+    }
     if (p === "/metrics") {
       return r.fulfill(
         json({
@@ -417,7 +427,7 @@ async function mockBoard(page: import("@playwright/test").Page) {
           },
         ]
       : [];
-    return r.fulfill(json({ package: pkg, runs, outputs: [], decisions: [], subject_digest: { algorithm: "sha256", value: "0".repeat(64) }, originators: ["ben"] }));
+    return r.fulfill(json({ package: pkg, runs, outputs: [], decisions: [], subject_digest: { algorithm: "sha256", value: "0".repeat(64) }, originators: ["you"] }));
   });
   await page.route("**/packages/WP-003*/actions", (r) => {
     const id = new URL(r.request().url()).pathname.split("/")[2];
@@ -469,12 +479,9 @@ async function mockBoard(page: import("@playwright/test").Page) {
   );
 }
 
-test("readme shots", async ({ page, browserName }) => {
-  test.skip(!OUT || browserName !== "chromium");
-  test.setTimeout(180_000);
-
+async function prepare(page: import("@playwright/test").Page) {
   await page.addInitScript(() => {
-    window.localStorage.setItem("cr.lastSeenSeq:ben", "100");
+    window.localStorage.setItem("cr.lastSeenSeq:you", "100");
     // Headless Chromium reports notifications as denied, which would print a
     // "blocked in the browser's settings" line on the Inbox shot. Hide the toggle.
     Object.defineProperty(window, "Notification", { value: undefined, configurable: true });
@@ -529,6 +536,13 @@ test("readme shots", async ({ page, browserName }) => {
           }),
         ),
   );
+}
+
+test("readme shots", async ({ page, browserName }) => {
+  test.skip(!OUT || browserName !== "chromium");
+  test.setTimeout(180_000);
+
+  await prepare(page);
 
   // 1. Plant view (/plant)
   await page.setViewportSize({ width: 1680, height: 960 });
@@ -563,4 +577,69 @@ test("readme shots", async ({ page, browserName }) => {
   await page.goto("/");
   await page.waitForTimeout(2000);
   await page.screenshot({ path: `${OUT}/board.png` });
+});
+
+/**
+ * A short captioned tour for the launch kit and the README: one picture per stop, captions drawn on the page.
+ * Skipped unless DEMO_DIR is set. Stitch the frames into a video with ffmpeg, as in
+ * docs/assets/readme/tour.md.
+ */
+const DEMO = process.env.DEMO_DIR ?? "";
+const caption = async (page: import("@playwright/test").Page, text: string, sub = "") => {
+  await page.evaluate(
+    ([t, s]) => {
+      let el = document.getElementById("demo-caption");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "demo-caption";
+        el.style.cssText =
+          "position:fixed;left:50%;bottom:36px;transform:translateX(-50%);z-index:2147483647;max-width:1100px;padding:18px 30px;border-radius:14px;background:rgba(8,12,16,.92);border:1px solid rgba(255,255,255,.14);box-shadow:0 12px 40px rgba(0,0,0,.5);color:#f2f5f7;font:600 30px/1.25 Inter,system-ui,sans-serif;text-align:center;pointer-events:none";
+        document.body.appendChild(el);
+      }
+      el.textContent = t;
+      if (s) {
+        const sub = document.createElement("div");
+        sub.style.cssText = "font-weight:400;font-size:20px;opacity:.75;margin-top:6px";
+        sub.textContent = s;
+        el.appendChild(sub);
+      }
+    },
+    [text, sub],
+  );
+};
+
+test.describe("demo tour", () => {
+  test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  test("captioned tour", async ({ page, browserName }) => {
+    test.skip(!DEMO || browserName !== "chromium");
+    test.setTimeout(180_000);
+    let n = 0;
+    const stop = async (text: string, sub = "") => {
+      await caption(page, text, sub);
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: `${DEMO}/${String(++n).padStart(2, "0")}.png` });
+    };
+    await prepare(page);
+    await mockBoard(page);
+    await page.goto("/");
+    await page.waitForTimeout(1500);
+    await stop("Your coding agents, at one table.", "Claude Code, Codex, Antigravity and Grok. Shown with sample data.");
+    await stop("One agent builds. A different one checks it, blind.", "Cards move on their own. Amber means it needs you.");
+    await page.getByText("Fix OAuth PKCE state validation").first().click();
+    await page.waitForTimeout(1200);
+    await stop("Open a card to see where it stands and what it needs from you.");
+    await page.keyboard.press("Escape");
+    await page.goto("/workflow");
+    await page.waitForTimeout(1500);
+    await stop("Pick who sits where.", "Claude writes, Codex checks. A stand-in steps in if one is signed out.");
+    await page.goto("/inbox");
+    await page.waitForTimeout(1500);
+    await stop("You step in only where you choose.", "Sign with your passkey, or let routine work through.");
+    await page.goto("/control-room");
+    await page.waitForTimeout(1500);
+    await stop("See how much of each subscription is left.", "Uses the sign-ins you already pay for. No API keys.");
+    await page.goto("/plant");
+    await page.waitForTimeout(2200);
+    await stop("Watch every agent at work.", "One SCRAM press stops them all.");
+  });
 });

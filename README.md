@@ -1,23 +1,37 @@
 # Control Rod
 
-**Seat every coding agent you pay for at one table. Never let one grade its own homework.**
+**Your coding agents, at one table. One builds, a different one checks, and you step in only where you choose.**
 
 [![CI](https://github.com/FlyFission/Control-Rod/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/FlyFission/Control-Rod/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-0a8b99)](LICENSE)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-ffb020)](docs/status.md)
 [![Telemetry: none](https://img.shields.io/badge/telemetry-none-22f59e)](docs/threat-model.md)
 
-[Why Control Rod](#why-builders-use-control-rod) · [30s Standalone Check](#try-the-blind-checker-in-30-seconds) · [Empirical Evidence](#the-evidence-behind-it) · [Council & Workflows](#the-council--dynamic-workflows) · [Workspace Tour](#inside-the-control-room) · [Compare](#how-control-rod-compares) · [Install](#install-the-full-workspace)
+![A 30-second tour of Control Rod with sample data: the board where cards move on their own, a card opened to show what it needs, the workflow view where you pick which agent writes and which checks, the Inbox where you sign off, the Control Room with subscription gauges, and the Plant view with its SCRAM switch.](docs/assets/readme/tour.gif)
 
-**Control Rod** is a free, open-source multi-agent harness that runs on your own machine. Bring the command-line subscriptions you already pay for (**Claude Code** and **Codex** today, with zero API keys and zero cloud account), drop in what you want built, and let one agent work inside an isolated git worktree while a **different vendor's agent** checks only the diff and test evidence behind a blind wall. A deterministic **Rust/WASM kernel** decides every state transition, and by default your passkey signs every acceptance before the work is handed over (you can also sign each release, or choose to let routine work through on its own). Each accepted change exports a tamper-evident **PR receipt** anyone can check offline: on its own, that the record is whole and sealed with the key it carries; with `--trusted-key`, that the seal was made with a key they already trust.
+*A 30-second tour, shown with sample data.*
+
+Control Rod is a free, open-source app that runs on your own machine. It drives the agent command lines you already sign in to, so there are no API keys to add, no account to make, and no telemetry.
+
+**[Download for Mac](https://github.com/FlyFission/Control-Rod/releases/latest)** · [Try the blind check on any branch](#try-the-blind-checker-in-30-seconds) · [Install from source](#install-the-full-workspace) · [What works today](docs/status.md)
+
+- **A council, not one agent.** Seat Claude Code, Codex, Antigravity and Grok (the last two on macOS). Pick who writes and who checks for each project.
+- **No agent grades its own homework.** A different vendor's agent checks only the diff and the test results, without the author's reasoning.
+- **You choose where you step in.** Sign every step, only the final accept, or let routine work through. One SCRAM press stops everything.
+
+> **Pre-alpha, built in the open.** Works end to end on one machine for one person. Public wording is linted by script for unqualified claims, and every research figure is read from recorded inputs. Read [what works today and what is stubbed](docs/status.md), or explore the [200-perspective front-door review](docs/research/outside-perspectives-2026-11/README.md) (a scripted rubric over modeled personas, not real user interviews).
+
+---
+
+## How it works
+
+Drop in what you want built. One agent works inside an isolated git worktree while a **different vendor's agent** checks only the diff and test evidence behind a blind wall. A deterministic **Rust/WASM kernel** decides every state transition, and by default your passkey signs every acceptance before the work is handed over (you can also sign each release, or choose to let routine work through on its own). Each accepted change exports a tamper-evident **PR receipt** anyone can check offline: on its own, that the record is whole and sealed with the key it carries; with `--trusted-key`, that the seal was made with a key they already trust.
 
 ![The Control Rod Board with sample data: cards move from Ready through Agent working, Being checked, Needs a reviewer, and Ready to accept to Accepted, with warm amber reserved only for cards waiting on you.](docs/assets/readme/app/board.png)
 
 *The Board, shown with sample data.*
 
 ![Control Rod multi-agent council loop: your released brief feeds an isolated author worktree, crosses a blind wall that strips author reasoning, enters a cross-vendor blind checker, and seals an offline-verifiable PR receipt under Rust/WASM kernel custody.](docs/assets/readme/council-loop.svg)
-
-> **Pre-alpha, built in the open.** Works end to end on one machine for one person. Public wording is linted by script for unqualified claims, and every research figure is read from recorded inputs. Read [what works today and what is stubbed](docs/status.md), or explore the [200-perspective front-door review](docs/research/outside-perspectives-2026-11/README.md) (a scripted rubric over modeled personas, not real user interviews).
 
 ---
 

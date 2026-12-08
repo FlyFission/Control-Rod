@@ -236,6 +236,9 @@ export const api = {
   session: () => call<Session>("GET", "/auth/session"),
   registerOptions: (name: string, setupCode?: string) =>
     call<{ options: Record<string, unknown> }>("POST", "/auth/register/options", { name, ...(setupCode ? { setup_code: setupCode } : {}) }),
+  /** First run while passkeys are off: the first person is set up with a name and the setup code, and signed in. */
+  setUpOwner: (name: string, setupCode?: string) =>
+    call<Session>("POST", "/auth/setup", { name, ...(setupCode ? { setup_code: setupCode } : {}) }),
   registerVerify: (body: unknown) => call<Session>("POST", "/auth/register/verify", body),
   /** Registration options for an invited Member, from the invitation an administrator gave them. */
   registerInvitedOptions: (invitation: string) =>

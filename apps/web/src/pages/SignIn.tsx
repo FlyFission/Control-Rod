@@ -20,7 +20,7 @@ import "./screens.css";
  * browser restored with Back): the machine is already set up, or this browser is already signed in.
  * The page reloads the session and redraws itself instead of showing a refusal meant for other cases.
  */
-const STALE_SESSION = new Set(["own-account-only", "forbidden", "step-up-required", "not-registered"]);
+const STALE_SESSION = new Set(["own-account-only", "forbidden", "step-up-required", "not-registered", "already-set-up"]);
 
 export function SignIn({ session, passkeys = browserPasskeys }: { session: Session; passkeys?: Passkeys }) {
   const qc = useQueryClient();
@@ -48,7 +48,9 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
   const codeRef = useRef<HTMLInputElement>(null);
   const bridge = desktopBridge();
   // The desktop window cannot create a passkey, so first-run there hands off to the browser.
-  const handOff = !session.registered && invitation === undefined ? bridge?.openSetupInBrowser : undefined;
+  // With passkeys off nothing needs the browser: the person types a name and is in, in this window too.
+  const passkeysOff = session.passkeys === "off";
+  const handOff = !session.registered && invitation === undefined && !passkeysOff ? bridge?.openSetupInBrowser : undefined;
 
   // Focus goes to the first empty field: the name, or the code when the name came with the link.
   useEffect(() => {
@@ -102,6 +104,10 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
       return Promise.resolve();
     }
     setCodeProblem(null);
+    if (passkeysOff)
+      return run(() => api.setUpOwner(name.trim(), code), (e) => {
+        if (e instanceof ApiError && e.code === "setup-code") setTypeInstead(true);
+      });
     return run(
       async () => {
         const { options } = await api.registerOptions(name.trim(), code);
@@ -184,10 +190,26 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
         ) : session.registered ? (
           <>
             <h1>Sign in</h1>
-            <p className="muted">{passkeyHint()}</p>
-            <button type="button" className="btn primary" onClick={signIn} disabled={busy}>
-              {busy ? "Waiting for your passkey" : "Sign in with passkey"}
-            </button>
+            {session.has_passkey === false ? (
+              <p className="muted">
+                {passkeysOff ? (
+                  <>
+                    Open Control Rod from the desktop app, or run <code>controlrod open</code> in a terminal. Either one signs you in.
+                  </>
+                ) : (
+                  <>
+                    Passkeys are on, and none is added yet. Run <code>controlrod passkey add</code> in a terminal on this Mac to add one.
+                  </>
+                )}
+              </p>
+            ) : (
+              <>
+                <p className="muted">{passkeyHint()}</p>
+                <button type="button" className="btn primary" onClick={signIn} disabled={busy}>
+                  {busy ? "Waiting for your passkey" : "Sign in with passkey"}
+                </button>
+              </>
+            )}
           </>
         ) : handOff ? (
           <div className="signin-handoff">
@@ -212,8 +234,9 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
           >
             <h1>Set up Control Rod</h1>
             <p className="muted">
-              You need two things: your name and the setup code. Then your Mac asks for Touch ID (or your Mac password) once. That is how
-              you sign in from now on. There is no password to choose or remember.
+              {passkeysOff
+                ? "Type your name and you are in. You can add a passkey later for extra protection."
+                : "You need two things: your name and the setup code. Then your Mac asks for Touch ID (or your Mac password) once. That is how you sign in from now on. There is no password to choose or remember."}
             </p>
             <label className="field">
               <span>Your name</span>
@@ -264,9 +287,9 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
               className="btn primary"
               disabled={busy || name.trim().length === 0 || (needsCode && linkedCode === undefined && setupCode.trim().length === 0)}
             >
-              {busy ? "Waiting for Touch ID" : "Continue"}
+              {passkeysOff ? (busy ? "Starting" : "Start") : busy ? "Waiting for Touch ID" : "Continue"}
             </button>
-            <p className="small muted signin-next">Next: your Mac asks for Touch ID to create your passkey.</p>
+            {!passkeysOff && <p className="small muted signin-next">Next: your Mac asks for Touch ID to create your passkey.</p>}
           </form>
         )}
         {error !== null && (

@@ -397,3 +397,96 @@ describe("passkey failures on the sign-in page (WEB-10)", () => {
     }
   });
 });
+
+describe("first run with passkeys off (name only)", () => {
+  const off = { registered: false, signed_in: false, setup_code_required: true, passkeys: "off" } as never;
+
+  it("asks for a name and nothing else when the code came with the link, and calls setup", async () => {
+    let sent: unknown;
+    let passkeyCalls = 0;
+    server.use(
+      http.post("*/auth/setup", async ({ request }) => { sent = await request.json(); return HttpResponse.json({ registered: true, signed_in: true, user: "Ben" }); }),
+      http.post("*/auth/register/options", () => { passkeyCalls++; return HttpResponse.json({ options: {} }); }),
+    );
+    window.history.replaceState(null, "", `/#setup=${CODE}`);
+    try {
+      const user = userEvent.setup();
+      await renderPage(<SignIn session={off} passkeys={passkeys} />);
+      expect(window.location.hash).toBe("");
+      expect(screen.getByRole("heading", { name: "Set up Control Rod" })).toBeTruthy();
+      expect(screen.getByText("Type your name and you are in. You can add a passkey later for extra protection.")).toBeTruthy();
+      expect(screen.queryByRole("textbox", { name: "Setup code" })).toBeNull();
+      expect(document.body.textContent).not.toMatch(/Touch ID|Mac password/);
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Your name" }));
+      const start = screen.getByRole("button", { name: "Start" }) as HTMLButtonElement;
+      expect(start.disabled).toBe(true);
+      await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
+      await user.click(start);
+      await waitFor(() => expect(sent).toEqual({ name: "Ben", setup_code: CODE }));
+      expect(passkeyCalls).toBe(0);
+    } finally {
+      forgetSetupLink();
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("shows the code field, with its help and shape check, when no code arrived", async () => {
+    let calls = 0;
+    server.use(http.post("*/auth/setup", () => { calls++; return HttpResponse.json({ registered: true, signed_in: true, user: "Ben" }); }));
+    const user = userEvent.setup();
+    await renderPage(<SignIn session={off} passkeys={passkeys} />);
+    await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
+    await user.type(screen.getByRole("textbox", { name: "Setup code" }), "nope");
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^That doesn't look like a setup code/);
+    expect(calls).toBe(0);
+  });
+
+  it("does not offer the browser hand-off in the desktop window: the window itself sets up", async () => {
+    (window as unknown as { controlrodDesktop?: unknown }).controlrodDesktop = { isDesktop: true, openSetupInBrowser: async () => true };
+    try {
+      await renderPage(<SignIn session={off} passkeys={passkeys} />);
+      expect(screen.queryByRole("button", { name: "Finish setup in your browser" })).toBeNull();
+      expect(screen.getByRole("textbox", { name: "Your name" })).toBeTruthy();
+    } finally {
+      delete (window as unknown as { controlrodDesktop?: unknown }).controlrodDesktop;
+    }
+  });
+
+  it("says a refused code once, and shows the field to type it instead", async () => {
+    server.use(http.post("*/auth/setup", () => HttpResponse.json({ code: "setup-code", message: "That setup code doesn't match", change: "Use the code Control Rod printed when it started, or run cat ~/.controlrod/setup-code." }, { status: 403 })));
+    window.history.replaceState(null, "", `/#setup=${CODE}`);
+    try {
+      const user = userEvent.setup();
+      await renderPage(<SignIn session={off} passkeys={passkeys} />);
+      await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
+      await user.click(screen.getByRole("button", { name: "Start" }));
+      await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/^That setup code doesn't match\. Use the code/));
+      expect(screen.getByRole("textbox", { name: "Setup code" })).toBeTruthy();
+    } finally {
+      forgetSetupLink();
+      window.history.replaceState(null, "", "/");
+    }
+  });
+});
+
+describe("sign-in when nobody holds a passkey", () => {
+  it("offers no passkey button and says how to get in", async () => {
+    await renderPage(<SignIn session={{ registered: true, signed_in: false, passkeys: "off", has_passkey: false } as never} passkeys={passkeys} />);
+    expect(screen.queryByRole("button", { name: "Sign in with passkey" })).toBeNull();
+    expect(screen.getByText(/Open Control Rod from the desktop app, or run/).textContent).toBe(
+      "Open Control Rod from the desktop app, or run controlrod open in a terminal. Either one signs you in.");
+    expect(screen.getByText("controlrod open").tagName).toBe("CODE");
+  });
+
+  it("says to add a passkey when passkeys are on and none exists", async () => {
+    await renderPage(<SignIn session={{ registered: true, signed_in: false, passkeys: "on", has_passkey: false } as never} passkeys={passkeys} />);
+    expect(screen.queryByRole("button", { name: "Sign in with passkey" })).toBeNull();
+    expect(screen.getByText("controlrod passkey add").tagName).toBe("CODE");
+  });
+
+  it("keeps the passkey button when one exists", async () => {
+    await renderPage(<SignIn session={{ registered: true, signed_in: false, passkeys: "off", has_passkey: true } as never} passkeys={passkeys} />);
+    expect(screen.getByRole("button", { name: "Sign in with passkey" })).toBeTruthy();
+  });
+});

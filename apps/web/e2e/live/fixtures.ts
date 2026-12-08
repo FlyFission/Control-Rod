@@ -56,7 +56,12 @@ export const keyOf = (...parts: string[]) =>
 type Fixtures = { journal: Journal; api: APIRequestContext; failures: void };
 type WorkerFixtures = { stack: Stack; owner: SoftPasskey };
 
-/** Registers the machine's owner through the real sign-in page. */
+/**
+ * Sets the machine up through the real first-run page, then gives the owner the software passkey the
+ * suite signs in with. The stack starts with passkeys off, so first run is a name and Start; the
+ * passkey is added the way `controlrod passkey add` does it (a one-time link from the terminal token).
+ * A stack started with CONTROLROD_PASSKEYS=on registers the passkey on the first screen instead.
+ */
 export async function setUpMachine(page: Page, stack: Stack, name = "Owner"): Promise<void> {
   await page.goto(stack.url + "/");
   await expect(page.getByRole("heading", { name: "Set up Control Rod" })).toBeVisible({ timeout: 30000 });
@@ -64,8 +69,18 @@ export async function setUpMachine(page: Page, stack: Stack, name = "Owner"): Pr
   // The first start prints a setup code and writes it to the setup-code file in Control Rod's folder.
   const code = page.getByRole("textbox", { name: "Setup code" });
   if (await code.isVisible().catch(() => false)) await code.fill(readFileSync(join(stack.home, "setup-code"), "utf8").trim());
-  await page.getByRole("button", { name: "Continue" }).first().click();
+  await page.getByRole("button", { name: /^(Start|Continue)$/ }).click();
   await expect(page.getByRole("heading", { name: "Set up Control Rod" })).toBeHidden({ timeout: 30000 });
+  const session = await (await page.request.get(stack.url + "/auth/session")).json();
+  if (session.has_passkey === true) return;
+  const token = readFileSync(join(stack.home, "cli.token"), "utf8").trim();
+  const link = await page.request.post(stack.url + "/auth/cli/passkey-code", { headers: { authorization: `Bearer ${token}` } });
+  expect(link.ok(), await link.text()).toBe(true);
+  const { url } = (await link.json()) as { url: string };
+  await page.context().clearCookies();
+  await page.goto(url);
+  await page.getByRole("button", { name: "Register my passkey" }).click();
+  await expect(page.getByRole("heading", { name: "Accept your invitation" })).toBeHidden({ timeout: 30000 });
 }
 
 /** Signs in with an existing passkey (a fresh browser context has no session). */

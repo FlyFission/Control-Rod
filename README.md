@@ -186,7 +186,7 @@ After that:
 
 | Surface | Windows (WSL2) | Linux | macOS |
 | --- | --- | --- | --- |
-| **Web workspace (`pnpm cr start`)** | Verified live | Unit tests in CI; the app start is not yet run in CI | Expected to work; not yet verified live |
+| **Web workspace (`pnpm cr start`)** | Verified live | Unit tests in CI; the CI `product` job starts the app on Ubuntu and checks that it answers | Expected to work; not yet verified live |
 | **Native CLI sandbox confinement** | Verified with live logins | Scripted CI ([Ubuntu 24.04 AppArmor step](docs/daemon.md#linux-setup)) | Scripted CI (`sandbox-exec`) |
 
 Stuck? See **[docs/getting-started.md](docs/getting-started.md)** for step-by-step troubleshooting.

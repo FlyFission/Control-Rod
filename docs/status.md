@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-11-23. Control Rod is pre-alpha and runs owner-local: one machine, one person. Nothing here is a compliance claim or an engineering-acceptance claim.
+As of 2026-12-07. Control Rod is pre-alpha and runs owner-local: one machine, one person. Nothing here is a compliance claim or an engineering-acceptance claim.
 
 This page is a map, not a ledger. The evidence for each item is in its change record under `.nuclear/changes/`, and the plan that orders the work is the owner-held Control Rod Platform Plan (see [docs/README.md](README.md)).
 
@@ -32,7 +32,9 @@ This page is a map, not a ledger. The evidence for each item is in its change re
 
 These are failures recorded in merged or open pull requests, not guesses.
 
-- `command-boundary` SEC-01 and SEC-03 in the API suite fail against a test database that uses trust authentication. They fail the same way on `main`, so they are an environment issue; see [test-database.md](test-database.md).
+- `command-boundary` SEC-01 and SEC-03 pass against the bundled test database: `pnpm test test/command-boundary.test.ts` in `services/api` reports 33 passed. A `TEST_DATABASE_URL` that points at a trust-authentication server is now refused up front with a plain message, instead of failing those tests later. Checked against throwaway servers: trust is refused, a password-checking (`scram-sha-256`) server is accepted, and a server that is not running gets a separate network message. This was not run against a host server of your own. See [test-database.md](test-database.md).
+- Codex feature qualification: when the installed Codex turns on features Control Rod has not qualified, the run switches them off and goes on. A feature list that cannot be read is refused. On this Mac `codex --version` prints `codex-cli 0.172.0`, and the Go runner tests in `daemon/internal/runner` pass, including `TestInstalledCodexLeavesOnlyQualifiedFeatures`. That test logged "the installed Codex turns on [mcp_lazy_stdio_startup]; runs switch them off".
+- Browser checks: `apps/web/e2e/smoke-cross-browser.spec.ts` was run by hand with `pnpm exec playwright test e2e/smoke-cross-browser.spec.ts --project=chromium --project=firefox --project=webkit`. Chromium and WebKit passed (8 passed). Firefox did not start on this Mac (macOS 27.2.1, `sw_vers -productVersion`): Playwright's Firefox exited with "Could not find profile folder." That is a launch failure, not an app failure, so Firefox is unverified. `apps/web/e2e/phase3-exit.spec.ts` had stopped working on `main` because its recorded API answers were out of date; it is repaired and ran on Chromium: 5 passed, 1 skipped. No CI job runs Playwright yet; adding one is a separate change.
 - Real Claude Code and Codex runs with a real login are verified only on the owner's WSL2 machine. On native Linux and macOS the same launch is qualified against a scripted provider in CI. Starting and running `pnpm cr start` end-to-end on macOS remains unverified live in CI.
 - Pre-marketing hardening fixes (API session/output/repository/seals/run-claiming reliability, daemon egress default-on and shutdown drain, web app Look B/C light-theme contrast, `Compare`/`Snapshots`/`Today`/`Setup`/`SignIn` UX clarity, and offline GeoJSON vector-by-default preview) are staged in `.nuclear/changes/pre-marketing-hardening/`.
 

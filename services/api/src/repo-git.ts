@@ -175,3 +175,7 @@ export async function gh(args: string[], options: GhOptions = {}): Promise<strin
   const { stdout } = await execFileAsync("gh", args, { timeout, maxBuffer: GIT_OUTPUT_LIMIT, env });
   return stdout.trim();
 }
+
+export async function getOriginRemoteUrl(cwd: string, workspaceRoot: string): Promise<string> {
+  return git(["remote", "get-url", "origin"], { cwd, workspaceRoot }).catch(() => "");
+}

@@ -184,3 +184,61 @@ export function unresolvedWorkspaceRoot(requested?: string): string {
   if (!raw) return defaultWorkspaceRoot();
   return expandHomePath(raw, canonicalPathOrResolve(homedir())) ?? raw;
 }
+
+export const SAFE_OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const SAFE_LOCAL_NAME = /^[A-Za-z0-9._-]+$/;
+const SAFE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
+
+/** Validates a GitHub `owner/name` or local repository folder identifier. */
+export function isSafeRepoIdentifier(repo: string): boolean {
+  if (!repo) return false;
+  if (!SAFE_OWNER_REPO.test(repo) && !SAFE_LOCAL_NAME.test(repo)) return false;
+  const segments = repo.split("/");
+  return segments.every(
+    (seg) => seg.length > 0 && seg !== "." && seg !== ".." && !seg.startsWith(".") && !seg.startsWith("-"),
+  );
+}
+
+function normalizeGithubOwnerRepoPath(rawPath: string): string | null {
+  const parts = rawPath.split("/");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  const owner = parts[0];
+  const name = parts[1].replace(/\.git$/i, "");
+  if (!owner || !name) return null;
+  const normalized = `${owner}/${name}`;
+  return isSafeRepoIdentifier(normalized) ? normalized.toLowerCase() : null;
+}
+
+/** Parses a strict GitHub HTTPS/SSH/SCP remote URL into lowercase `owner/name`, or `null`. */
+export function parseGithubOwnerRepoFromUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  const scpMatch = /^git@(github\.com|ssh\.github\.com):(.+)$/i.exec(trimmed);
+  if (scpMatch) {
+    const rawPath = scpMatch[2]!;
+    if (rawPath.startsWith("/")) return null;
+    return normalizeGithubOwnerRepoPath(rawPath.replace(/\/+$/, ""));
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "ssh:") return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host !== "github.com" && host !== "ssh.github.com") return null;
+  if (parsed.search || parsed.hash) return null;
+
+  return normalizeGithubOwnerRepoPath(parsed.pathname.replace(/^\/+|\/+$/g, ""));
+}
+
+export function assertValidBranch(branch: string, label = "branch"): string {
+  const b = branch.trim();
+  if (!SAFE_BRANCH.test(b) || b.includes("..") || b.endsWith("/") || b.endsWith(".lock")) {
+    throw new Refusal(400, "invalid-branch", `Invalid ${label} name: ${branch}`);
+  }
+  return b;
+}

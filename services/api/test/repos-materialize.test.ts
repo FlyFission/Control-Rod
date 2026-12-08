@@ -17,11 +17,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Refusal } from "../src/refusal.js";
 import { teach } from "../src/refusals.js";
 import { HOST_GIT_ARGS, hostGitEnv } from "../src/repo-git.js";
-import { defaultWorkspaceRoot, isContainedIn, resolveSafeWorkspaceRoot, resolveWithoutSymlinks } from "../src/repo-paths.js";
+import { defaultWorkspaceRoot, isContainedIn, isSafeRepoIdentifier, parseGithubOwnerRepoFromUrl, resolveSafeWorkspaceRoot, resolveWithoutSymlinks } from "../src/repo-paths.js";
 import {
   bindCheckout,
-  isSafeRepoIdentifier,
-  parseGithubOwnerRepoFromUrl,
   pathExistsAny,
   repoRoutes,
 } from "../src/repos.js";

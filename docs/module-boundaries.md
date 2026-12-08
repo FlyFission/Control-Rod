@@ -34,7 +34,7 @@ The API owns it. The daemon never creates or removes a worktree.
 | Create | `repos.ts` `materializeCheckout`, through private `materializeWorktree`. A branch already checked out elsewhere is refused by private `folderTaken`. |
 | Bind to a run | `repos.ts` `bindCheckout` builds the binding a card's run carries. The daemon re-validates it on its side (`validateCheckout`, `validateCheckoutHost` in `checkout.go`) and takes custody (see the lease and process notes below). |
 | Remove | `repos.ts` `removeWorktreeSafely`. It refuses a worktree a queued or running run holds (the `held` callback) and refuses dangerous paths. |
-| Stale handling | At this commit nothing in `repos.ts` clears a stale git registration of a worktree whose directory was deleted by hand. `removeWorktreeSafely` only checks that the registration is gone after its own removal. Pull request #317 (issue #119) adds that repair and a per-repository queue for worktree creation. On the daemon side, `workspace_cleanup.go` (`sweepStaleWorkspaces`) removes stale per-run directories, not worktrees. |
+| Stale handling | `clearStaleWorktreeRegistration` (from #317, issue #119) repairs the git registration of a worktree whose folder was deleted by hand. It removes only that one prunable, unlocked entry on the requested branch, checks the folder is still missing right before removing, never uses `--force`, and refuses when a queued or running run holds the checkout. Worktree creation for one repository runs one at a time through an in-process queue keyed on the canonical clone path (`serializedPerBaseClone`). `removeWorktreeSafely` only checks that the registration is gone after its own removal. On the daemon side, `workspace_cleanup.go` (`sweepStaleWorkspaces`) removes stale per-run directories, not worktrees. |
 
 ### Process, lease and the API
 
@@ -114,6 +114,8 @@ wc -c services/api/src/repos.ts services/api/src/repo-paths.ts services/api/src/
 | `repo-paths.ts` | 244 | 9430 |
 | `repo-git.ts` | 181 | 6264 |
 | `repo-publish.ts` | 237 | 17987 |
+
+After merging `main` with #317, which added the stale-registration repair: `repos.ts` on `main` before this change was 2264 lines (95253 bytes), and with this change it is 1640 lines (62810 bytes). The moved modules are unchanged.
 
 ### What remains in `repos.ts`
 

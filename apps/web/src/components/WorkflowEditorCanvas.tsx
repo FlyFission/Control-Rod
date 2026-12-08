@@ -724,7 +724,7 @@ export function WorkflowEditorCanvas({
             zoomOnDoubleClick={false}
             preventScrolling={false}
             proOptions={{ hideAttribution: true }}
-            colorMode="dark"
+            forceColorMode="dark"
           >
             <Background variant={BackgroundVariant.Lines} gap={24} className="wf-grid" />
           </ReactFlow>

@@ -30,6 +30,8 @@
 - **You choose where you step in.** Each project's settings say what needs your passkey (Touch ID, Windows Hello, or a hardware security key). *Balanced* is the default for new projects: a card starts on its own once its plan is drafted, and you sign each accept before the work is handed over. *Everything* signs every step. *Light* is there if you choose it: a card starts on its own, a pass from the checker is accepted on its own, and the work opens as a draft pull request, all without your passkey. A project with no saved settings asks at every step. Safety work, restricted lanes and Nuclear-grade projects always ask. **SCRAM** stops everything with one press, and restarting after it is always signed.
 - **A shareable PR receipt anyone can check offline.** Export a provenance receipt (`pnpm cr receipt`) and check it against its sealed inclusion proof anywhere, without a server, via `pnpm cr verify`. On its own, that shows the record is whole and was sealed with the key the file carries. Add `--trusted-key <sha256>` with the signer's key from a source you trust, and it also shows the seal is theirs ([how](docs/auditing.md#checking-against-a-key-you-already-trust)). Or run the standalone blind checker on any git branch in 30 seconds.
 
+**Where it sits ([ADR 0026](docs/adr/0026-gate-over-outside-workspaces.md)).** You can keep launching and watching agents in the workspace you like. Control Rod is the place that work is checked by a different vendor's agent, accepted the way your project's settings require, and recorded. Today `controlrod check` checks a branch from any workspace; bringing outside work in for acceptance is planned (#132).
+
 ---
 
 ## Try the blind checker in 30 seconds
@@ -53,6 +55,8 @@ controlrod check \
 ![Control Rod verifiable PR provenance receipt comparing full governed workspace receipts and standalone CLI checks.](docs/assets/readme/pr-receipt-card.svg)
 
 Full quickstart, exit codes (`0` pass, `1` fail/inconclusive, `2` refused), GitHub Actions YAML, and offline `pnpm cr verify --receipt` walkthrough: **[docs/quickstart-check.md](docs/quickstart-check.md)**.
+
+Already working inside Claude Code or Codex? A preview plugin adds the check as a skill, so you can ask your agent for one and it sets up the command, shows you the plan and reports the verdict unchanged: **[plugins/controlrod](plugins/controlrod/README.md)**.
 
 ---
 
@@ -217,6 +221,7 @@ Every state change is decided by pure Rust functions in [`kernel/`](kernel/) com
 | `kernel/` | Pure Rust state-decision kernel (compiled to WASM; CODEOWNERS protected) |
 | `daemon/` | Go runner daemon, `controlrod check` standalone CLI, worktree & native sandbox confinement |
 | `packages/check-action/` | Reusable composite GitHub Action for cross-vendor blind PR checks |
+| `plugins/controlrod/` | Preview plugin for Claude Code and Codex: ask for a blind check from inside your agent session |
 | `packs/` | Role baselines and digest-locked `Superpowers`, `Matt Pocock`, and `Nuclear-Grade` packs |
 | `bench/cross-check/` | Repeatable $0-API-spend SWE-bench cross-vendor checking benchmark (`pnpm cr bench`); harness ready, first study not yet run |
 | `spec/` | Contract-first TypeSpec definitions generating OpenAPI and JSON Schemas |

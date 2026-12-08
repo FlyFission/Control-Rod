@@ -210,7 +210,7 @@ export async function submitPrompt(deps: PromptDeps, body: unknown): Promise<Pro
   const mode = project.mode === "capital-projects" ? "capital-projects" : "software";
   const made = await materializeCheckout({
     repo: project.repo, branch: cardBranchName(title), strategy: "worktree", mode, workspace_root: root,
-  });
+  }, deps.held);
   const checkout = { repo: project.repo, local_path: made.local_path, branch: made.branch, workspace_root: root };
   const header = `[mode:${mode}] [project-id:${project.id}] [repo:${project.repo}]\n\n`;
   try {

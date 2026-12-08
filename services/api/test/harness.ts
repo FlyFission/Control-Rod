@@ -47,9 +47,11 @@ const tryLogin = async (url: string): Promise<void> => {
 export function assertTestServerIsLocal(url: string, env: NodeJS.ProcessEnv = process.env): void {
   if (env.CONTROLROD_TEST_ALLOW_REMOTE_DB === "1") return;
   const u = new URL(url);
-  const host = u.hostname.replace(/^\[|\]$/g, "");
+  // A ?host= parameter overrides the URL's host in libpq and node-postgres, so judge that one when present.
+  const param = u.searchParams.get("host");
+  const host = (param ?? u.hostname).replace(/^\[|\]$/g, "");
   const socketHost = decodeURIComponent(host);
-  const socket = socketHost.startsWith("/") || (u.searchParams.get("host") ?? "").startsWith("/");
+  const socket = socketHost.startsWith("/");
   if (socket || host === "" || ["localhost", "127.0.0.1", "::1"].includes(host)) return;
   throw new Error(
     `TEST_DATABASE_URL points at ${host}, which is not this machine. The tests create and drop databases on that server, so they refuse to run against a remote one. Use a local test server, or set CONTROLROD_TEST_ALLOW_REMOTE_DB=1 if that server is a disposable test server. See docs/test-database.md.`,

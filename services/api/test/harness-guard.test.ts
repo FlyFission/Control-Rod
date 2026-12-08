@@ -81,6 +81,7 @@ describe("assertTestServerIsLocal", () => {
   });
   it("refuses a remote host unless CONTROLROD_TEST_ALLOW_REMOTE_DB=1", () => {
     refuses("postgres://x@10.0.0.1/db");
+    refuses("postgres://x@localhost/db?host=10.0.0.1");
     refuses("postgres://x@db.example.com/db");
     refuses("postgres://x@10.0.0.1/db", { CONTROLROD_TEST_ALLOW_REMOTE_DB: "0" });
     expect(() => assertTestServerIsLocal("postgres://x@10.0.0.1/db", { CONTROLROD_TEST_ALLOW_REMOTE_DB: "1" })).not.toThrow();

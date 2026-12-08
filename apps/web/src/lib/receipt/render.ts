@@ -1,6 +1,6 @@
 // Renders the receipt as one self-contained static HTML document: inline CSS, no scripts, no images,
 // no web fonts, no outside URLs. Same model and same included fields give the same bytes.
-import { REMOVABLE_FIELD_IDS } from "./fields.js";
+import { REMOVABLE_FIELDS, REMOVABLE_FIELD_IDS } from "./fields.js";
 import type { ReceiptModel, ReceiptRuntime } from "./model.js";
 
 const NOT_RECORDED = "Not recorded";
@@ -25,10 +25,17 @@ export function escapeHtml(s: string): string {
 
 const e = escapeHtml;
 
-/** A recorded time as ISO 8601 UTC; a value that does not parse is shown as recorded. */
+const HAS_ZONE = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
+
+/**
+ * A recorded time as ISO 8601 UTC. A value that does not parse is shown as recorded. A value with a time
+ * but no Z or offset is never guessed (new Date would read it as local time): it is shown as recorded and labelled.
+ */
 function isoUtc(s: string): string {
   const t = new Date(s);
-  return Number.isNaN(t.getTime()) ? s : t.toISOString();
+  if (Number.isNaN(t.getTime())) return s;
+  if (!/T\d{2}:\d{2}/.test(s) || !HAS_ZONE.test(s)) return `${s} (recorded without a time zone)`;
+  return t.toISOString();
 }
 
 const runtimeText = (r: ReceiptRuntime): string => `${r.model} via ${r.provider} (${r.kind})`;
@@ -148,15 +155,22 @@ export function renderReceiptHtml(model: ReceiptModel, includedFieldIds: readonl
   }
 
   // Limits: always present.
-  parts.push(block("limits", "Limits of this receipt", `${list(model.limits)}<p>${e(model.verification.note)}</p>`));
+  const left = REMOVABLE_FIELDS.filter((f) => !on.has(f.id)).map((f) => f.label);
+  const trimmed = left.length > 0 ? `<p>${e(`The owner left these parts of the record off this receipt: ${left.join("; ")}.`)}</p>` : "";
+  parts.push(block("limits", "Limits of this receipt", `${list(model.limits)}${trimmed}<p>${e(model.verification.note)}</p>`));
 
   // Digests last.
   if (on.has("digests")) {
     const d = model.digests;
-    const rows: [string, string][] = [
-      ["Package revision", `<code>${e(d.subject)}</code>`],
-      ["What the signer saw", `<code>${e(d.decisionSubject)}</code>`],
-    ];
+    const label = "Digest of the package revision, its output and its check record";
+    const rows: [string, string][] =
+      d.subject === d.decisionSubject
+        ? [[label, `<code>${e(d.subject)}</code>`]]
+        : [
+            [`${label}, as the package stands now`, `<code>${e(d.subject)}</code>`],
+            [`${label}, as the signer signed it`, `<code>${e(d.decisionSubject)}</code>`],
+            ["Note", e("These two digests differ. The signer's digest is the one the decision is bound to.")],
+          ];
     if (d.preCheckOutput !== null) rows.push(["Checked output", `<code>${e(d.preCheckOutput)}</code>`]);
     for (const o of d.outputs) rows.push([`Output ${o.path}`, `<code>${e(o.digest)}</code>`]);
     parts.push(block("digests", "Digests", dl(rows)));

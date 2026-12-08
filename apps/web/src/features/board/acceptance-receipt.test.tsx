@@ -64,7 +64,7 @@ describe("the acceptance receipt action", () => {
     expect(frame.getAttribute("sandbox")).toBe("");
     const expected = renderReceiptHtml(buildReceiptModel({ view: acceptedView() }), REMOVABLE_FIELD_IDS);
     expect(frame.getAttribute("srcdoc")).toBe(expected);
-    expect(expected).toContain("cannot be verified offline");
+    expect(expected).toContain("cannot be checked on its own");
   });
 
   it("changes the preview when a field is unticked", async () => {

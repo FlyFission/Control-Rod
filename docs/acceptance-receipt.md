@@ -34,7 +34,7 @@ You can remove these blocks in the preview:
 | What the check found | Findings, with any resolution |
 | Attestation status | Whether the author run's and the checker's attestations were verified |
 | What left the machine | The egress summary |
-| Digests | The package revision, what the signer saw, the output files, and the checked output |
+| Digests | The digest of the package revision, its output and its check record, the output files, and the checked output. If the digest the signer signed differs from the package's current one, both are shown with a note |
 
 ## Lines that say "not recorded"
 
@@ -49,16 +49,18 @@ A line the records do not carry says "Not recorded", never a guess. Today:
 These four limits are printed on every receipt. The first three come from [boundary.md](boundary.md). The fourth is the receipt's own statement about where its facts come from.
 
 - It is not a quality assurance record by itself. A customer's QA program decides whether Control Rod's records serve as quality records, and under what controls.
-- It is not issued for construction (IFC). A licensed person issues IFC through the customer's document control.
+- It is not issued for construction. A licensed person issues it for construction through the customer's document control.
 - It is not a certification and makes no claim of compliance with any standard.
 - It shows what Control Rod's own records say. The record chain is local and not witnessed by anyone else.
 
-Removing a block leaves no mark that it was removed. The owner chooses what to share. A receipt with blocks removed is not the full record.
+The owner chooses what to share. When any block is removed, the limits block gains one line naming the blocks left off, by their labels only: "The owner left these parts of the record off this receipt: Who or what checked it; What the check found." With nothing removed the line is absent. A receipt with blocks removed is not the full record.
+
+The same receipt data and the same choice of blocks give the same bytes, in any browser and any locale. That holds for the same version of the app, because the page code that builds the receipt ships with the app. A time recorded without a time zone is shown as recorded and labelled, never read as local time.
 
 ## How a recipient verifies it
 
 The receipt itself is not proof. Verification works on the package's inclusion proof, not on the HTML.
 
-A receipt made from the review drawer has no inclusion proof loaded, so it says: "This receipt cannot be verified offline from this page, because the package's proof is not available to it." Do not read that as a failed check. It means this page had nothing to check against.
+A receipt made from the review drawer has no inclusion proof loaded, so it says: "This receipt was made without the package's inclusion proof, so it cannot be checked on its own. Ask the owner for this package's proof bundle; `pnpm cr verify` checks it offline." Do not read that as a failed check. It means this page had nothing to check against.
 
 To verify, the owner opens the **Records** page, enters the package id under "Prove a package is in the record", selects **Prove it**, and then **Download the proof bundle**. The drawer does not offer the proof. The recipient runs `pnpm cr verify` on it. The command recomputes every digest and link in the record chain and checks the seal's signature. It does not judge the quality of the work. [auditing.md](auditing.md) explains how, including how to confirm the signing key from a source other than the file. The digests on the receipt let the recipient match it to the proof's package revision.

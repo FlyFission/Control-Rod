@@ -104,15 +104,23 @@ describe("receipt model", () => {
     const with_ = renderReceiptHtml(buildReceiptModel({ view: accepted(), proof }), []);
     const without = renderReceiptHtml(buildReceiptModel({ view: accepted() }), []);
     expect(with_).toContain("pnpm cr verify");
-    expect(with_).toContain("docs/auditing.md");
-    expect(without).not.toContain("pnpm cr verify");
-    expect(without).toContain("cannot be verified offline from this page");
+    expect(with_).not.toContain("docs/auditing.md");
+    expect(with_).toContain("The owner can show you how");
+    expect(without).toContain(
+      "This receipt was made without the package&#39;s inclusion proof, so it cannot be checked on its own. Ask the owner for this package&#39;s proof bundle; `pnpm cr verify` checks it offline.",
+    );
   });
 
   it("states its limits in the boundary wording", () => {
     const html = renderReceiptHtml(buildReceiptModel({ view: accepted() }), []);
     expect(html).toContain("not a quality assurance record by itself");
     expect(html).toContain("not issued for construction");
+  });
+
+  it("spells out issued for construction", () => {
+    const html = renderReceiptHtml(buildReceiptModel({ view: accepted() }), []);
+    expect(html).toContain("A licensed person issues it for construction through the customer&#39;s document control.");
+    expect(html).not.toMatch(/\bIFC\b/);
   });
 
   it("says a policy-signed acceptance did not use a passkey of its own", () => {
@@ -235,5 +243,86 @@ describe("safe output", () => {
       expect(h).not.toMatch(/<img/i);
       expect(h).not.toMatch(/<link/i);
     }
+  });
+});
+
+describe("same bytes on every machine", () => {
+  const paths = ["zeta.md", "ärende.md", "B.md", "a.md", "Z.md", "é.md"];
+  const outs = paths.map((p) => ({ path: p, digest: D("f") }));
+
+  it("orders output paths by code unit, not by locale", () => {
+    const model = buildReceiptModel({ view: accepted({ outputs: outs }) });
+    expect(model.digests.outputs.map((o) => o.path)).toEqual(["B.md", "Z.md", "a.md", "zeta.md", "ärende.md", "é.md"]);
+  });
+
+  it("orders author runs by code unit when picking the latest", () => {
+    const run = (id: string, queued_at: string) => ({ ...accepted().runs[0]!, id, queued_at });
+    const v = accepted({ runs: [run("RUN-b", "2026-11-30T09:10:00Z"), run("RUN-B", "2026-11-30T09:10:00Z"), run("RUN-a", "2026-11-30T09:10:00Z")] });
+    expect(buildReceiptModel({ view: v }).author.run?.runId).toBe("RUN-b");
+  });
+
+  it("does not use locale APIs anywhere in the receipt code", async () => {
+    const { readFileSync } = await import("node:fs");
+    for (const f of ["model.ts", "render.ts", "fields.ts", "../../features/board/AcceptanceReceipt.tsx"]) {
+      const src = readFileSync(new URL(f, import.meta.url), "utf8");
+      expect(src, f).not.toMatch(/localeCompare|toLocale|Intl\./);
+    }
+  });
+
+  it("does not read a time without a zone as local time", () => {
+    const html = (t: string) => renderReceiptHtml(buildReceiptModel({ view: accepted({ decisions: [decision({ decided_at: t })] }) }), []);
+    expect(html("2026-11-30T14:05:09")).toContain("2026-11-30T14:05:09 (recorded without a time zone)");
+    expect(html("2026-11-30T14:05:09")).not.toContain("2026-11-30T14:05:09.000Z");
+    expect(html("2026-11-30T14:05:09+02:00")).toContain("2026-11-30T12:05:09.000Z");
+    expect(html("2026-11-30T14:05:09Z")).toContain("2026-11-30T14:05:09.000Z");
+  });
+});
+
+describe("trimmed receipt says so", () => {
+  const model = () => buildReceiptModel({ view: accepted(), proof });
+  const LINE = "The owner left these parts of the record off this receipt: Who or what checked it; What the check found.";
+
+  it("names the removed blocks by label, in fields order", () => {
+    const html = renderReceiptHtml(model(), ALL.filter((x) => x !== "findings" && x !== "checker"));
+    expect(html).toContain(`<p>${LINE}</p>`);
+    expect(html.indexOf(LINE)).toBeGreaterThan(html.indexOf('<section id="limits">'));
+    expect(html.indexOf(LINE)).toBeLessThan(html.indexOf("To verify offline"));
+  });
+
+  it("is absent when nothing is removed", () => {
+    expect(renderReceiptHtml(model(), ALL)).not.toContain("left these parts");
+  });
+});
+
+describe("digest block", () => {
+  const html = (v: PackageView) => renderReceiptHtml(buildReceiptModel({ view: v }), ALL);
+
+  it("shows one line when the two digests are equal", () => {
+    const out = html(accepted({ subject_digest: D("c") }));
+    expect(out).not.toContain("Package revision");
+    expect(out).toContain("Digest of the package revision, its output and its check record");
+    expect(out.split(D("c").value).length - 1).toBe(1);
+    expect(out).not.toContain("differ");
+  });
+
+  it("shows both and says so when they differ, without refusing", () => {
+    const out = html(accepted({ subject_digest: D("a") }));
+    expect(out).toContain(D("a").value);
+    expect(out).toContain(D("c").value);
+    expect(out).toContain("These two digests differ. The signer&#39;s digest is the one the decision is bound to.");
+  });
+});
+
+describe("agent-written fields are escaped", () => {
+  const hostile = `<script>alert("x")</script> & 'q' "d"`;
+  const escaped = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;q&#39; &quot;d&quot;";
+
+  it("escapes a hostile output path and hostile finding text", () => {
+    const v = accepted({ outputs: [{ path: `<script>x</script>/a"&.md`, digest: D("e") }] });
+    const pc = { ...v.pre_check!, findings: [{ id: "F1", severity: "minor" as const, text: hostile, resolution: hostile }] };
+    const html = renderReceiptHtml(buildReceiptModel({ view: { ...v, pre_check: pc } }), ALL);
+    expect(html).not.toContain("<script");
+    expect(html).toContain("Output &lt;script&gt;x&lt;/script&gt;/a&quot;&amp;.md");
+    expect(html).toContain(`minor: ${escaped} Resolution: ${escaped}`);
   });
 });

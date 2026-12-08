@@ -30,11 +30,28 @@ const (
 // run opens (model API calls reuse tunnels); beyond it only NotItemised grows.
 const maxEgressRecords = 1000
 
-// egressStopWait bounds how long Stop waits for in-flight connections to write their records.
-const egressStopWait = 5 * time.Second
+// egressDialTimeout limits every dial to a destination. Close cannot cancel a dial in
+// progress, so Stop waits for longer than this.
+const egressDialTimeout = 10 * time.Second
+
+// egressStopWait bounds how long Stop waits for in-flight connections to write their records:
+// one full dial timeout plus a second for the handler to finish after the dial gives up.
+const egressStopWait = egressDialTimeout + time.Second
+
+// maxEgressHostLen bounds the host kept in a record. The host comes from the sandboxed agent
+// and may be as long as the header limit allows; 253 bytes is the longest legal DNS name, so
+// no real host is cut. A longer one is cut and ends with egressHostTruncated so it cannot be
+// mistaken for a real name. The allow or refuse decision always uses the full host.
+const maxEgressHostLen = 253
+
+const egressHostTruncated = "...[truncated]"
 
 // EgressRecord is one connection through the filter. It holds where the connection went and
 // how much moved, never what moved: no path, query, header or body.
+//
+// For plain HTTP the byte fields count request and response bodies only, not headers. A
+// request with no usable destination is answered 400 and not recorded, because nothing was
+// sent anywhere.
 type EgressRecord struct {
 	Host          string    `json:"host"`
 	Port          int       `json:"port"`
@@ -102,7 +119,7 @@ func StartEgressFilter(allowedHosts []string) (*EgressFilter, error) {
 		listener:  ln,
 		transport: &http.Transport{
 			Proxy:       nil,
-			DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+			DialContext: (&net.Dialer{Timeout: egressDialTimeout}).DialContext,
 		},
 		tunnels: map[net.Conn]struct{}{},
 		idle:    tunnelIdleTimeout,
@@ -127,12 +144,16 @@ func (ef *EgressFilter) Addr() string {
 // Close shuts down the listener and every open tunnel. http.Server.Close does not reach a
 // hijacked connection, so the filter tracks each tunnel's two ends and closes them itself.
 func (ef *EgressFilter) Close() error {
+	// Mark the filter closed before cutting any connection, so a handler that sees its
+	// connection fail already sees closed and records filter_stopped.
+	ef.mu.Lock()
+	ef.closed = true
+	ef.mu.Unlock()
 	err := ef.server.Close()
 	if ef.transport != nil {
 		ef.transport.CloseIdleConnections()
 	}
 	ef.mu.Lock()
-	ef.closed = true
 	for c := range ef.tunnels {
 		_ = c.Close()
 	}
@@ -141,8 +162,13 @@ func (ef *EgressFilter) Close() error {
 	return err
 }
 
-// Stop closes the filter like Close, waits briefly for open connections to write their
-// records, and returns the ledger.
+// Stop closes the filter like Close, waits for open connections to write their records, and
+// returns the ledger. It is safe to call more than once and alongside Close.
+//
+// Guaranteed: every connection that ends within egressStopWait (a dial in progress cannot be
+// cancelled, so that is longer than the dial timeout) is in the returned ledger. Not
+// guaranteed: a connection still unfinished after that wait is missing from this ledger; a
+// later Ledger call shows it if it has finished by then.
 func (ef *EgressFilter) Stop() EgressLedger {
 	_ = ef.Close()
 	done := make(chan struct{})
@@ -198,13 +224,22 @@ func splitDestination(hostPort string) (string, int) {
 	norm := strings.ToLower(strings.TrimSpace(hostPort))
 	host, portStr, err := net.SplitHostPort(norm)
 	if err != nil {
-		return strings.Trim(norm, "[]"), 0
+		return boundHost(strings.Trim(norm, "[]")), 0
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil {
 		port = 0
 	}
-	return host, port
+	return boundHost(host), port
+}
+
+// boundHost cuts a host to maxEgressHostLen bytes, ending it with egressHostTruncated.
+func boundHost(host string) string {
+	if len(host) <= maxEgressHostLen {
+		return host
+	}
+	cut := strings.ToValidUTF8(host[:maxEgressHostLen-len(egressHostTruncated)], "")
+	return cut + egressHostTruncated
 }
 
 // countingReader counts the bytes read through it and passes them on untouched.
@@ -266,7 +301,7 @@ func (ef *EgressFilter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("Egress blocked for %s", r.Host), http.StatusForbidden)
 		return
 	}
-	targetConn, err := net.DialTimeout("tcp", r.Host, 10*time.Second)
+	targetConn, err := net.DialTimeout("tcp", r.Host, egressDialTimeout)
 	if err != nil {
 		rec.End = EgressEndUpstreamFailed
 		http.Error(w, fmt.Sprintf("Upstream dial failed: %v", err), http.StatusBadGateway)
@@ -284,6 +319,7 @@ func (ef *EgressFilter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ef.track(clientConn, targetConn) {
+		rec.End = EgressEndFilterStopped
 		_ = clientConn.Close()
 		_ = targetConn.Close()
 		return
@@ -466,10 +502,10 @@ func (ef *EgressFilter) serveHTTPForward(w http.ResponseWriter, r *http.Request)
 	n, err := io.Copy(w, resp.Body)
 	rec.BytesReceived = n
 	switch {
-	case err != nil:
-		rec.End = EgressEndError
 	case ef.isClosed():
 		rec.End = EgressEndFilterStopped
+	case err != nil:
+		rec.End = EgressEndError
 	default:
 		rec.End = EgressEndCompleted
 	}

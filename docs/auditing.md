@@ -12,6 +12,7 @@ Control Rod gives you records and a way to check them. Whether they count as qua
 | Seals | A Member's passkey signature over the chain head at a moment, with a stated purpose | **Records** page; `GET /records/verify` |
 | Decisions | Release, accept, return, reject and owner overrides. Each one is a passkey signature over the digest of exactly what the person reviewed | The package's events in the chain |
 | Run evidence | For each agent run: the runtime digest, the model the runtime reported, the permission mode, the sandbox policy, and the daemon's signed attestation ([ADR 0022](adr/0022-run-attestation.md)) | The package's runs and their events |
+| Egress record | For an author run that started a process under the egress filter: the hosts and ports the proxy saw, whether each was allowed or refused, byte counts and times, with no content. It lists only connections made through the proxy by programs that honour the proxy settings, it is not everything that left the machine, and the daemon reports it ([daemon.md](daemon.md#the-egress-record)) | `GET /packages/:id/runs/:runId/egress`; the `run.egress` event in the chain |
 | Signer qualifications | What each Member may sign, one frozen version per change. Revoking one adds a new version and deletes nothing | **Policies** page |
 | Change records | For changes to Control Rod itself: risk, basis, plan, trace, verification and ship, validated in CI | `.nuclear/changes/` in the repository |
 
@@ -44,6 +45,8 @@ OK    WP-0001: 6 entries (3, 4, 9, 10, 11, 14) recompute and link through the ch
       Still to confirm outside this file: that the key belongs to signer mem_…. Its SHA-256 is 3f9a…; to check it against a key you already trust, run again with --trusted-key <that key's SHA-256>.
       Local chain, not witnessed: nothing outside this installation shows that later entries were not cut.
 ```
+
+When a run in the bundle has an egress record, the command prints one more line for it: how many connections were allowed and refused, the lane, and what the record covers. A record outside the contract fails the bundle.
 
 A bundle that does not hold names the first problem it finds, for example `FAIL  WP-0001: event 9 does not match its digest.`, and the command exits with status 1. It exits with 2 for a file that isn't a bundle.
 

@@ -1,0 +1,59 @@
+# Ship: egress record for author runs
+
+Release decision: **pending. Nothing here is approved by the owner.**
+
+## Signature
+
+Each row is pending until the owner answers in their own words. The agent does not type a signature, a name or a sign-off date.
+
+| Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
+|---|---|---|---|---|---|
+| approve merge: `daemon/internal/runner/` | pending | pending | pending | pending | pending |
+| approve merge: `spec/` | pending | pending | pending | pending | pending |
+| approve merge: `tests/redteam/` | pending | pending | pending | pending | pending |
+
+Question to ask the maintainer: "Merge PR #<number, filled in when the pull request is opened> once CI is green? It changes three trust surfaces: daemon/internal/runner/ (the proxy keeps a ledger and the daemon sends an egress record), spec/ (new egress record types, an optional egress field on the run log post, a read route), and tests/redteam/catalog.yaml (RT-009 made active, RT-027 and RT-028 added)."
+
+## What this change does not claim
+
+- The record lists only connections made through the proxy by programs that honour the proxy settings. It is not everything that left the machine.
+- A program that ignores the proxy is not seen by it. The CLI's sandbox is the boundary for those programs.
+- The record holds no content, only hosts, ports, counts and times.
+- The daemon reports it, so it is the daemon's account, chained and tamper-evident after it arrives, not proof of what the daemon did.
+- Checker runs are not recorded.
+- No record means no author agent process was started under the filter step.
+- This is not a compliance certification.
+
+## Choices made without the owner that the owner may want to change
+
+- Only the `restricted` lane gets an empty allowlist in the daemon. `proprietary` and `client-confidential` are kept on local runtimes by the API, not by an empty list.
+- A run that would have succeeded is marked failed if its record cannot be delivered after bounded retries.
+- A run that never started a process (refused early, an in-daemon practice routine) sends no record.
+- The record is read at a new route, `GET /packages/:id/runs/:runId/egress`, not as a field on Run.
+- Only author runs are recorded.
+
+## Needs the owner's signed correction
+
+`docs/adr/0022-run-attestation.md` item 6 ("There is no egress proxy") is stale. This change does not edit it. The attestation statement itself is unchanged.
+
+## Follow-ups
+
+- Route checker runs through the proxy, so they can be recorded.
+- Correct ADR 0022 item 6, with the owner's signature.
+- `services/api/src/verify-bundle.ts` prints the bundle's name unescaped. That is older code, in the same class as the fix made here for the egress lines.
+
+- Rollback: revert the merge. One new event kind appears in the chain for runs that already recorded; older readers ignore it. No migration.
+- Monitoring after merge: author runs failing with an egress delivery error.
+- Limits: the Go, API and web tests use a scripted runtime and a test proxy; no real agent CLI was run through the proxy for this record.
+
+## Required links
+
+[Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).
+
+## Exit criteria
+
+An author run that started a process under the egress filter sends one record of the connections the proxy saw, before its completion; the API chains it and refuses a second different one; the offline verifier fails a record outside the contract; the review drawer and case page show it with its limits; the docs and the red-team catalogue say only what the tests pin. Go, API and web tests for the feature pass, and the repository checks pass.
+
+## Source-lineage note
+
+Local engineering evidence using the repository workflow, not a compliance certification. Workflow source map: https://github.com/FlyFission/nuclear-grade-context-engineering/blob/main/docs/00-standards-foundation/source-map.md.

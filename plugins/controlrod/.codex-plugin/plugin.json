@@ -23,8 +23,7 @@
     "developerName": "FlyFission Consulting Group",
     "category": "Developer Tools",
     "capabilities": [
-      "Read",
-      "CLI"
+      "Read"
     ],
     "websiteURL": "https://github.com/FlyFission/Control-Rod",
     "defaultPrompt": [

@@ -1,6 +1,6 @@
 # Control Rod plugin for coding agents
 
-Ask for a blind check from inside the agent session where the work was just written. The plugin adds two skills to Claude Code and Codex. Both are instructions for running the `controlrod` command you already built; the plugin ships no program of its own, downloads nothing and sends nothing anywhere.
+Ask for a blind check from inside the agent session where the work was just written. The plugin adds two skills to Claude Code and Codex. Both are instructions for running the `controlrod` command you already built; the plugin itself ships no program and downloads nothing. Running a check does send the diff and your criteria to the checker vendor's CLI (the one from a different vendor than your agent), and the skill tells you which one before it runs.
 
 | Skill | Does |
 | --- | --- |
@@ -22,13 +22,13 @@ claude plugin install controlrod@control-rod
 
 Start a new session, then run `/controlrod:doctor` or `/controlrod:check`, or just ask for "a Control Rod check on this branch".
 
-**Codex**
+**Codex** (untested: Codex CLI 0.172.0 accepts `codex plugin marketplace add <owner/repo>` and has `codex plugin add <plugin>@<marketplace>`, but this repository has not been added or installed from in Codex, and the manifest's `capabilities` list is unconfirmed)
 
 ```sh
 codex plugin marketplace add FlyFission/Control-Rod
 ```
 
-Open `/plugins` in Codex and install Control Rod. In a fresh task, ask: "Check this branch with Control Rod."
+Open `/plugins` in Codex and install Control Rod (or run `codex plugin add controlrod@control-rod`). In a fresh task, ask: "Check this branch with Control Rod."
 
 ## What to expect
 

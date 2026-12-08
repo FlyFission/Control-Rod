@@ -61,6 +61,16 @@ Not claimed: that an agent follows boundaries B2 to B6, that the plugin installs
 - Evidence link or artifact path: this file; `evidence/`.
 - If failed/gap: follow-up action: see Gaps.
 
+### Fixes after review of #300
+
+Made on 2026-12-07 by Claude Code, local commit only, for the maintainer to review. The evidence files above were not regenerated and describe the first commit; the test count is now 10 (`python3 tools/test_agent_plugin.py`).
+
+- Criteria: the `check` skill no longer lets the agent draft criteria. It asks the person or offers an empty template (AGENTS.md rule 2). README and quickstart say the same. B3 in `risk.md` is rewritten.
+- Data flow: the plugin README said it "sends nothing anywhere". It now says the plugin ships no program and downloads nothing, and that a check sends the diff and criteria to the checker vendor's CLI. The skill's plan names that vendor.
+- Exit code 1: split into a verdict (JSON `outcome` of `fail` or `inconclusive`) and an error with no `outcome` (stderr only, from `runCheckCLIWith`). One identical retry is allowed only for the second case. B4 is updated.
+- Codex: `codex` 0.172.0 on the author's Mac has `codex plugin marketplace add <owner/repo>` and `codex plugin add <plugin>@<marketplace>`. Nothing was installed. The Codex block is marked untested. `"CLI"` in `capabilities` appears in no installed Codex manifest (only `Read`, `Write`, `Interactive` do), so it was removed.
+- Smaller: `--criteria-ref` prefers `origin/<base>` and shows the commit; only the template's flags are passed and others are shown in the plan; the pattern index entry now matches the note's header about what was not read; two new tests cover the result field names and the exit-1 split.
+
 ### Gaps
 
 - Installing from GitHub was not tried; only a local checkout was.

@@ -10,6 +10,8 @@ the ways they can go stale are checked here:
    every `controlrod <subcommand>` a skill names is one the command has. Both lists are read
    from daemon/cmd/controlrod/main.go, so a renamed flag fails this test instead of
    failing in someone's agent session.
+4. Every JSON field the check skill tells the agent to read from the result is a `json` tag
+   on the CheckResult struct in daemon/internal/runner/check.go.
 
 Pattern note: docs/patterns/portal-ai-plugins.md, rows 11 and 12.
 """
@@ -22,6 +24,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins" / "controlrod"
 MAIN_GO = ROOT / "daemon" / "cmd" / "controlrod" / "main.go"
+CHECK_GO = ROOT / "daemon" / "internal" / "runner" / "check.go"
+
+# Result fields the check skill names in backticks when it tells the agent what to report.
+RESULT_FIELDS = (
+    "outcome",
+    "findings",
+    "checker_runtime",
+    "base_sha",
+    "head_sha",
+    "error",
+    "attestation_note",
+)
 
 FLAG_DEF = re.compile(r'fs\.(?:String|Bool|Int|Duration)\("([a-z][a-z-]*)"')
 SUBCOMMAND_DEF = re.compile(r'^\tcase "([a-z][a-z-]*)":', re.MULTILINE)
@@ -56,6 +70,14 @@ def subcommands() -> set[str]:
     start = source.index("func main()")
     end = source.index("\n}\n", start)
     return set(SUBCOMMAND_DEF.findall(source[start:end]))
+
+
+def result_json_fields() -> set[str]:
+    """JSON field names of the CheckResult struct that `controlrod check --output json` prints."""
+    source = CHECK_GO.read_text(encoding="utf-8")
+    start = source.index("type CheckResult struct {")
+    end = source.index("\n}\n", start)
+    return set(re.findall(r'`json:"([a-z_]+)', source[start:end]))
 
 
 def skills() -> dict[str, str]:
@@ -119,6 +141,23 @@ class Skills(unittest.TestCase):
         for folder, text in skills().items():
             for sub in set(SUBCOMMAND_USE.findall(text)):
                 self.assertIn(sub, known, f"{folder}: `controlrod {sub}` is not a command")
+
+    def test_result_fields_the_check_skill_reports_exist_in_the_json(self):
+        text = skills()["check"]
+        known = result_json_fields()
+        self.assertLessEqual({"outcome", "findings", "error"}, known)  # the reader found the struct
+        for field in RESULT_FIELDS:
+            self.assertIn(f"`{field}`", text, f"check skill no longer names `{field}`; update RESULT_FIELDS")
+            self.assertIn(field, known, f"`{field}` is not a CheckResult json field")
+
+    def test_the_check_skill_separates_a_verdict_from_an_error_with_no_outcome(self):
+        # The split rests on runCheckCLIWith returning 1 with nothing on stdout when the result
+        # has no outcome; if that code changes, this wording has to be re-read against it.
+        source = MAIN_GO.read_text(encoding="utf-8")
+        self.assertRegex(source, r'if res\.Outcome == "" \{\s+fmt\.Fprintln\(stderr, err\.Error\(\)\)\s+return 1')
+        text = skills()["check"]
+        self.assertIn("no `outcome`", text)
+        self.assertIn("retry", text)
 
     def test_the_doctor_skill_runs_nothing_that_changes_state(self):
         text = skills()["doctor"]

@@ -38,19 +38,22 @@ In the `runtimes` output, a line that starts with `ok` is a CLI that can run. A 
 
 Use the first of these that applies:
 
-1. **A criteria file on the base branch.** If the repository keeps acceptance criteria in a file (the user will know, or the pull request names one), read it from the base so the branch cannot have changed its own checklist: `--criteria <file> --criteria-ref <base>`.
+1. **A criteria file on the base branch.** If the repository keeps acceptance criteria in a file (the user will know, or the pull request names one), read it from the base so the branch cannot have changed its own checklist: `--criteria <file> --criteria-ref <base>`. Prefer `origin/<base>` over a local `<base>`, which may be stale or not the branch the work merges into, and show the commit it resolves to (`git rev-parse origin/<base>`) in the plan.
 2. **The user's own words.** Pass them unchanged with `--criteria-text`.
-3. **A draft the user approves.** If there are no criteria yet, draft a short numbered list from the issue or the original request, not from the diff. Show it and use it only after the user says yes.
+3. **Criteria the user writes now.** If there are none yet, do not write them. Ask the user for them, or offer an empty numbered template (headings or blank numbered lines) for the user to fill in. You may point to the issue or the original request, but the words are the user's. Use what comes back unchanged, and show it in the plan.
 
 Pass `--criteria` or `--criteria-text`, never both.
+
+Pass only the flags in the template in step 5. If you think any other flag is needed (especially `--diff`, `--grade`, `--model` or `--timeout`), show it in the plan with the reason, and add it only if the user agrees. Use `--diff` only when the user asks for it.
 
 ## 4. Show the plan and wait for a yes
 
 Show, in one message:
 
-- author runtime and checker (or "picked by Control Rod")
+- author runtime and checker (or "picked by Control Rod"), and which vendor's CLI will receive the diff and criteria. If the checker is not named, say which ready CLI `controlrod runtimes` shows from another vendor, and that its vendor will see the diff and criteria
 - base and head, each with its short commit
-- where the criteria come from, and their full text
+- where the criteria come from, and their full text; for `--criteria-ref`, the resolved commit
+- any flag beyond the template in step 5, with its reason
 - that the check can take up to 15 minutes and uses the checker's subscription
 
 Run nothing until the user agrees to this plan. An earlier "go ahead" given before they saw it does not count.
@@ -72,7 +75,7 @@ Note the exit code:
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Pass: the checker found nothing blocking against the criteria |
-| `1` | Fail or inconclusive: a finding, missing evidence, or the checker could not decide |
+| `1` | Not a pass. Two cases, told apart by whether JSON came back: **a verdict was produced** (stdout has JSON whose `outcome` is `fail` or `inconclusive`; `inconclusive` includes a checker that crashed or returned unusable output, with the reason in `error`), or **the command errored with no outcome** (a message on stderr and no JSON, for example the runtime could not start, the workspace could not be prepared, or `--receipt-out` or `--verdict-out` could not be written) |
 | `2` | Refused: bad input, a checker from the author's own vendor, or the sandbox could not start |
 
 ## 6. Report
@@ -86,7 +89,9 @@ Give the user:
 
 Then say what this result is and is not. It is one standalone check. The author runtime is whatever was declared on the command line and is not verified, and no person has accepted the work. Do not call the branch approved, signed off or ready to merge. Whether to merge is the user's decision.
 
-On exit code `1`, do not argue with the findings and do not rerun. Fixing them is new work. Once the user has agreed the fixes and they are committed, a new check on the new diff, with the same criteria, is fine.
+On exit code `1` with a verdict (an `outcome` of `fail` or `inconclusive` in the JSON), do not argue with the findings and do not rerun. Fixing them is new work. Once the user has agreed the fixes and they are committed, a new check on the new diff, with the same criteria, is fine.
+
+On exit code `1` with no `outcome` (stderr message, no JSON), no check produced a verdict, so you may run the identical command once more. Say it is a retry, show the first error, and change nothing in the command. If the retry also errors, report both errors and stop. A retry never applies once any run has printed an `outcome`.
 
 On exit code `2`, report the reason as printed and stop. Do not work around a refusal, for example by naming a different author runtime than the one that wrote the code.
 

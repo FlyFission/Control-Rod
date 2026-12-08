@@ -42,7 +42,8 @@ function printHtml(html: string) {
       win?.focus();
       win?.print();
     } catch {
-      // A print that fails has nothing more to say; the frame still goes on afterprint or the fallback.
+      // A print that threw will not send afterprint, so the frame goes now.
+      remove();
     }
   };
   frame.srcdoc = html;

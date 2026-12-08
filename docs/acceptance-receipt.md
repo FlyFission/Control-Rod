@@ -46,10 +46,10 @@ A line the records do not carry says "Not recorded", never a guess. Today:
 
 ## What it does not claim
 
-These four limits are printed on every receipt. They match [boundary.md](boundary.md).
+These four limits are printed on every receipt. The first three come from [boundary.md](boundary.md). The fourth is the receipt's own statement about where its facts come from.
 
 - It is not a quality assurance record by itself. A customer's QA program decides whether Control Rod's records serve as quality records, and under what controls.
-- It is not issued for construction. A licensed person issues IFC through the customer's document control.
+- It is not issued for construction (IFC). A licensed person issues IFC through the customer's document control.
 - It is not a certification and makes no claim of compliance with any standard.
 - It shows what Control Rod's own records say. The record chain is local and not witnessed by anyone else.
 
@@ -61,4 +61,4 @@ The receipt itself is not proof. Verification works on the package's inclusion p
 
 A receipt made from the review drawer has no inclusion proof loaded, so it says: "This receipt cannot be verified offline from this page, because the package's proof is not available to it." Do not read that as a failed check. It means this page had nothing to check against.
 
-To verify, the owner exports the package's inclusion proof, and the recipient runs `pnpm cr verify` on it. The command recomputes every digest and link in the record chain and checks the seal's signature. It does not judge the quality of the work. [auditing.md](auditing.md) explains how, including how to confirm the signing key from a source other than the file. The digests on the receipt let the recipient match it to the proof's package revision.
+To verify, the owner opens the **Records** page, enters the package id under "Prove a package is in the record", selects **Prove it**, and then **Download the proof bundle**. The drawer does not offer the proof. The recipient runs `pnpm cr verify` on it. The command recomputes every digest and link in the record chain and checks the seal's signature. It does not judge the quality of the work. [auditing.md](auditing.md) explains how, including how to confirm the signing key from a source other than the file. The digests on the receipt let the recipient match it to the proof's package revision.

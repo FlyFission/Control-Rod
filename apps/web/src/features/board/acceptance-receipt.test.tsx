@@ -152,13 +152,13 @@ describe("the acceptance receipt action", () => {
       expect(frames()).toBe(0);
     });
 
-    it("removes the frame after a print that throws", async () => {
-      const win = await clickPrint(() => {
+    it("removes the frame at once after a print that throws", async () => {
+      await clickPrint(() => {
         throw new Error("print failed");
       });
-      vi.advanceTimersByTime(1500);
-      expect(frames()).toBe(1);
-      win.dispatchEvent(new Event("afterprint"));
+      expect(frames()).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(() => vi.advanceTimersByTime(10 * 60 * 1000)).not.toThrow();
       expect(frames()).toBe(0);
     });
 

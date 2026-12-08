@@ -112,7 +112,7 @@ describe("the acceptance receipt action", () => {
 
   it("prints the same bytes from a frame that cannot run scripts", async () => {
     serve(acceptedView());
-    const win = { focus: vi.fn(), print: vi.fn() };
+    const win = Object.assign(new EventTarget(), { focus: vi.fn(), print: vi.fn() });
     vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get").mockReturnValue(win as never);
     await renderPage(<BoardReviewDrawer packageId="WP-1" mode="software" onClose={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: "Acceptance receipt" }));
@@ -124,6 +124,49 @@ describe("the acceptance receipt action", () => {
     expect(temp!.getAttribute("srcdoc")).toBe(renderReceiptHtml(buildReceiptModel({ view: acceptedView() }), REMOVABLE_FIELD_IDS));
     await waitFor(() => expect(win.print).toHaveBeenCalledTimes(1));
     temp!.remove();
+  });
+
+  describe("removing the print frame", () => {
+    afterEach(() => vi.useRealTimers());
+
+    async function clickPrint(print: () => void) {
+      serve(acceptedView());
+      const win = Object.assign(new EventTarget(), { focus: vi.fn(), print: vi.fn(print) });
+      vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get").mockReturnValue(win as never);
+      await renderPage(<BoardReviewDrawer packageId="WP-1" mode="software" onClose={() => {}} />);
+      await userEvent.click(await screen.findByRole("button", { name: "Acceptance receipt" }));
+      const dialog = await screen.findByRole("dialog", { name: "Acceptance receipt" });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const printButton = within(dialog).getByRole("button", { name: "Print" });
+      printButton.click();
+      await vi.waitFor(() => expect(win.print).toHaveBeenCalledTimes(1), { timeout: 2000, interval: 5 });
+      return win;
+    }
+    const frames = () => document.body.querySelectorAll(":scope > iframe[aria-hidden]").length;
+
+    it("removes the frame when printing ends, not on a short timer", async () => {
+      const win = await clickPrint(() => {});
+      vi.advanceTimersByTime(1500);
+      expect(frames()).toBe(1);
+      win.dispatchEvent(new Event("afterprint"));
+      expect(frames()).toBe(0);
+    });
+
+    it("removes the frame after a print that throws", async () => {
+      const win = await clickPrint(() => {
+        throw new Error("print failed");
+      });
+      vi.advanceTimersByTime(1500);
+      expect(frames()).toBe(1);
+      win.dispatchEvent(new Event("afterprint"));
+      expect(frames()).toBe(0);
+    });
+
+    it("still removes the frame on a long fallback timer when afterprint never comes", async () => {
+      await clickPrint(() => {});
+      vi.advanceTimersByTime(10 * 60 * 1000);
+      expect(frames()).toBe(0);
+    });
   });
 
   it("closes on Escape and returns focus to the action, leaving the drawer open", async () => {

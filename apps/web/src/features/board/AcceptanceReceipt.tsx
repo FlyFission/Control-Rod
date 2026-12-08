@@ -18,6 +18,9 @@ function receiptFor(view: PackageView): ReceiptModel | null {
 /** The file name for a download: the package id and the revision the receipt is for. */
 export const receiptFileName = (m: ReceiptModel) => `acceptance-receipt-${m.packageId}-r${m.revision}.html`;
 
+/** How long a print frame may linger when the browser never sends afterprint. */
+const PRINT_FRAME_FALLBACK_MS = 60_000;
+
 /** Prints exactly the preview's bytes from a throwaway frame. It allows no scripts, and the receipt has none. */
 function printHtml(html: string) {
   const frame = document.createElement("iframe");
@@ -26,11 +29,20 @@ function printHtml(html: string) {
   frame.tabIndex = -1;
   frame.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden";
   frame.onload = () => {
+    const win = frame.contentWindow;
+    const remove = () => {
+      clearTimeout(fallback);
+      win?.removeEventListener("afterprint", remove);
+      frame.remove();
+    };
+    // The frame goes when printing ends. The long timer is only a fallback for a browser that never says so.
+    const fallback = setTimeout(remove, PRINT_FRAME_FALLBACK_MS);
+    win?.addEventListener("afterprint", remove);
     try {
-      frame.contentWindow?.focus();
-      frame.contentWindow?.print();
-    } finally {
-      setTimeout(() => frame.remove(), 1000);
+      win?.focus();
+      win?.print();
+    } catch {
+      // A print that fails has nothing more to say; the frame still goes on afterprint or the fallback.
     }
   };
   frame.srcdoc = html;

@@ -1,14 +1,19 @@
 """Fail when the web app's HTML or CSS loads anything from another host.
 
 Fonts and styles must be self hosted so the app needs no third-party request
-(workbench spec Q-9 and N-10). Map tiles in GeoMap are tracked separately
-(plan task 8.2) because they are fetched at run time by script.
+(workbench spec Q-9 and N-10). Map tiles come from an installation setting
+(CONTROLROD_MAP_TILE_URL), so no tile host is written into the app.
+
+Two modes: with no arguments the HTML and CSS source is scanned; with
+`--dist DIR` every built .js, .mjs, .css and .html file under DIR is scanned
+for absolute http(s) URLs.
 """
 
 from __future__ import annotations
 
 import re
 import sys
+from typing import Optional
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,6 +30,69 @@ def remote_references(text: str) -> list[str]:
     return found
 
 
+# URL prefixes that may appear in the built app because the string is never
+# fetched. Each entry says why. Add one only after checking in the bundle that
+# it is not a run-time request. A prefix is used rather than a bare host so an
+# entry for a repository link does not also excuse a request to that host.
+DIST_ALLOWED_URLS = {
+    "http://www.w3.org/": "XML, SVG and XHTML namespace identifiers, compared as strings",
+    "http://schemas.openxmlformats.org/": "Office Open XML namespace and relationship type names in docx-preview",
+    "http://schemas.microsoft.com/": "Office relationship type names in docx-preview",
+    "http://www.xfa.org/": "XFA namespace identifiers in the pdf.js worker, compared as strings",
+    "http://ns.adobe.com/": "XDP, XFDF and XMP namespace identifiers in the pdf.js worker",
+    "http://www.apache.org/licenses/": "licence URL in a comment",
+    "http://www.mozilla.org/keymaster/": "XUL namespace used as an attribute-table key in the PDF text layer sanitizer",
+    "http://docx/": "dummy base so URL() can resolve relative paths inside a docx file, no request",
+    "http://example.com": "dummy base so URL() can validate a link inside a PDF, no request",
+    "https://foo.bar": "dummy base so URL() can parse a PDF file name, no request",
+    "https://x.invalid": "dummy base so URL() can check a markdown link, never a real host",
+    "http://${": "template that prefixes a bare host before URL.parse in pdf.js, parsing only",
+    "https://${e}flow.dev/": "error help text in React Flow, shown in a message",
+    "https://react.dev/errors/": "error help text built into React messages",
+    "https://json-schema.org/draft/": "$schema identifier inside a bundled JSON schema, not loaded",
+    "https://simplewebauthn.dev/docs/": "help link inside a console warning",
+    "https://stuk.github.io/jszip/": "help link inside a JSZip error message",
+    "https://rolldown.rs/in-depth/": "help link inside a bundler error message",
+    "https://github.com/wojtekmaj/react-pdf": "help link inside a react-pdf error message",
+    "https://github.com/syntax-tree/hast-util-to-jsx-runtime": "source link attached to a parse error",
+    "https://github.com/ionide/ionide-fsgrammar/": "link in a comment inside the F# syntax grammar",
+    "https://leafletjs.com": "attribution link the user can click, not requested",
+    "https://reactflow.dev/": "documentation URL passed to a logger that is an empty function in the production build",
+    "https://reactflow.dev?utm_source=attribution": "attribution link the user can click, not requested",
+    "https://github.com/steipete/CodexBar": "link the user can click in the limits panel, not requested",
+    "https://github.com/org/skills-repo": "input placeholder text",
+    "https://claude.ai/install.sh": "install command shown to the user to copy, not requested by the page",
+    "https://github.com/obra/superpowers": "built-in workflow pack source shown as text and sent to the API, not requested by the page",
+    "https://github.com/mattpocock/skills": "built-in workflow pack source shown as text and sent to the API, not requested by the page",
+    "https://github.com/addyosmani/agent-skills": "built-in workflow pack source shown as text and sent to the API, not requested by the page",
+    "https://github.com/cloudflare/security-audit-skill": "built-in workflow pack source shown as text and sent to the API, not requested by the page",
+    "https://github.com/FlyFission/nuclear-grade-context-engineering": "built-in workflow pack source shown as text and sent to the API, not requested by the page",
+}
+LOCAL_HOSTS = {"localhost", "127.0.0.1"}
+DIST_SUFFIXES = {".js", ".mjs", ".css", ".html"}
+ABSOLUTE_URL = re.compile(r"""https?://([^\s/:?#"'`\\<>()\[\]{}]+)[^\s"'`\\<>()]*""", re.IGNORECASE)
+
+
+def dist_offenders(text: str) -> list[str]:
+    """Absolute URLs in built text whose host is neither local nor allowlisted."""
+    found = []
+    for match in ABSOLUTE_URL.finditer(text):
+        url = match.group(0)
+        if match.group(1).lower() in LOCAL_HOSTS or url.startswith(tuple(DIST_ALLOWED_URLS)):
+            continue
+        found.append(url)
+    return found
+
+
+def scan_dist(dist: Path) -> list[str]:
+    problems = []
+    for path in sorted(p for p in dist.rglob("*") if p.is_file() and p.suffix in DIST_SUFFIXES):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for url in dist_offenders(text):
+            problems.append(f"{path.relative_to(dist)}: remote URL {url}")
+    return problems
+
+
 def files(root: Path = ROOT) -> list[Path]:
     web = root / "apps" / "web"
     out = [p for p in web.glob("*.html")]
@@ -32,11 +100,22 @@ def files(root: Path = ROOT) -> list[Path]:
     return sorted(p for p in out if p.is_file())
 
 
-def main() -> int:
-    problems = []
-    for path in files():
-        for target in remote_references(path.read_text(encoding="utf-8")):
-            problems.append(f"{path.relative_to(ROOT)}: remote reference {target}")
+def main(argv: Optional[list[str]] = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args[:1] == ["--dist"] and len(args) == 2:
+        dist = Path(args[1])
+        if not dist.is_dir():
+            print(f"error: build directory not found: {dist}", file=sys.stderr)
+            return 2
+        problems = scan_dist(dist)
+    elif not args:
+        problems = []
+        for path in files():
+            for target in remote_references(path.read_text(encoding="utf-8")):
+                problems.append(f"{path.relative_to(ROOT)}: remote reference {target}")
+    else:
+        print("usage: check_offline_assets.py [--dist DIR]", file=sys.stderr)
+        return 2
     for problem in problems:
         print(problem)
     if problems:

@@ -3,15 +3,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { Refusal } from "./refusal.js";
-import {
-  HOST_GIT_ARGS,
-  type WorkspaceMode,
-  createCheckpoint,
-  defaultWorkspaceRoot,
-  hostGitEnv,
-  resolveSafeWorkspaceRoot,
-  resolveWithoutSymlinks,
-} from "./repos.js";
+import { HOST_GIT_ARGS, hostGitEnv } from "./repo-git.js";
+import { defaultWorkspaceRoot, resolveSafeWorkspaceRoot, resolveWithoutSymlinks } from "./repo-paths.js";
+import { type WorkspaceMode, createCheckpoint } from "./repos.js";
 
 export interface FreezeResult {
   checkpoint_ref: string;

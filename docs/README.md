@@ -26,6 +26,7 @@
 - [owner-pilot.md](owner-pilot.md): the owner's step-by-step run, including recovery
 - [guided-preparation.md](guided-preparation.md): from a rough request to a pinned release and criterion-based acceptance
 - [daemon.md](daemon.md): the run daemon
+- [module-boundaries.md](module-boundaries.md): who owns the worktree, process and lease lifecycles in the API repository module and the daemon
 - [test-database.md](test-database.md): how the API tests find or build PostgreSQL 17
 - [preparation-recovery.md](preparation-recovery.md): backup and restore
 - [`commands/`](commands/): command inventory and database roles

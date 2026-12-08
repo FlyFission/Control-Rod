@@ -2877,6 +2877,7 @@
   .ar-body { flex-direction: column; overflow: auto; }
   .ar-fields { flex-basis: auto; }
   .ar-preview { flex: 0 0 auto; height: 60vh; min-height: 320px; }
+}
 
 /* The quiet facts row (docs/reading-comfort.md): plain text under the action, wrapping at any width. */
 .bd-facts {

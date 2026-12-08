@@ -8,7 +8,7 @@ const testDir = dirname(fileURLToPath(import.meta.url));
 const desktopDir = resolve(testDir, "..");
 
 describe("desktop packaging config", () => {
-  it("configures Control Rod macOS ad-hoc signed dmg with future Windows/Linux/update stubs", async () => {
+  it("configures the macOS .dmg, the Windows installer and the Linux AppImage and .deb", async () => {
     const mod = (await import(pathToFileURL(join(desktopDir, "electron-builder.config.mjs")).href)) as {
       default: Configuration;
     };
@@ -21,8 +21,21 @@ describe("desktop packaging config", () => {
     // One arch per build: the staged daemon and PostgreSQL binaries are the host's.
     expect(macTargets).toEqual([{ target: "dmg", arch: [process.arch === "x64" ? "x64" : "arm64"] }]);
     expect(config.publish).toBeNull();
-    expect(config.win?.target).toEqual(["nsis"]);
-    expect(config.linux?.target).toEqual(["AppImage", "deb"]);
+    // Windows: a per-user NSIS installer for x64, no administrator prompt, work kept on uninstall.
+    expect(config.win?.target).toEqual([{ target: "nsis", arch: ["x64"] }]);
+    expect(config.nsis).toMatchObject({ oneClick: false, perMachine: false, deleteAppDataOnUninstall: false });
+    // Linux: AppImage and .deb for the build machine's arch; the .deb recommends the agent sandbox tools.
+    const host = process.arch === "x64" ? "x64" : "arm64";
+    expect(config.linux?.target).toEqual([
+      { target: "AppImage", arch: [host] },
+      { target: "deb", arch: [host] },
+    ]);
+    expect(config.deb?.recommends).toEqual(["bubblewrap", "socat"]);
+    // The .deb needs a maintainer and homepage; neither names a person's private address.
+    expect(config.linux?.maintainer).toMatch(/users\.noreply\.github\.com/);
+    const pkg = JSON.parse(readFileSync(join(desktopDir, "package.json"), "utf8")) as { homepage?: string; desktopName?: string };
+    expect(pkg.homepage).toBe("https://github.com/FlyFission/Control-Rod");
+    expect(pkg.desktopName).toBe("control-rod.desktop");
   });
 
   it("includes required dock icon assets and the calm loading screen", () => {

@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Stages the self-contained Control Rod runtime (web UI, API + embedded PostgreSQL, Go daemon,
 // launcher scripts, packs, vendor-family table) into apps/desktop/runtime/ and invokes
-// electron-builder to package the desktop app (macOS unsigned .dmg by default).
+// electron-builder to package the desktop app for the machine it runs on: a .dmg on macOS, an NSIS
+// installer (.exe) on Windows, an AppImage and a .deb on Linux. The staged daemon and PostgreSQL
+// binaries are the host's, so each OS and architecture is built on its own machine.
 //
 // Usage:
-//   node scripts/build-desktop.mjs                 # build + stage + package macOS unsigned .dmg
+//   node scripts/build-desktop.mjs                 # build + stage + package this OS's installer
 //   node scripts/build-desktop.mjs --stage-only    # build + stage runtime only (works on Linux CI)
 //   node scripts/build-desktop.mjs --dir           # build + stage + unpacked app directory
 //   node scripts/build-desktop.mjs --skip-build    # reuse existing dist/ builds when staging
@@ -12,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { builderTargets } from "./lib/desktop-targets.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const desktopDir = join(root, "apps", "desktop");
@@ -24,7 +27,9 @@ const skipBuild = args.has("--skip-build");
 
 function run(cmd, cmdArgs, opts = {}) {
   console.log(`> ${cmd} ${cmdArgs.join(" ")}`);
-  const r = spawnSync(cmd, cmdArgs, { cwd: root, stdio: "inherit", ...opts });
+  // pnpm is a .cmd script on Windows, which Node starts only through the shell. Every argument here
+  // is a fixed word or a path inside the checkout.
+  const r = spawnSync(cmd, cmdArgs, { cwd: root, stdio: "inherit", shell: process.platform === "win32" && cmd === "pnpm", ...opts });
   if (r.status !== 0) {
     console.error(`Command failed (${r.status ?? r.signal}): ${cmd} ${cmdArgs.join(" ")}`);
     process.exit(r.status ?? 1);
@@ -144,7 +149,7 @@ if (stageOnly) {
 // 7. Package with electron-builder
 const builderArgs = dirOnly
   ? ["exec", "electron-builder", "--config", "electron-builder.config.mjs", "--dir"]
-  : ["exec", "electron-builder", "--config", "electron-builder.config.mjs", "--mac", "dmg"];
+  : ["exec", "electron-builder", "--config", "electron-builder.config.mjs", ...builderTargets()];
 
 run("pnpm", builderArgs, { cwd: desktopDir });
 console.log("Desktop package built in apps/desktop/release/.");

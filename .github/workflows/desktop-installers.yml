@@ -1,31 +1,36 @@
-name: desktop-dmg
+name: desktop-installers
 
-# Builds the Control Rod macOS app (.dmg) on an Apple Silicon and an Intel Mac
-# (change record .nuclear/changes/desktop-dmg-release/, docs/desktop.md "Signed releases").
+# Builds the Control Rod desktop installers, each on its own OS and architecture because the staged
+# daemon and embedded PostgreSQL binaries are the runner's (change records
+# .nuclear/changes/desktop-dmg-release/ and .nuclear/changes/desktop-windows-linux/, docs/desktop.md):
 #
-# - Pull request touching the desktop build: ad-hoc signed .dmg kept as a run artifact. No secret.
-# - Published release (or a run by hand with a tag): built from the tag, Developer ID signed and
-#   notarized when the secrets are set (ad-hoc otherwise), and attached to the release.
+# - macOS .dmg on an Apple Silicon and an Intel Mac
+# - Windows .exe (NSIS, per-user, x64), unsigned
+# - Linux AppImage and .deb on x64 and arm64
+#
+# - Pull request touching the desktop build: installers kept as run artifacts (.dmg ad-hoc signed). No secret.
+# - Published release (or a run by hand with a tag): built from the tag, the .dmg Developer ID signed
+#   and notarized when the secrets are set (ad-hoc otherwise), and every installer attached to the release.
 # No schedule: it runs only on these events.
 on:
   pull_request:
     paths:
       - apps/desktop/**
       - scripts/build-desktop.mjs
-      - .github/workflows/desktop-dmg.yml
+      - .github/workflows/desktop-installers.yml
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to build and attach the .dmg to (for example v0.2.0)
+        description: Release tag to build and attach the installers to (for example v0.2.0)
         required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: desktop-dmg-${{ github.event.pull_request.number || github.event.release.tag_name || inputs.tag }}
+  group: desktop-installers-${{ github.event.pull_request.number || github.event.release.tag_name || inputs.tag }}
   cancel-in-progress: true
 
 jobs:
@@ -33,11 +38,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-15 is Apple Silicon, macos-15-intel an Intel Mac. Each builds its own arch only:
-        # the staged daemon and PostgreSQL binaries are the runner's.
-        os: [macos-15, macos-15-intel]
+        # macos-15 is Apple Silicon, macos-15-intel an Intel Mac; ubuntu-24.04-arm is arm64 Linux.
+        # Each builds its own arch only: the staged daemon and PostgreSQL binaries are the runner's.
+        include:
+          - { os: macos-15, installers: "Control-Rod-*.dmg" }
+          - { os: macos-15-intel, installers: "Control-Rod-*.dmg" }
+          - { os: windows-2025, installers: "Control-Rod-*.exe" }
+          - { os: ubuntu-24.04, installers: "Control-Rod-*.AppImage Control-Rod-*.deb" }
+          - { os: ubuntu-24.04-arm, installers: "Control-Rod-*.AppImage Control-Rod-*.deb" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    defaults:
+      run:
+        # Git Bash on Windows, so every step reads the same on every runner.
+        shell: bash
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
@@ -61,7 +75,7 @@ jobs:
           fi
           npm pkg set version="$version"
 
-      - name: Build the .dmg (pull request, ad-hoc signed)
+      - name: Build the installers (pull request; the .dmg ad-hoc signed)
         if: env.RELEASE_TAG == ''
         env:
           # electron-builder skips all signing on pull requests unless told otherwise, and an
@@ -70,7 +84,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: node scripts/build-desktop.mjs
 
-      - name: Build the .dmg (release, signed and notarized when the secrets are set)
+      - name: Build the installers (release; the .dmg signed and notarized when the secrets are set)
         if: env.RELEASE_TAG != ''
         env:
           CSC_LINK: ${{ secrets.MAC_CERT_P12_BASE64 }}
@@ -87,6 +101,7 @@ jobs:
           node scripts/build-desktop.mjs
 
       - name: Check the signature
+        if: runner.os == 'macOS'
         run: |
           app="$(find apps/desktop/release -maxdepth 2 -name 'Control Rod.app' -type d | head -1)"
           codesign --verify --deep --strict --verbose=2 "$app"
@@ -96,13 +111,21 @@ jobs:
             echo "Ad-hoc signed: a downloaded copy needs Open Anyway once."
           fi
 
-      - name: Prove the .dmg mounts and starts
-        run: node apps/desktop/verify-dmg.mjs apps/desktop/release/*.dmg
+      - name: Prove each installer installs and starts
+        working-directory: apps/desktop/release
+        env:
+          INSTALLERS: ${{ matrix.installers }}
+        # Unquoted on purpose: INSTALLERS holds fixed glob patterns from the matrix above.
+        run: node ../verify-installer.mjs $INSTALLERS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: control-rod-dmg-${{ matrix.os }}
-          path: apps/desktop/release/*.dmg
+          name: control-rod-installers-${{ matrix.os }}
+          path: |
+            apps/desktop/release/Control-Rod-*.dmg
+            apps/desktop/release/Control-Rod-*.exe
+            apps/desktop/release/Control-Rod-*.AppImage
+            apps/desktop/release/Control-Rod-*.deb
           if-no-files-found: error
           retention-days: 14
 
@@ -119,11 +142,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: control-rod-dmg-*
+          pattern: control-rod-installers-*
           merge-multiple: true
-          path: dmg
+          path: installers
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          (cd dmg && shasum -a 256 *.dmg > SHA256SUMS)
-          gh release upload "$RELEASE_TAG" dmg/*.dmg dmg/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          cd installers
+          files=(*.dmg *.exe *.AppImage *.deb)
+          sha256sum "${files[@]}" > SHA256SUMS
+          gh release upload "$RELEASE_TAG" "${files[@]}" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"

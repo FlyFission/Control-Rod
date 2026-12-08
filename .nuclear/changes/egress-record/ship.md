@@ -12,7 +12,7 @@ Each row is pending until the owner answers in their own words. The agent does n
 | approve merge: `spec/` | pending | pending | pending | pending | pending |
 | approve merge: `tests/redteam/` | pending | pending | pending | pending | pending |
 
-Question to ask the maintainer: "Merge PR #<number, filled in when the pull request is opened> once CI is green? It changes three trust surfaces: daemon/internal/runner/ (the proxy keeps a ledger and the daemon sends an egress record), spec/ (new egress record types, an optional egress field on the run log post, a read route), and tests/redteam/catalog.yaml (RT-027 added as active, RT-028 added as pending; RT-009 is left pending)."
+Question to ask the maintainer: "Merge PR #330 once CI is green? It changes three trust surfaces: daemon/internal/runner/ (the proxy keeps a ledger and the daemon sends an egress record), spec/ (new egress record types, an optional egress field on the run log post, a read route), and tests/redteam/catalog.yaml (RT-027 added as active, RT-028 added as pending; RT-009 is left pending)."
 
 ## What this change does not claim
 

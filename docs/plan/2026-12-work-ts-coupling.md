@@ -49,3 +49,89 @@ Issue #121. This page records how tightly `services/api/src/work.ts` is tied to 
   ]
 }
 ```
+
+## After the first leaves
+
+- Source commit: `5250bbab9f9027a0646a183e95dbfb0b69e3a319` (the last of the leaf moves; this section was added after it).
+- Command: `cd services/api && node tools/coupling-report.mjs`
+- Output:
+
+```json
+{
+  "file": "src/work.ts",
+  "lines": 4754,
+  "bytes": 274790,
+  "importStatements": 53,
+  "importedByFiles": 8,
+  "cycleCount": 23,
+  "cycles": [
+    "src/admin.ts > src/work.ts > src/setup.ts",
+    "src/admin.ts > src/work.ts > src/workflow-routes.ts > src/setup.ts",
+    "src/commands/executor.ts > src/db/index.ts",
+    "src/outfall.ts > src/repos.ts",
+    "src/practice.ts > src/workspace-projects.ts",
+    "src/preparation/artifacts.ts > src/preparation/basis.ts > src/preparation/inputs.ts",
+    "src/preparation/artifacts.ts > src/preparation/basis.ts > src/preparation/inputs.ts > src/work.ts",
+    "src/preparation/artifacts.ts > src/preparation/basis.ts > src/work.ts",
+    "src/preparation/artifacts.ts > src/preparation/basis.ts > src/work.ts > src/preparation/lifecycle.ts",
+    "src/preparation/artifacts.ts > src/preparation/basis.ts > src/work.ts > src/preparation/results.ts",
+    "src/preparation/artifacts.ts > src/preparation/basis.ts > src/work.ts > src/preparation/results.ts > src/preparation/lifecycle.ts",
+    "src/preparation/basis.ts > src/preparation/inputs.ts",
+    "src/preparation/basis.ts > src/work.ts > src/preparation/lifecycle.ts",
+    "src/preparation/basis.ts > src/work.ts > src/preparation/lifecycle.ts > src/preparation/release.ts",
+    "src/preparation/basis.ts > src/work.ts > src/preparation/release.ts",
+    "src/preparation/basis.ts > src/work.ts > src/preparation/results.ts",
+    "src/preparation/basis.ts > src/work.ts > src/preparation/results.ts > src/preparation/release.ts",
+    "src/preparation/basis.ts > src/work.ts > src/preparation/store.ts",
+    "src/preparation/inputs.ts > src/work.ts > src/preparation/lifecycle.ts",
+    "src/preparation/inputs.ts > src/work.ts > src/preparation/release.ts",
+    "src/preparation/inputs.ts > src/work.ts > src/preparation/store.ts",
+    "src/preparation/store.ts > src/work.ts",
+    "src/signing-policy.ts > src/workspace-projects.ts"
+  ]
+}
+```
+
+### Before and after
+
+Every number is copied from the two outputs on this page. "Imports" is `importStatements`: the count of import statements in `work.ts`. It counts statements, not names, so it can go up when code moves out (work.ts now imports the new leaf files). "Importers" is `importedByFiles`: files under `src/` that import `work.ts`.
+
+| Measure | Before (`f0e238ba`) | After (`5250bbab`) |
+| --- | --- | --- |
+| Lines in `work.ts` | 4873 | 4754 |
+| Import statements in `work.ts` | 50 | 53 |
+| Files that import `work.ts` | 19 | 8 |
+| Allowlisted cycle paths | 29 | 23 |
+
+Read the cycle row with care. The tool reports one path per violating edge, not one per distinct loop. When the `Refusal` edges went away, nine old paths disappeared and six new ones appeared: the same loops, reported through different and longer routes. So 23 is not "six fewer loops than 29", and no new loop was added. The cycle allowlist went 29, 26, 26, 23 across the four tasks (cycle guard, `run-limits.ts`, `work-contracts.ts`, `work-types.ts`).
+
+## What is left
+
+Extraction-plan tasks still to do (`docs/superpowers/plans/2026-11-25-work-ts-extraction.md`), by new module:
+
+- Task 3: `work-queue.ts` (`queueRun`).
+- Task 4: `work-acceptance.ts`.
+- Task 5: `work-publish.ts`.
+- Task 6: `work-verification.ts`.
+- Task 7: `work-intake.ts`.
+- Task 8: rename what remains of `work.ts` to `work-execution.ts`.
+
+Cycles still allowlisted (23 paths), grouped by cause:
+
+- 15 paths run through `work.ts` and the `src/preparation/*` modules. `work.ts` imports those modules, and `basis.ts`, `inputs.ts` and `store.ts` import the functions `currentPackage` and `subjectOf` back from it.
+- 2 paths run through `work.ts`, `setup.ts`, `workflow-routes.ts` and `admin.ts`, via the function `autoDecide`.
+- 2 paths are inside `src/preparation/*` and do not involve `work.ts` (`artifacts.ts`, `basis.ts`, `inputs.ts`).
+- 4 paths do not involve `work.ts` or the preparation modules (`commands/executor.ts` and `db/index.ts`; `outfall.ts` and `repos.ts`; `practice.ts` and `workspace-projects.ts`; `signing-policy.ts` and `workspace-projects.ts`).
+
+The extraction plan's importer list for its Task 8 is incomplete. It names `app.ts`, `inbox.ts`, `person-verification.ts` and `figures.ts`. At `5250bbab`, `git grep -l -E "work\.js\"" -- services/api/src` finds these eight:
+
+- `src/admin.ts`
+- `src/app.ts`
+- `src/inbox.ts`
+- `src/person-verification.ts`
+- `src/preparation/basis.ts`
+- `src/preparation/inputs.ts`
+- `src/preparation/store.ts`
+- `src/prompt.ts`
+
+`figures.ts` no longer imports `work.js` (it was updated in the types move), and `admin.ts`, `prompt.ts` and three preparation modules are missing from the plan. Tests that import `work.js` are not in this list.

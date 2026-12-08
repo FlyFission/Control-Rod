@@ -83,6 +83,8 @@ export interface ControlRodDesktopBridge {
   closeNotification?: () => Promise<void>;
   retractNotification?: (key: string) => Promise<void>;
   onOpenInbox?: (listener: (route: string) => void) => () => void;
+  /** First run: opens the default browser on this Mac at the setup page (the window cannot create a passkey). Resolves true when it did. */
+  openSetupInBrowser?: () => Promise<boolean>;
 }
 
 export function desktopBridge(): ControlRodDesktopBridge | undefined {

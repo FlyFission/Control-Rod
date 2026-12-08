@@ -59,13 +59,13 @@ type WorkerFixtures = { stack: Stack; owner: SoftPasskey };
 /** Registers the machine's owner through the real sign-in page. */
 export async function setUpMachine(page: Page, stack: Stack, name = "Owner"): Promise<void> {
   await page.goto(stack.url + "/");
-  await expect(page.getByRole("heading", { name: "Set up this machine" })).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole("heading", { name: "Set up Control Rod" })).toBeVisible({ timeout: 30000 });
   await page.getByRole("textbox", { name: "Your name" }).fill(name);
   // The first start prints a setup code and writes it to the setup-code file in Control Rod's folder.
   const code = page.getByRole("textbox", { name: "Setup code" });
   if (await code.isVisible().catch(() => false)) await code.fill(readFileSync(join(stack.home, "setup-code"), "utf8").trim());
-  await page.getByRole("button", { name: /set up|register|create/i }).first().click();
-  await expect(page.getByRole("heading", { name: "Set up this machine" })).toBeHidden({ timeout: 30000 });
+  await page.getByRole("button", { name: "Continue" }).first().click();
+  await expect(page.getByRole("heading", { name: "Set up Control Rod" })).toBeHidden({ timeout: 30000 });
 }
 
 /** Signs in with an existing passkey (a fresh browser context has no session). */

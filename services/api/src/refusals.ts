@@ -58,7 +58,7 @@ export const REASONS: Record<string, Reason> = {
   "registration-refused": r("The passkey registration was refused.", "Register again with an administrator's invitation, or add a passkey to your own account by signing with one you hold."),
   "invitation-invalid": r("The invitation is not valid: it was used, voided or has expired.", "Ask an administrator for a new invitation."),
   "own-account-only": r("You can add a passkey only to your own account.", "Ask an administrator to invite the other person; they register their own passkey."),
-  "setup-code": r("The first passkey needs the one-time setup code Control Rod printed when it started.", "Type the code from the terminal, or from the file setup-code in Control Rod's folder."),
+  "setup-code": r("That setup code doesn't match.", "Use the code Control Rod printed when it started, or run cat ~/.controlrod/setup-code."),
   "sign-in-link-expired": r("This sign-in link has expired or was already used.", "Run controlrod open again in a terminal on this Mac."),
   "no-passkey": r("Your account has no usable passkey, so a session cannot start.", "Run controlrod passkey add in a terminal on this Mac to register one."),
   "step-up-required": r("Adding a passkey needs a signature from a passkey you already hold.", "Sign with your existing passkey first."),

@@ -443,7 +443,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post<{ Body: { name?: string; invitation?: string; step_up?: Record<string, unknown>; setup_code?: string } }>("/auth/register/options", async (req) => {
     if (!(await isRegistered(db))) {
       if (opts.setupCode && !setupCodeMatches(opts.setupCode, req.body?.setup_code))
-        throw new Refusal(403, "setup-code", "Type the setup code Control Rod printed when it started. It is also in the file setup-code in Control Rod's folder.");
+        throw new Refusal(403, "setup-code", "That setup code doesn't match");
       const name = String(req.body?.name ?? "owner").slice(0, 60) || "owner";
       return { options: await registrationOptions(db, auth, name, { kind: "first" }) };
     }

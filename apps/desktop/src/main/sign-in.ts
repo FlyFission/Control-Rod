@@ -12,7 +12,7 @@ export function safeRoute(route: unknown): string {
   return typeof route === "string" && route.startsWith("/") && !route.startsWith("//") ? route : "/";
 }
 
-function isLoopback(baseUrl: string): boolean {
+export function isLoopback(baseUrl: string): boolean {
   try {
     const h = new URL(baseUrl).hostname;
     return h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]";

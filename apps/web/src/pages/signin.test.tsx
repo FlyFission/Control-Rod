@@ -1,5 +1,5 @@
 import { act } from "react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client.js";
 import { screen, waitFor } from "@testing-library/react";
@@ -11,6 +11,7 @@ import { renderPage } from "../test/render.js";
 import { SignIn } from "./SignIn.js";
 import { adoptSession } from "../lib/session.js";
 import { forgetInvitation } from "../lib/invitation.js";
+import { forgetSetupLink, heldSetupLink } from "../lib/setup-code.js";
 
 /**
  * A sign-in page drawn from an out-of-date session (a second tab, or a page restored with Back)
@@ -36,7 +37,7 @@ describe("a sign-in page drawn from an out-of-date session", () => {
     const user = userEvent.setup();
     const { qc } = await renderPage(<SignIn session={firstRun} passkeys={passkeys} />);
     await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
-    await user.click(screen.getByRole("button", { name: "Register passkey" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(qc.getQueryData(["session"])).toMatchObject({ signed_in: true, user: "ben" }));
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -50,7 +51,7 @@ describe("a sign-in page drawn from an out-of-date session", () => {
     const user = userEvent.setup();
     const { qc } = await renderPage(<SignIn session={firstRun} passkeys={passkeys} />);
     await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
-    await user.click(screen.getByRole("button", { name: "Register passkey" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("This machine is already set up. Sign in with your passkey."));
     expect(qc.getQueryData(["session"])).toMatchObject({ registered: true, signed_in: false });
   });
@@ -63,7 +64,7 @@ describe("a sign-in page drawn from an out-of-date session", () => {
     const user = userEvent.setup();
     await renderPage(<SignIn session={firstRun} passkeys={passkeys} />);
     await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
-    await user.click(screen.getByRole("button", { name: "Register passkey" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("This authenticator is not allowed"));
   });
 
@@ -76,10 +77,10 @@ describe("a sign-in page drawn from an out-of-date session", () => {
     );
     const user = userEvent.setup();
     const { qc } = await renderPage(<Gate />);
-    await screen.findByRole("heading", { name: "Set up this machine" });
+    await screen.findByRole("heading", { name: "Set up Control Rod" });
     qc.setQueryData(["stale"], "loaded by the stale page");
     await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
-    await user.click(screen.getByRole("button", { name: "Register passkey" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
     await screen.findByText("The app");
     expect(qc.getQueryData(["stale"])).toBeUndefined();
   });
@@ -93,7 +94,7 @@ describe("a sign-in page drawn from an out-of-date session", () => {
     const user = userEvent.setup();
     await renderPage(<SignIn session={firstRun} passkeys={passkeys} />);
     await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
-    await user.click(screen.getByRole("button", { name: "Register passkey" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("This machine is already set up. Sign in with your passkey."));
   });
 
@@ -118,9 +119,9 @@ describe("a sign-in page drawn from an out-of-date session", () => {
     );
     const user = userEvent.setup();
     await renderPage(<Gate />);
-    await screen.findByRole("heading", { name: "Set up this machine" });
+    await screen.findByRole("heading", { name: "Set up Control Rod" });
     await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
-    await user.click(screen.getByRole("button", { name: "Register passkey" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
     await screen.findByText("The app");
   });
 
@@ -141,11 +142,11 @@ describe("a sign-in page drawn from an out-of-date session", () => {
     const user = userEvent.setup();
     const { qc } = await renderPage(<SignIn session={firstRun} passkeys={passkeys} />);
     await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
-    await user.click(screen.getByRole("button", { name: "Register passkey" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
     await readStarted;
     await act(() => adoptSession(qc, { registered: true, signed_in: true, user: "dora" } as never));
     release();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Register passkey" }).hasAttribute("disabled")).toBe(false));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" }).hasAttribute("disabled")).toBe(false));
     expect(qc.getQueryData(["session"])).toMatchObject({ user: "dora" });
   });
 });
@@ -197,29 +198,172 @@ describe("the four sign-in states", () => {
   });
 });
 
+const needsCode = { registered: false, signed_in: false, setup_code_required: true } as never;
+const CODE = "AB12-CD34-EF56-7890";
+
 describe("the first passkey on a machine that asks for a setup code", () => {
   it("asks for the code Control Rod printed and sends it with the registration", async () => {
     let sent: unknown;
     server.use(
       http.post("*/auth/register/options", async ({ request }) => {
         sent = await request.json();
-        return HttpResponse.json({ code: "setup-code", message: "Type the setup code Control Rod printed when it started." }, { status: 403 });
+        return HttpResponse.json({ code: "setup-code", message: "That setup code doesn't match" }, { status: 403 });
       }),
     );
     const user = userEvent.setup();
-    await renderPage(<SignIn session={{ registered: false, signed_in: false, setup_code_required: true } as never} passkeys={passkeys} />);
+    await renderPage(<SignIn session={needsCode} passkeys={passkeys} />);
     await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
-    const register = screen.getByRole("button", { name: "Register passkey" }) as HTMLButtonElement;
+    const register = screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement;
     expect(register.disabled).toBe(true);
-    await user.type(screen.getByRole("textbox", { name: "Setup code" }), "AB12-CD34-EF56-7890");
+    const field = screen.getByRole("textbox", { name: "Setup code" }) as HTMLInputElement;
+    expect(field.placeholder).toBe("XXXX-XXXX-XXXX-XXXX");
+    expect(field.getAttribute("autocapitalize")).toBe("characters");
+    expect(field.getAttribute("inputmode")).toBe("text");
+    await user.type(field, CODE);
     expect(register.disabled).toBe(false);
     await user.click(register);
-    await waitFor(() => expect(sent).toEqual({ name: "Ben", setup_code: "AB12-CD34-EF56-7890" }));
+    await waitFor(() => expect(sent).toEqual({ name: "Ben", setup_code: CODE }));
+  });
+
+  it("says in plain words what the code is and where to find it", async () => {
+    await renderPage(<SignIn session={needsCode} passkeys={passkeys} />);
+    expect(screen.getByRole("textbox", { name: "Setup code" }).getAttribute("aria-describedby")).toBe("setup-code-help");
+    const help = document.getElementById("setup-code-help")!;
+    expect(help.textContent).toContain("It is not a password you choose.");
+    expect(help.querySelector("code")!.textContent).toBe("cat ~/.controlrod/setup-code");
+    expect(screen.getByText("FIRST-TIME SETUP")).toBeTruthy();
+    expect(screen.queryByText(/PASSKEY AUTH/)).toBeNull();
+    expect(screen.getByText("Next: your Mac asks for Touch ID to create your passkey.")).toBeTruthy();
+  });
+
+  it("puts focus on the first empty field", async () => {
+    await renderPage(<SignIn session={needsCode} passkeys={passkeys} />);
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Your name" }));
   });
 
   it("does not ask for a code when the server needs none", async () => {
     await renderPage(<SignIn session={firstRun} passkeys={passkeys} />);
     expect(screen.queryByRole("textbox", { name: "Setup code" })).toBeNull();
+  });
+
+  it("checks the shape in the browser and sends nothing when it is wrong", async () => {
+    let calls = 0;
+    server.use(http.post("*/auth/register/options", () => { calls++; return HttpResponse.json({ options: { challenge: "c" } }); }));
+    const user = userEvent.setup();
+    await renderPage(<SignIn session={needsCode} passkeys={passkeys} />);
+    await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
+    await user.type(screen.getByRole("textbox", { name: "Setup code" }), "ASDFasdf#1");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const message = await screen.findByRole("alert");
+    expect(message.textContent).toBe("That doesn't look like a setup code. It looks like ABCD-1234-EF56-7890 and comes from Control Rod, not from you.");
+    expect(message.id).toBe("setup-code-problem");
+    expect(screen.getByRole("textbox", { name: "Setup code" }).getAttribute("aria-describedby")).toContain("setup-code-problem");
+    expect(calls).toBe(0);
+    // It clears as soon as the person edits the field.
+    await user.type(screen.getByRole("textbox", { name: "Setup code" }), "x");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows a refused code as one sentence, said once", async () => {
+    server.use(
+      http.post("*/auth/register/options", () =>
+        HttpResponse.json({
+          code: "setup-code",
+          message: "That setup code doesn't match",
+          change: "Use the code Control Rod printed when it started, or run cat ~/.controlrod/setup-code.",
+        }, { status: 403 })),
+    );
+    const user = userEvent.setup();
+    await renderPage(<SignIn session={needsCode} passkeys={passkeys} />);
+    await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
+    await user.type(screen.getByRole("textbox", { name: "Setup code" }), "0000-0000-0000-0000");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        "That setup code doesn't match. Use the code Control Rod printed when it started, or run cat ~/.controlrod/setup-code.",
+      ));
+  });
+});
+
+describe("a setup link (#setup=...)", () => {
+  const withHash = async (hash: string, run: () => Promise<void>) => {
+    window.history.replaceState(null, "", `/${hash}`);
+    try {
+      await run();
+    } finally {
+      forgetSetupLink();
+      window.history.replaceState(null, "", "/");
+    }
+  };
+
+  it("fills the code and name, takes them out of the address, and sends the code only with the registration", async () => {
+    let sent: unknown;
+    server.use(http.post("*/auth/register/options", async ({ request }) => { sent = await request.json(); return HttpResponse.json({ options: { challenge: "c" } }); }),
+      http.post("*/auth/register/verify", () => HttpResponse.json({ registered: true, signed_in: true, user: "Ben Huffer" })));
+    await withHash(`#setup=${CODE}&name=Ben%20Huffer`, async () => {
+      const user = userEvent.setup();
+      await renderPage(<SignIn session={needsCode} passkeys={passkeys} />);
+      expect(window.location.hash).toBe("");
+      expect(window.location.href).not.toContain(CODE);
+      expect(screen.getByText(/Setup code filled in from this Mac\./)).toBeTruthy();
+      expect(screen.queryByRole("textbox", { name: "Setup code" })).toBeNull();
+      expect((screen.getByRole("textbox", { name: "Your name" }) as HTMLInputElement).value).toBe("Ben Huffer");
+      await user.click(screen.getByRole("button", { name: "Continue" }));
+      await waitFor(() => expect(sent).toEqual({ name: "Ben Huffer", setup_code: CODE }));
+    });
+  });
+
+  it("lets the person type a code instead", async () => {
+    await withHash(`#setup=${CODE}`, async () => {
+      const user = userEvent.setup();
+      await renderPage(<SignIn session={needsCode} passkeys={passkeys} />);
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Your name" }));
+      await user.click(screen.getByRole("button", { name: "Type it instead" }));
+      const field = screen.getByRole("textbox", { name: "Setup code" }) as HTMLInputElement;
+      expect(field.value).toBe("");
+      expect(document.activeElement).toBe(field);
+      expect(screen.queryByText(/filled in from this Mac/)).toBeNull();
+    });
+  });
+
+  it("only drops the code when this machine is already set up", async () => {
+    await withHash(`#setup=${CODE}`, async () => {
+      await renderPage(<SignIn session={{ registered: true, signed_in: false } as never} passkeys={passkeys} />);
+      expect(window.location.hash).toBe("");
+      expect(heldSetupLink()).toBeUndefined();
+      expect(screen.getByRole("heading", { name: "Sign in" })).toBeTruthy();
+    });
+  });
+});
+
+describe("first run inside the desktop window", () => {
+  const install = (open: () => Promise<boolean>) => {
+    (window as unknown as { controlrodDesktop?: unknown }).controlrodDesktop = { isDesktop: true, openSetupInBrowser: open };
+  };
+  afterEach(() => { delete (window as unknown as { controlrodDesktop?: unknown }).controlrodDesktop; });
+
+  it("offers one button that opens the browser, then waits", async () => {
+    const open = vi.fn(async () => true);
+    install(open);
+    const user = userEvent.setup();
+    await renderPage(<SignIn session={needsCode} passkeys={passkeys} />);
+    expect(screen.getByRole("heading", { name: "Set up Control Rod" })).toBeTruthy();
+    expect(screen.getByText("Creating your passkey needs your browser. It takes one Touch ID.")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Finish setup in your browser" }));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect((await screen.findByRole("status")).textContent).toBe("Waiting for you to finish in the browser…");
+    // The button stays, so the browser can be opened again.
+    expect(screen.getByRole("button", { name: "Finish setup in your browser" })).toBeTruthy();
+  });
+
+  it("says so when the browser could not be opened", async () => {
+    install(async () => false);
+    const user = userEvent.setup();
+    await renderPage(<SignIn session={needsCode} passkeys={passkeys} />);
+    await user.click(screen.getByRole("button", { name: "Finish setup in your browser" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^Could not open your browser\. Open http/);
   });
 });
 

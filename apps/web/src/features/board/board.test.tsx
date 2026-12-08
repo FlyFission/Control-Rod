@@ -1476,7 +1476,14 @@ describe("card quiet facts", () => {
     setup({ pre_check: preCheck("fail", 2) });
     await renderPage(<Page />);
     const card = await facts();
-    expect(within(card).getByLabelText("Checks").textContent).toBe("2 findings");
+    expect(within(card).getByLabelText("Checks").textContent).toBe("Checks failed, 2 findings");
+  });
+
+  it("keeps the outcome with a single finding, in the singular", async () => {
+    setup({ pre_check: preCheck("pass", 1) });
+    await renderPage(<Page />);
+    const card = await facts();
+    expect(within(card).getByLabelText("Checks").textContent).toBe("Checks passed, 1 finding");
   });
 
   it("says the checks passed when there are no findings", async () => {
@@ -1484,6 +1491,15 @@ describe("card quiet facts", () => {
     await renderPage(<Page />);
     const card = await facts();
     expect(within(card).getByLabelText("Checks").textContent).toBe("Checks passed");
+  });
+
+  it("shows only the branch when the work has no worktree folder", async () => {
+    setup({ runs: [{ ...authorRun, checkout: { ...checkout, path: "" } }] });
+    await renderPage(<Page />);
+    const card = await facts();
+    const where = within(card).getByLabelText("Where the work is");
+    expect(where.textContent).toBe("issues/124");
+    expect(where.querySelector(".bd-fact-folder")).toBeNull();
   });
 
   it("leaves out every fact whose data is not there", async () => {

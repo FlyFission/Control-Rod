@@ -35,7 +35,7 @@ export function cardFactsOf(view: PackageView | undefined, revision: number): Ca
   if (pre && pre.package_revision === revision) {
     const n = pre.findings.length;
     const outcome = pre.outcome === "pass" ? "passed" : pre.outcome === "fail" ? "failed" : "inconclusive";
-    out.checks = { text: n > 0 ? `${n} ${n === 1 ? "finding" : "findings"}` : `Checks ${outcome}` };
+    out.checks = { text: n > 0 ? `Checks ${outcome}, ${n} ${n === 1 ? "finding" : "findings"}` : `Checks ${outcome}` };
   }
   return out.where || out.checks ? out : undefined;
 }

@@ -68,13 +68,19 @@ func repo(t *testing.T, branch string, dirty bool) string {
 // with the given HOME and extra environment, feeds it script, and returns everything it printed.
 func shellSession(t *testing.T, shell, dir, home string, prompt bool, extraEnv []string, script string) string {
 	t.Helper()
+	return shellSessionAt(t, shell, dir, home, filepath.Join(t.TempDir(), "terminal-shell"), prompt, extraEnv, script)
+}
+
+// shellSessionAt is shellSession with the shim folder named by the caller.
+func shellSessionAt(t *testing.T, shell, dir, home, shimRoot string, prompt bool, extraEnv []string, script string) string {
+	t.Helper()
 	cmd, err := Command(shell, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd.Env = append([]string{"HOME=" + home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin", "TERM=xterm-256color", "LANG=en_US.UTF-8", "USER=tester"}, extraEnv...)
 	if prompt {
-		shimDir, err := PrepareCardPrompt(filepath.Join(t.TempDir(), "terminal-shell"))
+		shimDir, err := PrepareCardPrompt(shimRoot)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -528,4 +534,129 @@ func TestSlowGitDoesNotHoldThePrompt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Everything the system's shell files point inside the shim folder (the history file, macOS's shell-session
+// folder and files) must end up under the person's own folder. A scan of every parameter, so a variable a
+// newer macOS adds is caught as well; run with and without Terminal.app's session feature.
+func TestNoShellParameterPointsIntoTheShimFolderAndHistoryStaysWithThePerson(t *testing.T) {
+	scan := `for n in ${(k)parameters}; do
+  case ${parameters[$n]} in
+    scalar*) v=${(P)n} ;;
+    array*) v="${(j: :)${(@P)n}}" ;;
+    *) continue ;;
+  esac
+  [[ $n == _cr_* ]] && continue
+  [[ $v == *"$SHIMROOT"* ]] && print -r -- "@""@LEAK=$n=$v@@"
+done
+print -r -- "@@HISTFILE=$HISTFILE@@"
+print -r -- "@@SESSIONDIR=${SHELL_SESSION_DIR-unset}@@"
+echo cr_history_marker_42`
+	uuid := regexp.MustCompile(`[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}`)
+	cases := []struct {
+		name  string
+		env   []string
+		apple bool
+	}{
+		{"plain terminal", nil, false},
+		{"Terminal.app with its session feature", []string{"TERM_PROGRAM=Apple_Terminal", "TERM_SESSION_ID=11111111-2222-3333-4444-555555555555"}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			zsh := needShell(t, "zsh")
+			if c.apple {
+				if _, err := os.Stat("/etc/zshrc_Apple_Terminal"); err != nil {
+					t.Skip("no /etc/zshrc_Apple_Terminal on this system")
+				}
+			}
+			dir := repo(t, "main", false)
+			shimRoot := filepath.Join(t.TempDir(), "terminal-shell")
+			cardHome, plainHome := t.TempDir(), t.TempDir()
+			script := strings.ReplaceAll(scan, "$SHIMROOT", shimRoot)
+			card := shellSessionAt(t, zsh, dir, cardHome, shimRoot, true, c.env, script)
+			plain := shellSessionAt(t, zsh, dir, plainHome, "", false, c.env, strings.ReplaceAll(scan, "$SHIMROOT", "/nonexistent-shim"))
+			if strings.Contains(card, "@@LEAK=") {
+				t.Errorf("a parameter points inside the shim folder:\n%s", regexp.MustCompile(`@@LEAK=[^@]*@@`).FindAllString(card, -1))
+			}
+			norm := func(v, home string) string {
+				return uuid.ReplaceAllString(strings.ReplaceAll(v, home, "<home>"), "<uuid>")
+			}
+			if got, want := norm(shows(card, "HISTFILE"), cardHome), norm(shows(plain, "HISTFILE"), plainHome); got != want {
+				t.Errorf("HISTFILE %q, a plain shell has %q", got, want)
+			}
+			if got, want := norm(shows(card, "SESSIONDIR"), cardHome), norm(shows(plain, "SESSIONDIR"), plainHome); got != want {
+				t.Errorf("SHELL_SESSION_DIR %q, a plain shell has %q", got, want)
+			}
+			// The command typed lands in the person's own history (shared file or session file).
+			found := false
+			_ = filepath.Walk(cardHome, func(p string, info os.FileInfo, err error) error {
+				if err == nil && info.Mode().IsRegular() {
+					if b, _ := os.ReadFile(p); bytes.Contains(b, []byte("cr_history_marker_42")) {
+						found = true
+					}
+				}
+				return nil
+			})
+			if !found {
+				t.Errorf("the typed command is in none of the person's files under %s", cardHome)
+			}
+			// Nothing under the shim folder but the fixed files.
+			fixed := map[string]bool{}
+			for _, f := range shim {
+				fixed[filepath.Join(shimRoot, f.to)] = true
+			}
+			_ = filepath.Walk(shimRoot, func(p string, info os.FileInfo, err error) error {
+				if err == nil && !info.IsDir() && !fixed[p] {
+					t.Errorf("unexpected file under the shim folder: %s", p)
+				}
+				if err == nil && info.IsDir() && p != shimRoot && p != filepath.Join(shimRoot, "zsh") && p != filepath.Join(shimRoot, "bash") {
+					t.Errorf("unexpected folder under the shim folder: %s", p)
+				}
+				return nil
+			})
+			if c.apple {
+				if _, err := os.Stat(filepath.Join(cardHome, ".zsh_sessions")); err != nil {
+					t.Errorf("the session folder was not made under the person's home: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// bash's session feature is keyed off HOME, not ZDOTDIR; confirmed here rather than assumed.
+func TestBashSessionFilesStayWithThePerson(t *testing.T) {
+	bash := needShell(t, "bash")
+	if _, err := os.Stat("/etc/bashrc_Apple_Terminal"); err != nil {
+		t.Skip("no /etc/bashrc_Apple_Terminal on this system")
+	}
+	dir := repo(t, "main", false)
+	shimRoot := filepath.Join(t.TempDir(), "terminal-shell")
+	home := t.TempDir()
+	// A person with a .bash_profile that reads .bashrc, which is when the system's bashrc runs.
+	mustWrite(t, filepath.Join(home, ".bash_profile"), "[ -r /etc/bashrc ] && . /etc/bashrc\n")
+	env := []string{"TERM_PROGRAM=Apple_Terminal", "TERM_SESSION_ID=11111111-2222-3333-4444-555555555555"}
+	script := `for n in $(compgen -v); do v="${!n}"; case "$v" in *"SHIMROOT"*) echo "@""@LEAK=$n@@";; esac; done
+echo "@@SESSION=${SHELL_SESSION_DIR-unset}@@"
+echo cr_history_marker_42`
+	out := shellSessionAt(t, bash, dir, home, shimRoot, true, env, strings.ReplaceAll(script, "SHIMROOT", shimRoot))
+	if strings.Contains(out, "@@LEAK=") {
+		t.Errorf("a variable points inside the shim folder: %s", regexp.MustCompile(`@@LEAK=[^@]*@@`).FindAllString(out, -1))
+	}
+	var entries []string
+	_ = filepath.Walk(shimRoot, func(p string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() && !strings.HasSuffix(p, ".zsh") && !strings.HasSuffix(p, ".bash") {
+			entries = append(entries, p)
+		}
+		return nil
+	})
+	fixed := map[string]bool{}
+	for _, f := range shim {
+		fixed[filepath.Join(shimRoot, f.to)] = true
+	}
+	for _, p := range entries {
+		if !fixed[p] {
+			t.Errorf("unexpected file under the shim folder: %s", p)
+		}
+	}
+	t.Logf("bash session dir: %s", shows(out, "SESSION"))
 }

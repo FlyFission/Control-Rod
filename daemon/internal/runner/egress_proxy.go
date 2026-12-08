@@ -564,6 +564,7 @@ func (l EgressLedger) WireRecord(coverage, lane string) RunEgressWire {
 	for _, r := range l.Records {
 		port := r.Port
 		if port < 0 || port > 65535 {
+			// 0 is also a legal port: the true value is lost here, and the record is kept.
 			port = 0
 		}
 		out.Connections = append(out.Connections, EgressConnectionWire{

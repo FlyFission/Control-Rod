@@ -818,13 +818,100 @@ func TestEgressLocalOnlyLaneFailsClosedWhenTheFilterCannotStart(t *testing.T) {
 	t.Cleanup(func() { startEgressFilter = old })
 	api := newEgressAPI(t, nil)
 	d := egressDaemon(t, api.srv.URL)
-	job := egressJob("egress-nostart", "restricted", "echo ran > out/ran.txt\n"+egressDoneScript)
+	ran := filepath.Join(t.TempDir(), "ran")
+	job := egressJob("egress-nostart", "restricted", "echo ran > "+ran+"\n"+egressDoneScript)
 	comp := d.Execute(context.Background(), job)
 	if comp.Status != "failed" || !strings.Contains(comp.Error, "start author egress filter") {
 		t.Fatalf("status=%q err=%q", comp.Status, comp.Error)
 	}
-	if len(api.got()) != 0 {
-		t.Fatal("a run that never started sent an egress record")
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("the run started without its filter")
+	}
+	// The run reached the wiring step, so it has exactly one record: nothing was watched, so it
+	// says filter-off, lists nothing, and still names the lane.
+	posts := api.got()
+	if len(posts) != 1 {
+		t.Fatalf("posts = %d", len(posts))
+	}
+	b, rec := parseEgress(t, posts[0])
+	validateEgress(t, b.Egress)
+	if rec.Coverage != EgressCoverageFilterOff || rec.Lane != "restricted" || len(rec.Connections) != 0 || rec.NotItemised != 0 {
+		t.Fatalf("record = %+v", rec)
+	}
+}
+
+func TestEgressRunRefusedBeforeWiringSendsNoRecord(t *testing.T) {
+	t.Setenv("CONTROLROD_EGRESS_FILTER", "1")
+	api := newEgressAPI(t, nil)
+	d := egressDaemon(t, api.srv.URL)
+	job := egressJob("egress-early", "public", egressDoneScript)
+	job.Run.Runtime.Provider = "claude" // not among this daemon's runtimes: refused at once
+	comp := d.Execute(context.Background(), job)
+	if comp.Status != "failed" || !strings.Contains(comp.Error, "not available") {
+		t.Fatalf("status=%q err=%q", comp.Status, comp.Error)
+	}
+	if n := len(api.got()); n != 0 {
+		t.Fatalf("a run refused before the filter step sent %d records", n)
+	}
+}
+
+func TestEgressRunFailingAfterWiringBeforeTheProcessStartsSendsOneRecord(t *testing.T) {
+	t.Setenv("CONTROLROD_EGRESS_FILTER", "1")
+	api := newEgressAPI(t, nil)
+	d := egressDaemon(t, api.srv.URL)
+	ran := filepath.Join(t.TempDir(), "ran")
+	job := egressJob("egress-prestart", "internal", "echo ran > "+ran+"\n"+egressDoneScript)
+	// The run is stopped just after its filter starts, so the pre-start check refuses the launch.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	old := startEgressFilter
+	startEgressFilter = func(hosts []string) (*EgressFilter, error) {
+		ef, err := old(hosts)
+		cancel()
+		return ef, err
+	}
+	t.Cleanup(func() { startEgressFilter = old })
+	comp := d.Execute(ctx, job)
+	if comp.Status == "succeeded" {
+		t.Fatalf("status=%q err=%q", comp.Status, comp.Error)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("the process started")
+	}
+	posts := api.got()
+	if len(posts) != 1 {
+		t.Fatalf("status=%q err=%q posts=%d", comp.Status, comp.Error, len(posts))
+	}
+	b, rec := parseEgress(t, posts[0])
+	validateEgress(t, b.Egress)
+	if rec.Coverage != EgressCoverageProxyHonouring || len(rec.Connections) != 0 || rec.Lane != "internal" {
+		t.Fatalf("record = %+v", rec)
+	}
+}
+
+func TestEgressSendIsRetriedAfterARateLimit(t *testing.T) {
+	t.Setenv("CONTROLROD_EGRESS_FILTER", "1")
+	fastEgressRetries(t)
+	api := newEgressAPI(t, func(n int) (int, string) {
+		if n == 1 {
+			return 429, "slow down"
+		}
+		return 200, `{"stop":false,"lease_expires_at":"2099-01-01T00:00:00Z"}`
+	})
+	d := egressDaemon(t, api.srv.URL)
+	comp := d.Execute(context.Background(), egressJob("egress-429", "public", egressDoneScript))
+	if comp.Status != "succeeded" || len(api.got()) != 2 {
+		t.Fatalf("status=%q err=%q posts=%d", comp.Status, comp.Error, len(api.got()))
+	}
+}
+
+func TestEgressSendWithNoControlPlaneIsASendFailure(t *testing.T) {
+	t.Setenv("CONTROLROD_EGRESS_FILTER", "1")
+	fastEgressRetries(t)
+	d := egressDaemon(t, "")
+	comp := d.Execute(context.Background(), egressJob("egress-noapi", "public", egressDoneScript))
+	if comp.Status != "failed" || !strings.Contains(comp.Error, "could not be delivered") {
+		t.Fatalf("status=%q err=%q", comp.Status, comp.Error)
 	}
 }
 

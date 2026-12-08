@@ -1188,6 +1188,10 @@ func egressFilterEnabled(runtime string) bool {
 
 // laneLocalOnly is the data lane whose work stays on this computer: the control plane admits it
 // only to runtimes that make no outbound connection (disclosure.ts, LANE_RUNTIMES).
+//
+// By decision this is the restricted lane only. services/api/src/disclosure.ts admits the
+// proprietary and client-confidential lanes to local runtimes too; they are not refused outright
+// here. A package with no readable lane is read as restricted.
 const laneLocalOnly = "restricted"
 
 // packageLane reads the data lane the claim carried for the package. A package with no readable
@@ -1244,11 +1248,6 @@ var egressSendWaits = []time.Duration{time.Second, 3 * time.Second}
 // from one already kept) or the end of the tries stops it. There is no outbox: a record that is
 // not delivered is lost, so the caller fails the run.
 func (d *Daemon) sendEgress(ctx context.Context, job *Job, rec RunEgressWire) error {
-	if d.cfg.API == "" {
-		// A daemon with no control plane to talk to (a test harness calling execute directly) has
-		// nowhere to send it; a real one cannot claim a job without an API.
-		return nil
-	}
 	body := struct {
 		LogBatch
 		Egress RunEgressWire `json:"egress"`
@@ -1283,8 +1282,10 @@ func (d *Daemon) postEgress(ctx context.Context, path string, body any) (permane
 		return false, nil
 	}
 	err = statusError(path, resp)
-	// A server error may pass; every other answer is the control plane's final word.
-	return resp.StatusCode < 500, err
+	// A server error, a timeout or a rate limit may pass; every other answer is the control
+	// plane's final word.
+	retryable := resp.StatusCode >= 500 || resp.StatusCode == 408 || resp.StatusCode == 429
+	return !retryable, err
 }
 
 func (b *logBuffer) normalize(line string, now time.Time) []Event {
@@ -2075,8 +2076,7 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 			launched = &verified.Digest
 		}
 	}
-	// An author run with a command has its connections recorded, filter or no filter: with the
-	// filter off the record says so, so the absence is on the chain.
+	// Whether this run sends an egress record is decided below, at the wiring step.
 	var (
 		ef           *EgressFilter
 		egressLane   = packageLane(job.Package)
@@ -2087,7 +2087,14 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		if ef != nil {
 			defer ef.Close()
 		}
-		egressRecord = err == nil && job.Run.Role == "author" && cmd != nil && !ws.Checker
+		// The rule: an author run sends an egress record if and only if it reached this step, whether
+		// the filter started, was switched off, or could not start. A run refused or failed before
+		// it (runtime unavailable, policy, preflight or checkout refusal) never reached the point
+		// where anything could connect and sends none. A run with no command (cmd is nil: a
+		// routine inside the daemon) has no process to watch and sends none either. With no filter
+		// the record says filter-off and lists nothing: the only coverage value that is true when
+		// nothing was watched.
+		egressRecord = job.Run.Role == "author" && ws != nil && !ws.Checker && cmd != nil
 	}
 	var (
 		deliverableBefore string

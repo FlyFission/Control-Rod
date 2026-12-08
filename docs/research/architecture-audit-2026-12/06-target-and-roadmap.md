@@ -228,5 +228,5 @@ These are the places the code cannot settle a question and I did not choose.
 ## Not done
 
 - No item was built, tested or estimated by a person. Effort is by the README scale and my reading.
-- I did not read the six pull requests. If one closes a finding, the finding stays listed here until the pull request merges and the code is read again.
+- I did not read the seven pull requests. If one closes a finding, the finding stays listed here until the pull request merges and the code is read again.
 - No test was run. Every "before" test is a proposal and may behave differently from what a reading predicts.

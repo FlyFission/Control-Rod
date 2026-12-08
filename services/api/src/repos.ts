@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { freezeWorkspace } from "./outfall.js";
@@ -1763,7 +1763,13 @@ async function materializeBranch(ctx: MaterializeContext): Promise<string> {
  */
 async function clearStaleWorktreeRegistration(ctx: MaterializeContext, targetDir: string): Promise<void> {
   const listing = await git(["worktree", "list", "--porcelain"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
-  const entry = listing.split(/\n\s*\n/).find((block) => block.split("\n")[0] === `worktree ${targetDir}`);
+  // The folder is gone, so resolve its parent and re-join the last part (/var vs /private/var, linked roots).
+  const canonical = (p: string) => join(canonicalPathOrResolve(dirname(p)), basename(p));
+  const wanted = canonical(targetDir);
+  const entry = listing.split(/\n\s*\n/).find((block) => {
+    const first = block.split("\n")[0] ?? "";
+    return first.startsWith("worktree ") && canonical(first.slice("worktree ".length)) === wanted;
+  });
   if (!entry) return;
   if (/^locked/m.test(entry)) {
     throw new Refusal(

@@ -835,6 +835,34 @@ if (args[0] === "repo" && args[1] === "clone") {
         });
       });
 
+      it("repairs a deleted worktree when the workspace root sits under a symlinked parent", async () => {
+        // Like ~/dev linking to an external drive: HOME and the root are reached through a link above them.
+        const real = join(tempHome, "projects");
+        const base = join(real, "wt");
+        gitInitRepo(base);
+        const link = `${tempHome}-link`;
+        symlinkSync(tempHome, link);
+        process.env.HOME = link;
+        process.env.CONTROLROD_WORKSPACE_ROOT = join(link, "projects");
+        await withTestApp(async (app) => {
+          const a = await post(app, "feat/a");
+          const b = await post(app, "feat/b");
+          expect(a.statusCode, a.body).toBe(200);
+          expect(b.statusCode, b.body).toBe(200);
+          const dirA = a.json().local_path as string;
+          rmSync(join(real, ".worktrees", "wt", "feat-a"), { recursive: true, force: true });
+          expect(listing(base)).toContain("prunable");
+
+          const again = await post(app, "feat/a");
+          expect(again.statusCode, again.body).toBe(200);
+          expect(again.json().local_path).toBe(dirA);
+          expect(readFileSync(join(real, ".worktrees", "wt", "feat-a", "README.md"), "utf8")).toBe("# test\n");
+          const after = listing(base);
+          expect(after).toContain(join(real, ".worktrees", "wt", "feat-b"));
+          expect(after).not.toContain("prunable");
+        });
+      });
+
       it("refuses a locked stale registration in plain words and deletes nothing", async () => {
         const ws = join(tempHome, "projects");
         const base = join(ws, "wt");
@@ -847,10 +875,14 @@ if (args[0] === "repo" && args[1] === "clone") {
           const before = listing(base);
 
           const again = await post(app, "feat/a");
-          expect(again.statusCode).toBeGreaterThanOrEqual(400);
-          expect(again.json().message).toMatch(/locked/i);
-          expect(again.json().message).not.toContain("Command failed");
+          expect(again.statusCode).toBe(409);
+          expect(again.json().code).toBe("workspace-exists");
+          expect(again.json().message).toBe(
+            `Git has ${dirA} registered as a locked worktree whose folder is gone. Unlock it with "git worktree unlock", or use another branch name.`,
+          );
           expect(listing(base)).toBe(before);
+          expect(listing(base)).toContain(`worktree ${dirA}`);
+          expect(listing(base)).toMatch(/^locked/m);
           expect(existsSync(join(base, ".git", "worktrees", "feat-a"))).toBe(true);
         });
       });

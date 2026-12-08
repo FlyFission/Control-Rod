@@ -2733,6 +2733,45 @@
 .bd-chip-empty {
   margin: 6px 4px 2px;
 }
+.bd-chip-label {
+  color: var(--muted);
+  font-size: var(--fs-label);
+}
+.bd-chip-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 4px 8px;
+}
+.bd-chip-group {
+  margin: 8px 8px 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: var(--fs-label);
+}
+.bd-chip-group-line {
+  margin: 0 8px 4px;
+}
+.bd-chip-opt-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bd-chip-opt-name {
+  font-size: var(--fs-small);
+  font-weight: 500;
+  color: var(--text);
+}
+.bd-chip-opt-now {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.bd-chip-foot {
+  margin: 6px 4px 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-2);
+}
 @media (max-width: 640px) {
   .bd-prompt-row {
     flex-wrap: wrap;

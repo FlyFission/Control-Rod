@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { describe, expect, it } from "vitest";
 import { type EventRecord, eventDigest } from "../src/events.js";
 import { digest } from "../src/kernel.js";
 import { type InclusionBundle, keyDigest, sealChallenge, sealSubject } from "../src/seals.js";
+import { CONNECTION_FIELDS, EGRESS_FIELDS, EGRESS_REQUIRED } from "../src/verify-egress.js";
 import { parseVerifyCliArgs, verifyBundleText } from "../src/verify-bundle.js";
 
 /** The offline bundle check behind `pnpm cr verify` (docs/auditing.md). The sealed case is in seals.test.ts. */
@@ -320,5 +322,83 @@ describe("pnpm cr verify --trusted-key", () => {
     for (const bad of [[], ["abc"], ["=" + d], [`a b=${d}`], ["g".repeat(64)]]) {
       expect(parseVerifyCliArgs(["--trusted-key", ...bad]).error).toMatch(/--trusted-key requires/);
     }
+  });
+});
+
+describe("pnpm cr verify: egress records", () => {
+  const conn = (host: string, extra: Json = {}) => ({ host, port: 443, decision: "allowed", bytes_sent: 1, bytes_received: 2, started_at: "2026-11-21T00:00:00.000Z", end: "completed", ...extra });
+  const egress = (extra: Json = {}): Json => ({ package: "WP-1", role: "author", coverage: "only-proxy-honouring-programs", lane: "internal", not_itemised: 0,
+    connections: [conn("a.example.com"), conn("b.example.com", { decision: "refused", end: "refused" }), conn("c.example.com")], ...extra });
+  const withEgress = (data: Json, more: Json[] = []) => {
+    const seg = chain([{ type: "package.created", subject: "WP-1" }, { type: "run.queued", subject: "R-1", data: { package: "WP-1" } },
+      { type: "run.egress", subject: "R-1", data }, ...more.map((d) => ({ type: "run.egress", subject: "R-1", data: d }))]);
+    return { package_id: "WP-1", segment: seg, seal: null, head: { seq: seg.length, digest: seg.at(-1)!.digest.value }, witnessed: false, statement: "Local chain, not witnessed" };
+  };
+  const run = (b: unknown) => verifyBundleText(JSON.stringify(b));
+
+  it("passes a good record and prints one line with the counts and the coverage wording", async () => {
+    const r = await run(withEgress(egress({ not_itemised: 4 })));
+    expect(r.code).toBe(0);
+    const line = r.lines.find((l) => l.includes("Egress of run R-1"))!;
+    expect(line).toContain("2 allowed, 1 refused, 4 not itemised; lane internal; covers only programs that honour the proxy settings, so it is not every byte that left the machine.");
+  });
+
+  it("names both lanes when they differ, and says nothing was watched when the filter was off", async () => {
+    expect((await run(withEgress(egress({ package_lane: "restricted" })))).lines.join("\n")).toContain("lane internal (daemon), package lane restricted;");
+    expect((await run(withEgress(egress({ package_lane: "internal" })))).lines.join("\n")).toContain("; lane internal;");
+    const off = await run(withEgress(egress({ coverage: "filter-off", connections: [] })));
+    expect(off.code).toBe(0);
+    expect(off.lines.join("\n")).toContain("0 allowed, 0 refused; lane internal; the filter was off, so nothing was watched.");
+  });
+
+  it("prints no egress line for a run with no record", async () => {
+    const r = await verifyBundleText(JSON.stringify(bundle));
+    expect(r.code).toBe(0);
+    expect(r.lines.join("\n")).not.toContain("Egress");
+  });
+
+  it("fails a record edited after it was chained", async () => {
+    const b = withEgress(egress());
+    b.segment[2]!.data!.connections[0].host = "evil.example.com";
+    const r = await run(b);
+    expect(r.code).toBe(1);
+    expect(r.lines[0]).toContain("FAIL");
+  });
+
+  it("fails a record outside the contract, naming the run and the field", async () => {
+    const extra = await run(withEgress(egress({ body: "secret" })));
+    expect(extra.code).toBe(1);
+    expect(extra.lines[0]).toContain('egress record of run R-1');
+    expect(extra.lines[0]).toContain('field "body"');
+    const inConn = await run(withEgress(egress({ connections: [conn("a.example.com", { path: "/v1/secret?token=1" })] })));
+    expect(inConn.code).toBe(1);
+    expect(inConn.lines[0]).toContain('connection 1 carries a field "path"');
+    for (const bad of [egress({ coverage: "everything" }), egress({ lane: "secret" }), egress({ not_itemised: -1 }), egress({ connections: "none" }),
+      egress({ connections: [conn("Has Space")] }), egress({ connections: [conn("a.example.com", { port: 70000 })] }), egress({ connections: [conn("a.example.com", { end: "vanished" })] }),
+      egress({ role: "checker" }), { ...egress(), connections: undefined }]) {
+      expect((await run(withEgress(bad))).code, JSON.stringify(bad)).toBe(1);
+    }
+  });
+
+  it("fails a second record for the same run", async () => {
+    const r = await run(withEgress(egress(), [egress()]));
+    expect(r.code).toBe(1);
+    expect(r.lines[0]).toContain("more than one egress record");
+  });
+
+  it("knows every field the generated schema defines, so the two cannot drift", () => {
+    const dir = new URL("../../../spec/generated/json-schema/", import.meta.url);
+    const load = (n: string): any => JSON.parse(readFileSync(new URL(n, dir), "utf8"));
+    const event = load("RunEgressEvent.json");
+    expect(Object.keys(event.properties).sort()).toEqual([...EGRESS_FIELDS].sort());
+    expect([...event.required].sort()).toEqual([...EGRESS_REQUIRED].sort());
+    expect(Object.keys(load("EgressConnection.json").properties).sort()).toEqual([...CONNECTION_FIELDS].sort());
+    expect(load("EgressConnection.json").required.sort()).toEqual([...CONNECTION_FIELDS].sort());
+    // Values too: the enums the hand check lists.
+    const names = (p: any) => p.anyOf.map((x: any) => x.const).sort();
+    expect(names(event.properties.coverage)).toEqual(["filter-off", "only-proxy-honouring-programs"]);
+    expect(names(load("EgressConnection.json").properties.end)).toEqual(["completed", "error", "filter_stopped", "idle_timeout", "refused", "upstream_failed"]);
+    expect(names(load("EgressConnection.json").properties.decision)).toEqual(["allowed", "refused"]);
+    expect([...load("DataLane.json").enum].sort()).toEqual(["client-confidential", "internal", "proprietary", "public", "restricted"]);
   });
 });

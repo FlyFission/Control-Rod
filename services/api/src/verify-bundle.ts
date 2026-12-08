@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkBundleReceiptBinding, type ReceiptBindingExpectation } from "./pr-receipt.js";
 import { type InclusionBundle, NOT_WITNESSED, type WindowBundle, keyDigest, verifyInclusion, verifyWindow } from "./seals.js";
+import { checkEgress } from "./verify-egress.js";
 import { evidenceRecordDir, isEvidenceRecordArg, verifyEvidenceRecord } from "./verify-evidence.js";
 
 /**
@@ -115,11 +116,15 @@ export async function verifyBundleText(text: string, opts?: VerifyBundleOptions)
     if (problem) return { code: 1, lines: [`FAIL  ${name}: ${problem}.`] };
   }
 
+  const egress = checkEgress(b.segment, check.events);
+  if (egress.problem) return { code: 1, lines: [`FAIL  ${name}: ${egress.problem}.`] };
+
   const n = check.events.length;
   const lines = [
     `OK    ${name}: ${n} ${n === 1 ? "entry" : "entries"} (${check.events.join(", ")}) ${n === 1 ? "recomputes and links" : "recompute and link"} through the chain from entry 1 to entry ${b.segment.at(-1)!.seq}.`,
   ];
   if (bindingLine) lines.push(`      ${bindingLine}`);
+  lines.push(...egress.lines);
   if (check.authenticated) {
     const s = b.seal.payload;
     lines.push(

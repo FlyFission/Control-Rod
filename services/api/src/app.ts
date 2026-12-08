@@ -115,6 +115,7 @@ import {
 import { notifySignOff } from "./sign-off-status.js";
 import { activeRuns, activeRunSummaries, requireOwnedRun, runDetail, runEvents, runLogLines, type RunEventQuery } from "./run-reads.js";
 import { runOutputPreview, runOutputs } from "./run-outputs.js";
+import { runWorkspaceFile } from "./run-file.js";
 import type { updateNoticeFor } from "./update-notice.js";
 
 export const VERSION = "0.1.0";
@@ -726,6 +727,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/log", async (req) => {
     const caller = await callerFor(db, await person(req));
     return { lines: await runLogLines(db, caller.orgId, req.params.id, req.params.runId) };
+  });
+  app.get<{ Params: { id: string; runId: string }; Querystring: { path?: string } }>("/packages/:id/runs/:runId/workspace-file", async (req, reply) => {
+    const caller = await callerFor(db, await person(req));
+    reply.header("cache-control", "private, no-store");
+    return runWorkspaceFile(db, caller.orgId, req.params.id, req.params.runId, req.query.path);
   });
 
   interface DecisionBody {

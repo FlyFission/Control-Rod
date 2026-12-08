@@ -248,6 +248,11 @@ export const api = {
     call<{ events: { seq: number; event: NormalizedEvent }[] }>("GET", `/packages/${enc(id)}/runs/${enc(runId)}/events${after > 0 ? `?after=${after}` : ""}`),
   runLog: (id: string, runId: string) =>
     call<{ lines: string[] }>("GET", `/packages/${enc(id)}/runs/${enc(runId)}/log`),
+  runWorkspaceFile: (id: string, runId: string, path: string) =>
+    call<{ path: string; content: string; line_count: number }>(
+      "GET",
+      `/packages/${enc(id)}/runs/${enc(runId)}/workspace-file?path=${enc(path)}`,
+    ),
   stopRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/stop`),
   overrideOptions: (id: string, runId: string, reason: string) =>
     call<{ subject_digest: Digest; options: Record<string, unknown> }>(

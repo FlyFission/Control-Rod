@@ -14,6 +14,8 @@ import { LogBody, LogViewer } from "./LogViewer.js";
 import { rememberRun } from "../lib/runPreferences.js";
 import { sessionIdentity } from "../lib/session.js";
 import { usePanelScreen, type PanelScreen } from "./PanelScreen.js";
+import { parseFileRefs } from "../lib/fileRef.js";
+import { workspaceFileScreen } from "./WorkspaceFileViewer.js";
 
 export function runState(run: Run): StateKind {
   switch (run.status) {
@@ -253,6 +255,41 @@ function RunError({ raw }: { raw: string }) {
   );
 }
 
+/** The inline run log preview: last 400 lines, with file:line references rendered as buttons. */
+function InlineLog({ lines, label, onOpenFile }: { lines: readonly string[]; label: string; onOpenFile?: (path: string, line: number) => void }) {
+  if (lines.length === 0) return <pre className="log" aria-label={label}>No log lines yet.</pre>;
+  const tail = lines.slice(-400);
+  if (!onOpenFile) return <pre className="log" aria-label={label}>{tail.join("\n")}</pre>;
+  return (
+    <pre className="log" aria-label={label}>
+      {tail.map((line, i) => {
+        const segments = parseFileRefs(line);
+        const hasRefs = segments.some((s) => s.kind === "ref");
+        return (
+          <span key={i}>
+            {i > 0 && "\n"}
+            {hasRefs ? segments.map((seg, j) =>
+              seg.kind === "ref" ? (
+                <button
+                  key={j}
+                  type="button"
+                  className="log-file-ref"
+                  onClick={() => onOpenFile(seg.ref.path, seg.ref.line)}
+                  aria-label={`Open ${seg.ref.path} at line ${seg.ref.line}`}
+                >
+                  {seg.text}
+                </button>
+              ) : (
+                <span key={j}>{seg.text}</span>
+              )
+            ) : line}
+          </span>
+        );
+      })}
+    </pre>
+  );
+}
+
 export function RunCard({ packageId, run, passkeys = browserPasskeys, readOnly = false, focused = false }: { packageId: string; run: Run; passkeys?: Passkeys; readOnly?: boolean; focused?: boolean }) {
   const live = run.status === "running" || run.status === "queued";
   const needsAttention = canRequeue(run) || outcomeUnknown(run) || isIndependenceHold(run);
@@ -275,7 +312,7 @@ export function RunCard({ packageId, run, passkeys = browserPasskeys, readOnly =
   const logTitle = runLogTitle(run);
   function openFull() {
     // In a card's side panel the log opens over the card at the panel's full size; on a page, as a modal.
-    if (openScreen) openScreen(runLogScreen(packageId, run));
+    if (openScreen) openScreen(runLogScreen(packageId, run, openScreen));
     else setFull(true);
   }
   return (
@@ -356,9 +393,11 @@ export function RunCard({ packageId, run, passkeys = browserPasskeys, readOnly =
             onClose={() => setFull(false)}
           />
         )}
-        <pre className="log" aria-label={`${ROLE_LABEL[run.role]} log`}>
-          {lines.length === 0 ? "No log lines yet." : lines.slice(-400).join("\n")}
-        </pre>
+        <InlineLog
+          lines={lines}
+          label={`${ROLE_LABEL[run.role]} log`}
+          {...(openScreen ? { onOpenFile: (path: string, line: number) => openScreen(workspaceFileScreen(packageId, run.id, path, line)) } : {})}
+        />
       </div>
     </details>
   );
@@ -367,16 +406,16 @@ export function RunCard({ packageId, run, passkeys = browserPasskeys, readOnly =
 export const runLogTitle = (run: Run) => `${ROLE_LABEL[run.role]} log, round ${run.round}`;
 
 /** A run's full log at the side panel's full size, over its card. */
-export function runLogScreen(packageId: string, run: Run): PanelScreen {
+export function runLogScreen(packageId: string, run: Run, openFile?: (s: PanelScreen) => void): PanelScreen {
   const title = runLogTitle(run);
-  return { key: `log:${run.id}`, title, body: <LiveLog packageId={packageId} run={run} title={title} /> };
+  return { key: `log:${run.id}`, title, body: <LiveLog packageId={packageId} run={run} title={title} {...(openFile ? { openFile } : {})} /> };
 }
 
 /**
  * The full log in the side panel. It reads the same query as the run's card, so it keeps updating
  * while the run is live, and it stays live after the card's own section is folded.
  */
-function LiveLog({ packageId, run: opened, title }: { packageId: string; run: Run; title: string }) {
+function LiveLog({ packageId, run: opened, title, openFile }: { packageId: string; run: Run; title: string; openFile?: (s: PanelScreen) => void }) {
   // The run as the card's own read has it now, so the status line follows it after it finishes.
   const view = useQuery({ queryKey: ["package", packageId], queryFn: () => api.packageView(packageId) });
   const run = view.data?.runs?.find((r) => r.id === opened.id) ?? opened;
@@ -392,5 +431,8 @@ function LiveLog({ packageId, run: opened, title }: { packageId: string; run: Ru
     queryFn: () => api.runLog(packageId, run.id),
     refetchInterval: () => (live && isVisible() ? 2000 : false),
   });
-  return <LogBody title={title} summary={run.error !== undefined ? <RunError raw={run.error} /> : <p>{runStatusText(run)}</p>} lines={log.data?.lines ?? []} live={live} />;
+  const onOpenFile = openFile
+    ? (path: string, line: number) => openFile(workspaceFileScreen(packageId, run.id, path, line))
+    : undefined;
+  return <LogBody title={title} summary={run.error !== undefined ? <RunError raw={run.error} /> : <p>{runStatusText(run)}</p>} lines={log.data?.lines ?? []} live={live} {...(onOpenFile ? { onOpenFile } : {})} />;
 }

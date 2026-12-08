@@ -174,7 +174,7 @@ export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = tru
     const r = q.data?.runs?.find((x) => x.id === openRunLog);
     if (!r) return;
     runLogDone.current = `${packageId}:${openRunLog}`;
-    setScreenFor({ packageId, screen: runLogScreen(packageId, r) });
+    setScreenFor({ packageId, screen: runLogScreen(packageId, r, openScreen) });
   }, [openRunLog, packageId, q.data]);
 
   return (

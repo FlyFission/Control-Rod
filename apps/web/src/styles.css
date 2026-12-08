@@ -2739,6 +2739,55 @@ select {
 .log-viewer-lines li[data-problem] {
   color: var(--stuck);
 }
+.log-viewer-lines li[data-target-line] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  outline-offset: -1px;
+}
+
+/* File:line reference links inside log output. A button so it is keyboard-reachable. */
+.log-file-ref {
+  display: inline;
+  font: inherit;
+  color: var(--accent);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.log-file-ref:hover {
+  opacity: 0.8;
+}
+.log-file-ref:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* Workspace file viewer panel (WorkspaceFileViewer.tsx) */
+.workspace-file-viewer {
+  overflow: auto;
+  flex: 1;
+}
+.workspace-file-lines {
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  line-height: var(--lh-mono);
+  white-space: pre;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding-left: 5ch;
+}
+.workspace-file-lines li::marker {
+  color: var(--muted);
+}
+.workspace-file-lines li[data-target-line] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  outline-offset: -1px;
+}
 
 /* ---- File viewers (components/viewers/) ---- */
 .code-view {

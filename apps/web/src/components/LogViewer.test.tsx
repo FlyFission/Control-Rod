@@ -92,6 +92,57 @@ describe("StoryLine bounded text and lazy expand", () => {
   });
 });
 
+describe("LogBody file:line reference links", () => {
+  it("renders a file:line reference as a keyboard-reachable button with accessible name", () => {
+    render(<LogBody title="Test log" summary="ok" lines={["error in src/app.ts:42 here"]} onOpenFile={() => {}} />);
+    const btn = screen.getByRole("button", { name: /Open src\/app\.ts at line 42/ });
+    expect(btn).toBeTruthy();
+    expect(btn.textContent).toBe("src/app.ts:42");
+  });
+
+  it("calls onOpenFile with path and line when clicked", async () => {
+    const onOpenFile = vi.fn();
+    render(<LogBody title="Log" summary="ok" lines={["src/main.rs:7:3 syntax error"]} onOpenFile={onOpenFile} />);
+    await userEvent.click(screen.getByRole("button", { name: /Open src\/main\.rs at line 7/ }));
+    expect(onOpenFile).toHaveBeenCalledWith("src/main.rs", 7);
+  });
+
+  it("activates with Enter (keyboard navigation)", async () => {
+    const onOpenFile = vi.fn();
+    render(<LogBody title="Log" summary="ok" lines={["see src/app.ts:10"]} onOpenFile={onOpenFile} />);
+    const btn = screen.getByRole("button", { name: /Open src\/app\.ts at line 10/ });
+    btn.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(onOpenFile).toHaveBeenCalledWith("src/app.ts", 10);
+  });
+
+  it("does not render a button when onOpenFile is not provided", () => {
+    render(<LogBody title="Log" summary="ok" lines={["src/app.ts:42 error"]} />);
+    expect(screen.queryByRole("button", { name: /Open/ })).toBeNull();
+  });
+
+  it("renders surrounding text unchanged", () => {
+    render(<LogBody title="Log" summary="ok" lines={["before src/app.ts:1 after"]} onOpenFile={() => {}} />);
+    const item = screen.getByRole("listitem");
+    expect(item.textContent).toBe("before src/app.ts:1 after");
+  });
+
+  it("does not linkify a URL like http://host:8080", () => {
+    render(<LogBody title="Log" summary="ok" lines={["connect to http://host:8080 now"]} onOpenFile={() => {}} />);
+    expect(screen.queryByRole("button", { name: /Open/ })).toBeNull();
+  });
+
+  it("does not linkify a timestamp like 12:30:45", () => {
+    render(<LogBody title="Log" summary="ok" lines={["started at 12:30:45"]} onOpenFile={() => {}} />);
+    expect(screen.queryByRole("button", { name: /Open/ })).toBeNull();
+  });
+
+  it("does not linkify a bare word with a colon", () => {
+    render(<LogBody title="Log" summary="ok" lines={["key: value"]} onOpenFile={() => {}} />);
+    expect(screen.queryByRole("button", { name: /Open/ })).toBeNull();
+  });
+});
+
 describe("isNearBottom threshold", () => {
   it("returns true within 96px of bottom and false when scrolled 300px above bottom", () => {
     const el = document.createElement("div");

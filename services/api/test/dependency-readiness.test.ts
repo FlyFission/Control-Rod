@@ -99,11 +99,28 @@ describe("a package that depends on a package that is not accepted", () => {
 });
 
 describe("acceptance and dependencies", () => {
+  it("lets a package be accepted through the API while the package it depends on is not accepted", async () => {
+    // B is in verification and A is only released (the previous test). B's check runs and passes, and a
+    // person's signed accept is allowed: the accept route does not read the dependency table.
+    expect(await status("WP-DEP-B")).toBe("in-verification");
+    expect(await status("WP-DEP-A")).toBe("released");
+    const job = await asDaemon("/runner/claim", { runtimes: ["codex"] });
+    expect(job.statusCode, job.body).toBe(200);
+    expect(job.json().run).toMatchObject({ package_id: "WP-DEP-B", role: "pre-check" });
+    claims.set(job.json().run.id, job.json().claim.token);
+    const checked = await asDaemon(`/runner/runs/${job.json().run.id}/complete`, { status: "succeeded", outputs: [], verification: { outcome: "pass", findings: [] } });
+    expect(checked.statusCode, checked.body).toBe(200);
+    const accepted = await decide("WP-DEP-B", "accept");
+    expect(accepted.statusCode, accepted.body).toBe(201);
+    expect(await status("WP-DEP-B")).toBe("accepted");
+    expect(await status("WP-DEP-A")).toBe("released");
+  });
+
   it("(kernel level only, not through the API route) lets the kernel allow an accept with no dependency information at all: the request has no field for it", async () => {
     // The kernel (the one place that decides whether a decision is allowed) is given only the
     // package's status, the actor, the pre-check outcome and the signature checks. Nothing about
-    // package_dependencies reaches it, and dependenciesReady is called only by dispatch and by the
-    // job's input lists in work.ts, so acceptance is not gated on what a package depends on.
+    // package_dependencies reaches it, and dependenciesReady is called by dispatch, by the job's input
+    // lists and by the marking references in work.ts (about line 342), none of them a decision, so acceptance is not gated on what a package depends on.
     const { decide: kernelDecide } = await import("../src/kernel.js");
     const out = kernelDecide({ status: "in-verification", action: "accept", actor_kind: "human", actor_id: "owner", pre_check: "pass", assertion_verified: true, digest_matches: true });
     expect(out).toMatchObject({ allowed: true, next: "accepted" });

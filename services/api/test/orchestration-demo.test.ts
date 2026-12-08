@@ -86,7 +86,7 @@ const view = async (id: string) => (await asOwner("GET", `/packages/${id}`)).jso
 const office = async () => ((await asOwner("GET", "/office")).json() as { package_id: string; kind: string }[]);
 /** The signed decisions the API shows for a package, from GET /packages/:id: kind, who signed, and which revision. */
 const decisions = async (id: string) =>
-  ((await view(id)).decisions as { kind: string; actor: { kind: string; id: string }; package_revision: number; assertion?: unknown }[]);
+  ((await view(id)).decisions as { kind: string; actor: { kind: string; id: string }; package_revision: number; assertion?: { credential_id: string; signature: string }; signing_policy?: unknown }[]);
 const kinds = async (id: string) => (await decisions(id)).map((d) => d.kind).sort();
 /** A person's decision that the package's state does not allow is refused with 409 and the given code, and the package does not change. */
 async function expectRefused(id: string, kind: "release" | "accept", code = "wrong-state") {
@@ -187,7 +187,7 @@ describe("a project of three packages, one dependent, with a person at each chec
     const accepted = await decide(C, "accept");
     expect(accepted.statusCode, accepted.body).toBe(201);
     expect(await status(C)).toBe("accepted");
-    expect(await decisions(C)).toContainEqual(expect.objectContaining({ kind: "accept", package_revision: 0, actor: expect.objectContaining({ kind: "human" }), assertion: expect.anything() }));
+    expect(await decisions(C)).toContainEqual(expect.objectContaining({ kind: "accept", package_revision: 0, actor: expect.objectContaining({ kind: "human" }), assertion: expect.objectContaining({ credential_id: expect.stringMatching(/.+/), signature: expect.stringMatching(/.+/) }) }));
     expect(await kinds(C)).toEqual(["accept", "release"]);
   });
 
@@ -248,7 +248,8 @@ describe("a project of three packages, one dependent, with a person at each chec
     expect(done.statusCode, done.body).toBe(200);
     const check = await claim(["codex"]);
     expect(check?.run).toMatchObject({ package_id: B, role: "pre-check" });
-    await asDaemon(`/runner/runs/${check!.run.id}/complete`, { status: "succeeded", outputs: [], verification: { outcome: "pass", findings: [] } });
+    const checked = await asDaemon(`/runner/runs/${check!.run.id}/complete`, { status: "succeeded", outputs: [], verification: { outcome: "pass", findings: [] } });
+    expect(checked.statusCode, checked.body).toBe(200);
     expect(await status(B)).toBe("in-verification");
     expect(await claim(["fake", "codex"])).toBeNull();
 
@@ -257,6 +258,13 @@ describe("a project of three packages, one dependent, with a person at each chec
     for (const id of [A, B, C]) {
       expect((await view(id)).package.status).toBe("accepted");
       expect(await kinds(id)).toEqual(["accept", "release"]);
+      // No signing policy is set in this test, so a person signed every decision: a human actor, a real
+      // passkey assertion, and no signing_policy reference (a decision made under a policy carries one).
+      for (const d of await decisions(id)) {
+        expect(d.actor.kind).toBe("human");
+        expect(d.assertion?.credential_id).toMatch(/.+/);
+        expect(d.signing_policy).toBeUndefined();
+      }
     }
   });
 });

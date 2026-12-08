@@ -532,7 +532,7 @@ test("the more menu offers the card prompt choice", async ({ page }) => {
   const mock = await mockApp(page);
   await openTerminal(page, "Controller patch");
   await page.getByRole("tab", { name: "Shell" }).click();
-  await page.getByRole("button", { name: "More" }).click();
+  await page.getByTestId("side").getByRole("button", { name: "More", exact: true }).click();
   const item = page.getByRole("menuitem", { name: "Card prompt: on" });
   await expect(item).toBeVisible();
   await shot(page, "menu-card-prompt", 1440);

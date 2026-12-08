@@ -5,8 +5,8 @@ This is a self-check by one AI agent reading code at commit `f0e238ba`. It is no
 ## Summary
 
 - The target is the current architecture with the "simplify" verdicts from `05-keep-simplify-replace-remove.md` applied: a smaller API in clearer modules, a daemon with its unused parts wired or named, and a tools folder that holds checks. The kernel, the WASM build, the contracts, the web app and the desktop shell stay as they are.
-- The roadmap has 18 items. Six pull requests are already open and are listed first as started. I have not read them and say nothing about their contents beyond their titles.
-- The first items are small and need no signature: say that passkeys are off by default (F-01), then the regression test for the file-only attestation gap (F-04). The second is the first item that needs the owner's signature, because the proposed red-team case goes under `tests/redteam/`.
+- The roadmap has 18 items. Seven pull requests are already open and are listed first as started. I have not read them and say nothing about their contents beyond their titles.
+- R-1 is small and needs no signature: say that passkeys are off by default (F-01). R-2 is the regression test and fix for the file-only attestation gap (F-02), and it is the first item that needs the owner's signature, because the proposed red-team case goes under `tests/redteam/`.
 - Trust-surface paths are those in `.github/CODEOWNERS`. An item that touches one says which. The signature is the owner's to give. Nothing in this folder says it was given.
 - Every finding in `04-findings.md` appears in an item below or is named in "Decisions for the owner".
 
@@ -28,26 +28,27 @@ The shape stays the same. The changes are inside the boxes.
 
 What changes if the simplify verdicts are applied, and nothing else:
 
-1. **API.** `work.ts` and `repos.ts` become several modules, each with one job (open pull requests #318 and #319 are under way). The rules that exist in several copies get one home each: the provider aliases and the runtime lists (F-27, F-37), the passkeys-off rule (F-15) and independence (F-14, with a test that the Go copy agrees with the kernel). Modules and tables with no caller are removed or wired (F-35, F-43).
-2. **Daemon.** The repository trust scan is wired or removed (F-07). CLIs that are listed and never started are named as such in the lane table and the web list (F-29). The Go family check is tested against the kernel.
+1. **API.** `work.ts` and `repos.ts` become several modules, each with one job (open pull requests #318 and #319 are under way). The rules that exist in several copies get one home each: the provider aliases and the runtime lists (F-27, F-37), the passkeys-off rule (F-15) and independence (F-14, with a test that the Go copy agrees with the kernel). Modules and tables with no caller are removed or wired (F-35, F-44).
+2. **Daemon.** The repository trust scan is wired or removed (F-05). CLIs that are listed and never started are named as such in the lane table and the web list (F-29). The Go family check is tested against the kernel.
 3. **Records.** A decision records whether it was a press or a passkey (F-11), and the database refuses edits to decisions and verifications (F-12).
-4. **Documents.** The documents say what is built and what is planned: passkeys off by default, no Cedar, no witness, ADR parts not in code (F-01, F-20, F-21, F-09).
+4. **Documents.** The documents say what is built and what is planned: passkeys off by default, no Cedar, no witness, ADR parts not in code (F-01, F-20, F-21, F-07).
 5. **Tools.** Checks stay in `tools/`. The art and asset builders move out or are named as a group.
 
 What is not in the target: a rewrite of any component, a new language, a new store, a Cedar evaluator or a witness service. Those are options in "Decisions for the owner", with cost and risk, and nothing here picks one.
 
 ## Already started
 
-These are open pull requests, not merged. I have not read them. Their titles, as given to me, are all this folder says. None is claimed to close any finding in `04-findings.md`.
+These are open pull requests, not merged. I have not read them. Their titles, from `gh pr view`, are all this folder says. None is claimed to close any finding in `04-findings.md`.
 
-| Pull request | Issue | Title as given |
+| Pull request | Issue | Title |
 |---|---|---|
-| #317 | #119 | (no title given to me) |
-| #318 | #121 | work.ts decomposition: cycle guard, run-limits, work-contracts, work-types leaves |
-| #319 | #122 | repository module split |
-| #323 | #123 | test-database guard and cross-browser smoke spec |
-| #324 | #133 | no-third-party-requests check |
-| #325 | #125 | provider matrix |
+| #317 | #119 | Repair a hand-deleted checkout's stale git registration, safely |
+| #318 | #121 | Start splitting work.ts: cycle guard and the first three leaves |
+| #319 | #122 | Document repository and daemon boundaries; move three units out of repos.ts |
+| #323 | #123 | Known failures: guard the test database, repair the phase 3 browser test, add a cross-browser smoke test |
+| #324 | #133 | Web app makes no third-party requests by default: bundled fonts, opt-in map tiles, two checks |
+| #325 | #125 | Provider capability matrix generated from the adapter registry, and a Gemini CLI research note |
+| #326 | #126 | Pin dependency gating and write up the orchestration decision |
 
 Items below that edit `services/api/src/work.ts` will conflict with #318 if they land first. Order them after it merges, or expect rebases.
 
@@ -64,26 +65,26 @@ Items below that edit `services/api/src/work.ts` will conflict with #318 if they
 ### R-1. Say that passkeys are off by default
 
 - **Closes.** F-01.
-- **Tests before and after.** Before: a claims check (proposed) fails on `README.md:12` and `README.md:30`-style statements that a passkey signs every accept, with no mention of the default. A web test that no notice shows when `passkeys` is false. After: both pass.
+- **Tests before and after.** Before: a claims check (proposed) is expected to fail today on `README.md:12` and `README.md:30`-style statements that a passkey signs every accept, with no mention of the default. A web test that expects a notice when the session's `passkeys` flag is false; it is expected to fail today. After: both pass.
 - **Effort.** S.
 - **Signature.** None by path: `README.md`, `docs/getting-started.md`, `docs/threat-model.md` and `apps/web/` are not in `.github/CODEOWNERS`. The wording is the owner's.
 - **Options.** (a) Reword the documents and add a screen notice (S; risk: public wording changes). (b) Turn passkeys on by default again (M; risk: the owner deferred them on 2026-12-02, `services/api/src/passkeys.ts:1-6`, and press flows in `services/api/test/passkeys-off.test.ts` would change). Both can be done.
 
 ### R-2. Close the file-only attestation gap (first item that needs the owner's signature)
 
-- **Closes.** F-04.
+- **Closes.** F-02, F-40 (read the flag from the finished run body, or write it onto the record; test in the same file).
 - **Tests before and after.** Before: an API test that completes a pre-check with `out/verification.json` alone and no attestation (red-team case P-4, proposed); it should show whether the completion counts today. This was read, not run. After: the completion does not count without an attestation.
 - **Effort.** S for the code (treat a file verdict as counting, `services/api/src/work.ts:3626-3628`).
-- **Signature.** Yes for the red-team case: it is a change under `tests/redteam/`. The code change is in `services/api/src/work.ts`, which is not on the CODEOWNERS list. A client-side fix in the daemon would touch `daemon/internal/runner/`, which is. The change reaches the path that decides what counts as a check, so the owner may choose to treat all of it as a signed change.
+- **Signature.** Yes for the red-team case: it is a change under `tests/redteam/`. The code change is in `services/api/src/work.ts`, which is not on the CODEOWNERS list. A client-side fix in the daemon would touch `daemon/internal/runner/`, which is. The change reaches the path that decides what counts as a check, so the owner may choose to treat all of it as a signed change. `AGENTS.md:7` asks for a change record where a change touches how work gets approved, signed or trusted; whether what counts as a check is that is the owner's call.
 - **Options.** (a) Count a file verdict as `counting` (S; risk: a daemon that sends only the file starts to be held to the attestation, which is the point). (b) Refuse a completion that carries a verdict only as a file (S; risk: breaks any client that relies on it; none found).
 
 ### R-3. Decide what a press is worth where a policy asks for a passkey
 
-- **Closes.** F-02. Touches F-15.
+- **Closes.** F-09. Touches F-15.
 - **Tests before and after.** Before: red-team case P-1 (proposed) and an API test with passkeys off and a policy that sets a step to `passkey`. It should show a press passing today. After: the owner's choice holds.
 - **Effort.** M.
-- **Signature.** Yes for P-1 (`tests/redteam/`). A change in `services/api/src/work.ts:4252` is not on the list. If the owner wants the kernel to tell a press from a policy, that is `kernel/`, `spec/` and a rebuild of `services/api/kernel/`, all listed.
-- **Options.** (a) Refuse the press when the policy's step is `passkey` (S to M; risk: a person with passkeys off cannot take a step their policy names). (b) Record in the policy that a press may stand in, and reword the threat model (S; risk: the policy's meaning weakens). (c) Pass the kernel a separate fact for a press (M; trust-surface change).
+- **Signature.** Yes for P-1 (`tests/redteam/`). A change in `services/api/src/work.ts:4252` is not on the list, but it touches decisions and the signing policy, and `AGENTS.md:7` asks for a change record there. If the owner wants the kernel to tell a press from a policy, that is `kernel/`, `spec/` and a rebuild of `services/api/kernel/`, all listed.
+- **Options.** (a) Say in the threat model and the policy screen that, with passkeys off, a press meets a step the policy sets to `passkey`, which is what the recorded deferral says (S; risk: the policy's meaning weakens while passkeys are off). (b) Refuse the press when the policy's step is `passkey` (S to M; risk: a person with passkeys off cannot take a step their policy names). (c) Pass the kernel a separate fact for a press (M; trust-surface change).
 
 ### R-4. Record press versus passkey on every decision
 
@@ -95,7 +96,7 @@ Items below that edit `services/api/src/work.ts` will conflict with #318 if they
 
 ### R-5. Hardware-key and person-verification rules on the server
 
-- **Closes.** F-22, F-03.
+- **Closes.** F-22, F-10.
 - **Tests before and after.** Before: red-team cases P-2 and P-3 (proposed). Post accept directly to the API for Safety or Material work without a hardware key (P-2) and without person verification (P-3). They should show today's behaviour. After: refused.
 - **Effort.** S for the hardware-key check in `services/api/src/work.ts:4263`. M for person verification, which the code comment says waits for a kernel guard (`apps/web/src/lib/board.ts:109`).
 - **Signature.** Yes: P-2 and P-3 (`tests/redteam/`), and for person verification `kernel/`, the table `kernel/tests/transition-table.tsv`, `spec/` if a request field is added, and `services/api/kernel/`.
@@ -103,7 +104,7 @@ Items below that edit `services/api/src/work.ts` will conflict with #318 if they
 
 ### R-6. Same-agent check under a policy that accepts on its own
 
-- **Closes.** F-05.
+- **Closes.** F-03.
 - **Tests before and after.** Before: an API test that, under Light, a pass checked by the author's own agent is accepted with no person. After: the owner's choice holds.
 - **Effort.** S to M.
 - **Signature.** None by path (`services/api/src/work.ts`). `AGENTS.md` rule 1 may ask for a change record, since it touches the signing policy.
@@ -119,7 +120,7 @@ Items below that edit `services/api/src/work.ts` will conflict with #318 if they
 
 ### R-8. Mask secrets in stored logs; tighten the terminal environment
 
-- **Closes.** F-08, F-40.
+- **Closes.** F-06, F-41.
 - **Tests before and after.** Before: red-team cases P-10 and P-11 (proposed). After: a key-shaped string is masked in the stored log and event; the terminal's environment holds only listed names.
 - **Effort.** S for a masking pass on stored logs, M for an allowlist in the terminal.
 - **Signature.** Yes for P-10 and P-11. The masking code is a trust-surface change if it lives in `daemon/internal/runner/`, and not if it sits in API storage.
@@ -135,7 +136,7 @@ Items below that edit `services/api/src/work.ts` will conflict with #318 if they
 
 ### R-10. Wire or retire the repository trust scan
 
-- **Closes.** F-07, F-17.
+- **Closes.** F-05, F-17.
 - **Tests before and after.** Before: a Go test that a workspace with `.mcp.json` or `.claude/hooks` starts a run today (red-team case RT-026 is already pending). After: the run stops or asks a person.
 - **Effort.** S to wire, M to design the prompt to a person.
 - **Signature.** Yes: `daemon/internal/runner/`.
@@ -143,7 +144,7 @@ Items below that edit `services/api/src/work.ts` will conflict with #318 if they
 
 ### R-11. Say what is not built
 
-- **Closes.** F-20, F-21 (the wording part), F-09, F-33, F-28.
+- **Closes.** F-20, F-21 (the wording part), F-07, F-33, F-28.
 - **Tests before and after.** Before: a check (proposed) that fails when an accepted ADR names a dependency absent from code and lockfiles (U-7 in `02-inventory.md` lists three). After: it passes because each is built or marked not built.
 - **Effort.** S.
 - **Signature.** Yes for ADR text (`docs/adr/`) and for `policies/README.md` (`policies/`). Edits to `docs/threat-model.md` and the README are not listed.
@@ -159,7 +160,7 @@ Items below that edit `services/api/src/work.ts` will conflict with #318 if they
 
 ### R-13. Web and API mismatches
 
-- **Closes.** F-06, F-41, F-42, F-38, F-30, F-31, F-29.
+- **Closes.** F-04, F-42, F-43, F-38, F-30, F-31, F-29.
 - **Tests before and after.** Before: a web test that the drawer shows evidence labels; a test that walks `kernel/tests/transition-table.tsv` against `apps/web/src/lib/board.ts:25-29`; an API test of release and accept with an unaccepted dependency. After: they pass.
 - **Effort.** S to M, one at a time.
 - **Signature.** None by path.
@@ -167,7 +168,7 @@ Items below that edit `services/api/src/work.ts` will conflict with #318 if they
 
 ### R-14. Remove or wire code with no caller
 
-- **Closes.** F-35, F-43.
+- **Closes.** F-35, F-44.
 - **Tests before and after.** Before: the full API suite green. After: green with the code gone. A migration test per dropped table.
 - **Effort.** S to M.
 - **Signature.** None by path, except `policies/` if the placeholder folder goes.
@@ -175,7 +176,7 @@ Items below that edit `services/api/src/work.ts` will conflict with #318 if they
 
 ### R-15. Settle the not-confirmed rows
 
-- **Closes.** F-26, F-45, F-46, F-47, F-36 (a decision), F-39 (measure first).
+- **Closes.** F-26, F-46, F-47, F-48, F-36 (a decision), F-39 (measure first).
 - **Tests before and after.** Before: read the code path named in each row. Then a test that fails closed (egress start), refuses an expired token, ignores a bracket tag in free text, or pins today's behaviour. After: the row's confidence changes.
 - **Effort.** S each.
 - **Signature.** Egress start is `daemon/internal/runner/` (listed). The others are not.
@@ -191,7 +192,7 @@ Items below that edit `services/api/src/work.ts` will conflict with #318 if they
 
 ### R-17. Missing tests that pin what is already true
 
-- **Closes.** F-10, F-32, F-34, F-18.
+- **Closes.** F-08, F-32, F-34, F-18.
 - **Tests before and after.** Before: none exist. Add API tests for an author's edited criteria (RT-001), for output names (P-5), for a repeated press (P-13) and the token read from each seat (P-9). After: they pass on today's code, or show a fault to add to this table.
 - **Effort.** S each.
 - **Signature.** Yes for the red-team cases (`tests/redteam/`).
@@ -199,7 +200,7 @@ Items below that edit `services/api/src/work.ts` will conflict with #318 if they
 
 ### R-18. Decide what "decisive evidence from the verifier" means
 
-- **Closes.** F-16, F-44.
+- **Closes.** F-16, F-45.
 - **Tests before and after.** Before: a test that a checker's evidence item whose generator is not the verifier is accepted today. After: refused or flagged, or the threat-model row is reworded.
 - **Effort.** M.
 - **Signature.** None by path if done in API code; `spec/` if the evidence contract changes.
@@ -220,7 +221,7 @@ These are the places the code cannot settle a question and I did not choose.
 
 1. R-1 now. It needs no signature.
 2. R-2, the first item that needs a signature, because the gap lets a check count without its attestation and the fix is small.
-3. R-3 to R-5 next. They close the high rows and need decisions.
+3. R-3 to R-5 next. They close the medium rows nearest the approval path and need decisions.
 4. R-6 to R-11 after #318 and #319 merge, to avoid conflicts in `work.ts`.
 5. R-12 to R-18 as capacity allows. R-14 last.
 

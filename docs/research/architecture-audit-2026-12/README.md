@@ -88,3 +88,4 @@ These three scales are used in every later document.
 | `inputs/finding-counts.txt` | rows of `04-findings.md` by severity, confidence and effort, from `count-findings.py` |
 | `inputs/check-citations.txt` | every `path:line` citation in this folder checked against the pinned commit, from `check-citations.py` |
 | `inputs/check-ledger-links.txt` | finding ids used in 05 and 06 exist in 04, and every item in 02 and row in 03 is linked from 04, from `check-ledger-links.py` |
+| `inputs/electron-adr-search.txt` | search of `docs/adr` for Electron (no ADR chose it) |

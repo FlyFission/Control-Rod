@@ -1,5 +1,5 @@
 $ python3 docs/research/architecture-audit-2026-12/inputs/count-findings.py   (script text: count-findings.py in this folder)
-rows: 47
-severity: high 3, low 21, medium 23
-confidence: confirmed in code 34, likely 9, not confirmed 4
-effort: L 4, M 18, S 25
+rows: 48
+severity: high 1, low 22, medium 25
+confidence: confirmed in code 34, likely 10, not confirmed 4
+effort: L 4, M 18, S 26

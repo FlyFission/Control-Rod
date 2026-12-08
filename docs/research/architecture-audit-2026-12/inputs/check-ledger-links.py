@@ -3,7 +3,8 @@
 2. Every finding id in 04 is used in 06 (so no finding is left out of the roadmap).
 3. Every item heading in 02 (D-, U-, X-, E-, W-) and every row of 03 is linked from 04
    (evidence column or the No action table).
-4. The file names the README lists exist."""
+4. The file names the README lists exist.
+5. 04, 05 and 06 hold no internal slug token (like `some_slug`) in prose outside code spans, links and paths."""
 import re, sys, os
 D = "docs/research/architecture-audit-2026-12/"
 rd = lambda f: open(D + f, encoding="utf-8").read()
@@ -31,5 +32,13 @@ listed = re.findall(r"^\| `([^`]+)` \|", readme, re.M)
 absent = [f for f in listed if f.endswith((".md", ".txt", ".py")) and not os.path.exists(D + f)]
 print(f"README: files listed: {len(listed)}; missing on disk: {absent}")
 if absent: fails.append(f"README lists missing files: {absent}")
+def prose(text):
+    text = re.sub(r"`[^`]*`", "", text)
+    text = re.sub(r"\]\([^)]*\)", "]", text)
+    return text
+for name, tx in (("04", t04), ("05", t05), ("06", t06)):
+    slugs = sorted(set(re.findall(r"\b[a-z]+_[a-z_]+\b", prose(tx))))
+    print(f"{name}: slug tokens in prose: {slugs}")
+    if slugs: fails.append(f"{name} has slug tokens: {slugs}")
 print("RESULT:", "FAIL " + "; ".join(fails) if fails else "ok")
 sys.exit(1 if fails else 0)

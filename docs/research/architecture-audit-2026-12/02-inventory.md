@@ -180,6 +180,7 @@ A rule enforced on one path and not on another.
 - **Kernel comment.** The field is documented as set "only from that stored, verified record" of the owner's policy (`kernel/src/transition.rs:193-196`). The API also sets it for a press. The kernel cannot tell the two apart.
 - **What the record keeps.** The `decision.<kind>` event does not say whether the step was a press or a passkey (`services/api/src/work.ts:4352-4358`; only a policy adds `signing_policy`). A receipt built from a bundle reports `passkeyVerified: false` for every acceptance and says "per-decision WebAuthn assertion not in bundle" (`services/api/src/pr-receipt.ts:198`, `:513`). So a receipt cannot tell a press from a passkey acceptance.
 - **A policy that asks for a passkey is also met by a press.** In the decision path `byPolicy` is false when the step's mode is `passkey`, so `pressed` is true whenever passkeys are off (`services/api/src/work.ts:4252`, `services/api/src/signing-policy.ts:183-187`). Detail and the missing test: `03-threat-model-recheck.md`, row 7. Read, not run.
+- **The owner's recorded decision.** The header comment of `services/api/src/passkeys.ts:2-4` says that until `CONTROLROD_PASSKEYS=on`, a press "stands in wherever a passkey was asked for" (decision dated 2026-12-02). So a press meeting a policy's passkey step is what that decision says, not an accident. The conflict is with `docs/threat-model.md:31` and `:44`, which describe a passkey step. That is E-1's root cause: one decision and its missing documentation.
 - **Compare with the docs.** E-1.
 - Severity medium. Confidence confirmed in code. Effort M (record the mode on the decision and event).
 
@@ -190,7 +191,8 @@ A rule enforced on one path and not on another.
 - **Test.** The attestation tests send the field (`services/api/test/run-attestation.test.ts:211-253`, "does not count a Codex pre-check with no attestation"). I found no test that sends the file alone. Searched `verification.json` under `services/api/test`.
 - **Why it matters.** The attestation is the check that an enrolled daemon key signed the checker's executable, model and workspace hashes. For a file-only completion that check does not happen.
 - Not run. Whether the schema or the daemon blocks a file-only completion earlier is not confirmed; I read `applyCompletion` (`services/api/src/work.ts:3547-3705`) and `finishPreCheck`.
-- Severity medium. Confidence: the skip is confirmed in code; the exploit path was not run and an earlier block was not ruled out. Effort S (treat a file verdict as counting).
+- **A second gap, same function.** The flag is written onto the run's own record, not onto the verification record. `applyCompletion` copies the run body into a new object `finished` and sets `attestation_verified` on that copy (`services/api/src/work.ts:3603`, `:3651`, `:3661`). It then calls `finishPreCheck` with the original `row` (`:3704`), and `finishPreCheck` reads `row.body.attestation_verified` (`:4018`). Nothing writes the flag onto `row.body` first (the only writers are `:3651` and `:3661`; `takeReceipt` at `:2507-2513` touches only `receipt`). So by reading, the verification record never carries `attestation_verified: true`, whether the verdict came as a field or a file. The schema says the server sets it on the record (`services/api/src/preparation/schema.d.ts:3437`). The existing test reads the run's body, not the verification record (`services/api/test/run-attestation.test.ts:253`). Read, not run. Nothing reads the field (above), so the effect is a record that does not say what the server found.
+- Severity medium for the skip, low for the missing flag. Confidence: the skip is confirmed in code; the exploit path was not run and an earlier block was not ruled out; the missing flag is likely (read, not run). Effort S (treat a file verdict as counting; read the flag from `finished`).
 
 ### E-4. The hardware-key rule for Safety and Material work applies only to a signed decision
 
@@ -203,7 +205,7 @@ A rule enforced on one path and not on another.
 
 - **Code.** The web removes Accept when no passing person verification covers the work (`apps/web/src/lib/board.ts:105-116`). The comment says so: "This block is screen-only: the server still allows the accept until the kernel guard D-4 is signed" (`:109`).
 - **Server.** `decideTx` does not read person verifications (`git grep -n "person_verifications\|personVerif" -- services/api/src` finds readers only in `person-verification.ts` and `app.ts`).
-- Severity high for those grades (a person could be shown no Accept button while the API accepts). Confidence confirmed in code. Effort M (kernel change, a trust surface).
+- Severity medium. The README scale (`README.md:27`) keeps high for a person shown or signing something untrue, or data leaving its lane. Here the rule is missing for a qualified person who already holds the credential that sends the request (a session, or the command-line token, row 6 of `03-threat-model-recheck.md`), the same shape as E-3 and E-4. The scale is applied the same way to all three. Confidence confirmed in code. Effort M (kernel change, a trust surface).
 
 ### E-6. Database guards are uneven
 
@@ -226,7 +228,7 @@ A rule enforced on one path and not on another.
 
 ### E-9. Package dependencies gate only a daemon's claim of a queued author run
 
-- **Code.** `dependenciesReady` says a package may start when every package it depends on is accepted (`services/api/src/work.ts:1083-1095`). It is used in three places: the markings object list (`services/api/src/work.ts:342`), the files copied into a job (`:1802`) and the claim gate, which applies only to an author run on a package in `released` (`:2082-2085`). A package already `in-work` skips the gate (`:2085`). Output: `inputs/adr-code-search.txt`.
+- **Code.** `dependenciesReady` says a package may start when every package it depends on is accepted (`services/api/src/work.ts:1083-1095`). It is used in three places: the list of sources a job transmits, which the disclosure gate reads (`services/api/src/work.ts:342`, inside `transmittedSources` at `:330`), the files copied into a job (`:1802`) and the claim gate, which applies only to an author run on a package in `released` (`:2082-2085`). A package already `in-work` skips the gate (`:2085`). Output: `inputs/adr-code-search.txt`.
 - **Not checked.** Release and accept go through `decideTx` (`services/api/src/work.ts:4232-4290`), which does not call it. The kernel's request has no dependency field, and a search of `kernel/src` for "depend" finds only "independence" wording (`kernel/src/decision.rs:24`, `kernel/src/transition.rs:12-13`, `:20`, `:68`). So a person can release or accept a package whose upstream package is not accepted.
 - **What the person sees.** The wait is drawn only in the office figures view: a queued author run on a released package, with the unaccepted dependencies named (`services/api/src/figures.ts:214-216`, `:386-387`). I searched `apps/web/src` for the wait text and did not read every page; not confirmed that no other screen shows it.
 - **Test.** Not looked for. Not confirmed.

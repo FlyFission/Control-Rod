@@ -1,9 +1,12 @@
 $ python3 docs/research/architecture-audit-2026-12/inputs/check-ledger-links.py   (script text: check-ledger-links.py in this folder; exit 0 means ok)
 05: finding ids used: 21; not in 04: []
-06: finding ids used: 47; not in 04: []
-04: finding ids: 47; not used in 06: []
+06: finding ids used: 48; not in 04: []
+04: finding ids: 48; not used in 06: []
 02: items: 34; not linked from 04: []
 03: rows: 16; not linked from 04: []
-README: files listed: 42; missing on disk: []
+README: files listed: 43; missing on disk: []
+04: slug tokens in prose: []
+05: slug tokens in prose: []
+06: slug tokens in prose: []
 RESULT: ok
 exit: 0

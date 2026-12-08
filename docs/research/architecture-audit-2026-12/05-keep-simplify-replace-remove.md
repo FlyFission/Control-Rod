@@ -4,9 +4,9 @@ This is a self-check by one AI agent reading code at commit `f0e238ba`. It is no
 
 ## Summary
 
-- Eight components, one section each: the Rust kernel, the WASM binding, the TypeSpec contracts and generated code, the Fastify and Postgres API, the Go daemon, the React web app, the Electron shell and the Python tools. Each has what it buys, what it costs, a simpler alternative, what migrating would risk, and a verdict.
-- No component gets "replace" or "remove". Nothing I read shows that a component costs more than it buys, and I tried none of the alternatives. Three get "simplify": the API, the Go daemon and the Python tools. The rest are "keep".
-- The costs that recur are not in any one component. They are copies of the same rule (`F-14`, `F-27`, `F-37`), documents that name parts the code lacks (`F-09`, `F-20`), and code with no caller (`F-35`, `F-43`).
+- Eight components, one section each, then one section on a whole-stack alternative (a one-language TypeScript stack): the Rust kernel, the WASM binding, the TypeSpec contracts and generated code, the Fastify and Postgres API, the Go daemon, the React web app, the Electron shell and the Python tools. Each has what it buys, what it costs, a simpler alternative, what migrating would risk, and a verdict.
+- No component gets "replace" or "remove". Nothing I read shows that a component costs more than it buys, and I tried none of the alternatives. Three get "simplify": the API, the Go daemon and the Python tools. The rest are "keep". For two of those keeps (the web app and the Electron shell) the keep is a default, not argued: I found no evidence for or against.
+- The costs that recur are not in any one component. They are copies of the same rule (`F-14`, `F-27`, `F-37`), documents that name parts the code lacks (`F-07`, `F-20`), and code with no caller (`F-35`, `F-44`).
 - Sizes come from `inputs/component-sizes.txt`, `inputs/contract-consumers.txt` and `inputs/ci-jobs-and-tools.txt`. They are lines and files, not measures of effort.
 - Verdict confidence uses the scale in `README.md`. "Likely" means the code points that way and I did not trace the whole path.
 
@@ -22,13 +22,13 @@ This is a self-check by one AI agent reading code at commit `f0e238ba`. It is no
 
 | Component | Verdict | Confidence | Findings it touches |
 |---|---|---|---|
-| Rust kernel | keep | likely | F-03, F-20, F-14 |
-| WASM binding | keep | likely | F-09 |
+| Rust kernel | keep | likely | F-10, F-20, F-14 |
+| WASM binding | keep | likely | F-07 |
 | TypeSpec contracts and generated code | keep | likely | F-16 |
-| Fastify and Postgres API | simplify | likely | F-15, F-14, F-27, F-12, F-35, F-43, F-39 |
-| Go daemon | simplify | likely | F-07, F-29, F-25, F-08 |
-| React web app | keep | likely | F-01, F-06, F-41, F-42 |
-| Electron shell | keep | likely | none |
+| Fastify and Postgres API | simplify | likely | F-15, F-14, F-27, F-12, F-35, F-44, F-39 |
+| Go daemon | simplify | likely | F-05, F-29, F-25, F-06 |
+| React web app | keep by default, not argued | likely | F-01, F-04, F-42, F-43 |
+| Electron shell | keep by default, not argued | not confirmed | none |
 | Python tools | simplify | likely | none |
 
 ## 1. Rust kernel
@@ -37,7 +37,7 @@ This is a self-check by one AI agent reading code at commit `f0e238ba`. It is no
 - **What it costs.** 1278 non-test lines in 6 files, and 975 test lines. A second toolchain, a CI job (`.github/workflows/ci.yml:57`) and a rebuild-and-diff job for the WASM (`:83`). A rule change touches Rust, the table, the Quint model and the committed build. The kernel names Cedar authority and custody as coming in Phase 1 (`kernel/src/lib.rs:8-9`); they are not built (F-20).
 - **Simpler alternative.** Port the lifecycle match to TypeScript in the API and drop the Rust crate and the WASM step. Keep the golden table and the Quint model as the checks. Untried.
 - **What migrating would risk.** The kernel is a trust surface (`kernel/`). The rule that the decision function has no clock, network, randomness or file access is held by the crate boundary; in TypeScript it would be held by a lint rule or by convention. The digest vectors are shared with Go and Python (`docs/adr/0005-contracts-typespec.md:10`), so a port needs a TypeScript digest that stays byte-identical. The owner's signature would be needed.
-- **Verdict.** Keep. Confidence likely. The kernel is small, its golden table covers every state, action and actor, and the audit found its gaps at the edges, in what the API tells it (`F-02`, `F-03`), not in its rules. The ADR 0012 plan for the daemon to load it is not in the code (F-09), so its benefit stops at the API.
+- **Verdict.** Keep. Confidence likely. The kernel is small, its golden table covers every state, action and actor, and the audit found its gaps at the edges, in what the API tells it (`F-09`, `F-10`), not in its rules. The ADR 0012 plan for the daemon to load it is not in the code (F-07), so its benefit stops at the API.
 
 ## 2. WASM binding
 
@@ -58,15 +58,15 @@ This is a self-check by one AI agent reading code at commit `f0e238ba`. It is no
 ## 4. Fastify and Postgres API
 
 - **What it buys.** Plain Fastify with schema validation on every request (`docs/adr/0004-backend-fastify.md:10`) and Postgres everywhere (`docs/adr/0006-postgres-everywhere.md:7`). The code that depends on Postgres: a hash-chained `events` table that refuses edits (`services/api/src/db/schema.ts:112-118`, `services/api/src/events.ts:85-92`), a separate writer login (`services/api/src/db/migrations/011-roles.ts:19-21`), triggers on seals, checker history and tenancy tables (`02-inventory.md`, E-6). Route list: `inputs/api-routes.txt`.
-- **What it costs.** 33367 non-test lines in 133 files, and 28366 test lines in 189 files. The largest file is `services/api/src/work.ts` and the next is `services/api/src/repos.ts` (`inputs/api-src-file-sizes.txt`). Copies of one rule (F-27, F-37, F-14, F-15). Code with no caller (F-35, F-43). One serial writer for the event chain (F-39). Row-level security, which ADR 0006 names, is not in the code (F-09); separation is by application code and the writer login.
-- **Simpler alternative.** Keep Fastify and Postgres and make the modules smaller. Split `work.ts` and `repos.ts`, give each repeated rule one home, and remove what nothing calls. Open pull requests #318 (work.ts decomposition) and #319 (repository module split) go in this direction; I have not read them (06). A different store, such as SQLite, would not keep the triggers, the writer login or embedded Postgres tests as they are. Untried, and not recommended by anything I read.
+- **What it costs.** 33367 non-test lines in 133 files, and 28366 test lines in 189 files. The largest file is `services/api/src/work.ts` and the next is `services/api/src/repos.ts` (`inputs/api-src-file-sizes.txt`). Copies of one rule (F-27, F-37, F-14, F-15). Code with no caller (F-35, F-44). One serial writer for the event chain (F-39). Row-level security, which ADR 0006 names, is not in the code (F-07); separation is by application code and the writer login.
+- **Simpler alternative.** Keep Fastify and Postgres and make the modules smaller. Split `work.ts` and `repos.ts`, give each repeated rule one home, and remove what nothing calls. Open pull requests #318 ("Start splitting work.ts: cycle guard and the first three leaves") and #319 ("Document repository and daemon boundaries; move three units out of repos.ts") go in this direction; I have not read them beyond their titles (06). A different store, such as SQLite, would not keep the triggers, the writer login or embedded Postgres tests as they are. Untried, and not recommended by anything I read.
 - **What migrating would risk.** A split of `work.ts` should change no behaviour. Behaviour in the claim and decision paths is covered by the API suite, and the suite's harness turns passkeys on (`services/api/test/harness.ts:38`), so a split can pass while the press mode changes. A table drop is a migration with a down-script.
 - **Verdict.** Simplify. Confidence likely. The structure is sound (kernel for status, database for events, a writer login), and the cost sits in file size, copies and unused parts.
 
 ## 5. Go daemon
 
 - **What it buys.** One Go binary that runs agent CLIs inside a sandbox, checks, signs attestations and keeps an outbox (`docs/adr/0012-run-daemon-go.md:7`). The code that depends on it: sandbox policy (`daemon/internal/runner/sandbox.go:54-82`), the checker setup and hash-before-and-after (`daemon/internal/runner/checker.go:700`, `:1548`), the egress proxy (`daemon/internal/runner/egress_proxy.go:40-72`). ADR 0012 gives the reason for Go: a single binary and a FIPS 140-3 module (`docs/adr/0012-run-daemon-go.md:18`).
-- **What it costs.** 29576 non-test lines in 176 files, 21792 test lines, and a Go toolchain and CI job (`.github/workflows/ci.yml:68`). The runner package is the largest (`inputs/daemon-go-files.txt`). Two adapters that never start (F-29). A built trust scan that is not called (F-07). A Go copy of the independence rule that no test compares with the kernel (F-14). Author and checker share one machine and user (F-25). No masking of secrets (F-08).
+- **What it costs.** 29576 non-test lines in 176 files, 21792 test lines, and a Go toolchain and CI job (`.github/workflows/ci.yml:68`). The runner package is the largest (`inputs/daemon-go-files.txt`). Two adapters that never start (F-29). A built trust scan that is not called (F-05). A Go copy of the independence rule that no test compares with the kernel (F-14). Author and checker share one machine and user (F-25). No masking of secrets (F-06).
 - **Simpler alternative.** Keep the daemon and trim it: wire or remove the trust scan, say which CLIs are listed and not started, and test the Go family check against the kernel. A TypeScript daemon would remove one language, and would also drop the single-binary and FIPS reasons in ADR 0012. Untried.
 - **What migrating would risk.** `daemon/internal/runner/` is a trust surface, and its tests (`daemon/internal/runner/checker_test.go`, `sandbox_test.go`) are the main evidence the sandbox is configured as claimed. A rewrite would have to re-earn each of them.
 - **Verdict.** Simplify. Confidence likely. The core is what the product sells. The trim is small and the owner decides which CLIs stay listed.
@@ -74,18 +74,18 @@ This is a self-check by one AI agent reading code at commit `f0e238ba`. It is no
 ## 6. React web app
 
 - **What it buys.** The only person-facing surface. ADR 0003 says TypeScript for every UI (`docs/adr/0003-languages-by-layer.md:9`). React and Vite (`apps/web/package.json:32`, `:56`). It reads the session's passkey flag to choose press or passkey (`apps/web/src/lib/decide.ts:241-248`).
-- **What it costs.** 76429 non-test lines in 959 files and 25910 test lines in 151 files. Its own copy of the lifecycle mapping (F-41), a drawer that omits custody labels (F-06), routes the web never calls (F-42) and a rule held on the screen only (F-03). No screen says passkeys are off (F-01). I did not scan for dead components.
+- **What it costs.** 76429 non-test lines in 959 files and 25910 test lines in 151 files. Its own copy of the lifecycle mapping (F-42), a drawer that omits custody labels (F-04), routes the web never calls (F-43) and a rule held on the screen only (F-10). No screen says passkeys are off (F-01). I did not scan for dead components.
 - **Simpler alternative.** None evidenced. A server-rendered rewrite would be a different product. Untried.
 - **What migrating would risk.** The top folder with the most test files is `apps/` (`inputs/test-files-per-top-folder.txt`), and a rewrite would have to carry those tests over.
-- **Verdict.** Keep. Confidence likely. The faults found are small and listed; none comes from the choice of React.
+- **Verdict.** Keep by default, not argued. Confidence likely. The faults found are small and listed; none comes from the choice of React, and I did not weigh React against another framework.
 
 ## 7. Electron shell
 
-- **What it buys.** A double-click app that starts the Node control plane, embedded Postgres and the Go daemon together (`docs/desktop.md:5-9`). The docs say why Electron over Tauri: the launcher and control plane are Node, and Tauri has no Node runtime (`docs/desktop.md:8`).
+- **What it buys.** A double-click app that starts the Node control plane, embedded Postgres and the Go daemon together (`docs/desktop.md:3`, `:9-11`). No ADR chose Electron (`inputs/electron-adr-search.txt`: `git grep -il electron docs/adr` finds nothing). The one place that gives reasons is `docs/desktop.md`: the launcher and control plane are Node, and Tauri has no Node runtime (`docs/desktop.md:9-11`).
 - **What it costs.** 18316 non-test lines in 27 files and 1963 test lines. A packaging config, ad-hoc signing and a disk-image check (`apps/desktop/electron-builder.config.mjs`, `apps/desktop/verify-dmg.mjs`). No finding in 01 to 03 touches it, and I read its file list and package file, not its source.
 - **Simpler alternative.** No desktop shell: the launcher `pnpm cr` already starts the stack (`scripts/cr.mjs`). That drops the double-click install. Untried.
 - **What migrating would risk.** Lose the install path for people who do not use a terminal.
-- **Verdict.** Keep. Confidence likely, on thin evidence: this audit did not read the shell's code.
+- **Verdict.** Keep by default, not argued. Confidence not confirmed: this audit did not read the shell's code, and no ADR records the choice.
 
 ## 8. Python tools
 
@@ -94,6 +94,37 @@ This is a self-check by one AI agent reading code at commit `f0e238ba`. It is no
 - **Simpler alternative.** Move the art and asset builders out of `tools/` so the folder holds checks, or leave them and name the split in a README. Rewriting the checks in Node (`tools/*.mjs` already exist) would remove a language and lose tested checks. Untried.
 - **What migrating would risk.** CI runs the gates from `.github/workflows/ci.yml`, and `.github/` is a trust surface (`.github/CODEOWNERS`); `tools/` is not on that list. Moving files breaks paths that CI and the docs name.
 - **Verdict.** Simplify. Confidence likely. Low priority: nothing found here is a security or correctness fault.
+
+## Whole-stack alternative: one language, TypeScript
+
+The issue's headline question is whether the stack could be much simpler. This section answers it in one place. It is analytical. Nothing was built, run or measured. It is an option with cost and risk, not a proposal to rewrite.
+
+**The option.** Keep Fastify, Postgres and the web app. Port the Rust decision function to TypeScript inside the API. Replace the Go daemon with a TypeScript one. Drop the WASM build.
+
+**Today.** The languages in the repository's code folders are Rust (kernel and WASM binding), TypeScript (API, web, desktop), Go (daemon), Python (tools and a digest SDK), TypeSpec (contracts) and Quint (a lifecycle model). Counts by folder are in `inputs/component-sizes.txt`.
+
+**Languages a change crosses, today and then.**
+
+| Change | Today | After the port |
+|---|---|---|
+| A lifecycle rule | Rust, the golden table, Quint, the committed WASM build, the TypeScript call site, and Go where the daemon has its own copy (F-14) | TypeScript, the golden table and Quint |
+| A new record field | TypeSpec, `pnpm spec`, then TypeScript and, for runner schemas, Go (`scripts/generate-runner-schemas.mjs`) | TypeSpec, `pnpm spec`, TypeScript |
+| A new agent runtime | A Go adapter, then the TypeScript lists in the places F-37 names, then the web list | TypeScript adapter and the same lists |
+
+**What it would remove.** The Rust and Go toolchains and their CI jobs (`.github/workflows/ci.yml:57`, `:68`), the rebuild-and-diff job for the WASM (`:83`), and the committed build in `services/api/kernel/`. One test runner instead of three.
+
+**Cost to migrate.** The code to port is the kernel (1278 non-test lines, 975 test lines) and the daemon (29576 non-test lines in 176 files, 21792 test lines in 85 test files). The daemon is the larger part by far. The paths it ports sit in trust surfaces (`kernel/`, `daemon/internal/runner/`, `services/api/kernel/`), so each needs the owner's signature.
+
+**What would be lost.**
+- Crate purity. The kernel's crate has no network, clock, randomness or file access by construction (`kernel/src/lib.rs:3-5`). In TypeScript that is a lint rule and a habit.
+- The reasons ADR 0012 gives for Go: one binary, a FIPS 140-3 module (`docs/adr/0012-run-daemon-go.md:7`, `:18`), and a measured decision budget for the kernel loaded in the daemon (`:10`, `:13`). The daemon does not load the kernel today (F-07), so only the first two apply now.
+- The shared digest vectors that make Rust, Go, TypeScript and Python agree byte for byte (`docs/adr/0005-contracts-typespec.md:10`). A port would keep them only for the languages that remain, such as the Python SDK.
+- The trust-surface tests. The daemon's sandbox, checker and egress tests (`daemon/internal/runner/sandbox_test.go`, `checker_test.go`, `egress_proxy_test.go`) and the kernel's golden table and unit tests are most of the evidence that the controls are configured as claimed. A port would have to re-earn each of them. Even today they show that controls are configured, not that they work (`03-threat-model-recheck.md`, area 2).
+- ADR 0003, which chose a language per layer (`docs/adr/0003-languages-by-layer.md:6-10`).
+
+**What I did not assess.** Whether Node can do every operating-system step the Go runner does (bubblewrap and macOS sandbox launch, process groups, cgroups, file locks). Not confirmed. This is the main unknown and would need a spike before anyone relied on this option.
+
+**Verdict.** Not recommended on the evidence I have, and not ruled out. The costs the audit found are copies of rules, unbuilt parts and file size, and they would travel with a port: a TypeScript daemon would still need its own copy of the independence rule unless the kernel moved into the same process, and that is the one real gain. If the owner wants fewer languages, the nearest step is smaller: leave the kernel in Rust, and test that the Go family check agrees with it (F-14). Confidence likely, as analysis only.
 
 ## What this ledger does not say
 

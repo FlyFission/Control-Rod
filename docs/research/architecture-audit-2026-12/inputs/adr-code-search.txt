@@ -1,4 +1,4 @@
-Commands and output for the ADR-versus-code searches (E-9 to E-12, U-6 and U-7 in 02-inventory.md). Searched at f0e238ba.
+Commands and output for the ADR-versus-code searches (E-9 to E-11, U-6 and U-7 in 02-inventory.md). Searched at f0e238ba.
 
 $ git grep -n -i dbos f0e238ba -- services daemon apps kernel spec package.json pnpm-lock.yaml ':!*.md'
 (lines: 0)

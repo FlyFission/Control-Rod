@@ -40,6 +40,8 @@ export function parseMapTileUrl(value: string | undefined): { source?: MapTileSo
   const local = url.protocol === "http:" && LOCAL_HOSTS.has(url.hostname);
   if (url.protocol !== "https:" && !local) return refuse;
   if (subdomain && local) return refuse;
+  // {s} grants a wildcard, so the rest must be a name under a registered domain: at least two labels.
+  if (subdomain && url.hostname.replace(/^s\./, "").split(".").length < 2) return refuse;
   const hostname = subdomain ? url.hostname.replace(/^s\./, "") : url.hostname;
   if (!local && !HOSTNAME.test(hostname)) return refuse;
   if (url.port !== "" && !/^\d{1,5}$/.test(url.port)) return refuse;

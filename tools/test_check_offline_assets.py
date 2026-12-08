@@ -104,6 +104,30 @@ class DistScanTests(unittest.TestCase):
         code, out = self.run_dist({"a.js": "var a=1; // plain note\nvar b=a//2;"})
         self.assertEqual(code, 0, out)
 
+    def test_websocket_urls_fail(self):
+        self.assert_fails('new WebSocket("wss://evil.example/socket")', "wss://evil.example/socket")
+        self.assert_fails('new WebSocket("ws://evil.example/socket")', "ws://evil.example/socket")
+        code, out = self.run_dist({"a.js": 'new WebSocket("ws://localhost:3000/s"); new WebSocket("wss://127.0.0.1/s");'})
+        self.assertEqual(code, 0, out)
+
+    def test_userinfo_does_not_hide_the_host(self):
+        self.assert_fails('f("http://localhost@evil.example/t.png")', "evil.example/t.png")
+        self.assert_fails('f("http://127.0.0.1:80@evil.example/")', "evil.example")
+        self.assert_fails('f("http://LOCALHOST@evil.example/")', "evil.example")
+        self.assert_fails('f("//localhost@evil.example/x")', "evil.example/x")
+        self.assert_fails('f("wss://user:pw@evil.example/x")', "evil.example/x")
+
+    def test_ipv6_literal_hosts_fail(self):
+        self.assert_fails('f("https://[2001:db8::1]/x")', "[2001:db8::1]")
+        self.assert_fails('f("//[2001:db8::1]:8080/x")', "[2001:db8::1]")
+        # Loopback is local, as localhost and 127.0.0.1 are.
+        code, out = self.run_dist({"a.js": 'f("http://[::1]:3000/x");'})
+        self.assertEqual(code, 0, out)
+
+    def test_single_slash_scheme_fails(self):
+        self.assert_fails('f("https:/evil.example/x")', "evil.example/x")
+        self.assert_fails('f("http:/evil.example")', "evil.example")
+
     def test_missing_dist_is_an_error(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):

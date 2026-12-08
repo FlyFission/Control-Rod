@@ -98,12 +98,23 @@ DIST_SUFFIXES = {".js", ".mjs", ".css", ".html"}
 # one with an exact allowlist entry. The tail stops at `(` and `)` so a call around
 # an unquoted URL is not swallowed; no real URL in the bundle needed them.
 URL_HOST = r"(?:[A-Za-z0-9._-]|\$?\{[^}\s]*\})+"
+# An IPv6 literal host, `[2001:db8::1]`.
+IPV6_HOST = r"\[[0-9A-Fa-f:.]+\]"
+HOST = r"(?:" + URL_HOST + r"|" + IPV6_HOST + r")"
 SLASHES = r"(?:\\?/){2}"
+# Userinfo (`name@`, `name:pw@`) before the host. A browser reads the host after the `@`, so
+# `http://localhost@evil.example/` goes to evil.example; any URL with userinfo is reported.
+USERINFO = r"[^\s\"'`\\/<>()?#@]*@"
+# http, https, ws and wss. `https:/host`, with one slash, is also matched because browsers
+# normalise it to `https://host`.
 ABSOLUTE_URL = re.compile(
-    r"(?:https?:" + SLASHES + r"|(?<![^\s\"'`(=,])" + SLASHES + r"(?=\$?\{|" + URL_HOST + r"\.))("
-    + URL_HOST + r")[^\s\"'`\\<>()]*",
+    r"(?:(?:https?|wss?):(?:\\?/){1,2}|(?<![^\s\"'`(=,])" + SLASHES + r"(?=(?:" + USERINFO + r")?(?:\$?\{|" + URL_HOST + r"\.|\[)))"
+    r"(" + USERINFO + r")?(" + HOST + r")[^\s\"'`\\<>()]*",
     re.IGNORECASE,
 )
+# Loopback hosts: a URL to one never leaves the machine. `[::1]` is the IPv6 loopback and is
+# treated as local for the same reason localhost and 127.0.0.1 are.
+LOCAL_HOSTS |= {"[::1]"}
 
 
 def is_allowed(url: str) -> bool:
@@ -121,7 +132,7 @@ def dist_offenders(text: str) -> list[str]:
     found = []
     for match in ABSOLUTE_URL.finditer(text):
         url = match.group(0)
-        if match.group(1).lower() in LOCAL_HOSTS or is_allowed(url):
+        if not match.group(1) and (match.group(2).lower() in LOCAL_HOSTS or is_allowed(url)):
             continue
         found.append(url.replace("\\", ""))
     return found

@@ -20,6 +20,7 @@ describe("parseMapTileUrl", () => {
       "https://a.com'/{z}/{x}/{y}",
       "https://*.a.com/{z}/{x}/{y}",
       "https://a{s}.com/{z}/{x}/{y}",
+      "https://{s}.com/{z}/{x}/{y}",
       "https://a.com/{z}/{x}/{y}\nx",
       "https://a.com/{z}/\t{x}/{y}",
       "https://a.com/{z}/{x}/{y}\"",

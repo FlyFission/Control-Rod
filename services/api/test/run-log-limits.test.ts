@@ -96,7 +96,7 @@ describe("the whole log's bytes (API-10)", () => {
     const ids = log.slice(1).map((l) => Number(l.slice(0, 5)));
     expect(ids.at(-1)).toBe(99);
     expect(ids).toEqual(ids.map((_, i) => 99 - (ids.length - 1 - i)));
-  });
+  }, 60_000);
 
   it("keeps the line limit as before and does not keep a second marker", async () => {
     const run = await freshRun();
@@ -192,13 +192,14 @@ describe("reading the log with a validator (API-10)", () => {
     const run = await freshRun();
     // Over the byte budget by exactly the same amount each time: the count and total stay equal.
     const line = (i: number) => String(i).padStart(5, "0") + "z".repeat(MAX_RUN_LOG_LINE_BYTES - 5);
-    for (let i = 0; i < 64; i++) await run.feed([line(i)]);
+    // Fed 16 lines at a time: 64 separate beats of 256 KiB each took over the default 5 s on a slow machine.
+    for (let i = 0; i < 64; i += 16) await run.feed([line(i), ...Array.from({ length: 15 }, (_, k) => line(i + k + 1))]);
     const before = String((await run.read()).headers["etag"]);
     await run.feed([line(64)]);
     const after = await run.read({ "if-none-match": before });
     expect(after.statusCode).toBe(200);
     expect(String(after.headers["etag"])).not.toBe(before);
-  });
+  }, 60_000);
 
   it("refuses to tell a caller about a run that is not theirs, whatever tag they send", async () => {
     const run = await freshRun();

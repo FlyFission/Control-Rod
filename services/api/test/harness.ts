@@ -33,7 +33,7 @@ const openDbRaw = async (url: string) => {
 
 /** Tries one login and ends the connection again; resolves only if the server let the login in. */
 const tryLogin = async (url: string): Promise<void> => {
-  const c = new pg.Client({ connectionString: url });
+  const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 5000 });
   await c.connect();
   await c.end();
 };
@@ -45,15 +45,31 @@ const tryLogin = async (url: string): Promise<void> => {
  */
 export async function assertServerChecksPasswords(url: string, login: (url: string) => Promise<void> = tryLogin): Promise<void> {
   const probe = new URL(url);
+  if (!probe.username) {
+    throw new Error(
+      "TEST_DATABASE_URL has no user name. The guard must try a login as the role the tests will use, so put that role in the URL (postgres://role:password@host:port/database). See docs/test-database.md.",
+    );
+  }
   probe.password = `wrong-${randomBytes(8).toString("hex")}`;
   try {
     await login(probe.toString());
   } catch (error) {
-    // 28P01 is "invalid password"; 28000 is "invalid authorization". Both mean the server turned the login away.
     const code = (error as { code?: string } | null)?.code;
-    if (code === "28P01" || code === "28000") return;
+    const said = error instanceof Error ? error.message : String(error);
+    // Only 28P01 ("invalid password") shows the server checked the password and said no.
+    if (code === "28P01") return;
+    if (code === "28000") {
+      throw new Error(
+        `TEST_DATABASE_URL: the server turned the login away, but not over the password (${said}). The role in the URL may not exist or may not be allowed to log in, so the guard could not prove that passwords are checked. Use an existing login role. See docs/test-database.md.`,
+      );
+    }
+    if (code === "3D000") {
+      throw new Error(
+        `TEST_DATABASE_URL: the database named in the URL (${decodeURIComponent(probe.pathname.slice(1)) || "the default for the role"}) does not exist (${said}), so the guard could not prove that passwords are checked. Name a database that exists, such as postgres. See docs/test-database.md.`,
+      );
+    }
     throw new Error(
-      `TEST_DATABASE_URL: could not reach the database server to check its password rules (${error instanceof Error ? error.message : String(error)}). ` +
+      `TEST_DATABASE_URL: could not reach the database server to check its password rules (${said}). ` +
         "This is a network or setup problem, not a password-authentication problem. Check the host, port and role in TEST_DATABASE_URL. See docs/test-database.md.",
     );
   }

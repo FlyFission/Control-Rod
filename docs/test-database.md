@@ -22,6 +22,8 @@ TEST_DATABASE_URL points at a server that accepts logins without checking passwo
 
 If the server cannot be reached at all, the error says so instead: `TEST_DATABASE_URL: could not reach the database server ...`. That is a host, port or role problem, not a password problem.
 
+Only a refused password (SQLSTATE `28P01`) counts as proof. A missing role, a missing database or a URL with no user name stops the run with its own message, since none of them shows that passwords are checked. The URL must name the login role the tests will use.
+
 The bundled server and the host-server mode (`CONTROLROD_TEST_PG_DIR` and the host programs) already start their own cluster with `scram-sha-256` for TCP, so this check applies only to `TEST_DATABASE_URL`. To fix the error, require `scram-sha-256` for the TCP lines in the server's `pg_hba.conf`, or unset `TEST_DATABASE_URL`.
 
 The source URL and SHA-256 match the existing packet provenance and the [official published checksum](https://ftp.postgresql.org/pub/source/v17.10/postgresql-17.10.tar.bz2.sha256). Extraction/build occurs only after verification. ICU, TLS and optional compression/XML/LDAP features are disabled in this test-only build to avoid distribution-specific library dependencies. Test clusters bind loopback, use disposable data and are stopped/removed by the harness. This is not a production PostgreSQL configuration or supply-chain attestation.

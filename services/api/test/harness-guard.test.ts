@@ -35,4 +35,39 @@ describe("assertServerChecksPasswords", () => {
     expect(error.message).toMatch(/ECONNREFUSED/);
     expect(error.message).not.toMatch(/trust authentication/);
   });
+
+  const failing = (code: string, message: string) => async () => {
+    throw Object.assign(new Error(message), { code });
+  };
+  const reject = (url: string, login: (url: string) => Promise<void>) =>
+    assertServerChecksPasswords(url, login).then(
+      () => new Error("expected a rejection"),
+      (e: Error) => e,
+    );
+
+  it("does not treat 28000 (missing role, no pg_hba entry) as a refused password", async () => {
+    const error = await reject(URL_GIVEN, failing("28000", 'role "tester" does not exist'));
+    expect(error.message).toMatch(/not over the password/);
+    expect(error.message).toMatch(/could not prove that passwords are checked/);
+    expect(error.message).not.toMatch(/trust authentication/);
+  });
+
+  it("reports a missing database (3D000) as a setup problem that names the database", async () => {
+    const error = await reject("postgres://tester:right@127.0.0.1:5432/nosuchdb", failing("3D000", 'database "nosuchdb" does not exist'));
+    expect(error.message).toMatch(/nosuchdb/);
+    expect(error.message).toMatch(/could not prove that passwords are checked/);
+  });
+
+  it("does not pass on an unknown error code", async () => {
+    const error = await reject(URL_GIVEN, failing("XX000", "something odd"));
+    expect(error.message).toMatch(/could not reach the database server/);
+    expect(error.message).toMatch(/something odd/);
+  });
+
+  it("refuses a URL with no user name, without trying a login", async () => {
+    let tried = false;
+    const error = await reject("postgres://127.0.0.1:5432/postgres", async () => void (tried = true));
+    expect(error.message).toMatch(/TEST_DATABASE_URL has no user name/);
+    expect(tried).toBe(false);
+  });
 });

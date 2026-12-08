@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DriverContext, makeDriver } from "./dependency-driver.js";
-import { type Harness, VirtualAuthenticator, b64, claims, signIn, startHarness } from "./harness.js";
+import { type Harness, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness } from "./harness.js";
 
 /**
  * Issue 126, demonstration: one project of three packages run with dependency awareness and human
@@ -21,7 +21,7 @@ import { type Harness, VirtualAuthenticator, b64, claims, signIn, startHarness }
 let h: Harness;
 const passkey = new VirtualAuthenticator();
 const ctx = {} as DriverContext;
-const { asOwner, asDaemon, decide, status, runs, figure } = makeDriver(ctx, passkey);
+const { asOwner, asDaemon, decide, tryDecide, status, runs, figure } = makeDriver(ctx, passkey);
 
 beforeAll(async () => {
   h = await startHarness();
@@ -68,12 +68,15 @@ async function claim(runtimes = ["fake"]) {
   claims.set(job.run.id, job.claim.token);
   return job as { run: { id: string; package_id: string; role: string; round: number } };
 }
-/** The author run for a package is handed out, completes, and the pre-check passes. */
-async function authorAndCheck(id: string) {
+/** The author run for a package is handed out and completes. */
+async function authorRun(id: string) {
   const job = await claim();
   expect(job?.run).toMatchObject({ package_id: id, role: "author" });
   const done = await asDaemon(`/runner/runs/${job!.run.id}/complete`, { status: "succeeded", outputs: [{ name: "report.md", content_base64: b64(`# ${id}`) }] });
   expect(done.statusCode, done.body).toBe(200);
+}
+/** The pre-check run for a package is handed out to the checker's runtime and passes. */
+async function passingCheck(id: string) {
   const check = await claim(["codex"]);
   expect(check?.run).toMatchObject({ package_id: id, role: "pre-check" });
   const passed = await asDaemon(`/runner/runs/${check!.run.id}/complete`, { status: "succeeded", outputs: [], verification: { outcome: "pass", findings: [] } });
@@ -81,8 +84,18 @@ async function authorAndCheck(id: string) {
 }
 const view = async (id: string) => (await asOwner("GET", `/packages/${id}`)).json();
 const office = async () => ((await asOwner("GET", "/office")).json() as { package_id: string; kind: string }[]);
+/** The signed decisions the API shows for a package, from GET /packages/:id: kind, who signed, and which revision. */
 const decisions = async (id: string) =>
-  (await ctx.h.db.query<{ kind: string }>("select body->>'kind' as kind from decisions where package_id = $1 order by id", [id])).rows.map((r) => r.kind);
+  ((await view(id)).decisions as { kind: string; actor: { kind: string; id: string }; package_revision: number; assertion?: unknown }[]);
+const kinds = async (id: string) => (await decisions(id)).map((d) => d.kind).sort();
+/** A person's decision that the package's state does not allow is refused with 409 and the given code, and the package does not change. */
+async function expectRefused(id: string, kind: "release" | "accept", code = "wrong-state") {
+  const before = { status: await status(id), decisions: await kinds(id), runs: await runs(id) };
+  const r = await tryDecide(id, kind);
+  expect(r.statusCode, r.body).toBe(409);
+  expect(r.json().code).toBe(code);
+  expect({ status: await status(id), decisions: await kinds(id), runs: await runs(id) }).toEqual(before);
+}
 
 describe("a project of three packages, one dependent, with a person at each checkpoint", () => {
   it("proposes all three: drafted by the intake run, not released, and no work starts", async () => {
@@ -115,7 +128,10 @@ describe("a project of three packages, one dependent, with a person at each chec
       expect((await view(id)).package.status).toBe("draft");
     }
     expect((await view(B)).package.depends_on).toEqual([{ package_id: A, reason: "needs the accepted survey" }]);
-    expect((await office()).filter((i) => i.kind === "release").map((i) => i.package_id).sort()).toEqual([A, B, C].sort());
+    // The whole office list: three releases and nothing else is asked of a person.
+    expect((await office()).map((i) => `${i.kind} ${i.package_id}`).sort()).toEqual([A, B, C].map((id) => `release ${id}`).sort());
+    // Checkpoint: a person cannot accept work that has not been done.
+    await expectRefused(A, "accept");
     // Checkpoint 1: nothing is released, so a daemon with every runtime is handed nothing.
     expect(await claim(["fake", "codex"])).toBeNull();
   });
@@ -128,7 +144,10 @@ describe("a project of three packages, one dependent, with a person at each chec
       expect(await status(id)).toBe("released");
     }
     expect(await status(A)).toBe("draft");
-    expect(await decisions(B)).toEqual(["release"]);
+    expect(await kinds(B)).toEqual(["release"]);
+    // Checkpoint: a person cannot accept work that has not run, or release what is already released.
+    await expectRefused(B, "accept");
+    await expectRefused(B, "release");
     expect(await runs(B)).toEqual([expect.objectContaining({ role: "author", status: "queued" })]);
 
     // B was released first, so it is first in the queue, and the daemon is still handed C: B's run is skipped, not blocked for others.
@@ -154,13 +173,13 @@ describe("a project of three packages, one dependent, with a person at each chec
     // Checked but not verified: the pre-check passed, and the package waits in verification for a person.
     expect(await status(C)).toBe("in-verification");
     expect((await view(C)).pre_check.outcome).toBe("pass");
-    expect(await decisions(C)).toEqual(["release"]);
+    expect(await kinds(C)).toEqual(["release"]);
     expect((await office()).find((i) => i.package_id === C)?.kind).toBe("accept");
     expect(await claim(["fake", "codex"])).toBeNull();
     expect(await status(C)).toBe("in-verification");
 
     // The daemon cannot decide.
-    const byDaemon = await ctx.h.app.inject({ method: "POST", url: `/packages/${C}/decisions`, headers: { authorization: "Bearer test-daemon-token-0123456789" }, payload: { kind: "accept", package_revision: 0 } });
+    const byDaemon = await ctx.h.app.inject({ method: "POST", url: `/packages/${C}/decisions`, headers: daemonHeaders, payload: { kind: "accept", package_revision: 0 } });
     expect(byDaemon.statusCode).toBe(403);
     expect(await status(C)).toBe("in-verification");
 
@@ -168,7 +187,8 @@ describe("a project of three packages, one dependent, with a person at each chec
     const accepted = await decide(C, "accept");
     expect(accepted.statusCode, accepted.body).toBe(201);
     expect(await status(C)).toBe("accepted");
-    expect((await decisions(C)).sort()).toEqual(["accept", "release"]);
+    expect(await decisions(C)).toContainEqual(expect.objectContaining({ kind: "accept", package_revision: 0, actor: expect.objectContaining({ kind: "human" }), assertion: expect.anything() }));
+    expect(await kinds(C)).toEqual(["accept", "release"]);
   });
 
   it("starts A only when a person releases it, and holds B while A waits to be accepted", async () => {
@@ -176,9 +196,9 @@ describe("a project of three packages, one dependent, with a person at each chec
     // A is proposed (draft, no decision), B is authorised (released, a signed release), C is verified (accepted, a signed accept).
     const list = (await asOwner("GET", "/packages")).json() as { id: string; status: string }[];
     expect([A, B, C].map((id) => list.find((p) => p.id === id)?.status)).toEqual(["draft", "released", "accepted"]);
-    expect(await decisions(A)).toEqual([]);
-    expect(await decisions(B)).toEqual(["release"]);
-    expect((await decisions(C)).sort()).toEqual(["accept", "release"]);
+    expect(await kinds(A)).toEqual([]);
+    expect(await kinds(B)).toEqual(["release"]);
+    expect(await kinds(C)).toEqual(["accept", "release"]);
 
     // A is still proposed: nothing runs for it, and B is still held.
     expect(await claim(["fake", "codex"])).toBeNull();
@@ -189,7 +209,13 @@ describe("a project of three packages, one dependent, with a person at each chec
     expect(await status(A)).toBe("released");
 
     // B is ahead of A in the queue, yet the daemon is handed A: B is still skipped.
-    await authorAndCheck(A);
+    await authorRun(A);
+    // Checkpoint: the author run is done but the check has not passed, so a person cannot accept yet.
+    expect(await status(A)).toBe("in-verification");
+    expect((await view(A)).pre_check).toBeFalsy();
+    await expectRefused(A, "accept", "missing-pre-check");
+    await expectRefused(A, "release");
+    await passingCheck(A);
     // Checkpoint: A is checked and in verification, not accepted. B stays held.
     expect(await status(A)).toBe("in-verification");
     expect((await view(A)).pre_check.outcome).toBe("pass");
@@ -230,7 +256,7 @@ describe("a project of three packages, one dependent, with a person at each chec
     expect(accepted.statusCode, accepted.body).toBe(201);
     for (const id of [A, B, C]) {
       expect((await view(id)).package.status).toBe("accepted");
-      expect((await decisions(id)).sort()).toEqual(["accept", "release"]);
+      expect(await kinds(id)).toEqual(["accept", "release"]);
     }
   });
 });

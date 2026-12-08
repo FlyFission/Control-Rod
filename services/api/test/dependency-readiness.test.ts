@@ -104,8 +104,8 @@ describe("acceptance and dependencies", () => {
     // package's status, the actor, the pre-check outcome and the signature checks. Nothing about
     // package_dependencies reaches it, and dependenciesReady is called only by dispatch and by the
     // job's input lists in work.ts, so acceptance is not gated on what a package depends on.
-    const { decide } = await import("../src/kernel.js");
-    const out = decide({ status: "in-verification", action: "accept", actor_kind: "human", actor_id: "owner", pre_check: "pass", assertion_verified: true, digest_matches: true });
+    const { decide: kernelDecide } = await import("../src/kernel.js");
+    const out = kernelDecide({ status: "in-verification", action: "accept", actor_kind: "human", actor_id: "owner", pre_check: "pass", assertion_verified: true, digest_matches: true });
     expect(out).toMatchObject({ allowed: true, next: "accepted" });
   });
 });

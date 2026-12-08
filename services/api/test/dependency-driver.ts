@@ -22,6 +22,12 @@ export function makeDriver(ctx: DriverContext, passkey: VirtualAuthenticator) {
     expect(options.statusCode, options.body).toBe(200);
     return asOwner("POST", `/packages/${id}/decisions`, { kind, package_revision: revision, assertion: passkey.assert(options.json().options) });
   };
+  /** Tries a decision without asserting it is allowed: returns the options reply, and the decision reply if options was not refused. */
+  const tryDecide = async (id: string, kind: "release" | "accept", revision = 0) => {
+    const options = await asOwner("POST", `/packages/${id}/decisions/options`, { kind, package_revision: revision });
+    if (options.statusCode !== 200) return options;
+    return asOwner("POST", `/packages/${id}/decisions`, { kind, package_revision: revision, assertion: passkey.assert(options.json().options) });
+  };
   const status = async (id: string) =>
     (await ctx.h.db.query<{ status: string }>("select status from packages where id = $1 order by revision desc limit 1", [id])).rows[0]!.status;
   const runs = async (id: string) =>
@@ -31,5 +37,5 @@ export function makeDriver(ctx: DriverContext, passkey: VirtualAuthenticator) {
     expect(r.statusCode, r.body).toBe(200);
     return (r.json().figures as { package_id: string }[]).find((f) => f.package_id === id);
   };
-  return { asOwner, asDaemon, decide, status, runs, figure };
+  return { asOwner, asDaemon, decide, tryDecide, status, runs, figure };
 }

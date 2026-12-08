@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SERVER_LINE_LIMIT, describeTool, transcript } from "./run-transcript-model.js";
+import { SERVER_LINE_LIMIT, describeTool, plainTerminal, transcript } from "./run-transcript-model.js";
 
 /** Lines are built from the shapes in daemon/internal/runner/events_test.go and adapter_agy_test.go. */
 const j = (v: unknown) => JSON.stringify(v);
@@ -212,5 +212,56 @@ describe("lines the server cut at its limit", () => {
   it("falls back to the raw line when nothing can be read", () => {
     const line = cut(`{"weird":"${pad}`);
     expect(transcript([line])[0]).toMatchObject({ kind: "raw", clipped: true, text: line });
+  });
+});
+
+describe("pairing at the edges", () => {
+  it("marks a call as unanswered when no result with its id is in the log", () => {
+    const e = transcript([
+      j({ type: "assistant", message: { content: [{ type: "tool_use", id: "a", name: "Bash", input: { command: "x" } }, { type: "tool_use", id: "b", name: "Bash", input: { command: "y" } }] } }),
+      j({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "a", content: "ok" }] } }),
+    ]);
+    const calls = e.filter((x) => x.kind === "tool_call");
+    expect(calls.map((c) => c.answered)).toEqual([true, false]);
+  });
+
+  it("keeps a result whose call is missing, and labels it by its tool where that is known", () => {
+    const e = transcript([
+      j({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "gone", content: "late output" }] } }),
+      j({ type: "item.completed", item: { id: "c1", type: "command_execution", exit_code: 0, status: "completed", aggregated_output: "hi" } }),
+    ]);
+    expect(e[0]).toMatchObject({ kind: "tool_result", orphan: true, text: "late output" });
+    expect(e[0]!.tool).toBeUndefined();
+    expect(e[1]).toMatchObject({ kind: "tool_result", orphan: true, tool: "command" });
+  });
+});
+
+describe("terminal noise in output", () => {
+  const result = (content: string) => transcript([j({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t", content }] } })])[0]!.text;
+
+  it("drops colour and cursor sequences", () => {
+    expect(result("\u001b[31mred\u001b[0m and \u001b[1;32mgreen\u001b[0m\u001b[2K\u001b[1A")).toBe("red and green");
+  });
+
+  it("keeps the words of an OSC 8 link and drops the rest, including a title", () => {
+    expect(result("see \u001b]8;;https://example.com/x\u0007the docs\u001b]8;;\u0007 now\u001b]0;title\u0007")).toBe("see the docs now");
+    expect(result("a \u001b]8;;https://e.com\u001b\\link\u001b]8;;\u001b\\")).toBe("a link");
+  });
+
+  it("keeps the last version of a line redrawn with carriage returns", () => {
+    expect(result("10%\r50%\r100% done\nnext\r\nwindows line\r\n")).toBe("100% done\nnext\nwindows line\n");
+  });
+
+  it("resolves backspaces", () => {
+    expect(plainTerminal("abc\b\bXY")).toBe("aXY");
+  });
+
+  it("leaves markup as the text it is", () => {
+    expect(result("<script>alert(1)</script> \u001b[1m<b>x</b>\u001b[0m")).toBe("<script>alert(1)</script> <b>x</b>");
+  });
+
+  it("cleans plain log lines and assistant text too", () => {
+    const e = transcript(["[stderr] \u001b[33mwarn\u001b[0m", j({ type: "assistant", message: { content: [{ type: "text", text: "\u001b[1mbold\u001b[0m" }] } })]);
+    expect(e.map((x) => x.text)).toEqual(["[stderr] warn", "bold"]);
   });
 });

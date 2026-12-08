@@ -39,6 +39,10 @@ export interface TranscriptEntry {
   callId?: string | undefined;
   /** For a tool result: true succeeded, false failed, undefined not reported. */
   ok?: boolean | undefined;
+  /** For a tool call with an id: whether a result with that id is in the log. */
+  answered?: boolean | undefined;
+  /** For a tool result with an id: its call is not in the log (the log was trimmed). */
+  orphan?: boolean | undefined;
   /** The tool's name, on a call and on the result that answers it. */
   tool?: string | undefined;
   /** A short fact beside the result, such as "exit code 2". */
@@ -225,7 +229,7 @@ function codex(ev: Rec, typ: string): Draft[] | null {
           if (!done) return typ === "item.started" ? [{ kind: "tool_call", callId: id, tool: "command", title: "Run a command", text: str(item, "command") }] : [];
           const code = num(item, "exit_code");
           const ok = str(item, "status") === "completed" && (code === undefined || code === 0);
-          return [{ kind: "tool_result", callId: id, ok, text: str(item, "aggregated_output"), ...(code !== undefined ? { detail: `exit code ${code}` } : {}) }];
+          return [{ kind: "tool_result", callId: id, tool: "command", ok, text: str(item, "aggregated_output"), ...(code !== undefined ? { detail: `exit code ${code}` } : {}) }];
         }
         case "file_change": {
           if (!done) return [];
@@ -234,7 +238,7 @@ function codex(ev: Rec, typ: string): Draft[] | null {
         }
         case "web_search":
           return done
-            ? [{ kind: "tool_result", callId: id, ok: true, text: "" }]
+            ? [{ kind: "tool_result", callId: id, tool: "web_search", ok: true, text: "" }]
             : [{ kind: "tool_call", callId: id, tool: "web_search", title: "Search the web", text: str(item, "query") }];
         case "mcp_tool_call": {
           const name = `${str(item, "server")}.${str(item, "tool")}`;
@@ -271,8 +275,8 @@ function agy(ev: Rec, state: { deltas: Map<number, Draft>; fresh?: { index: numb
         const callId = `step-${index}`;
         if (stepState === "ACTIVE") return [call(callId, name, info?.["parameters"])];
         const err = isRec(info?.["error"]) ? str(info["error"], "message") : "";
-        if (stepState === "DONE") return [{ kind: "tool_result", callId, ok: true, text: "" }];
-        if (stepState === "ERROR") return [{ kind: "tool_result", callId, ok: false, text: err }];
+        if (stepState === "DONE") return [{ kind: "tool_result", callId, tool: name || undefined, ok: true, text: "" }];
+        if (stepState === "ERROR") return [{ kind: "tool_result", callId, tool: name || undefined, ok: false, text: err }];
         return [{ kind: "notice", text: `Step ${index}: ${name || "tool"} ${stepState.toLowerCase()}`.trim() }];
       }
       const delta = str(s, "text_delta");
@@ -440,12 +444,37 @@ function salvage(line: string): Draft[] | null {
       if (!done) return [{ kind: "tool_call", callId, tool: "command", title: "Run a command", text: command?.value ?? "", clipped: true }];
       const code = /"exit_code":(-?\d+)/.exec(line);
       return [{
-        kind: "tool_result", callId, text: field(line, "aggregated_output", item)?.value ?? "", clipped: true,
+        kind: "tool_result", callId, tool: "command", text: field(line, "aggregated_output", item)?.value ?? "", clipped: true,
         ...(code ? { ok: code[1] === "0", detail: `exit code ${code[1]}` } : {}),
       }];
     }
   }
   return null;
+}
+
+/**
+ * What a terminal would show, as plain text: colour and cursor sequences (CSI), titles and links
+ * (OSC, including OSC 8 hyperlinks, whose visible text stays), other short escapes and backspaces go;
+ * and a line redrawn with carriage returns (a progress bar) keeps its last version.
+ */
+export function plainTerminal(text: string): string {
+  if (!text.includes("\x1b") && !text.includes("\r") && !text.includes("\b")) return text;
+  const cleaned = text
+    // OSC ends at BEL or ESC \; one cut off at the end of the line has no end, so it goes to the end.
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "")
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[()#][0-9A-Za-z]/g, "")
+    .replace(/\x1b[=>78MDEHc]/g, "")
+    .replace(/\x1b$/, "");
+  return cleaned
+    .split("\n")
+    .map((line) => {
+      const segments = line.replace(/\r+$/, "").split("\r");
+      let last = segments.at(-1) ?? "";
+      while (/[^\n]\x08/.test(last)) last = last.replace(/[^\n]\x08/, "");
+      return last.replace(/\x08/g, "");
+    })
+    .join("\n");
 }
 
 /** A small, fast hash of a line; with the line's repeat number it names an entry across polls. */
@@ -489,6 +518,7 @@ export function transcript(lines: readonly string[]): TranscriptEntry[] {
     const repeat = seen.get(h) ?? 0;
     seen.set(h, repeat + 1);
     drafts.forEach((d, n) => {
+      if (d.kind !== "unknown") d.text = plainTerminal(d.text);
       const entry: TranscriptEntry = { key: `${h}.${repeat}.${n}`, line: index, ...d };
       // Later text deltas of the same step grow this entry, not the draft it was copied from.
       if (state.fresh?.draft === d) {
@@ -499,12 +529,16 @@ export function transcript(lines: readonly string[]): TranscriptEntry[] {
       entries.push(entry);
     });
   });
-  // A result names its tool from the call it answers.
+  // A result names its tool from the call it answers; a call and a result with no partner say so.
+  const answered = new Set<string>();
   for (const e of entries) {
     if (e.kind === "tool_result" && e.callId) {
+      answered.add(e.callId);
       const head = heads.get(e.callId);
-      if (head) e.tool = head.tool;
+      if (head) e.tool = head.tool ?? e.tool;
+      else e.orphan = true;
     }
   }
+  for (const e of entries) if (e.kind === "tool_call" && e.callId) e.answered = answered.has(e.callId);
   return entries;
 }

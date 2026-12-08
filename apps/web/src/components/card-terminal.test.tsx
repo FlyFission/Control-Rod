@@ -7,7 +7,7 @@ import { server } from "../test/server.js";
 import { renderPage } from "../test/render.js";
 import { view } from "../test/fixtures.js";
 import { CardTerminal } from "./CardTerminal.js";
-import { COLLAPSE_LINES, DETAIL_KEY, RUN_WINDOW } from "./CardTerminalRun.js";
+import { COLLAPSE_LINES, DETAIL_KEY, RUN_WINDOW, clockText } from "./CardTerminalRun.js";
 
 /**
  * The card terminal's view switch: Run (the card's agent at work, Condensed or Full) and Shell. The
@@ -428,5 +428,71 @@ describe("focus after choosing Shell", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Run" }));
     await userEvent.click(screen.getByRole("tab", { name: "Shell" }));
     await waitFor(() => expect(made.focused).toBeGreaterThan(before));
+  });
+});
+
+describe("a tool call that never got a result", () => {
+  const callOnly = [JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "tu_1", name: "Bash", input: { command: "sleep 99" } }] } })];
+  const orphan = [JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "gone", content: "late output" }] } })];
+
+  it("says the run ended first once the run is over, in Full and in Condensed", async () => {
+    serve([done]);
+    server.use(
+      http.get("*/packages/:id/runs/:runId/log", () => HttpResponse.json({ lines: callOnly })),
+      http.get("*/packages/:id/runs/:runId/events", () => HttpResponse.json({ events: [ev(1, { kind: "tool_start", tool: "Bash", summary: "Run: sleep", call_id: "tu_1" })] })),
+    );
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Shell" }).getAttribute("aria-selected")).toBe("true"));
+    await userEvent.click(screen.getByRole("tab", { name: "Run" }));
+    expect(await screen.findByText(/No result: the run ended first/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("radio", { name: "Full" }));
+    expect(await screen.findByText("No result: the run ended first.")).toBeTruthy();
+  });
+
+  it("waits for it while the run is still working", async () => {
+    serve([live]);
+    server.use(http.get("*/packages/:id/runs/:runId/log", () => HttpResponse.json({ lines: callOnly })));
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await userEvent.click(await screen.findByRole("radio", { name: "Full" }));
+    expect(await screen.findByText("Waiting for the result…")).toBeTruthy();
+  });
+
+  it("still shows a result whose call was trimmed away", async () => {
+    serve([done]);
+    server.use(http.get("*/packages/:id/runs/:runId/log", () => HttpResponse.json({ lines: orphan })));
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Shell" }).getAttribute("aria-selected")).toBe("true"));
+    await userEvent.click(screen.getByRole("tab", { name: "Run" }));
+    await userEvent.click(await screen.findByRole("radio", { name: "Full" }));
+    expect(await screen.findByText("late output")).toBeTruthy();
+    expect(screen.getByText(/its call is not in this log/)).toBeTruthy();
+  });
+});
+
+describe("time on the run", () => {
+  it("reads as a clock", () => {
+    expect(clockText(0)).toBe("0:00");
+    expect(clockText(42_900)).toBe("0:42");
+    expect(clockText(65_000)).toBe("1:05");
+    expect(clockText(3_729_000)).toBe("1:02:09");
+    expect(clockText(-5)).toBe("0:00");
+  });
+
+  it("shows how long a finished run took", async () => {
+    const t = Date.now();
+    serve([run({ id: "R-1", started_at: new Date(t - 3600e3).toISOString(), finished_at: new Date(t - 3600e3 + 65_000).toISOString() })]);
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Shell" }).getAttribute("aria-selected")).toBe("true"));
+    await userEvent.click(screen.getByRole("tab", { name: "Run" }));
+    expect((await screen.findByTitle("How long the run took")).textContent).toBe("1:05");
+  });
+
+  it("counts up while the run works", async () => {
+    serve([run({ id: "R-2", status: "running", started_at: new Date(Date.now() - 61_000).toISOString() })]);
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    const clock = await screen.findByTitle("Time since the run started");
+    const first = clock.textContent;
+    expect(first).toMatch(/^1:0\d$/);
+    await waitFor(() => expect(clock.textContent).not.toBe(first), { timeout: 3000 });
   });
 });

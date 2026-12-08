@@ -102,6 +102,36 @@ const DETAILS = [
   { id: "full", label: "Full" },
 ] as const;
 
+/** A running clock as people read one: 0:42, 12:05, 1:02:09. Never negative. */
+export function clockText(ms: number): string {
+  const total = Math.floor(Math.max(0, ms) / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = String(total % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
+/** Time on the run: since it started while it works (ticking each second), its whole length once finished. */
+function Elapsed({ run }: { run: Run }) {
+  const live = isLive(run);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!live || run.status !== "running") return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [live, run.status]);
+  if (!run.started_at) return null;
+  const start = Date.parse(run.started_at);
+  const end = run.status === "running" ? now : run.finished_at ? Date.parse(run.finished_at) : undefined;
+  if (end === undefined || Number.isNaN(start) || Number.isNaN(end)) return null;
+  return (
+    <span className="muted mono" title={run.status === "running" ? "Time since the run started" : "How long the run took"}>
+      {clockText(end - start)}
+    </span>
+  );
+}
+
 /** The Run view: a header naming the run, the Condensed or Full switch, and the transcript. */
 export function RunPane({ packageId, run, detail, onDetail }: { packageId: string; run: Run | undefined; detail: RunDetail; onDetail: (d: RunDetail) => void }) {
   if (!run) {
@@ -119,6 +149,7 @@ export function RunPane({ packageId, run, detail, onDetail }: { packageId: strin
         <span className="tag">{role}</span>
         <span className="mono">{run.runtime.provider}</span>
         <span className="muted">{runStatusText(run)}</span>
+        <Elapsed run={run} />
         <Switch label="Level of detail" kind="radio" value={detail} options={DETAILS} onChange={(d) => onDetail(d)} />
       </div>
       {/* The run is the key, so a new run starts with its own scroll and window. */}
@@ -190,7 +221,7 @@ function CondensedBody({ packageId, run }: { packageId: string; run: Run }) {
       ) : (
         <ol className="story ct-story">
           {shown.map((s) => (
-            <StoryLine key={s.seq} step={s} />
+            <StoryLine key={s.seq} step={s} {...(isLive(run) ? {} : { runEnded: true })} />
           ))}
         </ol>
       )}
@@ -228,7 +259,7 @@ function FullBody({ packageId, run }: { packageId: string; run: Run }) {
         <p className="ct-run-empty small muted">{live ? "No log lines yet; this updates as the agent works." : "No log lines were kept for this run."}</p>
       ) : (
         <ol className="ct-entries">
-          {rowsOf(shown).map((r) => (r.entries.length === 1 && r.entries[0]!.kind !== "unknown" ? <EntryRow key={r.key} entry={r.entries[0]!} /> : <UnknownRow key={r.key} label={r.label} entries={r.entries} />))}
+          {rowsOf(shown).map((r) => (r.entries.length === 1 && r.entries[0]!.kind !== "unknown" ? <EntryRow key={r.key} entry={r.entries[0]!} live={live} /> : <UnknownRow key={r.key} label={r.label} entries={r.entries} />))}
         </ol>
       )}
     </Scroller>
@@ -308,7 +339,7 @@ const UnknownRow = memo(function UnknownRow({ label, entries }: { label: string;
   );
 });
 
-const EntryRow = memo(function EntryRow({ entry: e }: { entry: TranscriptEntry }) {
+const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptEntry; live: boolean }) {
   const cut = e.clipped ? <div className="ct-e-none">This line was cut at {SERVER_LINE_LIMIT.toLocaleString("en-US")} characters when it was saved.</div> : null;
   switch (e.kind) {
     case "text":
@@ -334,6 +365,7 @@ const EntryRow = memo(function EntryRow({ entry: e }: { entry: TranscriptEntry }
             {e.title ?? e.tool ?? "Tool call"}
           </div>
           {e.text && <Block text={e.text} />}
+          {e.answered === false && <div className="ct-e-none">{live ? "Waiting for the result…" : "No result: the run ended first."}</div>}
           {cut}
         </li>
       );
@@ -345,6 +377,7 @@ const EntryRow = memo(function EntryRow({ entry: e }: { entry: TranscriptEntry }
             {e.ok === false ? "Failed" : "Result"}
             {e.tool ? ` · ${e.tool}` : ""}
             {e.detail ? ` · ${e.detail}` : ""}
+            {e.orphan ? " · its call is not in this log" : ""}
           </div>
           {e.text ? <Block text={e.text} /> : <div className="ct-e-none">No output.</div>}
           {cut}

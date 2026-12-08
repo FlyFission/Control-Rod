@@ -8,7 +8,6 @@ import { isDeepStrictEqual } from "node:util";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import type { Ajv2020 } from "ajv/dist/2020.js";
 import { preparedExecutionGuard, preparedJobInputs, quarantineCompletion } from "./preparation/lifecycle.js";
 import { preparationForSubject, preparedReleaseGuard, persistReleaseManifest } from "./preparation/release.js";
 import { enrollPreparationTx, advancePreparationRevision } from "./preparation/store.js";

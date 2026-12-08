@@ -1,6 +1,6 @@
 # work.ts coupling
 
-Issue #121. This page records how tightly `services/api/src/work.ts` is tied to the rest of the API, so later changes can be measured against it. The numbers come from a tool, not from a person. The tool also lists every import cycle in `src`. A test (`services/api/test/dependency-cycles.test.ts`) fails if a new cycle appears or if a listed cycle goes away.
+Issue #121. This page records how tightly `services/api/src/work.ts` is tied to the rest of the API, so later changes can be measured against it. The numbers come from a tool, not from a person. The tool also lists one cycle path for each import that sits in a loop in `src`. A test (`services/api/test/dependency-cycles.test.ts`) fails if a new path appears or if a listed path is no longer reported.
 
 ## Baseline
 
@@ -118,7 +118,7 @@ Extraction-plan tasks still to do (`docs/superpowers/plans/2026-11-25-work-ts-ex
 
 Cycles still allowlisted (23 paths), grouped by cause:
 
-- 15 paths run through `work.ts` and the `src/preparation/*` modules. `work.ts` imports those modules, and `basis.ts`, `inputs.ts` and `store.ts` import the functions `currentPackage` and `subjectOf` back from it.
+- 15 paths run through `work.ts` and the `src/preparation/*` modules. `work.ts` imports those modules, and `basis.ts` and `store.ts` import `currentPackage` back from it, and `inputs.ts` imports `currentPackage` and `subjectOf`.
 - 2 paths run through `work.ts`, `setup.ts`, `workflow-routes.ts` and `admin.ts`, via the function `autoDecide`.
 - 2 paths are inside `src/preparation/*` and do not involve `work.ts` (`artifacts.ts`, `basis.ts`, `inputs.ts`).
 - 4 paths do not involve `work.ts` or the preparation modules (`commands/executor.ts` and `db/index.ts`; `outfall.ts` and `repos.ts`; `practice.ts` and `workspace-projects.ts`; `signing-policy.ts` and `workspace-projects.ts`).

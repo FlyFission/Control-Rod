@@ -2449,6 +2449,10 @@
 }
 .bd-calm-foot {
   margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
 }
 .bd-calm-foot a { color: var(--text-2); }
 @media (max-width: 600px) {
@@ -2803,4 +2807,55 @@
 .bd-closed-row:focus-visible {
   background: var(--panel);
   color: var(--text);
+}
+/* The acceptance receipt preview: a checklist beside the receipt, as the shortcut list's dialog. */
+.ar-dialog {
+  width: min(960px, 100%);
+  max-height: 84vh;
+  padding: 16px;
+  gap: 12px;
+}
+.ar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ar-head h2 { margin: 0; }
+.ar-body {
+  display: flex;
+  gap: 16px;
+  min-height: 0;
+  flex: 1;
+}
+.ar-fields {
+  flex: 0 0 240px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ar-fields p { margin: 0; }
+.ar-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ar-preview {
+  flex: 1;
+  min-width: 0;
+  height: 56vh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.ar-actions {
+  display: flex;
+  gap: 10px;
+}
+@media (max-width: 700px) {
+  .ar-body { flex-direction: column; overflow: auto; }
+  .ar-fields { flex-basis: auto; }
 }

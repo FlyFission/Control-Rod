@@ -82,12 +82,24 @@ const NOT_VERIFIABLE = "This receipt cannot be verified offline from this page, 
 
 const digestText = (d: { algorithm: string; value: string }): string => `${d.algorithm}:${d.value}`;
 
-/** The decision that governs this revision: the latest one recorded for it. */
+/** Decision time as a number; a time that does not parse sorts before every real one. */
+const decidedMs = (d: Decision): number => {
+  const t = Date.parse(d.decided_at);
+  return Number.isNaN(t) ? Number.NEGATIVE_INFINITY : t;
+};
+
+/** The decision that governs this revision: the latest one recorded for it. Equal times go to the higher decision id, so the order they arrive in never matters. */
 function governingDecision(decisions: readonly Decision[], revision: number): Decision | null {
   let best: Decision | null = null;
   for (const d of decisions) {
     if (d.package_revision !== revision) continue;
-    if (best === null || Date.parse(d.decided_at) >= Date.parse(best.decided_at)) best = d;
+    if (best === null) {
+      best = d;
+      continue;
+    }
+    const a = decidedMs(d);
+    const b = decidedMs(best);
+    if (a > b || (a === b && d.id > best.id)) best = d;
   }
   return best;
 }

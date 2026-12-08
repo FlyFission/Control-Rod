@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Decision, PackageProof, PackageView } from "../../api/types.js";
-import { DIGEST, view } from "../../test/fixtures.js";
+import { view } from "../../test/fixtures.js";
 import { REMOVABLE_FIELDS, REMOVABLE_FIELD_IDS } from "./fields.js";
 import { ReceiptRefused, buildReceiptModel } from "./model.js";
 import { renderReceiptHtml } from "./render.js";
@@ -148,6 +148,24 @@ describe("refusal", () => {
     expect(refused(v)).toThrow(/latest decision.*"return"/);
   });
 
+  it("breaks equal decision times by decision id, whatever order they arrive in", () => {
+    const accept = decision({ id: "DEC-0004", decided_at: "2026-12-01T08:00:00Z" });
+    const back = decision({ id: "DEC-0005", kind: "return", decided_at: "2026-12-01T08:00:00Z" });
+    expect(refused(accepted({ decisions: [accept, back] }))).toThrow(/latest decision.*"return"/);
+    expect(refused(accepted({ decisions: [back, accept] }))).toThrow(/latest decision.*"return"/);
+    const later = decision({ id: "DEC-0006", decided_at: "2026-12-01T08:00:00Z" });
+    expect(() => buildReceiptModel({ view: accepted({ decisions: [later, back] }) })).not.toThrow();
+  });
+
+  it("breaks unparseable decision times by decision id too, and ranks them before real times", () => {
+    const a = decision({ id: "DEC-0004", kind: "return", decided_at: "not a time" });
+    const b = decision({ id: "DEC-0005", decided_at: "also not a time" });
+    expect(buildReceiptModel({ view: accepted({ decisions: [b, a] }) }).acceptance.kind).toBe("accept");
+    expect(buildReceiptModel({ view: accepted({ decisions: [a, b] }) }).acceptance.kind).toBe("accept");
+    const real = decision({ id: "DEC-0001", kind: "return", decided_at: "2026-11-01T00:00:00Z" });
+    expect(refused(accepted({ decisions: [b, real] }))).toThrow(/latest decision.*"return"/);
+  });
+
   it("ignores decisions from other revisions", () => {
     const v = accepted({ decisions: [decision({ package_revision: 1 })] });
     expect(refused(v)).toThrow(/No decision is recorded for revision 2/);
@@ -217,6 +235,5 @@ describe("safe output", () => {
       expect(h).not.toMatch(/<img/i);
       expect(h).not.toMatch(/<link/i);
     }
-    expect(DIGEST.value.length).toBe(64);
   });
 });

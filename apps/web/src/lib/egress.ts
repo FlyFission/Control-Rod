@@ -50,6 +50,7 @@ export function summarizeEgress(rec: RunEgressEvent | null | undefined): EgressS
 }
 
 export const EGRESS_NONE = "Not recorded for this run.";
+export const EGRESS_PENDING = "Recorded when the run ends.";
 export const EGRESS_FILTER_OFF = "The filter was off for this run, so nothing was watched.";
 /** Same meaning as the offline verifier's wording (services/api/src/verify-egress.ts). */
 export const EGRESS_COVERAGE = "This list covers only programs that honour the proxy settings. It is not everything that left the machine.";
@@ -58,8 +59,8 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 const hostList = (hosts: EgressHost[]) => hosts.map((h) => `${h.host} (${count(h.connections, "connection", "connections")})`).join(", ");
 
 /** The parts of the plain summary, in order. "Connected to" means an allowed connection was made; it does not say data moved. */
-export function egressSentences(s: EgressSummary, full = false): string[] {
-  if (s.state === "none") return [EGRESS_NONE];
+export function egressSentences(s: EgressSummary, full = false, finished = true): string[] {
+  if (s.state === "none") return [finished ? EGRESS_NONE : EGRESS_PENDING];
   if (s.state === "filter-off") return [EGRESS_FILTER_OFF];
   const out: string[] = [];
   const more = (n: number) => (n > 0 ? ` and ${n} more ${n === 1 ? "host" : "hosts"}` : "");

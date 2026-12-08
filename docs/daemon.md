@@ -85,9 +85,16 @@ The list is the policy's `network:` hosts, the model hosts in `models.json` for 
 
 The proxy keeps a list of every connection it handled during the run: the host, the port, whether it was allowed or refused, the bytes each way, the start time, and how it ended. At most 1000 connections are listed one by one; the rest are only counted. A host that is not a plain host name is recorded as `unreadable-host`. The record holds no content: no path, query, header or body.
 
-When an author run reaches the filter step with a process to run, the daemon sends one egress record to the API before it sends the run's completion. The API checks it against the contract, adds the package's own data lane beside the lane the daemon reported, and writes a `run.egress` event to the chain. A second, different record for the same run is refused. The record is read at `GET /packages/:id/runs/:runId/egress`, shown in the review drawer and on the case page, and checked offline by `pnpm cr verify` ([auditing.md](auditing.md)).
+When an author run has started its agent process, the daemon sends one egress record to the API before it sends the run's completion. The API checks it against the contract, adds the package's own data lane beside the lane the daemon reported, and writes a `run.egress` event to the chain. A second, different record for the same run is refused. The record is read at `GET /packages/:id/runs/:runId/egress`, shown in the review drawer and on the case page, and checked offline by `pnpm cr verify` ([auditing.md](auditing.md)).
 
-Some runs send no record. A run refused before the filter step, an in-daemon practice routine, a checker run and an intake run send none, so no record means no author agent process was started under the filter step. A run held as uncontained sends neither a record nor a completion. If the filter is switched off or cannot start, the record says coverage `filter-off` and lists no connections. If the daemon cannot deliver the record after a few retries, a run that would have succeeded is marked failed.
+An author run has no record in these cases, and the chain alone cannot tell them apart:
+
+- No agent process was started. The run was refused or failed before launch, including a filter that could not start or a lane that refused to run. The run's completion error says why. An in-daemon practice routine has no process either. Checker and intake runs send none.
+- The record could not be delivered after a few retries. The run is then marked failed, and its error says so.
+- The run predates this change, or came from an older daemon.
+- A newer daemon talked to an older API that ignores the unknown `egress` field and answers 200. The daemon cannot tell, so it counts the record as sent. This is a known gap.
+
+A run held as uncontained sends neither a record nor a completion. If the agent's process ran with the filter switched off by configuration, the record says coverage `filter-off` and lists no connections. The record lists connections in the order they ended; the first 1000 to end are listed one by one, and `not_itemised` is one count of the rest, with no split between allowed and refused.
 
 On the `restricted` data lane the allowlist is empty. Every connection through the proxy is refused and recorded, and if the filter cannot start the run fails closed. Only `restricted` is treated this way in the daemon. `proprietary` and `client-confidential` work is kept on local runtimes by the API (`services/api/src/disclosure.ts`), not by an empty allowlist.
 

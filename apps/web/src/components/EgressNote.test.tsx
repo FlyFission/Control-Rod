@@ -49,7 +49,8 @@ describe("EgressNote", () => {
     server.use(http.get("*/packages/WP-1/runs/R-1/egress", () => { calls++; return HttpResponse.json(calls === 1 ? { recorded: false } : event("late.example.com")); }));
     const view = (status: string) => wrap(<EgressNote packageId="WP-1" run={{ ...run("author"), status } as Run} />);
     const { rerender } = render(view("running"));
-    expect(await screen.findByText("Not recorded for this run.")).toBeTruthy();
+    expect(await screen.findByText("Recorded when the run ends.")).toBeTruthy();
+    expect(screen.queryByText("Not recorded for this run.")).toBeNull();
     rerender(view("succeeded"));
     expect(await screen.findByText(/Connected to: late\.example\.com/)).toBeTruthy();
     expect(calls).toBe(2);

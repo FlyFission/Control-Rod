@@ -18,7 +18,9 @@ export function EgressNote({ packageId, run, full = false }: { packageId: string
   if (run.role !== "author") return null;
   if (q.isError) return <p className="small muted egress-note">{EGRESS_UNREADABLE}</p>;
   if (!q.data) return null;
-  return <p className="small muted egress-note">{egressSentences(summarizeEgress(q.data.recorded ? q.data.egress : null), full).join(" ")}</p>;
+  // The record is written just before the completion, so a run still going has none yet.
+  const finished = run.status !== "queued" && run.status !== "running";
+  return <p className="small muted egress-note">{egressSentences(summarizeEgress(q.data.recorded ? q.data.egress : null), full, finished).join(" ")}</p>;
 }
 
 /** The drawer's one line: the latest author run, then a clause on the few runs before it. */

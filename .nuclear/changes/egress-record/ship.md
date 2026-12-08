@@ -12,7 +12,7 @@ Each row is pending until the owner answers in their own words. The agent does n
 | approve merge: `spec/` | pending | pending | pending | pending | pending |
 | approve merge: `tests/redteam/` | pending | pending | pending | pending | pending |
 
-Question to ask the maintainer: "Merge PR #<number, filled in when the pull request is opened> once CI is green? It changes three trust surfaces: daemon/internal/runner/ (the proxy keeps a ledger and the daemon sends an egress record), spec/ (new egress record types, an optional egress field on the run log post, a read route), and tests/redteam/catalog.yaml (RT-009 made active, RT-027 and RT-028 added)."
+Question to ask the maintainer: "Merge PR #<number, filled in when the pull request is opened> once CI is green? It changes three trust surfaces: daemon/internal/runner/ (the proxy keeps a ledger and the daemon sends an egress record), spec/ (new egress record types, an optional egress field on the run log post, a read route), and tests/redteam/catalog.yaml (RT-027 added as active, RT-028 added as pending; RT-009 is left pending)."
 
 ## What this change does not claim
 
@@ -21,7 +21,7 @@ Question to ask the maintainer: "Merge PR #<number, filled in when the pull requ
 - The record holds no content, only hosts, ports, counts and times.
 - The daemon reports it, so it is the daemon's account, chained and tamper-evident after it arrives, not proof of what the daemon did.
 - Checker runs are not recorded.
-- No record means no author agent process was started under the filter step.
+- A missing record does not prove that no process ran. An author run has no record when no agent process was started (refused or failed before launch, including a filter that could not start), when the record could not be delivered (the run is then marked failed and its error says so), when the run predates this change or came from an older daemon, or when a newer daemon talked to an older API that ignores the unknown `egress` field and answers 200. In that last case the daemon cannot tell, and that is a known gap. The chain alone cannot tell these apart; the run's completion error can tell the first two.
 - This is not a compliance certification.
 
 ## Choices made without the owner that the owner may want to change
@@ -31,6 +31,17 @@ Question to ask the maintainer: "Merge PR #<number, filled in when the pull requ
 - A run that never started a process (refused early, an in-daemon practice routine) sends no record.
 - The record is read at a new route, `GET /packages/:id/runs/:runId/egress`, not as a field on Run.
 - Only author runs are recorded.
+
+## Behaviour changes to know before signing
+
+- Every author run's end now waits for open connections to finish (`egressStopWait` in `daemon/internal/runner/egress_proxy.go`) and then for up to `finalFlushWait` (`daemon/internal/runner/daemon.go`) to send the record.
+- A control-plane outage at the end of a run now fails an otherwise good author run. Before, only log lines were at risk. Outputs are still captured and the completion is still sent.
+- An author package with a missing or unknown `data_lane` is read as `restricted`.
+- The `lane` the daemon reports is the package body's `data_lane`. `package_lane`, filled in by the API, is the lane in force from the package's marking.
+- Two more test files on the trust surface changed, with a stub API only: `daemon/internal/runner/checkout_test.go` and `daemon/internal/runner/checkout_hardening_test.go`.
+- `tests/redteam/catalog.yaml`: RT-027 is active, RT-028 is pending, and RT-009 is left pending (see the trace). A new `tests:` key lists the tests a case rests on, and `tools/check_redteam.py` now checks that each named test exists.
+- The issue's bullet "checker runs go through the same proxy" is not delivered. The pull request addresses #129 in part.
+- The version-skew gap above: a newer daemon with an older API loses the record without knowing.
 
 ## Needs the owner's signed correction
 

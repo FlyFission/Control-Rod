@@ -1,9 +1,11 @@
 # Verification: egress record for author runs
 
-- E-01: `cd daemon && go test ./internal/runner -run Egress` passes on the implementing machine.
-- E-02: `cd services/api && CONTROLROD_TEST_PG_DIR=/opt/homebrew/opt/postgresql@17/bin pnpm test test/egress-record.test.ts test/verify-bundle.test.ts test/run-reads.test.ts` passes (3 files, 48 tests).
-- E-03: `pnpm --filter @control-rod/web test` passes (123 files, 1322 tests).
-- E-04: `python3 tools/check_redteam.py`, `tools/check_public_claims.py`, `tools/check_register.py` and `tools/check_owner_decisions.py` pass, with the two register problems that were already there.
+Every output below is pasted in [evidence/checks.txt](evidence/checks.txt), from runs made after the last code change.
+
+- E-01: `cd daemon && go test ./internal/runner -count=1` and the Egress tests under `-race` pass.
+- E-02: the API tests for the egress record, the run reads, the bundle verifier, seals and refusals pass, and the API typechecks.
+- E-03: the web tests for the egress note and the board pass, then the whole web suite, the typecheck and the build.
+- E-04: `pnpm spec` leaves no drift; the red-team, public-claims, register (the two problems that were already there) and owner-decision checks run, the tool's unit test passes, and the change record validates with `--strict-custody`.
 
 ## Evidence custody and coupling
 

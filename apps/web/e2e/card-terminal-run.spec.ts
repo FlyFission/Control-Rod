@@ -364,9 +364,12 @@ test("sends the shell no resize while it is hidden, and none when its size is un
 
 test("reads well on a phone", async ({ page }) => {
   const mock = await mockApp(page);
+  // The widest header: a token total beside the status and the clock.
+  mock.events.push({ seq: mock.events.length + 1000, event: { at: new Date().toISOString(), kind: "usage", input_tokens: 123456, output_tokens: 7890, cumulative: true } });
   await page.setViewportSize({ width: 390, height: 844 });
   await openTerminal(page, "Controller patch");
   await expect(page.getByText("Reading the brief and the current controller code")).toBeVisible();
+  await expect(page.locator(".ct-run-head")).toContainText("123k in · 7.9k out");
   // Neither switch crowds the other, nothing runs off the screen sideways.
   const head = page.locator(".ct-run-head");
   expect(await head.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);

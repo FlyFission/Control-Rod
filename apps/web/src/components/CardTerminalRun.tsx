@@ -255,7 +255,7 @@ function FullBody({ packageId, run }: { packageId: string; run: Run }) {
     if (prior.current !== run.status) void refetch();
     prior.current = run.status;
   }, [run.status, refetch]);
-  const entries = useMemo(() => transcript(log.data?.lines ?? []), [log.data]);
+  const entries = useMemo(() => transcript(log.data?.lines ?? [], run.runtime.provider), [log.data, run.runtime.provider]);
   const [size, setSize] = useState(RUN_WINDOW);
   const shown = entries.length > size ? entries.slice(-size) : entries;
   const hidden = entries.length - shown.length;
@@ -372,8 +372,38 @@ const UnknownRow = memo(function UnknownRow({ label, entries }: { label: string;
   );
 });
 
+/** An entry the generic reader worked out from field names: say so, and keep the JSON a click away. */
+function GuessNote({ raw }: { raw: string }) {
+  const [open, setOpen] = useState(false);
+  const tail = useContext(TailContext);
+  useLayoutEffect(() => tail.restore(), [open, tail]);
+  return (
+    <div className="ct-e-none">
+      Read by guesswork; this CLI has no reader of its own.{" "}
+      <button
+        type="button"
+        className="btn ghost small ct-more"
+        aria-expanded={open}
+        onClick={(e) => {
+          tail.anchor(e.currentTarget);
+          if (!open) tail.pause();
+          setOpen((v) => !v);
+        }}
+      >
+        {open ? "Hide JSON" : "Show JSON"}
+      </button>
+      {open && <Block text={raw} />}
+    </div>
+  );
+}
+
 const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptEntry; live: boolean }) {
-  const cut = e.clipped ? <div className="ct-e-none">This line was cut at {SERVER_LINE_LIMIT.toLocaleString("en-US")} characters when it was saved.</div> : null;
+  const cut = (
+    <>
+      {e.clipped && <div className="ct-e-none">This line was cut at {SERVER_LINE_LIMIT.toLocaleString("en-US")} characters when it was saved.</div>}
+      {e.guessed && e.raw && <GuessNote raw={e.raw} />}
+    </>
+  );
   switch (e.kind) {
     case "text":
       return (

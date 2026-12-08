@@ -91,6 +91,7 @@ export const AGENT_NAMES: Record<string, string> = {
   agy: "Antigravity",
   grok: "Grok",
   opencode: "opencode",
+  omp: "Oh My Pi",
 };
 
 /** The usage providers' ids for an agent runtime. */

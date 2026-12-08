@@ -531,3 +531,32 @@ describe("diffs in Full", () => {
     expect(log.querySelectorAll(".ct-d-add, .ct-d-del")).toHaveLength(2);
   });
 });
+
+describe("a CLI the view has no reader for yet", () => {
+  const newcli = run({ id: "R-9", runtime: { kind: "local", provider: "newcli", model: "any" }, finished_at: ago(4) });
+  it("is named by its id, takes no colour, and its lines are read by guesswork with the JSON a click away", async () => {
+    serve([newcli]);
+    server.use(
+      http.get("*/terminals/:id/status", () =>
+        HttpResponse.json({
+          git: { branch: "cr-x", changed: 0, ahead: 0, behind: 0, upstream: null },
+          agent: { runtime: "newcli", role: "author", status: "succeeded", model: null }, live: null, run: [], resume: [],
+        }),
+      ),
+      http.get("*/packages/:id/runs/:runId/log", () =>
+        HttpResponse.json({ lines: [JSON.stringify({ kind: "say", text: "Hello from a new agent" }), JSON.stringify({ kind: "ping", n: 1 })] }),
+      ),
+    );
+    const { container } = await renderPage(<CardTerminal packageId="WP-1" />);
+    await userEvent.click(await tab("Run"));
+    await userEvent.click(await screen.findByRole("radio", { name: "Full" }));
+    expect(await screen.findByText("Hello from a new agent")).toBeTruthy();
+    expect(screen.getByText(/Read by guesswork/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Show JSON" }));
+    expect(screen.getByText(/"kind": "say"/)).toBeTruthy();
+    // The line with nothing recognisable stays one muted row with its JSON behind a button.
+    expect(screen.getByText(/unrecognised line/)).toBeTruthy();
+    expect(container.querySelector(".card-terminal")?.getAttribute("data-agent")).toBeNull();
+    expect((await screen.findAllByText(/newcli/)).length).toBeGreaterThan(0);
+  });
+});

@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
-import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
+import { type DriverContext, makeDriver } from "./dependency-driver.js";
+import { type Harness, VirtualAuthenticator, b64, claims, signIn, startHarness } from "./harness.js";
 
 /**
  * Issue 126, discovery: what the system does today with a package's `depends_on`, and what an author
@@ -20,6 +20,8 @@ const example = parse(readFileSync(new URL("../../../spec/examples/work-package.
 beforeAll(async () => {
   h = await startHarness();
   cookie = await signIn(h.app, passkey);
+  ctx.h = h;
+  ctx.cookie = cookie;
 }, 120_000);
 afterAll(async () => h?.stop());
 
@@ -28,26 +30,10 @@ const draft = (id: string, extra: object = {}) => ({ ...example, id, revision: 0
 // claim gate and the author-run limits, not how a draft comes to exist.
 const insert = (id: string, extra: object = {}) =>
   h.admin.query("insert into packages (id, revision, status, body) values ($1, 0, 'draft', $2)", [id, draft(id, extra)]);
-const asOwner = (method: "GET" | "POST", url: string, payload?: unknown) =>
-  h.app.inject({ method, url, headers: { cookie, ...(method === "GET" ? {} : { origin: ORIGIN }) }, ...(payload !== undefined ? { payload: payload as object } : {}) });
-const asDaemon = async (url: string, payload: unknown): Promise<DaemonReply> => {
-  const body = await sealDaemonPayload(h.admin, url, withClaim(url, payload as Record<string, unknown>));
-  return (await h.app.inject({ method: "POST", url, headers: daemonHeaders, payload: body })) as DaemonReply;
-};
+const ctx = {} as DriverContext;
+const { asOwner, asDaemon, decide, status, runs, figure } = makeDriver(ctx, passkey);
 const claim = () => asDaemon("/runner/claim", { runtimes: ["fake"] });
-const release = async (id: string) => {
-  const options = await asOwner("POST", `/packages/${id}/decisions/options`, { kind: "release", package_revision: 0 });
-  expect(options.statusCode, options.body).toBe(200);
-  return asOwner("POST", `/packages/${id}/decisions`, { kind: "release", package_revision: 0, assertion: passkey.assert(options.json().options) });
-};
-const status = async (id: string) => (await h.db.query<{ status: string }>("select status from packages where id = $1 order by revision desc limit 1", [id])).rows[0]!.status;
-const runs = async (id: string) =>
-  (await h.db.query<{ id: string; role: string; status: string }>("select id, role, status from runs where package_id = $1 order by created_at", [id])).rows;
-const figure = async (id: string) => {
-  const r = await asOwner("GET", "/office/figures");
-  expect(r.statusCode, r.body).toBe(200);
-  return (r.json().figures as { package_id: string }[]).find((f) => f.package_id === id);
-};
+const release = (id: string) => decide(id, "release");
 
 describe("a package that depends on a package that is not accepted", () => {
   it("can be released and its author run queued, because release and queueing do not look at dependencies", async () => {

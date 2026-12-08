@@ -20,6 +20,7 @@ import { teach } from "../src/refusals.js";
 import {
   HOST_GIT_ARGS,
   bindCheckout,
+  clearStaleWorktreeRegistration,
   defaultWorkspaceRoot,
   hostGitEnv,
   isContainedIn,
@@ -860,6 +861,44 @@ if (args[0] === "repo" && args[1] === "clone") {
           const after = listing(base);
           expect(after).toContain(join(real, ".worktrees", "wt", "feat-b"));
           expect(after).not.toContain("prunable");
+        });
+      });
+
+      it("does not remove a stale registration whose folder came back before removal", async () => {
+        const ws = join(tempHome, "projects");
+        const base = join(ws, "wt");
+        gitInitRepo(base);
+        await withTestApp(async (app) => {
+          const a = await post(app, "feat/a");
+          const dirA = a.json().local_path as string;
+          rmSync(dirA, { recursive: true, force: true });
+          // Git still marks it prunable (no .git inside), as if the folder reappeared after the first check.
+          mkdirSync(dirA);
+          writeFileSync(join(dirA, "restored.txt"), "keep\n");
+          expect(listing(base)).toContain("prunable");
+          const before = listing(base);
+
+          await expect(
+            clearStaleWorktreeRegistration({ baseCloneDir: base, workspaceRoot: ws, branch: "feat/a" } as never, dirA),
+          ).rejects.toMatchObject({ status: 409, code: "workspace-exists" });
+          expect(readFileSync(join(dirA, "restored.txt"), "utf8")).toBe("keep\n");
+          expect(listing(base)).toBe(before);
+        });
+      });
+
+      it("leaves a matched registration alone when git does not mark it prunable", async () => {
+        const ws = join(tempHome, "projects");
+        const base = join(ws, "wt");
+        gitInitRepo(base);
+        await withTestApp(async (app) => {
+          const a = await post(app, "feat/a");
+          const dirA = a.json().local_path as string;
+          const before = listing(base);
+          expect(before).not.toContain("prunable");
+
+          await clearStaleWorktreeRegistration({ baseCloneDir: base, workspaceRoot: ws, branch: "feat/a" } as never, dirA);
+          expect(existsSync(join(dirA, "README.md"))).toBe(true);
+          expect(listing(base)).toBe(before);
         });
       });
 

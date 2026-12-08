@@ -1761,11 +1761,13 @@ async function materializeBranch(ctx: MaterializeContext): Promise<string> {
  * The folder is known to be missing here, so only that one registration is removed. Other worktrees
  * are left as they are, and a locked registration is refused, never removed.
  */
-async function clearStaleWorktreeRegistration(ctx: MaterializeContext, targetDir: string): Promise<void> {
+export async function clearStaleWorktreeRegistration(ctx: MaterializeContext, targetDir: string): Promise<void> {
   const listing = await git(["worktree", "list", "--porcelain"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
   // The folder is gone, so resolve its parent and re-join the last part (/var vs /private/var, linked roots).
   const canonical = (p: string) => join(canonicalPathOrResolve(dirname(p)), basename(p));
   const wanted = canonical(targetDir);
+  // Git quotes unusual paths in porcelain output, so such a path does not match here and the call
+  // falls through to Git's own error. Nothing is removed in that case.
   const entry = listing.split(/\n\s*\n/).find((block) => {
     const first = block.split("\n")[0] ?? "";
     return first.startsWith("worktree ") && canonical(first.slice("worktree ".length)) === wanted;
@@ -1777,6 +1779,11 @@ async function clearStaleWorktreeRegistration(ctx: MaterializeContext, targetDir
       "workspace-exists",
       `Git has ${targetDir} registered as a locked worktree whose folder is gone. Unlock it with "git worktree unlock", or use another branch name.`,
     );
+  }
+  if (!/^prunable/m.test(entry)) return;
+  // Checked again right before removing: the folder may have come back since the first check.
+  if (pathExistsAny(targetDir)) {
+    throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
   }
   await git(["worktree", "remove", "--force", targetDir], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
 }

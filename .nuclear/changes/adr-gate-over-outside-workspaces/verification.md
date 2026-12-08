@@ -15,6 +15,7 @@ Evidence is in `evidence/`.
 | E-002 | `trust-surface-diff.txt` | One new file under `docs/adr/`; no other trust-surface path changed. |
 | E-003 | `ship.md` Signature table | The owner's recorded yes for `docs/adr/`. Pending. |
 | E-004 | Owner read on the pull request | The owner checks the ADR's statements about today against the cited files. |
+| E-005 | Independent agent review of the branch | An agent that did not write the ADR checked its citations. This is an agent's self-check, not the owner's read; it does not replace E-004. |
 
 ## Evidence custody and coupling
 
@@ -23,6 +24,7 @@ Evidence is in `evidence/`.
 | E-001 | C-002 | yes | evidence/public-claims.log | Implementing agent | Repository scripts | Implementing agent | none | Local toolchain | Packet | Implementing agent | Self-check |
 | E-002 | C-003 | yes | evidence/trust-surface-diff.txt | Implementing agent | git | Implementing agent | none | Local toolchain | Packet | Implementing agent | Self-check |
 | E-003 | C-004 | yes | ship.md Signature table | Implementing agent | Owner | Owner | none | Owner | Packet | Implementing agent | Not supplied |
+| E-005 | C-001 | no | Independent agent review | Implementing agent | Reviewing agent | Controller | none | Reviewing agent | Controller | Controller | Self-check |
 | E-004 | C-001 | yes | Owner read of the pull request | Implementing agent | Owner | Owner | none | Owner | GitHub | Implementing agent | Not supplied |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
@@ -30,13 +32,14 @@ Evidence is in `evidence/`.
 | E-001 | coupled: implementing agent | coupled: implementation session | separated: repository scripts | partially separated: owner decides the merge | coupled: local machine | self-check | Pattern-based only [Ship limits](ship.md) |
 | E-002 | coupled: implementing agent | coupled: implementation session | separated: git | partially separated: owner decides the merge | coupled: local machine | self-check | Scope only [Ship limits](ship.md) |
 | E-003 | separated: the owner | separated: their own review | separated: their own decision | separated: the owner decides | separated: their own machine | independent reproduction | Not yet supplied [Ship limits](ship.md) |
+| E-005 | separated: a different agent | separated: its own session | separated: its own reading | coupled: same vendor family, same controller | coupled: local machine | self-check | Not the owner's read [Ship limits](ship.md) |
 | E-004 | separated: the owner | separated: their own review | separated: their own reading | separated: the owner decides | separated: their own machine | independent reproduction | Not yet supplied [Ship limits](ship.md) |
 
 ## Claim status
 
 | Claim | Method | Result | Gap |
 |---|---|---|---|
-| C-001 | Owner read | pending | The citations were written by the implementing agent and have no independent check yet. |
+| C-001 | Agent review (E-005), then owner read (E-004) | pending owner read | Citations were checked by an independent agent, not by the owner. |
 | C-002 | Scripts | pass | Pattern-based only. |
 | C-003 | Diff scope | pass | None. |
 | C-004 | Signature table | pending | Not yet asked. |

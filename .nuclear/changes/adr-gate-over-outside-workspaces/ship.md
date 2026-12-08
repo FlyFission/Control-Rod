@@ -13,7 +13,7 @@
 
 ## Scope and exclusions
 
-- **Included:** ADR 0026 (Proposed), one paragraph each in `README.md` and `docs/boundary.md`, this record.
+- **Included:** ADR 0026 (Proposed), one paragraph in `docs/boundary.md`, this record. `README.md` is unchanged.
 - **Excluded:** any code, any existing ADR, the follow-on issues #129 to #133, and the GitHub edits to #124 and #126.
 
 ## Evidence status summary
@@ -54,14 +54,24 @@ Revert the commit.
 | Field | Entry |
 |---|---|
 | Surface | `docs/adr/` |
-| Decision | Approve the pull request that adds ADR 0026 under `docs/adr/` and mark it Accepted |
-| Question | "Accept ADR 0026 (Control Rod is the gate and record layer over outside workspaces, option A) so the pull request can merge?" |
+| Decision | Accept ADR 0026 (option A) and approve the pull request that adds it |
+| Question | "Do you accept ADR 0026 (option A) and approve pull request #<number, filled in when the pull request is opened> for the trust surface docs/adr/?"
 | Answer | pending |
 | Name | pending |
 | Date | pending |
+| Head when asked | pending |
+| Later changes | pending |
 | Recorded by | pending |
 
-The maintainer will be asked: "Accept ADR 0026 (option A: Control Rod is the gate and record layer over outside workspaces, with option C left open for client and restricted-data lanes) so the pull request can merge?"
+The maintainer will be asked one question, answerable yes or no: "Do you accept ADR 0026 (option A) and approve pull request #<number, filled in when the pull request is opened> for the trust surface docs/adr/?"
+
+## Changes to make after a yes
+
+Done in a follow-up commit, after the Signature table is filled in by the recording, never by the implementer:
+1. `docs/adr/0026-gate-over-outside-workspaces.md`: Status line to Accepted with the date of the yes.
+2. `docs/boundary.md`: change "(proposed in ADR 0026)" to a plain link to ADR 0026.
+3. `README.md`: add this paragraph at the end of "Why builders use Control Rod", before the `---`: "**Where it sits (ADR 0026 (link to `docs/adr/0026-gate-over-outside-workspaces.md`)).** You can keep launching and watching agents in the workspace you like. Control Rod is the place that work is checked by a different vendor's agent, accepted the way your project's settings require, and recorded. Today `controlrod check` checks a branch from any workspace; bringing outside work in for acceptance is planned (#132)." Reword it if #132 or the owner's answer on which sign-off outside work needs says otherwise.
+4. `trace.md` C-004 and `verification.md` E-003: set to pass, quoting the Signature table.
 
 ## Required links
 

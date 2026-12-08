@@ -9,12 +9,12 @@
 
 1. Read ADR 0019, 0023, 0024 and the gap analysis. Check each statement about today against code or a merged document.
 2. Write ADR 0026 as Proposed.
-3. Add one paragraph each to `README.md` and `docs/boundary.md`, worded as proposed.
+3. Add one paragraph to `docs/boundary.md`, worded as proposed. `README.md` is not changed until the owner says yes (see `ship.md`).
 4. Run the checks in `verification.md` and validate this record.
 
 ## Affected files
 
-`docs/adr/0026-gate-over-outside-workspaces.md` (new), `README.md`, `docs/boundary.md`, this record. `docs/adr/` is a CODEOWNERS path and needs the owner's recorded yes.
+`docs/adr/0026-gate-over-outside-workspaces.md` (new), `docs/boundary.md`, this record. `docs/adr/` is a CODEOWNERS path and needs the owner's recorded yes.
 
 ## Not touched
 

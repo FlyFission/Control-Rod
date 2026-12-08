@@ -4,7 +4,7 @@
 **Change slug:** `adr-gate-over-outside-workspaces`
 **Owner:** Ben Huffer
 **Date:** 2026-12-07
-**Decision this basis supports:** whether ADR 0026 may merge as Proposed, with the README and boundary paragraphs that point at it.
+**Decision this basis supports:** whether the owner accepts ADR 0026 (option A) and approves its pull request for the trust surface `docs/adr/`. The ADR merges as Proposed; the changes listed in `ship.md` under "Changes to make after a yes" follow the yes.
 
 ---
 

@@ -11,6 +11,7 @@ import { AgentPanel, pickRun } from "../../components/AgentPanel.js";
 import { Blocked, PasskeyHint, ReasonBox, useDecisionSigner, type DecisionSigner } from "../../components/DecisionBar.js";
 import { PullRequestLine } from "../../components/PullRequestLine.js";
 import { DrawerOutputs } from "./DrawerOutputs.js";
+import { AcceptanceReceiptAction } from "./AcceptanceReceipt.js";
 import { PanelScreenContext, PanelScreenView, type PanelScreen, usePanelScreen } from "../../components/PanelScreen.js";
 import { CardTerminal } from "../../components/CardTerminal.js";
 import { AgentBadge } from "../../components/AgentBadge.js";
@@ -249,11 +250,12 @@ function CalmBody({ view, mode }: { view: PackageView; mode: EngineeringMode }) 
           changes, the old notes and toggles go, and the live region stays mounted otherwise. */}
       <NextStep key={stepKey(step)} view={view} step={step} d={d} />
       <DrawerDetails view={view} mode={mode} d={d} />
-      <p className="bd-calm-foot small">
+      <div className="bd-calm-foot small">
         <Link to="/packages/$id" params={{ id: pkg.id }}>
           Open the full case {"↗"}
         </Link>
-      </p>
+        <AcceptanceReceiptAction view={view} />
+      </div>
     </>
   );
 }

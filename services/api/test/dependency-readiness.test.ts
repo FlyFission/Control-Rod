@@ -8,6 +8,9 @@ import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders,
  * Issue 126, discovery: what the system does today with a package's `depends_on`, and what an author
  * run can and cannot change in a signed package. Package B depends on package A. Each test name says
  * what the system does, not what the documents say it should do.
+ *
+ * The tests in this file run in order and share state (packages, runs and A's status carry from one
+ * test to the next). Do not run one on its own or reorder them.
  */
 let h: Harness;
 let cookie: string;
@@ -21,6 +24,8 @@ beforeAll(async () => {
 afterAll(async () => h?.stop());
 
 const draft = (id: string, extra: object = {}) => ({ ...example, id, revision: 0, status: "draft", data_lane: "internal", design_inputs: [], ...extra });
+// Shortcut: drafts are inserted straight into the table, not drafted through intake. These tests pin the
+// claim gate and the author-run limits, not how a draft comes to exist.
 const insert = (id: string, extra: object = {}) =>
   h.admin.query("insert into packages (id, revision, status, body) values ($1, 0, 'draft', $2)", [id, draft(id, extra)]);
 const asOwner = (method: "GET" | "POST", url: string, payload?: unknown) =>
@@ -76,6 +81,7 @@ describe("a package that depends on a package that is not accepted", () => {
   });
 
   it("is still not handed out while the package it depends on is released or in work but not accepted", async () => {
+    // Shortcut: A's status is set by direct SQL. The test pins the claim gate, not how A becomes accepted.
     await h.admin.query("update packages set status = 'in-work' where id = 'WP-DEP-A'");
     expect((await claim()).statusCode).toBe(204);
     await h.admin.query("update packages set status = 'in-verification' where id = 'WP-DEP-A'");
@@ -88,12 +94,26 @@ describe("a package that depends on a package that is not accepted", () => {
     const r = await claim();
     expect(r.statusCode, r.body).toBe(200);
     expect(r.json().run).toMatchObject({ package_id: "WP-DEP-B", role: "author" });
+    claims.set(r.json().run.id, r.json().claim.token);
     expect(await status("WP-DEP-B")).toBe("in-work");
+  });
+
+  it("does not look at dependencies again after the claim: its in-work author run still logs and completes when the package it depends on is no longer accepted", async () => {
+    // Shortcut: A is set back by direct SQL; the point is only that nothing rechecks it after the claim.
+    await h.admin.query("update packages set status = 'released' where id = 'WP-DEP-A'");
+    const run = (await runs("WP-DEP-B"))[0]!;
+    expect(run).toMatchObject({ role: "author", status: "running" });
+    const logged = await asDaemon(`/runner/runs/${run.id}/log`, { lines: ["{}"], label: "still working" });
+    expect(logged.statusCode, logged.body).toBe(200);
+    const done = await asDaemon(`/runner/runs/${run.id}/complete`, { status: "succeeded", outputs: [{ name: "report.md", content_base64: b64("# Report") }] });
+    expect(done.statusCode, done.body).toBe(200);
+    expect(await status("WP-DEP-B")).toBe("in-verification");
+    expect(await status("WP-DEP-A")).toBe("released");
   });
 });
 
 describe("acceptance and dependencies", () => {
-  it("lets the kernel allow an accept with no dependency information at all: the request has no field for it", async () => {
+  it("(kernel level only, not through the API route) lets the kernel allow an accept with no dependency information at all: the request has no field for it", async () => {
     // The kernel (the one place that decides whether a decision is allowed) is given only the
     // package's status, the actor, the pre-check outcome and the signature checks. Nothing about
     // package_dependencies reaches it, and dependenciesReady is called only by dispatch and by the

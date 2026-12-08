@@ -1,0 +1,5 @@
+$ git -C <nuclear-grade> rev-parse HEAD
+8122269a5b55e5694c8f998ad17955e7ce45798a
+$ python -I <nuclear-grade>/tools/ng.py validate --strict-custody .nuclear/changes/agent-plugin-blind-check/
+OK: .nuclear/changes/agent-plugin-blind-check
+exit 0

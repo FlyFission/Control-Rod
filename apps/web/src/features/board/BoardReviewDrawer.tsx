@@ -681,12 +681,12 @@ function TerminalRow({ packageId, title }: { packageId: string; title: string })
             body: <CardTerminal packageId={packageId} />,
           })
         }
-        aria-label={`Open a terminal in the folder of ${title}`}
+        aria-label={running ? `Terminal, running, for ${title}` : `Terminal, opens in ${folderName}, for ${title}`}
       >
         <span className="bd-fold-chev" aria-hidden="true">
           {">_"}
         </span>
-        <span className="bd-fold-label">Terminal</span>
+        <span className="bd-fold-label">Terminal</span>{" "}
         <span className="bd-fold-sum small muted">{running ? "Running" : <>Opens in <span className="mono">{folderName}</span></>}</span>
       </button>
     </div>

@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { freezeWorkspace } from "./outfall.js";
@@ -1584,6 +1584,8 @@ interface MaterializeContext {
   mode: WorkspaceMode;
   workspaceRoot: string;
   baseCloneDir: string;
+  /** The checkouts runs hold now; a stale registration at one of them is not repaired. */
+  held?: () => Promise<HeldCheckout[]>;
 }
 
 function parseMaterializeRequest(rawBody: unknown): MaterializeContext {
@@ -1756,27 +1758,105 @@ async function materializeBranch(ctx: MaterializeContext): Promise<string> {
   return ctx.baseCloneDir;
 }
 
-async function materializeWorktree(ctx: MaterializeContext): Promise<string> {
-  await ensureBaseClone(ctx);
-  const originUrl = await getOriginRemoteUrl(ctx.baseCloneDir, ctx.workspaceRoot);
-  if (originUrl) {
-    await git(["fetch", "--prune", "origin"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+/**
+ * A worktree folder deleted by hand stays registered with Git, and Git then refuses to add it again.
+ * The folder is known to be missing here, so only that one registration is removed. Other worktrees
+ * are left as they are, and a locked registration is refused, never removed.
+ */
+export async function clearStaleWorktreeRegistration(
+  ctx: MaterializeContext,
+  targetDir: string,
+  /** Test seam for the second look at the folder, right before removal. */
+  exists: (p: string) => boolean = pathExistsAny,
+): Promise<void> {
+  const listing = await git(["worktree", "list", "--porcelain"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+  // The folder is gone, so resolve its parent and re-join the last part (/var vs /private/var, linked roots).
+  const canonical = (p: string) => join(canonicalPathOrResolve(dirname(p)), basename(p));
+  const wanted = canonical(targetDir);
+  // Git quotes unusual paths in porcelain output, so such a path does not match here and the call
+  // falls through to Git's own error. Nothing is removed in that case.
+  const entry = listing.split(/\n\s*\n/).find((block) => {
+    const first = block.split("\n")[0] ?? "";
+    return first.startsWith("worktree ") && canonical(first.slice("worktree ".length)) === wanted;
+  });
+  if (!entry) return;
+  if (/^locked/m.test(entry)) {
+    throw new Refusal(
+      409,
+      "workspace-exists",
+      `Git has ${targetDir} registered as a locked worktree whose folder is gone. Unlock it with "git worktree unlock", or use another branch name.`,
+    );
   }
-
-  const worktreesRoot = join(ctx.workspaceRoot, ".worktrees", ctx.repoName);
-  assertContainedIn(ctx.workspaceRoot, worktreesRoot, "Worktree directory must stay inside workspace root.");
-  const targetDir = join(worktreesRoot, safeSlug(ctx.branch));
-  assertContainedIn(ctx.workspaceRoot, targetDir, "Worktree target must stay inside workspace root.");
-  if (pathExistsAny(targetDir)) {
+  if (!/^prunable/m.test(entry)) return;
+  // A queued or running run is bound to this path: its checkout is not repaired under it.
+  if (ctx.held) {
+    const target = canonical(targetDir);
+    const holder = (await ctx.held()).find((h) => isWithinOrEqual(target, canonicalPathOrResolve(h.path)) !== null);
+    if (holder) {
+      throw new Refusal(
+        409,
+        "worktree-in-use",
+        `Run ${holder.run} is working in this checkout, so its stale Git registration was not repaired. Wait for the run to finish, or stop it, then try again.`,
+      );
+    }
+  }
+  // Branch names that differ only in symbols share one folder; never clear another branch's entry.
+  const held = /^branch refs\/heads\/(.+)$/m.exec(entry)?.[1];
+  if (held !== ctx.branch) {
+    throw new Refusal(
+      409,
+      "workspace-exists",
+      held
+        ? `The folder ${targetDir} already holds branch ${held}. Branch names that differ only in symbols share one folder. Use another branch name, or remove that checkout first.`
+        : `The folder ${targetDir} is registered with Git as a worktree that is not on ${ctx.branch}. Move it away, or use another branch name.`,
+    );
+  }
+  // Checked again right before removing: the folder may have come back since the first check.
+  if (exists(targetDir)) {
     throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
   }
-  ensureDirectorySafe(worktreesRoot, "Worktree directory");
+  await git(["worktree", "remove", targetDir], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+}
 
-  await checkoutOrCreateBranch(ctx.baseCloneDir, ctx.branch, ctx.workspaceRoot, {
-    baseBranch: ctx.baseBranch,
-    worktreeTargetDir: targetDir,
+/** Worktree creation runs one at a time per base clone, so a stale-entry repair never meets another request's add. */
+const worktreeQueues = new Map<string, Promise<unknown>>();
+
+async function serializedPerBaseClone<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const previous = worktreeQueues.get(key) ?? Promise.resolve();
+  const run = previous.then(work, work);
+  const tail = run.catch(() => undefined);
+  worktreeQueues.set(key, tail);
+  try {
+    return await run;
+  } finally {
+    if (worktreeQueues.get(key) === tail) worktreeQueues.delete(key);
+  }
+}
+
+async function materializeWorktree(ctx: MaterializeContext): Promise<string> {
+  await ensureBaseClone(ctx);
+  return serializedPerBaseClone(canonicalPathOrResolve(ctx.baseCloneDir), async () => {
+    const originUrl = await getOriginRemoteUrl(ctx.baseCloneDir, ctx.workspaceRoot);
+    if (originUrl) {
+      await git(["fetch", "--prune", "origin"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+    }
+
+    const worktreesRoot = join(ctx.workspaceRoot, ".worktrees", ctx.repoName);
+    assertContainedIn(ctx.workspaceRoot, worktreesRoot, "Worktree directory must stay inside workspace root.");
+    const targetDir = join(worktreesRoot, safeSlug(ctx.branch));
+    assertContainedIn(ctx.workspaceRoot, targetDir, "Worktree target must stay inside workspace root.");
+    if (pathExistsAny(targetDir)) {
+      throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
+    }
+    ensureDirectorySafe(worktreesRoot, "Worktree directory");
+    await clearStaleWorktreeRegistration(ctx, targetDir);
+
+    await checkoutOrCreateBranch(ctx.baseCloneDir, ctx.branch, ctx.workspaceRoot, {
+      baseBranch: ctx.baseBranch,
+      worktreeTargetDir: targetDir,
+    });
+    return targetDir;
   });
-  return targetDir;
 }
 
 /**
@@ -1827,8 +1907,9 @@ function parseRepoSnapshotRequest(rawBody: unknown): {
 }
 
 /** Prepares a repository checkout (usually a worktree on a new branch) from a /repos/materialize body. */
-export async function materializeCheckout(body: unknown) {
+export async function materializeCheckout(body: unknown, held?: () => Promise<HeldCheckout[]>) {
   const ctx = parseMaterializeRequest(body);
+  if (held) ctx.held = held;
   ensureDirectorySafe(ctx.workspaceRoot, "Workspace root");
   assertContainedIn(ctx.workspaceRoot, ctx.baseCloneDir, "Repository path must stay inside workspace root.");
 
@@ -1888,7 +1969,7 @@ export function repoRoutes(
     };
   }>("/repos/materialize", async (req) => {
     await person(req);
-    return materializeCheckout(req.body);
+    return materializeCheckout(req.body, held);
   });
 
   app.post<{

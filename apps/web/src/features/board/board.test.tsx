@@ -6,7 +6,7 @@ import { http, HttpResponse } from "msw/http";
 import { server } from "../../test/server.js";
 import { renderPage } from "../../test/render.js";
 import { pkg, view } from "../../test/fixtures.js";
-import type { ActionDescriptor, WorkPackage, WorkspaceProject } from "../../api/types.js";
+import type { ActionDescriptor, PackageView, WorkPackage, WorkspaceProject } from "../../api/types.js";
 import { browserPasskeys } from "../../lib/decide.js";
 import { resetLiveStatus, useLiveEvents, useLiveStatus } from "../../lib/live.js";
 import { saveMode } from "../../lib/mode.js";
@@ -42,7 +42,7 @@ function Page() {
 
 const accept: ActionDescriptor = { command: "accept", label: "Accept", allowed: true, signature: "direct" };
 
-type Setup = { packages: WorkPackage[]; actions?: Record<string, ActionDescriptor[]>; originators?: Record<string, string[]>; runs?: Record<string, "running" | "succeeded" | "stopping" | "queued" | "held">; providers?: Record<string, string> };
+type Setup = { packages: WorkPackage[]; actions?: Record<string, ActionDescriptor[]>; originators?: Record<string, string[]>; runs?: Record<string, "running" | "succeeded" | "stopping" | "queued" | "held">; providers?: Record<string, string>; viewOver?: Record<string, Partial<PackageView>> };
 function api(s: Setup) {
   const pkgs = s.packages.map((p) => ({ ...p, mode: "software" as const }));
   server.use(
@@ -67,6 +67,7 @@ function api(s: Setup) {
                 : { id: "R-1", package_id: id, package_revision: 0, role: "author", status: run === "stopping" ? "running" : run, ...(s.providers?.[id] ? { runtime: { kind: "local", provider: s.providers[id], model: "any" } } : {}), ...(run === "stopping" ? { stop_requested_at: "2026-11-21T10:00:00Z" } : {}) },
             ]
           : [],
+        ...(s.viewOver?.[id] ?? {}),
       });
     }),
   );
@@ -1431,5 +1432,156 @@ describe("board lenses (M2)", () => {
     act(() => FakeSource.last!.emit("error"));
     expect(await screen.findByText("Last known counts")).toBeTruthy();
     expect(legend.textContent).toContain("Last known: 1 of 1");
+  });
+});
+
+/** The quiet facts row on the full card: where the work is and what the check said. */
+describe("card quiet facts", () => {
+  const checkout = { repo: "control-rod", root: "/dev/repos/Control-Rod", path: "/dev/worktrees/Control-Rod/issue-124", branch: "issues/124", head: "abc", git_dir: "/g", common_dir: "/c" };
+  const authorRun = { schema_version: "0.1.0" as const, agent_baseline: "sa", runtime: { kind: "local" as const, provider: "claude", model: "any" }, round: 1, id: "R-1", package_id: "WP-1", package_revision: 0, role: "author" as const, status: "succeeded" as const, queued_at: "2026-11-21T10:00:00Z", checkout };
+  const finding = (id: string) => ({ id, severity: "minor" as const, text: "Rename it" });
+  const preCheck = (outcome: "pass" | "fail" | "inconclusive", findings: number): NonNullable<PackageView["pre_check"]> =>
+    ({ schema_version: "0.1.0", package_id: "WP-1", package_revision: 0, method: "agent-pre-check", verifier: "x", evidence: [], findings: Array.from({ length: findings }, (_, i) => finding(`F-${i}`)), outcome }) as unknown as NonNullable<PackageView["pre_check"]>;
+  const setup = (over: Partial<PackageView>) =>
+    api({ packages: [pkg({ id: "WP-1", title: "Facts card", status: "in-verification" })], actions: { "WP-1": [accept] }, viewOver: { "WP-1": over } });
+  const facts = async () => {
+    const card = (await screen.findByText("Facts card")).closest("article")!;
+    await waitFor(() => expect(card.querySelector(".bd-next")!.textContent).toContain("Accept"));
+    return card;
+  };
+
+  it("shows the branch and worktree folder, with the full branch as the hover text", async () => {
+    setup({ runs: [authorRun] });
+    await renderPage(<Page />);
+    const card = await facts();
+    const where = within(card).getByLabelText("Where the work is");
+    expect(where.textContent).toContain("issues/124");
+    expect(where.textContent).toContain("issue-124");
+    expect(where.querySelector("[title='issues/124']")).toBeTruthy();
+  });
+
+  it("truncates a long branch in the middle and keeps the whole name in the title", async () => {
+    const long = "issues/124-deliver-useful-code-review-and-decision-first-dashboard";
+    setup({ runs: [{ ...authorRun, checkout: { ...checkout, branch: long } }] });
+    await renderPage(<Page />);
+    const card = await facts();
+    const el = card.querySelector(`.bd-facts [title='${long}']`)!;
+    expect(el.textContent).toContain("…");
+    expect(el.textContent!.length).toBeLessThan(long.length);
+    expect(el.textContent!.startsWith("issues/")).toBe(true);
+    expect(el.textContent!.endsWith("dashboard")).toBe(true);
+  });
+
+  it("says what the check found in plain words", async () => {
+    setup({ pre_check: preCheck("fail", 2) });
+    await renderPage(<Page />);
+    const card = await facts();
+    expect(within(card).getByLabelText("Checks").textContent).toBe("Checks failed, 2 findings");
+  });
+
+  it("keeps the outcome with a single finding, in the singular", async () => {
+    setup({ pre_check: preCheck("pass", 1) });
+    await renderPage(<Page />);
+    const card = await facts();
+    expect(within(card).getByLabelText("Checks").textContent).toBe("Checks passed, 1 finding");
+  });
+
+  it("says the checks passed when there are no findings", async () => {
+    setup({ pre_check: preCheck("pass", 0) });
+    await renderPage(<Page />);
+    const card = await facts();
+    expect(within(card).getByLabelText("Checks").textContent).toBe("Checks passed");
+  });
+
+  it("shows only the branch when the work has no worktree folder", async () => {
+    setup({ runs: [{ ...authorRun, checkout: { ...checkout, path: "" } }] });
+    await renderPage(<Page />);
+    const card = await facts();
+    const where = within(card).getByLabelText("Where the work is");
+    expect(where.textContent).toBe("issues/124");
+    expect(where.querySelector(".bd-fact-folder")).toBeNull();
+  });
+
+  it("leaves out every fact whose data is not there", async () => {
+    setup({});
+    await renderPage(<Page />);
+    const card = await facts();
+    expect(card.querySelector(".bd-facts")).toBeNull();
+    expect(within(card).queryByLabelText("Where the work is")).toBeNull();
+    expect(within(card).queryByLabelText("Checks")).toBeNull();
+  });
+
+  it("ignores a check of an older version of the work", async () => {
+    setup({ pre_check: { ...preCheck("pass", 0), package_revision: 3 } });
+    await renderPage(<Page />);
+    const card = await facts();
+    expect(card.querySelector(".bd-facts")).toBeNull();
+  });
+
+  const { checkout: _noCheckout, ...authorRunBare } = authorRun;
+  const preRun = (status: "queued" | "running") => ({ ...authorRunBare, id: "R-2", role: "pre-check" as const, status });
+
+  it("says it is still checking while a check of this version is queued or running, not the earlier result", async () => {
+    setup({ pre_check: preCheck("pass", 0), runs: [preRun("running")] });
+    await renderPage(<Page />);
+    const card = (await screen.findByText("Facts card")).closest("article")!;
+    await waitFor(() => expect(within(card).getByLabelText("Checks").textContent).toBe("Checks still checking"));
+  });
+
+  it("does not show an older version's pass as passed", async () => {
+    setup({ pre_check: { ...preCheck("pass", 0), package_revision: 3 } });
+    await renderPage(<Page />);
+    const card = await facts();
+    expect(within(card).queryByLabelText("Checks")).toBeNull();
+    expect(card.textContent).not.toContain("passed");
+  });
+
+  it("claims no result for an outcome it does not know", async () => {
+    setup({ pre_check: { ...preCheck("pass", 0), outcome: "open" } as unknown as NonNullable<PackageView["pre_check"]> });
+    await renderPage(<Page />);
+    const card = await facts();
+    expect(within(card).queryByLabelText("Checks")).toBeNull();
+  });
+
+  it("does not present a failed run's checkout, or another version's, as where the work is", async () => {
+    setup({ runs: [{ ...authorRun, status: "failed" as const }, { ...authorRun, id: "R-3", package_revision: 2, checkout: { ...checkout, branch: "issues/old" } }] });
+    await renderPage(<Page />);
+    const card = (await screen.findByText("Facts card")).closest("article")!;
+    await waitFor(() => expect(card.querySelector(".bd-next")!.textContent).toContain("could not"));
+    expect(within(card).queryByLabelText("Where the work is")).toBeNull();
+  });
+
+  it("puts the row after the action in reading order", async () => {
+    setup({ runs: [authorRun], pre_check: preCheck("pass", 0) });
+    await renderPage(<Page />);
+    const card = await facts();
+    const row = card.querySelector(".bd-facts")!;
+    const after = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(after(card.querySelector(".bd-title")!, card.querySelector(".bd-next")!)).toBe(true);
+    expect(after(card.querySelector(".bd-next")!, card.querySelector(".bd-actions")!)).toBe(true);
+    expect(after(card.querySelector(".bd-actions")!, row)).toBe(true);
+  });
+
+  it("shows no row on a compact card", async () => {
+    setup({ runs: [authorRun], pre_check: preCheck("pass", 0) });
+    await renderPage(<Page />);
+    await facts();
+    const user = userEvent.setup();
+    await user.click(screen.getByText("View options", { exact: false }));
+    await user.click(screen.getByRole("button", { name: "Compact" }));
+    const compact = (await screen.findByText("Facts card")).closest("article")!;
+    expect(compact.className).toContain("bd-card-compact");
+    expect(compact.querySelector(".bd-facts")).toBeNull();
+  });
+
+  it("marks the facts last known when the stream is not live", async () => {
+    setup({ runs: [authorRun], pre_check: preCheck("pass", 0) });
+    await renderPage(<Page />);
+    const card = await facts();
+    expect(card.querySelector(".bd-facts")!.textContent).not.toContain("Last known");
+    act(() => FakeSource.last!.emit("error"));
+    await waitFor(() => expect(card.querySelector(".bd-facts")!.textContent).toMatch(/^Last known: /));
+    expect(card.querySelector(".bd-facts")!.className).toContain("muted");
+    expect(card.querySelector(".bd-facts")!.textContent).toContain("Checks passed");
   });
 });

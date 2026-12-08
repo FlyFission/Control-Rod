@@ -1,0 +1,55 @@
+$ python3 unused_go.py   # run from the repo root; script text is at the end of this file. Token match: a name in a comment counts as a use in its own file.
+file:line func tests_naming_it uses_in_own_file
+daemon/internal/agentupdate/agentupdate.go:145 ParseVersion tests=1 own_uses=3
+daemon/internal/runner/adapter_agy.go:315 AgyArgs tests=1 own_uses=2
+daemon/internal/runner/adapter_agy.go:368 AgySettings tests=1 own_uses=2
+daemon/internal/runner/attest.go:502 RegisterHarnessForTest tests=1 own_uses=1
+daemon/internal/runner/attest.go:509 UnregisterHarnessForTest tests=2 own_uses=1
+daemon/internal/runner/attest.go:518 HarnessForDigest tests=2 own_uses=2
+daemon/internal/runner/attest.go:601 AttestationHash tests=1 own_uses=3
+daemon/internal/runner/attest.go:631 SignAttestation tests=1 own_uses=2
+daemon/internal/runner/attest.go:648 VerifyAttestationSignature tests=1 own_uses=1
+daemon/internal/runner/check.go:44 RuntimeFamily tests=3 own_uses=6
+daemon/internal/runner/check.go:54 DistinctFamily tests=1 own_uses=3
+daemon/internal/runner/check.go:73 DefaultCheckerSandboxPolicy tests=1 own_uses=2
+daemon/internal/runner/check.go:1199 FormatCheckReceipt tests=0 own_uses=10
+daemon/internal/runner/checker.go:140 PrepareChecker tests=1 own_uses=3
+daemon/internal/runner/git_host.go:26 HostGitArgs tests=1 own_uses=5
+daemon/internal/runner/git_host.go:43 HostGitNetworkArgs tests=1 own_uses=1
+daemon/internal/runner/git_host.go:75 HostGitEnv tests=4 own_uses=4
+daemon/internal/runner/repo_trust.go:84 ScanCodeBearingResources tests=1 own_uses=2
+daemon/internal/runner/repo_trust.go:200 NewTrustStore tests=1 own_uses=1
+daemon/internal/runner/sandbox.go:567 QualifiedPlatform tests=1 own_uses=3
+daemon/internal/runner/sandbox.go:587 HostNeeds tests=2 own_uses=3
+daemon/internal/runner/setup.go:63 SetupSteps tests=1 own_uses=2
+daemon/internal/runner/setup.go:153 SetupEnv tests=1 own_uses=2
+daemon/internal/runner/subscriptions.go:131 HostPlatform tests=1 own_uses=2
+daemon/internal/runner/subscriptions.go:309 ReportJSON tests=1 own_uses=1
+daemon/internal/runner/usage.go:411 ReadCodexUsage tests=1 own_uses=2
+TOTAL exported funcs named by no other non-test file: 26
+  of which named by no test either and not used in own file: 0
+
+--- unused_go.py ---
+import re, subprocess, collections
+# Exported top-level Go funcs in daemon/ whose name no other non-test Go file mentions.
+files = [f for f in subprocess.check_output(["git","ls-files","daemon/*.go"],text=True).split("\n") if f]
+word = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+tok = {f: collections.Counter(word.findall(open(f,encoding="utf8").read())) for f in files}
+def is_test(f): return f.endswith("_test.go")
+rx = re.compile(r"^func ([A-Z][A-Za-z0-9_]*)\(", re.M)
+rows = []
+for f in sorted(files):
+    if is_test(f): continue
+    s = open(f,encoding="utf8").read()
+    for m in rx.finditer(s):
+        n = m.group(1)
+        line = s.count("\n",0,m.start())+1
+        prod = [g for g in files if g != f and not is_test(g) and tok[g].get(n)]
+        tests = [g for g in files if is_test(g) and tok[g].get(n)]
+        own = tok[f][n] - 1
+        if not prod:
+            rows.append((f,line,n,len(tests),own))
+print("file:line func tests_naming_it uses_in_own_file")
+for f,l,n,t,o in rows: print(f"{f}:{l} {n} tests={t} own_uses={o}")
+print("TOTAL exported funcs named by no other non-test file:", len(rows))
+print("  of which named by no test either and not used in own file:", sum(1 for r in rows if r[3]==0 and r[4]==0))

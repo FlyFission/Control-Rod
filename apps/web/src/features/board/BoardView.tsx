@@ -613,6 +613,7 @@ export function BoardView() {
               runRunning={x.runRunning === true}
               {...(x.author ? { author: x.author } : {})}
               {...(x.checker ? { checker: x.checker } : {})}
+              {...(x.facts ? { facts: x.facts } : {})}
               lastKnown={x.lastKnown}
               nuclear={x.nuclear}
               practice={practiceIds.has(String(x.pkg.project ?? ""))}

@@ -45,6 +45,10 @@ A press rests on the owner's signed-in browser session. Anything that drives tha
 
 A repository's lane is not tracked across projects or captures: a press can put a repository that a higher-lane project uses into an internal project, and a capture can name any allowed repository. The passkey covers lowering a project's own lane and creating a project below internal.
 
+## Passkeys off: the first person and sign-in
+
+By default (`CONTROLROD_PASSKEYS` unset) nobody needs a passkey to set up or sign in, so the passkey is not what stops someone from becoming the owner. Two files in Control Rod's folder (`~/.controlrod`, or `CONTROLROD_HOME`), both mode 0600 and hidden from agent runs, take its place: whoever can read `setup-code` before the first person exists can set Control Rod up as its owner (`POST /auth/setup`, which checks the code as strictly as the first passkey does), and whoever can read `cli.token` can sign in as the owner at any time (`controlrod open`). On a Mac with other accounts or other software running as you, that is the cost of the choice. Turning `CONTROLROD_PASSKEYS` on asks for a passkey again: `/auth/setup` refuses, a session that names no passkey stops counting as signed in, and the owner adds a passkey with `controlrod passkey add`. Steps that always need a passkey (choosing what needs one, sealing the record, settling a lost run, overriding a held pre-check or a failed deliverable) refuse for a person who has none.
+
 ## Out of scope
 
 A malicious administrator with signing keys, a compromised host operating system, a compromised model provider, and physical attacks. Control Rod makes these detectable where it can, through the transparency log and witnesses, but cannot prevent them.

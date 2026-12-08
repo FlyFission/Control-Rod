@@ -42,6 +42,9 @@ const api = {
   retryStart(): Promise<void> {
     return ipcRenderer.invoke("cr:retry-start") as Promise<void>;
   },
+  openSetupInBrowser(): Promise<boolean> {
+    return ipcRenderer.invoke("cr:open-setup") as Promise<boolean>;
+  },
   notify(input: DesktopNotifyInput): Promise<boolean> {
     return ipcRenderer.invoke("cr:notify", input) as Promise<boolean>;
   },

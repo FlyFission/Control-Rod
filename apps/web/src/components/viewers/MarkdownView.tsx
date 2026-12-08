@@ -83,6 +83,68 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+/** Alert marker: [!TYPE] must occupy the entire first line of the blockquote. */
+const ALERT_RE = /^\[!(note|tip|warning|caution)\][ \t]*(\n|$)/i;
+const ALERT_TITLES: Record<string, string> = {
+  note: "Note",
+  tip: "Tip",
+  warning: "Warning",
+  caution: "Caution",
+};
+
+type AlertNode = { type: string; children?: AlertNode[]; value?: string; data?: Record<string, unknown> };
+
+function walkAlerts(node: AlertNode): void {
+  if (!node.children) return;
+  for (const child of node.children) {
+    if (child.type === "blockquote") applyAlert(child);
+    walkAlerts(child);
+  }
+}
+
+function applyAlert(bq: AlertNode): void {
+  const kids = bq.children;
+  if (!kids?.length) return;
+
+  const firstP = kids[0];
+  if (!firstP || firstP.type !== "paragraph") return;
+
+  const pKids = firstP.children;
+  if (!pKids?.length) return;
+
+  const firstTxt = pKids[0];
+  if (!firstTxt || firstTxt.type !== "text" || typeof firstTxt.value !== "string") return;
+
+  const m = ALERT_RE.exec(firstTxt.value);
+  if (!m) return;
+
+  const type = m[1]!.toLowerCase();
+
+  const existingData: Record<string, unknown> = bq.data ?? {};
+  bq.data = { ...existingData, hProperties: { className: ["md-alert", `md-alert-${type}`] } };
+
+  // Strip the marker (and its trailing newline) from the content.
+  const remaining = firstTxt.value.slice(m[0].length);
+
+  if (!remaining) {
+    if (pKids.length === 1) {
+      // Whole first paragraph was just the marker — drop it.
+      kids.shift();
+    } else {
+      pKids.shift();
+      // Drop a trailing hard-break that was left dangling.
+      if (pKids[0]?.type === "break") pKids.shift();
+    }
+  } else {
+    firstTxt.value = remaining;
+  }
+}
+
+/** A remark plugin that transforms GitHub-style alert blockquotes into styled callouts. */
+function remarkGitHubAlerts() {
+  return (tree: unknown) => walkAlerts(tree as AlertNode);
+}
+
 const components: Components = {
   a: ({ href, children }) => {
     const safe = safeHref(href);
@@ -130,6 +192,21 @@ const components: Components = {
         <CopyButton text={hastText(first).replace(/\n$/, "")} />
       </div>
     );
+  },
+  blockquote: ({ node, children }) => {
+    const cls = node?.properties?.className;
+    const alertType = Array.isArray(cls)
+      ? cls.map(String).find((c) => c.startsWith("md-alert-") && c !== "md-alert")?.slice("md-alert-".length)
+      : undefined;
+    if (alertType) {
+      return (
+        <div className={`md-alert md-alert-${alertType}`} data-alert={alertType}>
+          <p className="md-alert-title">{ALERT_TITLES[alertType] ?? alertType}</p>
+          {children}
+        </div>
+      );
+    }
+    return <blockquote>{children}</blockquote>;
   },
 };
 
@@ -210,7 +287,7 @@ export function MarkdownView({ text }: { text: string }) {
   return (
     <div className="markdown preview file-markdown" dir="auto">
       <Markdown
-        remarkPlugins={[[remarkGfm, { singleTilde: false }], ...(math?.remark ?? [])]}
+        remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkGitHubAlerts, ...(math?.remark ?? [])]}
         rehypePlugins={math?.rehype ?? []}
         components={components}
       >

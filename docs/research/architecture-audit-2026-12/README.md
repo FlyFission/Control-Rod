@@ -43,14 +43,12 @@ These three scales are used in every later document.
 |---|---|---|
 | `README.md` | This file | done |
 | `01-request-trace.md` | One request from the web form to the offline receipt check, hop by hop | done |
-| `inputs/` | Command output used as evidence (below) | done for Tasks 1 and 2; later tasks add files |
+| `inputs/` | Command output used as evidence (below) | done |
 | `02-inventory.md` | Duplicated state, unfinished abstractions, dead and stub paths, inconsistent enforcement, front-end and back-end mismatches | done |
 | `03-threat-model-recheck.md` | Each row of `docs/threat-model.md` checked against the code, the six areas, and proposed red-team cases (proposed, not added) | done |
-| `04-findings.md` | Findings ranked by severity, confidence and effort, each with evidence | later task |
-| `05-ledger.md` | Keep, simplify, replace or remove, per component, with migration risk and no rewrite commitment | later task |
-| `06-roadmap.md` | Ordered remediation options and the regression tests each would need | later task |
-
-The names of the later files are planned and may change as those tasks are written.
+| `04-findings.md` | Findings ranked by severity, confidence and effort, each with evidence and a suggested regression test, and the evidence that needs no action | done |
+| `05-keep-simplify-replace-remove.md` | Keep, simplify, replace or remove, per component, with cost, a simpler alternative, migration risk and a verdict. Nothing was benchmarked or prototyped | done |
+| `06-target-and-roadmap.md` | The current architecture with the simplify verdicts applied, then options in priority order with the regression tests each needs, and which touch a trust surface. No rewrite is proposed | done |
 
 ### Inputs
 
@@ -83,3 +81,10 @@ The names of the later files are planned and may change as those tasks are writt
 | `inputs/db-guards.txt` | database triggers per table and what the application login may change |
 | `inputs/secrets-masking-search.txt` | search for masking or redaction of secrets in daemon and API code |
 | `inputs/threat-model-verdict-counts.txt` | counts of verdicts in the verdict table of `03-threat-model-recheck.md` (script at the end) |
+| `inputs/component-sizes.txt` | files and lines per component, from `component-sizes.py` (script in the folder) |
+| `inputs/contract-consumers.txt` | generated contract files, their readers, the embedded Go schemas, the committed WASM files and the `pnpm spec` line |
+| `inputs/ci-jobs-and-tools.txt` | CI job names, and counts of the Python files in `tools/` by kind |
+| `inputs/adr-code-search.txt` | searches for DBOS, wazero and row-level security in code and ADRs, and for dependency, check-in and same-agent code (E-9 to E-11, U-6, U-7 in `02-inventory.md`) |
+| `inputs/finding-counts.txt` | rows of `04-findings.md` by severity, confidence and effort, from `count-findings.py` |
+| `inputs/check-citations.txt` | every `path:line` citation in this folder checked against the pinned commit, from `check-citations.py` |
+| `inputs/check-ledger-links.txt` | finding ids used in 05 and 06 exist in 04, and every item in 02 and row in 03 is linked from 04, from `check-ledger-links.py` |

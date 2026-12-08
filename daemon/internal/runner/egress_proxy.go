@@ -5,11 +5,52 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
+
+// Egress decisions and how a connection ended, as recorded in the ledger.
+const (
+	EgressAllowed = "allowed"
+	EgressRefused = "refused"
+
+	EgressEndCompleted      = "completed"       // both directions finished cleanly
+	EgressEndRefused        = "refused"         // the filter blocked it; nothing was dialled
+	EgressEndUpstreamFailed = "upstream_failed" // allowed, but the destination could not be reached
+	EgressEndIdleTimeout    = "idle_timeout"    // the idle limit closed the tunnel
+	EgressEndFilterStopped  = "filter_stopped"  // the filter was stopped while the connection was open
+	EgressEndError          = "error"           // a transport error ended it
+)
+
+// maxEgressRecords bounds the ledger so a run that opens connections without end cannot grow
+// the daemon's memory without limit. 1000 itemised connections is well above what an agent
+// run opens (model API calls reuse tunnels); beyond it only NotItemised grows.
+const maxEgressRecords = 1000
+
+// egressStopWait bounds how long Stop waits for in-flight connections to write their records.
+const egressStopWait = 5 * time.Second
+
+// EgressRecord is one connection through the filter. It holds where the connection went and
+// how much moved, never what moved: no path, query, header or body.
+type EgressRecord struct {
+	Host          string    `json:"host"`
+	Port          int       `json:"port"`
+	Decision      string    `json:"decision"`
+	BytesSent     int64     `json:"bytesSent"`     // client to destination
+	BytesReceived int64     `json:"bytesReceived"` // destination to client
+	StartedAt     time.Time `json:"startedAt"`
+	End           string    `json:"end"`
+}
+
+// EgressLedger is the filter's record of every connection it handled. Records past
+// maxEgressRecords are counted in NotItemised instead of listed.
+type EgressLedger struct {
+	Records     []EgressRecord `json:"records"`
+	NotItemised int64          `json:"notItemised"`
+}
 
 // tunnelIdleTimeout ends a CONNECT tunnel when no byte has moved in either direction for this
 // long. Model APIs stream (server-sent events carry pings), so a live call keeps its tunnel;
@@ -34,6 +75,13 @@ type EgressFilter struct {
 	mu      sync.Mutex
 	closed  bool
 	tunnels map[net.Conn]struct{}
+
+	inflight sync.WaitGroup // handlers that have not yet written their record
+
+	ledgerMu    sync.Mutex
+	maxRecords  int
+	records     []EgressRecord
+	notItemised int64
 }
 
 // StartEgressFilter starts a 127.0.0.1 HTTP/CONNECT proxy allowing only allowedHosts.
@@ -58,6 +106,8 @@ func StartEgressFilter(allowedHosts []string) (*EgressFilter, error) {
 		},
 		tunnels: map[net.Conn]struct{}{},
 		idle:    tunnelIdleTimeout,
+
+		maxRecords: maxEgressRecords,
 	}
 	ef.server = &http.Server{
 		Handler:           ef,
@@ -91,6 +141,86 @@ func (ef *EgressFilter) Close() error {
 	return err
 }
 
+// Stop closes the filter like Close, waits briefly for open connections to write their
+// records, and returns the ledger.
+func (ef *EgressFilter) Stop() EgressLedger {
+	_ = ef.Close()
+	done := make(chan struct{})
+	go func() {
+		ef.inflight.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(egressStopWait):
+	}
+	return ef.Ledger()
+}
+
+// Ledger returns a copy of the connections recorded so far. A connection is recorded when it
+// ends, so one still open is not in it.
+func (ef *EgressFilter) Ledger() EgressLedger {
+	ef.ledgerMu.Lock()
+	defer ef.ledgerMu.Unlock()
+	return EgressLedger{Records: append([]EgressRecord{}, ef.records...), NotItemised: ef.notItemised}
+}
+
+func (ef *EgressFilter) record(rec EgressRecord) {
+	ef.ledgerMu.Lock()
+	defer ef.ledgerMu.Unlock()
+	if len(ef.records) >= ef.maxRecords {
+		ef.notItemised++
+		return
+	}
+	ef.records = append(ef.records, rec)
+}
+
+// begin registers a handler, or reports false once the filter is closed.
+func (ef *EgressFilter) begin() bool {
+	ef.mu.Lock()
+	defer ef.mu.Unlock()
+	if ef.closed {
+		return false
+	}
+	ef.inflight.Add(1)
+	return true
+}
+
+func (ef *EgressFilter) isClosed() bool {
+	ef.mu.Lock()
+	defer ef.mu.Unlock()
+	return ef.closed
+}
+
+// splitDestination reads host and port from a host:port string. Only these two parts of a
+// request are ever kept. A missing or unreadable port is 0.
+func splitDestination(hostPort string) (string, int) {
+	norm := strings.ToLower(strings.TrimSpace(hostPort))
+	host, portStr, err := net.SplitHostPort(norm)
+	if err != nil {
+		return strings.Trim(norm, "[]"), 0
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		port = 0
+	}
+	return host, port
+}
+
+// countingReader counts the bytes read through it and passes them on untouched.
+type countingReader struct {
+	r io.ReadCloser
+	n atomic.Int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n.Add(int64(n))
+	return n, err
+}
+
+func (c *countingReader) Close() error { return c.r.Close() }
+
 // track records a tunnel end, or reports false once the filter is closed.
 func (ef *EgressFilter) track(conns ...net.Conn) bool {
 	ef.mu.Lock()
@@ -118,17 +248,27 @@ func (ef *EgressFilter) isAllowed(hostPort string) bool {
 }
 
 func (ef *EgressFilter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !ef.begin() {
+		http.Error(w, "Egress filter stopped", http.StatusServiceUnavailable)
+		return
+	}
+	defer ef.inflight.Done()
 	if r.Method != http.MethodConnect {
 		ef.serveHTTPForward(w, r)
 		return
 	}
+	host, port := splitDestination(r.Host)
+	rec := EgressRecord{Host: host, Port: port, Decision: EgressAllowed, StartedAt: time.Now().UTC(), End: EgressEndError}
+	defer func() { ef.record(rec) }()
 	if !ef.isAllowed(r.Host) {
+		rec.Decision, rec.End = EgressRefused, EgressEndRefused
 		w.Header().Set("X-ControlRod-Egress", "blocked")
 		http.Error(w, fmt.Sprintf("Egress blocked for %s", r.Host), http.StatusForbidden)
 		return
 	}
 	targetConn, err := net.DialTimeout("tcp", r.Host, 10*time.Second)
 	if err != nil {
+		rec.End = EgressEndUpstreamFailed
 		http.Error(w, fmt.Sprintf("Upstream dial failed: %v", err), http.StatusBadGateway)
 		return
 	}
@@ -158,11 +298,31 @@ func (ef *EgressFilter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var last atomic.Int64
 	last.Store(time.Now().UnixNano())
+	var idled, failed atomic.Bool
 	stop := make(chan struct{})
 	defer close(stop)
-	go ef.closeWhenIdle(&last, stop, clientConn, targetConn)
-	copyHalf := func(dst net.Conn, src io.Reader) {
-		_, err := io.Copy(dst, activityReader{src, &last})
+	go ef.closeWhenIdle(&last, &idled, stop, clientConn, targetConn)
+	// Each half counts the bytes it moves; the count is never inspected or kept as content.
+	var sent, received atomic.Int64
+	defer func() {
+		rec.BytesSent, rec.BytesReceived = sent.Load(), received.Load()
+		switch {
+		case idled.Load():
+			rec.End = EgressEndIdleTimeout
+		case ef.isClosed():
+			rec.End = EgressEndFilterStopped
+		case failed.Load():
+			rec.End = EgressEndError
+		default:
+			rec.End = EgressEndCompleted
+		}
+	}()
+	copyHalf := func(dst net.Conn, src io.Reader, count *atomic.Int64) {
+		n, err := io.Copy(dst, activityReader{src, &last})
+		count.Add(n)
+		if err != nil {
+			failed.Store(true)
+		}
 		if err == nil {
 			if half, ok := dst.(interface{ CloseWrite() error }); ok && half.CloseWrite() == nil {
 				return
@@ -176,9 +336,9 @@ func (ef *EgressFilter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer close(done)
 		// Read through the server's buffer: bytes sent with the CONNECT headers are already in it.
-		copyHalf(targetConn, buffered.Reader)
+		copyHalf(targetConn, buffered.Reader, &sent)
 	}()
-	copyHalf(clientConn, targetConn)
+	copyHalf(clientConn, targetConn, &received)
 	<-done
 }
 
@@ -197,7 +357,7 @@ func (a activityReader) Read(p []byte) (int, error) {
 }
 
 // closeWhenIdle closes both tunnel ends once no byte has moved for the filter's idle limit.
-func (ef *EgressFilter) closeWhenIdle(last *atomic.Int64, stop <-chan struct{}, conns ...net.Conn) {
+func (ef *EgressFilter) closeWhenIdle(last *atomic.Int64, idled *atomic.Bool, stop <-chan struct{}, conns ...net.Conn) {
 	idle := ef.idle
 	tick := time.NewTicker(max(idle/8, time.Millisecond))
 	defer tick.Stop()
@@ -207,6 +367,7 @@ func (ef *EgressFilter) closeWhenIdle(last *atomic.Int64, stop <-chan struct{}, 
 			return
 		case <-tick.C:
 			if time.Since(time.Unix(0, last.Load())) >= idle {
+				idled.Store(true)
 				for _, c := range conns {
 					_ = c.Close()
 				}
@@ -259,7 +420,13 @@ func (ef *EgressFilter) serveHTTPForward(w http.ResponseWriter, r *http.Request)
 	} else if port == "" {
 		hostPort = net.JoinHostPort(host, "80")
 	}
+	// The request line was parsed to find the destination; only host and port are kept.
+	// A request with no usable destination (the 400s above) reached nowhere and is not recorded.
+	host, port := splitDestination(hostPort)
+	rec := EgressRecord{Host: host, Port: port, Decision: EgressAllowed, StartedAt: time.Now().UTC(), End: EgressEndError}
+	defer func() { ef.record(rec) }()
 	if !ef.isAllowed(hostPort) {
+		rec.Decision, rec.End = EgressRefused, EgressEndRefused
 		w.Header().Set("X-ControlRod-Egress", "blocked")
 		http.Error(w, fmt.Sprintf("Egress blocked for %s", hostPort), http.StatusForbidden)
 		return
@@ -269,9 +436,20 @@ func (ef *EgressFilter) serveHTTPForward(w http.ResponseWriter, r *http.Request)
 	outReq.URL.Scheme = "http"
 	outReq.URL.Host = hostPort
 	stripHopByHop(outReq.Header)
+	var sent *countingReader
+	if outReq.Body != nil && outReq.Body != http.NoBody {
+		sent = &countingReader{r: outReq.Body}
+		outReq.Body = sent
+	}
+	defer func() {
+		if sent != nil {
+			rec.BytesSent = sent.n.Load()
+		}
+	}()
 
 	resp, err := ef.transport.RoundTrip(outReq)
 	if err != nil {
+		rec.End = EgressEndUpstreamFailed
 		http.Error(w, fmt.Sprintf("Upstream request failed: %v", err), http.StatusBadGateway)
 		return
 	}
@@ -285,5 +463,14 @@ func (ef *EgressFilter) serveHTTPForward(w http.ResponseWriter, r *http.Request)
 	}
 	stripHopByHop(dst)
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	n, err := io.Copy(w, resp.Body)
+	rec.BytesReceived = n
+	switch {
+	case err != nil:
+		rec.End = EgressEndError
+	case ef.isClosed():
+		rec.End = EgressEndFilterStopped
+	default:
+		rec.End = EgressEndCompleted
+	}
 }

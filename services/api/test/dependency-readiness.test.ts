@@ -100,8 +100,12 @@ describe("a package that depends on a package that is not accepted", () => {
 
 describe("acceptance and dependencies", () => {
   it("lets a package be accepted through the API while the package it depends on is not accepted", async () => {
-    // B is in verification and A is only released (the previous test). B's check runs and passes, and a
-    // person's signed accept is allowed: the accept route does not read the dependency table.
+    // What this pins: the accept route has no dependency check of its own. It does not show that the
+    // system lets this order happen by itself. A's "not accepted" state was set by direct SQL in the
+    // earlier tests (to 'accepted' and back to 'released'). Through real routes, accepted is final
+    // (kernel/src/transition.rs:29) and B's accept needs a passed check, which needs an author run, which
+    // the claim gate hands out only after A is accepted. So the order is kept indirectly, by the claim
+    // gate plus finality, not by the accept route.
     expect(await status("WP-DEP-B")).toBe("in-verification");
     expect(await status("WP-DEP-A")).toBe("released");
     const job = await asDaemon("/runner/claim", { runtimes: ["codex"] });

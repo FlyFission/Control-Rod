@@ -8,6 +8,10 @@ The project has three packages:
 - **B**, a scope of work that depends on A.
 - **C**, a safety note that depends on nothing.
 
+## No signing policy is set
+
+The demonstration runs with no signing policy on the project, so a person signs every release and every accept, and the stored decisions show a human actor and no `signing_policy` field. Under the Light and Balanced presets, some of these steps are taken by the policy instead: release at intake under both, and accept of a passed check under Light. The demonstration does not show that. The tests that pin it are in `services/api/test/signing-policy.test.ts`, for example "under Light, releases a routine card on its own and records the policy it relied on", "under Light, accepts a pass on its own" and "under Balanced, still releases on its own but asks for a passkey to accept". No test runs a dependent package under a policy.
+
 ## The three states
 
 The API's answers tell three states apart. The package's status comes from `GET /packages` and `GET /packages/:id`. Its signed decisions come from the `decisions` list in `GET /packages/:id`, which shows each decision's kind, who signed it (a human), its revision and its passkey assertion.
@@ -41,7 +45,7 @@ Stubbed:
 
 ## What it does not show
 
-- **No autonomous scheduling.** Nothing decides what to release or in what order. A person releases each package, and the only automatic step is that a daemon's claim skips an author run whose dependencies are not accepted.
+- **No policy.** With no signing policy set, nothing decides what to release or in what order. A person releases each package, and the only automatic step is that a daemon's claim skips an author run whose dependencies are not accepted. With a signing policy, release and accept can also be taken by the policy (see above).
 - **One process.** One API and one pretend daemon in one test. It does not show several daemons, restarts or races.
 - **Stub runtimes.** It says nothing about how well a model does the work or the check.
 - **Gates beyond the claim.** The dependency table gates only the daemon's claim of an author run. It does not stop release, queueing or acceptance of the dependent, and it is not rechecked once the run is claimed. The tests in `services/api/test/dependency-readiness.test.ts` pin that.

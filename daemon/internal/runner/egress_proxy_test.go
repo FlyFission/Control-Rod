@@ -761,11 +761,10 @@ func TestEgressLedgerKeepsAShortHostWhole(t *testing.T) {
 
 func TestEgressLedgerSaysFilterStoppedWhenCloseCutsAPlainHTTPTransfer(t *testing.T) {
 	release := make(chan struct{})
-	started := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, "partial")
+		// More than the proxy's write buffer, so the proxy has to pass part of it on at once.
+		_, _ = io.WriteString(w, strings.Repeat("x", 64<<10))
 		w.(http.Flusher).Flush()
-		close(started)
 		<-release
 	}))
 	defer srv.Close()
@@ -777,16 +776,51 @@ func TestEgressLedgerSaysFilterStoppedWhenCloseCutsAPlainHTTPTransfer(t *testing
 	}
 	proxyURL, _ := url.Parse("http://" + ef.Addr())
 	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+	resp, err := client.Get(srv.URL + "/slow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	// Bytes of the body reached this client, so the proxy is past its request and inside its
+	// copy of the reply. No sleep: the read returns when the proxy has written them.
+	if _, err := io.ReadFull(resp.Body, make([]byte, 1024)); err != nil {
+		t.Fatal(err)
+	}
+	ledger := ef.Stop()
+	if len(ledger.Records) != 1 || ledger.Records[0].End != EgressEndFilterStopped {
+		t.Fatalf("ledger = %+v", ledger)
+	}
+}
+
+func TestEgressLedgerSaysUpstreamFailedWhenCloseCutsAPlainHTTPRequestBeforeTheReply(t *testing.T) {
+	release := make(chan struct{})
+	arrived := make(chan struct{})
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(arrived) })
+		<-release // never answers: the proxy waits in RoundTrip
+	}))
+	defer srv.Close()
+	defer close(release)
+	u, _ := url.Parse(srv.URL)
+	ef, err := StartEgressFilter([]string{u.Host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyURL, _ := url.Parse("http://" + ef.Addr())
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
 	go func() {
-		// The proxy does not flush to the client, so this blocks until the filter stops.
-		if resp, err := client.Get(srv.URL + "/slow"); err == nil {
+		if resp, err := client.Get(srv.URL + "/never"); err == nil {
 			_ = resp.Body.Close()
 		}
 	}()
-	<-started
-	time.Sleep(200 * time.Millisecond) // let the proxy reach its body copy
+	select {
+	case <-arrived: // the upstream has the request, so the proxy is inside RoundTrip
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request never reached the upstream")
+	}
 	ledger := ef.Stop()
-	if len(ledger.Records) != 1 || ledger.Records[0].End != EgressEndFilterStopped {
+	if len(ledger.Records) != 1 || ledger.Records[0].End != EgressEndUpstreamFailed || ledger.Records[0].Decision != EgressAllowed {
 		t.Fatalf("ledger = %+v", ledger)
 	}
 }

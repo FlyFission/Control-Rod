@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -509,4 +510,68 @@ func (ef *EgressFilter) serveHTTPForward(w http.ResponseWriter, r *http.Request)
 	default:
 		rec.End = EgressEndCompleted
 	}
+}
+
+// What the egress record says it covers (RunEgress.coverage in the contract).
+const (
+	EgressCoverageProxyHonouring = "only-proxy-honouring-programs"
+	EgressCoverageFilterOff      = "filter-off"
+)
+
+// egressUnreadableHost stands in for a host the contract's host pattern would refuse. The control
+// plane refuses a whole record when one host breaks the pattern, so one odd host must not cost the
+// run its record. The connection's decision, bytes and end are kept.
+const egressUnreadableHost = "unreadable-host"
+
+// maxEgressWireNumber is the largest count the contract accepts (2^53 - 1).
+const maxEgressWireNumber = 9007199254740991
+
+// egressHostPattern is the contract's host pattern (EgressConnection.json), compiled for the daemon.
+var egressHostPattern = regexp.MustCompile(`^[a-z0-9._:%-]+(\.\.\.\[truncated\])?$`)
+
+// RunEgressWire is the egress record as the control plane's contract (RunEgress.json) has it.
+type RunEgressWire struct {
+	Coverage    string                 `json:"coverage"`
+	Lane        string                 `json:"lane"`
+	Connections []EgressConnectionWire `json:"connections"`
+	NotItemised int64                  `json:"not_itemised"`
+}
+
+// EgressConnectionWire is one connection of the record (EgressConnection.json).
+type EgressConnectionWire struct {
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	Decision      string `json:"decision"`
+	BytesSent     int64  `json:"bytes_sent"`
+	BytesReceived int64  `json:"bytes_received"`
+	StartedAt     string `json:"started_at"`
+	End           string `json:"end"`
+}
+
+// wireEgressHost returns host when the contract accepts it, else egressUnreadableHost.
+func wireEgressHost(host string) string {
+	if len(host) > maxEgressHostLen || !egressHostPattern.MatchString(host) {
+		return egressUnreadableHost
+	}
+	return host
+}
+
+// WireRecord maps a ledger to the record the control plane takes. A host or port the contract
+// would refuse is replaced, never sent, so the record as a whole is always one it accepts.
+func (l EgressLedger) WireRecord(coverage, lane string) RunEgressWire {
+	out := RunEgressWire{Coverage: coverage, Lane: lane, Connections: make([]EgressConnectionWire, 0, len(l.Records)),
+		NotItemised: min(max(l.NotItemised, 0), maxEgressWireNumber)}
+	for _, r := range l.Records {
+		port := r.Port
+		if port < 0 || port > 65535 {
+			port = 0
+		}
+		out.Connections = append(out.Connections, EgressConnectionWire{
+			Host: wireEgressHost(r.Host), Port: port, Decision: r.Decision,
+			BytesSent:     min(max(r.BytesSent, 0), maxEgressWireNumber),
+			BytesReceived: min(max(r.BytesReceived, 0), maxEgressWireNumber),
+			StartedAt:     r.StartedAt.UTC().Format(time.RFC3339Nano), End: r.End,
+		})
+	}
+	return out
 }

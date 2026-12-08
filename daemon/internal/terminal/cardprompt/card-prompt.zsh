@@ -84,15 +84,42 @@ _cr_apply() {
   fi
 }
 
+typeset -g _cr_buf=''
+
+# Takes in whatever the background job has written so far, without ever waiting. Returns 0 when the answer
+# is complete (its "#rc N" last line has arrived, or the job ended) and has been applied; 1 when it is not
+# complete yet (nothing is parsed from a half-written answer).
+_cr_drain() {
+  emulate -L zsh
+  [[ -n $_cr_fd ]] || return 1
+  zmodload zsh/system 2>/dev/null || return 1
+  local chunk st fin=0
+  while true; do
+    sysread -i $_cr_fd -t 0 chunk 2>/dev/null
+    st=$?
+    (( st == 0 )) || break
+    _cr_buf+=$chunk
+  done
+  # 4: nothing more right now. The answer is complete once its last line "#rc N" has arrived, or when the
+  # stream has ended (5) or failed.
+  [[ $_cr_buf == (|*$'\n')'#rc '<->$'\n' ]] && fin=1
+  (( st == 4 && ! fin )) && return 1
+  # A stream that ended without the last line (the job was killed): count it as a failed answer.
+  (( fin )) || _cr_buf+=$'\n#rc 1\n'
+  zle -F $_cr_fd 2>/dev/null
+  exec {_cr_fd}<&-
+  _cr_fd=''
+  local data=$_cr_buf
+  _cr_buf=''
+  (( _cr_gone )) || _cr_apply "$data"
+  return 0
+}
+
+# The line editor is idle and the job's answer arrived: take it up and redraw.
 _cr_on_answer() {
   emulate -L zsh
-  local fd=$1 data=''
-  zle -F $fd 2>/dev/null
-  IFS= read -rd '' -u $fd data 2>/dev/null
-  exec {fd}<&-
-  _cr_fd=''
+  _cr_drain || return 0
   (( _cr_gone )) && return
-  _cr_apply "$data"
   if [[ $PROMPT == "$_cr_last" ]]; then
     _cr_build
     zle && zle reset-prompt
@@ -103,8 +130,11 @@ _cr_precmd() {
   emulate -L zsh
   # Someone else changed the prompt since this one set it: it is theirs from now on.
   if [[ $PROMPT != "$_cr_last" ]]; then _cr_off; return; fi
+  # An answer that finished while a command ran is taken up now, so this prompt is not a command behind.
+  _cr_drain
   _cr_build
   if [[ -z $_cr_fd ]]; then
+    _cr_buf=''
     exec {_cr_fd}< <(_cr_job)
     zle -F $_cr_fd _cr_on_answer
   fi

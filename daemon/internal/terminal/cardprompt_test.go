@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,14 +67,51 @@ func repo(t *testing.T, branch string, dirty bool) string {
 
 // session starts the card terminal's shell the way `controlrod pty` does (card prompt on or off), in dir
 // with the given HOME and extra environment, feeds it script, and returns everything it printed.
-func shellSession(t *testing.T, shell, dir, home string, prompt bool, extraEnv []string, script string) string {
+func shellSession(t *testing.T, shell, dir, home string, prompt bool, extraEnv []string, script string, opts ...sessOpt) string {
 	t.Helper()
-	return shellSessionAt(t, shell, dir, home, filepath.Join(t.TempDir(), "terminal-shell"), prompt, extraEnv, script)
+	return shellSessionAt(t, shell, dir, home, filepath.Join(t.TempDir(), "terminal-shell"), prompt, extraEnv, script, opts...)
+}
+
+// sessOpt adjusts how a test session is driven.
+type sessOpt func(*sessCfg)
+type sessCfg struct {
+	wait    string
+	startup time.Duration
+}
+
+// promptShows holds the script back until the prompt shows needle, asking for the prompt again every few
+// hundred milliseconds (each ask is a line typed, so the shell draws a fresh prompt), for up to 15 s. A
+// slow or cold machine takes longer to answer git; the tests judge the prompt once it has, not after a
+// guessed sleep. If it never shows, the test fails with everything the shell printed.
+func promptShows(needle string) sessOpt { return func(c *sessCfg) { c.wait = needle } }
+
+// startupWait sets how long the session idles after starting before it is driven (default 1.2 s); 0 types ahead at once.
+func startupWait(d time.Duration) sessOpt { return func(c *sessCfg) { c.startup = d } }
+
+// lockedBuf is a buffer a goroutine may fill while the test reads it.
+type lockedBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+func (l *lockedBuf) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 // shellSessionAt is shellSession with the shim folder named by the caller.
-func shellSessionAt(t *testing.T, shell, dir, home, shimRoot string, prompt bool, extraEnv []string, script string) string {
+func shellSessionAt(t *testing.T, shell, dir, home, shimRoot string, prompt bool, extraEnv []string, script string, opts ...sessOpt) string {
 	t.Helper()
+	cfg := sessCfg{startup: 1200 * time.Millisecond}
+	for _, o := range opts {
+		o(&cfg)
+	}
 	cmd, err := Command(shell, dir)
 	if err != nil {
 		t.Fatal(err)
@@ -93,10 +131,27 @@ func shellSessionAt(t *testing.T, shell, dir, home, shimRoot string, prompt bool
 		t.Fatal(err)
 	}
 	defer f.Close()
-	var out bytes.Buffer
+	out := &lockedBuf{}
 	done := make(chan struct{})
-	go func() { _, _ = io.Copy(&out, f); close(done) }()
-	time.Sleep(1200 * time.Millisecond) // startup files, then the first git answer
+	go func() { _, _ = io.Copy(out, f); close(done) }()
+	time.Sleep(cfg.startup) // startup files
+	if cfg.wait != "" {
+		probe := `print -r -- "@""@PROBE=$PROMPT@@"`
+		if filepath.Base(shell) == "bash" {
+			probe = `echo "@""@PROBE=$PS1@@"`
+		}
+		deadline := time.Now().Add(15 * time.Second)
+		for !strings.Contains(shows(out.String(), "PROBE"), cfg.wait) {
+			if time.Now().After(deadline) {
+				_ = cmd.Process.Kill()
+				t.Fatalf("the prompt never showed %q within 15 s; output:\n%s", cfg.wait, out.String())
+			}
+			if _, err := f.WriteString(probe + "\n"); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
 	if _, err := f.WriteString(script + "\nexit\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -245,15 +300,14 @@ func TestZshCardPromptKeepsThePersonsSetupAndShowsTheCard(t *testing.T) {
 	mustWrite(t, filepath.Join(home, ".zprofile"), "export FROM_PROFILE=yes\n")
 	mustWrite(t, filepath.Join(home, ".zlogin"), "export FROM_LOGIN=yes\n")
 	dir := repo(t, "cr/do-a-full-debug-and-issue-analysis-c5845a", true)
-	out := shellSession(t, zsh, dir, home, true, nil, `sleep 0.5
-print -r -- "@@PROMPT=$PROMPT@@"
+	out := shellSession(t, zsh, dir, home, true, nil, `print -r -- "@@PROMPT=$PROMPT@@"
 print -r -- "@@ALIAS=$(alias crtest)@@"
 print -r -- "@@PATHHAS=${PATH%%:*}@@"
 print -r -- "@@FN=$+functions[mycrfn]@@"
 print -r -- "@@VARS=$FROM_ENV $FROM_PROFILE $FROM_LOGIN $FROM_RC@@"
 print -r -- "@@ZDOTDIR=${ZDOTDIR-unset}@@"
 print -r -- "@@LEAK=$(env | grep -c 'CONTROLROD_\|CR_CARD_')@@"
-print -r -- "@@HIST=$HISTFILE@@"`)
+print -r -- "@@HIST=$HISTFILE@@"`, promptShows("●"))
 	p := shows(out, "PROMPT")
 	for _, want := range []string{"do-a-full-debu…c5845a", "●", "❯"} {
 		if !strings.Contains(p, want) {
@@ -376,9 +430,8 @@ func TestZshHostileBranchNameRunsNothing(t *testing.T) {
 		home := t.TempDir()
 		mustWrite(t, filepath.Join(home, ".zshrc"), subst)
 		// The prompt is expanded the way zsh does when it draws it: print -P.
-		out := shellSession(t, zsh, dir, home, true, nil, `sleep 0.6
-print -r -- "@@PROMPT=$PROMPT@@"
-print -P -- "@@SHOWN=$PROMPT@@"`)
+		out := shellSession(t, zsh, dir, home, true, nil, `print -r -- "@@PROMPT=$PROMPT@@"
+print -P -- "@@SHOWN=$PROMPT@@"`, promptShows("x??touch"))
 		if _, err := os.Stat(pwned); err == nil {
 			t.Fatalf("the branch name ran a command (prompt_subst %q)", subst)
 		}
@@ -399,9 +452,8 @@ func TestZshExitCodeOnlyWhenNotZero(t *testing.T) {
 	home := t.TempDir()
 	dir := repo(t, "main", false)
 	// %? is evaluated by print -P in the shell's own status, so run the failing command first.
-	out := shellSession(t, zsh, dir, home, true, nil, `sleep 0.4
-true; print -P -- "@@OK=$PROMPT@@"
-false; print -P -- "@@BAD=$PROMPT@@"`)
+	out := shellSession(t, zsh, dir, home, true, nil, `true; print -P -- "@@OK=$PROMPT@@"
+false; print -P -- "@@BAD=$PROMPT@@"`, promptShows("main"))
 	if got := shows(out, "OK"); strings.Contains(got, "✗") {
 		t.Errorf("exit code shown for a success: %q", got)
 	}
@@ -416,13 +468,13 @@ func TestBashCardPromptKeepsThePersonsSetupAndShowsTheCard(t *testing.T) {
 	mustWrite(t, filepath.Join(home, ".bash_profile"), "export FROM_PROFILE=yes\n[ -r ~/.bashrc ] && . ~/.bashrc\n")
 	mustWrite(t, filepath.Join(home, ".bashrc"), "alias crtest='echo aliased'\nexport PATH=\"$HOME/mybin:$PATH\"\nmycrfn() { echo fn; }\nexport FROM_RC=yes\n")
 	dir := repo(t, "cr/do-a-full-debug-and-issue-analysis-c5845a", true)
-	out := shellSession(t, bash, dir, home, true, nil, `_cr_prompt; echo "@@PS1=$PS1@@"
+	out := shellSession(t, bash, dir, home, true, nil, `echo "@@PS1=$PS1@@"
 echo "@@ALIAS=$(alias crtest)@@"
 echo "@@PATHHAS=${PATH%%:*}@@"
 echo "@@FN=$(type -t mycrfn)@@"
 echo "@@VARS=$FROM_PROFILE $FROM_RC@@"
 echo "@@LEAK=$(env | grep -c 'CONTROLROD_\|CR_CARD_')@@"
-echo "@@HOOK=$PROMPT_COMMAND@@"`)
+echo "@@HOOK=$PROMPT_COMMAND@@"`, promptShows("●"))
 	p := shows(out, "PS1")
 	for _, want := range []string{"do-a-full-debu…c5845a", "●", "❯"} {
 		if !strings.Contains(p, want) {
@@ -478,10 +530,9 @@ func TestBashHostileBranchNameRunsNothing(t *testing.T) {
 	branch := "x$(touch${IFS}" + pwned + ")`touch${IFS}" + pwned + "`%{evil%}\\u"
 	dir := repo(t, strings.ReplaceAll(branch, "\\", ""), true)
 	home := t.TempDir()
-	out := shellSession(t, bash, dir, home, true, nil, `_cr_prompt
-echo "@@PS1=$PS1@@"
+	out := shellSession(t, bash, dir, home, true, nil, `echo "@@PS1=$PS1@@"
 echo "@@SHOWN=${PS1@P}@@" 2>/dev/null || true
-x="$PS1"; echo "@@EXP=$(eval "echo \"$x\"" 2>/dev/null | head -c 300)@@"`)
+x="$PS1"; echo "@@EXP=$(eval "echo \"$x\"" 2>/dev/null | head -c 300)@@"`, promptShows("x??touch"))
 	if _, err := os.Stat(pwned); err == nil {
 		t.Fatal("the branch name ran a command")
 	}
@@ -659,4 +710,29 @@ echo cr_history_marker_42`
 		}
 	}
 	t.Logf("bash session dir: %s", shows(out, "SESSION"))
+}
+
+// The case a slow or cold machine makes: git answers while a command is running, when nothing reads the
+// answer. The very next prompt must already show the branch, not draw bare and catch up a command later.
+func TestZshPromptTakesUpAnAnswerThatArrivedDuringACommand(t *testing.T) {
+	zsh := needShell(t, "zsh")
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
+	bin := t.TempDir()
+	mustWrite(t, filepath.Join(bin, "git"), "#!/bin/sh\nsleep 1\nexec "+realGit+" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := repo(t, "cr/slow-answer-c5845a", true)
+	// Typed ahead at once: the first prompt starts git (1 s slower than usual), then a command that takes
+	// 1.5 s runs, and the prompt after it is read straight away.
+	out := shellSession(t, zsh, dir, t.TempDir(), true, []string{"PATH=" + bin + ":/usr/bin:/bin"},
+		`sleep 1.5
+print -r -- "@""@NEXT=$PROMPT@@"`, startupWait(0))
+	got := shows(out, "NEXT")
+	if !strings.Contains(got, "slow-answer-c5845a") || !strings.Contains(got, "●") {
+		t.Errorf("the prompt after a slow command lacks the branch and marker: %q\n%s", got, out)
+	}
 }

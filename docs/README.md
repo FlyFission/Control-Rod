@@ -40,6 +40,7 @@ Design specifications and implementation plans live in [`superpowers/specs/`](su
 - [Guided preparation](superpowers/specs/2026-10-22-guided-preparation-design.md)
 - [Plan approval in runs](superpowers/specs/2026-11-18-plan-approval-design.md): a planning run, a signed plan, then a work run bound to it (proposed)
 - [Multi-provider agents design plan](plan/multi-provider-design-plan.md) and the [handoff](plan/HANDOFF.md) for the work that follows it
+- [Orchestration: a decision for the owner](plan/2026-12-orchestration-decision.md): human-scheduled council or autonomous coordinator, with the evidence from the dependency tests and the [walkthrough](orchestration-walkthrough.md) (proposed)
 - [Role casting](superpowers/specs/2026-11-16-role-casting-design.md): domain agents per role in both modes, the signed casting sheet that picks each role's model, and the trials that earn a cast (draft; [ADR 0023](adr/0023-role-casting.md) proposed)
 - [Board redesign](superpowers/specs/2026-11-06-board-redesign-design.md), implemented slice by slice from its [plan](superpowers/plans/2026-11-06-board-redesign.md)
 - [Program gap analysis](superpowers/specs/2026-11-08-program-gap-analysis.md): SWOT and ranked end-user and program gaps against the agent-board field, with the roadmap after the board slices

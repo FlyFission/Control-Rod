@@ -1,6 +1,7 @@
 // Prints, as JSON, how tightly src/work.ts is coupled to the rest of src/. Every number comes
 // from dependency-cruiser or from reading the file; none is typed by hand.
-// Usage: node tools/coupling-report.mjs   (run from anywhere; paths are relative to services/api)
+// Usage: node tools/coupling-report.mjs [--cycles-only]   (run from anywhere; paths are relative to services/api)
+// --cycles-only does one cruise and prints {"cycles": [...]} without reading work.ts.
 import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -8,6 +9,8 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const target = "src/work.ts";
+const targetPath = join(root, target);
+const cyclesOnly = process.argv.includes("--cycles-only");
 
 /** Runs the dependency-cruiser command line over src and returns its parsed JSON result. */
 function cruise(extraArgs) {
@@ -39,16 +42,21 @@ const cycles = [
   ),
 ].sort();
 
+if (cyclesOnly) {
+  process.stdout.write(`${JSON.stringify({ cycles }, null, 2)}\n`);
+  process.exit(0);
+}
+
 // Importers count type-only imports too, so this cruise keeps them.
 const importers = cruise(["--ts-pre-compilation-deps"]).modules
   .filter((m) => m.dependencies.some((d) => d.resolved === target))
   .map((m) => m.source);
 
-const text = readFileSync(target, "utf8");
+const text = readFileSync(targetPath, "utf8");
 const report = {
   file: target,
   lines: text.split("\n").length - (text.endsWith("\n") ? 1 : 0),
-  bytes: statSync(target).size,
+  bytes: statSync(targetPath).size,
   importStatements: (text.match(/^import\b/gm) ?? []).length,
   importedByFiles: importers.length,
   cycleCount: cycles.length,

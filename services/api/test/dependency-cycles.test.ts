@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 /**
  * No new import cycles in services/api/src (issue 121). The cycle list comes from
@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest";
  *
  * Each allowlisted cycle is one that existed when this guard was added. An entry that no longer
  * matches a real cycle fails the test, so delete entries as the cycles are broken. Do not add new ones.
+ * A "stale entry" failure can also mean the reported path of a cycle changed (the tool reports one
+ * path per violating edge), not that the loop is gone: re-run `node tools/coupling-report.mjs` before deleting an entry.
  * The comment above each entry names a symbol each module takes from the next one around the loop.
  */
 const ALLOWED_CYCLES: string[] = [
@@ -71,7 +73,7 @@ const ALLOWED_CYCLES: string[] = [
 ];
 
 function foundCycles(): string[] {
-  const out = execFileSync(process.execPath, [new URL("../tools/coupling-report.mjs", import.meta.url).pathname], {
+  const out = execFileSync(process.execPath, [new URL("../tools/coupling-report.mjs", import.meta.url).pathname, "--cycles-only"], {
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
   });
@@ -79,7 +81,10 @@ function foundCycles(): string[] {
 }
 
 describe("import cycles in services/api/src", () => {
-  const found = foundCycles();
+  let found: string[] = [];
+  beforeAll(() => {
+    found = foundCycles();
+  });
 
   it("has no cycle beyond the allowlist", () => {
     expect(found.filter((c) => !ALLOWED_CYCLES.includes(c))).toEqual([]);

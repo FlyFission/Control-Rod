@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DaemonReply } from "./counted-check.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
-import { LOG_TRIMMED, MAX_RUN_LOG_BYTES, MAX_RUN_LOG_LINES, MAX_RUN_LOG_LINE_BYTES, cutLogLine } from "../src/work.js";
+import { LOG_TRIMMED, MAX_RUN_LOG_BYTES, RUN_ROW_COLUMNS, MAX_RUN_LOG_LINES, MAX_RUN_LOG_LINE_BYTES, cutLogLine } from "../src/work.js";
 
 /** What one run keeps of its raw log: a long line, the whole log's bytes, its line count, and what a reader is told about changes. */
 let h: Harness;
@@ -151,7 +151,7 @@ describe("reading the log with a validator (API-10)", () => {
     await run.feed(["one", "two"]);
     const first = await run.read();
     expect(first.statusCode).toBe(200);
-    expect(first.headers["cache-control"]).toBe("private, no-cache");
+    expect(first.headers["cache-control"]).toBe("private, no-store");
     const tag = String(first.headers["etag"]);
     expect(tag).toMatch(/^"[0-9a-f]{32}"$/);
     expect(first.json()).toEqual({ lines: ["one", "two"] });
@@ -160,7 +160,7 @@ describe("reading the log with a validator (API-10)", () => {
       expect(again.statusCode, sent).toBe(304);
       expect(again.body).toBe("");
       expect(again.headers["etag"]).toBe(tag);
-      expect(again.headers["cache-control"]).toBe("private, no-cache");
+      expect(again.headers["cache-control"]).toBe("private, no-store");
     }
     const other = await run.read({ "if-none-match": '"0123456789abcdef0123456789abcdef"' });
     expect(other.statusCode).toBe(200);
@@ -204,5 +204,14 @@ describe("reading the log with a validator (API-10)", () => {
     const run = await freshRun();
     const res = await asOwner("GET", `/packages/WP-nope/runs/${run.id}/log`, undefined, { "if-none-match": "*" });
     expect(res.statusCode).toBe(404);
+  });
+});
+
+describe("the columns a run's code reads (API-10)", () => {
+  it("RUN_ROW_COLUMNS is every column of runs but log", async () => {
+    const real = (await h.admin.query<{ column_name: string }>(
+      "select column_name from information_schema.columns where table_schema = current_schema() and table_name = 'runs' and column_name <> 'log'")).rows.map((r) => r.column_name).sort();
+    const listed = RUN_ROW_COLUMNS.split(",").map((c) => c.trim()).sort();
+    expect(listed, "The runs table and RUN_ROW_COLUMNS (services/api/src/work.ts) disagree. A column was added to or removed from runs: add it to (or drop it from) RUN_ROW_COLUMNS, and to the RunRow type if code reads it, or run code will not see it.").toEqual(real);
   });
 });

@@ -736,9 +736,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
   app.get<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/log", async (req, reply) => {
     const caller = await callerFor(db, await person(req));
-    // A private log may be kept by the browser, but must be asked about each time (no-cache): the
-    // browser sends If-None-Match, and an unchanged log costs a 304 and no body.
-    reply.header("cache-control", "private, no-cache");
+    // A log can hold secrets from a repository, so, like every private route, it is never stored by
+    // the browser. The tag still lets a client that holds the last answer in memory ask "changed?".
+    reply.header("cache-control", "private, no-store");
     const asked = ifNoneMatchTags(req.headers["if-none-match"]);
     const { etag, lines } = await runLogRead(db, caller.orgId, req.params.id, req.params.runId, asked.tags);
     reply.header("etag", etag);

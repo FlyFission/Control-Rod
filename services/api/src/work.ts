@@ -2703,7 +2703,7 @@ async function startRun(c: Tx, cfg: WorkConfig, row: Json, runtime: string, base
 }
 
 /** Every column of runs but the log, which a run's own code never reads and which can be 16 MiB. */
-const RUN_ROW_COLUMNS = "id, package_id, package_revision, role, round, status, body, created_at, claim_token_hash, lease_expires_at, completion_key, receipt";
+export const RUN_ROW_COLUMNS = "id, package_id, package_revision, role, round, status, body, created_at, claim_token_hash, lease_expires_at, completion_key, receipt";
 
 type RunRow = {
   id: string;

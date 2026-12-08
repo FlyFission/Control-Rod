@@ -24,22 +24,28 @@ const ALLOWED_CYCLES: string[] = [
   "src/practice.ts > src/workspace-projects.ts",
   // preparation/artifacts.ts uses rawSha256 from preparation/basis.ts; preparation/basis.ts uses acceptedPackageOutputs from preparation/inputs.ts; preparation/inputs.ts uses requireAuthorOutputs from preparation/artifacts.ts.
   "src/preparation/artifacts.ts > src/preparation/basis.ts > src/preparation/inputs.ts",
+  // preparation/artifacts.ts uses rawSha256 from preparation/basis.ts; preparation/basis.ts uses acceptedPackageOutputs from preparation/inputs.ts; preparation/inputs.ts uses currentPackage, subjectOf from work.ts; work.ts uses authorOutputIntegrity from preparation/artifacts.ts.
+  "src/preparation/artifacts.ts > src/preparation/basis.ts > src/preparation/inputs.ts > src/work.ts",
   // preparation/artifacts.ts uses rawSha256 from preparation/basis.ts; preparation/basis.ts uses currentPackage, Refusal from work.ts; work.ts uses authorOutputIntegrity from preparation/artifacts.ts.
   "src/preparation/artifacts.ts > src/preparation/basis.ts > src/work.ts",
-  // preparation/artifacts.ts uses Refusal from work.ts; work.ts uses authorOutputIntegrity from preparation/artifacts.ts.
-  "src/preparation/artifacts.ts > src/work.ts",
-  // preparation/artifacts.ts uses Refusal from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts; preparation/lifecycle.ts uses requireAuthorOutputs from preparation/artifacts.ts.
-  "src/preparation/artifacts.ts > src/work.ts > src/preparation/lifecycle.ts",
-  // preparation/artifacts.ts uses Refusal from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard from preparation/results.ts; preparation/results.ts uses requireAuthorOutputs from preparation/artifacts.ts.
-  "src/preparation/artifacts.ts > src/work.ts > src/preparation/results.ts",
+  // preparation/artifacts.ts uses rawSha256 from preparation/basis.ts; preparation/basis.ts uses currentPackage from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts; preparation/lifecycle.ts uses requireAuthorOutputs from preparation/artifacts.ts.
+  "src/preparation/artifacts.ts > src/preparation/basis.ts > src/work.ts > src/preparation/lifecycle.ts",
+  // preparation/artifacts.ts uses rawSha256 from preparation/basis.ts; preparation/basis.ts uses currentPackage from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard from preparation/results.ts; preparation/results.ts uses requireAuthorOutputs from preparation/artifacts.ts.
+  "src/preparation/artifacts.ts > src/preparation/basis.ts > src/work.ts > src/preparation/results.ts",
+  // preparation/artifacts.ts uses rawSha256 from preparation/basis.ts; preparation/basis.ts uses currentPackage from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard from preparation/results.ts; preparation/results.ts uses preparedExecutionGuard from preparation/lifecycle.ts; preparation/lifecycle.ts uses requireAuthorOutputs from preparation/artifacts.ts.
+  "src/preparation/artifacts.ts > src/preparation/basis.ts > src/work.ts > src/preparation/results.ts > src/preparation/lifecycle.ts",
   // preparation/basis.ts uses acceptedPackageOutputs from preparation/inputs.ts; preparation/inputs.ts uses rawSha256, captureInput, readBasisFile from preparation/basis.ts.
   "src/preparation/basis.ts > src/preparation/inputs.ts",
   // preparation/basis.ts uses currentPackage, Refusal from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts; preparation/lifecycle.ts uses rawSha256, resolveBasis from preparation/basis.ts.
   "src/preparation/basis.ts > src/work.ts > src/preparation/lifecycle.ts",
+  // preparation/basis.ts uses currentPackage from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts; preparation/lifecycle.ts uses preparationForSubject from preparation/release.ts; preparation/release.ts uses resolveBasis from preparation/basis.ts.
+  "src/preparation/basis.ts > src/work.ts > src/preparation/lifecycle.ts > src/preparation/release.ts",
   // preparation/basis.ts uses currentPackage, Refusal from work.ts; work.ts uses preparationForSubject, preparedReleaseGuard, persistReleaseManifest from preparation/release.ts; preparation/release.ts uses resolveBasis from preparation/basis.ts.
   "src/preparation/basis.ts > src/work.ts > src/preparation/release.ts",
   // preparation/basis.ts uses currentPackage, Refusal from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard from preparation/results.ts; preparation/results.ts uses rawSha256 from preparation/basis.ts.
   "src/preparation/basis.ts > src/work.ts > src/preparation/results.ts",
+  // preparation/basis.ts uses currentPackage from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard from preparation/results.ts; preparation/results.ts uses preparationForSubject from preparation/release.ts; preparation/release.ts uses resolveBasis from preparation/basis.ts.
+  "src/preparation/basis.ts > src/work.ts > src/preparation/results.ts > src/preparation/release.ts",
   // preparation/basis.ts uses currentPackage, Refusal from work.ts; work.ts uses enrollPreparationTx, advancePreparationRevision from preparation/store.ts; preparation/store.ts uses captureInput, resolveBasis from preparation/basis.ts.
   "src/preparation/basis.ts > src/work.ts > src/preparation/store.ts",
   // preparation/inputs.ts uses currentPackage, subjectOf, Refusal from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts; preparation/lifecycle.ts uses validateInputCoverage from preparation/inputs.ts.
@@ -48,18 +54,6 @@ const ALLOWED_CYCLES: string[] = [
   "src/preparation/inputs.ts > src/work.ts > src/preparation/release.ts",
   // preparation/inputs.ts uses currentPackage, subjectOf, Refusal from work.ts; work.ts uses enrollPreparationTx, advancePreparationRevision from preparation/store.ts; preparation/store.ts uses refreshInputPins from preparation/inputs.ts.
   "src/preparation/inputs.ts > src/work.ts > src/preparation/store.ts",
-  // preparation/lifecycle.ts uses preparationForSubject from preparation/release.ts; preparation/release.ts uses Refusal from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts.
-  "src/preparation/lifecycle.ts > src/preparation/release.ts > src/work.ts",
-  // preparation/lifecycle.ts uses Refusal from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts.
-  "src/preparation/lifecycle.ts > src/work.ts",
-  // preparation/lifecycle.ts uses Refusal from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard from preparation/results.ts; preparation/results.ts uses preparedExecutionGuard from preparation/lifecycle.ts.
-  "src/preparation/lifecycle.ts > src/work.ts > src/preparation/results.ts",
-  // preparation/release.ts uses Refusal from work.ts; work.ts uses preparationForSubject, preparedReleaseGuard, persistReleaseManifest from preparation/release.ts.
-  "src/preparation/release.ts > src/work.ts",
-  // preparation/release.ts uses Refusal from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard from preparation/results.ts; preparation/results.ts uses preparationForSubject from preparation/release.ts.
-  "src/preparation/release.ts > src/work.ts > src/preparation/results.ts",
-  // preparation/results.ts uses Refusal from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard from preparation/results.ts.
-  "src/preparation/results.ts > src/work.ts",
   // preparation/store.ts uses currentPackage, Refusal from work.ts; work.ts uses enrollPreparationTx, advancePreparationRevision from preparation/store.ts.
   "src/preparation/store.ts > src/work.ts",
   // signing-policy.ts uses resolveWorkspaceMode from workspace-projects.ts; workspace-projects.ts uses effectiveSigning, parseSteps, policySummary from signing-policy.ts.

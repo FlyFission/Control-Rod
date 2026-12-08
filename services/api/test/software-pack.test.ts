@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 import { readRoleTools } from "../src/sandbox.js";
-import { findRoleIn, jobIntakeGuides, packFiles, preCheckRole, roleToolText, type WorkConfig } from "../src/work.js";
+import { findRoleIn, jobIntakeGuides, packFiles, preCheckRole, roleToolText } from "../src/work.js";
+import type { WorkConfig } from "../src/work-types.js";
 
 const repo = resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 const softwarePack = join(repo, "packs", "software");

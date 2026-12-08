@@ -7,7 +7,8 @@ import { digest } from "./kernel.js";
 import { preparationForSubject } from "./preparation/release.js";
 import { Refusal } from "./refusal.js";
 import { currentQualification, memberIdFor } from "./tenancy.js";
-import { currentPackage, latestAuthorRun, subjectOf, type PackageRow } from "./work.js";
+import { currentPackage, latestAuthorRun, subjectOf } from "./work.js";
+import type { PackageRow } from "./work-types.js";
 import { recordObject } from "./workbench.js";
 
 /**

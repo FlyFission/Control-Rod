@@ -1,4 +1,5 @@
 import { MAX_RUN_EVENTS } from "./run-limits.js";
+import type { Json, PackageRow, WorkConfig } from "./work-types.js";
 import { draftEtag, fixScope, modelMismatch, outsideScope, prBody, publishBranchOf } from "./work-contracts.js";
 import { authorOutputIntegrity } from "./preparation/artifacts.js";
 import type { VerificationRecord } from "./preparation/types.js";
@@ -71,39 +72,6 @@ import {
 } from "./checker-attempts.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- records are validated JSON */
-type Json = any;
-
-export { Refusal } from "./refusal.js";
-
-export interface WorkConfig {
-  /** Repository root, for packs/. */
-  root: string;
-  /**
-   * Called after a commit that accepted a package, to open its pull request. The app sets it; tests
-   * that do not set it open nothing.
-   */
-  publish?: (packageId: string, revision: number) => void;
-  /**
-   * Called after a commit that changes sign-off. The app sets it; tests that do not set it post nothing.
-   */
-  signOff?: (packageId: string, revision: number, reason: "reject" | "return" | "in-work" | "pre-check" | "head", sha: string) => void;
-  ajv: Ajv2020;
-  /** Seconds a claim lasts without a heartbeat before the sweep marks the run lost. */
-  leaseSeconds?: number;
-  /**
-   * The sweep's memory of the controller (specification 22): when it started, how often the timer
-   * sweeps (0 means only on demand), when it last swept, and whether an outage is being reported.
-   */
-  supervision?: { startedAt: number; sweepSeconds: number; lastSweepAt?: number; outage?: boolean; outageUntil?: number; issued?: Set<string> };
-  guidedPreparation?: boolean;
-  preparedRelease?: boolean;
-  /** Control Rod's own folder for the practice project's sample copy. Default ~/.controlrod/practice. */
-  practiceDir?: string;
-  preparationSources?: Record<string,{kind:"document"|"policy";revision:string;path:string}>;
-  preparationRepositories?: Record<string,string>;
-  /** The data lane the owner classified each configured document, policy and repository source as. */
-  preparationLanes?: Record<string, DataLane>;
-}
 
 const SYSTEM: Actor = { kind: "system", id: "control-plane" };
 const MAX_ROUNDS = 3;
@@ -442,15 +410,6 @@ async function holdRun(c: Tx, cfg: WorkConfig, row: { id: string; role: string; 
 }
 
 /* ---------- packages ---------- */
-
-export interface PackageRow {
-  id: string;
-  revision: number;
-  status: Status;
-  capture_id: string | null;
-  body: Json;
-  updated_at: Date;
-}
 
 export async function currentPackage(q: Db | Tx, id: string, lock = false): Promise<PackageRow | null> {
   const r = await q.query<PackageRow>(

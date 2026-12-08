@@ -66,9 +66,9 @@ import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
 import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, bundledThemes, callerFor, needsBootstrap, runAdmin } from "./admin.js";
 import { DEFAULT_HARDWARE_FORMATS, currentPolicySet, currentQualification } from "./tenancy.js";
+import { Refusal } from "./refusal.js";
+import type { WorkConfig } from "./work-types.js";
 import {
-  Refusal,
-  type WorkConfig,
   applyDecision,
   claim,
   complete,

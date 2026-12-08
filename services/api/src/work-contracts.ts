@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { digest } from "./kernel.js";
-
-type Json = any;
+import type { Json } from "./work-types.js";
 
 export function overrideChallenge(subjectDigest: string, revision: number, runId: string, nonce: string): Uint8Array {
   return new Uint8Array(createHash("sha256").update(`${subjectDigest}|override-independence|${revision}|${runId}|${nonce}`).digest());

@@ -33,7 +33,7 @@ pnpm cr doctor
 CONTROLROD_GUIDED_PREPARATION=1 pnpm cr start
 ```
 
-Open http://localhost:7300. **Set up Control Rod** (your name, the setup code, then Touch ID) registers your passkey. Then sign out, close the tab, and sign in again with the passkey. Record the browser, OS and authenticator kind (not its serial number).
+Open http://localhost:7300. **Set up Control Rod** takes your name. This pilot step needs a passkey, so start with `CONTROLROD_PASSKEYS=on` as well: the screen then asks for the setup code and your Mac asks for Touch ID once to register your passkey. Then sign out, close the tab, and sign in again with the passkey. Record the browser, OS and authenticator kind (not its serial number).
 
 Expected: registration and a fresh sign-in both succeed. Also cancel one passkey prompt on purpose and note what the page tells you; it should leave you signed out.
 

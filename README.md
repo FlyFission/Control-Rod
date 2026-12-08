@@ -173,7 +173,7 @@ pnpm cr start -b      # checks your setup, builds, starts in the background and 
 
 A plain `mise install` also fetches the contributor tools (Rust, cargo-deny, go-licenses, uv); you need those only to change Control Rod itself. Add the `mise activate` line to your shell's startup file so new terminals find pnpm too.
 
-Type your name and the setup code that `pnpm cr start` printed (the Mac then asks for Touch ID once to create your passkey), confirm your seated agents, and land on the Board. `controlrod stop` stops everything cleanly; your data stays in `~/.controlrod`. To preview the standalone interactive landing page locally, run `node scripts/serve-site.mjs` (`http://localhost:7310`).
+Type your name (the desktop app and `controlrod open` fill in the setup code that `pnpm cr start` printed; passkeys are optional and come later with `controlrod passkey add`), confirm your seated agents, and land on the Board. `controlrod stop` stops everything cleanly; your data stays in `~/.controlrod`. To preview the standalone interactive landing page locally, run `node scripts/serve-site.mjs` (`http://localhost:7310`).
 
 After that:
 

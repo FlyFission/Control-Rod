@@ -12,7 +12,8 @@
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",
     "spec": "pnpm --filter @control-rod/spec run build && node scripts/generate-runner-schemas.mjs && pnpm --filter @control-rod/web exec openapi-typescript ../../spec/generated/openapi/openapi.json -o ../../services/api/src/preparation/schema.d.ts",
-    "cr": "node scripts/cr.mjs"
+    "cr": "node scripts/cr.mjs",
+    "check:css-vars": "node scripts/check-css-vars.mjs"
   },
   "devDependencies": {
     "turbo": "2.11.11",

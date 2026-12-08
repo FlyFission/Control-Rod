@@ -5,7 +5,7 @@ import { markOf } from "../lib/agentMarks.js";
 import { runtimeName } from "../lib/runtimeName.js";
 import { AGENT_NAMES } from "./card-terminal-model.js";
 import { GENERIC_RUNTIMES, READERS, readersFor } from "./run-readers/index.js";
-import { transcript } from "./run-transcript-model.js";
+import { SERVER_LINE_LIMIT, transcript } from "./run-transcript-model.js";
 
 const j = (v: unknown) => JSON.stringify(v);
 const kinds = (lines: string[], provider?: string) => transcript(lines, provider).map((e) => e.kind);
@@ -118,8 +118,10 @@ describe("opencode", () => {
     expect(kinds([j({ part: { kind: "step" } })], "opencode")).toEqual(["unknown"]);
   });
   it("salvages a cut Codex line", () => {
-    const cut = `{"type":"item.completed","item":{"id":"i9","type":"agent_message","text":"${"y".repeat(4000)}`;
-    expect(transcript([cut], "opencode")[0]).toMatchObject({ kind: "text", clipped: true });
+    const cut = `{"type":"item.completed","item":{"id":"i9","type":"agent_message","text":"${"y".repeat(SERVER_LINE_LIMIT)}`.slice(0, SERVER_LINE_LIMIT);
+    expect(transcript([cut], "opencode")[0]).toMatchObject({ kind: "text", clipped: true, cutAt: "256 KB" });
+    // A log saved before the limit rose was cut at 4,000 characters, and reads the same way.
+    expect(transcript([cut.slice(0, 4000)], "opencode")[0]).toMatchObject({ kind: "text", clipped: true, cutAt: "4,000 characters" });
   });
 });
 

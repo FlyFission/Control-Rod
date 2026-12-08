@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SERVER_LINE_LIMIT, describeTool, plainTerminal, transcript } from "./run-transcript-model.js";
+import { LEGACY_LINE_LIMIT, LINE_LIMIT_WORDS, SERVER_LINE_LIMIT, cutSize, describeTool, plainTerminal, transcript } from "./run-transcript-model.js";
 
 /** Lines are built from the shapes in daemon/internal/runner/events_test.go and adapter_agy_test.go. */
 const j = (v: unknown) => JSON.stringify(v);
@@ -158,6 +158,88 @@ describe("lines that are not events", () => {
     expect(new Set(e.map((x) => x.line))).toEqual(new Set([0, 1, 2, 3, 4]));
     expect(e.map((x) => x.line)).toEqual([...e.map((x) => x.line)].sort((a, b) => a - b));
     expect(new Set(e.map((x) => x.key)).size).toBe(e.length);
+  });
+});
+
+describe("telling that the server cut a line", () => {
+  it("calls the limit 256 KB", () => {
+    expect(SERVER_LINE_LIMIT).toBe(262_144);
+    expect(LINE_LIMIT_WORDS).toBe("256 KB");
+  });
+
+  it("measures UTF-8 bytes: a line of three-byte characters cut by the API is recognised", () => {
+    const cut = "€".repeat(Math.floor(SERVER_LINE_LIMIT / 3)); // 262,143 bytes, as the API leaves it
+    expect(cut.length).toBeLessThan(SERVER_LINE_LIMIT);
+    expect(cutSize(cut)).toBe("256 KB");
+    // A four-byte character that would have crossed the limit is dropped whole: up to 3 bytes short.
+    expect(cutSize("a".repeat(SERVER_LINE_LIMIT - 3))).toBe("256 KB");
+    expect(cutSize("a".repeat(SERVER_LINE_LIMIT - 4))).toBeNull();
+  });
+
+  it("does not call a long line cut when it is well under the limit", () => {
+    expect(cutSize("x".repeat(100_000))).toBeNull();
+    expect(cutSize("€".repeat(80_000))).toBeNull();
+  });
+
+  it("still recognises a line an older version cut at 4,000 characters, and says 4,000", () => {
+    const old = '{"type":"assistant","message":"' + "x".repeat(LEGACY_LINE_LIMIT);
+    const line = old.slice(0, LEGACY_LINE_LIMIT);
+    expect(cutSize(line)).toBe("4,000 characters");
+    expect(transcript([line])[0]).toMatchObject({ kind: "raw", clipped: true, cutAt: "4,000 characters" });
+  });
+
+  it("does not call an honest 4,000-character line cut: plain text, or JSON that parses", () => {
+    const plain = "p".repeat(LEGACY_LINE_LIMIT);
+    expect(cutSize(plain)).toBeNull();
+    expect(transcript([plain])[0]).toMatchObject({ kind: "raw", text: plain });
+    expect(transcript([plain])[0]!.clipped).toBeUndefined();
+    const whole = '{"a":"' + "x".repeat(LEGACY_LINE_LIMIT - 8) + '"}';
+    expect(whole.length).toBe(LEGACY_LINE_LIMIT);
+    expect(cutSize(whole)).toBeNull();
+  });
+
+  it("names the new limit on a line cut at 256 KiB, and salvages what is before the cut", () => {
+    const text = "first\\nsecond " + "z".repeat(SERVER_LINE_LIMIT);
+    const line = `{"type":"user","message":{"role":"user","content":[{"tool_use_id":"tu_1","type":"tool_result","content":"${text}`.slice(0, SERVER_LINE_LIMIT);
+    const [e] = transcript([line]);
+    expect(e).toMatchObject({ kind: "tool_result", callId: "tu_1", clipped: true, cutAt: "256 KB" });
+    expect(e!.text.length).toBeGreaterThan(200_000);
+  });
+});
+
+describe("telling that the server cut a line", () => {
+  it("calls the limit 256 KB", () => {
+    expect(SERVER_LINE_LIMIT).toBe(262_144);
+    expect(LINE_LIMIT_WORDS).toBe("256 KB");
+  });
+
+  it("measures UTF-8 bytes: a line of three-byte characters cut by the API is recognised", () => {
+    const cut = "€".repeat(Math.floor(SERVER_LINE_LIMIT / 3)); // 262,143 bytes, as the API leaves it
+    expect(cut.length).toBeLessThan(SERVER_LINE_LIMIT);
+    expect(cutSize(cut)).toBe("256 KB");
+    // A four-byte character that would have crossed the limit is dropped whole: up to 3 bytes short.
+    expect(cutSize("a".repeat(SERVER_LINE_LIMIT - 3))).toBe("256 KB");
+    expect(cutSize("a".repeat(SERVER_LINE_LIMIT - 4))).toBeNull();
+  });
+
+  it("does not call a long line cut when it is well under the limit", () => {
+    expect(cutSize("x".repeat(100_000))).toBeNull();
+    expect(cutSize("€".repeat(80_000))).toBeNull();
+  });
+
+  it("still recognises a line an older version cut at 4,000 characters, and says 4,000", () => {
+    const old = '{"type":"assistant","message":"' + "x".repeat(LEGACY_LINE_LIMIT);
+    const line = old.slice(0, LEGACY_LINE_LIMIT);
+    expect(cutSize(line)).toBe("4,000 characters");
+    expect(transcript([line])[0]).toMatchObject({ kind: "raw", clipped: true, cutAt: "4,000 characters" });
+  });
+
+  it("names the new limit on a line cut at 256 KiB, and salvages what is before the cut", () => {
+    const text = "first\\nsecond " + "z".repeat(SERVER_LINE_LIMIT);
+    const line = `{"type":"user","message":{"role":"user","content":[{"tool_use_id":"tu_1","type":"tool_result","content":"${text}`.slice(0, SERVER_LINE_LIMIT);
+    const [e] = transcript([line]);
+    expect(e).toMatchObject({ kind: "tool_result", callId: "tu_1", clipped: true, cutAt: "256 KB" });
+    expect(e!.text.length).toBeGreaterThan(200_000);
   });
 });
 

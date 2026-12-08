@@ -20,8 +20,37 @@ import type { Draft, ReaderState, TranscriptEntry } from "./run-readers/types.js
 export type { EntryKind, TranscriptEntry } from "./run-readers/types.js";
 export { describeTool };
 
-/** The API keeps at most this many characters of each log line (services/api/src/work.ts). */
-export const SERVER_LINE_LIMIT = 4000;
+/** The API keeps at most this many UTF-8 bytes of each log line (MAX_RUN_LOG_LINE_BYTES in services/api/src/work.ts). */
+export const SERVER_LINE_LIMIT = 256 * 1024;
+/** Logs saved before that limit rose were cut at this many characters. */
+export const LEGACY_LINE_LIMIT = 4000;
+
+/** How a cut line's size reads in the note under it. */
+export const LINE_LIMIT_WORDS = `${SERVER_LINE_LIMIT / 1024} KB`;
+const LEGACY_LIMIT_WORDS = `${LEGACY_LINE_LIMIT.toLocaleString("en-US")} characters`;
+const utf8 = new TextEncoder();
+
+/**
+ * Whether the API cut this line when it saved it, and at what size. It cuts at 256 KiB of UTF-8 on
+ * a character boundary, so a cut line holds 3 to 0 bytes fewer than the limit; an older log was cut
+ * at exactly 4,000 characters, which counts only for a line that starts like JSON and does not parse.
+ */
+function parses(line: string): boolean {
+  try {
+    JSON.parse(line);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function cutSize(line: string): string | null {
+  // An older cut line is JSON that stops short; a plain 4,000-character line is just a line.
+  if (line.length === LEGACY_LINE_LIMIT && line.trimStart().startsWith("{") && !parses(line)) return LEGACY_LIMIT_WORDS;
+  // A UTF-16 unit is at most three bytes, so a short line cannot reach the limit.
+  if (line.length * 3 < SERVER_LINE_LIMIT - 3) return null;
+  return utf8.encode(line).length >= SERVER_LINE_LIMIT - 3 ? LINE_LIMIT_WORDS : null;
+}
 
 /**
  * What a terminal would show, as plain text: colour and cursor sequences (CSI), titles and links
@@ -69,13 +98,16 @@ export function transcript(lines: readonly string[], provider?: string): Transcr
   lines.forEach((line, index) => {
     let drafts: Draft[] | "merged" | null = null;
     let clipped = false;
+    let cutAt = "";
     const trimmed = line.trim();
     if (trimmed.startsWith("{")) {
       let ev: unknown;
       try {
         ev = JSON.parse(trimmed);
       } catch {
-        clipped = line.length >= SERVER_LINE_LIMIT;
+        const size = cutSize(line);
+        clipped = size !== null;
+        cutAt = size ?? "";
         if (clipped) for (const r of readers) if ((drafts = r.salvage?.(trimmed, state) ?? null)) break;
       }
       if (typeof ev === "object" && ev !== null && !Array.isArray(ev)) {
@@ -85,7 +117,8 @@ export function transcript(lines: readonly string[], provider?: string): Transcr
       }
     }
     if (drafts === "merged") return;
-    if (!drafts || drafts.length === 0) drafts = [{ kind: "raw", text: line, ...(clipped ? { clipped } : {}) }];
+    if (!drafts || drafts.length === 0) drafts = [{ kind: "raw", text: line, ...(clipped ? { clipped, cutAt } : {}) }];
+    for (const d of drafts) if (d.clipped && !d.cutAt) d.cutAt = cutAt || LINE_LIMIT_WORDS;
     const h = hash(line);
     const repeat = seen.get(h) ?? 0;
     seen.set(h, repeat + 1);

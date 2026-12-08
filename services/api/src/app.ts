@@ -113,7 +113,7 @@ import {
 } from "./work.js";
 import { decisionChallenge, overrideChallenge, recheckChallenge } from "./work-contracts.js";
 import { notifySignOff } from "./sign-off-status.js";
-import { activeRuns, activeRunSummaries, requireOwnedRun, runDetail, runEvents, runLogLines, type RunEventQuery } from "./run-reads.js";
+import { activeRuns, activeRunSummaries, ifNoneMatchTags, requireOwnedRun, runDetail, runEvents, runLogRead, type RunEventQuery } from "./run-reads.js";
 import { runOutputPreview, runOutputs } from "./run-outputs.js";
 import type { updateNoticeFor } from "./update-notice.js";
 
@@ -734,9 +734,16 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     reply.header("cache-control", "private, no-store");
     return runOutputPreview(db, caller.orgId, req.params.id, req.params.runId, req.query.path);
   });
-  app.get<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/log", async (req) => {
+  app.get<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/log", async (req, reply) => {
     const caller = await callerFor(db, await person(req));
-    return { lines: await runLogLines(db, caller.orgId, req.params.id, req.params.runId) };
+    // A log can hold secrets from a repository, so, like every private route, it is never stored by
+    // the browser. The tag still lets a client that holds the last answer in memory ask "changed?".
+    reply.header("cache-control", "private, no-store");
+    const asked = ifNoneMatchTags(req.headers["if-none-match"]);
+    const { etag, lines } = await runLogRead(db, caller.orgId, req.params.id, req.params.runId, asked.tags);
+    reply.header("etag", etag);
+    if (lines === null || asked.any) return reply.code(304).send();
+    return { lines };
   });
 
   interface DecisionBody {

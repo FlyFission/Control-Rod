@@ -1,6 +1,10 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import { test, expect, type Locator, type Page } from "@playwright/test";
+
+/** What the API keeps of one log line (MAX_RUN_LOG_LINE_BYTES in services/api/src/work.ts). */
+const SERVER_LINE_LIMIT = 256 * 1024;
 
 /**
  * The card terminal's Run view in a real browser, against recorded API answers: the default view,
@@ -79,15 +83,15 @@ function script() {
     say(`Checking ${["the idle loop", "the timer reset", "the fault latch", "the reset input", "the alarm output", "the docs"][i]}.`);
     tool("Read", `Read: file-${i}.ts`, { file_path: `/work/src/file-${i}.ts` }, `export const value${i} = ${i};\nexport default value${i};`);
   }
-  // A file read so large that the server keeps only its first 4,000 characters of the line.
-  const big = Array.from({ length: 400 }, (_, i) => `row ${i}: ${"abcdefghij".repeat(3)}`).join("\n");
+  // A file read so large that the server keeps only the first 256 KiB of the line.
+  const big = Array.from({ length: 8000 }, (_, i) => `row ${i}: ${"abcdefghij".repeat(3)}`).join("\n");
   const bigCall = `toolu_${++id}`;
   ev({ kind: "tool_start", tool: "Read", summary: "Read: telemetry.csv", call_id: bigCall });
   lines.push(j({ type: "assistant", message: { content: [{ type: "tool_use", id: bigCall, name: "Read", input: { file_path: "/work/data/telemetry.csv" } }] } }));
   ev({ kind: "tool_end", tool: "Read", call_id: bigCall, ok: true });
   const bigLine = j({ type: "user", message: { content: [{ tool_use_id: bigCall, type: "tool_result", content: big }] } });
-  if (bigLine.length < 4000) throw new Error("the cut line must be longer than the limit");
-  lines.push(bigLine.slice(0, 4000));
+  if (bigLine.length < SERVER_LINE_LIMIT) throw new Error("the cut line must be longer than the limit");
+  lines.push(bigLine.slice(0, SERVER_LINE_LIMIT));
   for (let i = 0; i < 5; i++) {
     tool("Edit", `Edit: step-${i}.ts`, { file_path: `/work/src/step-${i}.ts`, old_string: `return ${i};`, new_string: `return ${i} + 1;` }, "The file has been updated.");
     say(`Step ${i + 1} of 5 is in place.`);
@@ -268,7 +272,7 @@ test("Condensed and Full switch, and the choice survives a reload", async ({ pag
   await expect(log(page)).not.toContainText("progress 10%");
   await expect(log(page)).toContainText("Session started · claude-opus-5-5");
   await expect(log(page)).toContainText("stream_event × 3");
-  await expect(log(page)).toContainText("This line was cut at 4,000 characters when it was saved.");
+  await expect(log(page)).toContainText("This line was cut at 256 KB when it was saved.");
   await expect(log(page)).toContainText("Failed · Bash");
   await expect.poll(() => gap(log(page))).toBeLessThan(4);
   await shot(page, "run-full");
@@ -379,4 +383,72 @@ test("reads well on a phone", async ({ page }) => {
   await expect(log(page)).toContainText("npm warn config production");
   await shot(page, "run-full", 390);
   expect(mock.errors).toEqual([]);
+});
+
+test("one 256 KiB line with no newline starts collapsed, and Show all draws the rest on request", async ({ page }) => {
+  const mock = await mockApp(page);
+  const head = "HUGE-LINE-HEAD ";
+  // Not JSON, so it is a raw entry: a single run of characters the page could not lay out quickly.
+  mock.lines.push(head + "0123456789abcdef".repeat(SERVER_LINE_LIMIT / 16));
+  mock.lines.push("AFTER-THE-HUGE-LINE");
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("radio", { name: "Full" }).click();
+  const box = log(page);
+  await expect(box).toContainText("AFTER-THE-HUGE-LINE");
+  await expect(box).toContainText(head);
+  // Only the first 4,000 characters are in the page until the reader asks.
+  const drawn = await box.evaluate((el) => el.textContent?.length ?? 0);
+  expect(drawn).toBeLessThan(120_000);
+  const more = box.getByRole("button", { name: "Show all 256 KB of this line" });
+  await expect(more).toBeVisible();
+  await more.click();
+  await expect(box.getByRole("button", { name: "Show less of this line" })).toBeVisible();
+  expect(await box.evaluate((el) => el.textContent?.length ?? 0)).toBeGreaterThan(SERVER_LINE_LIMIT);
+  await box.getByRole("button", { name: "Show less of this line" }).click();
+  expect(await box.evaluate((el) => el.textContent?.length ?? 0)).toBeLessThan(drawn + 1000);
+  expect(mock.errors).toEqual([]);
+});
+
+test("the app asks for the log with If-None-Match itself, and a 304 changes nothing on screen", async ({ page }) => {
+  const mock = await mockApp(page);
+  const seen: { inm: string | undefined; status: number }[] = [];
+  // Replaces the plain answer with one that has a tag, as the API does; the tag changes with the lines.
+  await page.route("**/packages/*/runs/*/log", (r) => {
+    const tag = `"t${mock.lines.length}"`;
+    const inm = r.request().headers()["if-none-match"];
+    const status = inm === tag ? 304 : 200;
+    seen.push({ inm, status });
+    return status === 304
+      ? r.fulfill({ status, headers: { etag: tag, "cache-control": "private, no-store" } })
+      : r.fulfill({ status, contentType: "application/json", headers: { etag: tag, "cache-control": "private, no-store" }, body: JSON.stringify({ lines: mock.lines }) });
+  });
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("radio", { name: "Full" }).click();
+  await expect(log(page)).toContainText("pnpm test --run src/controller.test.ts");
+  await expect.poll(() => seen.filter((s) => s.status === 304).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  expect(seen[0]).toEqual({ inm: undefined, status: 200 });
+  for (const s of seen.slice(1)) expect(s.inm).toBe(`"t${mock.lines.length}"`);
+  await expect(log(page)).toContainText("pnpm test --run src/controller.test.ts");
+  // A changed log is fetched whole and shown.
+  mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "TAG-CHANGED-LINE" }] } }));
+  await expect(log(page)).toContainText("TAG-CHANGED-LINE");
+  expect(mock.errors).toEqual([]);
+});
+
+test("the browser keeps nothing of a no-store log: a plain fetch never sends a validator", async ({ page }) => {
+  const seen: (string | undefined)[] = [];
+  const server = createServer((req, res) => {
+    if (req.url?.endsWith("/log")) seen.push(req.headers["if-none-match"]);
+    res.writeHead(200, { "cache-control": "private, no-store", etag: '"v1"', "content-type": "application/json" });
+    res.end(JSON.stringify({ lines: ["one"] }));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const port = (server.address() as { port: number }).port;
+  try {
+    await page.goto(`http://127.0.0.1:${port}/`);
+    for (let i = 0; i < 3; i++) await page.evaluate(async () => (await fetch("/packages/P/runs/R/log")).json());
+    expect(seen).toEqual([undefined, undefined, undefined]);
+  } finally {
+    server.close();
+  }
 });

@@ -2343,8 +2343,28 @@ export function withoutNul<T>(v: T): T {
 
 /** At most this many raw log lines are kept for a run; past it, the oldest go and a marker says so. */
 export const MAX_RUN_LOG_LINES = 5000;
-/** The first line of a run log that reached MAX_RUN_LOG_LINES. */
-export const LOG_TRIMMED = `[Control Rod kept only the last ${MAX_RUN_LOG_LINES - 1} lines of this log. The run's events are all kept.]`;
+/** One log line keeps at most this many UTF-8 bytes (256 KiB); the rest of the line is cut at a character boundary. */
+export const MAX_RUN_LOG_LINE_BYTES = 256 * 1024;
+/** A run's stored log (every line, the marker included) holds at most this many UTF-8 bytes (16 MiB); past it, the oldest lines go. */
+export const MAX_RUN_LOG_BYTES = 16 * 1024 * 1024;
+/** What every marker line starts with. Logs stored before the wording changed start with it too. */
+export const LOG_TRIMMED_PREFIX = "[Control Rod kept only the last ";
+/** The first line of a run log that went past MAX_RUN_LOG_LINES or MAX_RUN_LOG_BYTES. */
+export const LOG_TRIMMED = `${LOG_TRIMMED_PREFIX}part of this log: at most ${MAX_RUN_LOG_LINES - 1} lines and ${MAX_RUN_LOG_BYTES / (1024 * 1024)} MiB, so the earliest lines are gone. The run's events are all kept.]`;
+
+/**
+ * A log line cut to MAX_RUN_LOG_LINE_BYTES of UTF-8. The cut falls between characters: it backs up
+ * past any continuation bytes, so a multi-byte character or a surrogate pair is kept whole or not at all.
+ */
+export function cutLogLine(line: string, max = MAX_RUN_LOG_LINE_BYTES): string {
+  // A UTF-16 unit is at most 3 bytes, so a line this short cannot be over.
+  if (line.length * 3 <= max) return line;
+  const bytes = Buffer.from(line, "utf8");
+  if (bytes.length <= max) return line;
+  let end = max;
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--;
+  return bytes.subarray(0, end).toString("utf8");
+}
 
 async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown): Promise<number | undefined> {
   raw = withoutNul(raw);
@@ -2544,7 +2564,7 @@ export async function reconcileSubject(db: Db, user: string, packageId: string, 
   const why = typeof reason === "string" ? reason.trim() : "";
   if (!why) throw new Refusal(400, "reason-required", "Say why the run will not report, for example that its machine was replaced");
   if (why.length > REASON_MAX) throw new Refusal(400, "invalid", `The reason must be at most ${REASON_MAX} characters.`);
-  const r = await db.query<RunRow>("select * from runs where id = $1", [runId]);
+  const r = await db.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1`, [runId]);
   const row = r.rows[0];
   if (!row || row.package_id !== packageId) throw new Refusal(404, "not-found", "No such run");
   if (!row.body.outcome_unknown || row.body.reconciliation) throw new Refusal(409, "not-unknown", "This run's outcome is not unknown; there is nothing to reconcile");
@@ -2682,6 +2702,9 @@ async function startRun(c: Tx, cfg: WorkConfig, row: Json, runtime: string, base
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) };
 }
 
+/** Every column of runs but the log, which a run's own code never reads and which can be 16 MiB. */
+export const RUN_ROW_COLUMNS = "id, package_id, package_revision, role, round, status, body, created_at, claim_token_hash, lease_expires_at, completion_key, receipt";
+
 type RunRow = {
   id: string;
   body: Json;
@@ -2698,7 +2721,7 @@ type RunRow = {
 async function lockRun(c: Tx, runId: string): Promise<RunRow> {
   const owner=(await c.query<{package_id:string;role:string}>("select package_id,role from runs where id=$1",[runId])).rows[0];
   if(owner && owner.role!=="intake") await currentPackage(c,owner.package_id,true);
-  const r = await c.query<RunRow>("select * from runs where id = $1 for update", [runId]);
+  const r = await c.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1 for update`, [runId]);
   const row = r.rows[0];
   if (!row) throw new Refusal(404, "not-found", "No such run");
   return row;
@@ -2743,17 +2766,36 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
     }
     validate(cfg, "Run.json", body);
     const maxSeq = events !== undefined ? await recordRunEvents(c, cfg, row, events, eventsFrom) : undefined;
-    // Bounded: past MAX_RUN_LOG_LINES the oldest lines go, and the first line says so (review API-10).
-    await c.query(`update runs set log = case when cardinality(log) + cardinality($2::text[]) <= $5 then log || $2::text[]
-        else array[$6::text] || (log || $2::text[])[cardinality(log) + cardinality($2::text[]) - $5 + 2:] end,
-      body = $3, lease_expires_at = $4 where id = $1`, [
-      runId,
-      lines.map((l) => withoutNul(l).slice(0, 4000)),
-      body,
-      lease,
-      MAX_RUN_LOG_LINES,
-      LOG_TRIMMED,
-    ]);
+    // A heartbeat with no lines leaves the log alone: it is not rewritten, so a long log costs nothing per beat.
+    if (lines.length > 0) {
+      // Bounded by lines and by bytes: past either, the oldest lines go and the first line says so (review API-10).
+      // One statement under the row lock lockRun took, so two beats never interleave; the trim reads
+      // the stored lines in the database, so a long log never travels to this process.
+      await c.query(`update runs set log = x.log from (
+          with joined as (select e, ord from unnest((select log from runs where id = $1) || $2::text[]) with ordinality as t(e, ord)),
+          had as (select coalesce((select left(e, length($5::text)) = $5::text from joined where ord = 1), false) as marked),
+          kept_all as (select e, ord, octet_length(e) as n from joined where not (ord = 1 and (select marked from had))),
+          total as (select count(*) as lines, coalesce(sum(n), 0) as bytes from kept_all),
+          tail as (
+            select e, ord from (
+              select e, ord, row_number() over (order by ord desc) as rn, sum(n) over (order by ord desc) as acc from kept_all
+            ) s where rn <= $3::int - 1 and acc <= $6::bigint - octet_length($4::text)
+          )
+          select case
+            when not (select marked from had) and (select lines from total) <= $3::int and (select bytes from total) <= $6::bigint
+              then (select coalesce(array_agg(e order by ord), '{}') from kept_all)
+            else array[$4::text] || coalesce((select array_agg(e order by ord) from tail), '{}')
+          end as log
+        ) x where runs.id = $1`, [
+        runId,
+        lines.map((l) => cutLogLine(withoutNul(l))),
+        MAX_RUN_LOG_LINES,
+        LOG_TRIMMED,
+        LOG_TRIMMED_PREFIX,
+        MAX_RUN_LOG_BYTES,
+      ]);
+    }
+    await c.query("update runs set body = $2, lease_expires_at = $3 where id = $1", [runId, body, lease]);
     if (label && label !== row.body.label) {
       await appendEvent(c, "run.label", runId, { kind: "agent", id: row.body.agent_baseline }, { label: body.label, package: row.body.package_id });
     }
@@ -3020,7 +3062,7 @@ const AUTHOR_RETRY_KINDS: ReadonlyMap<string, string> = new Map([
 ]);
 
 async function retryFailedRun(c: Tx, cfg: WorkConfig, runId: string, containment?: string): Promise<void> {
-  const row = (await c.query<RunRow>("select * from runs where id = $1", [runId])).rows[0];
+  const row = (await c.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1`, [runId])).rows[0];
   if (!row || row.status !== "failed") return;
   // A check that failed, or any agent run Control Rod stopped itself while restarting (an update):
   // neither is the work's fault, so it runs again once on its own.
@@ -3061,7 +3103,7 @@ async function retryFailedRun(c: Tx, cfg: WorkConfig, runId: string, containment
           ? `The agent ${AUTHOR_RETRY_KINDS.get(kind!)}, and the daemon ${proven ? "proved every process of the run ended" : "stopped the run's process group (which cannot prove a process that left the group stopped)"}, so Control Rod ran it again once, under signing policy ${policy.id} v${policy.version}.`
           : `Control Rod ran this failed check again once, under signing policy ${policy.id} v${policy.version}; a checker works read-only in its sandbox.`, by);
   }
-  const fresh = (await c.query<RunRow>("select * from runs where id = $1", [runId])).rows[0]!;
+  const fresh = (await c.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1`, [runId])).rows[0]!;
   try {
     await requeueTx(c, cfg, by, fresh, row.package_id);
   } catch (e) {
@@ -3103,7 +3145,7 @@ async function requestRunningStop(c: Tx, cfg: WorkConfig, user: string, row: Run
 
 /** The run and package an override would apply to, and the digest the owner signs. */
 async function overrideTarget(q: Db | Tx, packageId: string, runId: string, reason: string, lock = false) {
-  const r = await q.query<RunRow>(`select * from runs where id = $1${lock ? " for update" : ""}`, [runId]);
+  const r = await q.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1${lock ? " for update" : ""}`, [runId]);
   const row = r.rows[0];
   if (!row || row.package_id !== packageId) throw new Refusal(404, "not-found", "No such run");
   requireLegacyRun(row);

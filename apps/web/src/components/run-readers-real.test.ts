@@ -7,8 +7,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { describeTool, unwrapShell } from "./run-readers/shared.js";
-import { SERVER_LINE_LIMIT, transcript, type TranscriptEntry } from "./run-transcript-model.js";
+import { LEGACY_LINE_LIMIT, transcript, type TranscriptEntry } from "./run-transcript-model.js";
 
+// The fixtures' longest lines are a few thousand characters, so they are cut at the limit an older
+// API used (4,000 characters), which the model still recognises; the 256 KiB limit has its own tests
+// in run-transcript-model.test.ts.
 const j = (v: unknown) => JSON.stringify(v);
 const fixture = (name: string) => readFileSync(resolve(__dirname, "run-readers/fixtures", name), "utf8").split("\n").filter(Boolean);
 const count = (entries: TranscriptEntry[]) => {
@@ -29,8 +32,8 @@ describe("the fixtures are sanitised", () => {
 describe("real Claude Code output, end to end", () => {
   const lines = fixture("claude.jsonl");
   for (const cut of [false, true]) {
-    const label = cut ? `every line cut at ${"SERVER_LINE_LIMIT"}` : "uncut";
-    const entries = () => transcript(cut ? lines.map((l) => l.slice(0, SERVER_LINE_LIMIT)) : lines, "claude");
+    const label = cut ? `every line cut at ${"LEGACY_LINE_LIMIT"}` : "uncut";
+    const entries = () => transcript(cut ? lines.map((l) => l.slice(0, LEGACY_LINE_LIMIT)) : lines, "claude");
     it(`${label}: nothing is raw or unknown, every call has its result, the failures are marked`, () => {
       const e = entries();
       expect(e.filter((x) => x.kind === "raw" || x.kind === "unknown")).toEqual([]);
@@ -47,7 +50,7 @@ describe("real Claude Code output, end to end", () => {
     });
   }
   it("cuts the lines the fixture promises to cut", () => {
-    expect(lines.filter((l) => l.length > SERVER_LINE_LIMIT).length).toBeGreaterThanOrEqual(3);
+    expect(lines.filter((l) => l.length > LEGACY_LINE_LIMIT).length).toBeGreaterThanOrEqual(3);
   });
   it("folds each thinking estimate into the thinking that follows, with no body", () => {
     const thinking = transcript(lines, "claude").filter((x) => x.kind === "thinking");
@@ -71,7 +74,7 @@ describe("real Claude Code output, end to end", () => {
     expect(transcript(lines, "claude").find((x) => x.tool === "Read")?.text).toBe("");
   });
   it("still reads a cut init line's folder, so later titles are relative", () => {
-    const e = transcript(lines.map((l) => l.slice(0, SERVER_LINE_LIMIT)), "claude");
+    const e = transcript(lines.map((l) => l.slice(0, LEGACY_LINE_LIMIT)), "claude");
     expect(e.find((x) => x.kind === "tool_call")?.title).toBe("Read big.txt · allow_large: true");
   });
 });
@@ -79,7 +82,7 @@ describe("real Claude Code output, end to end", () => {
 describe("real Codex output, end to end", () => {
   const lines = fixture("codex.jsonl");
   for (const cut of [false, true]) {
-    const entries = () => transcript(cut ? lines.map((l) => l.slice(0, SERVER_LINE_LIMIT)) : lines, "codex");
+    const entries = () => transcript(cut ? lines.map((l) => l.slice(0, LEGACY_LINE_LIMIT)) : lines, "codex");
     const label = cut ? "every line cut at the limit" : "uncut";
     it(`${label}: nothing is raw or unknown, every call has its result, the failures are marked`, () => {
       const e = entries();
@@ -94,8 +97,8 @@ describe("real Codex output, end to end", () => {
     });
   }
   it("cuts lines the fixture promises to cut", () => {
-    expect(lines.filter((l) => l.length > SERVER_LINE_LIMIT).length).toBeGreaterThanOrEqual(1);
-    expect(transcript(lines.map((l) => l.slice(0, SERVER_LINE_LIMIT)), "codex").filter((x) => x.clipped).length).toBeGreaterThanOrEqual(1);
+    expect(lines.filter((l) => l.length > LEGACY_LINE_LIMIT).length).toBeGreaterThanOrEqual(1);
+    expect(transcript(lines.map((l) => l.slice(0, LEGACY_LINE_LIMIT)), "codex").filter((x) => x.clipped).length).toBeGreaterThanOrEqual(1);
   });
   it("shows each command unwrapped, with the wrapper beside it and the original behind a button", () => {
     const calls = transcript(lines, "codex").filter((x) => x.kind === "tool_call");
@@ -145,13 +148,13 @@ describe("Claude's cut system lines", () => {
   it("summarise a cut hook response and init with the cut text behind the button", () => {
     const hook = j({ type: "system", subtype: "hook_response", hook_id: "h1", hook_name: "SessionStart:startup", hook_event: "SessionStart", output: "x".repeat(6000), exit_code: 0, outcome: "success" });
     const init = j({ type: "system", subtype: "init", cwd: "/work/app", session_id: "s", tools: ["Read"], mcp_servers: [], model: "m-1", permissionMode: "plan", slash_commands: Array(2000).fill("c") });
-    const [a, b] = transcript([hook.slice(0, SERVER_LINE_LIMIT), init.slice(0, SERVER_LINE_LIMIT)], "claude");
+    const [a, b] = transcript([hook.slice(0, LEGACY_LINE_LIMIT), init.slice(0, LEGACY_LINE_LIMIT)], "claude");
     expect(a).toMatchObject({ kind: "notice", text: "Hook finished · SessionStart:startup", clipped: true });
-    expect(a!.raw).toBe(hook.slice(0, SERVER_LINE_LIMIT));
+    expect(a!.raw).toBe(hook.slice(0, LEGACY_LINE_LIMIT));
     expect(b).toMatchObject({ kind: "notice", text: "Session started · m-1 · plan mode", clipped: true });
   });
   it("leave a cut system line of an unknown subtype as the raw text", () => {
-    const cut = j({ type: "system", subtype: "mystery", pad: "x".repeat(SERVER_LINE_LIMIT) }).slice(0, SERVER_LINE_LIMIT);
+    const cut = j({ type: "system", subtype: "mystery", pad: "x".repeat(LEGACY_LINE_LIMIT) }).slice(0, LEGACY_LINE_LIMIT);
     expect(transcript([cut], "claude")[0]).toMatchObject({ kind: "raw", clipped: true });
   });
 });

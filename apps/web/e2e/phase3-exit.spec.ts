@@ -86,6 +86,8 @@ test.beforeEach(async ({ page }) => {
       ] } }));
     if (p === "/admin") return r.fulfill(json(admin));
     if (p === "/scrams") return r.fulfill(json({ scrams: [] }));
+    if (p === "/roster") return r.fulfill(json({ roles: [], baselines: [], baselines_recorded: false, versions: [], sandbox: { policies: [], launched: [] } }));
+    if (p === "/usage") return r.fulfill(json({ budgets: [], records: [], telemetry: [], near_share: null }));
     if (p === "/captures") return r.fulfill(json([]));
     if (p.startsWith("/events")) return r.fulfill(json([]));
     if (p === "/runtimes") return r.fulfill(json({ runtimes: [{ runtime: "claude", ready: true, version: "2.1.316 (Claude Code)", login_checked: false, artifact: { path: "/home/ben/.npm-global/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe", digest: { algorithm: "sha256", value: "fd13c70000fec3f2116dfbcbb6121210b4a29328bf0e46210a59dd594a67d824" } } }, { runtime: "codex", ready: false, login_checked: true, reason: "codex is installed but not signed in" }], pins: [] }));
@@ -96,7 +98,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-const PLACES = ["inbox", "office", "packages", "registers", "snapshots", "roster", "usage", "records", "policies", "packages/WP-0007/case"];
+const PLACES = ["inbox", "plant", "packages", "registers", "snapshots", "agents", "usage", "records", "policies", "packages/WP-0007/case"];
 test("accessibility: no WCAG 2.2 AA violations on any place, the case view or the open palette", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium");
   await page.addInitScript(() => window.localStorage.setItem("cr.lastSeenSeq:ben", "100"));
@@ -138,7 +140,7 @@ test("keyboard: skip link, every place, palette open, choose and return", async 
   }
   console.log("TAB " + stops.join(" > "));
   expect(stops[0]).toBe("Skip to content");
-  for (const place of ["Inbox", "Office", "Packages", "Snapshots", "Registers", "Usage", "Records", "Setup", "Agents roster", "Policies"])
+  for (const place of ["Today", "Board", "Inbox", "Plant", "Control room", "Packages", "Snapshots", "Registers", "Records", "Usage", "Setup", "Workflow", "Agents roster", "Policies"])
     expect(stops.some((s) => s.startsWith(place))).toBe(true);
   await page.keyboard.press("Control+k");
   await page.keyboard.type("roster");
@@ -172,7 +174,12 @@ test("phone: project switching and New project stay in view at 320 CSS px, even 
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto("/inbox");
   await page.waitForTimeout(500);
-  const controls = [page.getByRole("button", { name: /^All / }), page.getByRole("button", { name: /Northfield/ }), page.getByRole("button", { name: "New project" })];
+  const projectSelect = page.getByRole("combobox", { name: "Project" });
+  await expect(projectSelect.locator("option", { hasText: /^All / })).toHaveCount(1);
+  await expect(projectSelect.locator("option", { hasText: /Northfield/ })).toHaveCount(1);
+  // On a phone, New project lives in the More sheet, opened from the bottom bar.
+  await page.getByRole("button", { name: "More" }).click();
+  const controls = [projectSelect, page.getByRole("button", { name: "New project" })];
   for (const c of controls) {
     await expect(c).toBeVisible();
     const box = (await c.boundingBox())!;

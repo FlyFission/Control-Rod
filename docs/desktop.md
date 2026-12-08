@@ -36,6 +36,10 @@ node scripts/build-desktop.mjs
 
 It builds this OS's installers (`scripts/lib/desktop-targets.mjs`): a `.dmg` on macOS, an `.exe` on Windows, an AppImage and a `.deb` on Linux, written to `apps/desktop/release/`. The `.dmg` is ad-hoc signed. A build made on your own Mac is not quarantined, so it opens normally; a copy downloaded from elsewhere needs **System Settings -> Privacy & Security -> Open Anyway** once. To run the shell from source instead, fetch Electron's binary once with `node apps/desktop/node_modules/electron/install.js` (pnpm skips its install script), then `pnpm --filter @control-rod/desktop dev`. Use `node scripts/build-desktop.mjs --stage-only` on Linux or macOS to verify runtime staging without running `electron-builder`.
 
+## Updates
+
+Once per launch (packaged app only, never on a timer) and from **Check for Updates…** (the app menu on macOS, the Window menu on Windows and Linux), the app reads the latest GitHub release with one unauthenticated request that carries nothing about you (`apps/desktop/src/main/update-check.ts`). When a newer version is out it shows a quiet notification; pressing it offers **Download**, which opens the installer for this machine (the `.dmg` for your Mac's chip, the `.exe`, or the AppImage or `.deb` you installed from). Install it over the current app: your work and settings in `~/.controlrod` stay. Set `CONTROLROD_UPDATE_CHECK=0` to turn the check off.
+
 ## License notices
 
 Every packed app carries `licenses/` in its resources (`Control Rod.app/Contents/Resources/licenses/` on macOS): Control Rod's `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`, and `THIRD-PARTY-LICENSES.txt`, generated when the app is packed from what is actually inside it: every npm package in the staged runtime and every Go module built into the daemon (`go version -m`), each with its version, license and the license and notice files it ships. electron-builder's `afterPack` hook writes it (`apps/desktop/notices.mjs`), before the app is signed. Electron and Chromium ship their own license files in the app.
@@ -64,4 +68,4 @@ Without them, the release still gets an ad-hoc signed `.dmg`. Nothing account-sp
 
 1. **macOS in-app passkey entitlements:** now that releases can be Developer ID signed, evaluate Apple's AuthenticationServices/WebAuthn entitlements for in-window Touch ID passkeys; until then, **Control Rod -> Open in Browser** (`Cmd+Shift+O`) opens the same local instance in Safari/Chrome.
 2. **Windows signing and arm64:** the `.exe` is unsigned and x64 only. Signing (Azure Trusted Signing or a code-signing certificate) removes the SmartScreen prompt; Windows on Arm runs the x64 build under emulation.
-3. **Auto-update:** wire `electron-updater` and `publish: [{ provider: "github" }]` on top of the signed releases.
+3. **Install updates in place:** the app already tells you when a newer release is out (see "Updates"); installing it for you (`electron-updater`) waits for signed installers, so an update can be verified as ours.

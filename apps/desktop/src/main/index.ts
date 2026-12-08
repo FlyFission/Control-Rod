@@ -10,6 +10,7 @@ import { DesktopLifecycle, type LifecycleState } from "./lifecycle.js";
 import { DesktopNotifier, type DesktopNotificationPayload } from "./notifications.js";
 import { hasSession, safeRoute as routeInside, signInUrl } from "./sign-in.js";
 import { DesktopTrayController } from "./tray.js";
+import { checkForUpdate, updateCheckEnabled, type UpdateOffer } from "./update-check.js";
 import {
   attachWindowBoundsPersistence,
   loadWindowBounds,
@@ -299,6 +300,57 @@ if (!gotSingleInstanceLock) {
     return win;
   }
 
+  const machine = { platform: process.platform, arch: process.arch, appImage: Boolean(process.env.APPIMAGE) };
+
+  /** Offers a newer release with one primary action. `manual` also says when there is none or the check failed. */
+  const showUpdateOffer = async (offer: UpdateOffer | null, manual: boolean, failed = false): Promise<void> => {
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    if (!offer) {
+      if (!manual) return;
+      const message = failed ? "Couldn't check for updates" : "You're up to date";
+      const detail = failed ? "Control Rod couldn't reach GitHub. Try again when you're online." : `Control Rod ${app.getVersion()} is the latest version.`;
+      await (parent ? dialog.showMessageBox(parent, { type: "info", message, detail, buttons: ["OK"] }) : dialog.showMessageBox({ type: "info", message, detail, buttons: ["OK"] }));
+      return;
+    }
+    const options = {
+      type: "info" as const,
+      message: `Control Rod ${offer.version} is out`,
+      detail: "Download it and install it over this one. Your work and settings stay as they are.",
+      buttons: ["Download", "Later"],
+      defaultId: 0,
+      cancelId: 1,
+    };
+    const { response } = await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
+    if (response === 0) await shell.openExternal(offer.download);
+  };
+
+  const runUpdateCheck = async (manual: boolean): Promise<void> => {
+    let offer: UpdateOffer | null = null;
+    let failed = false;
+    try {
+      offer = await checkForUpdate(app.getVersion(), machine);
+    } catch {
+      failed = true;
+    }
+    if (!offer && !manual) return;
+    if (offer && !manual && Notification.isSupported()) {
+      // At launch: a quiet notification, never a dialog over the app.
+      const n = new Notification({ title: `Control Rod ${offer.version} is out`, body: "Press to download it.", silent: true });
+      const found = offer;
+      n.on("click", () => void showUpdateOffer(found, true));
+      n.show();
+      return;
+    }
+    await showUpdateOffer(offer, manual, failed);
+  };
+
+  const checkForUpdatesItem: MenuItemConstructorOptions = {
+    label: "Check for Updates…",
+    click: () => {
+      void runUpdateCheck(true);
+    },
+  };
+
   function buildAppMenu(): void {
     const isMac = process.platform === "darwin";
     const template: MenuItemConstructorOptions[] = [
@@ -308,6 +360,7 @@ if (!gotSingleInstanceLock) {
               label: app.name,
               submenu: [
                 { role: "about" as const },
+                checkForUpdatesItem,
                 { type: "separator" as const },
                 {
                   label: "Open in Browser",
@@ -367,6 +420,7 @@ if (!gotSingleInstanceLock) {
                     void openInBrowser();
                   },
                 },
+                checkForUpdatesItem,
               ]
             : []),
           { role: "close" },
@@ -482,5 +536,7 @@ if (!gotSingleInstanceLock) {
     mainWindow = createMainWindow();
     await mainWindow.loadFile(resolveLoadingHtml());
     void lifecycle.start();
+    // Once per launch, packaged builds only, never on a timer.
+    if (app.isPackaged && updateCheckEnabled()) void runUpdateCheck(false);
   });
 }

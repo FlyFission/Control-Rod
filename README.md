@@ -155,7 +155,7 @@ Prefer a double-click app over running `controlrod start` from a terminal? The d
 - **Sign-ins and passkeys:** Control Rod reads your login shell `PATH` so signed-in agent CLIs (`claude`, `codex`, `agy`, `grok`, `opencode`) work from the app just as they do in a terminal. Use **Control Rod -> Open in Browser** (`Cmd+Shift+O`) anytime if you want to sign with a browser passkey against the same local instance.
 - **Windows (x64):** download the `.exe` from the [latest release](https://github.com/FlyFission/Control-Rod/releases/latest) and run it; it installs for you only, with no administrator prompt. It is unsigned, so SmartScreen asks once: **More info -> Run anyway**. The workspace runs on Windows itself; agent runs need [WSL2](https://learn.microsoft.com/windows/wsl/install), with Control Rod installed inside it.
 - **Linux (x64 or arm64):** on Debian or Ubuntu, `sudo apt install ./Control-Rod-<version>-<arch>.deb`; anywhere else, make the `.AppImage` executable and run it. Agent runs need bubblewrap and socat ([Linux setup](docs/daemon.md#linux-setup)). More in [docs/desktop.md](docs/desktop.md#installers).
-- **Coming next:** auto-update.
+- **Updates:** the app tells you when a newer release is out and opens the right download for your machine (**Check for Updates…** anytime). Installing updates in place comes with signed installers.
 
 ## Install the full workspace
 

@@ -1,0 +1,15 @@
+A	.nuclear/changes/adr-gate-over-outside-workspaces/basis.md
+A	.nuclear/changes/adr-gate-over-outside-workspaces/evidence/agents-map.log
+A	.nuclear/changes/adr-gate-over-outside-workspaces/evidence/originality.log
+A	.nuclear/changes/adr-gate-over-outside-workspaces/evidence/public-claims.log
+A	.nuclear/changes/adr-gate-over-outside-workspaces/evidence/register.log
+A	.nuclear/changes/adr-gate-over-outside-workspaces/evidence/trust-surface-diff.txt
+A	.nuclear/changes/adr-gate-over-outside-workspaces/plan.md
+A	.nuclear/changes/adr-gate-over-outside-workspaces/risk.md
+A	.nuclear/changes/adr-gate-over-outside-workspaces/ship.md
+A	.nuclear/changes/adr-gate-over-outside-workspaces/trace.md
+A	.nuclear/changes/adr-gate-over-outside-workspaces/verification.md
+A	docs/adr/0026-gate-over-outside-workspaces.md
+M	docs/boundary.md
+ docs/adr/0026-gate-over-outside-workspaces.md | 70 +++++++++++++++++++++++++++
+ 1 file changed, 70 insertions(+)

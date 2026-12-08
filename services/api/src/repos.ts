@@ -1584,6 +1584,8 @@ interface MaterializeContext {
   mode: WorkspaceMode;
   workspaceRoot: string;
   baseCloneDir: string;
+  /** The checkouts runs hold now; a stale registration at one of them is not repaired. */
+  held?: () => Promise<HeldCheckout[]>;
 }
 
 function parseMaterializeRequest(rawBody: unknown): MaterializeContext {
@@ -1761,7 +1763,12 @@ async function materializeBranch(ctx: MaterializeContext): Promise<string> {
  * The folder is known to be missing here, so only that one registration is removed. Other worktrees
  * are left as they are, and a locked registration is refused, never removed.
  */
-export async function clearStaleWorktreeRegistration(ctx: MaterializeContext, targetDir: string): Promise<void> {
+export async function clearStaleWorktreeRegistration(
+  ctx: MaterializeContext,
+  targetDir: string,
+  /** Test seam for the second look at the folder, right before removal. */
+  exists: (p: string) => boolean = pathExistsAny,
+): Promise<void> {
   const listing = await git(["worktree", "list", "--porcelain"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
   // The folder is gone, so resolve its parent and re-join the last part (/var vs /private/var, linked roots).
   const canonical = (p: string) => join(canonicalPathOrResolve(dirname(p)), basename(p));
@@ -1781,6 +1788,18 @@ export async function clearStaleWorktreeRegistration(ctx: MaterializeContext, ta
     );
   }
   if (!/^prunable/m.test(entry)) return;
+  // A queued or running run is bound to this path: its checkout is not repaired under it.
+  if (ctx.held) {
+    const target = canonical(targetDir);
+    const holder = (await ctx.held()).find((h) => isWithinOrEqual(target, canonicalPathOrResolve(h.path)) !== null);
+    if (holder) {
+      throw new Refusal(
+        409,
+        "worktree-in-use",
+        `Run ${holder.run} is working in this checkout, so its stale Git registration was not repaired. Wait for the run to finish, or stop it, then try again.`,
+      );
+    }
+  }
   // Branch names that differ only in symbols share one folder; never clear another branch's entry.
   const held = /^branch refs\/heads\/(.+)$/m.exec(entry)?.[1];
   if (held !== ctx.branch) {
@@ -1793,7 +1812,7 @@ export async function clearStaleWorktreeRegistration(ctx: MaterializeContext, ta
     );
   }
   // Checked again right before removing: the folder may have come back since the first check.
-  if (pathExistsAny(targetDir)) {
+  if (exists(targetDir)) {
     throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
   }
   await git(["worktree", "remove", targetDir], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
@@ -1816,7 +1835,7 @@ async function serializedPerBaseClone<T>(key: string, work: () => Promise<T>): P
 
 async function materializeWorktree(ctx: MaterializeContext): Promise<string> {
   await ensureBaseClone(ctx);
-  return serializedPerBaseClone(ctx.baseCloneDir, async () => {
+  return serializedPerBaseClone(canonicalPathOrResolve(ctx.baseCloneDir), async () => {
     const originUrl = await getOriginRemoteUrl(ctx.baseCloneDir, ctx.workspaceRoot);
     if (originUrl) {
       await git(["fetch", "--prune", "origin"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
@@ -1888,8 +1907,9 @@ function parseRepoSnapshotRequest(rawBody: unknown): {
 }
 
 /** Prepares a repository checkout (usually a worktree on a new branch) from a /repos/materialize body. */
-export async function materializeCheckout(body: unknown) {
+export async function materializeCheckout(body: unknown, held?: () => Promise<HeldCheckout[]>) {
   const ctx = parseMaterializeRequest(body);
+  if (held) ctx.held = held;
   ensureDirectorySafe(ctx.workspaceRoot, "Workspace root");
   assertContainedIn(ctx.workspaceRoot, ctx.baseCloneDir, "Repository path must stay inside workspace root.");
 
@@ -1949,7 +1969,7 @@ export function repoRoutes(
     };
   }>("/repos/materialize", async (req) => {
     await person(req);
-    return materializeCheckout(req.body);
+    return materializeCheckout(req.body, held);
   });
 
   app.post<{

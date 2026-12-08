@@ -917,6 +917,52 @@ if (args[0] === "repo" && args[1] === "clone") {
         });
       });
 
+      it("reaches git worktree remove for a live dirty folder and git refuses, leaving the folder and its file", async () => {
+        const ws = join(tempHome, "projects");
+        const base = join(ws, "wt");
+        gitInitRepo(base);
+        await withTestApp(async (app) => {
+          const a = await post(app, "feat/a");
+          const dirA = a.json().local_path as string;
+          writeFileSync(join(dirA, "dirty.txt"), "uncommitted\n");
+          // Remove only the checkout's .git file: Git then lists the live folder as prunable.
+          rmSync(join(dirA, ".git"));
+          expect(listing(base)).toContain("prunable");
+          // The seam reports the folder missing, so the call goes on to the real `git worktree remove` (no --force).
+          let refused = false;
+          await clearStaleWorktreeRegistration({ baseCloneDir: base, workspaceRoot: ws, branch: "feat/a" } as never, dirA, () => false).catch(() => {
+            refused = true;
+          });
+          expect(refused).toBe(true);
+          expect(readFileSync(join(dirA, "dirty.txt"), "utf8")).toBe("uncommitted\n");
+          expect(existsSync(join(dirA, "README.md"))).toBe(true);
+          expect(listing(base)).toContain(`worktree ${dirA}`);
+        });
+      });
+
+      it("refuses to repair a stale registration while a queued or running run holds that checkout", async () => {
+        const ws = join(tempHome, "projects");
+        const base = join(ws, "wt");
+        gitInitRepo(base);
+        await withTestApp(async (app) => {
+          const a = await post(app, "feat/a");
+          const dirA = a.json().local_path as string;
+          rmSync(dirA, { recursive: true, force: true });
+          const before = listing(base);
+          expect(before).toContain("prunable");
+          const ctx = { baseCloneDir: base, workspaceRoot: ws, branch: "feat/a" };
+
+          await expect(
+            clearStaleWorktreeRegistration({ ...ctx, held: async () => [{ run: "run-7", path: dirA }] } as never, dirA),
+          ).rejects.toMatchObject({ status: 409, code: "worktree-in-use", message: expect.stringContaining("Run run-7 is working in this checkout") });
+          expect(listing(base)).toBe(before);
+
+          // Another run's checkout does not block the repair.
+          await clearStaleWorktreeRegistration({ ...ctx, held: async () => [{ run: "run-8", path: join(ws, "elsewhere") }] } as never, dirA);
+          expect(listing(base)).not.toContain("prunable");
+        });
+      });
+
       it("handles two concurrent requests for a branch whose folder was deleted by hand", async () => {
         const ws = join(tempHome, "projects");
         const base = join(ws, "wt");

@@ -372,14 +372,15 @@ const UnknownRow = memo(function UnknownRow({ label, entries }: { label: string;
   );
 });
 
-/** An entry the generic reader worked out from field names: say so, and keep the JSON a click away. */
-function GuessNote({ raw }: { raw: string }) {
+/** Something the log said, kept a click away: the line's JSON, or a command as it was logged. */
+function Reveal({ label, text, lead }: { label: string; text: string; lead?: string }) {
   const [open, setOpen] = useState(false);
   const tail = useContext(TailContext);
   useLayoutEffect(() => tail.restore(), [open, tail]);
   return (
     <div className="ct-e-none">
-      Read by guesswork; this CLI has no reader of its own.{" "}
+      {lead}
+      {lead ? " " : ""}
       <button
         type="button"
         className="btn ghost small ct-more"
@@ -390,9 +391,9 @@ function GuessNote({ raw }: { raw: string }) {
           setOpen((v) => !v);
         }}
       >
-        {open ? "Hide JSON" : "Show JSON"}
+        {open ? "Hide" : "Show"} {label}
       </button>
-      {open && <Block text={raw} />}
+      {open && <Block text={text} />}
     </div>
   );
 }
@@ -401,7 +402,7 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
   const cut = (
     <>
       {e.clipped && <div className="ct-e-none">This line was cut at {SERVER_LINE_LIMIT.toLocaleString("en-US")} characters when it was saved.</div>}
-      {e.guessed && e.raw && <GuessNote raw={e.raw} />}
+      {e.raw && <Reveal label="JSON" text={e.raw} {...(e.guessed ? { lead: "Read by guesswork; this CLI has no reader of its own." } : {})} />}
     </>
   );
   switch (e.kind) {
@@ -415,19 +416,21 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
     case "thinking":
       return (
         <li className="ct-e ct-e-thinking">
-          <div className="ct-e-head">Thinking</div>
-          <Block text={e.text} />
+          <div className="ct-e-head">Thinking{e.detail ? ` · ${e.detail}` : ""}</div>
+          {e.text ? <Block text={e.text} /> : <div className="ct-e-none">Its reasoning text is not in the log.</div>}
           {cut}
         </li>
       );
     case "tool_call":
       return (
         <li className="ct-e ct-e-call">
-          <div className="ct-e-head">
+          <div className="ct-e-head" {...(e.fullTitle ? { title: e.fullTitle } : {})}>
             <span aria-hidden="true">▸ </span>
             {e.title ?? e.tool ?? "Tool call"}
+            {e.via && <span className="muted"> · via {e.via}</span>}
           </div>
           {e.text && <Block text={e.text} diff={e.diff === true} />}
+          {e.original && <Reveal label="original command" text={e.original} />}
           {e.answered === false && <div className="ct-e-none">{live ? "Waiting for the result…" : "No result: the run ended first."}</div>}
           {cut}
         </li>
@@ -465,7 +468,12 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
     case "usage":
     case "notice":
     case "unknown":
-      return <li className="ct-e ct-e-muted">{e.text}</li>;
+      return (
+        <li className="ct-e ct-e-muted">
+          {e.text}
+          {cut}
+        </li>
+      );
     case "error":
       return (
         <li className="ct-e ct-e-error">

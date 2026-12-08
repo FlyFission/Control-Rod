@@ -1,13 +1,45 @@
 /** Claude Code `--output-format stream-json` (daemon/internal/runner/adapter_claude.go). */
 import { arr, call, field, labelOf, leadingPairs, num, pretty, readString, resultText, str, tokens, isRec } from "./shared.js";
-import type { Draft, Rec, RunReader } from "./types.js";
+import type { Draft, ReaderState, Rec, RunReader } from "./types.js";
 
-function readClaude(ev: Rec): Draft[] | null {
+/** Seconds since 1970 as "2026-12-14 07:00 UTC", the same in every locale. */
+const utc = (seconds: number): string => new Date(seconds * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+
+const joined = (...parts: (string | undefined | false)[]): string => parts.filter(Boolean).join(" · ");
+
+/** Claude's `system` lines that are known: one muted line each, the line's JSON behind a button. */
+function readSystem(ev: Rec, state: ReaderState): Draft[] | null {
+  const subtype = str(ev, "subtype");
+  switch (subtype) {
+    case "init":
+      if (str(ev, "cwd")) state.cwd = str(ev, "cwd");
+      return [{ kind: "notice", text: joined("Session started", str(ev, "model"), str(ev, "permissionMode") && `${str(ev, "permissionMode")} mode`), raw: pretty(ev) }];
+    case "hook_started":
+      return [{ kind: "notice", text: joined("Hook started", str(ev, "hook_name") || str(ev, "hook_event")), raw: pretty(ev) }];
+    case "hook_response": {
+      const code = num(ev, "exit_code");
+      return [{ kind: "notice", text: joined("Hook finished", str(ev, "hook_name") || str(ev, "hook_event"), str(ev, "outcome"), code !== undefined && `exit code ${code}`), raw: pretty(ev) }];
+    }
+    case "thinking_tokens": {
+      const n = num(ev, "estimated_tokens");
+      if (n === undefined) return null;
+      return [{ kind: "notice", text: `Thinking · about ${n} tokens`, detail: `about ${n} tokens`, foldsInto: "thinking" }];
+    }
+  }
+  return null;
+}
+
+function readClaude(ev: Rec, state: ReaderState): Draft[] | null {
   const typ = str(ev, "type");
   const out: Draft[] = [];
   switch (typ) {
     case "system":
-      return [{ kind: "unknown", title: labelOf(ev), text: pretty(ev) }];
+      return readSystem(ev, state) ?? [{ kind: "unknown", title: labelOf(ev), text: pretty(ev) }];
+    case "rate_limit_event": {
+      const info = isRec(ev["rate_limit_info"]) ? ev["rate_limit_info"] : undefined;
+      const reset = num(info, "resetsAt");
+      return [{ kind: "notice", text: joined("Rate limit", str(info, "status"), str(info, "rateLimitType"), reset !== undefined && `resets ${utc(reset)}`), raw: pretty(ev) }];
+    }
     case "assistant": {
       const msg = isRec(ev["message"]) ? ev["message"] : undefined;
       for (const c of arr(msg, "content")) {
@@ -17,14 +49,14 @@ function readClaude(ev: Rec): Draft[] | null {
             if (str(b, "text").trim()) out.push({ kind: "text", text: str(b, "text") });
             break;
           case "thinking":
-            out.push({ kind: "thinking", text: str(b, "thinking") || str(b, "text") });
+            out.push({ kind: "thinking", text: str(b, "thinking") || str(b, "text"), ...(num(ev, "thinking_duration_ms") !== undefined ? { detail: `${(num(ev, "thinking_duration_ms")! / 1000).toFixed(1)} s` } : {}) });
             break;
           case "redacted_thinking":
             out.push({ kind: "thinking", text: "(the agent's reasoning was not shared)" });
             break;
           case "tool_use": {
             const name = str(b, "name");
-            out.push(call(str(b, "id") || undefined, name, b?.["input"]));
+            out.push(call(str(b, "id") || undefined, name, b?.["input"], state.cwd));
             break;
           }
           default:
@@ -72,9 +104,25 @@ function readClaude(ev: Rec): Draft[] | null {
  * type, the tool, the call id, the text or command up to the cut) and give the entry it would have
  * been, marked clipped. Nothing is filled in beyond the cut. Null when nothing can be read.
  */
-function salvageClaude(line: string): Draft[] | null {
+function salvageClaude(line: string, state: ReaderState): Draft[] | null {
   const type = field(line, "type");
   if (!type?.end) return null;
+  if (type.value === "system") {
+    // The head of a cut system line still names it; the rest (the lists, the hook's output) is behind the button.
+    const subtype = field(line, "subtype");
+    const named = (key: string) => {
+      const f = field(line, key);
+      return f?.end ? f.value : "";
+    };
+    let text: string;
+    if (subtype?.value === "init") {
+      if (named("cwd")) state.cwd = named("cwd");
+      text = joined("Session started", named("model"), named("permissionMode") && `${named("permissionMode")} mode`);
+    } else if (subtype?.value === "hook_started") text = joined("Hook started", named("hook_name") || named("hook_event"));
+    else if (subtype?.value === "hook_response") text = joined("Hook finished", named("hook_name") || named("hook_event"));
+    else return null;
+    return [{ kind: "notice", text, raw: line, clipped: true }];
+  }
   if (type.value === "user") {
     const block = line.indexOf('"type":"tool_result"');
     if (block < 0) return null;
@@ -105,7 +153,7 @@ function salvageClaude(line: string): Draft[] | null {
           const name = field(line, "name", u);
           const id = field(line, "id", u);
           const open = line.indexOf('"input":{', u);
-          return call(id?.end ? id.value : undefined, name?.end ? name.value : "", open >= 0 ? leadingPairs(line, open + 9) : undefined);
+          return call(id?.end ? id.value : undefined, name?.end ? name.value : "", open >= 0 ? leadingPairs(line, open + 9) : undefined, state.cwd);
         },
       });
     }
@@ -117,4 +165,4 @@ function salvageClaude(line: string): Draft[] | null {
   return null;
 }
 
-export const claudeReader: RunReader = { runtime: "claude", read: (ev) => readClaude(ev), salvage: salvageClaude };
+export const claudeReader: RunReader = { runtime: "claude", read: (ev, state) => readClaude(ev, state), salvage: salvageClaude };

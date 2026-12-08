@@ -38,7 +38,8 @@ describe("Claude Code stream-json", () => {
   });
 
   it("shows the init, usage and the closing result as short lines", () => {
-    expect(entries[0]).toMatchObject({ kind: "unknown", title: "system · init" });
+    expect(entries[0]).toMatchObject({ kind: "notice" });
+    expect(entries[0]!.text).toMatch(/^Session started/);
     // Per-message token counts are not lines of the transcript; the run header carries the total.
     expect(entries.filter((e) => e.kind === "usage").map((e) => e.text)).toEqual([
       "Failed · 2 turns · in all, 20 input and 7 output tokens",

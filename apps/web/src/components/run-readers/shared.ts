@@ -20,10 +20,34 @@ export function tokens(input?: number, output?: number, cached?: number): string
   return cached ? `${base} (${cached} cached)` : base;
 }
 
-/** The headline and whole input of one tool call. */
-export function describeTool(name: string, input: unknown): { title: string; body: string; diff?: true } {
+/** `path` relative to `cwd` when it lies inside it; otherwise as it is. Only a folder the log itself named is used. */
+export function relativeTo(path: string, cwd: string | undefined): string {
+  if (!cwd || !path) return path;
+  const root = cwd.endsWith("/") ? cwd : `${cwd}/`;
+  return path.startsWith(root) && path.length > root.length ? path.slice(root.length) : path;
+}
+
+/** The arguments a title does not already carry, as a short `key: value` list. */
+function extras(r: Rec | undefined, ...omit: string[]): string {
+  if (!r) return "";
+  return Object.entries(r)
+    .filter(([k, v]) => !omit.includes(k) && v !== undefined && v !== null && v !== "")
+    .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)
+    .join(", ");
+}
+
+/** The headline and whole input of one tool call. `fullTitle` is set when the title shows a path shortened to the run's folder. */
+export function describeTool(name: string, input: unknown, cwd?: string): { title: string; body: string; diff?: true; fullTitle?: string } {
   const r = isRec(input) ? input : undefined;
   const path = str(r, "file_path") || str(r, "notebook_path") || str(r, "path");
+  const shown = relativeTo(path, cwd);
+  // A title that names its path, with the other arguments after it on the same line.
+  const named = (verb: string, ...omit: string[]) => {
+    const more = extras(r, "file_path", "notebook_path", "path", ...omit);
+    const full = `${verb} ${path}`.trim() + (more ? ` · ${more}` : "");
+    const title = `${verb} ${shown}`.trim() + (more ? ` · ${more}` : "");
+    return { title, ...(title !== full ? { fullTitle: full } : {}) };
+  };
   const rest = (...omit: string[]) => {
     if (!r) return input === undefined ? "" : pretty(input);
     const kept = Object.fromEntries(Object.entries(r).filter(([k]) => !omit.includes(k)));
@@ -35,21 +59,23 @@ export function describeTool(name: string, input: unknown): { title: string; bod
     case "Bash":
       return { title: str(r, "description") ? `Bash: ${str(r, "description")}` : "Bash", body: str(r, "command") || rest() };
     case "Read":
-      return { title: `Read ${path}`.trim(), body: rest("file_path") };
+      return { ...named("Read"), body: "" };
     case "Write":
-      return { title: `Write ${path}`.trim(), body: str(r, "content") };
+      return { ...named("Write", "content"), body: str(r, "content") };
     case "Edit":
-      return { title: `Edit ${path}`.trim(), body: change(str(r, "old_string"), str(r, "new_string")) + (r?.["replace_all"] === true ? "\n(every match)" : ""), diff: true };
+      return { ...named("Edit", "old_string", "new_string", "replace_all"), body: change(str(r, "old_string"), str(r, "new_string")) + (r?.["replace_all"] === true ? "\n(every match)" : ""), diff: true };
     case "MultiEdit":
       return {
-        title: `Edit ${path}`.trim(),
+        ...named("Edit", "edits"),
         body: arr(r, "edits").map((e) => (isRec(e) ? change(str(e, "old_string"), str(e, "new_string")) : pretty(e))).join("\n---\n"),
         diff: true,
       };
     case "WebSearch":
       return { title: "WebSearch", body: str(r, "query") || rest() };
-    case "WebFetch":
-      return { title: `WebFetch ${str(r, "url")}`.trim(), body: str(r, "prompt") || rest("url") };
+    case "WebFetch": {
+      const more = extras(r, "url", "prompt");
+      return { title: `WebFetch ${str(r, "url")}`.trim() + (more ? ` · ${more}` : ""), body: str(r, "prompt") || (more ? "" : rest("url")) };
+    }
     default: {
       // A patch tool (Codex's apply_patch, or any tool that takes a `patch` or `diff` text).
       const patch = typeof input === "string" && /patch/i.test(name) ? input : str(r, "patch") || str(r, "diff");
@@ -59,9 +85,61 @@ export function describeTool(name: string, input: unknown): { title: string; bod
   }
 }
 
-export function call(callId: string | undefined, tool: string, input: unknown): Draft {
-  const { title, body, diff } = describeTool(tool, input);
-  return { kind: "tool_call", callId, tool, title, text: body, ...(diff ? { diff } : {}) };
+export function call(callId: string | undefined, tool: string, input: unknown, cwd?: string): Draft {
+  const { title, body, diff, fullTitle } = describeTool(tool, input, cwd);
+  return { kind: "tool_call", callId, tool, title, text: body, ...(diff ? { diff } : {}), ...(fullTitle ? { fullTitle } : {}) };
+}
+
+/**
+ * The command inside a shell wrapper, when the whole string is exactly `<shell> -lc <one quoted
+ * argument>` (zsh, bash or sh, with or without a path, `-c`, `-lc`, `-ic`...). Anything else, such
+ * as extra words, an unquoted argument, an unterminated quote or a double-quoted `$` or backtick that
+ * the outer shell would expand, is left alone: null.
+ */
+export function unwrapShell(command: string): { inner: string; via: string } | null {
+  const m = /^((?:(?:\/[\w.-]+)*\/)?(?:zsh|bash|sh)) (-[a-z]*c) (['"])([\s\S]*)$/.exec(command.trim());
+  if (!m) return null;
+  const [, shell, flags, quote, rest] = m as unknown as [string, string, string, string, string];
+  const via = `${shell} ${flags}`;
+  if (quote === "'") {
+    // One single-quoted word; the shell's own '\'' stands for a quote inside it.
+    let out = "";
+    let i = 0;
+    for (;;) {
+      const end = rest.indexOf("'", i);
+      if (end < 0) return null;
+      out += rest.slice(i, end);
+      if (end === rest.length - 1) return { inner: out, via };
+      if (rest.startsWith("\\''", end + 1) ) {
+        // '\'' then the quote reopens
+        out += "'";
+        i = end + 4;
+        continue;
+      }
+      return null;
+    }
+  }
+  let out = "";
+  for (let i = 0; i < rest.length; i++) {
+    const c = rest[i]!;
+    if (c === '"') return i === rest.length - 1 ? { inner: out, via } : null;
+    if (c === "$" || c === "`") return null;
+    if (c === "\\") {
+      const n = rest[i + 1];
+      if (n === undefined) return null;
+      if (n === '"' || n === "\\" || n === "$" || n === "`") {
+        out += n;
+        i++;
+        continue;
+      }
+      if (n === "\n") {
+        i++;
+        continue;
+      }
+    }
+    out += c;
+  }
+  return null;
 }
 
 /** A tool_result's content: a string, or a list of blocks. */

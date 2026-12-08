@@ -11,5 +11,5 @@ import type { RunReader } from "./types.js";
 export const opencodeReader: RunReader = {
   runtime: "opencode",
   read: (ev, state) => claudeReader.read(ev, state) ?? codexReader.read(ev, state),
-  salvage: (line) => claudeReader.salvage?.(line) ?? codexReader.salvage?.(line) ?? null,
+  salvage: (line, state) => claudeReader.salvage?.(line, state) ?? codexReader.salvage?.(line, state) ?? null,
 };

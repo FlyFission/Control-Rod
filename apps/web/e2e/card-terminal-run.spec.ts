@@ -266,7 +266,7 @@ test("Condensed and Full switch, and the choice survives a reload", async ({ pag
   await expect(log(page)).not.toContainText("[31m");
   await expect(log(page)).toContainText("progress 100%");
   await expect(log(page)).not.toContainText("progress 10%");
-  await expect(log(page)).toContainText("system · init");
+  await expect(log(page)).toContainText("Session started · claude-opus-5-5");
   await expect(log(page)).toContainText("stream_event × 3");
   await expect(log(page)).toContainText("This line was cut at 4,000 characters when it was saved.");
   await expect(log(page)).toContainText("Failed · Bash");

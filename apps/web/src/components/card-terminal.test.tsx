@@ -341,7 +341,7 @@ describe("unknown JSON in Full", () => {
   it("shows one muted line per kind, with the JSON behind a button and runs counted", async () => {
     serve([done, live]);
     const lines = [
-      JSON.stringify({ type: "system", subtype: "init", model: "m" }),
+      JSON.stringify({ type: "system", subtype: "status", model: "m" }),
       ...Array.from({ length: 3 }, (_, i) => JSON.stringify({ type: "stream_event", n: i })),
       JSON.stringify({ type: "mystery" }),
     ];
@@ -349,7 +349,7 @@ describe("unknown JSON in Full", () => {
     await renderPage(<CardTerminal packageId="WP-1" />);
     await userEvent.click(await screen.findByRole("radio", { name: "Full" }));
     const log = await screen.findByRole("log", { name: "Run, full log" });
-    expect(await within(log).findByText(/system · init/)).toBeTruthy();
+    expect(await within(log).findByText(/system · status/)).toBeTruthy();
     expect(within(log).getByText(/stream_event × 3/)).toBeTruthy();
     expect(within(log).getByText(/mystery/)).toBeTruthy();
     expect(log.textContent).not.toContain('"n": 1');
@@ -558,5 +558,29 @@ describe("a CLI the view has no reader for yet", () => {
     expect(screen.getByText(/unrecognised line/)).toBeTruthy();
     expect(container.querySelector(".card-terminal")?.getAttribute("data-agent")).toBeNull();
     expect((await screen.findAllByText(/newcli/)).length).toBeGreaterThan(0);
+  });
+});
+
+describe("real-shaped lines in Full", () => {
+  it("shows an empty thinking block as the estimate with a note, and a summarised system line with its JSON on demand", async () => {
+    serve([done, live]);
+    const lines = [
+      JSON.stringify({ type: "system", subtype: "init", cwd: "/work/app", model: "m-1", permissionMode: "plan" }),
+      JSON.stringify({ type: "system", subtype: "thinking_tokens", estimated_tokens: 345 }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "thinking", thinking: "", signature: "SIG" }] }, thinking_duration_ms: 1300 }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t", name: "Read", input: { file_path: "/work/app/src/a.ts", allow_large: true } }] } }),
+    ];
+    server.use(http.get("*/packages/:id/runs/:runId/log", () => HttpResponse.json({ lines })));
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await userEvent.click(await screen.findByRole("radio", { name: "Full" }));
+    const log = await screen.findByRole("log", { name: "Run, full log" });
+    expect(await within(log).findByText("Thinking · about 345 tokens · 1.3 s")).toBeTruthy();
+    expect(within(log).getByText("Its reasoning text is not in the log.")).toBeTruthy();
+    const head = within(log).getByText(/Read src\/a\.ts · allow_large: true/);
+    expect(head.closest(".ct-e-head")?.getAttribute("title")).toBe("Read /work/app/src/a.ts · allow_large: true");
+    expect(within(log).getByText("Session started · m-1 · plan mode")).toBeTruthy();
+    expect(log.textContent).not.toContain('"permissionMode"');
+    await userEvent.click(within(log).getByRole("button", { name: "Show JSON" }));
+    expect(log.textContent).toContain('"permissionMode": "plan"');
   });
 });

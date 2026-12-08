@@ -41,8 +41,15 @@ export interface TranscriptEntry {
   clipped?: boolean | undefined;
   /** The generic reader worked this entry out from field names it recognised; the view says so and offers `raw`. */
   guessed?: boolean | undefined;
-  /** The log line as formatted JSON, kept on a guessed entry so the reader can check the guess. */
+  /** The log line as formatted JSON (or, for a cut line, as far as it goes), kept so the view can show it behind a button. Set on a guessed entry and on the muted lines a reader summarises. */
   raw?: string | undefined;
+  /** The title with the whole path, when the title shows it relative to the run's folder. */
+  fullTitle?: string | undefined;
+  /** The shell wrapper a command was unwrapped from, such as "/bin/zsh -lc"; `original` is the whole string as logged. */
+  via?: string | undefined;
+  original?: string | undefined;
+  /** A muted line that belongs in the next entry of this kind if one follows (a thinking estimate before its thinking); kept as it is when none does. */
+  foldsInto?: EntryKind | undefined;
 }
 
 export type Rec = Record<string, unknown>;
@@ -52,6 +59,11 @@ export type Draft = Omit<TranscriptEntry, "key" | "line">;
 export interface ReaderState {
   deltas: Map<number, Draft>;
   fresh?: { index: number; draft: Draft } | undefined;
+  /** Entries a later line of the same item updates in place, by the CLI's item id (Codex's started and completed). */
+  items: Map<string, Draft>;
+  freshItem?: { id: string; draft: Draft } | undefined;
+  /** The run's working folder, once a line says what it is (Claude's init `cwd`). */
+  cwd?: string | undefined;
 }
 
 export interface RunReader {
@@ -60,5 +72,5 @@ export interface RunReader {
   /** Read one parsed log line. An array is the entries (an empty one means "mine, nothing to show"); "merged" means it grew an earlier entry; null means "not my shape", and the next reader tries. */
   read(ev: Rec, state: ReaderState): Draft[] | "merged" | null;
   /** Optional: read what is plainly there in a JSON line the server cut at its limit. Null when this reader cannot tell. */
-  salvage?(line: string): Draft[] | null;
+  salvage?(line: string, state: ReaderState): Draft[] | null;
 }

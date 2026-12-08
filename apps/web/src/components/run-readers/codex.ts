@@ -1,11 +1,21 @@
 /** Codex `exec --json` (daemon/internal/runner/adapter_codex.go). */
-import { arr, field, isRec, num, pretty, resultText, str } from "./shared.js";
-import type { Draft, Rec, RunReader } from "./types.js";
+import { arr, field, isRec, num, pretty, resultText, str, unwrapShell } from "./shared.js";
+import type { Draft, ReaderState, Rec, RunReader } from "./types.js";
 
-function readCodex(ev: Rec): Draft[] | null {
+/** A command as a tool call: the command inside a shell wrapper when the whole string is one, with the string as logged kept. */
+function commandCall(callId: string | undefined, command: string, clipped = false): Draft {
+  const wrapped = unwrapShell(command);
+  return {
+    kind: "tool_call", callId, tool: "command", title: "Run a command", text: wrapped ? wrapped.inner : command,
+    ...(wrapped ? { via: wrapped.via, original: command } : {}), ...(clipped ? { clipped } : {}),
+  };
+}
+
+function readCodex(ev: Rec, state: ReaderState): Draft[] | "merged" | null {
   const typ = str(ev, "type");
   switch (typ) {
     case "thread.started":
+      if (str(ev, "cwd")) state.cwd = str(ev, "cwd");
       return [{ kind: "notice", text: "Conversation started" }];
     case "turn.started":
       return [{ kind: "notice", text: "Turn started" }];
@@ -30,15 +40,22 @@ function readCodex(ev: Rec): Draft[] | null {
         case "reasoning":
           return done ? [{ kind: "thinking", text: str(item, "text") }] : [];
         case "command_execution": {
-          if (!done) return typ === "item.started" ? [{ kind: "tool_call", callId: id, tool: "command", title: "Run a command", text: str(item, "command") }] : [];
+          if (!done) return typ === "item.started" ? [commandCall(id, str(item, "command"))] : [];
           const code = num(item, "exit_code");
           const ok = str(item, "status") === "completed" && (code === undefined || code === 0);
           return [{ kind: "tool_result", callId: id, tool: "command", ok, text: str(item, "aggregated_output"), ...(code !== undefined ? { detail: `exit code ${code}` } : {}) }];
         }
         case "file_change": {
-          if (!done) return [];
           const lines = arr(item, "changes").map((c) => (isRec(c) ? `${str(c, "kind") || "changed"} ${str(c, "path")}`.trim() : pretty(c)));
-          return [{ kind: "file_change", text: lines.join("\n") || "A file changed", ...(str(item, "status") === "failed" ? { ok: false } : {}) }];
+          const draft: Draft = { kind: "file_change", text: lines.join("\n") || "A file changed", ...(done && str(item, "status") === "failed" ? { ok: false } : {}) };
+          // Started and completed are one entry: the first draws it, the second updates it in place.
+          const held = id ? state.items.get(id) : undefined;
+          if (held) {
+            Object.assign(held, draft);
+            return "merged";
+          }
+          if (id) state.freshItem = { id, draft };
+          return [draft];
         }
         case "web_search":
           return done
@@ -78,7 +95,7 @@ function salvageCodex(line: string): Draft[] | null {
     }
     if (kind?.value === "command_execution") {
       const command = field(line, "command", item);
-      if (!done) return [{ kind: "tool_call", callId, tool: "command", title: "Run a command", text: command?.value ?? "", clipped: true }];
+      if (!done) return [commandCall(callId, command?.value ?? "", true)];
       const code = /"exit_code":(-?\d+)/.exec(line);
       return [{
         kind: "tool_result", callId, tool: "command", text: field(line, "aggregated_output", item)?.value ?? "", clipped: true,
@@ -88,4 +105,4 @@ function salvageCodex(line: string): Draft[] | null {
   }
   return null;
 }
-export const codexReader: RunReader = { runtime: "codex", read: (ev) => readCodex(ev), salvage: salvageCodex };
+export const codexReader: RunReader = { runtime: "codex", read: (ev, state) => readCodex(ev, state), salvage: salvageCodex };

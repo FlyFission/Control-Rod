@@ -63,7 +63,7 @@ function hash(s: string): string {
 export function transcript(lines: readonly string[], provider?: string): TranscriptEntry[] {
   const readers = readersFor(provider ? runtimeName(provider) : undefined);
   const entries: TranscriptEntry[] = [];
-  const state: ReaderState = { deltas: new Map() };
+  const state: ReaderState = { deltas: new Map(), items: new Map() };
   const heads = new Map<string, TranscriptEntry>();
   const seen = new Map<string, number>();
   lines.forEach((line, index) => {
@@ -76,7 +76,7 @@ export function transcript(lines: readonly string[], provider?: string): Transcr
         ev = JSON.parse(trimmed);
       } catch {
         clipped = line.length >= SERVER_LINE_LIMIT;
-        if (clipped) for (const r of readers) if ((drafts = r.salvage?.(trimmed) ?? null)) break;
+        if (clipped) for (const r of readers) if ((drafts = r.salvage?.(trimmed, state) ?? null)) break;
       }
       if (typeof ev === "object" && ev !== null && !Array.isArray(ev)) {
         const rec = ev as Record<string, unknown>;
@@ -97,10 +97,35 @@ export function transcript(lines: readonly string[], provider?: string): Transcr
         state.deltas.set(state.fresh.index, entry);
         state.fresh = undefined;
       }
+      if (state.freshItem?.draft === d) {
+        state.items.set(state.freshItem.id, entry);
+        state.freshItem = undefined;
+      }
       if (entry.kind === "tool_call" && entry.callId) heads.set(entry.callId, entry);
       entries.push(entry);
     });
   });
+  // A muted line that folds into the next entry of its kind (a thinking estimate before its thinking) does so; the latest one wins.
+  // One with no such entry after it stays as a line of its own.
+  const folded: TranscriptEntry[] = [];
+  let pending: TranscriptEntry[] = [];
+  for (const e of entries) {
+    if (e.foldsInto) {
+      pending.push(e);
+      continue;
+    }
+    const target = pending.at(-1);
+    if (target && e.kind === target.foldsInto) {
+      e.detail = [target.detail, e.detail].filter(Boolean).join(" · ") || undefined;
+      pending = [];
+      folded.push(e);
+      continue;
+    }
+    folded.push(...pending.slice(-1), e);
+    pending = [];
+  }
+  folded.push(...pending.slice(-1));
+  entries.splice(0, entries.length, ...folded);
   // A result names its tool from the call it answers; a call and a result with no partner say so.
   const answered = new Set<string>();
   for (const e of entries) {

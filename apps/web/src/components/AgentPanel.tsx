@@ -3,10 +3,11 @@ import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
 import type { NormalizedEvent, Run } from "../api/types.js";
-import { isVisible, useLiveStatus } from "../lib/live.js";
+import { isVisible } from "../lib/live.js";
 import { sessionGeneration, stillCurrent } from "../lib/session.js";
 import { type StoryStep, story } from "../features/case/story.js";
-import { StoryLine, allRunEvents } from "../features/case/StoryLine.js";
+import { StoryLine } from "../features/case/StoryLine.js";
+import { isLive, isNearBottom, pickRun, useRunEvents, usePollMs } from "./run-tail.js";
 import { canStop, runState, runStatusText } from "./RunLog.js";
 import { StateMark } from "./StateMark.js";
 import { VendorBadge } from "./VendorBadge.js";
@@ -14,16 +15,7 @@ import { VendorBadge } from "./VendorBadge.js";
 /** How many of the latest steps the panel shows; the full story is on the case page. */
 export const PANEL_STEPS = 200;
 
-/** Distance from bottom (px) within which live-tail auto-scroll stays pinned. */
-export const BOTTOM_PIN_THRESHOLD_PX = 96;
-
-/** Slow safety-net poll when SSE is live; 2s fallback when degraded or disabled. */
-export const LIVE_SAFETY_POLL_MS = 15_000;
-export const FALLBACK_POLL_MS = 2_000;
-
-export function isNearBottom(el: HTMLElement, threshold = BOTTOM_PIN_THRESHOLD_PX): boolean {
-  return el.scrollHeight - el.scrollTop - el.clientHeight <= threshold;
-}
+export { BOTTOM_PIN_THRESHOLD_PX, FALLBACK_POLL_MS, LIVE_SAFETY_POLL_MS, isNearBottom, pickRun } from "./run-tail.js";
 
 const CommittedSteps = memo(function CommittedSteps({ steps }: { steps: readonly StoryStep[] }) {
   return (
@@ -36,22 +28,6 @@ const CommittedSteps = memo(function CommittedSteps({ steps }: { steps: readonly
 });
 
 const ROLE_WORDS: Record<string, string> = { intake: "Intake", author: "Author", "pre-check": "Pre-check", "requirements-preparer": "Requirements preparation", "technical-preparer": "Technical preparation" };
-
-const stamp = (r: Run) => Date.parse(r.finished_at ?? r.started_at ?? r.queued_at);
-const isLive = (r: Run) => r.status === "running" || r.status === "queued";
-
-/**
- * The run the panel follows: the one asked for, else the newest live run, else the newest run.
- * Undefined when the package has no runs.
- */
-export function pickRun(runs: readonly Run[], runId?: string): Run | undefined {
-  if (runId !== undefined) {
-    const asked = runs.find((r) => r.id === runId);
-    if (asked) return asked;
-  }
-  const newest = [...runs].sort((a, b) => stamp(b) - stamp(a));
-  return newest.find(isLive) ?? newest[0];
-}
 
 /**
  * The agent panel (click-to-talk design, slice S1): what an agent on a card is doing, as a live,
@@ -111,22 +87,9 @@ export function RunTranscript({ packageId, run, showStop, bounded = false, initi
 }) {
   const qc = useQueryClient();
   const live = isLive(run);
-  const liveStatus = useLiveStatus().status;
-  const pollMs = liveStatus === "live" ? LIVE_SAFETY_POLL_MS : FALLBACK_POLL_MS;
-  const key = ["run-events", packageId, run.id, run.status] as const;
+  const pollMs = usePollMs();
   const windowKey = ["run-transcript", packageId, run.id] as const;
-  const legacy = useQuery({
-    queryKey: key,
-    enabled: !bounded,
-    queryFn: async () => {
-      const held = qc.getQueryData<Awaited<ReturnType<typeof allRunEvents>>>(key);
-      const last = held?.at(-1)?.seq;
-      if (held === undefined || last === undefined) return allRunEvents(packageId, run.id);
-      const fresh = await allRunEvents(packageId, run.id, last);
-      return fresh.length === 0 ? held : [...held, ...fresh];
-    },
-    refetchInterval: () => (live && isVisible() ? pollMs : false),
-  });
+  const legacy = useRunEvents(packageId, run, !bounded);
   const window = useQuery({
     queryKey: windowKey,
     enabled: bounded,

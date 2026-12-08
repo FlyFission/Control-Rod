@@ -448,15 +448,15 @@ model RunEgress {
   /**
    * What the record covers. only-proxy-honouring-programs: it lists the connections of programs
    * of the author run that use the filter; a program that ignores the proxy is not seen.
-   * filter-off: the filter was switched off for this run, so nothing is listed and nothing was
-   * watched.
+   * filter-off: the agent's process ran with the filter switched off, so nothing is listed and
+   * nothing was watched.
    */
   coverage: "only-proxy-honouring-programs" | "filter-off";
 
   /** The data lane the daemon says was in force for the run. */
   lane: DataLane;
 
-  /** The connections, oldest first, at most 1000. */
+  /** The connections in the order they ended; the first 1000 to end are listed, at most 1000. */
   @maxItems(1000)
   connections: EgressConnection[];
 

@@ -14,7 +14,7 @@
                     "const": "filter-off"
                 }
             ],
-            "description": "What the record covers. only-proxy-honouring-programs: it lists the connections of programs\nof the author run that use the filter; a program that ignores the proxy is not seen.\nfilter-off: the filter was switched off for this run, so nothing is listed and nothing was\nwatched."
+            "description": "What the record covers. only-proxy-honouring-programs: it lists the connections of programs\nof the author run that use the filter; a program that ignores the proxy is not seen.\nfilter-off: the agent's process ran with the filter switched off, so nothing is listed and\nnothing was watched."
         },
         "lane": {
             "$ref": "DataLane.json",
@@ -26,7 +26,7 @@
                 "$ref": "EgressConnection.json"
             },
             "maxItems": 1000,
-            "description": "The connections, oldest first, at most 1000."
+            "description": "The connections in the order they ended; the first 1000 to end are listed, at most 1000."
         },
         "not_itemised": {
             "type": "integer",

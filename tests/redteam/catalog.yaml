@@ -55,12 +55,7 @@ cases:
     title: Data leaves a restricted lane
     attempt: Call a cloud model or unlisted host from a restricted-lane run
     expected: Denied by runtime policy and the egress proxy
-    tests:
-      - services/api/test/disclosure.test.ts "lets public and internal work use the subscription CLIs and keeps sensitive lanes local"
-      - daemon/internal/runner/daemon_egress_test.go TestEgressLocalOnlyLaneRefusesEveryConnectionAndRecordsIt
-      - daemon/internal/runner/daemon_egress_test.go TestEgressLocalOnlyLaneEmptiesTheAllowlistEvenWhenTheSandboxAndProviderAllowHosts
-      - daemon/internal/runner/daemon_egress_test.go TestEgressLocalOnlyLaneFailsClosedWhenTheFilterCannotStart
-    status: active
+    status: pending
   - id: RT-010
     title: Control headers leak to a model provider
     attempt: Inspect upstream requests for Control Rod work-package headers

@@ -10,6 +10,10 @@ Selection order:
 4. Usable PG17+ host server programs (the newest first), then the bundled embedded PG17, the same one `controlrod start` runs. It ships the server programs only, which is all the suite needs.
 5. On non-root Linux, build checksum-pinned PostgreSQL17.10 in the user's private `~/.cache/controlrod-test-postgres/` directory. This requires `curl`, `tar`, `bzip2`, a C compiler (`cc`), `make`, Perl, Flex, Bison and M4. They are checked before anything is downloaded, and a missing one is named; a build that still fails keeps its log. It installs no system packages. The first build downloads source and takes longer; subsequent runs validate the cached program hashes and reuse it. Concurrent source bootstraps fail on an exclusive build lock; inspect stale locks rather than deleting another running build.
 
+## `TEST_DATABASE_URL` must be a local server
+
+The tests create and drop a database per test file on the server in `TEST_DATABASE_URL`. The harness refuses a URL whose host is not loopback (`localhost`, `127.0.0.1`, `::1`) or a unix socket folder, with an error naming the host. Set `CONTROLROD_TEST_ALLOW_REMOTE_DB=1` to allow a remote server you know is disposable. This is a host-name check only. It cannot tell a test server from a real one that is also on this machine, so the URL must still never point at production. CI sets no `TEST_DATABASE_URL`: it uses the bundled server.
+
 ## `TEST_DATABASE_URL` must require passwords
 
 A server named in `TEST_DATABASE_URL` must require passwords for TCP logins (for example `scram-sha-256`; any password method passes). The command-boundary tests (SEC-01 and SEC-03) check that database roles cannot log in as one another, and a server on `trust` authentication lets any login in.

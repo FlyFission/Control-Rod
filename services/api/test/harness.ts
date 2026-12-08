@@ -39,6 +39,24 @@ const tryLogin = async (url: string): Promise<void> => {
 };
 
 /**
+ * Tests create and drop databases on the server in TEST_DATABASE_URL, so it must be this machine's own
+ * server (localhost, 127.0.0.1, ::1 or a unix socket folder) unless CONTROLROD_TEST_ALLOW_REMOTE_DB=1 says
+ * the remote server is a disposable test server. This is a host-name check only: it cannot tell a test
+ * server from a real one that happens to be local.
+ */
+export function assertTestServerIsLocal(url: string, env: NodeJS.ProcessEnv = process.env): void {
+  if (env.CONTROLROD_TEST_ALLOW_REMOTE_DB === "1") return;
+  const u = new URL(url);
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  const socketHost = decodeURIComponent(host);
+  const socket = socketHost.startsWith("/") || (u.searchParams.get("host") ?? "").startsWith("/");
+  if (socket || host === "" || ["localhost", "127.0.0.1", "::1"].includes(host)) return;
+  throw new Error(
+    `TEST_DATABASE_URL points at ${host}, which is not this machine. The tests create and drop databases on that server, so they refuse to run against a remote one. Use a local test server, or set CONTROLROD_TEST_ALLOW_REMOTE_DB=1 if that server is a disposable test server. See docs/test-database.md.`,
+  );
+}
+
+/**
  * Proves a caller-given server checks passwords for TCP logins: a login as the URL's own role with a
  * deliberately wrong password must be refused. A server on trust authentication lets it in, and then
  * the command-boundary tests (SEC-01, SEC-03) would fail for a reason that has nothing to do with the code.
@@ -152,6 +170,7 @@ export async function startHarness(
   const external = process.env.TEST_DATABASE_URL;
   if (external) {
     // A fresh database per test file on a Postgres the caller provides (CI service or local server).
+    assertTestServerIsLocal(external);
     passwordCheck ??= assertServerChecksPasswords(external);
     await passwordCheck;
     const name = `cr_test_${randomBytes(6).toString("hex")}`;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertServerChecksPasswords } from "./harness.js";
+import { assertServerChecksPasswords, assertTestServerIsLocal } from "./harness.js";
 
 const URL_GIVEN = "postgres://tester:right@127.0.0.1:5432/postgres";
 
@@ -69,5 +69,20 @@ describe("assertServerChecksPasswords", () => {
     const error = await reject("postgres://127.0.0.1:5432/postgres", async () => void (tried = true));
     expect(error.message).toMatch(/TEST_DATABASE_URL has no user name/);
     expect(tried).toBe(false);
+  });
+});
+
+describe("assertTestServerIsLocal", () => {
+  const refuses = (url: string, env: NodeJS.ProcessEnv = {}) => expect(() => assertTestServerIsLocal(url, env)).toThrow(/not this machine.*CONTROLROD_TEST_ALLOW_REMOTE_DB/s);
+  it("accepts loopback hosts and unix socket folders", () => {
+    for (const u of ["postgres://t:p@localhost/db", "postgres://t:p@127.0.0.1:5433/db", "postgres://t:p@[::1]:5432/db", "postgres://t:p@%2Fvar%2Frun%2Fpostgresql/db", "postgres:///db?host=/tmp"]) {
+      expect(() => assertTestServerIsLocal(u, {})).not.toThrow();
+    }
+  });
+  it("refuses a remote host unless CONTROLROD_TEST_ALLOW_REMOTE_DB=1", () => {
+    refuses("postgres://x@10.0.0.1/db");
+    refuses("postgres://x@db.example.com/db");
+    refuses("postgres://x@10.0.0.1/db", { CONTROLROD_TEST_ALLOW_REMOTE_DB: "0" });
+    expect(() => assertTestServerIsLocal("postgres://x@10.0.0.1/db", { CONTROLROD_TEST_ALLOW_REMOTE_DB: "1" })).not.toThrow();
   });
 });

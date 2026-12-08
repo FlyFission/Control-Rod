@@ -9,12 +9,12 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { json, mockApi } from "./mock-api.js";
-import { PLACES as NAV_PLACES } from "../src/places/places.js";
 
 test.beforeEach(async ({ page }) => {
   await mockApi(page);
 });
 
+const EXPECTED_NAV_LABELS = ["Today", "Board", "Inbox", "Plant", "Control room", "Packages", "Snapshots", "Registers", "Records", "Usage", "Setup", "Workflow", "Agents roster", "Policies"];
 const PLACES = ["inbox", "plant", "packages", "registers", "snapshots", "agents", "usage", "records", "policies", "packages/WP-0007/case"];
 test("accessibility: no WCAG 2.2 AA violations on any place, the case view or the open palette", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium");
@@ -57,7 +57,8 @@ test("keyboard: skip link, every place, palette open, choose and return", async 
   }
   console.log("TAB " + stops.join(" > "));
   expect(stops[0]).toBe("Skip to content");
-  for (const { label } of NAV_PLACES) expect(stops.some((s) => s.startsWith(label))).toBe(true);
+  // A literal list on purpose: reading the app's own export would let a removed place pass unnoticed.
+  for (const label of EXPECTED_NAV_LABELS) expect(stops.some((s) => s.startsWith(label))).toBe(true);
   await page.keyboard.press("Control+k");
   await page.keyboard.type("roster");
   await page.keyboard.press("Enter");

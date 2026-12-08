@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { type EventRecord, eventDigest } from "../src/events.js";
 import { digest } from "../src/kernel.js";
 import { type InclusionBundle, keyDigest, sealChallenge, sealSubject } from "../src/seals.js";
-import { CONNECTION_FIELDS, EGRESS_FIELDS, EGRESS_REQUIRED } from "../src/verify-egress.js";
+import { loadValidator } from "../src/schemas.js";
+import { CONNECTION_FIELDS, EGRESS_FIELDS, EGRESS_REQUIRED, egressShapeProblem } from "../src/verify-egress.js";
 import { parseVerifyCliArgs, verifyBundleText } from "../src/verify-bundle.js";
 
 /** The offline bundle check behind `pnpm cr verify` (docs/auditing.md). The sealed case is in seals.test.ts. */
@@ -339,7 +340,7 @@ describe("pnpm cr verify: egress records", () => {
   it("passes a good record and prints one line with the counts and the coverage wording", async () => {
     const r = await run(withEgress(egress({ not_itemised: 4 })));
     expect(r.code).toBe(0);
-    const line = r.lines.find((l) => l.includes("Egress of run R-1"))!;
+    const line = r.lines.find((l) => l.includes('Egress of run "R-1"'))!;
     expect(line).toContain("2 allowed, 1 refused, 4 not itemised; lane internal; covers only programs that honour the proxy settings, so it is not every byte that left the machine.");
   });
 
@@ -368,7 +369,7 @@ describe("pnpm cr verify: egress records", () => {
   it("fails a record outside the contract, naming the run and the field", async () => {
     const extra = await run(withEgress(egress({ body: "secret" })));
     expect(extra.code).toBe(1);
-    expect(extra.lines[0]).toContain('egress record of run R-1');
+    expect(extra.lines[0]).toContain('egress record of run "R-1"');
     expect(extra.lines[0]).toContain('field "body"');
     const inConn = await run(withEgress(egress({ connections: [conn("a.example.com", { path: "/v1/secret?token=1" })] })));
     expect(inConn.code).toBe(1);
@@ -400,5 +401,69 @@ describe("pnpm cr verify: egress records", () => {
     expect(names(load("EgressConnection.json").properties.end)).toEqual(["completed", "error", "filter_stopped", "idle_timeout", "refused", "upstream_failed"]);
     expect(names(load("EgressConnection.json").properties.decision)).toEqual(["allowed", "refused"]);
     expect([...load("DataLane.json").enum].sort()).toEqual(["client-confidential", "internal", "proprietary", "public", "restricted"]);
+  });
+
+  it("prints nothing a bundle supplies raw: a forged line, an escape sequence or a newline stays inside one quoted, plain-ASCII message", async () => {
+    const forged = await run(withEgress(egress({ "body\nOK  fake": "x" })));
+    expect(forged.code).toBe(1);
+    expect(forged.lines).toHaveLength(1);
+    expect(forged.lines[0]).toContain("FAIL");
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: the point is that none gets through
+    expect(forged.lines.join("")).not.toMatch(/[\x00-\x1f\x7f-\uffff]/);
+    const id = "R-1\n\u001b[2JOK  fake";
+    const seg = chain([{ type: "package.created", subject: "WP-1" }, { type: "run.queued", subject: id, data: { package: "WP-1" } }, { type: "run.egress", subject: id, data: egress() }]);
+    const b = { package_id: "WP-1", segment: seg, seal: null, head: { seq: 3, digest: seg[2]!.digest.value }, witnessed: false, statement: "Local chain, not witnessed" };
+    const ok = await run(b);
+    expect(ok.code).toBe(0);
+    for (const l of ok.lines) expect(l).not.toMatch(/[\x00-\x1f\x7f-\uffff]/);
+    expect(ok.lines.filter((l) => l.includes("Egress of run"))).toHaveLength(1);
+    expect(ok.lines).toHaveLength(4);
+    const bad = await run({ ...b, segment: chain([{ type: "package.created", subject: "WP-1" }, { type: "run.queued", subject: id, data: { package: "WP-1" } }, { type: "run.egress", subject: id, data: egress({ coverage: "x" }) }]) });
+    expect(bad.code).toBe(1);
+    expect(bad.lines).toHaveLength(1);
+    expect(bad.lines[0]).not.toMatch(/[\x00-\x1f\x7f-\uffff]/);
+  });
+
+  it("applies the API's cross-checks: refused if and only if the end is refused, and filter-off lists nothing", async () => {
+    expect((await run(withEgress(egress({ connections: [conn("a.example.com", { decision: "refused" })] })))).code).toBe(1);
+    expect((await run(withEgress(egress({ connections: [conn("a.example.com", { end: "refused" })] })))).code).toBe(1);
+    expect((await run(withEgress(egress({ coverage: "filter-off", connections: [conn("a.example.com")] })))).code).toBe(1);
+    expect((await run(withEgress(egress({ coverage: "filter-off", connections: [], not_itemised: 1 })))).code).toBe(1);
+  });
+
+  it("fails an egress entry with no run named", async () => {
+    for (const subject of ["", undefined, 7]) {
+      const seg = chain([{ type: "package.created", subject: "WP-1" }, { type: "run.egress", subject: "x", data: egress() }]);
+      (seg[1] as any).subject = subject;
+      const r = await run({ package_id: "WP-1", segment: seg, seal: null, head: { seq: 2, digest: seg[1]!.digest.value }, witnessed: false, statement: "Local chain, not witnessed" });
+      expect(r.code).toBe(1);
+    }
+  });
+
+  it("agrees with the generated schema, checked by ajv, on accepting or refusing every record in a table", () => {
+    const check = loadValidator().getSchema("RunEgressEvent.json")!;
+    const cx = (e: Json) => egress({ connections: [conn("a.example.com", e)] });
+    const table: [string, Json][] = [
+      ["good", egress()], ["filter-off empty", egress({ coverage: "filter-off", connections: [] })],
+      ["host at 253", cx({ host: "a".repeat(253) })], ["host at 254", cx({ host: "a".repeat(254) })], ["host empty", cx({ host: "" })],
+      ["host uppercase", cx({ host: "A.example.com" })], ["host with space", cx({ host: "a b" })], ["host truncated mark", cx({ host: "a.example...[truncated]" })],
+      ["ipv6", cx({ host: "fe80::1%25eth0" })], ["host with slash", cx({ host: "a/b" })],
+      ["port 0", cx({ port: 0 })], ["port 65535", cx({ port: 65535 })], ["port 65536", cx({ port: 65536 })], ["port -1", cx({ port: -1 })], ["port 1.5", cx({ port: 1.5 })],
+      ["bytes at max", cx({ bytes_sent: Number.MAX_SAFE_INTEGER })], ["bytes over max", cx({ bytes_received: Number.MAX_SAFE_INTEGER + 2 })], ["bytes negative", cx({ bytes_sent: -1 })],
+      ["1000 connections", egress({ connections: Array.from({ length: 1000 }, () => conn("a.example.com")) })],
+      ["1001 connections", egress({ connections: Array.from({ length: 1001 }, () => conn("a.example.com")) })],
+      ["role checker", egress({ role: "checker" })], ["no role", egress({ role: undefined })], ["no package", egress({ package: undefined })],
+      ["package_lane ok", egress({ package_lane: "restricted" })], ["package_lane bad", egress({ package_lane: "secret" })],
+      ["not_itemised at max", egress({ not_itemised: Number.MAX_SAFE_INTEGER })], ["not_itemised over", egress({ not_itemised: Number.MAX_SAFE_INTEGER + 2 })],
+      ["started ok", cx({ started_at: "2026-11-21T00:00:00Z" })], ["started offset", cx({ started_at: "2026-11-21T00:00:00.123+05:30" })],
+      ["started date only", cx({ started_at: "2026-11-21" })], ["started free text", cx({ started_at: "yesterday" })], ["started month 13", cx({ started_at: "2026-13-01T00:00:00Z" })],
+      ["started feb 30", cx({ started_at: "2026-02-30T00:00:00Z" })], ["started hour 24", cx({ started_at: "2026-11-21T24:00:00Z" })], ["started no zone", cx({ started_at: "2026-11-21T00:00:00" })],
+      ["started number", cx({ started_at: 5 })], ["extra field", egress({ body: "x" })], ["extra connection field", cx({ path: "/x" })],
+    ];
+    for (const [name, rec] of table) {
+      const schemaAccepts = check(rec) as boolean;
+      // The cross-checks the contract cannot say are the verifier's own and are tested above; the table avoids them.
+      expect(egressShapeProblem(rec) === null, name).toBe(schemaAccepts);
+    }
   });
 });

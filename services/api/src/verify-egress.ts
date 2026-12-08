@@ -19,13 +19,30 @@ const ENDS = ["completed", "refused", "upstream_failed", "idle_timeout", "filter
 const MAX_CONNECTIONS = 1000;
 const HOST = /^[a-z0-9._:%-]+(\.\.\.\[truncated\])?$/;
 
+/** Text from the bundle, made safe to print: printable ASCII only, cut short, in quotes. */
+export function safe(v: unknown): string {
+  const t = String(v).replace(/[^\x20-\x7e]/g, "?");
+  return JSON.stringify(t.length > 60 ? `${t.slice(0, 60)}...` : t);
+}
+
+const DATE_TIME = /^(\d\d\d\d)-(0[1-9]|1[0-2])-(\d\d)[t\s](?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d|23:59:60)(?:\.\d+)?(?:z|[+-][01]\d(?::?[0-5]\d)?|[+-]2[0-3](?::?[0-5]\d)?)$/i;
+/** RFC 3339 date-time, as the contract's format says (the same acceptance as the API's validator). */
+function dateTime(v: unknown): boolean {
+  if (typeof v !== "string") return false;
+  const m = DATE_TIME.exec(v);
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const days = [31, y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1]!;
+  return d >= 1 && d <= days;
+}
+
 const isObject = (v: unknown): v is Json => v !== null && typeof v === "object" && !Array.isArray(v);
 const count = (v: unknown, max: number): boolean => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max;
 
 /** The first way a record's data leaves the contract, in plain words, or null. */
 export function egressShapeProblem(d: unknown): string | null {
   if (!isObject(d)) return "it is not an object";
-  for (const k of Object.keys(d)) if (!(EGRESS_FIELDS as readonly string[]).includes(k)) return `it carries a field "${k.slice(0, 60)}" that the contract does not have`;
+  for (const k of Object.keys(d)) if (!(EGRESS_FIELDS as readonly string[]).includes(k)) return `it carries a field ${safe(k)} that the contract does not have`;
   for (const k of EGRESS_REQUIRED) if (!(k in d)) return `it has no "${k}"`;
   if (!COVERAGE.includes(d.coverage)) return "its coverage is not one the contract names";
   if (!LANES.includes(d.lane)) return "its lane is not a data lane";
@@ -37,15 +54,18 @@ export function egressShapeProblem(d: unknown): string | null {
   for (const [i, x] of d.connections.entries()) {
     const at = `connection ${i + 1}`;
     if (!isObject(x)) return `${at} is not an object`;
-    for (const k of Object.keys(x)) if (!(CONNECTION_FIELDS as readonly string[]).includes(k)) return `${at} carries a field "${k.slice(0, 60)}" that the contract does not have`;
+    for (const k of Object.keys(x)) if (!(CONNECTION_FIELDS as readonly string[]).includes(k)) return `${at} carries a field ${safe(k)} that the contract does not have`;
     for (const k of CONNECTION_FIELDS) if (!(k in x)) return `${at} has no "${k}"`;
     if (typeof x.host !== "string" || x.host.length < 1 || x.host.length > 253 || !HOST.test(x.host)) return `${at} has a host that is not a plain host name`;
     if (!count(x.port, 65535)) return `${at} has a port that is not 0 to 65535`;
     if (!DECISIONS.includes(x.decision)) return `${at} has a decision that is neither allowed nor refused`;
     if (!count(x.bytes_sent, Number.MAX_SAFE_INTEGER) || !count(x.bytes_received, Number.MAX_SAFE_INTEGER)) return `${at} has a byte count that is not a count`;
-    if (typeof x.started_at !== "string" || Number.isNaN(Date.parse(x.started_at))) return `${at} has a start time that is not a date-time`;
+    if (!dateTime(x.started_at)) return `${at} has a start time that is not a date-time`;
     if (!ENDS.includes(x.end)) return `${at} has an end the contract does not name`;
+    // The API's own cross-check: the filter's refusals end "refused", and nothing else does.
+    if ((x.decision === "refused") !== (x.end === "refused")) return `${at} is ${x.decision} but ends ${x.end}; a refused connection ends refused and an allowed one never does`;
   }
+  if (d.coverage === "filter-off" && (d.connections.length > 0 || d.not_itemised > 0)) return "it says the filter was off but lists or counts connections";
   return null;
 }
 
@@ -71,11 +91,12 @@ export function checkEgress(segment: EventRecord[], seqs: number[]): { problem?:
   for (const seq of seqs) {
     const e = segment[seq - 1];
     if (!e || e.type !== "run.egress") continue;
+    if (typeof e.subject !== "string" || !e.subject) return { problem: `the egress record at entry ${e.seq} names no run`, lines };
     const bad = egressShapeProblem(e.data);
-    if (bad) return { problem: `the egress record of run ${e.subject} (entry ${e.seq}) is outside the contract: ${bad}`, lines };
-    if (seen.has(e.subject)) return { problem: `run ${e.subject} has more than one egress record`, lines };
+    if (bad) return { problem: `the egress record of run ${safe(e.subject)} (entry ${e.seq}) is outside the contract: ${bad}`, lines };
+    if (seen.has(e.subject)) return { problem: `run ${safe(e.subject)} has more than one egress record`, lines };
     seen.add(e.subject);
-    lines.push(egressLine(e.subject, e.data));
+    lines.push(egressLine(safe(e.subject), e.data));
   }
   return { lines };
 }

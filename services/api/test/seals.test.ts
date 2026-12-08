@@ -269,7 +269,6 @@ describe("audit export for a time window", () => {
   });
 
   it("carries an egress record in the export, and the offline check prints its line and refuses a record outside the contract", async () => {
-    const from = new Date(Date.now() - 1000).toISOString();
     const data = { package: "WP-EGRESS-EXPORT", role: "author", coverage: "only-proxy-honouring-programs", lane: "internal", package_lane: "restricted", not_itemised: 2,
       connections: [
         { host: "api.example.com", port: 443, decision: "allowed", bytes_sent: 120, bytes_received: 4096, started_at: new Date().toISOString(), end: "completed" },
@@ -283,9 +282,10 @@ describe("audit export for a time window", () => {
     } finally {
       c.release();
     }
-    await new Promise((r) => setTimeout(r, 5));
-    const to = new Date().toISOString();
-    await new Promise((r) => setTimeout(r, 5));
+    // The window is the millisecond the event recorded itself in, so no sleep is needed.
+    const at = (await h.db.query<{ at: string }>("select body->>'at' as at from events where body->>'type' = 'run.egress' and body->>'subject' = 'R-EGRESS-EXPORT'")).rows[0]!.at;
+    const from = at;
+    const to = new Date(Date.parse(at) + 1).toISOString();
     expect((await seal("Covers the egress export")).statusCode).toBe(200);
     const r = await exportOf(from, to);
     expect(r.statusCode, r.body).toBe(200);
@@ -295,7 +295,7 @@ describe("audit export for a time window", () => {
     const { verifyBundleText } = await import("../src/verify-bundle.js");
     const offline = await verifyBundleText(JSON.stringify(p.bundle));
     expect(offline.code).toBe(0);
-    expect(offline.lines.join("\n")).toContain("Egress of run R-EGRESS-EXPORT: 1 allowed, 1 refused, 2 not itemised; lane internal (daemon), package lane restricted;");
+    expect(offline.lines.join("\n")).toContain("Egress of run \"R-EGRESS-EXPORT\": 1 allowed, 1 refused, 2 not itemised; lane internal (daemon), package lane restricted;");
   });
 
   it("refuses a window that is not two ordered date-times, and says when nothing was recorded in it", async () => {

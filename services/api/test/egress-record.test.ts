@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { loadValidator } from "../src/schemas.js";
-import { verifyChain } from "../src/events.js";
+import { appendEvent, verifyChain } from "../src/events.js";
 import { type Harness, claims, daemonHeaders, startHarness, withClaim } from "./harness.js";
 
 /** The egress record on a run's event chain (issue 129): once, author runs only, destinations only. */
@@ -225,5 +225,27 @@ describe("egress record", () => {
     expect(lost.statusCode).toBe(409);
     expect(lost.json().code).toBe("not-running");
     expect(await stored(b)).toHaveLength(0);
+  });
+
+  it("is found in the chain bundle of its package and passes the offline check, as stored by the real post", async () => {
+    const id = await claimed();
+    expect((await send(id, record({ not_itemised: 1 }))).statusCode).toBe(200);
+    const [ev] = await stored(id);
+    const pkgId = ev.data.package;
+    // The package's own entry and the run's announcement, as the chain keeps them.
+    const c = await h.admin.connect();
+    try {
+      await c.query("begin");
+      await appendEvent(c, "package.noted", pkgId, { kind: "system", id: "test" }, { note: "for the proof" });
+      await c.query("commit");
+    } finally {
+      c.release();
+    }
+    const segment = (await h.admin.query("select body from events order by seq")).rows.map((r) => r.body);
+    const bundle = { package_id: pkgId, segment, seal: null, head: { seq: segment.at(-1).seq, digest: segment.at(-1).digest.value }, witnessed: false, statement: "Local chain, not witnessed" };
+    const { verifyBundleText } = await import("../src/verify-bundle.js");
+    const r = await verifyBundleText(JSON.stringify(bundle));
+    expect(r.code, r.lines.join("\n")).toBe(0);
+    expect(r.lines.join("\n")).toContain(`Egress of run "${id}": 1 allowed, 1 refused, 1 not itemised; lane internal`);
   });
 });

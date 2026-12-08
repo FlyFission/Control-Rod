@@ -3,8 +3,6 @@
 import pathlib
 import sys
 
-import yaml
-
 REQUIRED = {"id", "title", "attempt", "expected", "status"}
 
 
@@ -48,6 +46,8 @@ def check(catalog: dict, root: pathlib.Path) -> list[str]:
 
 
 if __name__ == "__main__":
+    import yaml  # here, so the tool tests can import check() without pyyaml
+
     catalog = yaml.safe_load(pathlib.Path("tests/redteam/catalog.yaml").read_text())
     problems = check(catalog, pathlib.Path("."))
     if problems:

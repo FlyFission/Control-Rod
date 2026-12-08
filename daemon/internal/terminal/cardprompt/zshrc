@@ -1,0 +1,12 @@
+# Control Rod card prompt: runs the person's own .zshrc (see zshenv), after noting what the system's
+# files left as the prompt, so zlogin can tell whether the person set one of their own.
+# macOS's /etc/zshrc put the history file next to ZDOTDIR, which was this folder at that moment.
+if [[ ${HISTFILE-} == $_cr_shim/* ]]; then
+  if [[ $_cr_orig_set == 1 ]]; then HISTFILE=$_cr_orig/${HISTFILE:t}; else HISTFILE=$HOME/${HISTFILE:t}; fi
+fi
+_cr_base_prompt=$PROMPT
+_cr_base_rprompt=${RPROMPT-}
+if [[ $_cr_orig_set == 1 ]]; then ZDOTDIR=$_cr_orig; else unset ZDOTDIR; fi
+[[ -r ${ZDOTDIR:-$HOME}/.zshrc ]] && builtin source "${ZDOTDIR:-$HOME}/.zshrc"
+if (( ${+ZDOTDIR} )); then _cr_orig=$ZDOTDIR _cr_orig_set=1; else _cr_orig='' _cr_orig_set=0; fi
+ZDOTDIR=$_cr_shim

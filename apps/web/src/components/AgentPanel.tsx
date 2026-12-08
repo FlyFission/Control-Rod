@@ -27,7 +27,7 @@ const CommittedSteps = memo(function CommittedSteps({ steps }: { steps: readonly
   );
 });
 
-const ROLE_WORDS: Record<string, string> = { intake: "Intake", author: "Author", "pre-check": "Pre-check", "requirements-preparer": "Requirements preparation", "technical-preparer": "Technical preparation" };
+export const ROLE_WORDS: Record<string, string> = { intake: "Intake", author: "Author", "pre-check": "Pre-check", "requirements-preparer": "Requirements preparation", "technical-preparer": "Technical preparation" };
 
 /**
  * The agent panel (click-to-talk design, slice S1): what an agent on a card is doing, as a live,

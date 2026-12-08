@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { type CardTerminalAction, type CardTerminalView, api, explain } from "../api/client.js";
 import { markOf } from "../lib/agentMarks.js";
+import { isVisible } from "../lib/live.js";
 import { AgentMark } from "./AgentMark.js";
+import { RunPane, Switch, readDetail, writeDetail, type RunDetail } from "./CardTerminalRun.js";
+import { isLive, pickRun } from "./run-tail.js";
 import { AGENT_NAMES, InputTracker, ago, contextWords, echoed, liveUsage, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
 import "./card-terminal.css";
 
@@ -17,6 +20,10 @@ import "./card-terminal.css";
  * One-press actions type a command into the shell, visibly: the repository's own checks (Run) and
  * reopening an agent's last session here (Resume). Each agent's own settings and status line run
  * untouched inside its own screen.
+ *
+ * A switch in the top row chooses what the pane shows: Run, the card's agent at work (CardTerminalRun.tsx),
+ * or Shell, the person's own terminal. The shell stays open and keeps its screen while Run is shown; the
+ * pinned line, Run and Resume menus and search belong to the shell and are hidden in Run.
  *
  * The shell keeps running when this view closes; opening it again replays what it printed (the last
  * 1 MB). Escape stays with the shell (vim, less and agents need it).
@@ -43,6 +50,30 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   const typeRef = useRef<(text: string, run?: boolean) => void>(() => undefined);
   const searchRef = useRef<{ next: (q: string) => void; prev: (q: string) => void; clear: () => void } | null>(null);
   const focusRef = useRef<() => void>(() => undefined);
+  const fitRef = useRef<() => void>(() => undefined);
+  const panels = useId();
+  const [detail, setDetail] = useState<RunDetail>(readDetail);
+  // What the person chose, if they did; else Run while the card's agent is working, else Shell. The
+  // default is decided once, when the card's runs are known, so a run starting later never moves
+  // someone who is in the shell.
+  const [choice, setChoice] = useState<PaneView | null>(null);
+  const [auto, setAuto] = useState<PaneView | null>(null);
+  const pkg = useQuery({
+    queryKey: ["package", packageId],
+    queryFn: () => api.packageView(packageId),
+    refetchInterval: (q) => (q.state.data?.runs.some(isLive) && isVisible() ? 5000 : false),
+  });
+  const run = pkg.data ? pickRun(pkg.data.runs) : undefined;
+  const settled = pkg.isSuccess || pkg.isError;
+  useEffect(() => {
+    if (auto !== null) return;
+    if (settled) setAuto(pkg.data?.runs.some(isLive) ? "run" : "shell");
+    // A slow answer must not hold the shell back for long.
+    const t = setTimeout(() => setAuto((a) => a ?? "shell"), 2000);
+    return () => clearTimeout(t);
+  }, [auto, settled, pkg.data]);
+  const pane = choice ?? auto;
+  const inShell = pane === "shell";
 
   const live = state === "live" && term !== null;
   const status = useQuery({
@@ -116,6 +147,13 @@ export function CardTerminal({ packageId }: { packageId: string }) {
       } catch {
         /* not laid out yet */
       }
+      fitRef.current = () => {
+        try {
+          fit.fit();
+        } catch {
+          /* not laid out yet */
+        }
+      };
       cleanupTerm = () => xterm.dispose();
       focusRef.current = () => xterm.focus();
       const opts = { decorations: { matchOverviewRuler: "#888", activeMatchColorOverviewRuler: "#00f2ff", matchBackground: "#2a4a6a", activeMatchBackground: "#00727a" } };
@@ -255,8 +293,25 @@ export function CardTerminal({ packageId }: { packageId: string }) {
       observer?.disconnect();
       cleanupTerm?.();
       searchRef.current = null;
+      fitRef.current = () => undefined;
     };
   }, [packageId, attempt]);
+
+  // Back in the shell, the screen is measured again: it could not be while hidden.
+  useEffect(() => {
+    if (!inShell) {
+      setSearching(false);
+      setMenu(null);
+      return;
+    }
+    const frame = requestAnimationFrame(() => fitRef.current());
+    return () => cancelAnimationFrame(frame);
+  }, [inShell]);
+
+  const chooseDetail = (d: RunDetail) => {
+    setDetail(d);
+    writeDetail(d);
+  };
 
   const end = async () => {
     setMenu(null);
@@ -307,7 +362,10 @@ export function CardTerminal({ packageId }: { packageId: string }) {
       style={tint ? ({ "--ct-tint": tint } as React.CSSProperties) : undefined}
       onKeyDown={(e) => e.key === "Escape" && menu && setMenu(null)}>
       <div className="ct-top small">
-        {pinShown && last ? (
+        <Switch label="View" kind="tabs" panelId={panels} value={pane} options={PANES} onChange={setChoice} />
+        {!inShell ? (
+          <span className="ct-top-fill" />
+        ) : pinShown && last ? (
           <button type="button" className="ct-pin mono" title={`Last thing you sent, ${ago(last.at)}. Click to type it again; Enter runs it.`} onClick={() => typeRef.current(last.text, false)} disabled={!live}>
             <span className="ct-pin-mark" aria-hidden="true">↳</span>
             <span className="ct-pin-text">{last.text}</span>
@@ -316,6 +374,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         ) : (
           <span className="ct-pin-empty muted">{pinShown ? "Your last command or prompt stays here." : ""}</span>
         )}
+        {inShell && (
         <span className="ct-actions">
           {live && s && s.run.length > 0 && (
             <Menu label="Run" open={menu === "run"} onToggle={() => setMenu(menu === "run" ? null : "run")}>
@@ -353,15 +412,34 @@ export function CardTerminal({ packageId }: { packageId: string }) {
             </button>
           ) : null}
         </span>
+        )}
       </div>
-      {note && (
+      {note && inShell && (
         <p className="small muted card-terminal-note" role="status">
           {note}
         </p>
       )}
       <div className="ct-screen-wrap">
-        {searching && <SearchBar onFind={searchRef} onClose={() => { searchRef.current?.clear(); setSearching(false); focusRef.current(); }} />}
-        <div ref={host} className="card-terminal-screen" aria-label="Terminal" data-own-escape="" />
+        {searching && inShell && <SearchBar onFind={searchRef} onClose={() => { searchRef.current?.clear(); setSearching(false); focusRef.current(); }} />}
+        <div
+          ref={host}
+          className="card-terminal-screen"
+          id={`${panels}-shell`}
+          role="tabpanel"
+          aria-labelledby={`${panels}-tab-shell`}
+          aria-label="Terminal"
+          hidden={!inShell}
+          data-own-escape=""
+        />
+        {!inShell && (
+          <div className="ct-panel" id={`${panels}-run`} role="tabpanel" aria-labelledby={`${panels}-tab-run`}>
+            {pane === null ? (
+              <p className="ct-run-empty small muted">Loading…</p>
+            ) : (
+              <RunPane packageId={packageId} run={run} detail={detail} onDetail={chooseDetail} />
+            )}
+          </div>
+        )}
       </div>
       <div className="ct-status mono" aria-label="Terminal status">
         <span className="ct-seg" data-state={state}>
@@ -476,6 +554,12 @@ function SearchBar({ onFind, onClose }: { onFind: React.RefObject<{ next: (q: st
     </div>
   );
 }
+
+type PaneView = "run" | "shell";
+const PANES = [
+  { id: "run", label: "Run" },
+  { id: "shell", label: "Shell" },
+] as const;
 
 const ENDED_BY_YOU = "Terminal ended. Everything it started has stopped.";
 const PIN_KEY = "controlrod.terminal.pin";

@@ -59,9 +59,9 @@ Issue #121. This page records how tightly `services/api/src/work.ts` is tied to 
 ```json
 {
   "file": "src/work.ts",
-  "lines": 4754,
+  "lines": 4753,
   "bytes": 274790,
-  "importStatements": 53,
+  "importStatements": 52,
   "importedByFiles": 8,
   "cycleCount": 23,
   "cycles": [
@@ -98,8 +98,8 @@ Every number is copied from the two outputs on this page. "Imports" is `importSt
 
 | Measure | Before (`f0e238ba`) | After (`5250bbab`) |
 | --- | --- | --- |
-| Lines in `work.ts` | 4873 | 4754 |
-| Import statements in `work.ts` | 50 | 53 |
+| Lines in `work.ts` | 4873 | 4753 |
+| Import statements in `work.ts` | 50 | 52 |
 | Files that import `work.ts` | 19 | 8 |
 | Allowlisted cycle paths | 29 | 23 |
 

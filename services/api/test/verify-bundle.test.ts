@@ -359,7 +359,7 @@ describe("pnpm cr verify: egress records", () => {
 
   it("fails a record edited after it was chained", async () => {
     const b = withEgress(egress());
-    b.segment[2]!.data!.connections[0].host = "evil.example.com";
+    (b.segment[2]!.data as Json).connections[0].host = "evil.example.com";
     const r = await run(b);
     expect(r.code).toBe(1);
     expect(r.lines[0]).toContain("FAIL");

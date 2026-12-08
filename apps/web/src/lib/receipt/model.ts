@@ -132,7 +132,9 @@ export function buildReceiptModel(input: ReceiptInput): ReceiptModel {
     .sort((a, b) => byCodeUnit(a.queued_at, b.queued_at) || byCodeUnit(a.id, b.id));
   const run = authorRuns.length > 0 ? authorRuns[authorRuns.length - 1]! : null;
 
-  const pc = view.pre_check;
+  // Only a check made on the accepted revision counts, the same gate the decision and author run get.
+  const pc = view.pre_check && view.pre_check.package_revision === pkg.revision ? view.pre_check : null;
+  const checkFromOtherRevision = view.pre_check != null && pc === null;
   const proofAvailable = input.proof !== undefined && input.proof !== null;
   const policy = decision.signing_policy;
 
@@ -189,7 +191,7 @@ export function buildReceiptModel(input: ReceiptInput): ReceiptModel {
       outputs: view.outputs.map((o) => ({ path: o.path, digest: digestText(o.digest) })).sort((a, b) => byCodeUnit(a.path, b.path)),
       preCheckOutput: pc ? `${pc.output.path} ${digestText(pc.output.digest)}` : null,
     },
-    limits: [...LIMITS],
+    limits: checkFromOtherRevision ? [...LIMITS, `No check on revision ${pkg.revision} was found, so none is shown. The check on record is for another revision.`] : [...LIMITS],
     verification: proofAvailable ? { offline: true, note: VERIFY_OFFLINE } : { offline: false, note: NOT_VERIFIABLE },
   };
 }

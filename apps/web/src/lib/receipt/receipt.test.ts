@@ -327,3 +327,33 @@ describe("agent-written fields are escaped", () => {
     expect(html).toContain(`minor: ${escaped} Resolution: ${escaped}`);
   });
 });
+
+describe("the check must belong to the accepted revision", () => {
+  it("omits the checker block, findings and attestation when the pre-check is for another revision", () => {
+    const v = accepted();
+    const stale = { ...v.pre_check!, package_revision: 1 };
+    const model = buildReceiptModel({ view: { ...v, pre_check: stale } });
+    expect(model.checker).toBeNull();
+    expect(model.findings).toEqual([]);
+    expect(model.attestation.checker).toBeNull();
+    expect(model.digests.preCheckOutput).toBeNull();
+    expect(model.limits.some((l) => l.includes("No check on revision 2 was found"))).toBe(true);
+    const out = renderReceiptHtml(model, ALL);
+    expect(out).not.toContain("Hold point 4 has no owner.");
+    expect(out).not.toContain("site-checker");
+  });
+
+  it("keeps the checker block and adds no limit when the pre-check matches", () => {
+    const model = buildReceiptModel({ view: accepted() });
+    expect(model.checker).not.toBeNull();
+    expect(model.limits.some((l) => l.includes("No check on revision"))).toBe(false);
+  });
+});
+
+describe("acceptance wording", () => {
+  it("says the acceptance was recorded, not signed, since no signature is checked here", () => {
+    const out = renderReceiptHtml(buildReceiptModel({ view: accepted() }), ALL);
+    expect(out).toContain("<dt>Recorded as accepted by</dt>");
+    expect(out).not.toContain("Signed by");
+  });
+});

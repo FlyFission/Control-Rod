@@ -20,7 +20,7 @@ The action appears only for an accepted package. That means the package status i
 Always on the receipt:
 
 - **Title and package.** The package id, revision and project.
-- **What was accepted.** The decision, who signed it, and the time (UTC). If the step went through under the owner's signing policy, it names the policy and says the decision did not use a passkey of its own. If the person gave a reason, it is shown.
+- **What was accepted.** The decision, who it is recorded as accepted by, and the time (UTC). The receipt does not check a signature in the page, so it does not say "signed". If the step went through under the owner's signing policy, it names the policy and says the decision did not use a passkey of its own. If the person gave a reason, it is shown.
 - **Limits of this receipt.** See below.
 
 You can remove these blocks in the preview:
@@ -42,6 +42,7 @@ A line the records do not carry says "Not recorded", never a guess. Today:
 
 - **What left the machine** always says "Not recorded yet". Control Rod does not produce this summary yet. Issue #129 will fill it.
 - **Authored outside Control Rod** always says "Not recorded yet". Control Rod has no way to record work done elsewhere yet. Issue #132 will fill it.
+- A pre-check is shown only if it was made on the accepted revision. If the one on record is for another revision, the checker and findings blocks say "Not recorded" and the limits block says no check on this revision was found.
 - Other lines say "Not recorded" when the package has no such record: no succeeded author run for this revision, no sandbox on the run, no pre-check, no checker runtime or independence result, no attestation result, no deliverables or criteria.
 
 ## What it does not claim

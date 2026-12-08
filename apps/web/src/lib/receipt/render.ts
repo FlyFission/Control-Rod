@@ -76,7 +76,7 @@ export function renderReceiptHtml(model: ReceiptModel, includedFieldIds: readonl
   const accepted = a.kind === "accept-with-findings" ? "Accepted with findings" : "Accepted";
   const acceptRows: [string, string][] = [
     ["Decision", `${accepted}, revision ${model.revision}`],
-    ["Signed by", e(a.signerId)],
+    ["Recorded as accepted by", e(a.signerId)],
     ["Time", e(isoUtc(a.decidedAt))],
   ];
   if (a.underPolicy) {

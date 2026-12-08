@@ -16,18 +16,14 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Refusal } from "../src/refusal.js";
 import { teach } from "../src/refusals.js";
+import { HOST_GIT_ARGS, hostGitEnv } from "../src/repo-git.js";
+import { defaultWorkspaceRoot, isContainedIn, resolveSafeWorkspaceRoot, resolveWithoutSymlinks } from "../src/repo-paths.js";
 import {
-  HOST_GIT_ARGS,
   bindCheckout,
-  defaultWorkspaceRoot,
-  hostGitEnv,
-  isContainedIn,
   isSafeRepoIdentifier,
   parseGithubOwnerRepoFromUrl,
   pathExistsAny,
   repoRoutes,
-  resolveSafeWorkspaceRoot,
-  resolveWithoutSymlinks,
 } from "../src/repos.js";
 
 function gitInitRepo(dir: string, originUrl?: string): void {

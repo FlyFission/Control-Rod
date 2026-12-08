@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Refusal } from "../src/refusal.js";
-import { isContainedIn, resolveSafeWorkspaceRoot, resolveWithoutSymlinks } from "../src/repos.js";
+import { isContainedIn, resolveSafeWorkspaceRoot, resolveWithoutSymlinks } from "../src/repo-paths.js";
 
 describe("repo path security", () => {
   let base: string;

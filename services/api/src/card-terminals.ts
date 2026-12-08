@@ -19,7 +19,7 @@ import { delimiter, isAbsolute, join } from "node:path";
 import type { Db } from "./db/index.js";
 import { requireOwnPackage } from "./person-verification.js";
 import { Refusal } from "./refusal.js";
-import { resolveWithoutSymlinks } from "./repos.js";
+import { resolveWithoutSymlinks } from "./repo-paths.js";
 
 /** Output kept for replay, per terminal. */
 export const SCROLLBACK_BYTES = 1024 * 1024;

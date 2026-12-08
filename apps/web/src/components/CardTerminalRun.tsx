@@ -8,7 +8,8 @@ import { StoryLine } from "../features/case/StoryLine.js";
 import { ROLE_WORDS } from "./AgentPanel.js";
 import { runState, runStatusText } from "./RunLog.js";
 import { StateMark } from "./StateMark.js";
-import { type TranscriptEntry, SERVER_LINE_LIMIT, transcript } from "./run-transcript-model.js";
+import { type TranscriptEntry, transcript } from "./run-transcript-model.js";
+import { ClippedText, SHOW_CHARS, headOf, sizeWords } from "./ClippedText.js";
 import { runtimeName } from "../lib/runtimeName.js";
 import { runTokens, tokensText } from "./run-usage.js";
 import { TailContext, isLive, useRunEvents, useTailFollow } from "./run-tail.js";
@@ -279,12 +280,14 @@ function FullBody({ packageId, run }: { packageId: string; run: Run }) {
 }
 
 /** Long text starts at its first lines, with a button for the rest. Opening it keeps the reader's place. */
-export function Block({ text, diff = false }: { text: string; diff?: boolean }) {
+export function Block({ text, diff = false, collapseLines = true }: { text: string; diff?: boolean; collapseLines?: boolean }) {
   const [all, setAll] = useState(false);
   const tail = useContext(TailContext);
-  const lines = useMemo(() => text.split("\n"), [text]);
-  const long = lines.length > COLLAPSE_LINES;
-  const shown = long && !all ? lines.slice(0, COLLAPSE_LINES).join("\n") : text;
+  const lines = useMemo(() => (collapseLines ? text.split("\n") : [text]), [text, collapseLines]);
+  const longByLines = collapseLines && lines.length > COLLAPSE_LINES;
+  // One enormous line has no newline to collapse at, so it is held to its first characters too.
+  const long = longByLines || text.length > SHOW_CHARS;
+  const shown = long && !all ? headOf(longByLines ? lines.slice(0, COLLAPSE_LINES).join("\n") : text) : text;
   useLayoutEffect(() => tail.restore(), [all, tail]);
   return (
     <>
@@ -301,7 +304,7 @@ export function Block({ text, diff = false }: { text: string; diff?: boolean }) 
             setAll((v) => !v);
           }}
         >
-          {all ? "Show fewer lines" : `Show all ${lines.length} lines`}
+          {all ? (longByLines ? "Show fewer lines" : "Show less") : longByLines ? `Show all ${lines.length} lines` : `Show all ${sizeWords(text.length)}`}
         </button>
       )}
     </>
@@ -401,7 +404,7 @@ function Reveal({ label, text, lead }: { label: string; text: string; lead?: str
 const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptEntry; live: boolean }) {
   const cut = (
     <>
-      {e.clipped && <div className="ct-e-none">This line was cut at {SERVER_LINE_LIMIT.toLocaleString("en-US")} characters when it was saved.</div>}
+      {e.clipped && <div className="ct-e-none">This line was cut at {e.cutAt ?? "its limit"} when it was saved.</div>}
       {e.raw && <Reveal label="JSON" text={e.raw} {...(e.guessed ? { lead: "Read by guesswork; this CLI has no reader of its own." } : {})} />}
     </>
   );
@@ -409,7 +412,7 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
     case "text":
       return (
         <li className="ct-e ct-e-text">
-          <pre className="ct-block">{e.text}</pre>
+          <Block text={e.text} collapseLines={false} />
           {cut}
         </li>
       );
@@ -470,7 +473,7 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
     case "unknown":
       return (
         <li className="ct-e ct-e-muted">
-          {e.text}
+          <ClippedText text={e.text} />
           {cut}
         </li>
       );
@@ -485,7 +488,7 @@ const EntryRow = memo(function EntryRow({ entry: e, live }: { entry: TranscriptE
     case "raw":
       return (
         <li className="ct-e ct-e-raw">
-          <pre className="ct-block">{e.text}</pre>
+          <Block text={e.text} collapseLines={false} />
           {cut}
         </li>
       );

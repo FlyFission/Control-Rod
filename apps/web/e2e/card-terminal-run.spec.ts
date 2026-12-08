@@ -1,6 +1,10 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import { test, expect, type Locator, type Page } from "@playwright/test";
+
+/** What the API keeps of one log line (MAX_RUN_LOG_LINE_BYTES in services/api/src/work.ts). */
+const SERVER_LINE_LIMIT = 256 * 1024;
 
 /**
  * The card terminal's Run view in a real browser, against recorded API answers: the default view,
@@ -79,15 +83,15 @@ function script() {
     say(`Checking ${["the idle loop", "the timer reset", "the fault latch", "the reset input", "the alarm output", "the docs"][i]}.`);
     tool("Read", `Read: file-${i}.ts`, { file_path: `/work/src/file-${i}.ts` }, `export const value${i} = ${i};\nexport default value${i};`);
   }
-  // A file read so large that the server keeps only its first 4,000 characters of the line.
-  const big = Array.from({ length: 400 }, (_, i) => `row ${i}: ${"abcdefghij".repeat(3)}`).join("\n");
+  // A file read so large that the server keeps only the first 256 KiB of the line.
+  const big = Array.from({ length: 8000 }, (_, i) => `row ${i}: ${"abcdefghij".repeat(3)}`).join("\n");
   const bigCall = `toolu_${++id}`;
   ev({ kind: "tool_start", tool: "Read", summary: "Read: telemetry.csv", call_id: bigCall });
   lines.push(j({ type: "assistant", message: { content: [{ type: "tool_use", id: bigCall, name: "Read", input: { file_path: "/work/data/telemetry.csv" } }] } }));
   ev({ kind: "tool_end", tool: "Read", call_id: bigCall, ok: true });
   const bigLine = j({ type: "user", message: { content: [{ tool_use_id: bigCall, type: "tool_result", content: big }] } });
-  if (bigLine.length < 4000) throw new Error("the cut line must be longer than the limit");
-  lines.push(bigLine.slice(0, 4000));
+  if (bigLine.length < SERVER_LINE_LIMIT) throw new Error("the cut line must be longer than the limit");
+  lines.push(bigLine.slice(0, SERVER_LINE_LIMIT));
   for (let i = 0; i < 5; i++) {
     tool("Edit", `Edit: step-${i}.ts`, { file_path: `/work/src/step-${i}.ts`, old_string: `return ${i};`, new_string: `return ${i} + 1;` }, "The file has been updated.");
     say(`Step ${i + 1} of 5 is in place.`);
@@ -268,7 +272,7 @@ test("Condensed and Full switch, and the choice survives a reload", async ({ pag
   await expect(log(page)).not.toContainText("progress 10%");
   await expect(log(page)).toContainText("Session started · claude-opus-5-5");
   await expect(log(page)).toContainText("stream_event × 3");
-  await expect(log(page)).toContainText("This line was cut at 4,000 characters when it was saved.");
+  await expect(log(page)).toContainText("This line was cut at 256 KB when it was saved.");
   await expect(log(page)).toContainText("Failed · Bash");
   await expect.poll(() => gap(log(page))).toBeLessThan(4);
   await shot(page, "run-full");
@@ -379,4 +383,61 @@ test("reads well on a phone", async ({ page }) => {
   await expect(log(page)).toContainText("npm warn config production");
   await shot(page, "run-full", 390);
   expect(mock.errors).toEqual([]);
+});
+
+test("one 256 KiB line with no newline starts collapsed, and Show all draws the rest on request", async ({ page }) => {
+  const mock = await mockApp(page);
+  const head = "HUGE-LINE-HEAD ";
+  // Not JSON, so it is a raw entry: a single run of characters the page could not lay out quickly.
+  mock.lines.push(head + "0123456789abcdef".repeat(SERVER_LINE_LIMIT / 16));
+  mock.lines.push("AFTER-THE-HUGE-LINE");
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("radio", { name: "Full" }).click();
+  const box = log(page);
+  await expect(box).toContainText("AFTER-THE-HUGE-LINE");
+  await expect(box).toContainText(head);
+  // Only the first 4,000 characters are in the page until the reader asks.
+  const drawn = await box.evaluate((el) => el.textContent?.length ?? 0);
+  expect(drawn).toBeLessThan(120_000);
+  const more = box.getByRole("button", { name: "Show all 256 KB" });
+  await expect(more).toBeVisible();
+  await more.click();
+  await expect(box.getByRole("button", { name: "Show less" })).toBeVisible();
+  expect(await box.evaluate((el) => el.textContent?.length ?? 0)).toBeGreaterThan(SERVER_LINE_LIMIT);
+  await box.getByRole("button", { name: "Show less" }).click();
+  expect(await box.evaluate((el) => el.textContent?.length ?? 0)).toBeLessThan(drawn + 1000);
+  expect(mock.errors).toEqual([]);
+});
+
+test("the browser revalidates the log route with its ETag and is told 304", async ({ page }) => {
+  // A real HTTP server with the headers the API sends for this route (private, no-cache and an ETag):
+  // the browser's own cache must send If-None-Match with no help from the page's code.
+  const seen: { inm: string | undefined; status: number }[] = [];
+  let body = JSON.stringify({ lines: ["one"] });
+  let tag = '"v1"';
+  const server = createServer((req, res) => {
+    const inm = req.headers["if-none-match"];
+    const status = inm === tag ? 304 : 200;
+    if (req.url?.endsWith("/log")) seen.push({ inm, status });
+    res.writeHead(status, { "cache-control": "private, no-cache", etag: tag, ...(status === 200 ? { "content-type": "application/json" } : {}) });
+    res.end(status === 200 ? body : undefined);
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const port = (server.address() as { port: number }).port;
+  try {
+    await page.goto(`http://127.0.0.1:${port}/`);
+    const get = () => page.evaluate(async () => (await fetch("/packages/P/runs/R/log", { credentials: "same-origin" })).json());
+    expect(await get()).toEqual({ lines: ["one"] });
+    // The unchanged log is asked about again and the page still gets its lines, from the cache.
+    expect(await get()).toEqual({ lines: ["one"] });
+    expect(seen.map((s) => s.status)).toEqual([200, 304]);
+    expect(seen[1]!.inm).toBe('"v1"');
+    // A changed log comes through whole.
+    body = JSON.stringify({ lines: ["one", "two"] });
+    tag = '"v2"';
+    expect(await get()).toEqual({ lines: ["one", "two"] });
+    expect(seen.map((s) => s.status)).toEqual([200, 304, 200]);
+  } finally {
+    server.close();
+  }
 });

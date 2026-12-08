@@ -37,8 +37,10 @@ export interface TranscriptEntry {
   diff?: boolean | undefined;
   /** A short fact beside the result, such as "exit code 2". */
   detail?: string | undefined;
-  /** The server cuts a log line at this many characters; a cut line is cut mid-JSON. */
+  /** The server cuts a log line at a size limit (SERVER_LINE_LIMIT); a cut line is cut mid-JSON. */
   clipped?: boolean | undefined;
+  /** For a clipped entry: the size the line was cut at, in words ("256 KB"). Set by the model, not the readers. */
+  cutAt?: string | undefined;
   /** The generic reader worked this entry out from field names it recognised; the view says so and offers `raw`. */
   guessed?: boolean | undefined;
   /** The log line as formatted JSON (or, for a cut line, as far as it goes), kept so the view can show it behind a button. Set on a guessed entry and on the muted lines a reader summarises. */

@@ -53,6 +53,10 @@ jobs:
           CONTROLROD_TEST_PG_SERVER: bundled
           CONTROLROD_TEST_PG_BIN: /usr/lib/postgresql/17/bin
           CONTROLROD_TEST_REQUIRE_PG_CLIENT: "1"
+      - name: The built web app names no outside address
+        # Builds apps/web, then scans the built files for hard-coded outside URLs against an allowlist
+        # (tools/check_offline_assets.py --dist). The Playwright no-third-party spec is not run here.
+        run: pnpm --filter @control-rod/web run check:dist
 
   rust:
     runs-on: ubuntu-latest

@@ -1,0 +1,27 @@
+$ git ls-files | while read f; do [ -f "$f" ] && echo "$f"; done | xargs wc -l 2>/dev/null | grep -v ' total$' | awk '{n=$2; sub(/\/.*/,"",n); if (index($2,"/")==0) n="(root files)"; l[n]+=$1; c[n]++} END{for(k in l) printf "%8d lines %6d files  %s\n", l[k], c[k], k}' | sort -rn
+  156782 lines   1862 files  .nuclear
+  122623 lines   1152 files  apps
+   94928 lines    387 files  design
+   75692 lines    328 files  services
+   51368 lines    261 files  daemon
+   47876 lines    183 files  docs
+   31385 lines    234 files  spec
+   15205 lines    195 files  packs
+   10645 lines     66 files  tools
+   10226 lines     20 files  (root files)
+    6312 lines     40 files  scripts
+    5812 lines     58 files  bench
+    2460 lines     13 files  kernel
+    2427 lines     37 files  models
+    2388 lines     14 files  spikes
+    1860 lines     25 files  site
+    1099 lines      4 files  packages
+     963 lines     13 files  .github
+     640 lines     12 files  third_party
+     340 lines      6 files  sdk
+     267 lines      8 files  tests
+      61 lines      2 files  .devcontainer
+       6 lines      1 files  deploy
+       3 lines      1 files  runtimes
+       3 lines      1 files  policies
+       3 lines      1 files  connectors

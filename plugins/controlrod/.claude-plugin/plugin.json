@@ -1,0 +1,20 @@
+{
+  "name": "controlrod",
+  "displayName": "Control Rod",
+  "version": "0.0.0",
+  "description": "Have a different vendor's agent check your branch blind with Control Rod's standalone checker, and see whether this machine can run it.",
+  "author": {
+    "name": "FlyFission Consulting Group",
+    "url": "https://github.com/FlyFission/Control-Rod"
+  },
+  "homepage": "https://github.com/FlyFission/Control-Rod/blob/main/docs/quickstart-check.md",
+  "repository": "https://github.com/FlyFission/Control-Rod",
+  "license": "Apache-2.0",
+  "keywords": [
+    "code-review",
+    "verification",
+    "multi-agent",
+    "blind-check"
+  ],
+  "skills": "./skills/"
+}

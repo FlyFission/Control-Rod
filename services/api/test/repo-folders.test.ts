@@ -6,7 +6,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { ADMIN_COMMANDS } from "../src/admin.js";
 import { Refusal } from "../src/refusal.js";
 import { checkRepoFolderEntry, clearRepoFolders, loadRepoFolders, repoFolders, syncRepoFoldersFile } from "../src/repo-folders.js";
-import { defaultWorkspaceRoot, isDangerousWorktreeRemovalPath, materializeCheckout, resolveSafeWorkspaceRoot } from "../src/repos.js";
+import { defaultWorkspaceRoot, resolveSafeWorkspaceRoot } from "../src/repo-paths.js";
+import { isDangerousWorktreeRemovalPath, materializeCheckout } from "../src/repos.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, signIn, startHarness } from "./harness.js";
 
 /** Repo folders: the folders the owner names as where their repositories live (the repo-first prompt, task 1). */

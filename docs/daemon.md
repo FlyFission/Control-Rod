@@ -33,7 +33,7 @@ The daemon finds runtimes on `PATH` and offers those that pass the probe below:
 - `fake`: test runtime, offered only when `CONTROLROD_ALLOW_FAKE=1`. Runs `inputs/FAKE.sh` with bash, or copies `inputs/FAKE_OUT/*` into `out/`. It runs no agent CLI and takes no sandbox.
 - `practice` and `practice-check`: the practice runtimes (change record `practice-agent`, `adapter_practice.go`). They are offered on every machine unless `CONTROLROD_PRACTICE=0`. Neither starts a process or runs a model. Each role is a fixed routine compiled into the daemon: `practice` plans and authors, `practice-check` pre-checks. A routine reads only its workspace's `inputs/` and writes only its `out/`, pausing between steps so a person can watch the card. A practice run refuses a repository checkout and any role it does not do. The control plane gives these runtimes work from the practice project only, and gives the practice project's work to nothing else. A practice pre-check is not a counted check, and the standalone `controlrod check` never uses the practice checker.
 
-Each runtime is a registered adapter. `daemon/internal/runner/adapter.go` holds the registry; each `adapter_<id>.go` builds the launch, probes the CLI and normalizes its stream. Detect, Command, LaunchFor, RuntimeFor and Probe dispatch through that registry.
+The capability table for every registered runtime, generated from the registry, is in [providers.md](providers.md). Each runtime is a registered adapter. `daemon/internal/runner/adapter.go` holds the registry; each `adapter_<id>.go` builds the launch, probes the CLI and normalizes its stream. Detect, Command, LaunchFor, RuntimeFor and Probe dispatch through that registry.
 
 `controlrod sandbox-args --runtime claude|codex --policy <file> --workspace <dir>` prints exactly the argument list and environment a run would get under a policy, and runs nothing.
 
@@ -170,6 +170,18 @@ behind (asserted by reading the process group, not by stopping it), custody is e
 load and re-claimable after release, the eighth run on a held checkout is refused, and git itself
 refuses a second worktree on one branch, so two runs can never be handed the same branch silently.
 
+Setting up a worktree on the API side follows the same rule. If the branch's worktree folder is
+still there, the API refuses, says what holds the folder, and changes nothing. If someone deleted
+that folder by hand, Git still lists it as registered. The API then removes that one stale
+registration and makes a fresh checkout of the branch at the same path. It leaves every other
+worktree's registration alone, and it never removes a registration whose folder exists. If the stale
+registration is locked, the API refuses in plain words and removes nothing; unlock it with
+`git worktree unlock` first. If a queued or running run holds that checkout, the API refuses with a
+409 naming the run and repairs nothing. Worktree creation for one repository is done one at a time,
+fetch included. That queue lives inside one API process, is keyed on the clone's real path (links are
+resolved), and covers worktree creation only: removing a worktree and the other checkout strategies
+are not queued. These cases are pinned in `services/api/test/repos-materialize.test.ts`.
+
 The review gate for overlapping work: Control Rod never merges anything. Accepted work leaves on
 its own branch as a draft pull request; when GitHub reports that branch conflicts with its base,
 the card says so in the pull request line and the person reviewing resolves the branch. Both runs'
@@ -211,6 +223,8 @@ What happens when a fault lands on a run, traced in `daemon/internal/runner/daem
 | Run timeout | The whole process group is ended and the run completes failed with `timeout` | The timeout cancels the run context; execution ends the group, not only the leader | `daemon/internal/runner/runner_test.go` `TestTimeoutKillsTheWholeProcessGroup` |
 | The control plane no longer holds the run | The refusal to a log post ends the agent process; nothing further is applied | The daemon treats the refusal as the run's end and stops its processes | `daemon/internal/runner/custody_test.go` `TestARunTheControlPlaneNoLongerHoldsIsEnded` |
 | A run's processes cannot be confirmed gone | The completion is withheld (the lease lapses and the outcome stays unknown for a person), and a bound checkout stays in custody for the daemon's lifetime | `execute` returns `ErrUncontained`; `Handle` sends nothing and the release of checkout custody is skipped | `daemon/internal/runner/checkout_hardening_test.go` `TestUncontainedRunKeepsCheckoutCustody`; `receipt_test.go` |
+
+For which file owns the process and lease lifecycles, see [module-boundaries.md](module-boundaries.md).
 
 ## Tests
 

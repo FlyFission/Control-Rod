@@ -18,6 +18,7 @@
 - [`sqa/`](sqa/): the software quality assurance package for Control Rod itself
 - [`patterns/`](patterns/): ideas borrowed from other projects, written under the clean-room rule
 - [`research/`](research/): scripted studies (`second-checker/`, `user-demand-2026-11/`, `outside-perspectives-2026-11/`) with inputs, outputs and digests
+- [`research/architecture-audit-2026-12/`](research/architecture-audit-2026-12/README.md): a code-first architecture, security and simplification audit (issue #127): a request trace, findings, a keep/simplify ledger and a roadmap. A self-check, not an independent review
 - [reading-comfort.md](reading-comfort.md): type, contrast and live-output rules for the web app, and where tests keep them
 
 ## Running and operating it
@@ -25,6 +26,7 @@
 - [owner-pilot.md](owner-pilot.md): the owner's step-by-step run, including recovery
 - [guided-preparation.md](guided-preparation.md): from a rough request to a pinned release and criterion-based acceptance
 - [daemon.md](daemon.md): the run daemon
+- [module-boundaries.md](module-boundaries.md): who owns the worktree, process and lease lifecycles in the API repository module and the daemon
 - [test-database.md](test-database.md): how the API tests find or build PostgreSQL 17
 - [preparation-recovery.md](preparation-recovery.md): backup and restore
 - [`commands/`](commands/): command inventory and database roles
@@ -40,6 +42,7 @@ Design specifications and implementation plans live in [`superpowers/specs/`](su
 - [Guided preparation](superpowers/specs/2026-10-22-guided-preparation-design.md)
 - [Plan approval in runs](superpowers/specs/2026-11-18-plan-approval-design.md): a planning run, a signed plan, then a work run bound to it (proposed)
 - [Multi-provider agents design plan](plan/multi-provider-design-plan.md) and the [handoff](plan/HANDOFF.md) for the work that follows it
+- [Orchestration: a decision for the owner](plan/2026-12-orchestration-decision.md): human-scheduled council or autonomous coordinator, with the evidence from the dependency tests and the [walkthrough](orchestration-walkthrough.md) (proposed)
 - [Role casting](superpowers/specs/2026-11-16-role-casting-design.md): domain agents per role in both modes, the signed casting sheet that picks each role's model, and the trials that earn a cast (draft; [ADR 0023](adr/0023-role-casting.md) proposed)
 - [Board redesign](superpowers/specs/2026-11-06-board-redesign-design.md), implemented slice by slice from its [plan](superpowers/plans/2026-11-06-board-redesign.md)
 - [Program gap analysis](superpowers/specs/2026-11-08-program-gap-analysis.md): SWOT and ranked end-user and program gaps against the agent-board field, with the roadmap after the board slices

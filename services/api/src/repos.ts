@@ -1,5 +1,19 @@
 import { execFile } from "node:child_process";
-import { expandTyped, firstAvailableRepoFolder, namedFolderHolding, relativeWithin } from "./repo-folders.js";
+import { namedFolderHolding } from "./repo-folders.js";
+import { HOST_GIT_ARGS, getOriginRemoteUrl, gh, git, gitWithBytes, hostGitEnv, pairsToGitConfigEnv } from "./repo-git.js";
+import {
+  SAFE_OWNER_REPO,
+  assertValidBranch,
+  canonicalPathOrResolve,
+  defaultWorkspaceRoot,
+  expandHomePath,
+  isContainedIn,
+  isSafeRepoIdentifier,
+  isWithinOrEqual,
+  parseGithubOwnerRepoFromUrl,
+  resolveSafeWorkspaceRoot,
+  resolveWithoutSymlinks,
+} from "./repo-paths.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -12,14 +26,11 @@ import {
   readFileSync,
   readlinkSync,
   readSync,
-  realpathSync,
-  mkdtempSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { freezeWorkspace } from "./outfall.js";
@@ -52,70 +63,10 @@ export interface GithubRepoInfo {
   updated_at: string;
 }
 
-const SAFE_OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-const SAFE_LOCAL_NAME = /^[A-Za-z0-9._-]+$/;
-const SAFE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
-
-const SAFE_GIT_ENV_VARS = new Set([
-  "GIT_CONFIG_GLOBAL",
-  "GIT_CONFIG_SYSTEM",
-  "GIT_CONFIG_NOSYSTEM",
-  "GIT_SSH_VARIANT",
-  "GIT_TERMINAL_PROMPT",
-  "GIT_SSL_CAINFO",
-  "GIT_SSL_CAPATH",
-  "GIT_ALLOW_PROTOCOL",
-  "GIT_HTTP_USER_AGENT",
-  "GIT_CEILING_DIRECTORIES",
-  "GIT_TEST_ASSUME_DIFFERENT_OWNER",
-]);
-
-const HOST_GIT_CONFIG_PAIRS: ReadonlyArray<readonly [string, string]> = [
-  ["core.hooksPath", "/dev/null"],
-  ["core.fsmonitor", "false"],
-  ["core.sshCommand", "ssh -o BatchMode=yes"],
-  ["core.askPass", ""],
-  ["credential.helper", ""],
-  ["core.pager", "cat"],
-  ["protocol.ext.allow", "never"],
-  ["protocol.file.allow", "user"],
-  ["submodule.recurse", "false"],
-  ["fetch.recurseSubmodules", "false"],
-  ["merge.verifySignatures", "false"],
-  ["commit.gpgsign", "false"],
-  ["tag.gpgsign", "false"],
-  ["remote.origin.uploadpack", "git-upload-pack"],
-  ["remote.origin.receivepack", "git-receive-pack"],
-  ["remote.origin.proxy", ""],
-];
-
-/**
- * Hardcoded git `-c` overrides passed to host `git` invocations so untrusted repository configs
- * cannot enable hooks, fsmonitor daemons, external protocols, submodules, or commit signing.
- */
-export const HOST_GIT_ARGS: readonly string[] = HOST_GIT_CONFIG_PAIRS.flatMap(([k, v]) => ["-c", `${k}=${v}`]);
-
-const GH_NETWORK_ALLOWLIST_PAIRS: ReadonlyArray<readonly [string, string]> = [
-  ["protocol.allow", "never"],
-  ["protocol.http.allow", "always"],
-  ["protocol.https.allow", "always"],
-  ["protocol.ssh.allow", "always"],
-  ["protocol.git.allow", "always"],
-];
 
 /** The local folder name a repository lives in: the name part of a GitHub `owner/name` (without `.git`), or the folder name itself. */
 export function localRepoName(repo: string): string {
   return SAFE_OWNER_REPO.test(repo) ? repo.split("/")[1]!.replace(/\.git$/i, "") : repo;
-}
-
-/** Validates a GitHub `owner/name` or local repository folder identifier. */
-export function isSafeRepoIdentifier(repo: string): boolean {
-  if (!repo) return false;
-  if (!SAFE_OWNER_REPO.test(repo) && !SAFE_LOCAL_NAME.test(repo)) return false;
-  const segments = repo.split("/");
-  return segments.every(
-    (seg) => seg.length > 0 && seg !== "." && seg !== ".." && !seg.startsWith(".") && !seg.startsWith("-"),
-  );
 }
 
 /** Checks path existence with lstat so dangling symlinks still report as existing. */
@@ -128,91 +79,6 @@ export function pathExistsAny(p: string): boolean {
   }
 }
 
-function canonicalPathOrResolve(p: string): string {
-  try {
-    return realpathSync(p);
-  } catch {
-    return resolve(p);
-  }
-}
-
-function isWithinOrEqual(base: string, target: string): string | null {
-  const rel = relative(base, target);
-  if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) {
-    return rel;
-  }
-  return null;
-}
-
-/**
- * Resolves `targetPath` without traversing symlinks. When `ceilingBase` is provided, `ceilingBase`
- * is canonicalized first and only segments below it are checked for symlinks so symlinked system
- * ancestors above `$HOME` or the workspace root (e.g. `/var -> /private/var`) do not cause false refusals.
- */
-export function resolveWithoutSymlinks(targetPath: string, ceilingBase?: string): string {
-  const rawTarget = resolve(targetPath);
-  let startDir: string;
-  let relToWalk: string;
-  let canonicalTarget: string;
-
-  if (ceilingBase !== undefined) {
-    const rawCeiling = resolve(ceilingBase);
-    startDir = canonicalPathOrResolve(rawCeiling);
-    const canonicalRel = isWithinOrEqual(startDir, rawTarget);
-    if (canonicalRel !== null) {
-      relToWalk = canonicalRel;
-      canonicalTarget = rawTarget;
-    } else {
-      const lexicalRel = isWithinOrEqual(rawCeiling, rawTarget);
-      if (lexicalRel === null) {
-        throw new Refusal(400, "invalid-workspace-root", `Path must stay inside ${startDir}`);
-      }
-      relToWalk = lexicalRel;
-      canonicalTarget = lexicalRel ? join(startDir, lexicalRel) : startDir;
-    }
-  } else {
-    startDir = parse(rawTarget).root;
-    relToWalk = rawTarget.slice(startDir.length);
-    canonicalTarget = rawTarget;
-  }
-
-  const parts = relToWalk ? relToWalk.split(sep).filter(Boolean) : [];
-  let cur = startDir;
-
-  for (const part of parts) {
-    cur = join(cur, part);
-    let st;
-    try {
-      st = lstatSync(cur);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR") {
-        break;
-      }
-      throw err;
-    }
-    if (st.isSymbolicLink()) {
-      throw new Refusal(400, "invalid-workspace-root", `Workspace path must not traverse symbolic links: ${cur}`);
-    }
-  }
-
-  return existsSync(canonicalTarget) ? realpathSync(canonicalTarget) : canonicalTarget;
-}
-
-/** Returns true iff `targetPath` is strictly inside `parentDir` without traversing symlinks. */
-export function isContainedIn(parentDir: string, targetPath: string): boolean {
-  const parent = canonicalPathOrResolve(parentDir);
-  const rawParent = resolve(parentDir);
-  const rawTarget = resolve(targetPath);
-  const inCanonical = isWithinOrEqual(parent, rawTarget);
-  const inLexical = isWithinOrEqual(rawParent, rawTarget);
-  if (!inCanonical && !inLexical) {
-    return false;
-  }
-  const target = resolveWithoutSymlinks(targetPath, parentDir);
-  const rel = relative(parent, target);
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
-}
 
 function assertContainedIn(
   root: string,
@@ -236,21 +102,6 @@ function ensureDirectorySafe(dir: string, label = "Directory"): void {
   }
 }
 
-/**
- * Default workspace root: the first Repo folder the owner named that can be read, else
- * (`CONTROLROD_WORKSPACE_ROOT` or `~/projects`), resolving `$HOME`
- * canonically when it exists so symlinked ancestors above `$HOME` do not break containment checks.
- */
-export function defaultWorkspaceRoot(): string {
-  const named = firstAvailableRepoFolder();
-  if (named) return named;
-  const home = canonicalPathOrResolve(homedir());
-  const envRoot = process.env.CONTROLROD_WORKSPACE_ROOT?.trim();
-  if (!envRoot) {
-    return join(home, "projects");
-  }
-  return resolve(envRoot.replace(/^~(?=\/|$)/, home));
-}
 
 function asBodyRecord(rawBody: unknown): Record<string, unknown> {
   if (rawBody !== null && typeof rawBody === "object" && !Array.isArray(rawBody)) {
@@ -259,172 +110,6 @@ function asBodyRecord(rawBody: unknown): Record<string, unknown> {
   return {};
 }
 
-function expandHomePath(rawPath: string, home: string): string | null {
-  const trimmed = rawPath.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith("~")) {
-    if (trimmed !== "~" && !trimmed.startsWith("~/")) return null;
-    return trimmed.replace(/^~(?=\/|$)/, home);
-  }
-  return trimmed;
-}
-
-/**
- * Ensures user-supplied `workspace_root` (and `CONTROLROD_WORKSPACE_ROOT`, which must point to a
- * non-dot folder inside `$HOME`) stays strictly within a non-dot directory under `$HOME`.
- */
-export function resolveSafeWorkspaceRoot(requested?: unknown): string {
-  if (requested !== undefined && typeof requested !== "string") {
-    throw new Refusal(400, "invalid-workspace-root", "Workspace root must be a string.");
-  }
-  const rawHome = homedir();
-  const home = canonicalPathOrResolve(rawHome);
-  const raw = requested?.trim();
-  let expanded: string;
-  if (raw) {
-    const homeExpanded = expandHomePath(raw, home);
-    if (!homeExpanded) {
-      throw new Refusal(400, "invalid-workspace-root", "Workspace root must be a folder inside your home directory or one of your Repo folders. Add the folder under Repo folders in Setup.");
-    }
-    expanded = homeExpanded;
-  } else {
-    expanded = defaultWorkspaceRoot();
-  }
-  let candidate: string;
-  try {
-    candidate = resolveWithoutSymlinks(expanded, rawHome);
-  } catch (err) {
-    const inFolder = resolveInNamedFolder(expanded);
-    if (inFolder !== null) return inFolder;
-    throw err;
-  }
-  const rel = relative(home, candidate);
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
-    const inFolder = resolveInNamedFolder(expanded);
-    if (inFolder !== null) return inFolder;
-    throw new Refusal(400, "invalid-workspace-root", `Workspace root must be inside a folder under ${home} or one of your Repo folders. Add the folder under Repo folders in Setup.`);
-  }
-  const firstSegment = rel.split(sep)[0];
-  if (!firstSegment || firstSegment.startsWith(".")) {
-    throw new Refusal(
-      400,
-      "invalid-workspace-root",
-      "Workspace root cannot point to a hidden dot-folder under home.",
-    );
-  }
-  return candidate;
-}
-
-/**
- * A path inside a Repo folder the owner named, as its real path, or null when it is in none. The
- * folder may be given by its real path or the way the owner typed it (`~/dev/repos` linking to a
- * drive); below the folder no symbolic link is followed, so a link that leaves it is refused.
- */
-function resolveInNamedFolder(expanded: string): string | null {
-  const target = resolve(expanded);
-  const folder = namedFolderHolding(target);
-  if (!folder) return null;
-  const rel = relativeWithin(folder.real, target) ?? relativeWithin(expandTyped(folder.typed), target) ?? "";
-  if (rel.split(sep).some((seg) => seg.startsWith("."))) {
-    throw new Refusal(400, "invalid-workspace-root", "Workspace root cannot point to a hidden dot-folder.");
-  }
-  return resolveWithoutSymlinks(join(folder.real, rel), folder.real);
-}
-
-/** A workspace root as written, with ~ expanded and no safety checks: where a project looks even when that place is not allowed right now (for example an unplugged drive). */
-export function unresolvedWorkspaceRoot(requested?: string): string {
-  const raw = requested?.trim();
-  if (!raw) return defaultWorkspaceRoot();
-  return expandHomePath(raw, canonicalPathOrResolve(homedir())) ?? raw;
-}
-
-function normalizeGithubOwnerRepoPath(rawPath: string): string | null {
-  const parts = rawPath.split("/");
-  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
-  const owner = parts[0];
-  const name = parts[1].replace(/\.git$/i, "");
-  if (!owner || !name) return null;
-  const normalized = `${owner}/${name}`;
-  return isSafeRepoIdentifier(normalized) ? normalized.toLowerCase() : null;
-}
-
-/** Parses a strict GitHub HTTPS/SSH/SCP remote URL into lowercase `owner/name`, or `null`. */
-export function parseGithubOwnerRepoFromUrl(rawUrl: string): string | null {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
-
-  const scpMatch = /^git@(github\.com|ssh\.github\.com):(.+)$/i.exec(trimmed);
-  if (scpMatch) {
-    const rawPath = scpMatch[2]!;
-    if (rawPath.startsWith("/")) return null;
-    return normalizeGithubOwnerRepoPath(rawPath.replace(/\/+$/, ""));
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "ssh:") return null;
-  const host = parsed.hostname.toLowerCase();
-  if (host !== "github.com" && host !== "ssh.github.com") return null;
-  if (parsed.search || parsed.hash) return null;
-
-  return normalizeGithubOwnerRepoPath(parsed.pathname.replace(/^\/+|\/+$/g, ""));
-}
-
-/**
- * Builds a sanitized environment for host `git` / `gh` calls by stripping unsafe `GIT_*`
- * overrides (e.g. `GIT_DIR`, `GIT_INDEX_FILE`), disabling interactive prompts, and setting
- * `GIT_CEILING_DIRECTORIES` so git never walks up into `$HOME` or `workspaceRoot`.
- */
-export function hostGitEnv(
-  ceilingDirOrExtra?: string | Record<string, string>,
-  extraEnv?: Record<string, string>,
-): NodeJS.ProcessEnv {
-  const ceilingDir = typeof ceilingDirOrExtra === "string" ? ceilingDirOrExtra : undefined;
-  const mergedExtra =
-    typeof ceilingDirOrExtra === "object" && ceilingDirOrExtra !== null ? ceilingDirOrExtra : extraEnv;
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined) continue;
-    if (key.startsWith("GIT_") && !SAFE_GIT_ENV_VARS.has(key)) continue;
-    env[key] = value;
-  }
-  delete env.SSH_ASKPASS;
-  env.SSH_ASKPASS_REQUIRE = "never";
-  env.GIT_TERMINAL_PROMPT = "0";
-  env.GIT_CEILING_DIRECTORIES = ceilingDir ?? defaultWorkspaceRoot();
-  if (mergedExtra) {
-    for (const [k, v] of Object.entries(mergedExtra)) {
-      env[k] = v;
-    }
-  }
-  return env;
-}
-
-function pairsToGitConfigEnv(pairs: ReadonlyArray<readonly [string, string]>): Record<string, string> {
-  const env: Record<string, string> = {
-    GIT_CONFIG_COUNT: String(pairs.length),
-  };
-  pairs.forEach(([key, value], index) => {
-    env[`GIT_CONFIG_KEY_${index}`] = key;
-    env[`GIT_CONFIG_VALUE_${index}`] = value;
-  });
-  return env;
-}
-
-/**
- * Injects transient `GIT_CONFIG_COUNT`/`KEY_i`/`VALUE_i` environment pairs so subprocesses like
- * `gh repo clone` inherit hardened git config without mutating the cloned repository's `.git/config`.
- */
-export function gitConfigEnv(
-  pairs: ReadonlyArray<readonly [string, string]>,
-  baseEnv: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-  return { ...baseEnv, ...pairsToGitConfigEnv(pairs) };
-}
 
 const CRLF_DISABLE_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["core.autocrlf", "false"],
@@ -484,94 +169,10 @@ async function filterDisableEnv(
   return pairsToGitConfigEnv(pairs);
 }
 
-function assertValidBranch(branch: string, label = "branch"): string {
-  const b = branch.trim();
-  if (!SAFE_BRANCH.test(b) || b.includes("..") || b.endsWith("/") || b.endsWith(".lock")) {
-    throw new Refusal(400, "invalid-branch", `Invalid ${label} name: ${branch}`);
-  }
-  return b;
-}
-
 function safeSlug(branch: string): string {
   return branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "work";
 }
 
-/** The most text one git or gh call may print. Past it the call stops and gives a plain refusal. */
-const GIT_OUTPUT_LIMIT = 16 * 1024 * 1024;
-
-interface GitOptions {
-  cwd?: string | undefined;
-  timeout?: number | undefined;
-  workspaceRoot?: string | undefined;
-  extraEnv?: Record<string, string> | undefined;
-}
-
-async function git(args: string[], options: GitOptions = {}): Promise<string> {
-  const { cwd, timeout = 25_000, workspaceRoot, extraEnv } = options;
-  const ceilingDir = workspaceRoot ?? defaultWorkspaceRoot();
-  const { stdout } = await execFileAsync("git", [...HOST_GIT_ARGS, ...args], {
-    ...(cwd ? { cwd } : {}),
-    timeout,
-    maxBuffer: GIT_OUTPUT_LIMIT,
-    env: hostGitEnv(ceilingDir, extraEnv),
-  });
-  return stdout.trim();
-}
-
-async function gitWithBytes(args: string[], options: GitOptions & { input?: Buffer } = {}): Promise<Buffer> {
-  const { cwd, timeout = 25_000, workspaceRoot, extraEnv, input } = options;
-  const ceilingDir = workspaceRoot ?? defaultWorkspaceRoot();
-  return new Promise<Buffer>((resolvePromise, rejectPromise) => {
-    const child = execFile(
-      "git",
-      [...HOST_GIT_ARGS, ...args],
-      {
-        ...(cwd ? { cwd } : {}),
-        timeout,
-        encoding: "buffer",
-        maxBuffer: 32 * 1024 * 1024,
-        env: hostGitEnv(ceilingDir, extraEnv),
-      },
-      (err, stdout) => {
-        if (err) rejectPromise(err);
-        else resolvePromise(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout));
-      },
-    );
-    if (input !== undefined) {
-      child.stdin?.end(input);
-    } else {
-      child.stdin?.end();
-    }
-  });
-}
-
-interface GhOptions {
-  timeout?: number | undefined;
-  extraConfigPairs?: ReadonlyArray<readonly [string, string]> | undefined;
-  ceilingDir?: string | undefined;
-  /** Pins gh to this host, whatever GH_HOST says. */
-  host?: string | undefined;
-}
-
-async function gh(args: string[], options: GhOptions = {}): Promise<string> {
-  const { timeout = 10_000, extraConfigPairs = [], ceilingDir, host } = options;
-  const env = gitConfigEnv(
-    [...HOST_GIT_CONFIG_PAIRS, ...GH_NETWORK_ALLOWLIST_PAIRS, ...extraConfigPairs],
-    hostGitEnv(ceilingDir),
-  );
-  if (host) {
-    env.GH_HOST = host;
-    delete env.GH_REPO;
-    delete env.GH_ENTERPRISE_TOKEN;
-    delete env.GITHUB_ENTERPRISE_TOKEN;
-  }
-  const { stdout } = await execFileAsync("gh", args, { timeout, maxBuffer: GIT_OUTPUT_LIMIT, env });
-  return stdout.trim();
-}
-
-async function getOriginRemoteUrl(cwd: string, workspaceRoot: string): Promise<string> {
-  return git(["remote", "get-url", "origin"], { cwd, workspaceRoot }).catch(() => "");
-}
 
 function assertDirectoryOrMissing(dir: string, label = "Directory"): void {
   if (pathExistsAny(dir) && !lstatSync(dir).isDirectory()) {
@@ -1584,6 +1185,8 @@ interface MaterializeContext {
   mode: WorkspaceMode;
   workspaceRoot: string;
   baseCloneDir: string;
+  /** The checkouts runs hold now; a stale registration at one of them is not repaired. */
+  held?: () => Promise<HeldCheckout[]>;
 }
 
 function parseMaterializeRequest(rawBody: unknown): MaterializeContext {
@@ -1756,27 +1359,105 @@ async function materializeBranch(ctx: MaterializeContext): Promise<string> {
   return ctx.baseCloneDir;
 }
 
-async function materializeWorktree(ctx: MaterializeContext): Promise<string> {
-  await ensureBaseClone(ctx);
-  const originUrl = await getOriginRemoteUrl(ctx.baseCloneDir, ctx.workspaceRoot);
-  if (originUrl) {
-    await git(["fetch", "--prune", "origin"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+/**
+ * A worktree folder deleted by hand stays registered with Git, and Git then refuses to add it again.
+ * The folder is known to be missing here, so only that one registration is removed. Other worktrees
+ * are left as they are, and a locked registration is refused, never removed.
+ */
+export async function clearStaleWorktreeRegistration(
+  ctx: MaterializeContext,
+  targetDir: string,
+  /** Test seam for the second look at the folder, right before removal. */
+  exists: (p: string) => boolean = pathExistsAny,
+): Promise<void> {
+  const listing = await git(["worktree", "list", "--porcelain"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+  // The folder is gone, so resolve its parent and re-join the last part (/var vs /private/var, linked roots).
+  const canonical = (p: string) => join(canonicalPathOrResolve(dirname(p)), basename(p));
+  const wanted = canonical(targetDir);
+  // Git quotes unusual paths in porcelain output, so such a path does not match here and the call
+  // falls through to Git's own error. Nothing is removed in that case.
+  const entry = listing.split(/\n\s*\n/).find((block) => {
+    const first = block.split("\n")[0] ?? "";
+    return first.startsWith("worktree ") && canonical(first.slice("worktree ".length)) === wanted;
+  });
+  if (!entry) return;
+  if (/^locked/m.test(entry)) {
+    throw new Refusal(
+      409,
+      "workspace-exists",
+      `Git has ${targetDir} registered as a locked worktree whose folder is gone. Unlock it with "git worktree unlock", or use another branch name.`,
+    );
   }
-
-  const worktreesRoot = join(ctx.workspaceRoot, ".worktrees", ctx.repoName);
-  assertContainedIn(ctx.workspaceRoot, worktreesRoot, "Worktree directory must stay inside workspace root.");
-  const targetDir = join(worktreesRoot, safeSlug(ctx.branch));
-  assertContainedIn(ctx.workspaceRoot, targetDir, "Worktree target must stay inside workspace root.");
-  if (pathExistsAny(targetDir)) {
+  if (!/^prunable/m.test(entry)) return;
+  // A queued or running run is bound to this path: its checkout is not repaired under it.
+  if (ctx.held) {
+    const target = canonical(targetDir);
+    const holder = (await ctx.held()).find((h) => isWithinOrEqual(target, canonicalPathOrResolve(h.path)) !== null);
+    if (holder) {
+      throw new Refusal(
+        409,
+        "worktree-in-use",
+        `Run ${holder.run} is working in this checkout, so its stale Git registration was not repaired. Wait for the run to finish, or stop it, then try again.`,
+      );
+    }
+  }
+  // Branch names that differ only in symbols share one folder; never clear another branch's entry.
+  const held = /^branch refs\/heads\/(.+)$/m.exec(entry)?.[1];
+  if (held !== ctx.branch) {
+    throw new Refusal(
+      409,
+      "workspace-exists",
+      held
+        ? `The folder ${targetDir} already holds branch ${held}. Branch names that differ only in symbols share one folder. Use another branch name, or remove that checkout first.`
+        : `The folder ${targetDir} is registered with Git as a worktree that is not on ${ctx.branch}. Move it away, or use another branch name.`,
+    );
+  }
+  // Checked again right before removing: the folder may have come back since the first check.
+  if (exists(targetDir)) {
     throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
   }
-  ensureDirectorySafe(worktreesRoot, "Worktree directory");
+  await git(["worktree", "remove", targetDir], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+}
 
-  await checkoutOrCreateBranch(ctx.baseCloneDir, ctx.branch, ctx.workspaceRoot, {
-    baseBranch: ctx.baseBranch,
-    worktreeTargetDir: targetDir,
+/** Worktree creation runs one at a time per base clone, so a stale-entry repair never meets another request's add. */
+const worktreeQueues = new Map<string, Promise<unknown>>();
+
+async function serializedPerBaseClone<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const previous = worktreeQueues.get(key) ?? Promise.resolve();
+  const run = previous.then(work, work);
+  const tail = run.catch(() => undefined);
+  worktreeQueues.set(key, tail);
+  try {
+    return await run;
+  } finally {
+    if (worktreeQueues.get(key) === tail) worktreeQueues.delete(key);
+  }
+}
+
+async function materializeWorktree(ctx: MaterializeContext): Promise<string> {
+  await ensureBaseClone(ctx);
+  return serializedPerBaseClone(canonicalPathOrResolve(ctx.baseCloneDir), async () => {
+    const originUrl = await getOriginRemoteUrl(ctx.baseCloneDir, ctx.workspaceRoot);
+    if (originUrl) {
+      await git(["fetch", "--prune", "origin"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+    }
+
+    const worktreesRoot = join(ctx.workspaceRoot, ".worktrees", ctx.repoName);
+    assertContainedIn(ctx.workspaceRoot, worktreesRoot, "Worktree directory must stay inside workspace root.");
+    const targetDir = join(worktreesRoot, safeSlug(ctx.branch));
+    assertContainedIn(ctx.workspaceRoot, targetDir, "Worktree target must stay inside workspace root.");
+    if (pathExistsAny(targetDir)) {
+      throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
+    }
+    ensureDirectorySafe(worktreesRoot, "Worktree directory");
+    await clearStaleWorktreeRegistration(ctx, targetDir);
+
+    await checkoutOrCreateBranch(ctx.baseCloneDir, ctx.branch, ctx.workspaceRoot, {
+      baseBranch: ctx.baseBranch,
+      worktreeTargetDir: targetDir,
+    });
+    return targetDir;
   });
-  return targetDir;
 }
 
 /**
@@ -1827,8 +1508,9 @@ function parseRepoSnapshotRequest(rawBody: unknown): {
 }
 
 /** Prepares a repository checkout (usually a worktree on a new branch) from a /repos/materialize body. */
-export async function materializeCheckout(body: unknown) {
+export async function materializeCheckout(body: unknown, held?: () => Promise<HeldCheckout[]>) {
   const ctx = parseMaterializeRequest(body);
+  if (held) ctx.held = held;
   ensureDirectorySafe(ctx.workspaceRoot, "Workspace root");
   assertContainedIn(ctx.workspaceRoot, ctx.baseCloneDir, "Repository path must stay inside workspace root.");
 
@@ -1888,7 +1570,7 @@ export function repoRoutes(
     };
   }>("/repos/materialize", async (req) => {
     await person(req);
-    return materializeCheckout(req.body);
+    return materializeCheckout(req.body, held);
   });
 
   app.post<{
@@ -1955,229 +1637,4 @@ export function repoRoutes(
       return { ok: true, ...result };
     });
   });
-}
-
-/** What publishing an accepted card's checkout did. */
-/**
- * The state and check rollup of a pull request on github.com, read-only, as gh prints them. Only a
- * plain https://github.com/<owner>/<repo>/pull/<n> link is read; anything else is refused.
- */
-export async function readPullRequestFacts(url: string, timeout = 8_000): Promise<string> {
-  const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/[1-9][0-9]*$/.exec(url);
-  if (!m || /^\.+$/.test(m[1]!) || /^\.+$/.test(m[2]!)) throw new Error("not a GitHub pull request link");
-  return gh(["pr", "view", url, "--json", "state,statusCheckRollup,mergeable"], { timeout, host: "github.com" });
-}
-
-/** The commit GitHub currently has as this pull request's head. Read-only. Not the status token. */
-export async function readPullRequestHead(url: string, timeout = 8_000): Promise<string | null> {
-  const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/[1-9][0-9]*$/.exec(url);
-  if (!m || /^\.+$/.test(m[1]!) || /^\.+$/.test(m[2]!)) return null;
-  const raw = await gh(["pr", "view", url, "--json", "headRefOid"], { timeout, host: "github.com" });
-  const parsed: unknown = JSON.parse(raw);
-  if (!parsed || typeof parsed !== "object" || !("headRefOid" in parsed)) return null;
-  const sha = parsed.headRefOid;
-  return typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
-}
-
-/** `gh pr list --head` takes a branch name. `owner:branch` is unsupported and returns nothing. */
-export function existingPullRequestListArgs(owner: string, repo: string, branch: string): string[] {
-  return ["pr", "list", "--repo", `${owner}/${repo}`, "--head", branch, "--state", "open", "--json", "url,headRefOid,isCrossRepository,headRefName,headRepositoryOwner"];
-}
-
-/**
- * The one open pull request already on this branch, if a second read of its head matches the list.
- * This is the binding for a card that has not been accepted, so Control Rod has not opened one.
- */
-export async function findVerifiedPullRequest(owner: string, repo: string, branch: string): Promise<{ url: string; head: string } | null> {
-  if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) return null;
-  if (!branch || branch.startsWith("-") || branch.includes("..")) return null;
-  let raw: string;
-  try {
-    raw = await gh(existingPullRequestListArgs(owner, repo, branch), { timeout: 8_000, host: "github.com" });
-  } catch {
-    return null;
-  }
-  const parsed: unknown = JSON.parse(raw);
-  if (!Array.isArray(parsed)) return null;
-  const matches: { url: string; head: string }[] = [];
-  for (const item of parsed) {
-    if (!item || typeof item !== "object") continue;
-    if (!("url" in item) || !("headRefOid" in item) || !("headRefName" in item)) continue;
-    const url = item.url;
-    const listed = item.headRefOid;
-    const ref = item.headRefName;
-    if (typeof url !== "string" || typeof listed !== "string" || typeof ref !== "string") continue;
-    if (ref !== branch) continue;
-    if ("isCrossRepository" in item && item.isCrossRepository === true) continue;
-    const ownerField = "headRepositoryOwner" in item ? item.headRepositoryOwner : undefined;
-    const login = ownerField && typeof ownerField === "object" && "login" in ownerField ? ownerField.login : "";
-    if (typeof login === "string" && login !== "" && login.toLowerCase() !== owner.toLowerCase()) continue;
-    const verified = await readPullRequestHead(url);
-    if (verified === listed) matches.push({ url, head: verified });
-  }
-  return matches.length === 1 ? matches[0]! : null;
-}
-
-export type PublishResult =
-  | { opened: true; url: string; branch: string; head: string; reused: boolean }
-  | { opened: false; reason: "not-github" | "no-changes" | "failed" | "lane"; detail: string };
-
-/** What goes out: exactly the accepted work, built from recorded inputs, never from the live tree. */
-export interface PublishInput {
-  /** owner/name on github.com. */
-  repo: string;
-  /** The workspace root and the bound linked worktree, used only to find the repository. */
-  root: string;
-  path: string;
-  /** The commit the card was bound to, and the commit the accepted author run ended on (same or a descendant). */
-  boundHead: string;
-  finalHead: string;
-  /** The accepted patch output, applied on finalHead in a private index; null when the author committed instead. */
-  patch: Buffer | null;
-  /** A branch only this package revision publishes to, e.g. controlrod/WP-12-r0. */
-  publishBranch: string;
-  title: string;
-  body: string;
-  /** When the work was accepted (ISO time). The commit carries it, so a retry rebuilds the same commit. */
-  acceptedAt: string;
-  /** Asked right before anything leaves: may this work still go out (its lane)? */
-  stillAllowed: () => Promise<boolean>;
-  /** Epoch ms after which nothing new is sent: the attempt's claim (the lane barrier) may have run out. */
-  deadline?: number;
-}
-
-/** Any path inside one of Control Rod's reserved run folders. */
-const RUN_DIR_PATH = /(^|\/)\.controlrod-run-[^/]*(\/|$)/i;
-
-/**
- * Opens a draft pull request for accepted work.
- *
- * What may leave the machine is one commit (the bound commit plus the accepted patch, the
- * deliverable the checker reviewed), to one branch of its own, on one repository on github.com.
- * Nothing about the checkout may change that, so the checkout is used only as a store of objects:
- * the commit is built and pushed from an empty scratch repository made here, with no config of the
- * user's, the system's or the checkout's, no hooks, no remotes, and the target given as a URL. The
- * bound commit must already be in the default branch's history on GitHub, so the pull request holds
- * exactly the one checked commit; the commit has a fixed identity and the accept time, so a retry
- * rebuilds the very same commit. The pull request is a draft against the default branch, so the
- * owner's merge stays the check-in. The caller holds the lane barrier (see publishAccepted);
- * `stillAllowed` is asked again before the push and before the pull request, and `deadline` stops
- * a slow attempt before it sends anything once its claim could have run out.
- */
-export async function publishCheckout(input: PublishInput, testing: { pushUrl?: string; onBase?: (oid: string, base: string) => Promise<boolean>; defaultBranch?: string } = {}): Promise<PublishResult> {
-  const branch = assertValidBranch(input.publishBranch);
-  const root = resolveSafeWorkspaceRoot(input.root);
-  const path = resolveWithoutSymlinks(input.path);
-  if (path === root || !isContainedIn(root, path)) return { opened: false, reason: "failed", detail: "The checkout is not inside its workspace root." };
-  // A project bound to a local clone names the clone, not owner/name. When the clone's origin is on
-  // GitHub, that is the repository the pull request goes to (most projects are made this way).
-  let repo = input.repo;
-  if (!SAFE_OWNER_REPO.test(repo)) repo = parseGithubOwnerRepoFromUrl(await getOriginRemoteUrl(path, root)) ?? "";
-  if (!SAFE_OWNER_REPO.test(repo)) return { opened: false, reason: "not-github", detail: "Only a GitHub repository gets a pull request; the work stays on its local branch." };
-  if (!/^[0-9a-f]{40,64}$/.test(input.boundHead) || !/^[0-9a-f]{40,64}$/.test(input.finalHead)) return { opened: false, reason: "failed", detail: "The recorded commits are not commit ids." };
-  if (input.finalHead !== input.boundHead) return { opened: false, reason: "failed", detail: "The author committed on the branch, and the check reviewed only the patch, so nothing was pushed. Open the pull request yourself after reviewing those commits." };
-  if (!input.patch || input.patch.length === 0) return { opened: false, reason: "no-changes", detail: "The accepted work has no patch for the repository, so there is nothing to open a pull request for." };
-  const owner = repo.replace(/\.git$/i, "");
-  const when = new Date(input.acceptedAt);
-  if (Number.isNaN(when.getTime())) return { opened: false, reason: "failed", detail: "The accept decision has no usable time." };
-  const late = () => input.deadline !== undefined && Date.now() > input.deadline;
-  const scratch = mkdtempSyncSafe();
-  try {
-    // The checkout's object store, and nothing else of it.
-    const common = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: path, workspaceRoot: root });
-    const objects = resolveWithoutSymlinks(join(common, "objects"));
-    if (!isContainedIn(root, objects)) return { opened: false, reason: "failed", detail: "The checkout's objects are outside its workspace root." };
-    // An empty repository of our own: no user, system or checkout config, no hooks, no remotes.
-    const repo = join(scratch, "repo.git");
-    const home = join(scratch, "home");
-    mkdirSync(home, { mode: 0o700 });
-    const clean = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_SYSTEM: "/dev/null", GIT_NO_REPLACE_OBJECTS: "1", HOME: home, XDG_CONFIG_HOME: home };
-    await git(["init", "-q", "--bare", repo], { cwd: scratch, workspaceRoot: scratch, extraEnv: clean });
-    writeFileSync(join(repo, "objects", "info", "alternates"), `${objects}\n`, { mode: 0o600 });
-    const index = join(scratch, "index");
-    const patchFile = join(scratch, "accepted.patch");
-    writeFileSync(patchFile, input.patch, { mode: 0o600 });
-    const env = { ...clean, GIT_DIR: repo, GIT_INDEX_FILE: index };
-    const opts = { cwd: scratch, workspaceRoot: scratch, timeout: 60_000, extraEnv: env };
-    // No redirects (a renamed repository must not take the push elsewhere), TLS always verified.
-    const pinned = ["-c", "push.followTags=false", "-c", "push.recurseSubmodules=no", "-c", "push.gpgSign=false", "-c", "http.followRedirects=false", "-c", "http.sslVerify=true"];
-    await git(["cat-file", "-e", `${input.boundHead}^{commit}`], opts);
-    // Build the candidate: the bound commit plus the accepted patch, in a private index.
-    await git(["read-tree", input.boundHead], opts);
-    await git(["apply", "--cached", "--whitespace=nowarn", patchFile], opts);
-    const tree = await git(["write-tree"], opts);
-    if (tree === (await git(["rev-parse", `${input.boundHead}^{tree}`], opts))) return { opened: false, reason: "no-changes", detail: "The accepted patch changes nothing in the repository, so there is nothing to open a pull request for." };
-    // Nothing under a reserved run folder may change, whether added, edited or removed. Paths are
-    // read NUL-separated, never as quoted text.
-    const touched = await git(["diff-tree", "-r", "-z", "--no-renames", "--name-only", input.boundHead, tree], opts);
-    if (touched.split("\0").some((l) => RUN_DIR_PATH.test(l))) return { opened: false, reason: "failed", detail: "The accepted patch touches a .controlrod-run-* folder; nothing was pushed." };
-    // A fixed identity and the accept time make the commit depend only on what was accepted.
-    const date = `${Math.floor(when.getTime() / 1000)} +0000`;
-    const who = {
-      GIT_AUTHOR_NAME: "Control Rod", GIT_AUTHOR_EMAIL: "controlrod@localhost", GIT_AUTHOR_DATE: date,
-      GIT_COMMITTER_NAME: "Control Rod", GIT_COMMITTER_EMAIL: "controlrod@localhost", GIT_COMMITTER_DATE: date,
-    };
-    const head = await git(["commit-tree", tree, "-p", input.boundHead, "-m", input.title.slice(0, 200), "-m", "Accepted in Control Rod."], { ...opts, extraEnv: { ...env, ...who } });
-    const ghOpts = { timeout: 30_000, ceilingDir: root, host: "github.com" };
-    const repoArg = `github.com/${owner}`;
-    const base = testing.defaultBranch ?? (await gh(["repo", "view", repoArg, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"], ghOpts)).trim();
-    assertValidBranch(base, "default branch");
-    // The bound commit must already be in the default branch's history on GitHub (not only in a fork
-    // or on another branch), so the pull request holds exactly the one checked commit.
-    const onBase = testing.onBase ?? (async (oid: string, b: string) => {
-      const status = await gh(["api", `repos/${owner}/compare/${encodeURIComponent(b)}...${oid}`, "--jq", ".status"], ghOpts).catch(() => "");
-      return status.trim() === "identical" || status.trim() === "behind";
-    });
-    if (!(await onBase(input.boundHead, base))) return { opened: false, reason: "failed", detail: `The commit this card started from is not on ${base} on GitHub, so a pull request would carry commits nobody checked. Push or merge the base first.` };
-    const target = testing.pushUrl ?? `https://github.com/${owner}.git`;
-    const cred = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
-    // These git processes run with an empty home of their own, so `gh auth git-credential` cannot
-    // find the person's GitHub sign-in there and the push is refused. The token is read once with
-    // the person's own environment and given only to these git processes and their helper.
-    const token = process.env.GH_TOKEN || (await gh(["auth", "token", "--hostname", "github.com"], ghOpts).catch(() => ""));
-    const pushOpts = token ? { ...opts, extraEnv: { ...env, GH_TOKEN: token } } : opts;
-    // The branch is this package revision's own: absent, or already exactly this commit (a retry).
-    const remote = await git([...pinned, ...cred, "ls-remote", target, `refs/heads/${branch}`], pushOpts);
-    const there = remote.split(/\s+/)[0] ?? "";
-    if (there && there !== head) return { opened: false, reason: "failed", detail: `The branch ${branch} already exists on GitHub with other work; nothing was pushed.` };
-    // Before anything is sent: the lane first, then the deadline, so a slow lane read cannot outlast the claim.
-    const gate = async (what: string): Promise<PublishResult | null> => {
-      if (!(await input.stillAllowed())) return { opened: false, reason: "lane", detail: `The work's lane was raised, so ${what}.` };
-      if (late()) return { opened: false, reason: "failed", detail: `Opening the pull request took too long, so ${what}; it is tried again later.` };
-      return null;
-    };
-    if (!there) {
-      const stop = await gate("nothing was pushed");
-      if (stop) return stop;
-      await git([...pinned, ...cred, "push", "--no-follow-tags", "--no-recurse-submodules", "--no-verify", `--force-with-lease=refs/heads/${branch}:`, target, `${head}:refs/heads/${branch}`], { ...pushOpts, timeout: 90_000 });
-    }
-    // The base may have moved while the push ran: it must still be the default branch, with the bound commit in its history.
-    const baseNow = testing.defaultBranch ?? (await gh(["repo", "view", repoArg, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"], ghOpts)).trim();
-    if (baseNow !== base || !(await onBase(input.boundHead, base))) return { opened: false, reason: "failed", detail: `The default branch changed while the work was pushed, so no pull request was opened; the branch ${branch} is on GitHub. It is tried again later.` };
-    // Only an open draft from this repository's own branch, at exactly this head and base, is this card's.
-    const listing = await gh(["pr", "list", "--repo", repoArg, "--head", branch, "--base", base, "--state", "open", "--json", "url,headRefOid,isDraft,isCrossRepository,headRepositoryOwner,headRefName"], ghOpts);
-    const ownerLogin = owner.split("/")[0]!.toLowerCase();
-    const found = (JSON.parse(listing || "[]") as { url: string; headRefOid: string; isDraft?: boolean; isCrossRepository?: boolean; headRepositoryOwner?: { login?: string }; headRefName?: string }[])
-      .find((p) => p.headRefOid === head && p.isDraft === true && p.isCrossRepository === false && p.headRefName === branch && String(p.headRepositoryOwner?.login ?? "").toLowerCase() === ownerLogin);
-    const stop = await gate(`no pull request was opened (the branch ${branch} is on GitHub; delete it there if it must not stay)`);
-    if (stop) return stop;
-    const url = found?.url ?? (await gh(["pr", "create", "--repo", repoArg, "--head", branch, "--base", base, "--draft", "--title", input.title.slice(0, 250), "--body", input.body.slice(0, 60_000)], ghOpts));
-    const link = url.split("\n").reverse().find((l) => new RegExp(`^https://github\\.com/${owner.replace(/[.]/g, "\\.")}/pull/\\d+$`, "i").test(l.trim()))?.trim();
-    if (!link) return { opened: false, reason: "failed", detail: "gh did not return a pull request link for this repository." };
-    // The receipt is what GitHub holds, not what was asked for: this exact commit, on this base, as a draft from this repository.
-    const pr = JSON.parse(await gh(["pr", "view", link, "--json", "headRefOid,baseRefName,isDraft,isCrossRepository,headRefName"], ghOpts)) as { headRefOid?: string; baseRefName?: string; isDraft?: boolean; isCrossRepository?: boolean; headRefName?: string };
-    if (pr.headRefOid !== head || pr.baseRefName !== base || pr.isDraft !== true || pr.isCrossRepository !== false || pr.headRefName !== branch) {
-      return { opened: false, reason: "failed", detail: `The pull request ${link} does not hold exactly the accepted commit as a draft against ${base}; it is not recorded as this card's.` };
-    }
-    return { opened: true, url: link, branch, head, reused: Boolean(there || found) };
-  } catch (e) {
-    const msg = (e as { stderr?: string }).stderr || (e as Error).message || String(e);
-    return { opened: false, reason: "failed", detail: msg.replace(/\s+/g, " ").trim().slice(0, 400) };
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-}
-
-function mkdtempSyncSafe(): string {
-  return mkdtempSync(join(tmpdir(), "controlrod-publish-"));
 }

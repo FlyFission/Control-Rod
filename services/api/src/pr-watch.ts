@@ -4,7 +4,7 @@
  * back: no title, body or comment from GitHub is read or shown. Change record: pr-watch.
  */
 import type { components } from "./preparation/schema.js";
-import { readPullRequestFacts } from "./repos.js";
+import { readPullRequestFacts } from "./repo-publish.js";
 
 export type PullRequestWatch = components["schemas"]["PullRequestWatch"];
 

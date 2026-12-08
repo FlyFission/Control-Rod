@@ -59,9 +59,9 @@ Issue #121. This page records how tightly `services/api/src/work.ts` is tied to 
 ```json
 {
   "file": "src/work.ts",
-  "lines": 4753,
+  "lines": 4754,
   "bytes": 274790,
-  "importStatements": 52,
+  "importStatements": 53,
   "importedByFiles": 8,
   "cycleCount": 23,
   "cycles": [
@@ -98,8 +98,10 @@ Every number is copied from the two outputs on this page. "Imports" is `importSt
 
 | Measure | Before (`f0e238ba`) | After (`5250bbab`) |
 | --- | --- | --- |
-| Lines in `work.ts` | 4873 | 4753 |
-| Import statements in `work.ts` | 50 | 52 |
+| Lines in `work.ts` | 4873 | 4754 |
+| Import statements in `work.ts` | 50 | 53 |
+
+"After" is measured with `node services/api/tools/coupling-report.mjs` after merging `main` at `69b18424`, which adds one import to `work.ts`; on the branch alone it was 4753 lines and 52 imports.
 | Files that import `work.ts` | 19 | 8 |
 | Allowlisted cycle paths | 29 | 23 |
 

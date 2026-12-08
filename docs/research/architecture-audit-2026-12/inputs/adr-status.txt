@@ -1,0 +1,28 @@
+$ grep -m1 -H '^- Status' docs/adr/*.md
+docs/adr/0000-template.md:- Status: Template
+docs/adr/0003-languages-by-layer.md:- Status: Accepted
+docs/adr/0002-license-and-repos.md:- Status: Accepted
+docs/adr/0001-record-decisions.md:- Status: Accepted
+docs/adr/0004-backend-fastify.md:- Status: Accepted
+docs/adr/0007-workflows-dbos.md:- Status: Accepted; Gate R spike partial, conditions tightened
+docs/adr/0006-postgres-everywhere.md:- Status: Accepted; Gate R spike passed with conditions
+docs/adr/0005-contracts-typespec.md:- Status: Accepted; Gate R spike partial, conditions tightened
+docs/adr/0008-authorization-cedar.md:- Status: Accepted; Gate R spike passed with conditions
+docs/adr/0011-agent-sessions-acp.md:- Status: Accepted; Gate R spike partial, conditions tightened. Amended by ADR 0020 for the MVP
+docs/adr/0010-sandbox-drivers.md:- Status: Accepted
+docs/adr/0009-evidence-format.md:- Status: Accepted; Gate R spike passed with conditions
+docs/adr/0012-run-daemon-go.md:- Status: Accepted; Gate R kernel spike passed with conditions
+docs/adr/0015-modes-rigor-overlays.md:- Status: Accepted
+docs/adr/0014-model-gateway.md:- Status: Accepted
+docs/adr/0013-identity.md:- Status: Accepted
+docs/adr/0016-flows-and-typicals.md:- Status: Accepted
+docs/adr/0019-own-workbench-clean-room.md:- Status: Proposed
+docs/adr/0018-withdrawn.md:- Status: Withdrawn 2026-11-06 by the owner. The number is not reused.
+docs/adr/0017-provider-neutral-fips-boundary.md:- Status: Accepted
+docs/adr/0020-mvp-print-mode-runs.md:- Status: Accepted for the MVP; amends ADR 0011 until ACP sessions land
+docs/adr/0023-role-casting.md:- Status: Proposed (awaiting owner review)
+docs/adr/0022-run-attestation.md:- Status: Proposed (owner direction in the milestone 4 brief; awaiting the signed review)
+docs/adr/0021-native-cli-sandboxes.md:- Status: Proposed and conditional (owner direction 2026-10-30; independent review accepted with conditions; awaiting owner review)
+docs/adr/0024-council-first.md:- Status: Accepted on 2026-11-23. The owner chose these decisions in his project thread on 2026-11-22 and 2026-11-23 (owner decisions table in `.nuclear/changes/council-first-direction/basis.md`), and his recorded yes on pull request #150 is in that record's `Signature` table, as ADR 0001 and the sole-maintainer sign-off in `docs/collaboration.md` require. The kernel and policy parts of decisions 6 and 7 need their own signed changes.
+docs/adr/0025-usage-engine.md:- Status: Accepted on 2026-11-24. The owner approved it on pull request #171; his answer is in the `Signature` table of `.nuclear/changes/control-room-usage/ship.md` (ADR 0001, `docs/collaboration.md#sole-maintainer-sign-off`).
+docs/adr/0025-sole-maintainer-sign-off.md:- Status: Accepted when merged; the sign-off is recorded in `.nuclear/changes/sole-maintainer-review-fixes/ship.md`

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { hashToken } from "../src/auth.js";
 import { DAEMON_TOKEN, ORIGIN, RP_ID, type Harness, startHarness } from "./harness.js";
@@ -13,6 +13,22 @@ describe("built web serving", () => {
   let h: Harness;
   let app: FastifyInstance;
   let dir: string;
+  const extra: FastifyInstance[] = [];
+
+  /** An app on the same fixture web folder with an explicit tile setting (never the process environment). */
+  async function appWithTiles(mapTileUrl: string): Promise<FastifyInstance> {
+    const a = buildApp({
+      db: h.db,
+      root: resolve(fileURLToPath(new URL("../../../", import.meta.url))),
+      auth: { rpID: RP_ID, rpName: "Control Rod", origins: [ORIGIN], daemonTokenHash: hashToken(DAEMON_TOKEN) },
+      webDir: join(dir, "web"),
+      sweepSeconds: 0,
+      mapTileUrl,
+    });
+    await a.ready();
+    extra.push(a);
+    return a;
+  }
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "cr-static-"));
@@ -28,12 +44,14 @@ describe("built web serving", () => {
       auth: { rpID: RP_ID, rpName: "Control Rod", origins: [ORIGIN], daemonTokenHash: hashToken(DAEMON_TOKEN) },
       webDir,
       sweepSeconds: 0,
+      mapTileUrl: "",
     });
     await app.ready();
   }, 120_000);
 
   afterAll(async () => {
     await app?.close();
+    for (const a of extra) await a.close();
     await h?.stop();
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
@@ -54,7 +72,7 @@ describe("built web serving", () => {
       expect(csp, url).toContain("default-src 'self'");
       expect(csp).toContain("script-src 'self'");
       expect(csp).toContain("style-src 'self' 'unsafe-inline'");
-      expect(csp).toContain("img-src 'self' data: blob: https://*.tile.openstreetmap.org");
+      expect(csp).toContain("img-src 'self' data: blob:;");
       expect(csp).toContain("font-src 'self' data:");
       expect(csp).toContain("object-src 'none'");
       expect(csp).toContain("base-uri 'none'");
@@ -64,6 +82,54 @@ describe("built web serving", () => {
     // The static plugin's own answer for the shell carries it too.
     const direct = await app.inject({ url: "/index.html" });
     expect(String(direct.headers["content-security-policy"])).toContain("script-src 'self'");
+  });
+
+  it("allows no outside host and adds no tile meta tag when the tile setting is unset", async () => {
+    for (const url of ["/", "/index.html", "/packages/example"]) {
+      const res = await app.inject({ url, headers: { accept: "text/html" } });
+      expect(res.body, url).not.toContain("controlrod-map-tile-url");
+      expect(String(res.headers["content-security-policy"])).not.toMatch(/https?:\/\//);
+    }
+  });
+
+  it("allows the configured tile origin in img-src and puts the escaped template in a meta tag", async () => {
+    const tiles = await appWithTiles('https://{s}.tiles.example.org/{z}/{x}/{y}.png?a=1&b="2"');
+    for (const url of ["/", "/index.html", "/packages/example"]) {
+      const res = await tiles.inject({ url, headers: { accept: "text/html" } });
+      const csp = String(res.headers["content-security-policy"]);
+      expect(csp, url).toContain("img-src 'self' data: blob: https://*.tiles.example.org;");
+      expect(csp).toContain("font-src 'self' data:");
+      expect(res.body).toContain(
+        '<meta name="controlrod-map-tile-url" content="https://{s}.tiles.example.org/{z}/{x}/{y}.png?a=1&amp;b=&quot;2&quot;">',
+      );
+      expect(res.body).toContain("Control Rod fixture");
+    }
+    const plain = await appWithTiles("http://127.0.0.1:8080/{z}/{x}/{y}.png");
+    const res = await plain.inject({ url: "/", headers: { accept: "text/html" } });
+    expect(String(res.headers["content-security-policy"])).toContain("img-src 'self' data: blob: http://127.0.0.1:8080;");
+  });
+
+  it("treats an invalid tile setting as unset and warns once", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      for (const bad of [
+        "http://tiles.example.org/{z}/{x}/{y}.png",
+        "https://tiles.example.org/{z}/{x}.png",
+        "https://tiles.example.org;script-src */{z}/{x}/{y}.png",
+        "https://user:pw@tiles.example.org/{z}/{x}/{y}.png",
+        "https://tiles.{s}.example.org/{z}/{x}/{y}.png",
+        "javascript:alert({z}{x}{y})",
+      ]) {
+        warn.mockClear();
+        const a = await appWithTiles(bad);
+        const res = await a.inject({ url: "/", headers: { accept: "text/html" } });
+        expect(res.body, bad).not.toContain("controlrod-map-tile-url");
+        expect(String(res.headers["content-security-policy"]), bad).toContain("img-src 'self' data: blob:;");
+        expect(warn, bad).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("serves built assets and refuses files outside the configured root", async () => {

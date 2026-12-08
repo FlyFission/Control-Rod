@@ -1,6 +1,9 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { passkeysOn } from "./passkeys.js";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { type MapTileSource, parseMapTileUrl, withMapTileMeta } from "./mapTile.js";
 import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -160,6 +163,8 @@ export interface AppOptions {
   practiceDir?: string;
   /** The card terminals (tests pass one with a stand-in for the daemon's pty helper). */
   cardTerminals?: CardTerminals;
+  /** The map tile URL template (the installation setting CONTROLROD_MAP_TILE_URL). Unset or empty: no tiles, no outside host. */
+  mapTileUrl?: string;
 }
 
 /** Whether a typed setup code matches, ignoring case, spaces and dashes, compared in constant time. */
@@ -178,14 +183,14 @@ const OUTPUT_PATH = /^\/packages\/[^/?#]+\/(?:outputs\/|verification-evidence\/[
  * for a document's styles and the code viewer writes style attributes, so style-src allows
  * 'unsafe-inline'. That only styles; script-src stays 'self', which is what stops injected code.
  * Fonts may be data: URLs: a DOCX with embedded fonts is drawn with useBase64URL, so docx-preview
- * writes them into @font-face rules as data: URLs. Map tiles come from OpenStreetMap (the one
- * outside host, images only).
+ * writes them into @font-face rules as data: URLs. Map tiles load from the installation's
+ * configured tile source only (images only); with none set, no outside host is allowed.
  */
-export const APP_CSP = [
+export const appCsp = (tileSource?: MapTileSource) => [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://*.tile.openstreetmap.org",
+  `img-src 'self' data: blob:${tileSource ? ` ${tileSource.cspSource}` : ""}`,
   "font-src 'self' data:",
   "connect-src 'self'",
   "object-src 'none'",
@@ -257,6 +262,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   if (resumePullRequests) cfg.publish = (id, revision) => void publishAccepted(db, id, revision).catch((e) => console.error("[control-rod] pull request:", e));
   cfg.signOff = (id, revision, reason, sha) => void notifySignOff(db, id, revision, reason, sha).catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
   const { db } = opts;
+  const tiles = parseMapTileUrl(opts.mapTileUrl ?? process.env.CONTROLROD_MAP_TILE_URL);
+  if (tiles.invalid) console.warn("[control-rod] CONTROLROD_MAP_TILE_URL is not a usable tile URL (https, or http on localhost, with {z}, {x} and {y}); map tiles stay off.");
+  const appPolicy = appCsp(tiles.source);
   // The Vite dev origin is dropped outside development here, so the write check and WebAuthn agree.
   const auth: AuthConfig = { ...opts.auth, origins: permittedOrigins(opts.auth.origins, process.env) };
   // A small body limit everywhere, so a request nobody signed in for is never read past 1 MB. The
@@ -342,7 +350,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (!reply.hasHeader("referrer-policy")) reply.header("referrer-policy", "no-referrer");
     // The app's pages. Output files set their own, stricter policy before this runs.
     if (!reply.hasHeader("content-security-policy") && String(reply.getHeader("content-type") ?? "").startsWith("text/html")) {
-      reply.header("content-security-policy", APP_CSP);
+      reply.header("content-security-policy", appPolicy);
     }
   });
   app.addHook("onRequest", async (req) => {
@@ -1359,16 +1367,23 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   if (opts.webDir && existsSync(opts.webDir)) {
     // The app's pages share paths with the API (/office, /packages/:id). A browser navigation asks
     // for HTML first; it gets the app, and the app's own fetches get JSON.
+    // The shell is sent through sendIndex so the tile setting reaches the page; with none set it is the file as built.
+    const indexPath = join(opts.webDir, "index.html");
+    const sendIndex = async (reply: FastifyReply) => {
+      if (!tiles.source) return reply.type("text/html").sendFile("index.html");
+      return reply.type("text/html").send(withMapTileMeta(await readFile(indexPath, "utf8"), tiles.source));
+    };
     app.addHook("onRequest", async (req, reply) => {
       const accept = req.headers.accept ?? "";
+      const path = req.url.split("?")[0];
       // Output links open the file itself, never the app.
-      if (req.method === "GET" && accept.startsWith("text/html") && req.url !== "/health" && !OUTPUT_PATH.test(req.url)) {
-        return reply.type("text/html").sendFile("index.html");
+      if (req.method === "GET" && (accept.startsWith("text/html") && req.url !== "/health" && !OUTPUT_PATH.test(req.url) || path === "/index.html")) {
+        return sendIndex(reply);
       }
     });
     app.register(fastifyStatic, { root: opts.webDir, prefix: "/", wildcard: false });
     app.setNotFoundHandler((req, reply) => {
-      if (req.method === "GET" && req.headers.accept?.includes("text/html")) return reply.sendFile("index.html");
+      if (req.method === "GET" && req.headers.accept?.includes("text/html")) return sendIndex(reply);
       return reply.code(404).send({ code: "not-found", message: "Not found" });
     });
   }

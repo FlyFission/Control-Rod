@@ -2211,6 +2211,13 @@ namespace Runner {
      * is not recorded twice.
      */
     @minValue(0) events_from?: int32;
+
+    /**
+     * What the run's agent connected to, sent once after the run's agent has stopped and the daemon's
+     * egress filter has stopped. Author runs only. An identical resend is accepted; a different one
+     * is refused. The control plane puts it on the run's event chain as run.egress.
+     */
+    egress?: RunEgress;
   }): LogReply | Refused;
 
   /**

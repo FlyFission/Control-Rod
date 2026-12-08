@@ -1,0 +1,86 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "EgressConnection.json",
+    "type": "object",
+    "properties": {
+        "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "description": "The destination host, lowercase. A host cut to fit ends in \"...[truncated]\"."
+        },
+        "port": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535,
+            "description": "0 when the destination's port could not be read."
+        },
+        "decision": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "allowed"
+                },
+                {
+                    "type": "string",
+                    "const": "refused"
+                }
+            ],
+            "description": "allowed: the filter let the connection through. refused: the filter blocked it."
+        },
+        "bytes_sent": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Bytes sent from the run to the destination. Plain HTTP counts bodies only."
+        },
+        "bytes_received": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Bytes received from the destination. Plain HTTP counts bodies only."
+        },
+        "started_at": {
+            "type": "string",
+            "format": "date-time"
+        },
+        "end": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "completed"
+                },
+                {
+                    "type": "string",
+                    "const": "refused"
+                },
+                {
+                    "type": "string",
+                    "const": "upstream_failed"
+                },
+                {
+                    "type": "string",
+                    "const": "idle_timeout"
+                },
+                {
+                    "type": "string",
+                    "const": "filter_stopped"
+                },
+                {
+                    "type": "string",
+                    "const": "error"
+                }
+            ],
+            "description": "How the connection ended: completed (both sides finished), refused (the filter blocked it),\nupstream_failed (the filter allowed it but the destination could not be reached), idle_timeout\n(it sat idle too long and was cut), filter_stopped (the run ended and the filter cut it) or\nerror (it broke for another reason)."
+        }
+    },
+    "required": [
+        "host",
+        "port",
+        "decision",
+        "bytes_sent",
+        "bytes_received",
+        "started_at",
+        "end"
+    ],
+    "description": "What one connection of a run's agent was allowed or refused, and how much moved. The destination\nonly: there is no field for a path, query, header or body, and none can be added without a\ncontract change.",
+    "unevaluatedProperties": false
+}

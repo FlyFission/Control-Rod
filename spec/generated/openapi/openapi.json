@@ -8111,6 +8111,10 @@
                     "format": "int32",
                     "minimum": 0,
                     "description": "How many of this run's events the daemon had delivered before this batch. The control plane\nkeeps each event once by its index, so a batch resent after an upload whose answer was lost\nis not recorded twice."
+                  },
+                  "egress": {
+                    "$ref": "#/components/schemas/ControlRod.Records.RunEgress",
+                    "description": "What the run's agent connected to, sent once after the run's agent has stopped and the daemon's\negress filter has stopped. Author runs only. An identical resend is accepted; a different one\nis refused. The control plane puts it on the run's event chain as run.egress."
                   }
                 },
                 "required": [
@@ -13072,6 +13076,70 @@
         },
         "description": "A content digest."
       },
+      "ControlRod.Records.EgressConnection": {
+        "type": "object",
+        "required": [
+          "host",
+          "port",
+          "decision",
+          "bytes_sent",
+          "bytes_received",
+          "started_at",
+          "end"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "description": "The destination host, lowercase. A host cut to fit ends in \"...[truncated]\"."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 65535,
+            "description": "0 when the destination's port could not be read."
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "allowed",
+              "refused"
+            ],
+            "description": "allowed: the filter let the connection through. refused: the filter blocked it."
+          },
+          "bytes_sent": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Bytes sent from the run to the destination. Plain HTTP counts bodies only."
+          },
+          "bytes_received": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Bytes received from the destination. Plain HTTP counts bodies only."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "refused",
+              "upstream_failed",
+              "idle_timeout",
+              "filter_stopped",
+              "error"
+            ],
+            "description": "How the connection ended: completed (both sides finished), refused (the filter blocked it),\nupstream_failed (the filter allowed it but the destination could not be reached), idle_timeout\n(it sat idle too long and was cut), filter_stopped (the run ended and the filter cut it) or\nerror (it broke for another reason)."
+          }
+        },
+        "description": "What one connection of a run's agent was allowed or refused, and how much moved. The destination\nonly: there is no field for a path, query, header or body, and none can be added without a\ncontract change."
+      },
       "ControlRod.Records.Event": {
         "type": "object",
         "required": [
@@ -14459,6 +14527,44 @@
           }
         },
         "description": "What the daemon signs for one counted pre-check (ADR 0022). The signature is Ed25519 over the\nSHA-256 of the RFC 8785 form of every field except `signature` and `key_id`."
+      },
+      "ControlRod.Records.RunEgress": {
+        "type": "object",
+        "required": [
+          "coverage",
+          "lane",
+          "connections",
+          "not_itemised"
+        ],
+        "properties": {
+          "coverage": {
+            "type": "string",
+            "enum": [
+              "only-proxy-honouring-programs",
+              "filter-off"
+            ],
+            "description": "What the record covers. only-proxy-honouring-programs: it lists the connections of programs\nof the author run that use the filter; a program that ignores the proxy is not seen.\nfilter-off: the filter was switched off for this run, so nothing is listed and nothing was\nwatched."
+          },
+          "lane": {
+            "$ref": "#/components/schemas/ControlRod.Records.DataLane",
+            "description": "The data lane the daemon applied to the run."
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ControlRod.Records.EgressConnection"
+            },
+            "maxItems": 1000,
+            "description": "The connections, oldest first, at most 1000."
+          },
+          "not_itemised": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "How many more connections there were than fit in the list; they are counted, not listed."
+          }
+        },
+        "description": "What an author run's agent connected to, as its daemon's egress filter saw it. Kept once on the\nrun's event chain, beside the run's other events. The filter sees only programs that honour the\nproxy, so this is a record of what it saw, never proof of what left the machine."
       },
       "ControlRod.Records.RunRole": {
         "type": "string",

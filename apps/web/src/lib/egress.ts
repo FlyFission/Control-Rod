@@ -76,7 +76,7 @@ export function egressSentences(s: EgressSummary, full = false): string[] {
 export const EGRESS_EARLIER_RUNS_READ = 3;
 
 /** The latest author run, the most recent few before it, and how many older ones are left unread. */
-export function selectEgressRuns(runs: Run[]): { latest?: Run; earlier: Run[]; unread: number } {
+export function selectEgressRuns(runs: Run[]): { latest: Run | undefined; earlier: Run[]; unread: number } {
   const authors = runs.filter((r) => r.role === "author").sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at));
   const earlier = authors.slice(1, 1 + EGRESS_EARLIER_RUNS_READ);
   return { latest: authors[0], earlier, unread: Math.max(0, authors.length - 1 - earlier.length) };

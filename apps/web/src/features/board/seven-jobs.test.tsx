@@ -3,7 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "../../test/server.js";
 import { renderPage } from "../../test/render.js";
-import { FakeSource, SEVEN_JOBS, SevenJobsBoard, serveSevenJobs, type SevenJob } from "../../test/sevenJobs.js";
+import { BLOCKED_EVIDENCE, FakeSource, SEVEN_JOBS, SevenJobsBoard, serveSevenJobs, sevenFolderOf, type SevenJob } from "../../test/sevenJobs.js";
 import { resetLiveStatus } from "../../lib/live.js";
 import { saveMode } from "../../lib/mode.js";
 
@@ -11,8 +11,12 @@ import { saveMode } from "../../lib/mode.js";
 
 // The terminal draws on a canvas and needs a real browser. Here it is a stand-in that says when it
 // has been mounted, so the test can show that nothing mounted it.
+const terminal = vi.hoisted(() => ({ mounted: [] as string[] }));
 vi.mock("../../components/CardTerminal.js", () => ({
-  CardTerminal: ({ packageId }: { packageId: string }) => <p>terminal for {packageId}</p>,
+  CardTerminal: ({ packageId }: { packageId: string }) => {
+    terminal.mounted.push(packageId);
+    return <p>terminal for {packageId}</p>;
+  },
 }));
 
 const needsPerson = SEVEN_JOBS.filter((j) => j.needsPerson);
@@ -25,6 +29,7 @@ beforeEach(() => {
   resetLiveStatus();
   saveMode("software");
   requests = [];
+  terminal.mounted = [];
   server.events.on("request:start", ({ request }) => requests.push({ method: request.method, path: new URL(request.url).pathname }));
   serveSevenJobs();
 });
@@ -69,7 +74,6 @@ describe("seven jobs on one board", () => {
     const user = userEvent.setup();
     // Board order: Failed (Drafting), Blocked (Agent check), Decision (Needs signature).
     const expected = ["WP-FAIL", "WP-BLOCK", "WP-DECIDE"];
-    expect(needsPerson.map((j) => j.id).sort()).toEqual([...expected].sort());
     const focused: (string | undefined)[] = [];
     for (let i = 0; i < expected.length + 2; i++) {
       await user.keyboard("n");
@@ -79,19 +83,20 @@ describe("seven jobs on one board", () => {
     expect(focused).toEqual([...names, names[0], names[1]]);
   });
 
-  it("states every card's next step in words, and only the running card shows a spinner", async () => {
+  it("states every card's next step in words, and only the running work spins: the agent and the check", async () => {
     await board();
     for (const job of SEVEN_JOBS) {
-      const line = cardOf(job).querySelector(".bd-next")!;
-      expect(line.textContent, job.title).toContain(job.next);
+      // The exact words, so "Accept" cannot pass for "Accepted".
+      expect(within(cardOf(job).querySelector<HTMLElement>(".bd-next")!).getByText(job.next, { exact: true }), job.title).toBeTruthy();
       const spinner = within(cardOf(job)).queryByRole("img", { name: "Agent running" });
       if (job.running) expect(spinner, job.title).toBeTruthy();
       else expect(spinner, job.title).toBeNull();
     }
-    expect(screen.getAllByRole("img", { name: "Agent running" })).toHaveLength(1);
+    const spinning = screen.getAllByRole("img", { name: "Agent running" }).map((el) => el.closest("article")!.querySelector(".bd-title")!.textContent);
+    expect(spinning.sort()).toEqual(["Checking job", "Running job"]);
   });
 
-  it("opens the drawer for each card, with evidence or diff entry points where the card has outputs", async () => {
+  it("opens the drawer for each card, with its own diff and evidence where the card has outputs", async () => {
     await board();
     const user = userEvent.setup();
     for (const job of SEVEN_JOBS) {
@@ -107,22 +112,45 @@ describe("seven jobs on one board", () => {
       await user.click(outputsRow);
       const list = await within(drawer).findByRole("list", { name: "Produced outputs" });
       for (const path of job.outputs) expect(within(list).getByRole("button", { name: new RegExp(path.replace(".", "\\.")) }), `${job.title}: ${path}`).toBeTruthy();
-      // A diff output is shown as a diff at once, with no Preview click.
-      if (job.outputs.some((p) => p.endsWith(".diff"))) await waitFor(() => expect(within(drawer).getByTestId("diff-view"), job.title).toBeTruthy());
+      // A diff output is shown as a diff at once, and it is this card's own diff.
+      if (job.outputs.some((p) => p.endsWith(".diff"))) {
+        const diff = await within(drawer).findByTestId("diff-view");
+        expect(diff.textContent, job.title).toContain(`new for ${job.id}`);
+      }
     }
   });
 
-  it("needs no terminal to do any of it", async () => {
+  it("shows the blocked card's evidence in its drawer", async () => {
     await board();
     const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Blocked job" }));
+    const drawer = await screen.findByRole("complementary", { name: "Review WP-BLOCK" });
+    await user.click(await within(drawer).findByRole("button", { name: /Check result/ }));
+    expect(within(drawer).getByText(BLOCKED_EVIDENCE.text)).toBeTruthy();
+    expect(within(drawer).getByText(new RegExp(`Evidence: ${BLOCKED_EVIDENCE.evidence}`))).toBeTruthy();
+    expect(within(drawer).getByText(`${BLOCKED_EVIDENCE.path}:${BLOCKED_EVIDENCE.line}`)).toBeTruthy();
+  });
+
+  it("offers a terminal in every drawer but opens none, whatever the triage does", async () => {
+    await board();
+    const user = userEvent.setup();
+    // Sort and N first, then each drawer with its outputs and diff, as a person triaging would.
+    await user.keyboard("n");
+    await user.keyboard("n");
     for (const job of SEVEN_JOBS) {
       await user.click(screen.getByRole("button", { name: job.title }));
-      await screen.findByRole("complementary", { name: `Review ${job.id}` });
+      const drawer = await screen.findByRole("complementary", { name: `Review ${job.id}` });
+      // The way in is there: the card has a folder and a terminal could be opened from it.
+      const entry = await within(drawer).findByRole("button", { name: `Open a terminal in the folder of ${job.title}` });
+      expect(entry.textContent).toContain(sevenFolderOf(job.id).split("/").pop());
+      if (job.outputs.length > 0) {
+        await user.click(await within(drawer).findByRole("button", { name: /^.?\s*Outputs/ }));
+        await within(drawer).findByRole("list", { name: "Produced outputs" });
+      }
     }
-    await user.keyboard("n");
+    // ...and it was never used: the component never mounted, and no request opened or fed a shell.
+    expect(terminal.mounted).toEqual([]);
     expect(screen.queryByText(/terminal for/)).toBeNull();
-    expect(screen.queryByRole("button", { name: /Open a terminal/ })).toBeNull();
-    // The shell is opened by a POST to the card's terminal; nothing sent one or touched a shell.
     expect(requests.filter((r) => r.method !== "GET" && /terminal/.test(r.path))).toEqual([]);
     expect(requests.filter((r) => /^\/terminals\//.test(r.path))).toEqual([]);
   });

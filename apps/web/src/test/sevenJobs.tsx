@@ -37,8 +37,16 @@ export function SevenJobsBoard() {
   return <BoardView />;
 }
 
-/** The diff every card's diff output serves. */
+/** The base diff; each card serves it with its own id in the added line (see sevenDiffOf). */
 export const SEVEN_DIFF = "--- a/x.ts\n+++ b/x.ts\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n";
+/** The diff one card serves, naming that card, so a drawer showing another card's diff is caught. */
+export const sevenDiffOf = (id: string) => SEVEN_DIFF.replace("+new", `+new for ${id}`);
+
+/** What the blocked card's check found and where, shown in its drawer as the finding's evidence. */
+export const BLOCKED_EVIDENCE = { text: "The new test does not run", evidence: "The test log shows zero tests ran", path: "src/x.test.ts", line: 12 };
+
+/** The folder a card's own worktree is in, so every drawer offers a terminal it never opens. */
+export const sevenFolderOf = (id: string) => `/work/.worktrees/app/cr-${id.toLowerCase()}`;
 
 export type SevenJob = {
   id: string;
@@ -48,7 +56,7 @@ export type SevenJob = {
   tone: "needs" | "wait" | "block" | "ok";
   /** Whether the person has to act (the cards the Needs-you count and N both mean). */
   needsPerson: boolean;
-  /** Whether an agent is executing on it right now (the only card whose spinner turns). */
+  /** Whether a run is executing on it right now, an author or a check (the cards whose spinner turns). */
   running: boolean;
   /** The column it sits in, by the board's column id. */
   column: "drafting" | "agent-check" | "needs-signature" | "reached";
@@ -61,10 +69,10 @@ export type SevenJob = {
  * need the person are listed after one that does not, so sorting them up is the board's doing.
  */
 export const SEVEN_JOBS: readonly SevenJob[] = [
-  { id: "WP-RUN", title: "Running job", next: "Writing tests", tone: "wait", needsPerson: false, running: true, column: "drafting", outputs: [] },
+  { id: "WP-RUN", title: "Running job", next: "Agent working", tone: "wait", needsPerson: false, running: true, column: "drafting", outputs: [] },
   { id: "WP-WAIT", title: "Waiting on budget job", next: "Held: Today's budget is used up", tone: "wait", needsPerson: false, running: false, column: "drafting", outputs: [] },
   { id: "WP-FAIL", title: "Failed job", next: "The agent could not finish. Run it again", tone: "needs", needsPerson: true, running: false, column: "drafting", outputs: [] },
-  { id: "WP-CHECK", title: "Checking job", next: "Waiting for a free checker", tone: "wait", needsPerson: false, running: false, column: "agent-check", outputs: [] },
+  { id: "WP-CHECK", title: "Checking job", next: "Being checked", tone: "wait", needsPerson: false, running: true, column: "agent-check", outputs: [] },
   { id: "WP-BLOCK", title: "Blocked job", next: "The check found problems with this work", tone: "block", needsPerson: true, running: false, column: "agent-check", outputs: ["patches/blocked.diff"] },
   { id: "WP-DECIDE", title: "Decision job", next: "Accept", tone: "needs", needsPerson: true, running: false, column: "needs-signature", outputs: ["notes/summary.md", "patches/decide.diff"] },
   { id: "WP-DONE", title: "Done job", next: "Accepted", tone: "ok", needsPerson: false, running: false, column: "reached", outputs: ["patches/done.diff"] },
@@ -88,14 +96,14 @@ const STATUS: Record<string, WorkPackage["status"]> = {
 };
 
 const RUNS: Record<string, Run[]> = {
-  "WP-RUN": [run({ id: "R-run", package_id: "WP-RUN", status: "running", label: "Writing tests", started_at: "2026-12-05T09:30:00Z" })],
+  "WP-RUN": [run({ id: "R-run", package_id: "WP-RUN", status: "running" })],
   "WP-WAIT": [run({ id: "R-wait", package_id: "WP-WAIT", status: "queued", waiting_cause: "budget", waiting_reason: "Today's budget is used up" })],
   "WP-FAIL": [run({ id: "R-fail", package_id: "WP-FAIL", status: "failed" })],
-  "WP-CHECK": [run({ id: "R-check", package_id: "WP-CHECK", role: "pre-check", status: "queued" })],
+  "WP-CHECK": [run({ id: "R-check", package_id: "WP-CHECK", role: "pre-check", status: "running" })],
 };
 
 const PRE_CHECK: Record<string, PackageView["pre_check"]> = {
-  "WP-BLOCK": { schema_version: "0.1.0", package_id: "WP-BLOCK", package_revision: 0, method: "agent-pre-check", verifier: "v", evidence: [], findings: [{ id: "F-1", severity: "major", text: "The new test does not run" }], outcome: "fail" } as unknown as PackageView["pre_check"],
+  "WP-BLOCK": { schema_version: "0.1.0", package_id: "WP-BLOCK", package_revision: 0, method: "agent-pre-check", verifier: "v", evidence: [{ claim: "The test log was read", status: "pass" }], findings: [{ id: "F-1", severity: "major", text: BLOCKED_EVIDENCE.text, evidence: BLOCKED_EVIDENCE.evidence, location: { path: BLOCKED_EVIDENCE.path, line: BLOCKED_EVIDENCE.line } }], outcome: "fail" } as unknown as PackageView["pre_check"],
   "WP-DECIDE": { schema_version: "0.1.0", package_id: "WP-DECIDE", package_revision: 0, method: "agent-pre-check", verifier: "v", evidence: [], findings: [], outcome: "pass" } as unknown as PackageView["pre_check"],
 };
 
@@ -114,9 +122,9 @@ export function serveSevenJobs() {
     http.get("*/admin", () => HttpResponse.json({ members: [{ id: "mem_ben", org_id: "o", user_name: "ben", display_name: "Ben", status: "active" }], registry: { qualifications: [] }, projects: [] })),
     http.get("*/packages/:id/actions", ({ params }) => HttpResponse.json(params["id"] === "WP-DECIDE" ? [accept] : [])),
     http.get("*/packages/:id/person-verifications", () => HttpResponse.json([])),
-    // No card here has a folder of its own, so the drawer offers no terminal, and none is opened.
-    http.get("*/packages/:id/terminal", () => HttpResponse.json({ folder: null, terminal: null, reason: "No folder" })),
-    http.get("*/packages/:id/outputs/*", () => new HttpResponse(SEVEN_DIFF, { headers: { "Content-Type": "text/plain" } })),
+    // Every card has a folder and no terminal open yet: each drawer offers one, and the tests never use it.
+    http.get("*/packages/:id/terminal", ({ params }) => HttpResponse.json({ folder: sevenFolderOf(String(params["id"])), terminal: null })),
+    http.get("*/packages/:id/outputs/*", ({ params }) => new HttpResponse(sevenDiffOf(String(params["id"])), { headers: { "Content-Type": "text/plain" } })),
     http.get("*/packages/:id", ({ params }) => {
       const id = String(params["id"]);
       const job = SEVEN_JOBS.find((j) => j.id === id)!;

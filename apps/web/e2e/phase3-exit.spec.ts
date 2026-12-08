@@ -9,6 +9,7 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { json, mockApi } from "./mock-api.js";
+import { PLACES as NAV_PLACES } from "../src/places/places.js";
 
 test.beforeEach(async ({ page }) => {
   await mockApi(page);
@@ -56,8 +57,7 @@ test("keyboard: skip link, every place, palette open, choose and return", async 
   }
   console.log("TAB " + stops.join(" > "));
   expect(stops[0]).toBe("Skip to content");
-  for (const place of ["Today", "Board", "Inbox", "Plant", "Control room", "Packages", "Snapshots", "Registers", "Records", "Usage", "Setup", "Workflow", "Agents roster", "Policies"])
-    expect(stops.some((s) => s.startsWith(place))).toBe(true);
+  for (const { label } of NAV_PLACES) expect(stops.some((s) => s.startsWith(label))).toBe(true);
   await page.keyboard.press("Control+k");
   await page.keyboard.type("roster");
   await page.keyboard.press("Enter");
@@ -93,6 +93,10 @@ test("phone: project switching and New project stay in view at 320 CSS px, even 
   const projectSelect = page.getByRole("combobox", { name: "Project" });
   await expect(projectSelect.locator("option", { hasText: /^All / })).toHaveCount(1);
   await expect(projectSelect.locator("option", { hasText: /Northfield/ })).toHaveCount(1);
+  // Show the long name in the closed control, so the measurement below covers it.
+  const longName = (await projectSelect.locator("option", { hasText: /Northfield/ }).textContent())!;
+  await projectSelect.selectOption({ label: longName });
+  await expect(projectSelect.locator("option:checked")).toHaveText(longName);
   // On a phone, New project lives in the More sheet, opened from the bottom bar.
   await page.getByRole("button", { name: "More" }).click();
   const controls = [projectSelect, page.getByRole("button", { name: "New project" })];

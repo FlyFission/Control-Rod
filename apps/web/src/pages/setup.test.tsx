@@ -70,7 +70,7 @@ describe("agent rows", () => {
     expect(codex.status).toBe("Installed and signed in, but Control Rod won't give it work yet. Codex 0.171.0 is not a qualified version.");
     expect(rows.find((r) => r.info.id === "claude")!.state).toBe("ready");
     expect(rows.find((r) => r.info.id === "grok")!.state).toBe("not-found");
-    expect(rows.find((r) => r.info.id === "opencode")!.state).toBe("not-yet");
+    expect(rows.find((r) => r.info.id === "opencode")!.state).toBe("not-found");
   });
 
   it("does not repeat \"installed\" when the daemon's reason already opens with it", () => {
@@ -231,14 +231,11 @@ describe("first-run setup", () => {
     expect(await screen.findByText(/Couldn't copy here/)).toBeTruthy();
   });
 
-  it("names the agents it cannot run yet in one line, without switches", async () => {
+  it("has no \"not available yet\" line once every built-in agent can run", async () => {
     api();
     await renderPage(<Setup />);
-    const later = await screen.findByText(/^Not available yet:/);
-    expect(later.textContent).toContain("OpenCode");
-    expect(later.textContent).not.toContain("Ollama");
-    for (const name of ["Antigravity", "Grok CLI"]) expect(later.textContent).not.toContain(name);
-    expect(screen.queryByText("OpenCode", { selector: "li *" })).toBeNull();
+    await screen.findAllByText("OpenCode");
+    expect(screen.queryByText(/^Not available yet:/)).toBeNull();
   });
 
   it("shows agents that are not installed without a seat switch, with the install step (RUN-2)", async () => {

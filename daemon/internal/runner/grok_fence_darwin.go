@@ -53,3 +53,24 @@ func grokFenceCheck() error {
 
 // GrokRelayMain exists on Linux only.
 func GrokRelayMain(_ []string) int { return 2 }
+
+func (f *seatbeltFence) OpencodeProcess(c *opencodeBridgeConfig, argv []string, proxyAddr, mcpAddr string) (*exec.Cmd, string, string, func(), error) {
+	port := func(addr string) (int, error) {
+		_, s, _ := strings.Cut(addr, ":")
+		return strconv.Atoi(s)
+	}
+	pp, err := port(proxyAddr)
+	if err != nil {
+		return nil, "", "", nil, fmt.Errorf("proxy address %q", proxyAddr)
+	}
+	mp, err := port(mcpAddr)
+	if err != nil {
+		return nil, "", "", nil, fmt.Errorf("tool server address %q", mcpAddr)
+	}
+	for _, d := range []string{c.DataDir, c.CacheDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, "", "", nil, err
+		}
+	}
+	return seatbeltCmd(opencodeProcessProfile(c, argv[0], pp, mp), argv), "http://" + proxyAddr, "http://" + mcpAddr + "/mcp", func() {}, nil
+}

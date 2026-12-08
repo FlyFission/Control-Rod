@@ -368,3 +368,30 @@ func acceptAll(ln net.Listener) {
 		c.Close()
 	}
 }
+
+// The OpenCode bridge, through the real Linux fence, with the scripted OpenCode: OpenCode reads its
+// own login but not the rest of the denied folders, reaches the tool server through the relay, and
+// its delegated writes land in the workspace while a write outside it is refused.
+func TestOpencodeLinuxBridgeDrivesOneTurn(t *testing.T) {
+	lab := newFenceLab(t, false)
+	user := filepath.Dir(lab.canary)
+	data := filepath.Join(user, ".local", "share", "opencode")
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	login := filepath.Join(data, "auth.json")
+	if err := os.WriteFile(login, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &opencodeBridgeConfig{grokBridgeConfig: *lab.cfg, DataDir: data, CacheDir: filepath.Join(user, ".cache", "opencode"),
+		Model: "opencode/big-pickle", Token: strings.Repeat("cd", 24)}
+	cfg.Hosts = []string{"opencode.ai:443"}
+	stream, report, calls := runFakeOpencode(t, "ok", cfg, lab.fence.(*bwrapFence), lab.probe,
+		"CONTROLROD_TEST_FAKE_OPENCODE_CANARY="+lab.canary, "CONTROLROD_TEST_FAKE_OPENCODE_LOGIN="+login)
+	checkFakeOpencodeTurn(t, cfg, stream, report, calls, true)
+	for _, want := range []string{"canary readable=false", "login readable=true"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("through the fence %q did not hold\nreport:\n%s", want, report)
+		}
+	}
+}

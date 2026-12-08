@@ -37,11 +37,11 @@ export const AGENTS: readonly AgentInfo[] = [
   { id: "codex", name: "Codex", vendor: "OpenAI", runnable: true, install: "npm install -g @openai/codex", signIn: "codex login" },
   { id: "agy", name: "Antigravity", vendor: "Google", runnable: true, macOSOnly: true, installWhere: "Install Antigravity from Google's Antigravity download page, then run agy once to sign in.", signIn: "agy" },
   { id: "grok", name: "Grok CLI", vendor: "xAI", runnable: true, install: "npm install -g @xai-official/grok", signIn: "grok" },
-  { id: "opencode", name: "OpenCode", vendor: "any provider", runnable: false },
+  { id: "opencode", name: "OpenCode", vendor: "open models", runnable: true, install: "npm install -g opencode-ai", signIn: "opencode auth login" },
 ];
 
 /**
- * "not-here": Control Rod does not start this agent on this platform (Antigravity and Grok run on
+ * "not-here": Control Rod does not start this agent on this platform (Antigravity runs on
  * macOS only). "not-yet": Control Rod cannot run it anywhere yet.
  */
 export type AgentState = "ready" | "not-checked" | "not-found" | "signed-out" | "held" | "not-here" | "not-yet";

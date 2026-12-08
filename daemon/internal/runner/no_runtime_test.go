@@ -7,17 +7,17 @@ import (
 
 func TestNoRuntimeMessageNamesEveryRuntimeThatCanStart(t *testing.T) {
 	linux := NoRuntimeMessage("linux")
-	if !strings.Contains(linux, "install Claude Code, Codex or Grok CLI") || !strings.Contains(linux, "(Antigravity CLI runs on macOS only)") {
+	if !strings.Contains(linux, "install Claude Code, Codex, Grok CLI or OpenCode") || !strings.Contains(linux, "(Antigravity CLI runs on macOS only)") {
 		t.Fatalf("on Linux: %q", linux)
 	}
 	mac := NoRuntimeMessage("darwin")
-	for _, name := range []string{"Claude Code", "Codex", "Grok CLI", "Antigravity CLI"} {
+	for _, name := range []string{"Claude Code", "Codex", "Grok CLI", "Antigravity CLI", "OpenCode"} {
 		if !strings.Contains(mac, name) {
 			t.Fatalf("on macOS the message names %s: %q", name, mac)
 		}
 	}
 	for _, msg := range []string{linux, mac} {
-		if strings.Contains(msg, "OpenCode") || strings.Contains(msg, "Ollama") || strings.Contains(msg, "fake") {
+		if strings.Contains(msg, "Ollama") || strings.Contains(msg, "fake") {
 			t.Fatalf("a runtime that never starts is not offered: %q", msg)
 		}
 	}

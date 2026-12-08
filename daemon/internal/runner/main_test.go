@@ -26,6 +26,9 @@ const (
 // testProbe is the fence probe, set on platforms whose tests have one (grok_fence_linux_test.go).
 var testProbe func(args []string) int
 
+// fakeOpencodeMain is the scripted OpenCode, set by opencode_bridge_test.go on unix.
+var fakeOpencodeMain func(scenario string) int
+
 func TestMain(m *testing.M) {
 	// Inside the Linux fence the relay starts first and runs the fake agent below it.
 	if len(os.Args) > 1 && os.Args[1] == grokRelayCommand {
@@ -33,6 +36,9 @@ func TestMain(m *testing.M) {
 	}
 	if testProbe != nil && os.Getenv("CONTROLROD_TEST_PROBE") == "1" {
 		os.Exit(testProbe(os.Args[1:]))
+	}
+	if s := os.Getenv("CONTROLROD_TEST_FAKE_OPENCODE"); s != "" && fakeOpencodeMain != nil {
+		os.Exit(fakeOpencodeMain(s))
 	}
 	if s := os.Getenv(helperFakeGrok); s != "" {
 		os.Exit(fakeGrokAgent(s))

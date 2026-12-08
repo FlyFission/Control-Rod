@@ -62,8 +62,8 @@ export const CHECKOUT_AUTHORS: readonly CliEcosystemId[] = ["claude", "codex"];
 
 /**
  * The runtimes Control Rod starts on macOS only: their sandboxes have been checked there alone
- * (daemon adapter_agy.go ConfinementGap). Elsewhere the daemon never starts them. Grok CLI is fenced
- * on macOS and Linux (adapter_grok.go).
+ * (daemon adapter_agy.go ConfinementGap). Elsewhere the daemon never starts them. Grok CLI and
+ * OpenCode are fenced on macOS and Linux (adapter_grok.go, adapter_opencode.go).
  */
 export const MACOS_ONLY: readonly CliEcosystemId[] = ["agy"];
 
@@ -151,22 +151,14 @@ export const CLI_ECOSYSTEMS: readonly CliEcosystem[] = [
     id: "opencode",
     label: "OpenCode",
     cliCommand: "opencode",
-    runnable: false,
-    models: ["default", "claude-sonnet-4-5", "gpt-5.4", "deepseek-r1"],
-    reasoningLevels: ["default", "low", "medium", "high"],
-    modelReasoningLevels: {
-      default: ["default"],
-      "claude-sonnet-4-5": ["low", "medium", "high", "max"],
-      "gpt-5.4": ["low", "medium", "high", "xhigh"],
-      "deepseek-r1": ["low", "medium", "high"],
-    },
+    runnable: true,
+    // Open models only, written provider/model. "default" is OpenCode Zen's free model (daemon
+    // adapter_opencode.go opencodeDefaultModel); the others are free Zen models `opencode models`
+    // listed in OpenCode 1.19.6. Claude, GPT, Gemini and Grok models have their own seats.
+    models: ["default", "opencode/glm-5.3-flash-free", "opencode/deepseek-v4.1-flash-free"],
+    reasoningLevels: ["default"],
     defaultModel: "default",
     defaultReasoning: "default",
-    modelDefaultReasoning: {
-      "claude-sonnet-4-5": "medium",
-      "gpt-5.4": "medium",
-      "deepseek-r1": "medium",
-    },
   },
   {
     id: "grok",

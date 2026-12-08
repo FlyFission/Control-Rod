@@ -137,30 +137,81 @@ func grokFenceBase(bwrap string, c *grokBridgeConfig) *bwrapPlan {
 	return p
 }
 
-func (f *bwrapFence) Process(c *grokBridgeConfig, argv []string, proxyAddr string) (*exec.Cmd, string, func(), error) {
-	// The relay's socket lives in its own private folder under /tmp (a short path: a Unix socket
-	// path holds about 100 bytes). Commands see an empty /tmp, so they cannot reach it.
-	sockDir, err := os.MkdirTemp("/tmp", "controlrod-grok-")
+// hostRelay listens on a Unix socket in its own private folder under /tmp (a short path: a socket
+// path holds about 100 bytes) for each target address on this host, and joins each connection to
+// that target. Commands see an empty /tmp, so they cannot reach the sockets.
+type hostRelay struct {
+	dir   string
+	socks []string
+	lns   []net.Listener
+	wg    sync.WaitGroup
+}
+
+func startHostRelay(targets ...string) (*hostRelay, error) {
+	dir, err := os.MkdirTemp("/tmp", "controlrod-relay-")
 	if err != nil {
-		return nil, "", nil, err
+		return nil, err
 	}
-	sock := filepath.Join(sockDir, "proxy.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		os.RemoveAll(sockDir)
-		return nil, "", nil, err
+	h := &hostRelay{dir: dir}
+	for i, target := range targets {
+		sock := filepath.Join(dir, strconv.Itoa(i)+".sock")
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			h.close()
+			return nil, err
+		}
+		h.socks, h.lns = append(h.socks, sock), append(h.lns, ln)
+		h.wg.Add(1)
+		go func() {
+			defer h.wg.Done()
+			relayConns(ln, func() (net.Conn, error) { return net.Dial("tcp", target) })
+		}()
 	}
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		relayConns(ln, func() (net.Conn, error) { return net.Dial("tcp", proxyAddr) })
-	}()
-	cleanup := func() {
+	return h, nil
+}
+
+func (h *hostRelay) close() {
+	for _, ln := range h.lns {
 		ln.Close()
-		wg.Wait()
-		os.RemoveAll(sockDir)
 	}
+	h.wg.Wait()
+	os.RemoveAll(h.dir)
+}
+
+// relayArgv is the in-sandbox relay's command: each loopback port joined to its socket, then the
+// program.
+func (f *bwrapFence) relayArgv(h *hostRelay, ports []int, exe string, args []string) []string {
+	out := []string{f.self, grokRelayCommand}
+	for i, port := range ports {
+		out = append(out, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), h.socks[i])
+	}
+	out = append(out, "--", exe)
+	return append(out, args...)
+}
+
+// program mounts the verified program into the sandbox when launch by digest handed the bridge an
+// open descriptor (/proc/self/fd/N): it becomes the sandbox's fd 3, which bubblewrap mounts at
+// mountAt and closes. A path is shown read-only where it is.
+func (p *bwrapPlan) program(exe, mountAt string) (string, []*os.File, error) {
+	fd, ok := procSelfFD(exe)
+	if !ok {
+		p.show(exe, false)
+		return exe, nil, nil
+	}
+	n, err := strconv.Atoi(fd)
+	if err != nil {
+		return "", nil, fmt.Errorf("verified program %q", exe)
+	}
+	p.add("--ro-bind-fd", "3", mountAt)
+	return mountAt, []*os.File{os.NewFile(uintptr(n), filepath.Base(mountAt))}, nil
+}
+
+func (f *bwrapFence) Process(c *grokBridgeConfig, argv []string, proxyAddr string) (*exec.Cmd, string, func(), error) {
+	h, err := startHostRelay(proxyAddr)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	cleanup := h.close
 
 	p := grokFenceBase(f.bwrap, c)
 	// Grok's login folder is among the denied ones. Inside it Grok gets an empty, writable folder
@@ -191,29 +242,56 @@ func (f *bwrapFence) Process(c *grokBridgeConfig, argv []string, proxyAddr strin
 	p.show(c.RunHome, true)
 	p.show(c.termHome(), false)
 	p.show(f.self, false)
-	p.show(sockDir, true)
-	var extra []*os.File
-	exe := argv[0]
-	if fd, ok := procSelfFD(exe); ok {
-		n, err := strconv.Atoi(fd)
-		if err != nil {
-			cleanup()
-			return nil, "", nil, fmt.Errorf("verified program %q", exe)
-		}
-		// The verified descriptor the daemon passed the bridge becomes the sandbox's fd 3, which
-		// bubblewrap mounts at a fixed path and closes.
-		extra = append(extra, os.NewFile(uintptr(n), "grok"))
-		p.add("--ro-bind-fd", "3", grokFenceExe)
-		exe = grokFenceExe
-	} else {
-		p.show(exe, false)
+	p.show(h.dir, true)
+	exe, extra, err := p.program(argv[0], grokFenceExe)
+	if err != nil {
+		cleanup()
+		return nil, "", nil, err
 	}
-	p.add("--chdir", c.Workspace, "--", f.self, grokRelayCommand, net.JoinHostPort("127.0.0.1", strconv.Itoa(grokRelayPort)), sock, "--", exe)
-	p.add(argv[1:]...)
+	p.add("--chdir", c.Workspace, "--")
+	p.add(f.relayArgv(h, []int{grokRelayPort}, exe, argv[1:])...)
 	cmd := exec.Command(p.args[0], p.args[1:]...)
 	cmd.ExtraFiles = extra
 	return cmd, "http://127.0.0.1:" + strconv.Itoa(grokRelayPort), cleanup, nil
 }
+
+// OpencodeProcess is OpenCode's sandbox: Grok's process fence with OpenCode's data and cache
+// folders writable in place of Grok's login files, and a second relayed port for the bridge's
+// tool server.
+func (f *bwrapFence) OpencodeProcess(c *opencodeBridgeConfig, argv []string, proxyAddr, mcpAddr string) (*exec.Cmd, string, string, func(), error) {
+	h, err := startHostRelay(proxyAddr, mcpAddr)
+	if err != nil {
+		return nil, "", "", nil, err
+	}
+	cleanup := h.close
+	for _, d := range []string{c.DataDir, c.CacheDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			cleanup()
+			return nil, "", "", nil, err
+		}
+	}
+	p := grokFenceBase(f.bwrap, c.fence())
+	p.show(c.Workspace, false)
+	p.show(c.DataDir, true)
+	p.show(c.CacheDir, true)
+	p.show(c.RunHome, true)
+	p.show(c.termHome(), false)
+	p.show(f.self, false)
+	p.show(h.dir, true)
+	exe, extra, err := p.program(argv[0], opencodeFenceExe)
+	if err != nil {
+		cleanup()
+		return nil, "", "", nil, err
+	}
+	p.add("--chdir", c.Workspace, "--")
+	p.add(f.relayArgv(h, []int{grokRelayPort, opencodeMCPPort}, exe, argv[1:])...)
+	cmd := exec.Command(p.args[0], p.args[1:]...)
+	cmd.ExtraFiles = extra
+	return cmd, "http://127.0.0.1:" + strconv.Itoa(grokRelayPort), "http://127.0.0.1:" + strconv.Itoa(opencodeMCPPort) + "/mcp", cleanup, nil
+}
+
+// opencodeFenceExe is where OpenCode's verified program is mounted inside its sandbox.
+const opencodeFenceExe = "/run/controlrod/opencode"
 
 func (f *bwrapFence) Command(c *grokBridgeConfig, argv []string, dir string) *exec.Cmd {
 	p := grokFenceBase(f.bwrap, c)
@@ -265,28 +343,38 @@ func relayConns(ln net.Listener, dial func() (net.Conn, error)) {
 	}
 }
 
-// GrokRelayMain is `controlrod grok-bridge-relay 127.0.0.1:PORT /path/proxy.sock -- grok ...`. It
-// runs inside Grok's sandbox: it listens on the loopback port (the namespace's only network) and
-// joins each connection to the bridge's socket, then runs Grok, passes on the bridge's signals, and
-// exits as Grok did.
+// GrokRelayMain is `controlrod grok-bridge-relay 127.0.0.1:PORT SOCKET [127.0.0.1:PORT SOCKET...] --
+// PROGRAM ARGS...`. It runs inside a bridged agent's sandbox: it listens on each loopback port (the
+// namespace's only network) and joins each connection to the bridge's socket for it, then runs the
+// program, passes on the bridge's signals, and exits as the program did.
 func GrokRelayMain(args []string) int {
-	if len(args) < 4 || args[2] != "--" {
-		fmt.Fprintln(os.Stderr, "usage: grok-bridge-relay 127.0.0.1:PORT SOCKET -- PROGRAM ARGS...")
+	sep := slices.Index(args, "--")
+	if sep < 2 || sep%2 != 0 || sep+1 >= len(args) {
+		fmt.Fprintln(os.Stderr, "usage: grok-bridge-relay 127.0.0.1:PORT SOCKET [...] -- PROGRAM ARGS...")
 		return 2
 	}
-	host, _, err := net.SplitHostPort(args[0])
-	if err != nil || host != "127.0.0.1" {
-		fmt.Fprintln(os.Stderr, "grok-bridge-relay: listens on 127.0.0.1 only")
-		return 2
+	var lns []net.Listener
+	defer func() {
+		for _, ln := range lns {
+			ln.Close()
+		}
+	}()
+	for i := 0; i < sep; i += 2 {
+		host, _, err := net.SplitHostPort(args[i])
+		if err != nil || host != "127.0.0.1" {
+			fmt.Fprintln(os.Stderr, "grok-bridge-relay: listens on 127.0.0.1 only")
+			return 2
+		}
+		ln, err := net.Listen("tcp", args[i])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "grok-bridge-relay:", err)
+			return 1
+		}
+		lns = append(lns, ln)
+		sock := args[i+1]
+		go relayConns(ln, func() (net.Conn, error) { return net.Dial("unix", sock) })
 	}
-	ln, err := net.Listen("tcp", args[0])
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "grok-bridge-relay:", err)
-		return 1
-	}
-	sock := args[1]
-	go relayConns(ln, func() (net.Conn, error) { return net.Dial("unix", sock) })
-	cmd := exec.Command(args[3], args[4:]...)
+	cmd := exec.Command(args[sep+1], args[sep+2:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
@@ -299,8 +387,7 @@ func GrokRelayMain(args []string) int {
 			_ = cmd.Process.Signal(s)
 		}
 	}()
-	err = cmd.Wait()
-	ln.Close()
+	err := cmd.Wait()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {

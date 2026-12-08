@@ -32,7 +32,7 @@ Low. Documentation. No runtime behaviour changes.
 |---|---|
 | What could this quietly get wrong? | Saying more is built than is. The ADR and the two paragraphs say plainly that outside work cannot yet be brought in for a signature (#132) and cite the code and docs for what exists. |
 | Does it decide something the owner has not? | No. Status is Proposed, `docs/boundary.md` says "proposed", `README.md` is unchanged, and the ADR does not decide C. |
-| Does it conflict with ADR 0024? | No conflict with decisions 1 to 7. One narrow point, the live-terminal spike, is named in the ADR for the owner. |
+| Does it conflict with ADR 0024? | It does not contradict decisions 1 to 7, but it moves the emphasis: ADR 0024 decision 1 calls the table the product, and option A makes the gate and record the identity. The ADR states this, and the live-terminal spike, for the owner. |
 | Could a number be typed by a model? | The ADR cites no figure. |
 
 ## Required links

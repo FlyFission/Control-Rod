@@ -55,7 +55,7 @@ Revert the commit.
 |---|---|
 | Surface | `docs/adr/` |
 | Decision | Accept ADR 0026 (option A) and approve the pull request that adds it |
-| Question | "Do you accept ADR 0026 (option A) and approve pull request #<number, filled in when the pull request is opened> for the trust surface docs/adr/?"
+| Question | "Do you accept ADR 0026 (option A) and approve pull request #322 for the trust surface docs/adr/?" |
 | Answer | pending |
 | Name | pending |
 | Date | pending |
@@ -63,7 +63,7 @@ Revert the commit.
 | Later changes | pending |
 | Recorded by | pending |
 
-The maintainer will be asked one question, answerable yes or no: "Do you accept ADR 0026 (option A) and approve pull request #<number, filled in when the pull request is opened> for the trust surface docs/adr/?"
+The maintainer will be asked one question, answerable yes or no: "Do you accept ADR 0026 (option A) and approve pull request #322 for the trust surface docs/adr/?"
 
 ## Changes to make after a yes
 

@@ -44,7 +44,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
+  /* The same height in Run and in Shell, so the screen does not jump when the view changes. */
+  min-height: 38px;
   padding: 2px 6px 2px 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
   background: color-mix(in srgb, var(--surface) 88%, var(--text) 4%);
@@ -263,6 +264,11 @@
 }
 
 @media (max-width: 640px) {
+  /* The panel's header takes more of a phone screen: keep the status bar above the fold. */
+  .card-terminal {
+    height: max(360px, calc(100dvh - 290px));
+  }
+
   .ct-size,
   .ct-seg[data-level] {
     display: none;

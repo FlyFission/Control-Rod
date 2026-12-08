@@ -45,7 +45,9 @@ export async function hasSession(baseUrl: string, cookieHeader: string, fetchImp
 
 /**
  * `route` on `baseUrl` carrying a fresh one-time sign-in code, or undefined when there is no token,
- * the address is not this Mac, or Control Rod would not give one.
+ * the address is not this Mac, or Control Rod would not give one. Before anyone is set up, Control
+ * Rod answers with the setup code in the fragment instead (`#setup=`), so the window opens on the
+ * setup page with the code filled in and the person only types a name.
  */
 export async function signInUrl(baseUrl: string, route: unknown, token = readCliToken(), fetchImpl: Fetch = fetch): Promise<string | undefined> {
   if (!token || !isLoopback(baseUrl)) return undefined;
@@ -57,10 +59,10 @@ export async function signInUrl(baseUrl: string, route: unknown, token = readCli
     });
     if (!res.ok) return undefined;
     const { url } = (await res.json()) as { url?: unknown };
-    const code = typeof url === "string" ? /#signin=([A-Za-z0-9_-]+)$/.exec(url)?.[1] : undefined;
-    if (!code) return undefined;
-    const target = new URL(safeRoute(route), baseUrl);
-    target.hash = `signin=${code}`;
+    const found = typeof url === "string" ? /#(signin|setup)=([A-Za-z0-9_-]+)$/.exec(url) : null;
+    if (!found) return undefined;
+    const target = new URL(found[1] === "setup" ? "/" : safeRoute(route), baseUrl);
+    target.hash = `${found[1]}=${found[2]}`;
     return target.toString();
   } catch {
     return undefined;

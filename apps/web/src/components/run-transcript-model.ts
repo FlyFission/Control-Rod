@@ -22,10 +22,11 @@ export type EntryKind =
   | "usage" // token counts and the run's closing report, shown muted
   | "notice" // a start or a step marker, shown muted
   | "error"
+  | "unknown" // valid JSON of a kind this does not read; one muted line, the JSON behind a button
   | "raw"; // a line that is not a recognised event, shown exactly as logged
 
 export interface TranscriptEntry {
-  /** Stable for the same log: the source line, and which entry of it. */
+  /** Stable across polls even when the server drops the oldest lines: a hash of the line, its repeat number, and which entry of it. */
   key: string;
   /** Zero-based index of the log line this came from. */
   line: number;
@@ -130,12 +131,8 @@ function resultText(content: unknown): string {
 function claude(ev: Rec, typ: string): Draft[] | null {
   const out: Draft[] = [];
   switch (typ) {
-    case "system": {
-      const model = str(ev, "model");
-      const sub = str(ev, "subtype");
-      out.push({ kind: "notice", text: sub === "init" ? `Started${model ? ` (${model})` : ""}` : `System: ${sub || "message"}${model ? ` (${model})` : ""}` });
-      return out;
-    }
+    case "system":
+      return [{ kind: "unknown", title: labelOf(ev), text: pretty(ev) }];
     case "assistant": {
       const msg = isRec(ev["message"]) ? ev["message"] : undefined;
       for (const c of arr(msg, "content")) {
@@ -308,11 +305,166 @@ function agy(ev: Rec, state: { deltas: Map<number, Draft>; fresh?: { index: numb
   return null;
 }
 
+const SIMPLE_ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", '"': '"', "\\": "\\", "/": "/" };
+
+/** Decode a JSON string body from index i (after the opening quote), as far as it is complete. */
+function readString(s: string, i: number): { value: string; end: boolean } {
+  let out = "";
+  let end = false;
+  for (; i < s.length; i++) {
+    const c = s[i]!;
+    if (c === '"') {
+      end = true;
+      break;
+    }
+    if (c !== "\\") {
+      out += c;
+      continue;
+    }
+    const n = s[i + 1];
+    if (n === undefined) break;
+    const simple = SIMPLE_ESCAPES[n];
+    if (simple !== undefined) {
+      out += simple;
+      i++;
+      continue;
+    }
+    if (n === "u" && /^[0-9a-fA-F]{4}$/.test(s.slice(i + 2, i + 6))) {
+      out += String.fromCharCode(parseInt(s.slice(i + 2, i + 6), 16));
+      i += 5;
+      continue;
+    }
+    break; // a half escape at the cut: leave it out rather than guess
+  }
+  // A cut can fall between the two halves of a character outside the basic plane.
+  if (!end && /[\ud800-\udbff]$/.test(out)) out = out.slice(0, -1);
+  return { value: out, end };
+}
+
+/** The string value of `"key":"..."` at or after `from`, in compact JSON as the CLIs write it. */
+function field(s: string, key: string, from = 0): { value: string; end: boolean; at: number } | undefined {
+  const marker = `"${key}":"`;
+  const at = s.indexOf(marker, from);
+  if (at < 0) return undefined;
+  return { ...readString(s, at + marker.length), at };
+}
+
+/** The leading `"key":"string"` pairs of an object body that starts at i; stops at the first value that is not a string or number. */
+function leadingPairs(s: string, i: number): Rec {
+  const out: Rec = {};
+  for (;;) {
+    while (i < s.length && /[\s,]/.test(s[i]!)) i++;
+    if (s[i] !== '"') return out;
+    const k = readString(s, i + 1);
+    if (!k.end) return out;
+    i += k.value.length + 2;
+    // Escapes make the decoded key shorter than its source; keys here are plain words.
+    while (s[i] === " " || s[i] === ":") i++;
+    if (s[i] === '"') {
+      const v = readString(s, i + 1);
+      out[k.value] = v.value;
+      if (!v.end) return out;
+      // Find the closing quote again to continue after the value.
+      let j = i + 1;
+      while (j < s.length && s[j] !== '"') j += s[j] === "\\" ? 2 : 1;
+      i = j + 1;
+    } else {
+      const m = /^(-?\d+(\.\d+)?|true|false|null)/.exec(s.slice(i, i + 24));
+      if (!m) return out;
+      out[k.value] = m[1] === "true" ? true : m[1] === "false" ? false : m[1] === "null" ? null : Number(m[1]);
+      i += m[1]!.length;
+    }
+  }
+}
+
+/**
+ * A JSON line the server cut at its limit no longer parses. Read what is plainly there (the event's
+ * type, the tool, the call id, the text or command up to the cut) and give the entry it would have
+ * been, marked clipped. Nothing is filled in beyond the cut. Null when nothing can be read.
+ */
+function salvage(line: string): Draft[] | null {
+  const type = field(line, "type");
+  if (!type?.end) return null;
+  if (type.value === "user") {
+    const block = line.indexOf('"type":"tool_result"');
+    if (block < 0) return null;
+    const id = field(line, "tool_use_id");
+    const from = id?.at ?? block;
+    const at = line.indexOf('"content":', from);
+    let text = "";
+    if (at >= 0) {
+      const rest = line.slice(at + 10).trimStart();
+      const open = line.length - rest.length;
+      if (rest.startsWith('"')) text = readString(line, open + 1).value;
+      else if (rest.startsWith("[")) text = field(line, "text", open)?.value ?? "";
+    }
+    const flag = /"is_error":(true|false)/.exec(line.slice(from));
+    return [{ kind: "tool_result", callId: id?.end ? id.value : undefined, ok: flag ? flag[1] === "false" : undefined, text, clipped: true }];
+  }
+  if (type.value === "assistant") {
+    const found: { at: number; make: () => Draft }[] = [];
+    const t = line.indexOf('"type":"text","text":"');
+    if (t >= 0) found.push({ at: t, make: () => ({ kind: "text", text: readString(line, t + 22).value }) });
+    const k = line.indexOf('"type":"thinking","thinking":"');
+    if (k >= 0) found.push({ at: k, make: () => ({ kind: "thinking", text: readString(line, k + 31).value }) });
+    const u = line.indexOf('"type":"tool_use"');
+    if (u >= 0) {
+      found.push({
+        at: u,
+        make: () => {
+          const name = field(line, "name", u);
+          const id = field(line, "id", u);
+          const open = line.indexOf('"input":{', u);
+          return call(id?.end ? id.value : undefined, name?.end ? name.value : "", open >= 0 ? leadingPairs(line, open + 9) : undefined);
+        },
+      });
+    }
+    if (found.length === 0) return null;
+    const drafts = found.sort((a, b) => a.at - b.at).map((f) => f.make());
+    drafts[drafts.length - 1]!.clipped = true;
+    return drafts;
+  }
+  if (type.value === "item.started" || type.value === "item.completed") {
+    const item = line.indexOf('"item":{');
+    if (item < 0) return null;
+    const kind = field(line, "type", item);
+    const id = field(line, "id", item);
+    const callId = id?.end ? id.value : undefined;
+    const done = type.value === "item.completed";
+    if (kind?.value === "agent_message" && done) {
+      const text = field(line, "text", item);
+      return text ? [{ kind: "text", text: text.value, clipped: true }] : null;
+    }
+    if (kind?.value === "command_execution") {
+      const command = field(line, "command", item);
+      if (!done) return [{ kind: "tool_call", callId, tool: "command", title: "Run a command", text: command?.value ?? "", clipped: true }];
+      const code = /"exit_code":(-?\d+)/.exec(line);
+      return [{
+        kind: "tool_result", callId, text: field(line, "aggregated_output", item)?.value ?? "", clipped: true,
+        ...(code ? { ok: code[1] === "0", detail: `exit code ${code[1]}` } : {}),
+      }];
+    }
+  }
+  return null;
+}
+
+/** A small, fast hash of a line; with the line's repeat number it names an entry across polls. */
+function hash(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+}
+
+function labelOf(ev: Rec): string {
+  return [str(ev, "type") || str(ev, "event") || "unrecognised line", str(ev, "subtype")].filter(Boolean).join(" · ");
+}
+
 /** Turn the raw log into transcript entries, in order. Every line gives at least one. */
 export function transcript(lines: readonly string[]): TranscriptEntry[] {
   const entries: TranscriptEntry[] = [];
   const state: { deltas: Map<number, Draft>; fresh?: { index: number; draft: Draft } | undefined } = { deltas: new Map() };
   const heads = new Map<string, TranscriptEntry>();
+  const seen = new Map<string, number>();
   lines.forEach((line, index) => {
     let drafts: Draft[] | "merged" | null = null;
     let clipped = false;
@@ -323,16 +475,21 @@ export function transcript(lines: readonly string[]): TranscriptEntry[] {
         ev = JSON.parse(trimmed);
       } catch {
         clipped = line.length >= SERVER_LINE_LIMIT;
+        if (clipped) drafts = salvage(trimmed);
       }
       if (isRec(ev)) {
         const typ = str(ev, "type");
         drafts = (typ ? claude(ev, typ) ?? codex(ev, typ) : null) ?? (str(ev, "event") ? agy(ev, state) : null);
+        if (drafts !== "merged" && (!drafts || drafts.length === 0)) drafts = [{ kind: "unknown", title: labelOf(ev), text: pretty(ev) }];
       }
     }
     if (drafts === "merged") return;
     if (!drafts || drafts.length === 0) drafts = [{ kind: "raw", text: line, ...(clipped ? { clipped } : {}) }];
+    const h = hash(line);
+    const repeat = seen.get(h) ?? 0;
+    seen.set(h, repeat + 1);
     drafts.forEach((d, n) => {
-      const entry: TranscriptEntry = { key: `${index}.${n}`, line: index, ...d };
+      const entry: TranscriptEntry = { key: `${h}.${repeat}.${n}`, line: index, ...d };
       // Later text deltas of the same step grow this entry, not the draft it was copied from.
       if (state.fresh?.draft === d) {
         state.deltas.set(state.fresh.index, entry);

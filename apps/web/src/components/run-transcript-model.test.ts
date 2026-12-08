@@ -38,7 +38,7 @@ describe("Claude Code stream-json", () => {
   });
 
   it("shows the init, usage and the closing result as short lines", () => {
-    expect(entries[0]).toMatchObject({ kind: "notice", text: "Started (claude-x)" });
+    expect(entries[0]).toMatchObject({ kind: "unknown", title: "system · init" });
     expect(entries.filter((e) => e.kind === "usage").map((e) => e.text)).toEqual([
       "Used 10 input and 5 output tokens (3 cached)",
       "Failed · 2 turns · in all, 20 input and 7 output tokens",
@@ -133,10 +133,22 @@ describe("lines that are not events", () => {
     expect(transcript([cut.slice(0, SERVER_LINE_LIMIT)])[0]).toMatchObject({ kind: "raw", clipped: true });
   });
 
-  it("keeps valid JSON it does not know, and known shapes with nothing to show", () => {
+  it("keeps valid JSON it does not know as one labelled entry with the JSON behind it", () => {
     const unknown = j({ type: "stream_event", delta: 1 });
     const empty = j({ type: "assistant", message: { content: [] } });
-    expect(transcript([unknown, empty]).map((e) => [e.kind, e.text])).toEqual([["raw", unknown], ["raw", empty]]);
+    const e = transcript([unknown, empty]);
+    expect(e.map((x) => [x.kind, x.title])).toEqual([["unknown", "stream_event"], ["unknown", "assistant"]]);
+    expect(JSON.parse(e[0]!.text)).toEqual({ type: "stream_event", delta: 1 });
+  });
+
+  it("keeps an entry's key when the server drops the oldest lines", () => {
+    const lines = ["a", "b", "c", "b", "d"];
+    const before = transcript(lines);
+    const after = transcript(["[trimmed]", ...lines.slice(2)]);
+    const keyOf = (es: typeof before, text: string, nth = 0) => es.filter((x) => x.text === text)[nth]!.key;
+    expect(keyOf(after, "c")).toBe(keyOf(before, "c"));
+    expect(keyOf(after, "d")).toBe(keyOf(before, "d"));
+    expect(new Set(before.map((x) => x.key)).size).toBe(before.length);
   });
 
   it("gives every line at least one entry, in order", () => {
@@ -145,5 +157,60 @@ describe("lines that are not events", () => {
     expect(new Set(e.map((x) => x.line))).toEqual(new Set([0, 1, 2, 3, 4]));
     expect(e.map((x) => x.line)).toEqual([...e.map((x) => x.line)].sort((a, b) => a - b));
     expect(new Set(e.map((x) => x.key)).size).toBe(e.length);
+  });
+});
+
+describe("lines the server cut at its limit", () => {
+  const cut = (line: string) => line.slice(0, SERVER_LINE_LIMIT);
+  const pad = "x".repeat(SERVER_LINE_LIMIT);
+
+  it("reads a cut Claude tool result and pairs it with its call", () => {
+    const call = j({ type: "assistant", message: { content: [{ type: "tool_use", id: "tu_9", name: "Read", input: { file_path: "/a/b.ts" } }] } });
+    const result = cut(`{"type":"user","message":{"role":"user","content":[{"tool_use_id":"tu_9","type":"tool_result","content":"first\\nsecond ${pad}`);
+    const [, r] = transcript([call, result]);
+    expect(r).toMatchObject({ kind: "tool_result", callId: "tu_9", tool: "Read", clipped: true });
+    expect(r!.text.startsWith("first\nsecond xxx")).toBe(true);
+    expect(r!.ok).toBeUndefined();
+  });
+
+  it("reads a cut Claude Write with the path and the content up to the cut", () => {
+    const line = cut(`{"type":"assistant","message":{"content":[{"type":"text","text":"Writing it"},{"type":"tool_use","id":"tu_2","name":"Write","input":{"file_path":"/w/out.md","content":"# Title\\n${pad}`);
+    const e = transcript([line]);
+    expect(e.map((x) => x.kind)).toEqual(["text", "tool_call"]);
+    expect(e[0]).toMatchObject({ text: "Writing it" });
+    expect(e[0]!.clipped).toBeUndefined();
+    expect(e[1]).toMatchObject({ callId: "tu_2", tool: "Write", title: "Write /w/out.md", clipped: true });
+    expect(e[1]!.text.startsWith("# Title\nxxx")).toBe(true);
+  });
+
+  it("reads a cut Codex command result", () => {
+    const line = cut(`{"type":"item.completed","item":{"id":"i7","type":"command_execution","command":"cat big","aggregated_output":"line 1\\nline 2 ${pad}`);
+    expect(transcript([line])[0]).toMatchObject({ kind: "tool_result", callId: "i7", clipped: true });
+    expect(transcript([line])[0]!.text.startsWith("line 1\nline 2 xxx")).toBe(true);
+  });
+
+  it("reads a cut Codex command start", () => {
+    const line = cut(`{"type":"item.started","item":{"id":"i8","type":"command_execution","command":"echo ${pad}`);
+    expect(transcript([line])[0]).toMatchObject({ kind: "tool_call", callId: "i8", clipped: true });
+  });
+
+  it("leaves out a half escape at the cut instead of guessing it", () => {
+    const head = `{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"abc`;
+    const a = transcript([(head + "x".repeat(SERVER_LINE_LIMIT)).slice(0, SERVER_LINE_LIMIT - 2) + "\\u00"])[0]!;
+    expect(a).toMatchObject({ kind: "text", clipped: true });
+    expect(a.text.endsWith("x")).toBe(true);
+    const b = transcript([(head + "x".repeat(SERVER_LINE_LIMIT)).slice(0, SERVER_LINE_LIMIT - 1) + "\\"])[0]!;
+    expect(b.text.endsWith("x")).toBe(true);
+    expect(b.text.includes("\\")).toBe(false);
+  });
+
+  it("decodes the escapes that are complete", () => {
+    const line = cut(`{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"tab\\there \\u00e9 \\"q\\" ${pad}`);
+    expect(transcript([line])[0]!.text.startsWith('tab\there \u00e9 "q" xxx')).toBe(true);
+  });
+
+  it("falls back to the raw line when nothing can be read", () => {
+    const line = cut(`{"weird":"${pad}`);
+    expect(transcript([line])[0]).toMatchObject({ kind: "raw", clipped: true, text: line });
   });
 });

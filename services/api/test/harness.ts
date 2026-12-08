@@ -31,6 +31,41 @@ const openDbRaw = async (url: string) => {
   return c;
 };
 
+/** Tries one login and ends the connection again; resolves only if the server let the login in. */
+const tryLogin = async (url: string): Promise<void> => {
+  const c = new pg.Client({ connectionString: url });
+  await c.connect();
+  await c.end();
+};
+
+/**
+ * Proves a caller-given server checks passwords for TCP logins: a login as the URL's own role with a
+ * deliberately wrong password must be refused. A server on trust authentication lets it in, and then
+ * the command-boundary tests (SEC-01, SEC-03) would fail for a reason that has nothing to do with the code.
+ */
+export async function assertServerChecksPasswords(url: string, login: (url: string) => Promise<void> = tryLogin): Promise<void> {
+  const probe = new URL(url);
+  probe.password = `wrong-${randomBytes(8).toString("hex")}`;
+  try {
+    await login(probe.toString());
+  } catch (error) {
+    // 28P01 is "invalid password"; 28000 is "invalid authorization". Both mean the server turned the login away.
+    const code = (error as { code?: string } | null)?.code;
+    if (code === "28P01" || code === "28000") return;
+    throw new Error(
+      `TEST_DATABASE_URL: could not reach the database server to check its password rules (${error instanceof Error ? error.message : String(error)}). ` +
+        "This is a network or setup problem, not a password-authentication problem. Check the host, port and role in TEST_DATABASE_URL. See docs/test-database.md.",
+    );
+  }
+  throw new Error(
+    "TEST_DATABASE_URL points at a server that accepts logins without checking passwords (trust authentication). " +
+      "The command-boundary tests need password authentication (scram-sha-256) for TCP logins, so they would fail here for environmental reasons. " +
+      "Point TEST_DATABASE_URL at a server that requires passwords, or unset it to use the bundled server. See docs/test-database.md.",
+  );
+}
+
+let passwordCheck: Promise<void> | undefined;
+
 // The API offers the test-only fake runtime only where this is set, as the daemon does (API-19).
 // Tests that check the production behaviour unset it for their own case.
 process.env.CONTROLROD_ALLOW_FAKE ??= "1";
@@ -101,6 +136,8 @@ export async function startHarness(
   const external = process.env.TEST_DATABASE_URL;
   if (external) {
     // A fresh database per test file on a Postgres the caller provides (CI service or local server).
+    passwordCheck ??= assertServerChecksPasswords(external);
+    await passwordCheck;
     const name = `cr_test_${randomBytes(6).toString("hex")}`;
     const admin = await openDbRaw(external);
     await admin.query(`create database ${name}`);

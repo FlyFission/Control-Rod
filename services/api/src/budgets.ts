@@ -4,7 +4,7 @@ import { type Actor, appendEvent } from "./events.js";
 import { Refusal } from "./refusal.js";
 import { currentPolicySet } from "./tenancy.js";
 import { recordObject, transition } from "./workbench.js";
-import { MAX_RUN_EVENTS } from "./work.js";
+import { MAX_RUN_EVENTS } from "./run-limits.js";
 
 /**
  * Budgets and usage (workbench specification 26; plan task 5.2). A budget limits use per

@@ -1,3 +1,4 @@
+import { MAX_RUN_EVENTS } from "./run-limits.js";
 import { authorOutputIntegrity } from "./preparation/artifacts.js";
 import type { VerificationRecord } from "./preparation/types.js";
 import { prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, currentCriterionResults, criterionResultFlags, criterionResultSchemaInputs } from "./preparation/results.js";
@@ -2384,9 +2385,6 @@ async function renewLease(c: Tx, cfg: WorkConfig, row: { id: string; package_id:
   await appendEvent(c, "run.lease-renewed", row.id, SYSTEM, { package: row.package_id, lease_expires_at: lease, reason, grace_renewals: grace });
   return lease;
 }
-
-/** The most normalized events one run keeps; past it a single dropped marker records the overflow. */
-export const MAX_RUN_EVENTS = 20000;
 
 /** The largest PostgreSQL int (int4), the type of run_events.origin. */
 const PG_INT_MAX = 2147483647;

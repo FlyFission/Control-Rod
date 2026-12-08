@@ -12,16 +12,10 @@ import { beforeAll, describe, expect, it } from "vitest";
  * The comment above each entry names a symbol each module takes from the next one around the loop.
  */
 const ALLOWED_CYCLES: string[] = [
-  // admin.ts uses checkBudget from budgets.ts; budgets.ts uses MAX_RUN_EVENTS from work.ts; work.ts uses benchedRuntimes, setupView from setup.ts; setup.ts uses authorizeInstallSetting from admin.ts.
-  "src/admin.ts > src/budgets.ts > src/work.ts > src/setup.ts",
-  // admin.ts uses checkBudget from budgets.ts; budgets.ts uses MAX_RUN_EVENTS from work.ts; work.ts uses loadSavedWorkflowSpec from workflow-routes.ts; workflow-routes.ts uses setupView from setup.ts; setup.ts uses authorizeInstallSetting from admin.ts.
-  "src/admin.ts > src/budgets.ts > src/work.ts > src/workflow-routes.ts > src/setup.ts",
   // admin.ts uses Refusal, autoDecide from work.ts; work.ts uses benchedRuntimes, setupView from setup.ts; setup.ts uses authorizeInstallSetting from admin.ts.
   "src/admin.ts > src/work.ts > src/setup.ts",
   // admin.ts uses Refusal, autoDecide from work.ts; work.ts uses loadSavedWorkflowSpec from workflow-routes.ts; workflow-routes.ts uses setupView from setup.ts; setup.ts uses authorizeInstallSetting from admin.ts.
   "src/admin.ts > src/work.ts > src/workflow-routes.ts > src/setup.ts",
-  // budgets.ts uses MAX_RUN_EVENTS from work.ts; work.ts uses budgetOfHold, minutesUp, noteBudgetCrossings from budgets.ts.
-  "src/budgets.ts > src/work.ts",
   // commands/executor.ts uses tx from db/index.ts; db/index.ts uses attachWriter, command, closeWriter from commands/executor.ts.
   "src/commands/executor.ts > src/db/index.ts",
   // outfall.ts uses HOST_GIT_ARGS, createCheckpoint, defaultWorkspaceRoot from repos.ts; repos.ts uses freezeWorkspace from outfall.ts.

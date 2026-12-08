@@ -1209,6 +1209,17 @@ func packageLane(pkg json.RawMessage) string {
 	return laneLocalOnly
 }
 
+// runEgressLane is the lane the egress rules read for a run. Only an author run has one: the
+// control plane gives an intake run no package, so reading one from it would take every intake run
+// for restricted work and empty its allowlist. Every other role gets "", which keeps the filter's
+// behaviour as it was before lanes were read: the sandbox and provider hosts.
+func runEgressLane(role string, pkg json.RawMessage) string {
+	if role != "author" {
+		return ""
+	}
+	return packageLane(pkg)
+}
+
 // wireAuthorEgressFilter starts the local HTTP/CONNECT egress proxy and injects
 // proxy env vars into cmd.Env for author runs. Real runtimes enable it by default
 // (unless CONTROLROD_EGRESS_FILTER=0/false); fake runtime stays opt-in (=1).
@@ -2076,25 +2087,15 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 			launched = &verified.Digest
 		}
 	}
-	// Whether this run sends an egress record is decided below, at the wiring step.
 	var (
-		ef           *EgressFilter
-		egressLane   = packageLane(job.Package)
-		egressRecord bool
+		ef         *EgressFilter
+		egressLane = runEgressLane(job.Run.Role, job.Package)
 	)
 	if err == nil {
 		ef, err = wireAuthorEgressFilter(runtime, egressLane, cmd, ws, sandbox)
 		if ef != nil {
 			defer ef.Close()
 		}
-		// The rule: an author run sends an egress record if and only if it reached this step, whether
-		// the filter started, was switched off, or could not start. A run refused or failed before
-		// it (runtime unavailable, policy, preflight or checkout refusal) never reached the point
-		// where anything could connect and sends none. A run with no command (cmd is nil: a
-		// routine inside the daemon) has no process to watch and sends none either. With no filter
-		// the record says filter-off and lists nothing: the only coverage value that is true when
-		// nothing was watched.
-		egressRecord = job.Run.Role == "author" && ws != nil && !ws.Checker && cmd != nil
 	}
 	var (
 		deliverableBefore string
@@ -2272,8 +2273,15 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	}
 	// The agent's process is gone. Stop the filter, then put what it saw on the run's chain, ahead
 	// of the completion. This runs for a run that succeeded, failed or was stopped.
+	//
+	// The rule: a record describes the connections of a process, so an author run sends one if and
+	// only if its agent process was started. A run refused or failed before the launch (runtime
+	// unavailable, policy, preflight or checkout refusal, a filter that could not start, a lane
+	// that refused to run) sends none: its completion error says why it did not start. A run with
+	// no command (a routine inside the daemon) has no process and sends none. The record says
+	// filter-off when the process ran with the filter switched off by configuration.
 	var egressErr error
-	if egressRecord {
+	if job.Run.Role == "author" && ws != nil && !ws.Checker && cmd != nil && cmd.Process != nil {
 		rec := EgressLedger{}.WireRecord(EgressCoverageFilterOff, egressLane)
 		if ef != nil {
 			rec = ef.Stop().WireRecord(EgressCoverageProxyHonouring, egressLane)

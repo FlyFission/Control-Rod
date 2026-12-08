@@ -827,16 +827,9 @@ func TestEgressLocalOnlyLaneFailsClosedWhenTheFilterCannotStart(t *testing.T) {
 	if _, err := os.Stat(ran); err == nil {
 		t.Fatal("the run started without its filter")
 	}
-	// The run reached the wiring step, so it has exactly one record: nothing was watched, so it
-	// says filter-off, lists nothing, and still names the lane.
-	posts := api.got()
-	if len(posts) != 1 {
-		t.Fatalf("posts = %d", len(posts))
-	}
-	b, rec := parseEgress(t, posts[0])
-	validateEgress(t, b.Egress)
-	if rec.Coverage != EgressCoverageFilterOff || rec.Lane != "restricted" || len(rec.Connections) != 0 || rec.NotItemised != 0 {
-		t.Fatalf("record = %+v", rec)
+	// No process ran, so there is nothing to record; the completion's error says why.
+	if n := len(api.got()); n != 0 {
+		t.Fatalf("a run whose filter could not start sent %d records", n)
 	}
 }
 
@@ -855,7 +848,7 @@ func TestEgressRunRefusedBeforeWiringSendsNoRecord(t *testing.T) {
 	}
 }
 
-func TestEgressRunFailingAfterWiringBeforeTheProcessStartsSendsOneRecord(t *testing.T) {
+func TestEgressRunFailingAfterWiringBeforeTheProcessStartsSendsNoRecord(t *testing.T) {
 	t.Setenv("CONTROLROD_EGRESS_FILTER", "1")
 	api := newEgressAPI(t, nil)
 	d := egressDaemon(t, api.srv.URL)
@@ -878,14 +871,11 @@ func TestEgressRunFailingAfterWiringBeforeTheProcessStartsSendsOneRecord(t *test
 	if _, err := os.Stat(ran); err == nil {
 		t.Fatal("the process started")
 	}
-	posts := api.got()
-	if len(posts) != 1 {
-		t.Fatalf("status=%q err=%q posts=%d", comp.Status, comp.Error, len(posts))
+	if comp.Status != "failed" || comp.Error == "" {
+		t.Fatalf("status=%q err=%q", comp.Status, comp.Error)
 	}
-	b, rec := parseEgress(t, posts[0])
-	validateEgress(t, b.Egress)
-	if rec.Coverage != EgressCoverageProxyHonouring || len(rec.Connections) != 0 || rec.Lane != "internal" {
-		t.Fatalf("record = %+v", rec)
+	if n := len(api.got()); n != 0 {
+		t.Fatalf("a run whose process never started sent %d records", n)
 	}
 }
 
@@ -967,11 +957,40 @@ func TestEgressRecordIsSentForAuthorRunsOnly(t *testing.T) {
 	t.Setenv("CONTROLROD_EGRESS_FILTER", "1")
 	api := newEgressAPI(t, nil)
 	d := egressDaemon(t, api.srv.URL)
-	job := egressJob("egress-intake", "public", egressDoneScript)
+	job := egressJob("egress-intake", "", egressDoneScript) // an intake job carries no package
 	job.Run.Role = "intake"
 	d.Execute(context.Background(), job)
 	if n := len(api.got()); n != 0 {
 		t.Fatalf("an intake run sent %d egress records; the control plane takes them from author runs only", n)
+	}
+}
+
+// An intake job has no package, and the control plane gives it none. It must keep the hosts its
+// runtime needs, as it did before lanes were read.
+func TestEgressIntakeRunKeepsItsProviderHostsWithNoPackage(t *testing.T) {
+	t.Setenv("CONTROLROD_EGRESS_FILTER", "1")
+	for _, role := range []string{"intake", "pre-check", "something-else"} {
+		var got []string
+		old := startEgressFilter
+		startEgressFilter = func(hosts []string) (*EgressFilter, error) {
+			got = append([]string(nil), hosts...)
+			return old(hosts)
+		}
+		lane := runEgressLane(role, nil)
+		ef, err := wireAuthorEgressFilter(RuntimeClaude, lane, exec.Command("true"), &Workspace{}, testPolicy())
+		startEgressFilter = old
+		if err != nil || ef == nil {
+			t.Fatalf("%s: ef=%v err=%v", role, ef, err)
+		}
+		ef.Close()
+		for _, h := range []string{"api.anthropic.com:443", "platform.claude.com:443", "console.anthropic.com:443"} {
+			if !slices.Contains(got, h) {
+				t.Errorf("%s: allowlist %v lacks %s", role, got, h)
+			}
+		}
+	}
+	if got := runEgressLane("author", nil); got != "restricted" {
+		t.Errorf("an author run with no package reads as %q", got)
 	}
 }
 

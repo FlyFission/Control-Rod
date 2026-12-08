@@ -1318,6 +1318,45 @@ export function stageDefaultAgent(stage: WorkflowStageSpec, council: Council): s
   return council.author?.id ?? null;
 }
 
+const RUN_NAMES = { intake: "Intake", author: "Author", "pre-check": "Check" } as const;
+
+/**
+ * The skills whose chosen agent will not be used, because an earlier skill in the same run chose
+ * another one. Runs group stages as the dispatcher does: custom stages join intake or author by where
+ * they sit, and blind-checker stages join the check.
+ */
+export function runAgentConflicts(spec: Pick<WorkflowSpecV1, "stages">): WorkflowValidationIssue[] {
+  const runOf = (st: WorkflowStageSpec): keyof typeof RUN_NAMES | null => {
+    if (st.role === "intake" || st.role === "author") return st.role;
+    if (st.role === "pre-check" || (st.isBlindChecker === true && st.role !== "custom")) return "pre-check";
+    if (st.role === "custom") return customStageRunRole(spec, st.id);
+    return null;
+  };
+  const out: WorkflowValidationIssue[] = [];
+  for (const run of Object.keys(RUN_NAMES) as (keyof typeof RUN_NAMES)[]) {
+    let chosen: string | null = null;
+    for (const st of spec.stages) {
+      if (runOf(st) !== run) continue;
+      for (const blk of st.skills) {
+        const agent = typeof blk.agent === "string" && blk.agent.trim() ? blk.agent.trim() : null;
+        if (!agent) continue;
+        if (chosen === null) {
+          chosen = agent;
+        } else if (agent !== chosen) {
+          out.push({
+            code: "RUN_AGENT_CONFLICT",
+            severity: "warning",
+            stageId: st.id,
+            blockId: blk.id,
+            message: `"${blk.label ?? blk.skill}" asks for ${displayNameForAgent(agent)}, but the ${RUN_NAMES[run]} run is one agent and an earlier skill chose ${displayNameForAgent(chosen)}. Give both the same agent, or this skill runs on ${displayNameForAgent(chosen)}.`,
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
 export function validateWorkflowSpec(spec: WorkflowSpecV1, council: Council): WorkflowValidationResult {
   const errors: WorkflowValidationIssue[] = [];
   const warnings: WorkflowValidationIssue[] = [];
@@ -1354,6 +1393,14 @@ export function validateWorkflowSpec(spec: WorkflowSpecV1, council: Council): Wo
       stageId: stage.id,
       message: `"${stage.label}" is ${stage.role === "review" ? "your review" : "opening the pull request"}, not agent work: its ${stage.skills.length === 1 ? "skill does" : "skills do"} not run. Move ${stage.skills.length === 1 ? "it" : "them"} to an agent stage.`,
     });
+  }
+
+  // Each run (intake, author, pre-check) is one agent: the first skill given an agent decides it for
+  // every skill that joins that run (services/api/src/work.ts specStageAgent). Say so when the skills
+  // in one run ask for different agents, rather than drop the others' choice silently.
+  for (const issue of runAgentConflicts(spec)) {
+    warnings.push(issue);
+    if (issue.blockId) recordBlock(issue.blockId, issue);
   }
 
   // Validate blind checker stages

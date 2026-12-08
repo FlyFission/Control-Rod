@@ -997,6 +997,43 @@ export function diffLaneFromUpstream(lane: WorkflowLaneSpec): LaneDiff {
 }
 
 /**
+ * The skills whose chosen agent will not be used, because an earlier skill in the same run (intake,
+ * author or pre-check, grouped as the dispatcher groups stages) chose another one. Mirrors
+ * apps/web/src/lib/workflowSpec.ts runAgentConflicts.
+ */
+export function runAgentConflicts(spec: Pick<WorkflowSpecV1, "stages">): WorkflowRuleViolation[] {
+  const names = { intake: "Intake", author: "Author", "pre-check": "Check" } as const;
+  const runOf = (st: WorkflowStageSpec): keyof typeof names | null => {
+    if (st.role === "intake" || st.role === "author") return st.role;
+    if (st.role === "pre-check" || (st.isBlindChecker === true && st.role !== "custom")) return "pre-check";
+    if (st.role === "custom") return customStageRunRole(spec, st.id);
+    return null;
+  };
+  const out: WorkflowRuleViolation[] = [];
+  for (const run of Object.keys(names) as (keyof typeof names)[]) {
+    let chosen: string | null = null;
+    for (const st of spec.stages) {
+      if (runOf(st) !== run) continue;
+      for (const block of st.skills) {
+        const agent = typeof block.agent === "string" && block.agent.trim() ? block.agent.trim() : null;
+        if (!agent) continue;
+        if (chosen === null) chosen = agent;
+        else if (agent !== chosen) {
+          out.push({
+            code: "run_agent_conflict",
+            severity: "warning",
+            stageId: st.id,
+            blockId: block.id,
+            message: `Skill "${block.skill}" asks for "${agent}", but the ${names[run]} run is one agent and an earlier skill chose "${chosen}"; it runs on "${chosen}".`,
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Validates safety & integrity invariants on a `WorkflowSpecV1`:
  * - ERROR: Blind checker stage has `allowFallback: true` (ADR 0024).
  * - ERROR: Blind checker skill or seat resolves to the same vendor/agent as the Author stage.
@@ -1004,6 +1041,7 @@ export function diffLaneFromUpstream(lane: WorkflowLaneSpec): LaneDiff {
  * - WARNING: Nuclear lane is forked or modified from its native upstream skills.
  * - ERROR: two different skills do the same job in one workflow (packs/workflows/skill-jobs.json).
  * - WARNING: a skill expects something a run does not give it (sub-agents, a person mid-run, pushing).
+ * - WARNING: skills in one run ask for different agents (a run is one agent).
  */
 export function validateWorkflowSpec(spec: WorkflowSpecV1, council?: CouncilSeats): WorkflowValidationResult {
   const errors: WorkflowRuleViolation[] = [];
@@ -1067,6 +1105,10 @@ export function validateWorkflowSpec(spec: WorkflowSpecV1, council?: CouncilSeat
       }
     }
   }
+
+  // 2b. One agent per run: the dispatcher takes the first skill's agent for the whole run (work.ts
+  // specStageAgent), so a later skill in the same run that names another agent is not honoured.
+  warnings.push(...runAgentConflicts(spec));
 
   // 3. Nuclear pack guarantees
   if (spec.contextDepth === "nuclear") {

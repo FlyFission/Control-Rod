@@ -516,6 +516,19 @@ async function wholeChangeSection(c: Tx, captureId: string | null | undefined, d
   return `## The whole change\n\nControl Rod opens the pull request from the checked-out commit plus ${named} and nothing else, so ${patches.length > 1 ? "those patches are" : "that patch is"} the complete change to the repository. Every file and line it does not touch stays exactly as it is. It touches:\n\n${list}\n\nJudge any criterion about other files or lines staying unchanged from this: it is met when the patch touches nothing beyond what the card asked for.\n`;
 }
 
+/**
+ * The commit the author read, for the checker's brief. The checker has no repository, so it cannot
+ * look the commit up; it is told which one the work is about, in full, so it does not ask for more.
+ * Null when the author had no checkout or its head is not a commit id.
+ */
+export function reviewedCommitSection(checkout: Json | null | undefined): string | null {
+  const head = checkout?.head;
+  if (typeof head !== "string" || !/^[0-9a-f]{40,64}$/.test(head)) return null;
+  const repo = typeof checkout?.repo === "string" && checkout.repo ? ` of ${checkout.repo}` : "";
+  const branch = typeof checkout?.branch === "string" && checkout.branch ? ` (branch ${checkout.branch})` : "";
+  return `## The commit the author read\n\nThe author worked from commit ${head}${repo}${branch}. You do not have the repository. Accept this commit as stated; do not ask for it again.\n`;
+}
+
 async function succeededAuthorRun(q: Db | Tx, id: string, rev: number, round: number) {
   const r = await q.query<{ id: string }>(
     "select id from runs where package_id = $1 and package_revision = $2 and role = 'author' and round = $3 and status = 'succeeded' order by created_at desc, id desc limit 1",
@@ -1772,6 +1785,8 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
     for (const o of delivered) inputs.push(file(`deliverables/${o.name}`, o.bytes));
     const whole = await wholeChangeSection(c, pkg.capture_id, delivered);
     if (whole) extra.push(whole);
+    const reviewed = reviewedCommitSection(author?.body.checkout);
+    if (reviewed) extra.push(reviewed);
     const drift = author && author.status === "succeeded" ? await scopeDrift(c, pkg.id, pkg.revision, Number(author.round), author.id) : null;
     if (drift?.outside.length) {
       inputs.push(file("scope-drift.json", Buffer.from(JSON.stringify(drift, null, 2))));

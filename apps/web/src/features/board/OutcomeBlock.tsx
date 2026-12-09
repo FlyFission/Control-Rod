@@ -58,7 +58,7 @@ export function OutcomeBlock({ view }: { view: PackageView }) {
         </div>
       )}
       {pr && (pr.state === "opened" || pr.state === "opening") ? (
-        <PullRequestLine pr={pr} />
+        <PullRequestLine pr={pr} packageId={pkg.id} />
       ) : (
         words && (
           <div>

@@ -584,6 +584,17 @@ namespace Packages {
     @body result: { answered: boolean; run: Run };
   } | Refused;
 
+  /**
+   * Starts a follow-up card that fixes an accepted card's failing pull request checks on that pull
+   * request's own branch. One per failing head; the follow-up is checked and accepted like any card.
+   */
+  @route("/{id}/fix-checks")
+  @post
+  op fixChecks(@path id: string): {
+    @statusCode _: 201;
+    @body result: { card_id: string };
+  } | Refused;
+
   @route("/{id}/runs/{runId}/requeue")
   @post
   op requeue(@path id: string, @path runId: string): {

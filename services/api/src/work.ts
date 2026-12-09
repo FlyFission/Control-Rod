@@ -39,6 +39,7 @@ import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
 import { CHANGE_PATCH, changePatches, changedRepoFiles, joinPatches, patchFiles } from "./change-files.js";
 import { pullRequestWatcher } from "./pr-watch.js";
+import { fixupTarget } from "./fixup.js";
 import { ACTION_ROLES, type SignerAction, highConsequence, holdsHardwareKey, lockSigner, needsOf, requireAuthority, requireHardwareKey, signingGaps } from "./authority.js";
 import { teach } from "./refusals.js";
 import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, RUNNABLE, activePin, recordProbes, withFake } from "./runtimes.js";
@@ -4821,9 +4822,16 @@ async function publishClaimed(
   }
   // Disjoint patches together. An empty patch is nothing to publish, not a patch.
   const patch: Buffer | null = joinPatches(picked.use);
+  // A follow-up fix goes onto the pull request it was started from, never a new one (fixup.ts).
+  const fix = await fixupTarget(db, row.capture_id);
+  if (fix && fix.head !== String(checkout.head ?? "")) {
+    await notOpened("failed", "This fix's branch does not start where the pull request was when the fix began, so nothing was pushed.");
+    return;
+  }
   const attempt = (testing.publish ?? publishCheckout)({
     repo: String(checkout.repo ?? ""), root: String(checkout.root ?? ""), path: String(checkout.path ?? ""),
-    boundHead: String(checkout.head ?? ""), finalHead, patch, publishBranch: publishBranchOf(id, revision),
+    boundHead: String(checkout.head ?? ""), finalHead, patch, publishBranch: fix ? fix.branch : publishBranchOf(id, revision),
+    ...(fix ? { update: { prUrl: fix.prUrl } } : {}),
     title: String(pkg.body.title ?? id), body: prBody(pkg.body, s.verification ?? undefined), acceptedAt: String(accepted.decided_at),
     stillAllowed: async () => (await routine()).ok, deadline: sendBy,
   });

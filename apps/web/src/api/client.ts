@@ -327,6 +327,8 @@ export const api = {
     call<{ subject_digest: Digest; options: Record<string, unknown> }>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/reconcile/options`, { reason }),
   reconcileRun: (id: string, runId: string, body: { reason: string; assertion?: Record<string, unknown> }) =>
     call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/reconcile`, body),
+  /** Starts a follow-up card that fixes an accepted card's failing pull request checks on that pull request's branch. */
+  fixChecks: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/fix-checks`),
   requeueRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/requeue`),
   /** Answers the question an author run stopped on; the next author run starts with the answer. */
   answerQuestion: (id: string, runId: string, answer: { choice?: number; text?: string }) =>

@@ -68,6 +68,7 @@ import { PRACTICE_RUNTIMES, practiceCardText, startPracticeProject, activePracti
 import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
+import { startCheckFix } from "./fixup.js";
 import { loadRepoFolders, repoFolders, syncRepoFoldersFile } from "./repo-folders.js";
 import { listArchivedProjects, listWorkspaceProjects, projectRepairs } from "./workspace-projects.js";
 import { defaultPolicyOf, policySummary } from "./signing-policy.js";
@@ -963,6 +964,16 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/answer", async (req, reply) => {
     const user = await runUser(req, req.params.id, req.params.runId);
     return reply.code(201).send(await answerQuestion(db, cfg, user, req.params.id, req.params.runId, req.body));
+  });
+
+  /** One press on an accepted card with failing pull request checks: a follow-up card fixes them on that branch (fixup.ts). */
+  app.post<{ Params: { id: string } }>("/packages/:id/fix-checks", async (req, reply) => {
+    const user = await packageUser(req, req.params.id);
+    const done = await startCheckFix({
+      db, user, actor: { kind: "human", id: user }, held: () => checkoutsHeld(db),
+      createCapture: (text, lane, checkout) => createCapture(db, cfg, user, text, "web", lane, checkout),
+    }, req.params.id);
+    return reply.code(201).send(done);
   });
 
   app.post<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/requeue", async (req, reply) => {

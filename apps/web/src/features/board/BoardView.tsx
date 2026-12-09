@@ -605,7 +605,7 @@ export function BoardView() {
           </div>
           {c.id === "agent-check" && ownCheck && (
             <p className="bd-col-note small" role="note">
-              {`${agentShort(ownCheck.agent)} checks its own work here. A second agent catches more mistakes.`}
+              {`${agentShort(ownCheck.agent)} is set to both write and check here. A second agent catches more mistakes.`}
               {ownCheck.instead ? (
                 <>
                   {" "}

@@ -663,10 +663,13 @@ for (const width of [1280, 1600, 1920]) {
         .map((c) => c.textContent);
     });
     expect(cut).toEqual([]);
+    const before = (await page.locator(".xterm-screen").boundingBox())!;
     await page.locator(".ct-top").getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("menuitem", { name: /Search/ }).click();
     const search = page.getByRole("textbox", { name: "Search the terminal" });
     await expect(search).toBeFocused();
+    // Opening search never moves or resizes the terminal under a running program.
+    expect(await page.locator(".xterm-screen").boundingBox()).toEqual(before);
     const s = (await search.locator("xpath=..").boundingBox())!;
     const screen = (await page.locator(".xterm-screen").boundingBox())!;
     const overlaps = s.x < screen.x + screen.width && s.x + s.width > screen.x && s.y < screen.y + screen.height && s.y + s.height > screen.y;

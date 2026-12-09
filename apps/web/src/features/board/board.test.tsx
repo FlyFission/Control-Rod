@@ -107,11 +107,11 @@ describe("BoardView", () => {
       }),
     );
     await renderPage(<WorkspaceProjectUser value="ben"><Page /></WorkspaceProjectUser>);
-    expect(await screen.findByText("Claude checks its own work here. A second agent catches more mistakes.")).toBeTruthy();
+    expect(await screen.findByText("Claude is set to both write and check here. A second agent catches more mistakes.")).toBeTruthy();
     await userEvent.setup().click(await screen.findByRole("button", { name: "Let Codex check" }));
     await waitFor(() => expect(writeBodies).toHaveLength(1));
     expect(writeBodies[0]).toEqual({ payload: { project_id: "prj_self", patch: { laneAgents: { "agent-check": "codex" } } } });
-    await waitFor(() => expect(screen.queryByText(/checks its own work here/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/both write and check/)).toBeNull());
   });
 
   it("picks a column's agent with one press, no passkey, and keeps the pick as made", async () => {

@@ -31,6 +31,7 @@ import { projectWorkflowDefault } from "../../lib/workflow.js";
 import { ScopeDriftNote } from "../../components/FindingDetail";
 import { WhereThisStands } from "./WhereThisStands.js";
 import { OutcomeBlock } from "./OutcomeBlock.js";
+import { AgentChoices } from "./AgentChoices.js";
 import { FindingsList } from "./FindingsList.js";
 import { DecisionHelpList, InconclusiveNote, isInconclusive } from "./DecisionHelp.js";
 import { currentPre, isFinished } from "../../lib/cardOutcome.js";
@@ -288,6 +289,7 @@ function CalmBody({ view, mode, onEdit }: { view: PackageView; mode: Engineering
       )}
       {/* A finished card says its result once, in the outcome block above. */}
       {!isFinished(pkg) && <NextStep key={stepKey(step)} view={view} step={step} d={d} />}
+      <AgentChoices view={view} d={d} />
       <DrawerDetails view={view} mode={mode} d={d} onEdit={onEdit} />
       <div className="bd-calm-foot small">
         <Link to="/packages/$id" params={{ id: pkg.id }}>

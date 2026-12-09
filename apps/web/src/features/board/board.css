@@ -3065,3 +3065,14 @@
   outline-offset: 2px;
   border-radius: 2px;
 }
+
+/* The agent's own choices (CHOICES.json), right under the next step. */
+.bd-choices {
+  margin: 12px 0;
+}
+.bd-choices h3 {
+  margin: 0 0 6px;
+}
+.bd-choice .bd-link {
+  margin-left: 8px;
+}

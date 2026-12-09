@@ -19,8 +19,8 @@ The checker sees the change and the test results. It does not see the author's r
 | Claude Code | Builds and checks |
 | Codex | Builds and checks |
 | Antigravity | Builds and checks, macOS only |
-| Grok | Builds and checks, macOS only |
-| OpenCode | Planned: found and listed, not running work yet |
+| Grok | Builds and checks, macOS and Linux |
+| OpenCode | Builds on open models, macOS and Linux |
 | Your own local or hosted model | Planned |
 
 ## Picking agents

@@ -37,7 +37,15 @@ const (
 const (
 	gapMacOnly  = "none on macOS; refused elsewhere (reason in the notes below)"
 	runsMacOnly = "on macOS only"
+
+	gapUnix  = "none on macOS and Linux; refused elsewhere (reason in the notes below)"
+	runsUnix = "on macOS and Linux only"
 )
+
+// macOSAndLinux are the runtimes Control Rod fences behind its own bridge on macOS and Linux alone
+// (change records grok-seat-linux, opencode-seat). TestConfinementRuleMatchesCode checks the list
+// against each adapter's ConfinementGap on whichever platform it runs.
+var macOSAndLinux = map[string]bool{runner.RuntimeGrok: true, runner.RuntimeOpenCode: true}
 
 func rows() []row {
 	var out []row
@@ -58,6 +66,8 @@ func rowFor(a runner.Adapter) row {
 	platform := "none"
 	if macOnly {
 		gap, runs, platform = gapMacOnly, runsMacOnly, "macOS only"
+	} else if macOSAndLinux[a.ID()] {
+		gap, runs, platform = gapUnix, runsUnix, "macOS and Linux"
 	} else if w, ok := a.(runner.AwaitingConfinement); ok {
 		if g := w.ConfinementGap(); g != "" {
 			gap, runs = g, "no"

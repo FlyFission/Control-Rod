@@ -389,13 +389,13 @@ describe("engineering mode toggle and NewWorkModal", () => {
     // A checkout is prepared above, and Antigravity and Grok cannot author in one: they are offered
     // as checkers only.
     const checkerCli = cliSelects[1] as HTMLSelectElement;
-    for (const id of ["agy", "grok"]) {
+    for (const id of ["agy", "grok", "opencode"]) {
       const opt = Array.from(authorCli.options).find((o) => o.value === id);
       expect(opt!.disabled, `${id} author in a checkout`).toBe(true);
       expect(opt!.textContent).toContain("can't work in a checkout yet");
       expect(Array.from(checkerCli.options).find((o) => o.value === id)!.disabled, `${id} checker`).toBe(false);
     }
-    for (const id of ["opencode", "cursor", "copilot", "aider", "cline"]) {
+    for (const id of ["cursor", "copilot", "aider", "cline"]) {
       const opt = Array.from(authorCli.options).find((o) => o.value === id);
       expect(opt, id).toBeTruthy();
       expect(opt!.disabled, `${id} disabled`).toBe(true);
@@ -701,7 +701,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     localStorage.setItem(
       "cr.work-defaults.software",
       JSON.stringify({
-        author: { ecosystem: "opencode", model: "default", reasoning: "default" },
+        author: { ecosystem: "cursor", model: "default", reasoning: "default" },
         checker: { ecosystem: "codex", model: "bad model with spaces", reasoning: "xhigh" },
       }),
     );

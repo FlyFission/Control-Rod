@@ -24,6 +24,7 @@ import {
   parseWorkflowSpec,
   resolveLaneConflict,
   rollbackLane,
+  runAgentConflicts,
   serializeWorkflowSpec,
   sha256Hex,
   syncStageSkillsFromLaneUpdate,
@@ -537,6 +538,23 @@ describe("skill conflicts (packs/workflows/skill-jobs.json)", () => {
         for (const n of e.needs ?? []) expect(table.needs[n], `${pack}:${skill} need ${n}`).toBeDefined();
       }
     }
+  });
+});
+
+describe("one agent per run", () => {
+  it("warns on a later skill in the same run that names another agent", () => {
+    const spec = buildPresetSpec("pocock-superpowers", "light", buildCatalog(REPO_ROOT), "every-step");
+    const author = spec.stages.filter((st) => st.role === "author").flatMap((st) => st.skills);
+    const check = spec.stages.filter((st) => st.role === "pre-check" || st.isBlindChecker).flatMap((st) => st.skills);
+    author[0]!.agent = "codex";
+    author[1]!.agent = "codex";
+    check[0]!.agent = "claude";
+    expect(runAgentConflicts(spec)).toEqual([]);
+    author[1]!.agent = "grok";
+    const issues = runAgentConflicts(spec);
+    expect(issues.map((i) => [i.code, i.blockId])).toEqual([["run_agent_conflict", author[1]!.id]]);
+    expect(issues[0]!.message).toContain('earlier skill chose "codex"');
+    expect(validateWorkflowSpec(spec).warnings.some((w) => w.code === "run_agent_conflict")).toBe(true);
   });
 });
 

@@ -15,7 +15,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,10 +44,10 @@ type grokBridge struct {
 	cfg  *grokBridgeConfig
 	out  io.Writer
 	outM sync.Mutex
-	// sandboxed runs argv under a Seatbelt profile; tests replace it where there is no Seatbelt.
-	sandboxed func(profile string, argv []string) *exec.Cmd
-	baseEnv   []string
-	cmdProf   string
+	// fence starts Grok and each delegated command under this platform's sandbox (Seatbelt on
+	// macOS, bubblewrap on Linux); tests replace it where there is none.
+	fence   grokFence
+	baseEnv []string
 
 	toGrok  io.Writer
 	writeM  sync.Mutex
@@ -70,8 +69,15 @@ type grokBridge struct {
 	readErr    error
 }
 
-func seatbeltCmd(profile string, argv []string) *exec.Cmd {
-	return exec.Command("/usr/bin/sandbox-exec", append([]string{"-p", profile}, argv...)...)
+// grokFence is the platform's sandbox for one bridge: the Grok process under the process fence,
+// and every command or file access Grok hands the bridge under the tighter command fence.
+type grokFence interface {
+	// Process wraps Grok's argv. proxyAddr is the egress filter's 127.0.0.1:port on this host; the
+	// fence returns the proxy URL Grok must use from inside, and a cleanup the bridge runs after
+	// Grok has exited.
+	Process(c *grokBridgeConfig, argv []string, proxyAddr string) (cmd *exec.Cmd, proxyURL string, cleanup func(), err error)
+	// Command wraps one delegated command, run in dir (inside the workspace).
+	Command(c *grokBridgeConfig, argv []string, dir string) *exec.Cmd
 }
 
 // GrokBridgeMain is `controlrod grok-bridge --bridge-config=... -- /path/to/grok agent ... stdio`.
@@ -81,11 +87,12 @@ func GrokBridgeMain(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "grok-bridge:", err)
 		return 2
 	}
-	if runtime.GOOS != "darwin" {
-		fmt.Fprintln(stderr, "grok-bridge: Grok CLI is fenced with macOS Seatbelt only")
+	fence, err := platformGrokFence(cfg)
+	if err != nil {
+		fmt.Fprintln(stderr, "grok-bridge:", err)
 		return 2
 	}
-	b := newGrokBridge(cfg, stdout, os.Environ(), seatbeltCmd)
+	b := newGrokBridge(cfg, stdout, os.Environ(), fence)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	defer stop()
 	if err := b.run(ctx, grokArgv, stderr); err != nil {
@@ -133,8 +140,8 @@ func parseBridgeArgs(args []string) (*grokBridgeConfig, []string, error) {
 	return &cfg, grokArgv, nil
 }
 
-func newGrokBridge(cfg *grokBridgeConfig, out io.Writer, env []string, sandboxed func(string, []string) *exec.Cmd) *grokBridge {
-	return &grokBridge{cfg: cfg, out: out, sandboxed: sandboxed, baseEnv: env, cmdProf: grokCommandProfile(cfg),
+func newGrokBridge(cfg *grokBridgeConfig, out io.Writer, env []string, fence grokFence) *grokBridge {
+	return &grokBridge{cfg: cfg, out: out, fence: fence, baseEnv: env,
 		pending: map[string]chan rpcMsg{}, terms: map[string]*grokTerm{}, tools: map[string]string{}, readClosed: make(chan struct{})}
 }
 
@@ -182,14 +189,13 @@ func (b *grokBridge) run(ctx context.Context, grokArgv []string, stderr io.Write
 		return err
 	}
 	defer ef.Close()
-	_, portS, _ := strings.Cut(ef.Addr(), ":")
-	port, err := strconv.Atoi(portS)
+	cmd, proxyURL, cleanup, err := b.fence.Process(b.cfg, grokArgv, ef.Addr())
 	if err != nil {
-		return fmt.Errorf("proxy address %q", ef.Addr())
+		return fmt.Errorf("fence Grok: %w", err)
 	}
-	cmd := b.sandboxed(grokProcessProfile(b.cfg, grokArgv[0], port), grokArgv)
+	defer cleanup()
 	cmd.Dir = b.cfg.Workspace
-	cmd.Env = grokProcessEnv(b.baseEnv, b.cfg, "http://"+ef.Addr())
+	cmd.Env = grokProcessEnv(b.baseEnv, b.cfg, proxyURL)
 	logf, err := os.OpenFile(filepath.Join(b.cfg.RunHome, grokStderrLog), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
@@ -550,8 +556,7 @@ func (b *grokBridge) handle(method string, params json.RawMessage) (any, *rpcErr
 
 // fenced runs argv under the command profile and returns its output, at most max bytes.
 func (b *grokBridge) fenced(argv []string, stdin io.Reader, max int64) ([]byte, error) {
-	cmd := b.sandboxed(b.cmdProf, argv)
-	cmd.Dir = b.cfg.Workspace
+	cmd := b.fence.Command(b.cfg, argv, b.cfg.Workspace)
 	cmd.Env = grokCommandEnv(b.baseEnv, nil, b.cfg)
 	cmd.Stdin = stdin
 	var out limitedBuffer
@@ -666,8 +671,7 @@ func (b *grokBridge) termCreate(params json.RawMessage) (any, *rpcError) {
 	}
 	t := &grokTerm{done: make(chan struct{}), limit: limit}
 	t.out.limit = limit
-	t.cmd = b.sandboxed(b.cmdProf, argv)
-	t.cmd.Dir = dir
+	t.cmd = b.fence.Command(b.cfg, argv, dir)
 	t.cmd.Env = grokCommandEnv(b.baseEnv, p.Env, b.cfg)
 	t.cmd.Stdout, t.cmd.Stderr = &t.out, &t.out
 	if err := t.cmd.Start(); err != nil {

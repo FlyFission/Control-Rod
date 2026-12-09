@@ -41,11 +41,11 @@ describe("WorkflowEditor", () => {
       />,
     );
 
-    // All 6 stages rendered, and agents Control Rod cannot sandbox yet (OpenCode) are marked
+    // All 6 stages rendered; every built-in agent is sandboxed now, OpenCode included
     const stageNodes = () => [...container.querySelectorAll<HTMLElement>("[data-stage-id]")].map((el) => el.dataset.stageId);
     expect(stageNodes()).toEqual(["brainstorm", "plan", "author", "check", "review", "ship"]);
-    expect(screen.getAllByText("Not sandboxed yet").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByTitle("OpenCode: not started yet, because Control Rod cannot sandbox it yet")).toBeTruthy();
+    expect(screen.queryByText("Not sandboxed yet")).toBeNull();
+    expect(screen.getByTitle("OpenCode (open models)")).toBeTruthy();
     expect(screen.queryByText("Coming soon")).toBeNull();
     expect(screen.getByText("No fallback · blind")).toBeTruthy();
 

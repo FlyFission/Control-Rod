@@ -104,7 +104,11 @@ func NoRuntimeMessage(goos string) string {
 	}
 	msg := "no agent runtime found: install " + joinOr(here)
 	if len(mac) > 0 {
-		msg += " (" + joinAnd(mac) + " run on macOS only)"
+		verb := " run"
+		if len(mac) == 1 {
+			verb = " runs"
+		}
+		msg += " (" + joinAnd(mac) + verb + " on macOS only)"
 	}
 	return msg
 }

@@ -29,7 +29,9 @@ import (
 //     under a second, tighter Seatbelt profile (no login files, no network, writes only where the
 //     role may write).
 //
-// Measured with Grok CLI 1.0.92 on macOS (verification E-01 to E-08).
+// Measured with Grok CLI 1.0.92 on macOS (verification E-01 to E-08). On Linux the same two layers
+// are bubblewrap sandboxes instead of Seatbelt profiles (grok_fence_linux.go, change record
+// grok-seat-linux).
 type grokAdapter struct{ sandboxedBase }
 
 func (grokAdapter) LoginDir(home string, getenv func(string) string) string {
@@ -42,23 +44,23 @@ func (grokAdapter) LoginDir(home string, getenv func(string) string) string {
 func (grokAdapter) LoginWritableFiles() []string { return nil }
 func (grokAdapter) LoginSessionDirs() []string   { return []string{"sessions", "logs"} }
 
-// ConfinementGap is empty on macOS, the one platform the bridge's Seatbelt profiles were measured
-// on. Elsewhere the runtime stays listed and is never started.
-// MacOSOnly: see macOSOnly.
-func (grokAdapter) MacOSOnly() {}
-
+// ConfinementGap is empty on macOS (Seatbelt, measured with Grok CLI 1.0.92) and on Linux
+// (bubblewrap, change record grok-seat-linux). Elsewhere the runtime stays listed and is never
+// started; WSL2 counts as Linux.
 func (grokAdapter) ConfinementGap() string {
-	if runtime.GOOS == "darwin" {
+	if grokFencedHere() {
 		return ""
 	}
-	return "Control Rod fences Grok CLI with macOS Seatbelt profiles; on this platform it has no fence for Grok's own file tools, so Grok is not started here."
+	return "Control Rod fences Grok CLI on macOS and Linux only; on this platform it has no fence for Grok's own file tools, so Grok is not started here."
 }
+
+func grokFencedHere() bool { return runtime.GOOS == "darwin" || runtime.GOOS == "linux" }
 
 func (grokAdapter) ID() string                  { return RuntimeGrok }
 func (grokAdapter) Binary() string              { return "grok" }
 func (grokAdapter) DisplayName() string         { return "Grok CLI" }
 func (grokAdapter) Family() string              { return "xAI" }
-func (grokAdapter) AuthorLaunchQualified() bool { return runtime.GOOS == "darwin" }
+func (grokAdapter) AuthorLaunchQualified() bool { return grokFencedHere() }
 func (grokAdapter) ListOnSubscriptions() bool   { return true }
 
 func (grokAdapter) Providers() []string {
@@ -140,8 +142,8 @@ func (a grokAdapter) Probe(ctx context.Context, _ string, run CommandRunner) Run
 }
 
 func (grokAdapter) PreflightCLI(ctx context.Context, run CommandRunner) error {
-	if _, err := os.Stat("/usr/bin/sandbox-exec"); err != nil {
-		return refuse("Seatbelt (sandbox-exec) is not available, so Grok CLI cannot be fenced.")
+	if err := grokFenceCheck(); err != nil {
+		return err
 	}
 	if out, code, err := run(ctx, grokAdapter{}.Binary(), "--version"); err != nil || code != 0 || !grokQualifiedVersion(firstLine(out)) {
 		return refuse("%s", grokVersionReason(firstLine(out)))
@@ -161,8 +163,8 @@ func (grokAdapter) ModelAllowed(m string) bool { return grokXAIModel(m) }
 func (grokAdapter) ExitStatusUntrusted() bool { return true }
 
 // SelfConfinedChecker: a Grok checker is not wrapped in the outer checker profile, because the
-// bridge must start Grok and each command under profiles of their own and Seatbelt profiles do not
-// nest. The bridge's command profile carries the checker's limits (writes only to the verdict files
+// bridge must start Grok and each command under profiles of their own, and neither Seatbelt
+// profiles nor the bridge's bubblewrap sandboxes nest inside the outer checker mount. The bridge's command profile carries the checker's limits (writes only to the verdict files
 // and the evidence folder), the Grok process may not write the workspace at all, and the
 // deliverable tree and the workspace are still hashed before and after.
 func (grokAdapter) SelfConfinedChecker() bool { return true }

@@ -15,8 +15,8 @@ This page describes the code. It is not a compliance certification.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `claude` (Claude Code) | author, pre-check, intake | stream-json | yes | command-sandbox | yes | no | --restricted, --strict-mcp-config, --mcp-config, --setting-sources, --disable-slash-commands, --no-session-persistence | yes | none | none | when `claude` is on PATH | yes |
 | `codex` (Codex) | author, pre-check, intake | json | no | permission-profile | no | no | --ignore-user-config, --ignore-rules, --ephemeral | yes | none | none | when `codex` is on PATH | yes |
-| `grok` (Grok CLI) | author, pre-check, intake | grok-bridge | yes | none | yes | no | grok-bridge, agentProfile.tools, x.ai/hooks, HOME, seatbelt | yes | none on macOS; refused elsewhere (reason in the notes below) | macOS only | when `grok` is on PATH | on macOS only |
-| `opencode` (OpenCode) | author, pre-check, intake | json | no | none | yes | yes | OPENCODE_CONFIG | yes | Control Rod does not yet configure OpenCode's permissions from the run's policy or wrap it in a sandbox, and OpenCode's model vendor depends on its own configuration, so the run's disclosure lane cannot be checked. | none | when `opencode` is on PATH | no |
+| `grok` (Grok CLI) | author, pre-check, intake | grok-bridge | yes | none | yes | no | grok-bridge, agentProfile.tools, x.ai/hooks, HOME, seatbelt | yes | none on macOS and Linux; refused elsewhere (reason in the notes below) | macOS and Linux | when `grok` is on PATH | on macOS and Linux only |
+| `opencode` (OpenCode) | author, pre-check, intake | opencode-bridge | yes | none | yes | yes | opencode-bridge, OPENCODE_CONFIG_CONTENT, XDG_CONFIG_HOME, HOME, OPENCODE_PURE | yes | none on macOS and Linux; refused elsewhere (reason in the notes below) | macOS and Linux | when `opencode` is on PATH | on macOS and Linux only |
 | `agy` (Antigravity CLI) | author, pre-check, intake | stream-json | yes | terminal-sandbox | no | no | --settings, --disable-slash-commands | yes | none on macOS; refused elsewhere (reason in the notes below) | macOS only | when `agy` is on PATH | on macOS only |
 | `omp` (Oh My Pi) | author, pre-check, intake | ndjson | no | none | yes | yes | OMP_CONFIG_DIR | yes | Control Rod does not yet wrap Oh My Pi (omp) in an outer sandbox bridge (ADR 0021) or enforce single-vendor model-family pinning (O6 quorum) for its multi-provider routing. | none | when `omp` is on PATH | no |
 | `fake` (fake) | author, pre-check, intake | text | no | none | no | no | none | no | none | none | test flag only | yes |
@@ -30,37 +30,37 @@ How to read the table:
 - Sandbox required: the daemon refuses the runtime without a sandbox policy.
 - Confinement gap: the reason the daemon will not start the runtime. A macOS-only runtime has no gap on macOS and a gap elsewhere. Its reason differs by platform, so the table states the rule and the reasons are in the notes below. A test checks the rule against the code on macOS and on Linux.
 - Offered by Detect: what makes the daemon offer the runtime. It is read by calling the adapter's `Available` with stubbed lookups and no environment variables. "Always" for the practice runtimes means every machine unless `CONTROLROD_PRACTICE=0` (`daemon/internal/runner/adapter_practice.go:69`).
-- Daemon runs it: `yes` means the daemon will start the runtime once the probe passes. `on macOS only` means it will start only where its confinement gap is empty, which is macOS. `no` means it is listed and never started.
+- Daemon runs it: `yes` means the daemon will start the runtime once the probe passes. `on macOS only` and `on macOS and Linux only` mean it will start only where its confinement gap is empty. `no` means it is listed and never started.
 
 ## Not supported, and why
 
-Two registered runtimes are listed as not ready and never started. Each implements `AwaitingConfinement` (`daemon/internal/runner/adapter.go:56`), so `PreflightHost` and `Command` refuse it with the reason below. The reasons are the text in the code.
+One registered runtime is listed as not ready and never started. Each implements `AwaitingConfinement` (`daemon/internal/runner/adapter.go:56`), so `PreflightHost` and `Command` refuse it with the reason below. The reasons are the text in the code.
 
-- **OpenCode** (`opencode`): Control Rod does not yet configure OpenCode's permissions from the run's policy or wrap it in a sandbox, and OpenCode's model vendor depends on its own configuration, so the run's disclosure lane cannot be checked. (`daemon/internal/runner/adapter_opencode.go:12`)
 - **Oh My Pi** (`omp`): Control Rod does not yet wrap Oh My Pi (omp) in an outer sandbox bridge (ADR 0021) or enforce single-vendor model-family pinning (O6 quorum) for its multi-provider routing. (`daemon/internal/runner/adapter_omp.go:16`)
 
-The code says an adapter leaves this state when its confinement is built and qualified (ADR 0021), under its own change record (`adapter.go:54`). Whether either runtime is enabled is an owner decision and is not made on this page.
+The code says an adapter leaves this state when its confinement is built and qualified (ADR 0021), under its own change record (`adapter.go:54`). Whether it is enabled is an owner decision and is not made on this page.
 
-Grok CLI and Antigravity CLI run on macOS only. Elsewhere they are listed and never started. The reasons the code gives off macOS:
+Grok CLI and OpenCode run on macOS and Linux (WSL2 counts as Linux), behind Control Rod's own bridges (change records `grok-seat-linux`, `opencode-seat`); Antigravity CLI runs on macOS only. Elsewhere they are listed and never started. The reasons the code gives:
 
-- **Grok CLI** (`grok`): Control Rod fences Grok CLI with macOS Seatbelt profiles; on this platform it has no fence for Grok's own file tools, so Grok is not started here. (`daemon/internal/runner/adapter_grok.go:50`)
+- **Grok CLI** (`grok`): Control Rod fences Grok CLI on macOS and Linux only; on this platform it has no fence for Grok's own file tools, so Grok is not started here. (`daemon/internal/runner/adapter_grok.go`)
+- **OpenCode** (`opencode`): Control Rod fences OpenCode on macOS and Linux only; on this platform it has no fence for OpenCode's tools, so OpenCode is not started here. (`daemon/internal/runner/adapter_opencode.go`)
 - **Antigravity CLI** (`agy`): Antigravity's terminal sandbox has been measured on macOS only; on this platform Control Rod has not checked that its commands cannot read your logins or reach the network. (`daemon/internal/runner/adapter_agy.go:42`)
 
 ## Limits on the runtimes the daemon starts
 
 This section is hand-written and no test checks it for drift; its file and line citations were checked by hand against commit `09adc6ee` (the head of this pull request when written), so after later edits to those files they can be off.
 
-The table's Roles column says what an adapter declares. For Grok CLI and Antigravity CLI, `Command` then refuses three kinds of run on macOS, so the declared roles are narrower in practice. A refused run fails before any process starts, with the text in the code.
+The table's Roles column says what an adapter declares. For Grok CLI, OpenCode and Antigravity CLI, `Command` then refuses three kinds of run, so the declared roles are narrower in practice. A refused run fails before any process starts, with the text in the code.
 
-1. **No repository checkout.** A run whose workspace is a repository checkout is refused: Grok at `daemon/internal/runner/adapter_grok.go:205`, Antigravity at `daemon/internal/runner/adapter_agy.go:322`. Both can check work and can do tasks that need no checkout.
+1. **No repository checkout.** A run whose workspace is a repository checkout is refused: Grok at `daemon/internal/runner/adapter_grok.go:205`, Antigravity at `daemon/internal/runner/adapter_agy.go:322`. OpenCode likewise. All three can do tasks that need no checkout.
 2. **No network, and no allowed hosts.** A run with any allowed host, or a role that needs network, is refused: Grok at `daemon/internal/runner/adapter_grok.go:208`, Antigravity at `daemon/internal/runner/adapter_agy.go:325`.
-3. **Only the adapter's own vendor's models.** Grok runs only Grok models (`daemon/internal/runner/adapter_grok.go:216`), and Antigravity only Gemini models (`daemon/internal/runner/adapter_agy.go:357`), because their work is recorded under that vendor.
+3. **Only the adapter's own vendor's models.** Grok runs only Grok models (`daemon/internal/runner/adapter_grok.go:216`), and Antigravity only Gemini models (`daemon/internal/runner/adapter_agy.go:357`), because their work is recorded under that vendor. OpenCode runs only open models (`provider/model` through OpenCode Zen, Z.ai, DeepSeek, Moonshot, OpenRouter and similar), never a Claude, GPT, Gemini or Grok model, and has no vendor family, so a check by OpenCode needs an owner override.
 
-What this means when you choose an author: only Claude Code and Codex author in a repository checkout. `docs/status.md` says the same (line 25). Grok and Antigravity suit work that needs no checkout and no network.
+What this means when you choose an author: only Claude Code and Codex author in a repository checkout. `docs/status.md` says the same (line 25). Grok, OpenCode and Antigravity suit work that needs no checkout and no network.
 
 The "Network host limit: yes" cell for Grok is what the adapter declares (`daemon/internal/runner/adapter_grok.go:78`). The daemon never runs Grok with an allowed host, because of the second refusal above. So that cell is not a feature a run can use today.
 
-The reasons these two runtimes do not start off macOS are in the section above ("Grok CLI and Antigravity CLI run on macOS only").
+The reasons these runtimes do not start on other platforms are in the section above.
 
 "The daemon runs it" in the table, and the "Pre-check" role, are not the same thing as the subscriptions report. That report marks every checker (pre-check) launch as not qualified on every platform (`daemon/internal/runner/subscriptions.go:159`). It is about which launches have been through the launch qualification, not about whether the daemon will start the runtime.
 
@@ -90,7 +90,7 @@ Outside the interface, the daemon does these itself for every runtime:
 
 The runtime list in the web app (`apps/web/src/lib/runtimes.ts`) is maintained by hand. Its `runnable` flag and `unavailableNote` function are not generated from this table. Its model lists are read from `daemon/internal/runner/models.json`. When you change which runtimes are enabled, update that file by hand as well.
 
-Four entries in that list have no adapter at all, so they are not in the table above: Cursor Agent, GitHub Copilot CLI, Aider and Cline CLI. All four are marked `runnable: false` (`apps/web/src/lib/runtimes.ts:185`, `apps/web/src/lib/runtimes.ts:204`, `apps/web/src/lib/runtimes.ts:219`, `apps/web/src/lib/runtimes.ts:240`) and show as "not yet runnable". OpenCode is also marked not runnable, but it has an adapter and is in the table.
+Four entries in that list have no adapter at all, so they are not in the table above: Cursor Agent, GitHub Copilot CLI, Aider and Cline CLI. All four are marked `runnable: false` (`apps/web/src/lib/runtimes.ts:185`, `apps/web/src/lib/runtimes.ts:204`, `apps/web/src/lib/runtimes.ts:219`, `apps/web/src/lib/runtimes.ts:240`) and show as "not yet runnable".
 
 ## Proposed next steps that need the owner's signature
 
@@ -98,11 +98,11 @@ Each item edits `daemon/internal/runner/`, which is a trust surface, so none of 
 
 1. **A contract version constant, shown in the daemon's runtime listing.** A number that changes when the `Adapter` contract changes, so a client can tell which contract a daemon speaks. Size: small (under a day, one constant, one field in the listing, one test). Value: lets this page and the web app check they match the daemon.
 2. **Live author runs for Claude Code and Codex, and one naming and one doc for all live tests.** Live tests already exist, each skipped unless its variable is set:
-   - `TestGrokQualification`, set `CONTROLROD_QUALIFY_GROK=1` (`daemon/internal/runner/adapter_grok_darwin_test.go:24`). It runs author and pre-check probes.
+   - `TestGrokQualification`, set `CONTROLROD_QUALIFY_GROK=1` (`daemon/internal/runner/adapter_grok_qual_test.go`, macOS and Linux). It runs author and pre-check probes.
    - `TestAgyQualification`, set `CONTROLROD_QUALIFY_AGY=1` (`daemon/internal/runner/adapter_agy_darwin_test.go:27`). It runs author and pre-check probes.
    - `TestRealCheckerOnThisMac`, set `CONTROLROD_REAL_CHECKER=<id>` with `codex`, `claude`, `grok` or `agy` (`daemon/internal/runner/real_check_darwin_test.go:16`). It runs one real check (pre-check role) for any of the four.
 
    What is missing: an env-gated live author run for Claude Code and Codex (their only live coverage today is the check above), and a single naming convention and a single page that lists all of these tests and how to run them. Size: small to medium (about one day: two author tests modelled on the existing ones, a naming rule, one short doc). Each run uses a few short prompts on the owner's login.
-3. **The OpenCode decision (pull request #277).** Choose one: build OpenCode's confinement and qualify it (large, a change record and a live test run), leave it listed as not ready (none), or remove it from the registry (small). The code now says it cannot run work (`adapter_opencode.go:12`).
+3. **OpenCode live run.** OpenCode's confinement is built (change record `opencode-seat`); what remains is one live run with a real OpenCode login on macOS and on Linux.
 4. **A Gemini CLI adapter, if the spike is taken up.** Read the spike in `docs/research/2026-12-gemini-cli-adapter-spike.md` first. The first step is only its qualification test (about one day). An adapter after that is medium to large and depends on what the test finds. The spike's confidence is low to medium that it is worth doing next to `agy`.
 

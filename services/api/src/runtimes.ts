@@ -17,17 +17,16 @@ import { getObject, recordObject, transition } from "./workbench.js";
 
 const ROLES = ["intake", "author", "pre-check"] as const;
 /**
- * Runtimes an organization can pin. OpenCode joins this list when the daemon can confine it;
- * until then the daemon lists it as not ready and starts none. Antigravity and Grok CLI
- * joined with their confinement on macOS (change records agy-seat, grok-seat).
+ * Runtimes an organization can pin. Antigravity, Grok CLI and OpenCode joined with their
+ * confinement (change records agy-seat, grok-seat, grok-seat-linux, opencode-seat).
  */
-export const PINNABLE = ["claude", "codex", "agy", "grok"];
+export const PINNABLE = ["claude", "codex", "agy", "grok", "opencode"];
 
 /**
  * Runtimes the daemon can start confined, in the order an unspecified author seat is filled. The
  * claim offers no other runtime a daemon lists. The fake runtime is added where tests use it.
  */
-export const RUNNABLE = ["claude", "codex", "agy", "grok"];
+export const RUNNABLE = ["claude", "codex", "agy", "grok", "opencode"];
 
 /** Order for an unspecified checker seat. */
 export const CHECKER_ORDER = ["codex", "claude", "agy", "grok"];
@@ -49,7 +48,8 @@ export function withFake(list: readonly string[]): string[] {
 /**
  * Runtimes that can author in a repository checkout. Antigravity cannot yet: its file tools can
  * only be fenced for a workspace outside the home folder (change record agy-seat). Grok CLI cannot
- * yet either: its commands are fenced to the workspace folder (change record grok-seat).
+ * yet either: its commands are fenced to the workspace folder (change record grok-seat). OpenCode
+ * runs behind the same fence (change record opencode-seat).
  */
 export const CHECKOUT_AUTHORS = ["claude", "codex", "fake"];
 

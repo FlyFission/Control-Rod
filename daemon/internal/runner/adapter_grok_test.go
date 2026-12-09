@@ -192,9 +192,9 @@ func TestGrokVersionLoginAndModels(t *testing.T) {
 	}
 }
 
-func TestGrokIsConfinedOnlyOnMacOS(t *testing.T) {
+func TestGrokIsConfinedOnMacOSAndLinux(t *testing.T) {
 	gap := grokAdapter{}.ConfinementGap()
-	if (runtime.GOOS == "darwin") != (gap == "") {
+	if (runtime.GOOS == "darwin" || runtime.GOOS == "linux") != (gap == "") {
 		t.Fatalf("gap %q on %s", gap, runtime.GOOS)
 	}
 }

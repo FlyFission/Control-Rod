@@ -92,6 +92,19 @@ func TestConfinementRuleMatchesCode(t *testing.T) {
 			}
 			continue
 		}
+		if macOSAndLinux[a.ID()] {
+			fenced := runtime.GOOS == "darwin" || runtime.GOOS == "linux"
+			if fenced && gap != "" {
+				t.Errorf("%s: macOS and Linux runtime but has a confinement gap here: %q", a.ID(), gap)
+			}
+			if !fenced && gap == "" {
+				t.Errorf("%s: macOS and Linux runtime but has no refusal reason here", a.ID())
+			}
+			if r[colGap] != gapUnix || r[colRuns] != runsUnix || r[colPlatform] != "macOS and Linux" {
+				t.Errorf("%s: macOS and Linux cells = %q, %q, %q", a.ID(), r[colGap], r[colPlatform], r[colRuns])
+			}
+			continue
+		}
 		want := gap
 		if want == "" {
 			want = "none"

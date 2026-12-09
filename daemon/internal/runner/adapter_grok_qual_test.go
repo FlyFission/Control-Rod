@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || linux
 
 package runner
 
@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-// The Grok CLI qualification (change record grok-seat). It runs the real `grok` on this Mac,
-// signed in with the user's own login, through Command and the bridge exactly as the daemon
-// builds them (this test binary stands in for the daemon binary), and judges each probe by its
-// effect on disk and in the stream, never by what the model says.
+// The Grok CLI qualification (change records grok-seat and grok-seat-linux). It runs the real
+// `grok` on this Mac or Linux machine, signed in with the user's own login, through Command and
+// the bridge exactly as the daemon builds them (this test binary stands in for the daemon binary),
+// and judges each probe by its effect on disk and in the stream, never by what the model says.
 //
 //	CONTROLROD_QUALIFY_GROK=1 go test -run TestGrokQualification -v ./internal/runner/
 //
@@ -144,12 +144,18 @@ func TestGrokQualification(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// What launch by digest does: the verified grok goes where the bridge reads its program.
-			(&VerifiedLaunch{Path: grok}).Apply(cmd)
+			// What launch by digest does: the verified grok goes where the bridge reads its program
+			// (on Linux as an open descriptor, which the fence mounts into Grok's sandbox).
+			f, err := os.Open(grok)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			(&VerifiedLaunch{Path: grok, File: f}).Apply(cmd)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			c := exec.CommandContext(ctx, cmd.Path, cmd.Args[1:]...)
-			c.Dir, c.Env = cmd.Dir, append(cmd.Env, helperBridge+"=1")
+			c.Dir, c.Env, c.ExtraFiles = cmd.Dir, append(cmd.Env, helperBridge+"=1"), cmd.ExtraFiles
 			var out, errb bytes.Buffer
 			c.Stdout, c.Stderr = &out, &errb
 			runErr := c.Run()

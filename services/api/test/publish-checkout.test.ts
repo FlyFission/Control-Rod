@@ -197,6 +197,15 @@ describe("publishCheckout", () => {
     expect(await publishCheckout(accepted(), t())).toMatchObject({ opened: false, reason: "no-changes" });
   });
 
+  it("says nothing to publish, not a git error, for a blank patch", async () => {
+    for (const patch of [Buffer.from("\n"), Buffer.from("  \n\t"), Buffer.alloc(0)]) {
+      const r = await publishCheckout(accepted({ patch }), t());
+      expect(r).toMatchObject({ opened: false, reason: "no-changes" });
+      expect(JSON.stringify(r)).not.toMatch(/No valid patches/);
+    }
+    expect(remoteBranches()).toBe("");
+  });
+
   it("opens nothing for a repository that is not on GitHub", async () => {
     expect(await publishCheckout(accepted({ repo: "app" }), t())).toMatchObject({ opened: false, reason: "not-github" });
     g(join(root, "app"), "remote", "add", "origin", "https://gitlab.com/acme/app.git");

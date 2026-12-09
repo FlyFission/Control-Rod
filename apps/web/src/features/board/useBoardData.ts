@@ -227,6 +227,7 @@ export function useBoardData(): BoardData {
         runActive,
         heldPreCheck: (view?.runs ?? []).some((r) => r.role === "pre-check" && r.status === "queued" && r.waiting_reason !== undefined),
         runs: view?.runs ?? [],
+        ...(view?.pre_check?.outcome ? { preOutcome: view.pre_check.outcome } : {}),
         checkBlocked: view?.check_blocked,
         pullRequest: view?.pull_request,
       });

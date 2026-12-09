@@ -35,7 +35,7 @@ import { bindCheckout } from "./repos.js";
 import { type PublishResult, publishCheckout, readPullRequestHead } from "./repo-publish.js";
 import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
-import { CHANGE_PATCH, changePatches, changedRepoFiles, patchFiles } from "./change-files.js";
+import { CHANGE_PATCH, changePatches, changedRepoFiles, joinPatches, patchFiles } from "./change-files.js";
 import { pullRequestWatcher } from "./pr-watch.js";
 import { ACTION_ROLES, type SignerAction, highConsequence, holdsHardwareKey, lockSigner, needsOf, requireAuthority, requireHardwareKey, signingGaps } from "./authority.js";
 import { teach } from "./refusals.js";
@@ -75,6 +75,13 @@ import {
 
 const SYSTEM: Actor = { kind: "system", id: "control-plane" };
 const MAX_ROUNDS = 3;
+
+/** The words on a card whose checker could not tell: what happened, what it said, and what the person may do. */
+export function inconclusiveDetail(record: Json): string {
+  const first = Array.isArray(record.findings) ? record.findings.find((f: Json) => typeof f?.text === "string" && f.text.trim() !== "") : undefined;
+  const said = first ? ` It said: ${String(first.text).trim().replace(/\s+/g, " ").slice(0, 200)}` : "";
+  return `The checker could not confirm this work.${said} No new agent run was started, because another run cannot change that. Accept with findings if you are satisfied, check again, or Return it to change the request.`;
+}
 const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const now = () => new Date().toISOString();
 
@@ -398,9 +405,28 @@ async function releaseHold(c: Tx, cfg: WorkConfig, row: { id: string; body: Json
   row.body = body;
 }
 
+/** The last reason each queued run was logged as waiting, so a claim scan says each reason once per run. */
+const waitLogged = new Map<string, string>();
+const WAIT_LOGGED_MAX = 2000;
+
+/**
+ * Says in the server log, once per run and reason, why a queued run is not being handed out. A run
+ * can wait without any record (no agent ready, a package that moved on); this is the trace to read
+ * when a card sat waiting and nothing said why. Returns whether a line was written.
+ */
+export function logWhyWaiting(row: { id: string; role: string; package_id?: string; round?: number }, reason: string): boolean {
+  if (waitLogged.get(row.id) === reason) return false;
+  waitLogged.delete(row.id);
+  waitLogged.set(row.id, reason);
+  if (waitLogged.size > WAIT_LOGGED_MAX) waitLogged.delete(waitLogged.keys().next().value as string);
+  console.warn(`[control-rod] claim: queued ${row.role} run ${row.id}${row.package_id ? ` for ${row.package_id}` : ""}${row.round ? ` round ${row.round}` : ""} is not being handed out: ${reason}`);
+  return true;
+}
+
 /** Records why a queued run is held; `key` names what it waits on when one decision resolves it for many runs. */
 async function holdRun(c: Tx, cfg: WorkConfig, row: { id: string; role: string; body: Json }, subject: string, reason: string, cause: WaitingCause, key?: string) {
   if (row.body.waiting_reason === reason && row.body.waiting_cause === cause && row.body.waiting_key === key) return;
+  logWhyWaiting({ id: row.id, role: row.role, package_id: subject }, `${cause}: ${reason}`);
   const held = { ...row.body, waiting_reason: reason, waiting_cause: cause };
   if (key) held.waiting_key = key;
   else delete held.waiting_key;
@@ -507,6 +533,19 @@ async function wholeChangeSection(c: Tx, captureId: string | null | undefined, d
   const list = files.length ? files.map((f) => `- \`${f}\``).join("\n") : "- (no files)";
   const named = patches.map((p) => `inputs/deliverables/${p.name}`).join(" and ");
   return `## The whole change\n\nControl Rod opens the pull request from the checked-out commit plus ${named} and nothing else, so ${patches.length > 1 ? "those patches are" : "that patch is"} the complete change to the repository. Every file and line it does not touch stays exactly as it is. It touches:\n\n${list}\n\nJudge any criterion about other files or lines staying unchanged from this: it is met when the patch touches nothing beyond what the card asked for.\n`;
+}
+
+/**
+ * The commit the author read, for the checker's brief. The checker has no repository, so it cannot
+ * look the commit up; it is told which one the work is about, in full, so it does not ask for more.
+ * Null when the author had no checkout or its head is not a commit id.
+ */
+export function reviewedCommitSection(checkout: Json | null | undefined): string | null {
+  const head = checkout?.head;
+  if (typeof head !== "string" || !/^[0-9a-f]{40,64}$/.test(head)) return null;
+  const repo = typeof checkout?.repo === "string" && checkout.repo ? ` of ${checkout.repo}` : "";
+  const branch = typeof checkout?.branch === "string" && checkout.branch ? ` (branch ${checkout.branch})` : "";
+  return `## The commit the author read\n\nThe author worked from commit ${head}${repo}${branch}. You do not have the repository. Accept this commit as stated; do not ask for it again.\n`;
 }
 
 async function succeededAuthorRun(q: Db | Tx, id: string, rev: number, round: number) {
@@ -1765,6 +1804,8 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
     for (const o of delivered) inputs.push(file(`deliverables/${o.name}`, o.bytes));
     const whole = await wholeChangeSection(c, pkg.capture_id, delivered);
     if (whole) extra.push(whole);
+    const reviewed = reviewedCommitSection(author?.body.checkout);
+    if (reviewed) extra.push(reviewed);
     const drift = author && author.status === "succeeded" ? await scopeDrift(c, pkg.id, pkg.revision, Number(author.round), author.id) : null;
     if (drift?.outside.length) {
       inputs.push(file("scope-drift.json", Buffer.from(JSON.stringify(drift, null, 2))));
@@ -2013,8 +2054,14 @@ async function claimOnce(
           await releaseHold(c, cfg, row, "preparation");
           if (row.role === "author") {
             if (pkg.status === "released") {
-              if (!(await dependenciesReady(c, pkg)).ready) continue;
-            } else if (pkg.status !== "in-work") continue;
+              if (!(await dependenciesReady(c, pkg)).ready) {
+                logWhyWaiting(row, "it waits for the packages it depends on to be accepted");
+                continue;
+              }
+            } else if (pkg.status !== "in-work") {
+              logWhyWaiting(row, `its package is ${pkg.status}, not released or in work`);
+              continue;
+            }
           }
           // The disclosure gate: only runtimes that every transmitted source's lane admits may see the
           // job. The claim holds the marking lock shared (command catalog), so no raise lands before it
@@ -2080,7 +2127,10 @@ async function claimOnce(
           let model: string | undefined;
           let effort: string | undefined;
           if (row.role === "pre-check") {
-            if (pkg.status !== "in-verification") continue;
+            if (pkg.status !== "in-verification") {
+              logWhyWaiting(row, `its package is ${pkg.status}, not in verification`);
+              continue;
+            }
             const a = await latestAuthorRun(c, pkg.id, pkg.revision);
             const authorRuntime = runtimeName(a?.body.runtime?.provider);
             const preferredChecker =
@@ -2097,9 +2147,12 @@ async function claimOnce(
               model = resolveRunModel(runtime, capPrefs.checker, projPrefs?.checker, projPrefs?.checkerModel);
               effort = resolveRunEffort(runtime, capPrefs.checker, projPrefs?.checker, projPrefs?.checkerReasoning);
             }
-            if (!runtime && offer.includes(authorRuntime)) {
+            if (!runtime && offer.length > 0) {
               // Held, not skipped silently: say why on the run and in the office, replacing any older hold.
+              // This covers an offer of only the author's runtime, and one of runtimes that cannot check.
               await holdRun(c, cfg, row, pkg.id, WAITING_FOR_INDEPENDENT_RUNTIME, "independent-runtime");
+            } else if (!runtime) {
+              logWhyWaiting(row, `no agent was ready to check it (offered: none; the author ran on ${authorRuntime || "an unknown runtime"})`);
             }
           } else {
             const preferredAuthor =
@@ -2124,6 +2177,7 @@ async function claimOnce(
           }
           if (!runtime) {
             await releaseHold(c, cfg, row, "usage-limit");
+            if (row.role !== "pre-check") logWhyWaiting(row, `no agent was ready to run it (offered: ${offer.join(", ") || "none"})`);
             continue;
           }
           const resets = spent.get(runtime);
@@ -2227,7 +2281,10 @@ async function claimOnce(
         const intakeSpec = await resolveSavedWorkflowSpec(c, { package_id: row.package_id, role: "intake" }, undefined);
         const preferredIntake = specStageAgent(intakeSpec, "intake");
         const runtime = spareOf(pickRuntime(netIntake.offer, preferredIntake), Boolean(preferredIntake), (left) => pickRuntime(left), netIntake.offer);
-        if (!runtime) continue;
+        if (!runtime) {
+          logWhyWaiting(row, `no agent was ready to read it (offered: ${netIntake.offer.join(", ") || "none"})`);
+          continue;
+        }
         const intakeResets = spent.get(runtime);
         if (intakeResets) {
           await holdRun(c, cfg, row, row.package_id, usageHoldReason(runtime, intakeResets), "usage-limit", `usage-limit:${runtime}`);
@@ -4001,7 +4058,9 @@ async function finishPreCheck(c: Tx, cfg: WorkConfig, row: Json, body: Json, out
     owner_override: Boolean(sharedRuntime && override),
     ...(samePolicy ? { shared_runtime_policy: policyRef(samePolicy) } : {}),
   });
-  if (record.outcome !== "pass" && row.round < MAX_ROUNDS) {
+  // Only a fail goes back to the author by itself. An inconclusive check means the checker could not
+  // tell, and another author round cannot change that, so the card waits for the person.
+  if (record.outcome === "fail" && row.round < MAX_ROUNDS) {
     const next = kernel(
       decide({ status: pkg.status, action: "revise", actor_kind: "agent", actor_id: author?.body.agent_baseline ?? "author", claimed_by: author?.body.agent_baseline, pre_check: record.outcome, ...(preparation?{preparation}:{}) }),
       "revise",
@@ -4341,9 +4400,10 @@ export async function office(db: Db, orgId: string) {
   const latestAuthors = byPackage((await db.query<{ package_id: string; round: number }>(
     `select distinct on (r.package_id) r.package_id, r.round from runs r join ${current} c on c.id = r.package_id and c.revision = r.package_revision
       where r.role = 'author' order by r.package_id, r.round desc, r.created_at desc`, [orgId])).rows);
+  // A later inconclusive check does not replace a pass or fail of the same round, as the package view has it.
   const verifications = new Map((await db.query<{ package_id: string; round: number; body: Json; created_at: Date }>(
     `select distinct on (v.package_id, v.round) v.package_id, v.round, v.body, v.created_at from verifications v join ${current} c on c.id = v.package_id and c.revision = v.package_revision
-      order by v.package_id, v.round, v.created_at desc`, [orgId])).rows.map((v) => [`${v.package_id}#${v.round}`, v]));
+      order by v.package_id, v.round, (v.body->>'outcome' = 'inconclusive'), v.created_at desc`, [orgId])).rows.map((v) => [`${v.package_id}#${v.round}`, v]));
   // Questions an author stopped to ask, still waiting on the person.
   const questions = await openQuestions(db, pk.rows.filter((p) => p.status === "in-work").map((p) => ({ id: p.id, revision: p.revision, latestRunId: latestRuns.get(p.id)?.id })));
   for (const p of pk.rows) {
@@ -4360,11 +4420,22 @@ export async function office(db: Db, orgId: string) {
     }
     if (p.status === "in-verification") {
       const author = latestAuthors.get(p.id) ?? null;
+      const last = latestRuns.get(p.id);
       const ver = author ? verifications.get(`${p.id}#${author.round}`) ?? null : null;
       if (!ver) {
         // No pre-check yet: nothing to accept, but a held, lost or failed pre-check still shows below.
       } else if (ver.body.outcome === "pass") {
         items.push({ kind: "accept", package_id: p.id, package_revision: p.revision, title, detail: "Pre-check passed. Review and accept.", since: ver.created_at.toISOString() });
+      } else if (ver.body.outcome === "inconclusive" && last?.status === "succeeded") {
+        // The checker could not tell and nothing else is queued or running: only the person can move it.
+        items.push({
+          kind: "dispute",
+          package_id: p.id,
+          package_revision: p.revision,
+          title,
+          detail: inconclusiveDetail(ver.body),
+          since: ver.created_at.toISOString(),
+        });
       } else if (author && author.round >= MAX_ROUNDS) {
         items.push({
           kind: "dispute",
@@ -4708,10 +4779,8 @@ async function publishClaimed(
     await notOpened("failed", picked.refused);
     return;
   }
-  // Disjoint patches together; each ends with a newline so the next one's header starts a line.
-  const patch: Buffer | null = picked.use.length
-    ? Buffer.concat(picked.use.flatMap((p) => (p.bytes.at(-1) === 0x0a ? [p.bytes] : [p.bytes, Buffer.from("\n")])))
-    : null;
+  // Disjoint patches together. An empty patch is nothing to publish, not a patch.
+  const patch: Buffer | null = joinPatches(picked.use);
   const attempt = (testing.publish ?? publishCheckout)({
     repo: String(checkout.repo ?? ""), root: String(checkout.root ?? ""), path: String(checkout.path ?? ""),
     boundHead: String(checkout.head ?? ""), finalHead, patch, publishBranch: publishBranchOf(id, revision),

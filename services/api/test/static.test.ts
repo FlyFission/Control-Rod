@@ -140,7 +140,7 @@ describe("built web serving", () => {
         expect(res.body, bad).not.toContain("controlrod-map-tile-url");
         expect(String(res.headers["content-security-policy"]), bad).toContain("img-src 'self' data: blob:;");
         expect(String(res.headers["content-security-policy"]), bad).not.toMatch(/https?:\/\//);
-        expect(String(res.headers["content-security-policy"]).split("; ").length, bad).toBe(10);
+        expect(String(res.headers["content-security-policy"]).split("; ").length, bad).toBe(11);
         expect(warn, bad).toHaveBeenCalledTimes(1);
       }
     } finally {

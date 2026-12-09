@@ -32,9 +32,9 @@ Before you write new code, take the first answer that fully works (adapted from 
 
 Once the change works and its tests pass, re-read the code you changed once before you finish. This is the same run, not a new one.
 
-- Look only at the lines you changed. Never tidy code you did not need to touch.
-- Change a line only when a reader would follow it faster afterwards: a nested ternary becomes an `if` chain or a lookup, deep nesting becomes early returns, a helper or wrapper you added with one use is folded into its caller, a copy of something the repository already has becomes a call to it, and anything you added that nothing uses is removed. Fewer lines is not the goal.
+- Look only at the lines you changed. Never tidy code you did not need to touch. In a round that fixes checker findings, look only at the lines you changed in this round, inside the files the fix may change.
+- Change a line only when a reader would follow it faster afterwards: a nested ternary becomes an `if` chain or a lookup, deep nesting becomes early returns, a wrapper you added with one use is folded into its caller, a copy of something the repository already has becomes a call to it, anything you added that nothing uses is removed, and a comment you added that only restates the code is dropped. Keep a helper whose name explains a step, and every comment that says why. Fewer lines is not the goal.
 - Name what each change improved in concrete terms, such as "nesting 4 to 2" or "removed an unused option". If you can only say "cleaner", leave it as it was.
-- Keep behavior exactly: the same results, errors, side effects and order. Before you remove or merge something, find every caller and why it is there.
-- Run the same tests again. Never change a test to make a simplification pass; undo that simplification instead.
-- If nothing truly gets simpler, change nothing. Either way, add one line to the summary: `Simplify pass:` and what changed, or `none`.
+- Keep behavior exactly: the same results, errors, side effects and order, the same exported names and signatures, and no new import or dependency. Before you remove or merge something, find every caller and why it is there. If you spot a bug, name it in the summary instead of fixing it in this pass.
+- If the pass changed anything, run the same tests again. Never delete, skip or loosen a test or an assertion to make a simplification pass; undo that simplification instead.
+- If nothing truly gets simpler, change nothing. Either way, end the summary or report you write with one line: `Simplify pass:` and what changed, or `none`.

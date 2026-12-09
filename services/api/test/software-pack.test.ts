@@ -55,7 +55,10 @@ describe("packs/software", () => {
     expect(author!.text).toContain("Never cut validation of untrusted input");
     // The after-the-fact simplify pass runs in the same author run, keeps behavior, and may change nothing.
     expect(author!.text).toContain("## Simplify what you wrote, then hand off");
-    expect(author!.text).toContain("Never change a test to make a simplification pass");
+    expect(author!.text).toContain("Never delete, skip or loosen a test or an assertion to make a simplification pass");
+    // In a fix round the pass stays inside the files the checker's findings allow, so tidying never costs a round.
+    expect(author!.text).toContain("inside the files the fix may change");
+    expect(author!.text).toContain("no new import or dependency");
     expect(author!.text).toContain("If nothing truly gets simpler, change nothing.");
 
     // Family fallback: software-author -> software -> software-pre-check
@@ -66,7 +69,7 @@ describe("packs/software", () => {
     // Lean findings are minor, so a bigger-than-needed change is named but never fails the check alone.
     expect(checker).toContain("These findings do not stop a pass.");
     // A changed expected test result in a behavior-preserving change is a real defect, not a lean note.
-    expect(checker).toMatch(/behavior must not change.{0,120}expected result changed.{0,40}`major`.{0,80}If you cannot see how the tests changed, say nothing/s);
+    expect(checker).toMatch(/deleted, skipped or loosened.{0,60}`major`.{0,400}moved, renamed or newly added is not this\. If you cannot see how the tests changed, say nothing/s);
     expect(preCheckRole(cfg, "software-bugfix")).toBe(checker);
 
     // Job intake.md files must never mask the top-level intake role.

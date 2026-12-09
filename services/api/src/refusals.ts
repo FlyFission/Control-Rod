@@ -98,6 +98,9 @@ export const REASONS: Record<string, Reason> = {
   "fix-already-started": r("A card fixing this pull request's current failure is already on the board.", "Open that card instead of starting another."),
   "review-rounds-used": r("This pull request has had three review fixes from Control Rod already.", "Take the remaining comments yourself on GitHub."),
   "no-review-comments": r("No new review comments from people who can write to the repository.", "Wait for a review, or write the change you want as a new card."),
+  // Remove a finished card's folder (tidy.ts).
+  "worktree-already-removed": r("This card's folder was already removed.", "Nothing to do; its files are in the checkpoint named on the card's history."),
+  "work-still-open": r("The work may still need this folder.", "Remove it once the card is closed or its pull request is merged or closed."),
   "branch-moved": r("The pull request's branch changed while the fix was being set up.", "Press again to start from the new commit."),
   "not-found": r("Nothing by that id exists here.", "Check the id, or reload to see what exists now."),
   "reference-missing": r("Something this refers to does not exist in your organization.", "Create or choose an existing record to refer to."),

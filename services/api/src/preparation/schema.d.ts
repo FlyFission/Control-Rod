@@ -823,6 +823,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/{id}/remove-folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Removes the worktree folder a finished card worked in: a closed card, or an accepted one whose pull
+         *     request is merged or closed. Its files are first saved as a private checkpoint ref; the branch stays.
+         */
+        post: operations["Packages_removeFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/{id}/runs/{runId}": {
         parameters: {
             query?: never;
@@ -3765,6 +3785,11 @@ export interface components {
         PackageView: {
             /** @description Set once accepted work bound to a repository checkout goes out as a pull request. */
             pull_request?: components["schemas"]["PackagePullRequest"];
+            /**
+             * Format: date-time
+             * @description When a person removed the worktree folder this card worked in, after its files were saved as a checkpoint.
+             */
+            worktree_removed_at?: string;
             /** @description The question the work waits on: its author stopped to ask the owner. */
             question?: components["schemas"]["AgentQuestion"];
             /** @description Strong ETag of the current draft's content; send it as If-Match to edit the draft. */
@@ -8014,6 +8039,85 @@ export interface operations {
                         options: {
                             [key: string]: unknown;
                         };
+                    };
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Packages_removeFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        removed: string;
+                        saved?: string;
                     };
                 };
             };

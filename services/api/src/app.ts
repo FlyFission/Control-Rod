@@ -69,6 +69,8 @@ import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsage
 import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
 import { startCheckFix, startReviewFix } from "./fixup.js";
+import { removeCardWorktree } from "./tidy.js";
+import { pullRequestWatcher } from "./pr-watch.js";
 import { loadRepoFolders, repoFolders, syncRepoFoldersFile } from "./repo-folders.js";
 import { listArchivedProjects, listWorkspaceProjects, projectRepairs } from "./workspace-projects.js";
 import { defaultPolicyOf, policySummary } from "./signing-policy.js";
@@ -977,6 +979,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       return reply.code(201).send(done);
     });
   }
+
+  /** One press on a finished card: its worktree folder is saved as a checkpoint, then removed (tidy.ts). */
+  app.post<{ Params: { id: string } }>("/packages/:id/remove-folder", async (req, reply) => {
+    const user = await packageUser(req, req.params.id);
+    const done = await removeCardWorktree({
+      db, actor: { kind: "human", id: user }, held: () => checkoutsHeld(db), watch: (url) => pullRequestWatcher.watch(url),
+    }, req.params.id);
+    return reply.code(201).send(done);
+  });
 
   app.post<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/requeue", async (req, reply) => {
     const user = await runUser(req, req.params.id, req.params.runId);

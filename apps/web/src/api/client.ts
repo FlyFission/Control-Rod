@@ -330,6 +330,8 @@ export const api = {
   /** Starts a follow-up card that fixes an accepted card's failing pull request checks on that pull request's branch. */
   fixChecks: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/fix-checks`),
   /** Starts a follow-up card that answers the review comments on an accepted card's pull request. */
+  /** Removes a finished card's worktree folder after saving its files as a checkpoint. */
+  removeFolder: (id: string) => call<{ removed: string; saved?: string }>("POST", `/packages/${enc(id)}/remove-folder`),
   fixReview: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/fix-review`),
   requeueRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/requeue`),
   /** Answers the question an author run stopped on; the next author run starts with the answer. */

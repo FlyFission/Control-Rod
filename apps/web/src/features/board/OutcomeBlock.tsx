@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { PackageView } from "../../api/types.js";
 import { api } from "../../api/client.js";
 import { PullRequestLine } from "../../components/PullRequestLine.js";
@@ -24,6 +25,33 @@ function CopyButton({ value, what }: { value: string; what: string }) {
   );
 }
 
+/** Whether the work is done with its folder: closed, or accepted with its pull request merged, closed or not needed. */
+export function folderRemovable(view: Pick<PackageView, "package" | "pull_request" | "worktree_removed_at">): boolean {
+  if (view.worktree_removed_at) return false;
+  if (view.package.status === "closed") return true;
+  if (view.package.status !== "accepted") return false;
+  const pr = view.pull_request;
+  return pr?.state === "no-changes" || (pr?.state === "opened" && (pr.watch?.state === "merged" || pr.watch?.state === "closed"));
+}
+
+/** One press: save the folder's files as a checkpoint, then remove the worktree. The branch stays. */
+function RemoveFolderButton({ packageId }: { packageId: string }) {
+  const qc = useQueryClient();
+  const remove = useMutation({
+    mutationFn: () => api.removeFolder(packageId),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["package", packageId] }),
+  });
+  if (remove.isSuccess) return <span className="small">Folder removed. Its files are saved in the repository, and the branch stays.</span>;
+  return (
+    <span>
+      <button type="button" className="btn ghost small" disabled={remove.isPending} onClick={() => remove.mutate()}>
+        {remove.isPending ? "Removing…" : "Remove folder"}
+      </button>
+      {remove.isError && <span className="small error"> {remove.error instanceof Error ? remove.error.message : "The folder was kept."}</span>}
+    </span>
+  );
+}
+
 /** What happened to a finished card: what was decided, the result, the pull request, where the work is. */
 export function OutcomeBlock({ view }: { view: PackageView }) {
   const openScreen = usePanelScreen();
@@ -36,7 +64,7 @@ export function OutcomeBlock({ view }: { view: PackageView }) {
   const report = pickReport(view.outputs ?? []);
   const pr = view.pull_request;
   const words = accepted ? pullRequestWords(pr, report !== undefined) : undefined;
-  const place = accepted ? workPlace(view) : undefined;
+  const place = workPlace(view);
   return (
     <section className="co-section" aria-labelledby="co-outcome-h">
       <h3 id="co-outcome-h" className="co-h muted">
@@ -82,11 +110,19 @@ export function OutcomeBlock({ view }: { view: PackageView }) {
             <span className="mono small co-place-val">{place.branch}</span>
             <CopyButton value={place.branch} what="branch name" />
           </div>
-          <div className="co-place-row">
-            <span className="co-place-key small muted">Folder</span>
-            <span className="mono small co-place-val">{place.path}</span>
-            <CopyButton value={place.path} what="folder path" />
-          </div>
+          {view.worktree_removed_at ? (
+            <div className="co-place-row">
+              <span className="co-place-key small muted">Folder</span>
+              <span className="small co-place-val">Removed. Its files are saved in the repository.</span>
+            </div>
+          ) : (
+            <div className="co-place-row">
+              <span className="co-place-key small muted">Folder</span>
+              <span className="mono small co-place-val">{place.path}</span>
+              <CopyButton value={place.path} what="folder path" />
+              {folderRemovable(view) && <RemoveFolderButton packageId={pkg.id} />}
+            </div>
+          )}
         </div>
       )}
     </section>

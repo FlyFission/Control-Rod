@@ -4442,6 +4442,105 @@
         }
       }
     },
+    "/packages/{id}/remove-folder": {
+      "post": {
+        "operationId": "Packages_removeFolder",
+        "description": "Removes the worktree folder a finished card worked in: a closed card, or an accepted one whose pull\nrequest is merged or closed. Its files are first saved as a private checkpoint ref; the branch stays.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The request has succeeded and a new resource has been created as a result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "removed": {
+                      "type": "string"
+                    },
+                    "saved": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "removed"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/packages/{id}/runs/{runId}": {
       "get": {
         "operationId": "Packages_run",
@@ -15601,6 +15700,11 @@
           "pull_request": {
             "$ref": "#/components/schemas/PackagePullRequest",
             "description": "Set once accepted work bound to a repository checkout goes out as a pull request."
+          },
+          "worktree_removed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When a person removed the worktree folder this card worked in, after its files were saved as a checkpoint."
           },
           "question": {
             "$ref": "#/components/schemas/AgentQuestion",

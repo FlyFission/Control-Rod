@@ -60,7 +60,7 @@ func agents(args []string) int {
 	}
 	fs := flag.NewFlagSet("agents update", flag.ContinueOnError)
 	all := fs.Bool("all", false, "update every agent with a newer version")
-	yes := fs.Bool("yes", false, "run the commands without asking (you have read them)")
+	yes := fs.Bool("yes", false, "run the commands shown by `controlrod agents` without asking, including an agent's own updater")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -141,8 +141,8 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 	if all && !yes {
 		// Update all: every command is shown first, then one yes covers exactly those.
 		for _, s := range chosen {
-			if s.Command != nil {
-				fmt.Fprintf(w, "  %s: %s\n", s.Agent.Name, strings.Join(s.Command, " "))
+			if cmd := commandOf(s); cmd != nil {
+				fmt.Fprintf(w, "  %s: %s\n", s.Agent.Name, strings.Join(cmd, " "))
 			}
 		}
 		if !confirm(w, reader, "Run these? [y/N] ") {
@@ -153,12 +153,13 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 	}
 	failed := 0
 	for _, s := range chosen {
+		cmd := commandOf(s)
 		fmt.Fprintf(w, "%s %s -> %s\n", s.Agent.Name, s.Installed, s.Latest)
-		if s.Command == nil {
+		if cmd == nil {
 			fmt.Fprintf(w, "  not updated: %s\n", s.Note)
 			continue
 		}
-		fmt.Fprintf(w, "  will run: %s\n", strings.Join(s.Command, " "))
+		fmt.Fprintf(w, "  will run: %s\n", strings.Join(cmd, " "))
 		if !yes && !confirm(w, reader, "  Run it? [y/N] ") {
 			fmt.Fprintln(w, "  skipped")
 			continue
@@ -170,7 +171,7 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 				continue
 			}
 		}
-		if err := run(s.Command[0], s.Command[1:]); err != nil {
+		if err := run(cmd[0], cmd[1:]); err != nil {
 			fmt.Fprintf(w, "  failed: %v\n", err)
 			failed++
 			continue
@@ -179,11 +180,25 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 		if s.Agent.ID == "claude" || s.Agent.ID == "codex" {
 			fmt.Fprintln(w, "  If this runtime is pinned, runs keep refusing the new build until an administrator pins it.")
 		}
+		if s.Command == nil && s.SelfUpdate != nil {
+			fmt.Fprintln(w, "  the agent's own updater chose the version; run controlrod agents to see what is installed now.")
+		}
+		if s.Agent.ID == "codex" {
+			fmt.Fprintln(w, "  Then run controlrod doctor: a newer Codex can turn on features Control Rod has not qualified, and Codex is not offered for work until it has.")
+		}
 	}
 	if failed > 0 {
 		return 1
 	}
 	return 0
+}
+
+// commandOf is the command an update would run: npm's, or the agent's own updater; nil for neither.
+func commandOf(s agentupdate.Status) []string {
+	if s.Command != nil {
+		return s.Command
+	}
+	return s.SelfUpdate
 }
 
 func confirm(w io.Writer, r *bufio.Reader, prompt string) bool {
@@ -231,8 +246,8 @@ func printStatuses(w io.Writer, sts []agentupdate.Status) {
 			line += " (latest)"
 		}
 		fmt.Fprintln(w, line)
-		if s.Outdated() && s.Command != nil {
-			fmt.Fprintf(w, "  %-16s update runs: %s\n", "", strings.Join(s.Command, " "))
+		if cmd := commandOf(s); s.Outdated() && cmd != nil {
+			fmt.Fprintf(w, "  %-16s update runs: %s\n", "", strings.Join(cmd, " "))
 		} else if s.Note != "" && (s.Outdated() || s.Latest == "") {
 			fmt.Fprintf(w, "  %-16s %s\n", "", s.Note)
 		}

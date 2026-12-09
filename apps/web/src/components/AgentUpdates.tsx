@@ -52,12 +52,15 @@ const SELF_UPDATE: Partial<Record<AgentUpdate["agent"], string>> = {
   codex: "codex update",
 };
 
-/** The command to show and copy: npm's when the daemon found npm's global copy, else the agent's own updater. */
+/** The start of the daemon's note for an agent it found outside npm's global folder (agentupdate.OutsideNpmNote). */
+const OUTSIDE_NPM = "installed outside npm (";
+
+/** The command to show and copy: npm's when the daemon found npm's global copy, else the agent's own updater, but only for an entry whose note carries the daemon's "outside npm" finding: a row kept from an earlier check (R-12) has none and offers no command. */
 export function updateCommand(u: AgentUpdate): string | undefined {
   const npm = npmCommand(u);
   if (npm) return npm;
   const own = SELF_UPDATE[u.agent];
-  if (!u.npm_global && own && isUpdate(u)) return own;
+  if (!u.npm_global && own && isUpdate(u) && u.note?.startsWith(OUTSIDE_NPM)) return own;
   return undefined;
 }
 
@@ -172,6 +175,11 @@ export function AgentUpdates() {
                 <p className="small muted">
                   Run in a terminal: <code>{updateCommand(u)}</code>
                 </p>
+                {!npmCommand(u) ? (
+                  <p className="small muted">
+                    Found: {u.note}. If {u.agent} in your terminal is a different copy, this updates that one.
+                  </p>
+                ) : null}
                 {u.agent === "codex" ? (
                   <p className="small muted">
                     After updating, run <code>controlrod doctor</code>. A newer Codex can turn on features Control Rod has not qualified, and Codex is not offered for work until it has.

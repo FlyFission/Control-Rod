@@ -168,7 +168,7 @@ func selfUpdating(id string) agentupdate.Status {
 	}
 	p := "/Users/u/.local/bin/" + a.Binary
 	return agentupdate.Status{Agent: a, Path: p, Installed: "0.172.0", Latest: "0.175.0", SelfUpdate: []string{p, "update"},
-		Note: "installed outside npm (" + p + "); it updates itself"}
+		Note: agentupdate.OutsideNpmNote + p + ")"}
 }
 
 func TestUpdateRunsTheAgentsOwnUpdaterAfterYes(t *testing.T) {
@@ -184,7 +184,10 @@ func TestUpdateRunsTheAgentsOwnUpdaterAfterYes(t *testing.T) {
 		if code != 0 || len(r.ran) != 1 || r.ran[0] != want || rechecked != 1 || !strings.Contains(s, "will run: "+want) {
 			t.Fatalf("%s: code %d, ran %v, rechecked %d:\n%s", id, code, r.ran, rechecked, s)
 		}
-		if !strings.Contains(s, "pins it") && !strings.Contains(s, "pinned") {
+		if !strings.Contains(s, "the agent's own updater chose the version; run controlrod agents to see what is installed now.") {
+			t.Errorf("%s: version line missing:\n%s", id, s)
+		}
+		if !strings.Contains(s, "pinned") {
 			t.Errorf("%s: pinned-runtime line missing:\n%s", id, s)
 		}
 		doctor := strings.Contains(s, "Then run controlrod doctor: a newer Codex can turn on features Control Rod has not qualified, and Codex is not offered for work until it has.")
@@ -214,5 +217,19 @@ func TestStatusesShowTheAgentsOwnUpdater(t *testing.T) {
 	printStatuses(&out, []agentupdate.Status{selfUpdating("codex")})
 	if !strings.Contains(out.String(), "update runs: /Users/u/.local/bin/codex update") {
 		t.Fatalf("agents:\n%s", out.String())
+	}
+}
+
+// --yes without a terminal runs the agent's own updater, and the npm command shows no such line.
+func TestYesWithoutTerminalRunsASelfUpdate(t *testing.T) {
+	var out bytes.Buffer
+	r := &recorder{}
+	if code := update(&out, strings.NewReader(""), []agentupdate.Status{selfUpdating("claude")}, nil, true, true, false, r.run, nil); code != 0 || len(r.ran) != 1 || r.ran[0] != "/Users/u/.local/bin/claude update" {
+		t.Fatalf("code %d, ran %v:\n%s", code, r.ran, out.String())
+	}
+	out.Reset()
+	update(&out, strings.NewReader(""), outdated()[:1], nil, true, true, false, r.run, nil)
+	if strings.Contains(out.String(), "own updater chose") {
+		t.Fatalf("npm update printed the self-update line:\n%s", out.String())
 	}
 }

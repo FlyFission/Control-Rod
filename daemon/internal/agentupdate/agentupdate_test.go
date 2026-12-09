@@ -345,10 +345,10 @@ func TestCheckOffersTheAgentsOwnUpdaterOutsideNpm(t *testing.T) {
 	if c.Command != nil || strings.Join(c.SelfUpdate, " ") != codex+" update" {
 		t.Fatalf("codex outside npm: %+v", c)
 	}
-	if !strings.Contains(c.Note, "installed outside npm ("+codex+")") || !strings.Contains(c.Note, "it updates itself") || strings.Contains(c.Note, codex+" update") {
+	if !strings.Contains(c.Note, "installed outside npm ("+codex+")") || c.Note != OutsideNpmNote+codex+")" {
 		t.Fatalf("note: %q", c.Note)
 	}
-	if g := by["grok"]; g.Command != nil || g.SelfUpdate != nil || !strings.Contains(g.Note, "update it with the tool you installed it with") {
+	if g := by["grok"]; g.Command != nil || g.SelfUpdate != nil || !strings.HasPrefix(g.Note, OutsideNpmNote) || !strings.Contains(g.Note, "update it with the tool you installed it with") {
 		t.Fatalf("grok has no updater of its own: %+v", g)
 	}
 	if a := by["agy"]; a.Command != nil || a.SelfUpdate != nil {
@@ -367,21 +367,15 @@ func TestCheckOffersTheAgentsOwnUpdaterOutsideNpm(t *testing.T) {
 	}
 }
 
-func TestOnlyClaudeAndCodexNameAnUpdater(t *testing.T) {
-	for _, a := range Catalog {
-		want := a.ID == "claude" || a.ID == "codex"
-		if got := a.SelfUpdate != nil; got != want || (want && strings.Join(a.SelfUpdate, " ") != "update") {
-			t.Errorf("%s: SelfUpdate = %v", a.ID, a.SelfUpdate)
-		}
-	}
-}
-
 // A self-update status passes the recheck without npm, and fails when the executable changed or
 // the installed version is no longer older.
 func TestRecheckAcceptsASelfUpdateStatusWithoutNpm(t *testing.T) {
 	codex := "/Users/u/.codex/packages/standalone/releases/0.172.0/codex"
 	env := fakeEnv(map[string]string{"codex": codex}, map[string]string{codex: "codex-cli 0.172.0"}, nil)
-	env.NpmRoot = func(context.Context) (string, error) { return "", errors.New("no npm") }
+	env.NpmRoot = func(context.Context) (string, error) {
+		t.Error("npm must not be consulted for a self-update status")
+		return "", errors.New("no npm")
+	}
 	s := Status{Agent: Catalog[1], Path: codex, Installed: "0.172.0", Latest: "0.175.0", SelfUpdate: []string{codex, "update"}}
 	if v, why := Recheck(context.Background(), env, s); why != "" || v != "0.172.0" {
 		t.Fatalf("recheck: %q %q", v, why)
@@ -393,5 +387,14 @@ func TestRecheckAcceptsASelfUpdateStatusWithoutNpm(t *testing.T) {
 	s.Latest, s.Path = "0.175.0", "/elsewhere/codex"
 	if _, why := Recheck(context.Background(), env, s); why == "" {
 		t.Error("a different executable must be refused")
+	}
+}
+
+func TestCheckOffersClaudeItsOwnUpdaterOutsideNpm(t *testing.T) {
+	p := "/Users/u/.local/bin/claude"
+	env := fakeEnv(map[string]string{"claude": p}, map[string]string{p: "2.1.300 (Claude Code)"}, map[string]string{"@anthropic-ai/claude-code": "2.1.330"})
+	s := Check(context.Background(), env, Catalog)[0]
+	if s.Command != nil || strings.Join(s.SelfUpdate, " ") != p+" update" || s.Note != OutsideNpmNote+p+")" {
+		t.Fatalf("claude: %+v", s)
 	}
 }

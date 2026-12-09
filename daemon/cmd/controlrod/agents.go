@@ -60,7 +60,7 @@ func agents(args []string) int {
 	}
 	fs := flag.NewFlagSet("agents update", flag.ContinueOnError)
 	all := fs.Bool("all", false, "update every agent with a newer version")
-	yes := fs.Bool("yes", false, "run the commands without asking (you have read them)")
+	yes := fs.Bool("yes", false, "run the commands shown by `controlrod agents` without asking, including an agent's own updater")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -179,6 +179,9 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 		fmt.Fprintln(w, "  done")
 		if s.Agent.ID == "claude" || s.Agent.ID == "codex" {
 			fmt.Fprintln(w, "  If this runtime is pinned, runs keep refusing the new build until an administrator pins it.")
+		}
+		if s.Command == nil && s.SelfUpdate != nil {
+			fmt.Fprintln(w, "  the agent's own updater chose the version; run controlrod agents to see what is installed now.")
 		}
 		if s.Agent.ID == "codex" {
 			fmt.Fprintln(w, "  Then run controlrod doctor: a newer Codex can turn on features Control Rod has not qualified, and Codex is not offered for work until it has.")

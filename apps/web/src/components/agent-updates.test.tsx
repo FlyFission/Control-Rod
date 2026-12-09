@@ -11,7 +11,7 @@ import { AgentUpdates, npmCommand, updateCommand } from "./AgentUpdates.js";
 
 const grok = { agent: "grok", name: "Grok CLI", installed: "1.0.77", latest: "1.0.92", npm_global: true };
 const opencode = { agent: "opencode", name: "OpenCode", installed: "1.19.5", latest: "1.19.6", npm_global: true };
-const brew = { agent: "codex", name: "Codex CLI", installed: "0.170.0", latest: "0.171.0", note: "installed outside npm (/opt/homebrew/bin/codex); update it with the tool you installed it with" };
+const brew = { agent: "codex", name: "Codex CLI", installed: "0.170.0", latest: "0.171.0", note: "installed outside npm (/opt/homebrew/bin/codex)" };
 
 describe("Agent updates", () => {
   let updates: object[] = [];
@@ -50,7 +50,7 @@ describe("Agent updates", () => {
     const c = within(panel).getByText("Codex CLI").closest("li")!;
     // Codex outside npm is offered its own updater (it had only the "installed outside npm" note).
     expect(c.textContent).toContain("codex update");
-    expect(c.textContent).not.toContain("installed outside npm");
+    expect(c.textContent).toContain("Found: installed outside npm (/opt/homebrew/bin/codex)");
     expect(within(c).getByRole("button", { name: "Copy command" })).toBeTruthy();
   });
 
@@ -59,8 +59,8 @@ describe("Agent updates", () => {
   it("offers the agent's own updater when it was not installed with npm, and says what to check after Codex", async () => {
     const user = userEvent.setup();
     updates = [
-      { agent: "codex", name: "Codex CLI", installed: "0.172.0", latest: "0.175.0", npm_global: false },
-      { agent: "claude", name: "Claude Code", installed: "2.1.300", latest: "2.1.330" },
+      { agent: "codex", name: "Codex CLI", installed: "0.172.0", latest: "0.175.0", npm_global: false, note: "installed outside npm (/Users/u/.codex/bin/codex)" },
+      { agent: "claude", name: "Claude Code", installed: "2.1.300", latest: "2.1.330", note: "installed outside npm (/Users/u/.local/bin/claude)" },
       { agent: "grok", name: "Grok CLI", installed: "1.0.77", latest: "1.0.92", npm_global: false, note: "installed outside npm (/opt/homebrew/bin/grok); update it with the tool you installed it with" },
       { agent: "opencode", name: "OpenCode", installed: "1.19.5", latest: "1.19.6", npm_global: true },
     ];
@@ -69,6 +69,7 @@ describe("Agent updates", () => {
     const c = within(panel).getByText("Codex CLI").closest("li")!;
     await waitFor(() => expect(c.textContent).toContain("codex update"));
     expect(c.textContent).toContain(DOCTOR);
+    expect(c.textContent).toContain("Found: installed outside npm (/Users/u/.codex/bin/codex). If codex in your terminal is a different copy, this updates that one.");
     expect([...c.querySelectorAll("code")].map((n) => n.textContent)).toContain("controlrod doctor");
     await user.click(within(c).getByRole("button", { name: "Copy command" }));
     expect(await navigator.clipboard.readText()).toBe("codex update");
@@ -90,7 +91,7 @@ describe("Agent updates", () => {
   });
 
   it("builds the update command from a fixed table: npm's first, then the agent's own updater", () => {
-    const e = { agent: "codex", name: "Codex CLI", installed: "0.172.0", latest: "0.175.0" } as const;
+    const e = { agent: "codex", name: "Codex CLI", installed: "0.172.0", latest: "0.175.0", note: "installed outside npm (/x/codex)" } as const;
     expect(updateCommand({ ...e, npm_global: true })).toBe("npm install --global @openai/codex@0.175.0");
     expect(updateCommand({ ...e, npm_global: false })).toBe("codex update");
     expect(updateCommand({ ...e, agent: "claude", name: "Claude Code" })).toBe("claude update");
@@ -99,6 +100,34 @@ describe("Agent updates", () => {
     expect(updateCommand({ ...e, installed: "0.175.0" })).toBeUndefined(); // not an update
     expect(updateCommand({ ...e, latest: "0.175.0 && x" })).toBeUndefined();
     expect(npmCommand({ ...e, npm_global: false })).toBeUndefined();
+    // A kept row (R-12) carries no "outside npm" finding: no command.
+    expect(updateCommand({ agent: "codex", name: "Codex CLI", installed: "0.172.0", latest: "0.175.0" })).toBeUndefined();
+    expect(updateCommand({ ...e, note: "latest version unavailable: timeout" })).toBeUndefined();
+    expect(updateCommand({ ...e, note: " installed outside npm (/x/codex)" })).toBeUndefined();
+  });
+
+  it("shows no command for a kept self-update row, and Check again while the list is stale", async () => {
+    updates = [{ agent: "codex", name: "Codex CLI", installed: "0.172.0", latest: "0.175.0", npm_global: false }];
+    await renderPage(<AgentUpdates />);
+    const panel = await screen.findByRole("region", { name: "1 agent update" });
+    expect(panel.textContent).not.toContain("codex update");
+    expect(within(panel).queryByRole("button", { name: /Copy|Check again/ })).toBeNull();
+    expect(panel.textContent).toContain("Update it with the tool you installed it with.");
+  });
+
+  it("a self-update entry in the stale state shows Check again and no command", async () => {
+    updates = [{ agent: "codex", name: "Codex CLI", installed: "0.172.0", latest: "0.175.0", npm_global: false, note: "installed outside npm (/x/codex)" }];
+    await renderPage(<AgentUpdates />);
+    await screen.findByRole("region", { name: "1 agent update" });
+    let release!: () => void;
+    gate = new Promise<void>((r) => (release = r));
+    window.dispatchEvent(new FocusEvent("focus"));
+    await waitFor(() => expect(screen.getByRole("region").textContent).not.toContain("codex update"));
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Copy command" })).toBeNull();
+    release();
+    gate = null;
+    await waitFor(() => expect(screen.getByRole("region").textContent).toContain("codex update"));
   });
 
   it("offers no install button: copying the command sends nothing", async () => {

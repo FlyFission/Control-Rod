@@ -58,6 +58,11 @@ var Catalog = []Agent{
 	{ID: "grok", Name: "Grok CLI", Binary: "grok", Package: "@xai-official/grok"},
 }
 
+// OutsideNpmNote begins every note that says an agent was found outside npm's global folder. The
+// web card keys on it: it offers an agent's own updater only for an entry whose note starts with
+// this text, so a row kept from an earlier check (R-12) without that finding offers no command.
+const OutsideNpmNote = "installed outside npm ("
+
 // Status is what a check found for one installed agent.
 type Status struct {
 	Agent     Agent
@@ -276,9 +281,9 @@ func Check(ctx context.Context, env Env, agents []Agent) []Status {
 			st.Command = []string{"npm", "install", "--global", a.Package + "@" + st.Latest}
 		} else if st.Latest != "" && a.SelfUpdate != nil {
 			st.SelfUpdate = append([]string{p}, a.SelfUpdate...)
-			st.Note = fmt.Sprintf("installed outside npm (%s); it updates itself", p)
+			st.Note = OutsideNpmNote + p + ")"
 		} else if st.Latest != "" {
-			st.Note = fmt.Sprintf("installed outside npm (%s); update it with the tool you installed it with", p)
+			st.Note = fmt.Sprintf(OutsideNpmNote+"%s); update it with the tool you installed it with", p)
 		}
 		out = append(out, st)
 	}

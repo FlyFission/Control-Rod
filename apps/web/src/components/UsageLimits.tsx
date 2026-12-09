@@ -89,6 +89,16 @@ function ExpandableBurndown({
 
   const label = windowLabel(w);
   const name = providerName(provider.id);
+  const r = readWindow(w, now, observedAt);
+
+  // Compact inline Tide-Guide trajectory preview computed strictly from the current measured window.
+  const elapsedFrac = r.timeLeft !== null ? Math.min(1, Math.max(0.06, 1 - r.timeLeft)) : 0.65;
+  const nowX = 2 + elapsedFrac * 44;
+  const curY = 2 + (1 - Math.min(100, Math.max(0, r.left)) / 100) * 12;
+  const early = runsOutBefore(w, r);
+  const projX = early !== null && r.timeLeft !== null && w.window_minutes
+    ? Math.min(46, Math.max(nowX + 2, 2 + (1 - early / (w.window_minutes * 60_000)) * 44))
+    : null;
 
   return (
     <div className="cr-bd-wrap">
@@ -98,7 +108,15 @@ function ExpandableBurndown({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        {open ? "Hide burndown curve" : `Burndown curve (${name} ${label})`}
+        <svg className="cr-bd-spark" viewBox="0 0 48 16" width="48" height="16" aria-hidden="true" focusable="false">
+          <line x1="2" y1="2" x2="46" y2="14" className="cr-bd-spark-guide" />
+          <path d={`M 2 2 L ${nowX.toFixed(1)} ${curY.toFixed(1)}`} fill="none" className={`cr-bd-spark-line tone-${r.tone}`} />
+          {projX !== null && (
+            <line x1={nowX} y1={curY} x2={projX} y2="14" className="cr-bd-spark-proj" />
+          )}
+          <circle cx={nowX} cy={curY} r="2" className={`cr-bd-spark-dot tone-${r.tone}`} />
+        </svg>
+        <span>{open ? "Hide burndown curve" : `Burndown curve (${name} ${label})`}</span>
       </button>
       {open && (
         <div className="cr-bd-panel">

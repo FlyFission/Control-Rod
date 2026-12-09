@@ -95,51 +95,111 @@ export function ShiftAnnunciator({
     return { value: "—", sub: "No live window", tone: "ok" as const };
   })();
 
+  const localNodes = localInf?.nodes ?? [];
+  const localDegraded = localNodes.some((n) => n.status === "degraded");
+  const localOnline = localNodes.some((n) => n.status === "online");
+  const fuelTileState: "off" | "needs" | "stuck" =
+    depleted || lowestDisplay.tone === "stuck"
+      ? "stuck"
+      : lowestDisplay.tone === "needs"
+        ? "needs"
+        : "off";
+  const annunciatorTiles: { id: string; label: string; state: "off" | "live" | "needs" | "stuck"; detail: string }[] = [
+    {
+      id: "scram",
+      label: "SCRAM",
+      state: scramActive ? (summary?.scram.drill ? "needs" : "stuck") : "off",
+      detail: scramActive ? (summary?.scram.drill ? "Drill active" : "Trip active") : "Clear",
+    },
+    {
+      id: "fuel",
+      label: "FUEL",
+      state: fuelTileState,
+      detail: lowestDisplay.value !== "—" ? lowestDisplay.value : "Nominal",
+    },
+    {
+      id: "inbox",
+      label: "INBOX",
+      state: waiting !== undefined && waiting > 0 ? "needs" : "off",
+      detail: waiting !== undefined && waiting > 0 ? `${waiting} waiting` : "Clear",
+    },
+    {
+      id: "hold",
+      label: "HOLD",
+      state: heldCards > 0 ? "needs" : "off",
+      detail: heldCards > 0 ? `${heldCards} held` : "Clear",
+    },
+    {
+      id: "gen",
+      label: "GEN",
+      state: localDegraded ? "needs" : localOnline ? "live" : "off",
+      detail: localDegraded ? "Degraded" : localOnline ? "Online" : "Off",
+    },
+    {
+      id: "runs",
+      label: "RUNS",
+      state: activeRuns !== undefined && activeRuns > 0 ? "live" : "off",
+      detail: activeRuns !== undefined && activeRuns > 0 ? `${activeRuns} active` : "Idle",
+    },
+  ];
+
   return (
     <div className={`cr-annunciator tone-${tone}`} data-depleted={depleted ? "true" : undefined}>
-      <div className="cr-annun-primary">
-        <RodGauge position={rods.position} {...(rods.caption ? { caption: rods.caption } : {})} />
-        <div className="cr-annun-headline-wrap">
-          <p className="cr-annun-eyebrow mono">SHIFT STATUS</p>
-          <p className={`cr-annun-headline tone-${tone}`}>{headline}</p>
-          <p className="cr-annun-readiness">
-            <span className="cr-readiness-label mono">Council readiness:</span>{" "}
-            <span className={readiness.independentReady || readiness.localOnline ? "cr-readiness-ok" : "cr-readiness-warn"}>
-              {readiness.summary}
-            </span>
-          </p>
+      <div className="cr-annun-top">
+        <div className="cr-annun-primary">
+          <RodGauge position={rods.position} {...(rods.caption ? { caption: rods.caption } : {})} />
+          <div className="cr-annun-headline-wrap">
+            <p className="cr-annun-eyebrow mono">SHIFT STATUS</p>
+            <p className={`cr-annun-headline tone-${tone}`}>{headline}</p>
+            <p className="cr-annun-readiness">
+              <span className="cr-readiness-label mono">Council readiness:</span>{" "}
+              <span className={readiness.independentReady || readiness.localOnline ? "cr-readiness-ok" : "cr-readiness-warn"}>
+                {readiness.summary}
+              </span>
+            </p>
+          </div>
         </div>
+
+        <dl className="cr-vitals">
+          <div className="cr-vital">
+            <dt>Active runs</dt>
+            <dd className="mono">{activeRuns === undefined ? "—" : activeRuns}</dd>
+            <dd className="cr-vital-sub muted small">
+              {heldCards > 0 ? `${heldCards} held on queue` : "Queue clear"}
+            </dd>
+          </div>
+
+          <div className={`cr-vital${waiting && waiting > 0 ? " is-waiting" : ""}`}>
+            <dt>Waiting on you</dt>
+            <dd className="mono">
+              <Link to="/inbox" className="cr-vital-link">
+                {waiting === undefined ? "—" : waiting}
+              </Link>
+            </dd>
+            <dd className="cr-vital-sub small">
+              <Link to="/inbox" className="cr-vital-action">
+                {waiting && waiting > 0 ? "Open Inbox" : "Inbox clear"}
+              </Link>
+            </dd>
+          </div>
+
+          <div className={`cr-vital tone-${lowestDisplay.tone}`}>
+            <dt>Lowest fuel reserve</dt>
+            <dd className="mono">{lowestDisplay.value}</dd>
+            <dd className="cr-vital-sub muted small">{lowestDisplay.sub}</dd>
+          </div>
+        </dl>
       </div>
 
-      <dl className="cr-vitals">
-        <div className="cr-vital">
-          <dt>Active runs</dt>
-          <dd className="mono">{activeRuns === undefined ? "—" : activeRuns}</dd>
-          <dd className="cr-vital-sub muted small">
-            {heldCards > 0 ? `${heldCards} held on queue` : "Queue clear"}
-          </dd>
-        </div>
-
-        <div className={`cr-vital${waiting && waiting > 0 ? " is-waiting" : ""}`}>
-          <dt>Waiting on you</dt>
-          <dd className="mono">
-            <Link to="/inbox" className="cr-vital-link">
-              {waiting === undefined ? "—" : waiting}
-            </Link>
-          </dd>
-          <dd className="cr-vital-sub small">
-            <Link to="/inbox" className="cr-vital-action">
-              {waiting && waiting > 0 ? "Open Inbox" : "Inbox clear"}
-            </Link>
-          </dd>
-        </div>
-
-        <div className={`cr-vital tone-${lowestDisplay.tone}`}>
-          <dt>Lowest fuel reserve</dt>
-          <dd className="mono">{lowestDisplay.value}</dd>
-          <dd className="cr-vital-sub muted small">{lowestDisplay.sub}</dd>
-        </div>
-      </dl>
+      <div className="cr-alarm-bank" role="group" aria-label="Plant annunciator windows">
+        {annunciatorTiles.map((tile) => (
+          <div key={tile.id} className={`cr-alarm-tile is-${tile.state}`} title={`${tile.label}: ${tile.detail}`}>
+            <span className="cr-alarm-lamp" aria-hidden="true" />
+            <span className="cr-alarm-code mono">{tile.label}</span>
+            <span className="cr-alarm-detail mono">{tile.detail}</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

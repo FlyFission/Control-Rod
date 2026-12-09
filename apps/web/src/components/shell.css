@@ -132,6 +132,76 @@
 .shell .topbar-scram {
   letter-spacing: 0.04em;
 }
+.shell .cr-top-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--mono);
+  font-size: var(--fs-chip);
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+  background: var(--surface);
+  border-color: var(--plant-linework);
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+.shell .cr-top-toggle.is-active {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--panel);
+  box-shadow: inset 0 -2px 0 0 var(--accent);
+}
+.shell .cr-top-toggle.tone-needs {
+  border-color: var(--needs);
+}
+.shell .cr-top-toggle.tone-stuck {
+  border-color: var(--stuck);
+}
+.shell .cr-top-pip {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+.shell .cr-top-pip.is-running.tone-ok {
+  background: var(--accent);
+  animation: cr-pip-pulse 2.2s ease-in-out infinite;
+}
+.shell .cr-top-pip.tone-needs {
+  background: var(--needs);
+}
+.shell .cr-top-pip.tone-stuck {
+  background: var(--stuck);
+  animation: cr-pip-pulse 1.4s ease-in-out infinite;
+}
+.shell .cr-top-chip {
+  padding: 1px 5px;
+  font-size: var(--fs-chip);
+  line-height: 1.3;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  color: var(--text-2);
+}
+.shell .cr-top-chip.tone-needs {
+  color: var(--needs);
+  border-color: var(--needs);
+}
+.shell .cr-top-chip.tone-stuck {
+  color: var(--stuck);
+  border-color: var(--stuck);
+}
+@keyframes cr-pip-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
+}
+.shell[data-tab-hidden] .cr-top-pip {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell .cr-top-pip {
+    animation: none;
+  }
+}
 .shell .topbar .btn.small:focus-visible,
 .shell .topbar summary:focus-visible {
   outline: 2px solid var(--accent);

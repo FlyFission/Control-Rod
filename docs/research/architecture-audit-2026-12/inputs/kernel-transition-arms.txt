@@ -1,0 +1,12 @@
+$ awk 'NR<366 && /\(A::/ {print "kernel/src/transition.rs:" NR ": " $0}' kernel/src/transition.rs
+kernel/src/transition.rs:314:         (A::Release, S::Draft) => allow(S::Released),
+kernel/src/transition.rs:315:         (A::Claim, S::Released) => allow(S::InWork),
+kernel/src/transition.rs:316:         (A::SubmitOutput, S::InWork) => {
+kernel/src/transition.rs:323:         (A::SubmitPreCheck, S::InVerification) => decide_pre_check(req),
+kernel/src/transition.rs:324:         (A::Revise, S::InVerification) if !holds_claim(req) => refuse(ReasonCode::Forbidden),
+kernel/src/transition.rs:325:         (A::Revise, S::InVerification) => match req.pre_check {
+kernel/src/transition.rs:330:         (A::Accept, S::InVerification) => match req.pre_check {
+kernel/src/transition.rs:335:         (A::AcceptWithFindings, S::InVerification) => match (req.pre_check, req.reason_given) {
+kernel/src/transition.rs:340:         (A::OverrideIndependence, S::InVerification) => {
+kernel/src/transition.rs:347:         (A::Return, S::Released | S::InWork | S::InVerification) => {
+kernel/src/transition.rs:354:         (A::Reject, S::Draft | S::Released | S::InWork | S::InVerification) => {

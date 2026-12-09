@@ -84,7 +84,8 @@ describe("the drawer, calm", () => {
     for (const name of [/What was asked/, /Check result/, /Outputs/, /Agent runs/, /Who and how/, /Signing record/]) {
       expect(within(details).getByRole("button", { name }).getAttribute("aria-expanded")).toBe("false");
     }    // The same words as the board: the column it sits in, versions from 1, agents by name, no "2 of 1 file".
-    expect(within(drawer).getByText(/Ready to accept/)).toBeTruthy();
+    // (The stage row repeats the word, so the header line is checked on its own.)
+    expect(drawer.querySelector(".bd-calm-meta")?.textContent).toContain("Ready to accept");
     expect(within(details).queryByText(/Revision \d/)).toBeNull();
     expect(within(details).queryByText(/\d+ of \d+ files?/)).toBeNull();
     expect(within(details).getByText(/writes, .* checks/)).toBeTruthy();

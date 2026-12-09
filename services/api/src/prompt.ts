@@ -3,9 +3,11 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Db } from "./db/index.js";
 import { Refusal } from "./refusal.js";
 import { expandTyped, repoFolders } from "./repo-folders.js";
-import { localRepoName, materializeCheckout, removeWorktreeSafely, resolveSafeWorkspaceRoot, type HeldCheckout } from "./repos.js";
+import { resolveSafeWorkspaceRoot } from "./repo-paths.js";
+import { localRepoName, materializeCheckout, removeWorktreeSafely, type HeldCheckout } from "./repos.js";
 import { policyForProject, policyReleasesNow, ROUTINE_LANES } from "./signing-policy.js";
-import { createCapture, type WorkConfig } from "./work.js";
+import { createCapture } from "./work.js";
+import type { WorkConfig } from "./work-types.js";
 import { type WorkspaceProjectView, listWorkspaceProjects, resolveWorkspaceMode } from "./workspace-projects.js";
 
 /**
@@ -209,7 +211,7 @@ export async function submitPrompt(deps: PromptDeps, body: unknown): Promise<Pro
   const mode = project.mode === "capital-projects" ? "capital-projects" : "software";
   const made = await materializeCheckout({
     repo: project.repo, branch: cardBranchName(title), strategy: "worktree", mode, workspace_root: root,
-  });
+  }, deps.held);
   const checkout = { repo: project.repo, local_path: made.local_path, branch: made.branch, workspace_root: root };
   const header = `[mode:${mode}] [project-id:${project.id}] [repo:${project.repo}]\n\n`;
   try {

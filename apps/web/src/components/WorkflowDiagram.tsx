@@ -130,27 +130,58 @@ function StepList({ flow }: { flow: CouncilFlow }) {
 
 export type WorkflowView = "flow" | "matrix";
 
+export interface WorkflowDiagramProps {
+  flow: CouncilFlow;
+  initialView?: WorkflowView;
+  /** When embedded inside WorkflowEditor, omit the duplicate CouncilStrip and view switcher. */
+  embedded?: boolean;
+  selectedStepId?: string | null;
+  onSelectStep?: (step: import("../lib/councilFlow.js").FlowStep) => void;
+  skillCounts?: Record<string, number>;
+  drillTrace?: import("../lib/drillSimulator.js").DrillTrace | null;
+  liveBadges?: Record<string, import("./FlowCanvas.js").LiveStationBadge>;
+}
+
 /** The council, then the flow or the matrix, with a switch between them. */
-export function WorkflowDiagram({ flow, initialView = "flow" }: { flow: CouncilFlow; initialView?: WorkflowView }) {
+export function WorkflowDiagram({
+  flow,
+  initialView = "flow",
+  embedded = false,
+  selectedStepId,
+  onSelectStep,
+  skillCounts,
+  drillTrace,
+  liveBadges,
+}: WorkflowDiagramProps) {
   const [view, setView] = useState<WorkflowView>(initialView);
+  const activeView = embedded ? initialView : view;
   return (
     <div className="wf">
-      <div className="wf-bar">
-        <CouncilStrip flow={flow} />
-        <div className="seg" role="group" aria-label="Show the workflow as">
-          <button type="button" className={view === "flow" ? "active" : ""} aria-pressed={view === "flow"} onClick={() => setView("flow")}>
-            Flow diagram
-          </button>
-          <button type="button" className={view === "matrix" ? "active" : ""} aria-pressed={view === "matrix"} onClick={() => setView("matrix")}>
-            Decision matrix
-          </button>
+      {!embedded && (
+        <div className="wf-bar">
+          <CouncilStrip flow={flow} />
+          <div className="seg" role="group" aria-label="Show the workflow as">
+            <button type="button" className={view === "flow" ? "active" : ""} aria-pressed={view === "flow"} onClick={() => setView("flow")}>
+              Flow diagram
+            </button>
+            <button type="button" className={view === "matrix" ? "active" : ""} aria-pressed={view === "matrix"} onClick={() => setView("matrix")}>
+              Decision matrix
+            </button>
+          </div>
         </div>
-      </div>
+      )}
       <p className="sr-only">{flow.summary}</p>
-      {view === "flow" ? (
+      {activeView === "flow" ? (
         <>
           <Suspense fallback={<div className="wf-canvas wf-loading" style={{ height: 360 }} aria-hidden="true" />}>
-            <FlowDiagram flow={flow} />
+            <FlowDiagram
+              flow={flow}
+              {...(selectedStepId !== undefined ? { selectedStepId } : {})}
+              {...(onSelectStep ? { onSelectStep } : {})}
+              {...(skillCounts ? { skillCounts } : {})}
+              {...(drillTrace !== undefined ? { drillTrace } : {})}
+              {...(liveBadges ? { liveBadges } : {})}
+            />
           </Suspense>
           <ul className="wf-legend" aria-label="Key">
             <li><span className="wf-key wf-key-flow" />Work moves on</li>

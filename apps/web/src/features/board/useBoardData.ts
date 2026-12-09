@@ -9,6 +9,7 @@ import { MODE_COPY, useMode } from "../../lib/mode.js";
 import { useLiveStatus } from "../../lib/live.js";
 import { projectContextDefault, resolveContextProfile } from "../../lib/context-profile.js";
 import { type NextLine, hasOtherQualified, nextLine } from "../../lib/next.js";
+import { type CardFacts, cardFactsOf } from "./cardFacts.js";
 
 export type BoardCard = {
   pkg: WorkPackage;
@@ -44,6 +45,8 @@ export type BoardCard = {
   /** The runtime providers of the latest author run and the latest pre-check run, for the card's agent icons. */
   author?: string;
   checker?: string;
+  /** The quiet facts of the full card, from the package view; absent when the view has none. */
+  facts?: CardFacts;
   /** The brief carries the Nuclear context (card value, else project default; Safety and Material always). */
   nuclear: boolean;
 };
@@ -224,12 +227,14 @@ export function useBoardData(): BoardData {
         runActive,
         heldPreCheck: (view?.runs ?? []).some((r) => r.role === "pre-check" && r.status === "queued" && r.waiting_reason !== undefined),
         runs: view?.runs ?? [],
+        ...(view?.pre_check?.outcome ? { preOutcome: view.pre_check.outcome } : {}),
         checkBlocked: view?.check_blocked,
         pullRequest: view?.pull_request,
       });
       offered = offeredNow;
     }
     if (next === CHECKING || next === NO_NEXT || retry !== undefined) undetermined = true;
+    const facts = cardFactsOf(view, p.revision);
     const nuclear = resolveContextProfile(p, projectContextDefault(admin.data?.projects, p.project)).profile === "nuclear";
     // Actions are offered only from current reads: a last-known card shows its line but offers nothing.
     const actionable = cardFresh && live.status === "live" ? { offered, view } : undefined;
@@ -242,6 +247,7 @@ export function useBoardData(): BoardData {
       runActive,
       ...(runRunning ? { runRunning: true } : {}),
       ...latestProviders(view?.runs),
+      ...(facts ? { facts } : {}),
       ...(retry ? { retry } : {}),
       lastKnown: !cardFresh,
       nuclear,

@@ -9,6 +9,7 @@ import { navigationAction, permissionAllowed } from "./navigation-policy.js";
 import { installIpcSenderGuard } from "./ipc-guard.js";
 import { DesktopLifecycle, type LifecycleState } from "./lifecycle.js";
 import { DesktopNotifier, type DesktopNotificationPayload } from "./notifications.js";
+import { isRegistered, readSetupCode, setupUrl, waitForRegistration } from "./first-run.js";
 import { hasSession, safeRoute as routeInside, signInUrl } from "./sign-in.js";
 import { DesktopTrayController } from "./tray.js";
 import {
@@ -90,6 +91,35 @@ if (!gotSingleInstanceLock) {
       // Not on a Control Rod page yet: the home page.
     }
     await shell.openExternal((await signInUrl(base, route)) ?? new URL(route, base).toString());
+  };
+
+  /** Each click starts a new wait; an older one sees it was replaced and stops. */
+  let setupWait = 0;
+
+  /**
+   * First run: the window cannot create a passkey, so open the default browser on the setup page with the
+   * setup code filled in, then watch for the registration and sign this window in. Only for this Mac's own address.
+   * Returns whether a browser was opened. The code is never logged.
+   */
+  const openSetupInBrowser = async (): Promise<boolean> => {
+    const base = currentUrl;
+    const target = base ? setupUrl(base, readSetupCode()) : undefined;
+    if (!base || !target) return false;
+    try {
+      await shell.openExternal(target);
+    } catch {
+      return false;
+    }
+    const mine = ++setupWait;
+    const win = mainWindow;
+    void waitForRegistration({
+      check: () => isRegistered(base),
+      stopped: () => mine !== setupWait || currentUrl !== base || !win || win.isDestroyed(),
+      onRegistered: () => {
+        if (win && !win.isDestroyed()) void loadSignedIn(win);
+      },
+    });
+    return true;
   };
 
   const focusWindow = (route?: string): void => {
@@ -390,6 +420,7 @@ if (!gotSingleInstanceLock) {
     }
     void lifecycle.start();
   });
+  ipcMain.handle("cr:open-setup", () => openSetupInBrowser());
   ipcMain.handle("cr:notify", (_event, payload: DesktopNotificationPayload) => {
     if (!payload || typeof payload.title !== "string" || typeof payload.body !== "string") {
       return false;

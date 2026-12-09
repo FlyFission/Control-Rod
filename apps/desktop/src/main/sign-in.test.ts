@@ -16,6 +16,14 @@ describe("desktop sign-in", () => {
     expect(url).toBe("http://127.0.0.1:7300/board?x=1#signin=abc_DEF-123");
   });
 
+  it("opens the setup page with the setup code in the fragment before anyone is set up", async () => {
+    const url = await signInUrl("http://127.0.0.1:7300", "/board", "tok", json(200, { url: "http://localhost:7300/#setup=AB12-CD34-EF56-7890" }));
+    expect(url).toBe("http://127.0.0.1:7300/#setup=AB12-CD34-EF56-7890");
+    expect(new URL(url!).search).toBe("");
+    expect(await signInUrl("https://example.com", "/", "tok", json(200, { url: "http://localhost:7300/#setup=AB12-CD34-EF56-7890" }))).toBeUndefined();
+    expect(await signInUrl("http://127.0.0.1:7300", "/", "tok", json(200, { url: "http://localhost:7300/#setup=bad code" }))).toBeUndefined();
+  });
+
   it("gives nothing without a token, off this Mac, or when refused", async () => {
     const ok = json(200, { url: "http://localhost:7300/#signin=abc" });
     expect(await signInUrl("http://127.0.0.1:7300", "/", "", ok)).toBeUndefined();

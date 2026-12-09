@@ -134,6 +134,8 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
     return () => publishPresenting(false);
   }, [presenting]);
   const [selected, setSelected] = useState<string>();
+  const [hot, setHot] = useState<string>();
+  const [stateFilter, setStateFilter] = useState<AgentFigure["state"]>();
   const [showEveryone, setShowEveryone] = useState(false);
   // The room whose "+N" stack or count plate was used: its figures are listed under the drawing.
   const [openRoom, setOpenRoom] = useState<string>();
@@ -322,12 +324,30 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
       )}
       {groups.length > 0 && <CauseChips groups={groups} onSelect={setSelected} />}
       <ul className="office-legend" aria-label={`${active.label} lens`}>
-        {active.scale.map((s) => (
-          <li key={s.key}>
-            <span className="office-swatch" style={{ background: s.color }} aria-hidden="true" />
-            {s.label}
-          </li>
-        ))}
+        {active.scale.map((s) => {
+          const filterable = lens === "status" && (s.key === "working" || s.key === "needs" || s.key === "waiting" || s.key === "stuck" || s.key === "changed");
+          const pressed = filterable && stateFilter === s.key;
+          return (
+            <li key={s.key}>
+              {filterable ? (
+                <button
+                  type="button"
+                  className="office-legend-pill"
+                  aria-pressed={pressed}
+                  onClick={() => setStateFilter((cur) => (cur === s.key ? undefined : (s.key as AgentFigure["state"])))}
+                >
+                  <span className="office-swatch" style={{ background: s.color }} aria-hidden="true" />
+                  {s.label}
+                </button>
+              ) : (
+                <>
+                  <span className="office-swatch" style={{ background: s.color }} aria-hidden="true" />
+                  {s.label}
+                </>
+              )}
+            </li>
+          );
+        })}
       </ul>
 
       {q.isError && floor && (
@@ -356,6 +376,9 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
                 figures={seated}
                 selected={selected}
                 onSelect={setSelected}
+                hot={hot}
+                onHot={setHot}
+                stateFilter={lens === "status" ? stateFilter : undefined}
                 instruments={instruments}
                 occupancy={occupancy}
                 labels={labels}
@@ -396,7 +419,15 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
               </div>
             )}
           </div>
-          <AgentCard figure={open} lens={active.unavailable ? undefined : `${active.label} lens: ${open ? active.value(open) : ""}`} />
+          <AgentCard
+            figure={open}
+            lens={active.unavailable ? undefined : `${active.label} lens: ${open ? active.value(open) : ""}`}
+            figures={floor.figures}
+            hot={hot}
+            onHot={setHot}
+            onSelect={setSelected}
+            onClear={open ? () => setSelected(undefined) : undefined}
+          />
         </div>
       )}
       {choices.length > 0 && (

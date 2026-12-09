@@ -2,7 +2,8 @@ import { validateInputCoverage } from "./inputs.js";
 import { resolveBasis } from "./basis.js";
 import type { Db, Tx } from "../db/index.js";
 import { digest, type PreparationGuard } from "../kernel.js";
-import { Refusal, type PackageRow, type WorkConfig } from "../work.js";
+import { Refusal } from "../refusal.js";
+import type { PackageRow, WorkConfig } from "../work-types.js";
 import { preparationReadiness, preparationSubjects } from "./readiness.js";
 import type {
   PreparationSnapshot,

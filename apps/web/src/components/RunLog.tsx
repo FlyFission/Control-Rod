@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SHOW_CHARS, headOf } from "./ClippedText.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
 import type { PackageView, Run } from "../api/types.js";
@@ -253,6 +254,9 @@ function RunError({ raw }: { raw: string }) {
   );
 }
 
+/** One line of the small log preview: a very long line shows its first characters, and the full log has the rest. */
+export const preview = (line: string) => (line.length > SHOW_CHARS ? `${headOf(line)}… [${(line.length - SHOW_CHARS).toLocaleString("en-US")} more characters; open the full log]` : line);
+
 export function RunCard({ packageId, run, passkeys = browserPasskeys, readOnly = false, focused = false }: { packageId: string; run: Run; passkeys?: Passkeys; readOnly?: boolean; focused?: boolean }) {
   const live = run.status === "running" || run.status === "queued";
   const needsAttention = canRequeue(run) || outcomeUnknown(run) || isIndependenceHold(run);
@@ -357,7 +361,7 @@ export function RunCard({ packageId, run, passkeys = browserPasskeys, readOnly =
           />
         )}
         <pre className="log" aria-label={`${ROLE_LABEL[run.role]} log`}>
-          {lines.length === 0 ? "No log lines yet." : lines.slice(-400).join("\n")}
+          {lines.length === 0 ? "No log lines yet." : lines.slice(-400).map(preview).join("\n")}
         </pre>
       </div>
     </details>

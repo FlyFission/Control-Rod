@@ -135,12 +135,26 @@ describe("shell and palette", () => {
     await renderShell("/today");
     const nav = screen.getByRole("navigation", { name: "Places" });
     const shown = within(nav).getAllByRole("link").map((a) => a.textContent?.trim());
-    expect(shown).toEqual(["Today", "Board", "Inbox", "Plant", "Setup", "Workflow", "Agents roster"]);
+    expect(shown).toEqual(["Today", "Board", "Inbox", "Plant", "Control room", "Setup", "Workflow", "Agents roster"]);
     const more = within(nav).getByRole("button", { name: "More" });
     expect(more.getAttribute("aria-expanded")).toBe("false");
     await userEvent.setup().click(more);
     expect(within(nav).getAllByRole("link")).toHaveLength(PLACES.length);
     localStorage.removeItem("cr.nav-collapsed");
+  });
+
+  it("toggles between the current work page and Control room from the top bar", async () => {
+    apiFor();
+    const router = await renderShell("/today");
+    const user = userEvent.setup();
+    const toggle = screen.getByRole("button", { name: /Control room/i });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    await user.click(toggle);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/control-room"));
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    await user.click(toggle);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/today"));
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("offers no look picker: the control room look is the only look, and the app stays off the root", async () => {

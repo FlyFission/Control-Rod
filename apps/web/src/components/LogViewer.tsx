@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ClippedText } from "./ClippedText.js";
 import { CloseX } from "./CloseX.js";
 import { backdropClose } from "../lib/dismiss.js";
 
@@ -142,7 +143,7 @@ export function LogBody({ title, summary, lines, live = false }: { title: string
             <ol className="log-viewer-lines">
               {visible.map((i) => (
                 <li key={i} value={i + 1} data-problem={problemSet.has(i) || undefined}>
-                  {lines[i]}
+                  <ClippedText text={lines[i]!} what={`of line ${i + 1}`} />
                 </li>
               ))}
             </ol>

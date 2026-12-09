@@ -5,7 +5,7 @@ import { budgetOfHold, budgetStatuses } from "./budgets.js";
 import { callerFor } from "./admin.js";
 import { effectiveLane } from "./markings.js";
 import { scramHoldIndex } from "./scram.js";
-import type { WorkConfig } from "./work.js";
+import type { WorkConfig } from "./work-types.js";
 import { type WorkLaneSet, laneSetOf, placeWork } from "./work-lanes.js";
 import { touchedFiles } from "./change-files.js";
 

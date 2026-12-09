@@ -9,14 +9,14 @@ import { versionLabel } from "../../lib/format.js";
 import type { AgentQuestion, DecisionKind, PackageView, Run, WorkPackage } from "../../api/types.js";
 import { AgentPanel, pickRun } from "../../components/AgentPanel.js";
 import { Blocked, PasskeyHint, ReasonBox, useDecisionSigner, type DecisionSigner } from "../../components/DecisionBar.js";
-import { PullRequestLine } from "../../components/PullRequestLine.js";
 import { DrawerOutputs } from "./DrawerOutputs.js";
+import { AcceptanceReceiptAction } from "./AcceptanceReceipt.js";
 import { PanelScreenContext, PanelScreenView, type PanelScreen, usePanelScreen } from "../../components/PanelScreen.js";
 import { CardTerminal } from "../../components/CardTerminal.js";
 import { AgentBadge } from "../../components/AgentBadge.js";
 import { RunCard, canStop, runLogScreen } from "../../components/RunLog.js";
 import { projectContextDefault } from "../../lib/context-profile.js";
-import { needsIndependentCheck, workStep } from "../../lib/board.js";
+import { needsIndependentCheck } from "../../lib/board.js";
 import { decisionLabel } from "../../lib/decide.js";
 import { AGENTS } from "../../lib/agents.js";
 import { MODE_COPY, type EngineeringMode } from "../../lib/mode.js";
@@ -24,9 +24,16 @@ import { stalledLine, stalledRun } from "../../lib/next.js";
 import { plainError } from "../../lib/plainError.js";
 import { useActionLock } from "../../lib/scramLock.js";
 import { ContextSwitch } from "./ContextSwitch.js";
+import { EditControl, EditableTitle } from "./CardWords.js";
+import { wordsPlan } from "./WordsPlan.js";
 import { WorkflowSwitch } from "./WorkflowSwitch.js";
 import { projectWorkflowDefault } from "../../lib/workflow.js";
-import { FindingDetail, ScopeDriftNote } from "../../components/FindingDetail";
+import { ScopeDriftNote } from "../../components/FindingDetail";
+import { WhereThisStands } from "./WhereThisStands.js";
+import { OutcomeBlock } from "./OutcomeBlock.js";
+import { FindingsList } from "./FindingsList.js";
+import { DecisionHelpList, InconclusiveNote, isInconclusive } from "./DecisionHelp.js";
+import { currentPre, isFinished } from "../../lib/cardOutcome.js";
 
 interface BoardReviewDrawerProps {
   packageId: string;
@@ -37,6 +44,8 @@ interface BoardReviewDrawerProps {
   openRunLogRequest?: number;
   mode: EngineeringMode;
   autoFocus?: boolean;
+  /** Opens with the title and request already in the editor (from the card's menu). */
+  startEditing?: boolean;
   onClose: () => void;
 }
 
@@ -128,6 +137,8 @@ export function drawerStep(view: PackageView, allowed: readonly DecisionKind[], 
     return { tone: "needs", text: "The check found problems. Send it back with a note on what to fix.", action: { kind: "decide", decision: "return" } };
   }
   const primary = PRIMARY.find((k) => allowed.includes(k));
+  if (primary === "accept-with-findings" && view.pre_check?.outcome === "inconclusive")
+    return { tone: "needs", text: "The checker could not confirm this work.", action: { kind: "decide", decision: primary } };
   if (primary) return { tone: "needs", text: PRIMARY_TEXT[primary] ?? "Ready for you.", action: { kind: "decide", decision: primary } };
   return { tone: "wait", text: refusedReason ? sentence(refusedReason) : "Nothing for you to do yet." };
 }
@@ -138,7 +149,8 @@ export function drawerStep(view: PackageView, allowed: readonly DecisionKind[], 
  * primary step. Everything a decision rests on (what was asked, the check, outputs, runs, custody,
  * switches, the signing digest) is one click away under Details, and in full on the case page.
  */
-export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = true, openRunLog, openRunLogRequest, onClose }: BoardReviewDrawerProps) {
+export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = true, openRunLog, openRunLogRequest, startEditing = false, onClose }: BoardReviewDrawerProps) {
+  const [editing, setEditing] = useState(startEditing);
   const asideRef = useRef<HTMLElement>(null);
   // Closing hands focus back to whatever opened the drawer (the card or button), if it is still on the page.
   const opener = useRef<Element | null>(null);
@@ -194,13 +206,17 @@ export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = tru
             </>
           ) : (
             <>
-              {pkg ? <h2 className="bd-calm-title">{pkg.title}</h2> : <h2 className="bd-calm-title mono">{packageId}</h2>}
+              {view ? (
+                <EditableTitle view={view} editing={editing} setEditing={setEditing} />
+              ) : pkg ? (
+                <h2 className="bd-calm-title">{pkg.title}</h2>
+              ) : (
+                <h2 className="bd-calm-title mono">{packageId}</h2>
+              )}
               <p className="bd-calm-meta small muted">
                 <span className="mono">{packageId}</span>
                 {pkg && <> {"·"} {columnWord(pkg.status, view?.pre_check?.outcome, mode)}</>}
-                {pkg && <StepOf step={workStep(pkg, view?.pre_check?.outcome)} />}
               </p>
-              {view && <PullRequestLine pr={view.pull_request} />}
             </>
           )}
         </div>
@@ -214,7 +230,7 @@ export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = tru
         <div hidden={Boolean(screen)} className="bd-calm-card">
           <PanelScreenContext.Provider value={openScreen}>
             {view ? (
-              <CalmBody key={view.package.id} view={view} mode={mode} />
+              <CalmBody key={view.package.id} view={view} mode={mode} onEdit={() => setEditing(true)} />
             ) : q.isLoading ? (
               <p className="muted">Loading…</p>
             ) : null}
@@ -235,7 +251,7 @@ export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = tru
   );
 }
 
-function CalmBody({ view, mode }: { view: PackageView; mode: EngineeringMode }) {
+function CalmBody({ view, mode, onEdit }: { view: PackageView; mode: EngineeringMode; onEdit: () => void }) {
   const d = useDecisionSigner(view);
   // Why the step that moves the work forward (Release, Accept) is closed, even when Send back or
   // Reject are open: that reason is what the person needs to act on.
@@ -251,13 +267,23 @@ function CalmBody({ view, mode }: { view: PackageView; mode: EngineeringMode }) 
     <>
       {/* Keyed by the step it offers (not its wording, which a running label changes): when that
           changes, the old notes and toggles go, and the live region stays mounted otherwise. */}
-      <NextStep key={stepKey(step)} view={view} step={step} d={d} />
-      <DrawerDetails view={view} mode={mode} d={d} />
-      <p className="bd-calm-foot small">
+      {isFinished(pkg) ? (
+        <>
+          <OutcomeBlock view={view} />
+          <WhereThisStands view={view} mode={mode} />
+        </>
+      ) : (
+        <WhereThisStands view={view} mode={mode} />
+      )}
+      {/* A finished card says its result once, in the outcome block above. */}
+      {!isFinished(pkg) && <NextStep key={stepKey(step)} view={view} step={step} d={d} />}
+      <DrawerDetails view={view} mode={mode} d={d} onEdit={onEdit} />
+      <div className="bd-calm-foot small">
         <Link to="/packages/$id" params={{ id: pkg.id }}>
           Open the full case {"↗"}
         </Link>
-      </p>
+        <AcceptanceReceiptAction view={view} />
+      </div>
     </>
   );
 }
@@ -268,7 +294,8 @@ function NextStep({ view, step, d }: { view: PackageView; step: DrawerStep; d: D
   const qc = useQueryClient();
   const scramLock = useActionLock(pkg.project);
   const [showRaw, setShowRaw] = useState(false);
-  const [more, setMore] = useState(false);
+  // An inconclusive check opens the other choices at once: what each one does is the point.
+  const [more, setMore] = useState(() => isInconclusive(view));
   const refresh = () => {
     for (const key of ["packages", "office", "inbox", "active-runs"]) void qc.invalidateQueries({ queryKey: [key] });
     void qc.invalidateQueries({ queryKey: ["package", pkg.id] });
@@ -282,6 +309,7 @@ function NextStep({ view, step, d }: { view: PackageView; step: DrawerStep; d: D
   const others = (["return", "reject", "accept-with-findings"] as DecisionKind[]).filter((k) => d.allowed.includes(k) && k !== primaryDecision);
   const disabled = d.busy || !d.current || d.scramLock.locked;
   const otherLabel = (k: DecisionKind) => (k === "return" ? "Send back with a note" : decisionLabel(k));
+  const helpKinds = [...(primaryDecision ? [primaryDecision] : []), ...(more ? others : [])];
 
   return (
     <section className={`bd-step bd-step-${step.tone}`} aria-labelledby="bd-step-text">
@@ -312,6 +340,8 @@ function NextStep({ view, step, d }: { view: PackageView; step: DrawerStep; d: D
         </p>
       )}
 
+      <InconclusiveNote view={view} />
+
       <div className="bd-step-actions">
         {step.action?.kind === "requeue" && (
           <button type="button" className="btn primary" disabled={requeue.isPending || scramLock.locked} title={scramLock.why} onClick={() => requeue.mutate((step.action as { runId: string }).runId)}>
@@ -325,7 +355,7 @@ function NextStep({ view, step, d }: { view: PackageView; step: DrawerStep; d: D
           </Link>
         )}
         {step.action?.kind === "decide" && (
-          <button type="button" className="btn primary" disabled={disabled} title={d.scramLock.why} onClick={() => d.choose((step.action as { decision: DecisionKind }).decision)}>
+          <button type="button" className="btn primary" disabled={disabled} title={d.scramLock.why} aria-describedby={`co-help-${step.action.decision}`} onClick={() => d.choose((step.action as { decision: DecisionKind }).decision)}>
             {step.action.decision === "return" ? "Send back with a note" : decisionLabel(step.action.decision)}
           </button>
         )}
@@ -344,12 +374,14 @@ function NextStep({ view, step, d }: { view: PackageView; step: DrawerStep; d: D
       {others.length > 0 && more && (
         <div id="bd-step-more" className="bd-step-more" role="group" aria-label="Other choices">
           {others.map((k) => (
-            <button key={k} type="button" className={k === "reject" ? "btn ghost small bd-danger-text" : "btn ghost small"} disabled={disabled} title={d.scramLock.why} onClick={() => d.choose(k)} aria-pressed={d.pending === k}>
+            <button key={k} type="button" className={k === "reject" ? "btn ghost small bd-danger-text" : "btn ghost small"} disabled={disabled} title={d.scramLock.why} aria-describedby={`co-help-${k}`} onClick={() => d.choose(k)} aria-pressed={d.pending === k}>
               {otherLabel(k)}
             </button>
           ))}
         </div>
       )}
+
+      <DecisionHelpList kinds={helpKinds} labelOf={otherLabel} findingCount={currentPre(view)?.findings.length ?? 0} />
 
       <ReasonBox d={d} compact />
       <PasskeyHint d={d} />
@@ -449,13 +481,15 @@ export function AnswerQuestion({ packageId, question, onDone }: { packageId: str
 type Section = "asked" | "check" | "outputs" | "runs" | "settings" | "signing";
 
 /** Everything else, folded: one disclosure, then one short row per topic. */
-function DrawerDetails({ view, mode, d }: { view: PackageView; mode: EngineeringMode; d: DecisionSigner }) {
+function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: EngineeringMode; d: DecisionSigner; onEdit: () => void }) {
   const pkg = view.package;
   const copy = MODE_COPY[mode];
   const projects = useProjects();
   const admin = useQuery({ queryKey: ["admin"], queryFn: api.admin });
-  const [open, setOpen] = useState<Section | null>(null);
-  useEffect(() => setOpen(null), [pkg.id]);
+  // A check that could not decide opens its findings at once; every other fold starts closed.
+  const startOpen: Section | null = isInconclusive(view) ? "check" : null;
+  const [open, setOpen] = useState<Section | null>(startOpen);
+  useEffect(() => setOpen(startOpen), [pkg.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const pre = view.pre_check;
   const runs = [...(view.runs ?? [])].sort((a, b) => (Date.parse(b.finished_at ?? b.started_at ?? b.queued_at) || 0) - (Date.parse(a.finished_at ?? a.started_at ?? a.queued_at) || 0));
   const latest = pickRun(view.runs ?? []);
@@ -470,6 +504,7 @@ function DrawerDetails({ view, mode, d }: { view: PackageView; mode: Engineering
         ? "Did not finish"
         : "Not run yet";
   const outputCount = view.outputs.length;
+  const askedPlan = wordsPlan(view, d.actions.data);
 
   const row = (id: Section, label: string, summary: string, body: ReactNode) => (
     <div className="bd-fold">
@@ -497,6 +532,14 @@ function DrawerDetails({ view, mode, d }: { view: PackageView; mode: Engineering
         `${pkg.acceptance_criteria.length} ${pkg.acceptance_criteria.length === 1 ? "criterion" : "criteria"}`,
         <>
           {pkg.objective && <p className="small">{pkg.objective}</p>}
+          <div className="bd-asked-edit small">
+            <EditControl plan={askedPlan} onOpen={onEdit} {...(askedPlan.kind === "refused" ? { describedBy: "bd-asked-why" } : {})} />
+            {askedPlan.kind === "refused" && (
+              <span id="bd-asked-why" className="muted">
+                {askedPlan.why}
+              </span>
+            )}
+          </div>
           {pkg.acceptance_criteria.length > 0 ? (
             <ol className="bd-drawer-list">
               {pkg.acceptance_criteria.map((c, idx) => (
@@ -541,23 +584,8 @@ function DrawerDetails({ view, mode, d }: { view: PackageView; mode: Engineering
         checkSummary,
         pre ? (
           <>
-            <p className="small muted">
-              Checked by {pre.verifier} ({pre.method})
-            </p>
             <ScopeDriftNote drift={view.scope_drift} />
-            {pre.findings.length > 0 ? (
-              <ul className="bd-drawer-list">
-                {pre.findings.map((f) => (
-                  <li key={f.id} className="small">
-                    <span className={`tag sev-${f.severity}`}>{f.severity}</span> {f.text}
-                    <FindingDetail finding={f} />
-                    {f.resolution !== undefined && <span className="muted"> {"·"} Resolution: {f.resolution}</span>}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="small muted">No findings.</p>
-            )}
+            <FindingsList view={view} />
           </>
         ) : (
           <p className="small muted">
@@ -683,12 +711,12 @@ function TerminalRow({ packageId, title }: { packageId: string; title: string })
             body: <CardTerminal packageId={packageId} />,
           })
         }
-        aria-label={`Open a terminal in the folder of ${title}`}
+        aria-label={running ? `Terminal, running, for ${title}` : `Terminal, opens in ${folderName}, for ${title}`}
       >
         <span className="bd-fold-chev" aria-hidden="true">
           {">_"}
         </span>
-        <span className="bd-fold-label">Terminal</span>
+        <span className="bd-fold-label">Terminal</span>{" "}
         <span className="bd-fold-sum small muted">{running ? "Running" : <>Opens in <span className="mono">{folderName}</span></>}</span>
       </button>
     </div>
@@ -696,12 +724,6 @@ function TerminalRow({ packageId, title }: { packageId: string; title: string })
 }
 
 /** The board column a card sits in, so the drawer and the board use the same words. */
-/** "step 3 of 5" after the column word; nothing for closed work. */
-function StepOf({ step }: { step: { n: number; of: number } | null }) {
-  if (!step) return null;
-  return <span className="bd-step"> {"·"} step {step.n} of {step.of}</span>;
-}
-
 function columnWord(status: WorkPackage["status"], preOutcome: string | undefined, mode: EngineeringMode): string {
   const cols = MODE_COPY[mode].boardColumns;
   if (status === "draft") return cols.ready;

@@ -1523,6 +1523,41 @@ select {
   border: 1px solid var(--line-2);
   padding: 4px 8px;
 }
+/* A Mermaid diagram: centred, never wider than the panel (wide ones scroll), its source folded under it. */
+.markdown .md-diagram {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.markdown .md-diagram-svg {
+  overflow-x: auto;
+  text-align: center;
+}
+.markdown .md-diagram-svg svg {
+  max-width: 100%;
+  height: auto;
+}
+.markdown .md-diagram-source {
+  margin-top: 8px;
+}
+.markdown .md-diagram-source summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+.markdown .md-diagram-failed figcaption {
+  margin-bottom: 6px;
+}
+/* Display math scrolls sideways rather than overflowing the panel. */
+.markdown .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+.markdown .katex-error {
+  color: var(--stuck);
+}
 
 /* Board */
 .board {

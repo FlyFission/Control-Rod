@@ -61,6 +61,12 @@ DIST_ALLOWED_URLS = {
     "https://github.com/wojtekmaj/react-pdf": "help link inside a react-pdf error message",
     "https://github.com/syntax-tree/hast-util-to-jsx-runtime": "source link attached to a parse error",
     "https://github.com/ionide/ionide-fsgrammar/": "link in a comment inside the F# syntax grammar",
+    "https://chevrotain.io/docs/": "help links inside parser error messages in Mermaid's grammar engine (chevrotain)",
+    "https://github.com/chevrotain/chevrotain/issues": "help link inside a chevrotain error message",
+    "https://en.wikipedia.org/wiki/LL_parser": "help link inside a chevrotain left-recursion error message",
+    "https://langium.org/docs/": "help link inside a Langium error message (Mermaid's parser)",
+    "https://github.com/mermaid-js/mermaid/": "report-a-bug and release-note links inside Mermaid error and warning messages",
+    "https://github.com/markedjs/marked.": "report-a-bug link appended to a marked error message (Mermaid's label parser)",
 }
 DIST_EXACT_URLS = {
     "https://github": "regex literal /^https:\\/\\/github\\.com\\//, whose slashes are escaped, in the app chunk; not a URL",
@@ -70,6 +76,8 @@ DIST_EXACT_URLS = {
     "https://foo.bar": "dummy base so URL() can parse a PDF file name, no request",
     "https://x.invalid": "dummy base so URL() can check a markdown link, never a real host",
     "https://x.invalid/": "dummy base so URL() can check a markdown link, never a real host",
+    # Minifier variable name: see the note above.
+    "//${e.authority}${e.path}": "vscode-uri template that prints a file URI as text in Mermaid's parser, no request",
     # Minifier variable name: see the note above.
     "http://${e}": "pdf.js template that adds a scheme to a bare host before URL.parse, parsing only",
     # Minifier variable name: see the note above.

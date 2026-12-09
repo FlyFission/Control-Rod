@@ -172,12 +172,23 @@ export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = tru
   const pkg = view?.package ?? initialPkg;
   // An output or a full log opened at the panel's full size over the card (PanelScreen.tsx); back
   // returns focus to the card. Another card never inherits it.
-  const [screenFor, setScreenFor] = useState<{ packageId: string; screen: PanelScreen } | undefined>(undefined);
+  // A screen can open another over itself (a file named in a log): `under` holds the ones beneath,
+  // and Back returns to the one below before it returns to the card.
+  const [screenFor, setScreenFor] = useState<{ packageId: string; screen: PanelScreen; under?: PanelScreen[] } | undefined>(undefined);
   const openScreen = useCallback((s: PanelScreen) => setScreenFor({ packageId, screen: s }), [packageId]);
+  const openOver = useCallback(
+    (s: PanelScreen) =>
+      setScreenFor((cur) => (cur && cur.packageId === packageId && cur.screen.key !== s.key ? { packageId, screen: s, under: [...(cur.under ?? []), cur.screen] } : { packageId, screen: s })),
+    [packageId],
+  );
   const closeScreen = useCallback(() => {
-    setScreenFor(undefined);
+    setScreenFor((cur) => {
+      const below = cur?.under?.at(-1);
+      return cur && below ? { packageId: cur.packageId, screen: below, under: cur.under!.slice(0, -1) } : undefined;
+    });
     asideRef.current?.focus();
   }, []);
+  const backTo = screenFor?.packageId === packageId ? screenFor.under?.at(-1)?.title : undefined;
   const screen = screenFor?.packageId === packageId ? screenFor.screen : undefined;
   // Asked to open a run's log: once, when the card's runs are known.
   const runLogDone = useRef<string | undefined>(undefined);
@@ -221,7 +232,11 @@ export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = tru
       </div>
 
       <div className="bd-calm-body">
-        {screen ? <PanelScreenView key={screen.key} screen={screen} onBack={closeScreen} /> : null}
+        {screen ? (
+          <PanelScreenContext.Provider value={openOver}>
+            <PanelScreenView key={screen.key} screen={screen} onBack={closeScreen} {...(backTo ? { backTo } : {})} />
+          </PanelScreenContext.Provider>
+        ) : null}
         {/* The card stays mounted under an open file, so going back keeps its open sections and notes. */}
         <div hidden={Boolean(screen)} className="bd-calm-card">
           <PanelScreenContext.Provider value={openScreen}>

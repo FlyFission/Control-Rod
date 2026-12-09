@@ -1523,6 +1523,41 @@ select {
   border: 1px solid var(--line-2);
   padding: 4px 8px;
 }
+/* A Mermaid diagram: centred, never wider than the panel (wide ones scroll), its source folded under it. */
+.markdown .md-diagram {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.markdown .md-diagram-svg {
+  overflow-x: auto;
+  text-align: center;
+}
+.markdown .md-diagram-svg svg {
+  max-width: 100%;
+  height: auto;
+}
+.markdown .md-diagram-source {
+  margin-top: 8px;
+}
+.markdown .md-diagram-source summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+.markdown .md-diagram-failed figcaption {
+  margin-bottom: 6px;
+}
+/* Display math scrolls sideways rather than overflowing the panel. */
+.markdown .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+.markdown .katex-error {
+  color: var(--stuck);
+}
 
 /* Board */
 .board {
@@ -2738,6 +2773,56 @@ select {
 }
 .log-viewer-lines li[data-problem] {
   color: var(--stuck);
+}
+/* A web address or file:line in a log line: pressable, quiet until pointed at. */
+.log-link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  text-underline-offset: 2px;
+}
+.log-link:hover {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+.log-file-link {
+  all: unset;
+  cursor: pointer;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  text-underline-offset: 2px;
+  font: inherit;
+}
+.log-file-link:hover {
+  color: var(--accent);
+}
+.log-file-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+/* A file opened from a log line: numbered, the line the log named marked. */
+.folder-file-note {
+  margin: 0 0 8px;
+}
+.folder-file-lines {
+  margin: 0;
+  padding: 10px 12px 10px 6ch;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: var(--fs-small);
+  line-height: var(--lh-mono);
+  white-space: pre;
+  overflow-x: auto;
+}
+.folder-file-lines li::marker {
+  color: var(--muted);
+}
+.folder-file-lines li[data-target] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 /* ---- File viewers (components/viewers/) ---- */

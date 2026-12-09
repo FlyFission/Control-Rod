@@ -309,6 +309,9 @@ export const api = {
   },
   runEvents: (id: string, runId: string, after = 0) =>
     call<{ events: { seq: number; event: NormalizedEvent }[] }>("GET", `/packages/${enc(id)}/runs/${enc(runId)}/events${after > 0 ? `?after=${after}` : ""}`),
+  /** One text file in the card's folder, for a file:line link in its run log (not in spec/, like the terminal routes). */
+  folderFile: (id: string, path: string) =>
+    call<{ path: string; content: string; size: number; truncated: boolean }>("GET", `/packages/${enc(id)}/folder-file?path=${encodeURIComponent(path)}`),
   runLog: (id: string, runId: string) =>
     runLogRevalidated(id, runId),
   stopRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/stop`),

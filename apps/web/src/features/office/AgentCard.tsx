@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api } from "../../api/client.js";
 import type { ActionDescriptor, AgentFigure, PackageView } from "../../api/types.js";
+import { AgentBadge } from "../../components/AgentBadge.js";
 import { AgentPanel } from "../../components/AgentPanel.js";
 import { STATE_INFO, StateMark } from "../../components/StateMark.js";
 import { VendorBadge } from "../../components/VendorBadge.js";
@@ -39,17 +40,83 @@ const GRADE: Record<string, string> = { safety: "Safety grade", material: "Mater
 /** Actions a card cannot offer until the agent has a live session channel (plan task 7.2). */
 const NEEDS_SESSION = "Call to my office, give direction and park are not available yet: each needs a live session channel to the agent, which arrives with the session adapter (plan task 7.2).";
 
-export function AgentCard({ figure: f, lens }: { figure: AgentFigure | undefined; lens: string | undefined }) {
-  if (!f)
+const SHIFT_ORDER = ["needs", "stuck", "changed", "waiting", "working"];
+
+function runtimeOf(f: AgentFigure): string | undefined {
+  const r = (f as AgentFigure & { runtime?: string | { provider?: string } }).runtime;
+  return typeof r === "string" ? r : r?.provider;
+}
+
+export function AgentCard({
+  figure: f,
+  lens,
+  figures,
+  hot,
+  onHot,
+  onSelect,
+  onClear,
+}: {
+  figure: AgentFigure | undefined;
+  lens: string | undefined;
+  figures?: readonly AgentFigure[] | undefined;
+  hot?: string | undefined;
+  onHot?: ((id: string | undefined) => void) | undefined;
+  onSelect?: ((id: string) => void) | undefined;
+  onClear?: (() => void) | undefined;
+}) {
+  const bays = useBayNames();
+  if (!f) {
+    const active = figures ? [...figures].sort((a, b) => SHIFT_ORDER.indexOf(a.state) - SHIFT_ORDER.indexOf(b.state)) : [];
+    const now = Date.now();
     return (
       <aside className="office-card" aria-label="Selected agent">
         <p className="office-note">Select an agent to see what it is doing and why.</p>
+        {active.length > 0 && (
+          <div className="shift-console" aria-label="Active shift roster">
+            <div className="shift-console-head">
+              <span className="shift-console-title">On shift</span>
+              <span className="shift-console-count">{active.length}</span>
+            </div>
+            <ul className="shift-console-list">
+              {active.slice(0, 12).map((fig) => (
+                <li key={fig.id}>
+                  <button
+                    type="button"
+                    className="shift-console-row"
+                    data-state={fig.state}
+                    data-hot={hot === fig.id ? "" : undefined}
+                    onClick={() => onSelect?.(fig.id)}
+                    onMouseEnter={() => onHot?.(fig.id)}
+                    onMouseLeave={() => onHot?.(undefined)}
+                    onFocus={() => onHot?.(fig.id)}
+                    onBlur={() => onHot?.(undefined)}
+                  >
+                    <span className="shift-console-badge">
+                      <AgentBadge runtime={runtimeOf(fig)} role={fig.role} size={15} />
+                    </span>
+                    <span className="shift-console-main">
+                      <span className="shift-console-name">{fig.title}</span>
+                      <span className="shift-console-meta">
+                        {bays.name(fig.place)} · {howLong(fig.since, now)}
+                      </span>
+                    </span>
+                    <span className="shift-console-state">
+                      <StateMark kind={fig.state} size={10} title={STATE_INFO[fig.state].label} />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {active.length > 12 && <p className="muted small">+{active.length - 12} more active on the floor</p>}
+          </div>
+        )}
       </aside>
     );
-  return <Card key={f.id} f={f} lens={lens} />;
+  }
+  return <Card key={f.id} f={f} lens={lens} onClear={onClear} />;
 }
 
-function Card({ f, lens }: { f: AgentFigure; lens: string | undefined }) {
+function Card({ f, lens, onClear }: { f: AgentFigure; lens: string | undefined; onClear?: (() => void) | undefined }) {
   const now = Date.now();
   const bay = useBayNames().name(f.place);
   const isPackage = f.href.to === "/packages/$id";
@@ -69,6 +136,11 @@ function Card({ f, lens }: { f: AgentFigure; lens: string | undefined }) {
   ].filter(Boolean) as string[];
   return (
     <aside className="office-card" aria-label="Selected agent">
+      {onClear && (
+        <button type="button" className="shift-back link small" onClick={onClear}>
+          ← All agents on shift
+        </button>
+      )}
       <h2>{f.title}</h2>
       <p className="mono small">
         {f.package_id}

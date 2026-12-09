@@ -100,7 +100,6 @@ const admin = {
   projects: [],
   policy: null,
   hardware_formats_in_force: ["packed"],
-  themes: [],
   commands: [],
   floors: [],
   actions: [],

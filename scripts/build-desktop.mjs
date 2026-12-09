@@ -63,12 +63,8 @@ writeFileSync(
   `${JSON.stringify({ name: rootPkg.name, private: true, type: "module", dependencies: rootPkg.dependencies }, null, 2)}\n`,
 );
 
-// 2. Built web UI, and the theme packs the control plane reads from apps/web/public/floor-themes
+// 2. Built web UI
 copyRequired(join(root, "apps", "web", "dist"), join(runtimeDir, "apps", "web", "dist"));
-copyRequired(
-  join(root, "apps", "web", "public", "floor-themes"),
-  join(runtimeDir, "apps", "web", "public", "floor-themes"),
-);
 
 /**
  * Removes every symlink under `dir` that dangles or leads outside `within`. `pnpm deploy` leaves the

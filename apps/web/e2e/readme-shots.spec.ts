@@ -89,7 +89,6 @@ const admin = {
   projects: [],
   policy: null,
   hardware_formats_in_force: ["packed", "fido-u2f", "tpm"],
-  themes: [],
   commands: [],
   floors: [{ code: "not-human", sentence: "Only a person may take this action; an agent or a daemon never decides.", change: "Nothing changes this." }],
   actions: [

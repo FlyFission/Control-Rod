@@ -11,7 +11,6 @@ const tokens = { ...tokenColors(tokensCss), ...tokenColors(read("./plant-palette
 const GROUNDS = ["ground", "surface", "panel"] as const;
 const files = {
   "styles.css": read("../styles.css"),
-  "floor.css": read("../features/floor/floor.css"),
   "office.css": read("../features/office/office.css"),
   "board.css": read("../features/board/board.css"),
   "screens.css": read("../pages/screens.css"),
@@ -124,13 +123,6 @@ describe("the contrast scan itself", () => {
    * written in a form the scan reads or added below, with a look at how it renders.
    */
   const RECORDED_EXCEPTIONS: string[] = [
-    // Near-opaque 8-digit hex fills (alpha 0.85 to 0.96) on scene labels and a gallery badge. What
-    // shows through is art the scan cannot see. Treated as opaque they measure 13.39:1 to 16.62:1
-    // (.nuclear/changes/reading-comfort/evidence/unmeasured-fills-opaque.txt).
-    "floor.css .floor-station-label > span: background #162330e8",
-    "floor.css .floor-station-label small: background #122030ef",
-    "floor.css .floor-actor-code, .floor-actor-status: background #0e1b2af5",
-    "floor.css .floor-theme-number: background #10202bd9",
     // The plate colour is a custom property each office theme may set; the browser harness measures
     // plate contrast as drawn, for every theme (e2e/office-harness.spec.ts).
     "office.css .office-figure-code: background var(--office-plate)",

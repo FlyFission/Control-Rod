@@ -26,7 +26,7 @@ import build_theme_art as art  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / 'apps/web'
 LAYOUT = WEB / 'src/features/office/themes/layout.json'
-CATALOG = WEB / 'src/features/floor/themes/catalog.ts'
+CATALOG = ROOT / 'tools/theme_catalog.json'
 CREATOR = 'Original procedural vector illustration (Codex, Claude Code)'
 NOTICE = ('Original Control-Rod vector artwork, authored in tools/build_office_worlds.py and tools/build_theme_art.py.\n'
           'Licensed under Apache-2.0. No franchise characters, reference images, fonts or audio are included.\n'
@@ -180,8 +180,7 @@ def body_svg(world, v, palette):
 
 
 def catalog():
-    text = CATALOG.read_text()
-    return json.loads(text.split(' = ', 1)[1].rsplit(';', 1)[0])
+    return json.loads(CATALOG.read_text())
 
 
 def render():

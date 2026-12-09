@@ -1773,7 +1773,6 @@ op admin(): {
    */
   hardware_formats_in_force: AttestationFormat[];
 
-  themes: string[];
   commands: AdminCommandInfo[];
   actions: ActionDescriptor[];
 

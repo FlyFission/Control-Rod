@@ -446,6 +446,7 @@ async function mockBoard(page: import("@playwright/test").Page) {
     );
   });
   await page.route("**/packages/*/person-verifications", (r) => r.fulfill(json([])));
+  await page.route("**/packages/*/runs/*/log", (r) => r.fulfill(json({ lines: [] })));
   await page.route("**/office", (r) =>
     html(r)
       ? r.fallback()

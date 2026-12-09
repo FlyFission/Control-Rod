@@ -67,7 +67,7 @@ import { sweepNeeded } from "./sweep-check.js";
 import { PRACTICE_RUNTIMES, practiceCardText, startPracticeProject, activePracticeProject, defaultPracticeDir } from "./practice.js";
 import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
-import { listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
+import { firstPromptProject, listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
 import { startCheckFix, startReviewFix } from "./fixup.js";
 import { removeCardWorktree } from "./tidy.js";
 import { importIssue, listIssues } from "./issues.js";
@@ -672,13 +672,27 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const caller = await callerFor(db, await person(req));
     return listLocalRepos(db, caller.orgId);
   });
-  /** One task in one repository: its project's card in its own worktree. A repo with no project answers 409 so the browser can make it with a passkey and ask again. */
+  /** One task in one repository: its project's card in its own worktree. A repo with no project gets one in the same request (a press); 409 only when the caller may not make projects. */
   app.post<{ Body: Record<string, unknown> }>("/prompt", { ...asPerson, bodyLimit: CAPTURE_BODY_LIMIT }, async (req, reply) => {
     const user = await person(req);
     const caller = await callerFor(db, user);
     try {
-      const done = await submitPrompt({ db, cfg, user, orgId: caller.orgId, source: isCli(auth, req) ? "cli" : "web", held: () => checkoutsHeld(db) }, req.body);
-      return reply.code(201).send(done);
+      const deps = { db, cfg, user, orgId: caller.orgId, source: isCli(auth, req) ? "cli" as const : "web" as const, held: () => checkoutsHeld(db) };
+      try {
+        return reply.code(201).send(await submitPrompt(deps, req.body));
+      } catch (first) {
+        // A repo in the owner's Repo folders with no project yet: make it here, as the press would, and
+        // add the card in the same request. Someone who may not make projects still gets the 409.
+        if (!(first instanceof ProjectNeedsPasskey)) throw first;
+        const payload = firstPromptProject(first.detail, req.body);
+        try {
+          await runAdmin(db, { root: cfg.root, work: cfg, ...(cfg.preparationLanes ? { preparationLanes: cfg.preparationLanes } : {}) }, "project.workspace-create", caller, payload, null);
+        } catch (e) {
+          if (e instanceof Refusal && e.status === 403) throw first;
+          throw e;
+        }
+        return reply.code(201).send({ ...(await submitPrompt(deps, req.body)), project_created: true });
+      }
     } catch (e) {
       if (e instanceof ProjectNeedsPasskey) {
         return reply.code(409).send({ code: e.code, message: e.message, change: teach(e.code).change, ...e.detail });

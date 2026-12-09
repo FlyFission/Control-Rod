@@ -6405,7 +6405,7 @@
     "/prompt": {
       "post": {
         "operationId": "prompt",
-        "description": "One task in one repository: a card in that repository's most recently used project, in its own\nworktree. A repository with no project answers 409 project-needs-passkey with the project to make\n(repo_name, workspace_root, suggested); the browser makes it with a project.workspace-create press\nand asks again. Clients should fill the create with the owner's saved author and checker defaults,\nnot the suggested ones, which are only the fallback.",
+        "description": "One task in one repository: a card in that repository's most recently used project, in its own\nworktree. A repository with no project gets one in the same request, as a project.workspace-create\npress made with new_project (the owner's saved mode, author and checker) or the factory defaults.\nOnly a caller who may not make projects gets 409 project-needs-passkey with the project to make\n(repo_name, workspace_root, suggested).",
         "parameters": [],
         "responses": {
           "200": {
@@ -16251,6 +16251,21 @@
           }
         }
       },
+      "PromptNewProject": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "author": {
+            "$ref": "#/components/schemas/WorkspaceProjects.RuntimeSelection"
+          },
+          "checker": {
+            "$ref": "#/components/schemas/WorkspaceProjects.RuntimeSelection"
+          }
+        },
+        "description": "The project the first prompt in a repository makes, when it has none: the owner's saved choices."
+      },
       "PromptRequest": {
         "type": "object",
         "required": [
@@ -16264,6 +16279,10 @@
           },
           "text": {
             "type": "string"
+          },
+          "new_project": {
+            "$ref": "#/components/schemas/PromptNewProject",
+            "description": "Used only when the repository has no project yet."
           }
         }
       },
@@ -16280,6 +16299,10 @@
           },
           "project_id": {
             "type": "string"
+          },
+          "project_created": {
+            "type": "boolean",
+            "description": "True when this prompt also made the repository's project."
           },
           "expected_to_start": {
             "type": "boolean",

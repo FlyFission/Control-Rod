@@ -153,7 +153,9 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
     let lastId: string | null = null;
     try {
       for (const t of texts) {
-        const r = await api.prompt({ repo_path: target.path, text: t });
+        // A repo with no project gets one in the same request, with the owner's saved choices.
+        const saved = loadWorkDefaults(mode);
+        const r = await api.prompt({ repo_path: target.path, text: t, new_project: { mode, author: saved.author, checker: saved.checker } });
         lastId = r.card_id ?? null;
         sent += 1;
         if (!r.expected_to_start) waits = true;

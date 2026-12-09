@@ -93,7 +93,9 @@ describe("PromptBar", () => {
     const box = await ready();
     const user = userEvent.setup();
     await user.type(box, "fix the login bug{Enter}");
-    await waitFor(() => expect(prompts).toEqual([{ repo_path: "/r/alpha", text: "fix the login bug" }]));
+    await waitFor(() => expect(prompts).toMatchObject([{ repo_path: "/r/alpha", text: "fix the login bug" }]));
+    // A repo with no project gets one in the same request, with the owner's saved choices.
+    expect((prompts[0] as { new_project?: { mode?: string; author?: { ecosystem?: string } } }).new_project).toMatchObject({ mode: "software", author: { ecosystem: expect.any(String) } });
     await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(""));
   });
 
@@ -163,7 +165,7 @@ describe("PromptBar", () => {
     expect(body.payload).not.toHaveProperty("signing_preset");
     expect(body.payload).toMatchObject({ name: "beta", repo: "beta", workspaceRoot: "/r", author: { ecosystem: "claude", model: "claude-sonnet-5-5", reasoning: "high" }, checker: { ecosystem: "codex" } });
     expect(prompts[1]).toEqual(prompts[0]);
-    expect(prompts[1]).toEqual({ repo_path: "/r/beta", text: "add a readme" });
+    expect(prompts[1]).toMatchObject({ repo_path: "/r/beta", text: "add a readme" });
     await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(""));
     await new Promise((r) => setTimeout(r, 30));
     expect(prompts).toHaveLength(2); // the same text, once
@@ -205,7 +207,7 @@ describe("PromptBar", () => {
     expect(prompts.map((p) => p.text)).toEqual(["first", "second"]);
     await user.click(screen.getByRole("button", { name: "Make project and start" }));
     await waitFor(() => expect(prompts).toHaveLength(3));
-    expect(prompts[2]).toEqual({ repo_path: "/r/beta", text: "second" });
+    expect(prompts[2]).toMatchObject({ repo_path: "/r/beta", text: "second" });
     expect(created).toHaveLength(1);
   });
 
@@ -394,7 +396,7 @@ describe("PromptBar: the same-named repo, the remembered repo, focus and mode", 
     await user.type(box, "do the thing{Enter}");
     await user.click(await screen.findByRole("button", { name: "Make project and start" }));
     await waitFor(() => expect(prompts).toHaveLength(2));
-    expect(prompts).toEqual([{ repo_path: "/b/foo", text: "do the thing" }, { repo_path: "/b/foo", text: "do the thing" }]);
+    expect(prompts).toMatchObject([{ repo_path: "/b/foo", text: "do the thing" }, { repo_path: "/b/foo", text: "do the thing" }]);
   });
 
   it("Enter while the project is being made makes no extra request", async () => {

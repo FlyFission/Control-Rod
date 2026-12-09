@@ -70,6 +70,7 @@ import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
 import { startCheckFix, startReviewFix } from "./fixup.js";
 import { removeCardWorktree } from "./tidy.js";
+import { importIssue, listIssues } from "./issues.js";
 import { pullRequestWatcher } from "./pr-watch.js";
 import { loadRepoFolders, repoFolders, syncRepoFoldersFile } from "./repo-folders.js";
 import { listArchivedProjects, listWorkspaceProjects, projectRepairs } from "./workspace-projects.js";
@@ -696,6 +697,22 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const request = captureRequest(cfg, req.body, isCli(auth, req));
     const capture = await createCapture(db, cfg, user, request.text, request.source, request.lane, request.checkout);
     return reply.code(201).send(capture);
+  });
+  /** A repository's open issues, for a person to pick which to bring in (issues.ts). Read on the press only. */
+  app.get<{ Querystring: { repo?: string } }>("/captures/github-issues", async (req) => {
+    await person(req);
+    return listIssues({ db }, req.query.repo);
+  });
+  /** One issue in as one card, bound to the worktree the page prepared; it waits unclassified for Start. */
+  app.post<{ Body: { repo?: unknown; number?: unknown; header?: unknown; checkout?: unknown } }>("/captures/from-issue", async (req, reply) => {
+    const user = await person(req);
+    const header = typeof req.body?.header === "string" ? req.body.header.trim() : "";
+    if (header.length > 600 || !/^(\[[a-z-]+:[^\]\n]*\]\s*)*$/.test(header)) throw new Refusal(400, "invalid", "The card header is not valid.");
+    const done = await importIssue({
+      db, actor: { kind: "human", id: user },
+      create: (text) => createCapture(db, cfg, user, text, "web", undefined, req.body?.checkout),
+    }, req.body?.repo, req.body?.number, header ? `${header}\n\n` : "");
+    return reply.code(201).send(done);
   });
   app.post<{ Params: { id: string }; Body: { lane?: string } }>("/captures/:id/classify", async (req) => {
     const caller = await callerFor(db, await person(req));

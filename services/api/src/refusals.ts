@@ -101,6 +101,10 @@ export const REASONS: Record<string, Reason> = {
   // Remove a finished card's folder (tidy.ts).
   "worktree-already-removed": r("This card's folder was already removed.", "Nothing to do; its files are in the checkpoint named on the card's history."),
   "work-still-open": r("The work may still need this folder.", "Remove it once the card is closed or its pull request is merged or closed."),
+  // Bring in GitHub issues (issues.ts).
+  "issue-already-on-board": r("That issue is already a card.", "Open the card that has it."),
+  "not-an-issue": r("That number is not an open issue in this repository.", "Pick an issue from the list again."),
+  "issue-not-open": r("The issue is closed on GitHub.", "Reopen it on GitHub if it still needs doing."),
   "branch-moved": r("The pull request's branch changed while the fix was being set up.", "Press again to start from the new commit."),
   "not-found": r("Nothing by that id exists here.", "Check the id, or reload to see what exists now."),
   "reference-missing": r("Something this refers to does not exist in your organization.", "Create or choose an existing record to refer to."),

@@ -257,6 +257,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/captures/from-issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Brings one GitHub issue in as an unclassified card bound to a prepared worktree. The issue as
+         *     written goes in an attachment; no agent sees it until a person starts (classifies) the card.
+         */
+        post: operations["Captures_fromIssue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/captures/github-issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description A repository's open issues, newest first, for a person to pick which to bring in. Read only when asked. */
+        get: operations["Captures_githubIssues"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/captures/{id}/classify": {
         parameters: {
             query?: never;
@@ -2086,6 +2123,11 @@ export interface components {
             intake?: components["schemas"]["Captures.IntakeState"];
             /** @description The capture's effective lane (specification 11.3 M-3), shown wherever it appears. */
             effective_lane?: components["schemas"]["ControlRod.Records.DataLane"];
+            /**
+             * Format: int32
+             * @description The GitHub issue number this card was brought in from; it waits unclassified until a person starts it.
+             */
+            from_issue?: number;
         };
         /** @description Classifies a capture's data lane. Needs lane authority; a capture's lane can be raised, never lowered here. */
         "Captures.Classification": {
@@ -3676,10 +3718,33 @@ export interface components {
              */
             unreported_runs?: number;
         };
+        /** @description One open issue in a repository, as the issue picker lists it. */
+        GithubIssue: {
+            /** Format: int32 */
+            number: number;
+            title: string;
+            url: string;
+            author: string;
+            /** @description Already brought in as a card. */
+            on_board: boolean;
+        };
         Health: {
             /** @enum {string} */
             status: "ok";
             version: string;
+        };
+        /** @description One issue to bring in, the card header to give it, and the worktree prepared for it. */
+        IssueImport: {
+            repo: string;
+            /** Format: int32 */
+            number: number;
+            header?: string;
+            checkout: {
+                repo: string;
+                local_path: string;
+                branch: string;
+                workspace_root?: string;
+            };
         };
         /** @description One local inference node probe (oMLX / OpenAI-compatible localhost). */
         LocalInferenceNode: {
@@ -5662,6 +5727,162 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControlRod.Records.Capture"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Captures_fromIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueImport"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        capture_id: string;
+                    };
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Captures_githubIssues: {
+        parameters: {
+            query: {
+                repo: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubIssue"][];
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */

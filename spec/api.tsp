@@ -321,12 +321,26 @@ namespace Captures {
 
     /** The capture's effective lane (specification 11.3 M-3), shown wherever it appears. */
     effective_lane?: ControlRod.Records.DataLane;
+
+    /** The GitHub issue number this card was brought in from; it waits unclassified until a person starts it. */
+    from_issue?: int32;
   }
 
   @get op list(): CaptureView[];
   @post op create(@body body: NewCapture): {
     @statusCode _: 201;
     @body capture: Capture;
+  } | Refused;
+  /** A repository's open issues, newest first, for a person to pick which to bring in. Read only when asked. */
+  @route("/github-issues") @get op githubIssues(@query repo: string): GithubIssue[] | Refused;
+
+  /**
+   * Brings one GitHub issue in as an unclassified card bound to a prepared worktree. The issue as
+   * written goes in an attachment; no agent sees it until a person starts (classifies) the card.
+   */
+  @route("/from-issue") @post op fromIssue(@body body: IssueImport): {
+    @statusCode _: 201;
+    @body result: { capture_id: string };
   } | Refused;
   @route("/{id}/classify") @post op classify(@path id: string, @body body: Classification): Capture | Refused;
 
@@ -384,6 +398,29 @@ model PullRequestWatch {
   /** true when a reviewer asked for changes on the open pull request (GitHub's review decision). No review text is read for this. */
   changes_requested?: boolean;
   read_at: utcDateTime;
+}
+
+/** One open issue in a repository, as the issue picker lists it. */
+model GithubIssue {
+  number: int32;
+  title: string;
+  url: string;
+  author: string;
+  /** Already brought in as a card. */
+  on_board: boolean;
+}
+
+/** One issue to bring in, the card header to give it, and the worktree prepared for it. */
+model IssueImport {
+  repo: string;
+  number: int32;
+  header?: string;
+  checkout: {
+    repo: string;
+    local_path: string;
+    branch: string;
+    workspace_root?: string;
+  };
 }
 
 /** What the web app shows for one package: the revision, its runs, output and decisions. */

@@ -1308,6 +1308,195 @@
         }
       }
     },
+    "/captures/from-issue": {
+      "post": {
+        "operationId": "Captures_fromIssue",
+        "description": "Brings one GitHub issue in as an unclassified card bound to a prepared worktree. The issue as\nwritten goes in an attachment; no agent sees it until a person starts (classifies) the card.",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "The request has succeeded and a new resource has been created as a result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "capture_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "capture_id"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueImport"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/captures/github-issues": {
+      "get": {
+        "operationId": "Captures_githubIssues",
+        "description": "A repository's open issues, newest first, for a person to pick which to bring in. Read only when asked.",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GithubIssue"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/captures/{id}/classify": {
       "post": {
         "operationId": "Captures_classify",
@@ -10601,6 +10790,11 @@
           "effective_lane": {
             "$ref": "#/components/schemas/ControlRod.Records.DataLane",
             "description": "The capture's effective lane (specification 11.3 M-3), shown wherever it appears."
+          },
+          "from_issue": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The GitHub issue number this card was brought in from; it waits unclassified until a person starts it."
           }
         }
       },
@@ -15404,6 +15598,36 @@
         },
         "description": "A budget as a figure carries it. `used` is absent when the budget's unit is not reported."
       },
+      "GithubIssue": {
+        "type": "object",
+        "required": [
+          "number",
+          "title",
+          "url",
+          "author",
+          "on_board"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "on_board": {
+            "type": "boolean",
+            "description": "Already brought in as a card."
+          }
+        },
+        "description": "One open issue in a repository, as the issue picker lists it."
+      },
       "Health": {
         "type": "object",
         "required": [
@@ -15421,6 +15645,49 @@
             "type": "string"
           }
         }
+      },
+      "IssueImport": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number",
+          "checkout"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "header": {
+            "type": "string"
+          },
+          "checkout": {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "local_path": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "workspace_root": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "repo",
+              "local_path",
+              "branch"
+            ]
+          }
+        },
+        "description": "One issue to bring in, the card header to give it, and the worktree prepared for it."
       },
       "LocalInferenceNode": {
         "type": "object",

@@ -60,7 +60,8 @@ async function mockApp(page: Page): Promise<World> {
   const actionsOf = (p: Pkg) => {
     const a = (command: string, allowed = true, extra: Record<string, unknown> = {}) => ({ command, label: command, allowed, signature: "none", ...extra });
     if (p.status === "draft") return [a("draft.edit"), a("release")];
-    if (p.status === "in-work") return [a("draft.edit", false, { reason: "Only a draft can be edited" }), a("return"), a("reject")];
+    // The kernel lets a person return a released card as well as one in work (kernel/tests/transition-table.tsv).
+    if (p.status === "in-work" || p.status === "released") return [a("draft.edit", false, { reason: "Only a draft can be edited" }), a("return"), a("reject")];
     return [a("draft.edit", false, { reason: "Only a draft can be edited" })];
   };
   await page.addInitScript(() => {
@@ -236,5 +237,6 @@ test("a started card is edited and run again: stop, send back with the words, sa
   expect(w.decisions.map((x) => x.kind)).toEqual(["return", "release"]);
   expect(w.decisions[0]!.reason).toContain("Title: Lighting layout, level 2");
   expect(w.puts).toEqual([{ id: "WP-2", ifMatch: '"e1"', title: "Lighting layout, level 2" }]);
+  await expect(d.getByText(/cannot send this card back/)).toHaveCount(0);
   await shot(page, "8-after-run-again");
 });

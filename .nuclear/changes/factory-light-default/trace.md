@@ -7,6 +7,10 @@
 | Nuclear-grade still waits | signing-policy.ts governingPolicy/routinePackage | factory-light "leaves Nuclear-grade work for a person" |
 | Passkeys on ends it | policySignerValid, factoryPolicy | factory-light "ends the moment passkeys are turned on" |
 | Practice loop unchanged | factoryPolicy | practice-no-passkey.test.ts |
+| Stop for me holds a card | admin.ts project.set-signing-policy (pressed), policyOf | factory-light "a press stops new cards before the author starts, and another press lets them run again" |
+| Stop for me off releases | same | same test |
+| Passkeys on voids pressed | policySignerValid | factory-light "a pressed choice stops counting once passkeys are on" |
+| Board switch saves one step | apps/web StopForMe.tsx, BoardView.tsx | stop-for-me.test.tsx |
 
 ## Required links
 
@@ -14,7 +18,7 @@
 
 ## Exit criteria
 
-While passkeys are off, a software project with no signed policy and no signed organization default follows the factory Light default, adopted by the person whose press created it: routine cards release and accept on their own, each decision records the factory basis. Nuclear-grade, high-consequence, non-routine lanes and the practice project still wait. Turning passkeys on, or signing a policy, ends it. Tests pass.
+While passkeys are off, a software project with no signed policy and no signed organization default follows the factory Light default, adopted by the person whose press created it: routine cards release and accept on their own, each decision records the factory basis. Nuclear-grade, high-consequence, non-routine lanes and the practice project still wait. Turning passkeys on, or signing a policy, ends it. A press on a column's Stop for me switch makes cards stop there (or pass) from the next decision on, and turning passkeys on voids pressed policies. Tests pass.
 
 ## Source-lineage note
 

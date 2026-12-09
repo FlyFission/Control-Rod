@@ -3490,6 +3490,8 @@ export interface components {
             subject_digest: string;
             challenge_nonce?: string;
             assertion: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
+            /** @description Chosen with a press while passkeys were off (the assertion is empty); it stops counting when passkeys are turned on. */
+            pressed?: boolean;
         };
         /** @description The signed policy a decision relied on, without its assertion (the decision carries that). */
         "ControlRod.Records.SigningPolicyRef": {

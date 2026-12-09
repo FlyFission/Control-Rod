@@ -637,6 +637,9 @@ model SigningPolicyRef {
 model SigningPolicy {
   ...SigningPolicyRef;
   assertion: PasskeyAssertion;
+
+  /** Chosen with a press while passkeys were off (the assertion is empty); it stops counting when passkeys are turned on. */
+  pressed?: boolean;
 }
 
 /** One entry in the append-only event log. Each entry carries the digest of the one before. */

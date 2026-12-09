@@ -49,20 +49,20 @@ async function drafted(id: string, tags = ""): Promise<string> {
 const view = async (id: string) => (await asOwner("GET", `/packages/${id}`)).json();
 const effective = async () => ((await asOwner("GET", "/workspace/projects")).json() as Json[]).find((p) => p.id === project)?.effective_signing;
 
-describe("factory Light default while passkeys are off", () => {
-  beforeAll(async () => {
-    delete process.env.CONTROLROD_PASSKEYS;
-    h = await startHarness({ setupCode: "AB12-CD34-EF56-7890" });
-    const r = await h.app.inject({ method: "POST", url: "/auth/setup", headers: { origin: ORIGIN }, payload: { name: "ben", setup_code: "AB12-CD34-EF56-7890" } });
-    if (r.statusCode !== 200) throw new Error(`setup failed: ${r.body}`);
-    cookie = `cr_session=${r.cookies.find((c) => c.name === "cr_session")!.value}`;
-  }, 120_000);
-  afterAll(async () => {
-    if (before === undefined) delete process.env.CONTROLROD_PASSKEYS;
-    else process.env.CONTROLROD_PASSKEYS = before;
-    await h?.stop();
-  });
+beforeAll(async () => {
+  delete process.env.CONTROLROD_PASSKEYS;
+  h = await startHarness({ setupCode: "AB12-CD34-EF56-7890" });
+  const r = await h.app.inject({ method: "POST", url: "/auth/setup", headers: { origin: ORIGIN }, payload: { name: "ben", setup_code: "AB12-CD34-EF56-7890" } });
+  if (r.statusCode !== 200) throw new Error(`setup failed: ${r.body}`);
+  cookie = `cr_session=${r.cookies.find((c) => c.name === "cr_session")!.value}`;
+}, 120_000);
+afterAll(async () => {
+  if (before === undefined) delete process.env.CONTROLROD_PASSKEYS;
+  else process.env.CONTROLROD_PASSKEYS = before;
+  await h?.stop();
+});
 
+describe("factory Light default while passkeys are off", () => {
   it("a software project made with one press follows Light", async () => {
     const made = await asOwner("POST", "/admin/commands/project.workspace-create", { payload: { name: "Pressed", mode: "software", lane: "internal" } });
     expect(made.statusCode, made.body).toBe(200);
@@ -90,6 +90,34 @@ describe("factory Light default while passkeys are off", () => {
     try {
       const body = (await h.admin.query<{ body: Json }>("select body from projects where id = $1", [project])).rows[0]!.body;
       expect((await effectiveSigning(h.admin, { ...body, id: project }, false)).source).toBe("none");
+    } finally {
+      delete process.env.CONTROLROD_PASSKEYS;
+    }
+  });
+});
+
+describe("the board's Stop for me toggles, while passkeys are off", () => {
+  beforeAll(() => { delete process.env.CONTROLROD_PASSKEYS; });
+  it("a press stops new cards before the author starts, and another press lets them run again", async () => {
+    const stop = await asOwner("POST", "/admin/commands/project.set-signing-policy", { payload: { project_id: project, steps: { release: "click", accept: "auto", return: "click", reject: "click" } } });
+    expect(stop.statusCode, stop.body).toBe(200);
+    expect(await effective()).toMatchObject({ source: "own", steps: { release: "click" }, signer_valid: true });
+    const held = await drafted("HELD");
+    expect((await view(held)).package.status).toBe("draft");
+
+    const go = await asOwner("POST", "/admin/commands/project.set-signing-policy", { payload: { project_id: project, preset: "light" } });
+    expect(go.statusCode, go.body).toBe(200);
+    // The waiting draft starts when the stop is turned off, as with a signed policy.
+    expect((await view(held)).package.status).not.toBe("draft");
+    const ev = await h.admin.query<{ d: Json }>("select body->'data' as d from events where body->>'type' = 'project.signing-policy-set' and body->>'subject' = $1 order by seq desc limit 1", [project]);
+    expect(ev.rows[0]!.d).toMatchObject({ pressed: true, preset: "light" });
+  });
+
+  it("a pressed choice stops counting once passkeys are on", async () => {
+    process.env.CONTROLROD_PASSKEYS = "on";
+    try {
+      const body = (await h.admin.query<{ body: Json }>("select body from projects where id = $1", [project])).rows[0]!.body;
+      expect(await effectiveSigning(h.admin, { ...body, id: project }, false)).toMatchObject({ source: "own", signer_valid: false });
     } finally {
       delete process.env.CONTROLROD_PASSKEYS;
     }

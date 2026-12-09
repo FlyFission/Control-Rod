@@ -14905,6 +14905,10 @@
           },
           "assertion": {
             "$ref": "#/components/schemas/ControlRod.Records.PasskeyAssertion"
+          },
+          "pressed": {
+            "type": "boolean",
+            "description": "Chosen with a press while passkeys were off (the assertion is empty); it stops counting when passkeys are turned on."
           }
         },
         "description": "The signing policy as stored on its project: the reference plus the owner's passkey assertion."

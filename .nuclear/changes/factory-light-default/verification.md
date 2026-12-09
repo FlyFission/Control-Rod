@@ -19,7 +19,7 @@
 
 ## Exit criteria
 
-While passkeys are off, a software project with no signed policy and no signed organization default follows the factory Light default, adopted by the person whose press created it: routine cards release and accept on their own, each decision records the factory basis. Nuclear-grade, high-consequence, non-routine lanes and the practice project still wait. Turning passkeys on, or signing a policy, ends it. Tests pass.
+While passkeys are off, a software project with no signed policy and no signed organization default follows the factory Light default, adopted by the person whose press created it: routine cards release and accept on their own, each decision records the factory basis. Nuclear-grade, high-consequence, non-routine lanes and the practice project still wait. Turning passkeys on, or signing a policy, ends it. A press on a column's Stop for me switch makes cards stop there (or pass) from the next decision on, and turning passkeys on voids pressed policies. Tests pass.
 
 ## Source-lineage note
 

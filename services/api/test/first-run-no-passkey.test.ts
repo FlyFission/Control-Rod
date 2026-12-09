@@ -90,13 +90,14 @@ describe("first run with passkeys off", () => {
   });
 
   it("refuses the steps that still need a passkey in one clear sentence, never a 500 or an empty prompt", async () => {
+    // A project's signing steps are a press while passkeys are off (the board's Stop for me switch), so
+    // the step it refuses here is sealing the record.
     const policy = await admin("/admin/commands/project.set-signing-policy", { payload: { project_id: "any", preset: "light" } });
-    expect(policy.statusCode).toBe(403);
-    expect(policy.json()).toMatchObject({ code: "signature-required", message: "This step needs a passkey" });
-    expect(policy.json().change).toContain("controlrod passkey add");
+    expect(policy.json().code).not.toBe("signature-required");
     const seal = await admin("/admin/commands/chain.seal", { payload: {} });
     expect(seal.statusCode).toBe(403);
-    expect(seal.json().code).toBe("signature-required");
+    expect(seal.json()).toMatchObject({ code: "signature-required", message: "This step needs a passkey" });
+    expect(seal.json().change).toContain("controlrod passkey add");
     // Asking for a prompt with nothing to sign with is refused up front, so the browser never hangs on one.
     const opts = await admin("/admin/commands/chain.seal/options", { payload: {} });
     expect(opts.statusCode).toBe(409);

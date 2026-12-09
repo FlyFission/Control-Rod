@@ -78,6 +78,8 @@ export interface SigningPolicy {
   assertion: { credential_id: string; authenticator_data: string; client_data_json: string; signature: string };
   /** Set only on the factory default a press-made project follows while passkeys are off; never stored. */
   factory?: true;
+  /** Chosen with a press while passkeys were off: no assertion, and it counts only while passkeys stay off. */
+  pressed?: true;
 }
 
 export const ROUTINE_LANES: ReadonlySet<string> = new Set(["public", "internal"]);
@@ -109,7 +111,8 @@ export function newPolicyId(): string {
 /** The policy stored on a project body, or null when there is none or it is malformed. */
 export function policyOf(projectBody: Record<string, unknown> | undefined): SigningPolicy | null {
   const p = projectBody?.signing_policy as SigningPolicy | undefined;
-  if (!p || typeof p !== "object" || typeof p.id !== "string" || !p.assertion?.signature || !p.steps) return null;
+  if (!p || typeof p !== "object" || typeof p.id !== "string" || !p.steps) return null;
+  if (!p.assertion?.signature && p.pressed !== true) return null;
   for (const s of STEPS) if (!ALLOWED[s].includes(p.steps[s])) return null;
   return p;
 }
@@ -169,7 +172,7 @@ export async function factoryPolicy(q: Db | Tx, projectBody: Record<string, unkn
  * unrevoked credential; for the factory default, passkeys are still off.
  */
 export async function policySignerValid(q: Db | Tx, policy: SigningPolicy): Promise<boolean> {
-  if (policy.factory) return !passkeysOn();
+  if (policy.factory || policy.pressed) return !passkeysOn();
   const cred = await currentCredential(q, policy.assertion.credential_id);
   return Boolean(cred && !cred.revoked);
 }
@@ -270,6 +273,7 @@ export function signPolicy(input: {
   subject: string;
   nonce?: string;
   assertion: SigningPolicy["assertion"];
+  pressed?: true;
 }): SigningPolicy {
   return {
     id: input.prior?.id ?? newPolicyId(),
@@ -281,6 +285,7 @@ export function signPolicy(input: {
     subject_digest: input.subject,
     ...(input.nonce ? { challenge_nonce: input.nonce } : {}),
     assertion: input.assertion,
+    ...(input.pressed ? { pressed: true as const } : {}),
   };
 }
 

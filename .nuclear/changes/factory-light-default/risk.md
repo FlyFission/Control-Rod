@@ -5,6 +5,7 @@
 - **Records.** Each decision under it carries a policy reference whose subject reads "factory default: Light, adopted by pressing Create project while passkeys are off", with an empty assertion, so the record never pretends a passkey signed it.
 - **Turning passkeys on ends it at once** (policySignerValid), and any signed project policy or organization default takes precedence.
 - **Practice project excluded**: it walks a person through each press on purpose.
+- **Pressed policies (Stop for me).** While passkeys are off, a press can now set a project's steps, which used to need a passkey. Same bounds as above: routinePackage still limits what auto covers, and the policy is recorded with pressed: true and an empty assertion, never as passkey-signed. Turning passkeys on voids it (policySignerValid), so a later passkey setup cannot inherit press-made settings.
 - **Trust surface:** signing policy and decisions (AGENTS.md rule 1). Needs the owner's recorded yes.
 
 ## Selected mode
@@ -18,7 +19,7 @@
 
 ## Exit criteria
 
-While passkeys are off, a software project with no signed policy and no signed organization default follows the factory Light default, adopted by the person whose press created it: routine cards release and accept on their own, each decision records the factory basis. Nuclear-grade, high-consequence, non-routine lanes and the practice project still wait. Turning passkeys on, or signing a policy, ends it. Tests pass.
+While passkeys are off, a software project with no signed policy and no signed organization default follows the factory Light default, adopted by the person whose press created it: routine cards release and accept on their own, each decision records the factory basis. Nuclear-grade, high-consequence, non-routine lanes and the practice project still wait. Turning passkeys on, or signing a policy, ends it. A press on a column's Stop for me switch makes cards stop there (or pass) from the next decision on, and turning passkeys on voids pressed policies. Tests pass.
 
 ## Source-lineage note
 

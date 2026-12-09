@@ -1,12 +1,12 @@
 # Ship: Windows and Linux installers
 
-Release decision: **pending the owner's sign-off on `.github/workflows/desktop-installers.yml` and `scripts/`; then merge on green CI.**
+Release decision: **owner signed off on `.github/workflows/desktop-installers.yml` and `scripts/`; merge on green CI.**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
-| Pending | Pending | Pending | Pending | Pending | Pending |
+| Merge PR #333, which renames `.github/workflows/desktop-dmg.yml` to `desktop-installers.yml` and changes `scripts/build-desktop.mjs` (sole-maintainer sign-off) | Project chat post listing PR 333 among the pull requests waiting on his yes to merge; an earlier post said 333 touches the release workflow and needs his recorded sign-off | "Yes merge all" | 2026-12-08 22:57 America/New_York (2026-12-09 03:57 UTC) | Ben's project chat with the agent | Recorded by the agent; not the maintainer's signature or initials |
 
 ## Rollback and monitoring
 

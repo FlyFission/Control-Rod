@@ -1,3 +1,4 @@
+import { environmentSecrets, maskSecretsDeep } from "./secret-mask.js";
 import type { Db, Tx } from "./db/index.js";
 import type { components } from "./preparation/schema.js";
 import { Refusal } from "./refusal.js";
@@ -101,7 +102,9 @@ export async function runEvents(db: Db, orgId: string, packageId: string, runId:
       : { text: `${select} and seq > $2 order by seq limit $3`, values: [runId, after ?? 0, limit] };
   const { rows } = await db.query<{ seq: number; body: unknown }>(pgQuery);
   if (backwards) rows.reverse();
-  return { events: rows.map(({ seq, body }) => ({ seq, event: body })) };
+  // Events are masked as they arrive; masking again here covers events stored before that.
+  const known = environmentSecrets();
+  return { events: rows.map(({ seq, body }) => ({ seq, event: maskSecretsDeep(body, { known }) })) };
 }
 
 /** Retain the full run body at the existing endpoint. */

@@ -49,7 +49,7 @@ const NEEDS = {
 };
 
 async function ready() {
-  await screen.findByRole("button", { name: /Repository: alpha/ });
+  await screen.findByRole("button", { name: /Repo alpha\./ });
   return screen.getByRole("textbox", { name: "What should it do?" });
 }
 
@@ -150,7 +150,7 @@ describe("PromptBar", () => {
     await renderPage(<PromptBar />);
     const box = await ready();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /Repository: alpha/ }));
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
     await user.click(await screen.findByRole("option", { name: /beta/ }));
     await user.type(await screen.findByRole("textbox", { name: "What should it do?" }), "add a readme{Enter}");
     expect(await screen.findByText(/First task in beta: make its project\. It follows your default signing settings \(Balanced\)\./)).toBeTruthy();
@@ -191,7 +191,7 @@ describe("PromptBar", () => {
     await renderPage(<PromptBar />);
     const box = await ready();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /Repository: alpha/ }));
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
     await user.click(await screen.findByRole("option", { name: /beta/ }));
     await user.type(await screen.findByRole("textbox", { name: "What should it do?" }), "first{Enter}");
     await screen.findByRole("button", { name: "Make project and start" });
@@ -216,7 +216,7 @@ describe("PromptBar", () => {
     const user = userEvent.setup();
     await user.type(box, "x{Enter}");
     await screen.findByRole("button", { name: "Make project and start" });
-    await user.click(screen.getByRole("button", { name: /Repository: alpha/ }));
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
     await user.click(await screen.findByRole("option", { name: /beta/ }));
     expect(screen.queryByRole("button", { name: "Make project and start" })).toBeNull();
   });
@@ -240,12 +240,12 @@ describe("PromptBar", () => {
     const first = await renderPage(<PromptBar />);
     await ready();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /Repository: alpha/ }));
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
     await user.click(await screen.findByRole("option", { name: /beta/ }));
     expect(window.localStorage.getItem("cr.prompt.repo")).toBe("/r/beta");
     first.unmount();
     await renderPage(<PromptBar />);
-    expect(await screen.findByRole("button", { name: /Repository: beta/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Repo beta\./ })).toBeTruthy();
   });
 
   it("the chip list is searchable and works from the keyboard", async () => {
@@ -253,17 +253,42 @@ describe("PromptBar", () => {
     await renderPage(<PromptBar />);
     await ready();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /Repository: alpha/ }));
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
     const search = await screen.findByRole("combobox", { name: "Search repositories" });
     expect(document.activeElement).toBe(search);
     await user.keyboard("bet");
     expect(screen.queryByRole("option", { name: /alpha/ })).toBeNull();
     await user.keyboard("{Enter}");
-    expect(document.activeElement).toBe(await screen.findByRole("button", { name: /Repository: beta/ }));
-    await user.click(screen.getByRole("button", { name: /Repository: beta/ }));
+    expect(document.activeElement).toBe(await screen.findByRole("button", { name: /Repo beta\./ }));
+    await user.click(screen.getByRole("button", { name: /Repo beta\./ }));
     await user.keyboard("{ArrowDown}{Escape}");
     expect(screen.queryByRole("listbox")).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Repository: beta/ }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Repo beta\./ }));
+  });
+
+  it("the list says what it is for, marks the current repo and groups repos not set up yet", async () => {
+    setup({ repos: [
+      { ...REPOS[0]!, project_name: "Alpha Board" },
+      { name: "gamma", path: "/r/gamma", folder: "/r", folder_path: "/r", available: true, project_id: "prj_g", project_name: "Gamma" },
+      REPOS[1]!,
+    ] });
+    await renderPage(<PromptBar />);
+    await ready();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
+    expect(await screen.findByText("Where new tasks run")).toBeTruthy();
+    const ready_ = screen.getByRole("group", { name: "Set up" });
+    const alpha = within(ready_).getByRole("option", { name: /alpha/ });
+    expect(within(alpha).getByText("✓ Now")).toBeTruthy();
+    // A project name that only repeats the repo's name is left out.
+    expect(within(alpha).getByText("Project: Alpha Board")).toBeTruthy();
+    expect(within(within(ready_).getByRole("option", { name: /gamma/ })).queryByText(/Project:/)).toBeNull();
+    const fresh = screen.getByRole("group", { name: "Not set up yet" });
+    expect(within(fresh).getByRole("option", { name: /beta/ })).toBeTruthy();
+    expect(screen.getAllByText(/sets it up/)).toHaveLength(1);
+    expect(screen.queryByText(/no project yet/)).toBeNull();
+    expect(screen.getByText(/From your Repo folder \/r\./)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Change in Setup" }).getAttribute("href")).toBe("/setup#repo-folders");
   });
 
   it("an unavailable folder's repos are greyed with the reason", async () => {
@@ -271,12 +296,12 @@ describe("PromptBar", () => {
     await renderPage(<PromptBar />);
     await ready();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /Repository: alpha/ }));
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
     const gone = await screen.findByRole("option", { name: /gone/ });
     expect(gone.getAttribute("aria-disabled")).toBe("true");
     expect(within(gone).getByText(/folder is not available/i)).toBeTruthy();
     await user.click(gone);
-    expect(screen.getByRole("button", { name: /Repository: alpha/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Repo alpha\./ })).toBeTruthy();
     expect(prompts).toHaveLength(0);
   });
 
@@ -286,7 +311,7 @@ describe("PromptBar", () => {
     await ready();
     expect(screen.getByText("Codex → checked by Claude Code")).toBeTruthy();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /Repository: alpha/ }));
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
     await user.click(await screen.findByRole("option", { name: /beta/ }));
     expect(await screen.findByText("Claude Code → checked by Codex")).toBeTruthy();
   });
@@ -315,7 +340,7 @@ describe("PromptBar", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "More settings for this task" }));
     expect(open.mock.calls[0]![0]).toMatchObject({ repo: "alpha", project_id: "prj_a" });
-    await user.click(screen.getByRole("button", { name: /Repository: alpha/ }));
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
     await user.click(await screen.findByRole("option", { name: /beta/ }));
     await user.click(screen.getByRole("button", { name: "More settings for this task" }));
     expect(open.mock.calls[1]![0].project_id).toBeUndefined();
@@ -481,7 +506,7 @@ describe("PromptBar: follows the project selected in the sidebar", () => {
     window.localStorage.setItem("cr.prompt.repo", "/r/alpha");
     withProjects("prj_b");
     await renderPage(bar);
-    expect(await screen.findByRole("button", { name: /Repository: beta/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Repo beta\./ })).toBeTruthy();
   });
 
   it("prefers the repo bound to the project over a name match", async () => {
@@ -490,7 +515,7 @@ describe("PromptBar: follows the project selected in the sidebar", () => {
     hydrateServerProjects("ben", [project("prj_a", "Alpha", "beta")]);
     selectProject("ben", "prj_a");
     await renderPage(bar);
-    expect(await screen.findByRole("button", { name: /Repository: alpha/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Repo alpha\./ })).toBeTruthy();
   });
 
   it("a project with no repo of its own offers none rather than another project's", async () => {
@@ -508,15 +533,15 @@ describe("PromptBar: follows the project selected in the sidebar", () => {
     withProjects("prj_b");
     await renderPage(bar);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: /Repository: beta/ }));
+    await user.click(await screen.findByRole("button", { name: /Repo beta\./ }));
     await user.click(await screen.findByRole("option", { name: /alpha/ }));
     expect(window.localStorage.getItem("cr.prompt.repo:prj_b")).toBe("/r/alpha");
     expect(window.localStorage.getItem("cr.prompt.repo")).toBeNull();
     act(() => selectProject("ben", "prj_a"));
-    expect(await screen.findByRole("button", { name: /Repository: alpha/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Repo alpha\./ })).toBeTruthy();
     act(() => selectProject("ben", "prj_c"));
     expect(await screen.findByRole("button", { name: "Choose a repository (none chosen yet)" })).toBeTruthy();
     act(() => selectProject("ben", "prj_b"));
-    expect(await screen.findByRole("button", { name: /Repository: alpha/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Repo alpha\./ })).toBeTruthy();
   });
 });

@@ -124,7 +124,7 @@ const CRLF_DISABLE_PAIRS: ReadonlyArray<readonly [string, string]> = [
  * are scoped cleanly: status checks use `"none"`, checkouts use `"safecrlf-only"`, and
  * raw-byte checkpoints use `"all"`.
  */
-async function filterDisableEnv(
+export async function filterDisableEnv(
   repoDir: string,
   workspaceRoot?: string,
   crlfMode: "none" | "safecrlf-only" | "all" = "none",
@@ -786,7 +786,7 @@ export async function removeWorktreeSafely(opts: {
  * Checkpoints on Git LFS repositories neutralize clean/smudge/process filters and
  * record raw working-tree or pointer bytes without invoking external filter drivers.
  */
-function splitNullRecords(buf: Buffer): Buffer[] {
+export function splitNullRecords(buf: Buffer): Buffer[] {
   const parts: Buffer[] = [];
   let start = 0;
   for (let i = 0; i < buf.length; i += 1) {

@@ -1,6 +1,6 @@
 // Desktop menu bar / system tray, machined fuel-rod template icon, Quick View popover,
 // and control-room summary poller.
-import { app, BrowserWindow, nativeImage, screen, Tray } from "electron";
+import { BrowserWindow, nativeImage, screen, Tray } from "electron";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -711,6 +711,3 @@ export class DesktopTrayController {
   }
 }
 
-export function isAppPackagedOrReady(): boolean {
-  return app.isReady();
-}

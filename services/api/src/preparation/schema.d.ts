@@ -1911,7 +1911,7 @@ export interface components {
          */
         AttentionItem: {
             /** @enum {string} */
-            kind: "release" | "accept" | "dispute" | "permission" | "lost" | "scram" | "confirm" | "question";
+            kind: "release" | "accept" | "dispute" | "unfinished" | "permission" | "lost" | "scram" | "confirm" | "question";
             /** @description For a question: what the agent asked. */
             question?: components["schemas"]["AgentQuestion"];
             package_id?: string;
@@ -3687,8 +3687,12 @@ export interface components {
             quick_answers: number;
         };
         OfficeItem: {
-            /** @enum {string} */
-            kind: "release" | "accept" | "dispute" | "permission" | "lost" | "question";
+            /**
+             * @description What waits. A dispute is a check that disagrees or could not tell; unfinished is a run that failed or
+             *     was stopped before it finished, which is not a disagreement about the work.
+             * @enum {string}
+             */
+            kind: "release" | "accept" | "dispute" | "unfinished" | "permission" | "lost" | "question";
             /** @description For a question: what the agent asked. */
             question?: components["schemas"]["AgentQuestion"];
             package_id: string;

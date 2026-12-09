@@ -6,6 +6,7 @@ const KIND_ORDER: Record<OfficeItem["kind"], number> = {
   question: 0,
   lost: 1,
   dispute: 2,
+  unfinished: 2,
   accept: 3,
   release: 4,
 };
@@ -15,6 +16,7 @@ export const KIND_LABEL: Record<OfficeItem["kind"], string> = {
   question: "Question",
   lost: "Lost run",
   dispute: "Dispute",
+  unfinished: "Did not finish",
   accept: "Accept",
   release: "Release",
 };

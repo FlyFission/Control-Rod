@@ -173,6 +173,7 @@ export function projectFloor(input: FloorInput): FloorModel {
         permission: "Needs permission",
         lost: "Lost run",
         dispute: "Dispute",
+        unfinished: "Did not finish",
         accept: "Awaiting human review",
         release: "Awaiting release",
       };
@@ -189,7 +190,7 @@ export function projectFloor(input: FloorInput): FloorModel {
         action: "attention",
         mark: "needs",
         attentionRank:
-          o.kind === "lost" || o.kind === "dispute"
+          o.kind === "lost" || o.kind === "dispute" || o.kind === "unfinished"
             ? 0
             : o.kind === "permission"
               ? 1

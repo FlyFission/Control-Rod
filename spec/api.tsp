@@ -741,7 +741,11 @@ model AgentQuestion {
 }
 
 model OfficeItem {
-  kind: "release" | "accept" | "dispute" | "permission" | "lost" | "question";
+  /**
+   * What waits. A dispute is a check that disagrees or could not tell; unfinished is a run that failed or
+   * was stopped before it finished, which is not a disagreement about the work.
+   */
+  kind: "release" | "accept" | "dispute" | "unfinished" | "permission" | "lost" | "question";
 
   /** For a question: what the agent asked. */
   question?: AgentQuestion;
@@ -767,7 +771,7 @@ model AttentionTarget {
  * risk orders the Inbox (gate risk, then age).
  */
 model AttentionItem {
-  kind: "release" | "accept" | "dispute" | "permission" | "lost" | "scram" | "confirm" | "question";
+  kind: "release" | "accept" | "dispute" | "unfinished" | "permission" | "lost" | "scram" | "confirm" | "question";
 
   /** For a question: what the agent asked. */
   question?: AgentQuestion;

@@ -732,8 +732,11 @@ describe("an author run with no output", () => {
     expect(run.error).toMatch(/without writing anything to out/);
     expect(view.runs.some((x: { role: string }) => x.role === "pre-check")).toBe(false);
     const item = ((await asOwner("GET", "/office")).json() as { kind: string; package_id: string; detail: string }[]).find((o) => o.package_id === id);
-    expect(item?.kind).toBe("dispute");
+    // A run that did not finish is not a disagreement about the work.
+    expect(item?.kind).toBe("unfinished");
     expect(item?.detail).toMatch(/without writing anything/);
+    const box = (await asOwner("GET", "/inbox")).json() as { items: { kind: string; package_id: string; risk: { label: string } }[] };
+    expect(box.items.filter((i) => i.package_id === id)).toEqual([expect.objectContaining({ kind: "unfinished", risk: expect.objectContaining({ label: "Did not finish" }) })]);
     expect((await asOwner("POST", `/packages/${id}/runs/${job.run.id}/requeue`)).statusCode).toBe(201);
     const again = (await claim()) as Job;
     expect(again.run.package_id).toBe(id);

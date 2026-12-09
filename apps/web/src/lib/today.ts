@@ -77,7 +77,7 @@ export interface RiskBand {
 export function riskBand(item: Pick<AttentionItem, "kind" | "risk">): RiskBand {
   const rank = item.risk.rank;
   const level = rank <= 10 ? 4 : rank <= 30 ? 3 : rank <= 40 ? 2 : 1;
-  const stuck = item.kind === "scram" || item.kind === "lost";
+  const stuck = item.kind === "scram" || item.kind === "lost" || item.kind === "unfinished";
   const changed = item.kind === "permission" || item.kind === "dispute";
   return { level, glyph: stuck ? "cross" : changed ? "diamond" : "bang", tone: stuck ? "trip" : "needs-you" };
 }

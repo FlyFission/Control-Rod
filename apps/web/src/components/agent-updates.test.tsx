@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import { server } from "../test/server.js";
 import { renderPage } from "../test/render.js";
-import { AgentUpdates, npmCommand } from "./AgentUpdates.js";
+import { AgentUpdates, npmCommand, updateCommand } from "./AgentUpdates.js";
 
 /** Agent updates (change record agent-update-prompt, AU-07). */
 
@@ -48,8 +48,57 @@ describe("Agent updates", () => {
     expect(g.textContent).toContain("v1.0.77 → v1.0.92");
     expect(g.textContent).toContain("npm install --global @xai-official/grok@1.0.92");
     const c = within(panel).getByText("Codex CLI").closest("li")!;
-    expect(c.textContent).toContain("installed outside npm");
-    expect(within(c).queryByRole("button", { name: "Copy command" })).toBeNull();
+    // Codex outside npm is offered its own updater (it had only the "installed outside npm" note).
+    expect(c.textContent).toContain("codex update");
+    expect(c.textContent).not.toContain("installed outside npm");
+    expect(within(c).getByRole("button", { name: "Copy command" })).toBeTruthy();
+  });
+
+  const DOCTOR = "After updating, run controlrod doctor. A newer Codex can turn on features Control Rod has not qualified, and Codex is not offered for work until it has.";
+
+  it("offers the agent's own updater when it was not installed with npm, and says what to check after Codex", async () => {
+    const user = userEvent.setup();
+    updates = [
+      { agent: "codex", name: "Codex CLI", installed: "0.172.0", latest: "0.175.0", npm_global: false },
+      { agent: "claude", name: "Claude Code", installed: "2.1.300", latest: "2.1.330" },
+      { agent: "grok", name: "Grok CLI", installed: "1.0.77", latest: "1.0.92", npm_global: false, note: "installed outside npm (/opt/homebrew/bin/grok); update it with the tool you installed it with" },
+      { agent: "opencode", name: "OpenCode", installed: "1.19.5", latest: "1.19.6", npm_global: true },
+    ];
+    await renderPage(<AgentUpdates />);
+    const panel = await screen.findByRole("region", { name: "4 agent updates" });
+    const c = within(panel).getByText("Codex CLI").closest("li")!;
+    await waitFor(() => expect(c.textContent).toContain("codex update"));
+    expect(c.textContent).toContain(DOCTOR);
+    expect([...c.querySelectorAll("code")].map((n) => n.textContent)).toContain("controlrod doctor");
+    await user.click(within(c).getByRole("button", { name: "Copy command" }));
+    expect(await navigator.clipboard.readText()).toBe("codex update");
+    const cl = within(panel).getByText("Claude Code").closest("li")!;
+    expect(cl.textContent).toContain("claude update");
+    expect(cl.textContent).not.toContain("controlrod doctor");
+    expect(within(cl).getByRole("button", { name: "Copy command" })).toBeTruthy();
+    const g = within(panel).getByText("Grok CLI").closest("li")!;
+    expect(g.textContent).toContain("installed outside npm (/opt/homebrew/bin/grok)");
+    expect(within(g).queryByRole("button", { name: "Copy command" })).toBeNull();
+    expect(g.querySelector("code")).toBeNull();
+    // An npm copy of Codex keeps the npm command and also gets the doctor line.
+    updates = [{ agent: "codex", name: "Codex CLI", installed: "0.172.0", latest: "0.175.0", npm_global: true }];
+    window.dispatchEvent(new FocusEvent("focus"));
+    const n = await screen.findByRole("region", { name: "1 agent update" });
+    await waitFor(() => expect(n.textContent).toContain("npm install --global @openai/codex@0.175.0"));
+    expect(n.textContent).not.toContain("codex update");
+    expect(n.textContent).toContain(DOCTOR);
+  });
+
+  it("builds the update command from a fixed table: npm's first, then the agent's own updater", () => {
+    const e = { agent: "codex", name: "Codex CLI", installed: "0.172.0", latest: "0.175.0" } as const;
+    expect(updateCommand({ ...e, npm_global: true })).toBe("npm install --global @openai/codex@0.175.0");
+    expect(updateCommand({ ...e, npm_global: false })).toBe("codex update");
+    expect(updateCommand({ ...e, agent: "claude", name: "Claude Code" })).toBe("claude update");
+    expect(updateCommand({ ...e, agent: "grok", name: "Grok CLI" })).toBeUndefined();
+    expect(updateCommand({ ...e, agent: "agy", name: "Antigravity CLI" })).toBeUndefined();
+    expect(updateCommand({ ...e, installed: "0.175.0" })).toBeUndefined(); // not an update
+    expect(updateCommand({ ...e, latest: "0.175.0 && x" })).toBeUndefined();
+    expect(npmCommand({ ...e, npm_global: false })).toBeUndefined();
   });
 
   it("offers no install button: copying the command sends nothing", async () => {

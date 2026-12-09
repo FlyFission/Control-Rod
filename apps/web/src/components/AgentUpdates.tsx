@@ -42,6 +42,25 @@ export function npmCommand(u: AgentUpdate): string | undefined {
   return `npm install --global ${pkg}@${u.latest}`;
 }
 
+/**
+ * The agents that update themselves, and the command that does it. Used when the daemon found the
+ * agent outside npm's global folder (npm_global is not true): the agent's own updater updates the
+ * copy it belongs to, so no second copy is left. Fixed here; never text from the daemon.
+ */
+const SELF_UPDATE: Partial<Record<AgentUpdate["agent"], string>> = {
+  claude: "claude update",
+  codex: "codex update",
+};
+
+/** The command to show and copy: npm's when the daemon found npm's global copy, else the agent's own updater. */
+export function updateCommand(u: AgentUpdate): string | undefined {
+  const npm = npmCommand(u);
+  if (npm) return npm;
+  const own = SELF_UPDATE[u.agent];
+  if (!u.npm_global && own && isUpdate(u)) return own;
+  return undefined;
+}
+
 function readDismissed(): string[] {
   try {
     const v = JSON.parse(localStorage.getItem(DISMISSED) ?? "[]");
@@ -100,13 +119,13 @@ export function AgentUpdates() {
   // offered with the same command; otherwise the refetched list has already hidden the card.
   const copy = async (u: AgentUpdate) => {
     const fresh = await q.refetch();
-    const still = (fresh.data?.agent_updates ?? []).find((o) => keyOf(o) === keyOf(u) && isUpdate(o) && npmCommand(o) === npmCommand(u));
+    const still = (fresh.data?.agent_updates ?? []).find((o) => keyOf(o) === keyOf(u) && isUpdate(o) && updateCommand(o) === updateCommand(u));
     if (!still || fresh.isError) {
       setCopied(null);
       return;
     }
     try {
-      await navigator.clipboard.writeText(npmCommand(still)!);
+      await navigator.clipboard.writeText(updateCommand(still)!);
       setCopied(keyOf(u));
     } catch {
       setCopied(null); /* the command stays on screen to copy by hand */
@@ -138,21 +157,28 @@ export function AgentUpdates() {
               <span className="mono small">
                 <span className="muted">v{u.installed}</span> → <strong>v{u.latest}</strong>
               </span>
-              {npmCommand(u) && fresh ? (
+              {updateCommand(u) && fresh ? (
                 <button type="button" className="btn small" onClick={() => void copy(u)}>
                   {copied === keyOf(u) ? "Copied" : "Copy command"}
                 </button>
-              ) : npmCommand(u) ? (
+              ) : updateCommand(u) ? (
                 <button type="button" className="btn small" onClick={() => void q.refetch()}>
                   Check again
                 </button>
               ) : null}
             </div>
-            {npmCommand(u) && fresh ? (
-              <p className="small muted">
-                Run in a terminal: <code>{npmCommand(u)}</code>
-              </p>
-            ) : npmCommand(u) ? (
+            {updateCommand(u) && fresh ? (
+              <>
+                <p className="small muted">
+                  Run in a terminal: <code>{updateCommand(u)}</code>
+                </p>
+                {u.agent === "codex" ? (
+                  <p className="small muted">
+                    After updating, run <code>controlrod doctor</code>. A newer Codex can turn on features Control Rod has not qualified, and Codex is not offered for work until it has.
+                  </p>
+                ) : null}
+              </>
+            ) : updateCommand(u) ? (
               <p className="small muted">Checking that this update is still current before showing its command.</p>
             ) : (
               <p className="small muted">{u.note ?? "Update it with the tool you installed it with."}</p>

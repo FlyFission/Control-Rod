@@ -361,7 +361,7 @@ function project(a: {
       `${run.status === "stopped" || r.scram_id ? `${role} stopped by` : "Held by"} SCRAM ${held.id}${held.reason && !a.presenting ? `: ${held.reason}` : ""}`,
       at(held.recorded_at ?? held.pulled_at ?? r.finished_at ?? r.queued_at), { key: `scram:${held.id}` });
   if (own) return out("needs", "your-office", String(own.detail ?? own.title), String(own.since), { hash: String(own.href?.hash ?? "decide") });
-  if (theirs && (theirs.kind === "dispute" || theirs.kind === "lost")) {
+  if (theirs && (theirs.kind === "dispute" || theirs.kind === "unfinished" || theirs.kind === "lost")) {
     const who = String(theirs.waiting_on ?? "someone else");
     return out("stuck", "review", theirs.reason ? `${theirs.detail} Waiting on ${who}: ${theirs.reason}.` : String(theirs.detail ?? theirs.title), String(theirs.since), { waiting_on: who });
   }

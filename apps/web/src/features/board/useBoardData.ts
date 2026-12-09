@@ -23,6 +23,12 @@ export type BoardCard = {
   runActive: boolean;
   /** An agent run on this revision is running now (not only queued). */
   runRunning?: boolean;
+  /**
+   * An agent run on this revision is running, or queued with nothing holding it: what "agents running or
+   * queued" counts. A run held by a recorded hold, or an author waiting for the cards it depends on to be
+   * accepted, is queued but not on its way to an agent, so it is not counted (it read as a ghost run).
+   */
+  runUnderway?: boolean;
   /** Set when a read behind the next line failed: reads it again. */
   retry?: () => void;
   /** A read behind this card has not succeeded since the latest stream drop: what it shows is last known. */
@@ -120,6 +126,7 @@ export function useBoardData(): BoardData {
   const capturesQ = useQuery({ queryKey: ["captures"], queryFn: api.captures });
 
   const visible = (packages.data ?? []).filter((p) => p.status !== "closed");
+  const statusOf = new Map((packages.data ?? []).map((p) => [p.id, p.status]));
   const views = useQueries({ queries: visible.map((p) => ({ queryKey: ["package", p.id], queryFn: () => api.packageView(p.id) })) });
   const actions = useQueries({ queries: visible.map((p) => ({ queryKey: ["actions", p.id], queryFn: () => api.packageActions(p.id) })) });
   const verifs = useQueries({
@@ -188,6 +195,7 @@ export function useBoardData(): BoardData {
     const activeRun = (view?.runs ?? []).find((r) => r.status === "running" || r.status === "queued");
     const runActive = activeRun !== undefined;
     const runRunning = (view?.runs ?? []).some((r) => r.status === "running");
+    const runUnderway = runRunning || (view?.runs ?? []).some((r) => r.status === "queued" && !queuedButWaiting(p, r, statusOf));
     const waitingOnVerifs = verifQ?.isPending === true && verifQ.fetchStatus !== "idle";
     let next: NextLine;
     let retry: (() => void) | undefined;
@@ -257,6 +265,7 @@ export function useBoardData(): BoardData {
       ...(owner ? { owner } : {}),
       runActive,
       ...(runRunning ? { runRunning: true } : {}),
+      runUnderway,
       ...latestProviders(view?.runs),
       ...(facts ? { facts } : {}),
       ...(waits.length > 0 ? { waitingOn: waits } : {}),
@@ -305,7 +314,7 @@ export function useBoardData(): BoardData {
     needsYouCounts: packages.data === undefined || undetermined ? "unknown" : live.status === "unknown" || anyStale || packages.isError ? "last-known" : "current",
     agentsRunningCounts: packages.data === undefined || runsUnread ? "unknown" : live.status === "unknown" || viewStale || !fresh(packages) ? "last-known" : "current",
     needsYou: cards.filter((c) => c.next.tone === "needs" || c.next.tone === "block").length,
-    agentsRunning: cards.filter((c) => c.runActive).length,
+    agentsRunning: cards.filter((c) => c.runUnderway ?? c.runActive).length,
     me: session.data?.user ?? "",
     projects: Object.fromEntries((admin.data?.projects ?? []).map((p) => [p.id, p.name])),
     closed: (packages.data ?? []).filter((p) => p.status === "closed"),
@@ -352,4 +361,19 @@ export function splitsOf(all: CaptureView[]): Map<string, Split> {
     ids.forEach((id, i) => out.set(id, { index: i + 1, total: ids.length, request }));
   }
   return out;
+}
+
+/**
+ * Whether a queued run waits on something other than a free agent: a recorded hold, or (for an author
+ * on released work) a card it depends on that is not accepted yet, as the server's claim checks
+ * (work.ts dependenciesReady). A card the list does not hold counts as not accepted, as there.
+ */
+export function queuedButWaiting(
+  pkg: Pick<WorkPackage, "status" | "depends_on">,
+  run: Pick<Run, "role" | "waiting_reason" | "waiting_cause">,
+  statusOf: ReadonlyMap<string, string>,
+): boolean {
+  if (run.waiting_reason !== undefined || run.waiting_cause !== undefined) return true;
+  if (run.role !== "author" || pkg.status !== "released") return false;
+  return (pkg.depends_on ?? []).some((d) => statusOf.get(d.package_id) !== "accepted");
 }

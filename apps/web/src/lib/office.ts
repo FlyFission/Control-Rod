@@ -6,6 +6,7 @@ const KIND_ORDER: Record<OfficeItem["kind"], number> = {
   question: 0,
   lost: 1,
   dispute: 2,
+  unfinished: 2,
   accept: 3,
   release: 4,
 };

@@ -273,14 +273,14 @@ describe("a run that ended without finished_at", () => {
 
 describe("recovery under SCRAM", () => {
   it("never counts recovery work as yours when SCRAM holds it and you cannot settle it", async () => {
-    // An author run stopped: requeueing it settles the dispute, which any member may do, unless SCRAM holds the work.
+    // An author run stopped: requeueing it settles it, which any member may do, unless SCRAM holds the work.
     await h.admin.query("insert into packages (id, revision, status, body) values ('WP-IN-STOPPED', 0, 'in-work', $1)",
       [{ ...example, id: "WP-IN-STOPPED", revision: 0, status: "in-work", data_lane: "internal", design_inputs: [] }]);
     const r = { schema_version: "0.1.0", id: "R-in-stopped", package_id: "WP-IN-STOPPED", package_revision: 0, role: "author", agent_baseline: "author-claude",
       runtime: { kind: "local", provider: "claude", model: "any" }, round: 1, status: "stopped", queued_at: ago(3), finished_at: ago(2), generation: 1 };
     await h.admin.query("insert into runs (id, package_id, package_revision, role, round, status, body) values ($1, 'WP-IN-STOPPED', 0, 'author', 1, 'stopped', $2)", [r.id, r]);
     const aliceBox = async () => get("/inbox", await aliceCookie());
-    expect((await aliceBox()).items.some((i: Json) => i.package_id === "WP-IN-STOPPED")).toBe(true);
+    expect((await aliceBox()).items.find((i: Json) => i.package_id === "WP-IN-STOPPED")).toMatchObject({ kind: "unfinished", risk: { label: "Did not finish" } });
     const pull = await signedAdmin("scram.pull", { scope: "organization", reason: "Recovery check" });
     expect(pull.statusCode, pull.body).toBe(200);
     const held = await aliceBox();

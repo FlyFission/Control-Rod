@@ -56,6 +56,12 @@ describe("pre-check and verification reads", () => {
     expect(boardColumn(a, preCheckState(a, office), null)).toBe("agent-check");
     expect(boardColumn(a, preCheckState(a, [dispute("A", 1), accept("A", 1)]), true)).toBe("agent-check");
   });
+  it("never reads a run that did not finish as a check that found problems", () => {
+    const a = pkg({ id: "A", status: "in-verification", revision: 1 });
+    const unfinished: OfficeItem = { ...accept("A", 1), kind: "unfinished" };
+    expect(preCheckState(a, [unfinished])).toBe("none");
+    expect(preCheckState(a, [unfinished, accept("A", 1)])).toBe("passed");
+  });
 });
 
 describe("workStep, where a card stands", () => {

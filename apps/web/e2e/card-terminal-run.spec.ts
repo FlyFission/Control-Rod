@@ -642,3 +642,39 @@ test("Condensed reads on a phone", async ({ page }) => {
   await shot(page, "story-narrow", 390);
   expect(mock.errors).toEqual([]);
 });
+
+/**
+ * The status bar never cuts a piece off at its right end, and search never covers the screen: the
+ * scoreboard on a 1600 px window found "resets 2:00 A" cut and the search box over the end of the prompt.
+ */
+for (const width of [1280, 1600, 1920]) {
+  test(`at ${width} px the status bar fits and search covers nothing (${width})`, async ({ page }) => {
+    const mock = await mockApp(page, `${"\u001b[32mben@studio\u001b[0m ".repeat(1)}${"cr-docs-desktop-md-add-a-short-troubles-268c1c".repeat(3)} % git status\r\nOn branch cr/docs\r\n`);
+    await page.setViewportSize({ width, height: 1000 });
+    await openTerminal(page, "Lighting layout");
+    await expect(page.locator(".xterm-rows")).toContainText("git status");
+    const bar = page.getByLabel("Terminal status");
+    await expect(bar).toContainText("Live");
+    // Every piece the bar shows ends inside it, whole.
+    const cut = await bar.evaluate((el) => {
+      const edge = el.getBoundingClientRect().right;
+      return Array.from(el.querySelectorAll<HTMLElement>(".ct-seg, .ct-seg *"))
+        .filter((c) => c.getBoundingClientRect().width > 0 && (c.getBoundingClientRect().right > edge + 0.5 || c.scrollWidth > c.clientWidth + 1 && getComputedStyle(c).overflow === "hidden" && !c.classList.contains("ct-bname")))
+        .map((c) => c.textContent);
+    });
+    expect(cut).toEqual([]);
+    const before = (await page.locator(".xterm-screen").boundingBox())!;
+    await page.locator(".ct-top").getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: /Search/ }).click();
+    const search = page.getByRole("textbox", { name: "Search the terminal" });
+    await expect(search).toBeFocused();
+    // Opening search never moves or resizes the terminal under a running program.
+    expect(await page.locator(".xterm-screen").boundingBox()).toEqual(before);
+    const s = (await search.locator("xpath=..").boundingBox())!;
+    const screen = (await page.locator(".xterm-screen").boundingBox())!;
+    const overlaps = s.x < screen.x + screen.width && s.x + s.width > screen.x && s.y < screen.y + screen.height && s.y + s.height > screen.y;
+    expect(overlaps).toBe(false);
+    await shot(page, "fit-search", width);
+    expect(mock.errors).toEqual([]);
+  });
+}

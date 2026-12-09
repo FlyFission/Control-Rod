@@ -168,23 +168,19 @@
   overflow: hidden;
 }
 
+/* Search sits in the top row, where the pinned line was, so the screen under it stays whole. */
 .ct-search {
-  position: absolute;
-  top: 6px;
-  right: 14px;
-  z-index: 10;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
-  border-radius: 8px;
-  background: var(--panel);
-  border: 1px solid color-mix(in srgb, var(--text-2) 25%, transparent);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 30%);
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .ct-search input {
-  width: 180px;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 320px;
   padding: 4px 8px;
   border: 0;
   border-radius: 6px;

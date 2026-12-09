@@ -14,6 +14,7 @@ export const ATTENTION_LABEL: Record<AttentionItem["kind"], string> = {
   question: "Agent question",
   lost: "Lost run",
   dispute: "Dispute",
+  unfinished: "Did not finish",
   accept: "Accept",
   release: "Release",
 };
@@ -26,7 +27,7 @@ export const attentionKey = (i: AttentionItem): string =>
 // Kinds that stand for one run (or one check of it): a requeued run that ends the same way again on
 // the same revision is a new item. The Inbox item carries no run id, so the time it began is the
 // run's identity here.
-const RUN_KINDS: ReadonlySet<string> = new Set(["lost", "dispute"]);
+const RUN_KINDS: ReadonlySet<string> = new Set(["lost", "dispute", "unfinished"]);
 
 /** The tab title: a count in front only when it is known and above zero. */
 export function titleWithCount(base: string, count: number | undefined): string {

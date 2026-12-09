@@ -10009,6 +10009,7 @@
               "release",
               "accept",
               "dispute",
+              "unfinished",
               "permission",
               "lost",
               "scram",
@@ -15324,10 +15325,12 @@
               "release",
               "accept",
               "dispute",
+              "unfinished",
               "permission",
               "lost",
               "question"
-            ]
+            ],
+            "description": "What waits. A dispute is a check that disagrees or could not tell; unfinished is a run that failed or\nwas stopped before it finished, which is not a disagreement about the work."
           },
           "question": {
             "$ref": "#/components/schemas/AgentQuestion",

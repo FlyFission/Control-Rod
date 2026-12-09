@@ -1,7 +1,8 @@
 import { useOpenNewWork } from "../../lib/newWork.js";
 import { CLI_ECOSYSTEMS, runnableHere, unavailableNote } from "../../lib/runtimes.js";
+import { selfCheck } from "../../lib/selfCheck.js";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { useRouterState } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { AutonomyOffer } from "./AutonomyOffer.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../../api/client.js";
@@ -367,7 +368,7 @@ export function BoardView() {
     [scopedCards],
   );
   const scopedAgentsRunning = useMemo(
-    () => scopedCards.filter((c) => c.runActive).length,
+    () => scopedCards.filter((c) => c.runUnderway ?? c.runActive).length,
     [scopedCards],
   );
 
@@ -530,6 +531,18 @@ export function BoardView() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // The agents the two columns name now (the column pick, else the project's own), and whether one
+  // agent checks its own work, with a ready agent from another maker to check instead.
+  const runtimesQuery = useQuery({ queryKey: ["runtimes"], queryFn: api.runtimes, enabled: activeProject !== null });
+  const draftingAgent = activeProject ? (activeProject.laneAgents?.drafting ?? activeProject.author.ecosystem) : undefined;
+  const checkAgent = activeProject ? (activeProject.laneAgents?.["agent-check"] ?? activeProject.checker.ecosystem) : undefined;
+  const ownCheck = selfCheck(
+    draftingAgent,
+    checkAgent,
+    (runtimesQuery.data?.runtimes ?? []).filter((r) => r.ready).map((r) => r.runtime),
+    COLUMN_AGENTS.filter((a) => runnableHere(a, platform)).map((a) => a.id),
+  );
+
   function handleLaneAgentChange(colId: "drafting" | "agent-check", eco: string) {
     if (!activeProject) return;
     // One agent may do both jobs (the checker still works blind, in a fresh context): the pick is kept as made.
@@ -590,6 +603,24 @@ export function BoardView() {
               )}
             </div>
           </div>
+          {c.id === "agent-check" && ownCheck && (
+            <p className="bd-col-note small" role="note">
+              {`${agentShort(ownCheck.agent)} is set to both write and check here. A second agent catches more mistakes.`}
+              {ownCheck.instead ? (
+                <>
+                  {" "}
+                  <button type="button" className="btn ghost small" disabled={projectPending} onClick={() => handleLaneAgentChange("agent-check", ownCheck.instead!)}>
+                    {`Let ${agentShort(ownCheck.instead)} check`}
+                  </button>
+                </>
+              ) : runtimesQuery.isSuccess ? (
+                <>
+                  {" "}
+                  <Link to="/agents">Add a second agent</Link>
+                </>
+              ) : null}
+            </p>
+          )}
           {laneSkills.length > 0 && (
             <details className="bd-col-skills-wrap" aria-label={`Wired PRO skills for ${copy.boardColumns[c.id]}`}>
               <summary className="bd-col-skills-toggle">PRO skills ({laneSkills.length})</summary>
@@ -1124,6 +1155,9 @@ export function BoardView() {
     </div>
   );
 }
+
+/** An agent's short name, as the column picker shows it. */
+const agentShort = (id: string) => COLUMN_AGENTS.find((a) => a.id === id)?.short ?? id;
 
 /** Every agent Control Rod can run, by the short name the column picker shows. */
 const COLUMN_AGENTS = CLI_ECOSYSTEMS.filter((e) => e.runnable).map((e) => ({

@@ -193,6 +193,11 @@ describe("Inbox notifications opt-in", () => {
 });
 
 describe("an inbox item, in plain words", () => {
+  it("calls a stopped run one that did not finish", () => {
+    const said = plainItem({ kind: "unfinished", detail: "Author run stopped. Requeue it, or return or reject the package.", risk: { label: "Did not finish" } });
+    expect(said.label).toBe("Did not finish");
+    expect(said.detail).toMatch(/^Author run stopped/);
+  });
   it("never calls a run that did not finish a dispute, and keeps the runner's text under Details", () => {
     const said = plainItem({
       kind: "dispute",

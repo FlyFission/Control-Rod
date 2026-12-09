@@ -24,6 +24,10 @@ describe("council lanes", () => {
     expect(laneWords({ working: 0, needsYou: 0 })).toBe("");
   });
 
+  it("never counts a queued run that waits on something other than a free agent as working", () => {
+    expect(laneCounts([{ ...card({ runActive: true }), runUnderway: false }, card({ runActive: true })])).toEqual({ working: 1, needsYou: 0 });
+  });
+
   it("puts lanes that need you first and Not started last, leaving out empty agents", () => {
     const lanes = councilLanes([
       card({}),

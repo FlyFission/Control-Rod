@@ -4501,8 +4501,9 @@ export async function office(db: Db, orgId: string) {
           ...budgetOfHold(last.body),
         });
       } else if (last?.status === "stopped") {
+        // A run that ended before it finished is not a disagreement about the work: it is "unfinished".
         items.push({
-          kind: "dispute",
+          kind: "unfinished",
           package_id: p.id,
           package_revision: p.revision,
           title,
@@ -4522,7 +4523,7 @@ export async function office(db: Db, orgId: string) {
         });
       } else if (failed.rows[0] && last?.status === "failed") {
         items.push({
-          kind: "dispute",
+          kind: "unfinished",
           package_id: p.id,
           package_revision: p.revision,
           title,
@@ -4532,7 +4533,7 @@ export async function office(db: Db, orgId: string) {
       }
     }
   }
-  const rank: Record<string, number> = { lost: 0, dispute: 0, question: 1, accept: 1, release: 2, permission: 3 };
+  const rank: Record<string, number> = { lost: 0, dispute: 0, unfinished: 0, question: 1, accept: 1, release: 2, permission: 3 };
   return items.sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9) || a.since.localeCompare(b.since));
 }
 

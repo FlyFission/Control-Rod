@@ -86,6 +86,34 @@ afterEach(() => {
 });
 
 describe("BoardView", () => {
+  it("says when one agent checks its own work, and lets a ready second agent check with one press", async () => {
+    api({ packages: [] });
+    const project: WorkspaceProject = {
+      id: "prj_self", name: "Project", mode: "software", status: "active", repo: "",
+      repoStrategy: "worktree", workspaceRoot: "", lane: "internal",
+      author: { ecosystem: "claude", model: "default", reasoning: "default" },
+      checker: { ecosystem: "claude", model: "default", reasoning: "default" },
+      createdAt: "2026-11-22T00:00:00Z",
+    };
+    hydrateServerProjects("ben", [project]);
+    selectProject("ben", project.id);
+    const writeBodies: unknown[] = [];
+    server.use(
+      http.get("*/runtimes", () => HttpResponse.json({ reported_at: new Date().toISOString(), runtimes: [{ runtime: "claude", ready: true }, { runtime: "codex", ready: true }], pins: [] })),
+      http.patch("*/workspace/projects/prj_self", async ({ request }) => {
+        const body = (await request.json()) as { payload: { patch: Record<string, unknown> } };
+        writeBodies.push(body);
+        return HttpResponse.json({ ...project, ...body.payload.patch });
+      }),
+    );
+    await renderPage(<WorkspaceProjectUser value="ben"><Page /></WorkspaceProjectUser>);
+    expect(await screen.findByText("Claude checks its own work here. A second agent catches more mistakes.")).toBeTruthy();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Let Codex check" }));
+    await waitFor(() => expect(writeBodies).toHaveLength(1));
+    expect(writeBodies[0]).toEqual({ payload: { project_id: "prj_self", patch: { laneAgents: { "agent-check": "codex" } } } });
+    await waitFor(() => expect(screen.queryByText(/checks its own work here/)).toBeNull());
+  });
+
   it("picks a column's agent with one press, no passkey, and keeps the pick as made", async () => {
     api({ packages: [] });
     const project: WorkspaceProject = {

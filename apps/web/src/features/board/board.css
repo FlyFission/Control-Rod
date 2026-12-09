@@ -1107,6 +1107,18 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+/* One quiet line under Agent check when one agent writes and checks: the fact, and the one press. */
+.bd-col-note {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--needs) 8%, transparent);
+  color: var(--text-2);
+  line-height: 1.4;
+}
+.bd-col-note .btn {
+  margin-top: 4px;
+}
 .bd-col-skills-wrap {
   padding-bottom: 6px;
   border-bottom: 1px solid var(--line);

@@ -33,11 +33,11 @@ import { strictBase64 } from "./base64.js";
 import { captureLimits } from "./schemas.js";
 import { bindCheckout } from "./repos.js";
 import { type PublishResult, publishCheckout, readPullRequestHead } from "./repo-publish.js";
-import { environmentSecrets, maskLines, maskSecretsDeep, openKeyAfter } from "./secret-mask.js";
+import { environmentSecrets, maskLines, maskSecrets, maskSecretsDeep, openKeyAfter } from "./secret-mask.js";
 import { leftoverPaths, stoppedAttemptBefore, stoppedAttemptSection } from "./stopped-attempt.js";
 import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
-import { CHANGE_PATCH, changePatches, changedRepoFiles, joinPatches, patchFiles } from "./change-files.js";
+import { CHANGE_PATCH, changePatches, changedRepoFiles, joinPatches, patchFiles, patchStats } from "./change-files.js";
 import { pullRequestWatcher } from "./pr-watch.js";
 import { fixupTarget } from "./fixup.js";
 import { worktreeRemovedAt } from "./tidy.js";
@@ -49,7 +49,7 @@ import { exhaustedAgents, usageHoldReason } from "./usage-limits.js";
 import { benchedRuntimes, setupView } from "./setup.js";
 import { projectDefaultLane, projectRuntimePrefs } from "./workspace-projects.js";
 import { currentCredential, ownerOf } from "./tenancy.js";
-import { type SigningPolicy, governingPolicy, modeFor, policyReleasesNow, policyRef } from "./signing-policy.js";
+import { type SigningPolicy, governingPolicy, modeFor, policyReleasesNow, policyRef, policySignerValid } from "./signing-policy.js";
 import { PRACTICE_AUTHOR, PRACTICE_CHECKER, PRACTICE_RUNTIME_HOLD, captureProjectId, guardPracticeCapture, isPracticeProject, isPracticeRuntime, practiceOffer } from "./practice.js";
 import { checkerModelAdmitted, countedProvider, defaultCheckerModel, verifyCountedAttestation } from "./run-attestation.js";
 import { mayBeSameRuntime, vendorFamilies } from "./vendor-families.js";
@@ -4302,8 +4302,7 @@ async function decideTx(
     if (who.kind === "system" && !byPolicy) throw new Refusal(403, "policy-required", "Control Rod takes this step only when your signing policy lets it");
     if (byPolicy) {
       // The policy is only as good as the passkey that signed it and the authority of its signer.
-      const cred = await currentCredential(c, policy!.assertion.credential_id);
-      if (!cred || cred.revoked) throw new Refusal(403, "policy-signature-revoked", "The passkey that signed your signing policy is no longer valid. Choose your signing settings again.");
+      if (!(await policySignerValid(c, policy!))) throw new Refusal(403, "policy-signature-revoked", "The passkey that signed your signing policy is no longer valid. Choose your signing settings again.");
     }
     // Authority is read inside the writer transaction, so a revocation that lands first is honored.
     // Under the policy the signer's authority is what counts; a person acting under it needs their own too.
@@ -4839,11 +4838,13 @@ async function publishClaimed(
   }
   // A card brought in from a GitHub issue closes it when its pull request merges (issues.ts).
   const issue = fix ? null : await issueOf(db, row.capture_id, String(checkout.repo ?? ""));
+  // The description is the card's summary before merge: what changed, why, who checked it (issue 395).
+  const summary = maskSecrets(`${prBody(pkg.body, s.verification ?? undefined, { idea: await ideaOf(db, row.capture_id), files: patch ? patchStats(patch.toString("utf8")) : [] })}${issue ? `\n\nCloses #${issue}` : ""}`);
   const attempt = (testing.publish ?? publishCheckout)({
     repo: String(checkout.repo ?? ""), root: String(checkout.root ?? ""), path: String(checkout.path ?? ""),
     boundHead: String(checkout.head ?? ""), finalHead, patch, publishBranch: fix ? fix.branch : publishBranchOf(id, revision),
     ...(fix ? { update: { prUrl: fix.prUrl } } : {}),
-    title: String(pkg.body.title ?? id), body: `${prBody(pkg.body, s.verification ?? undefined)}${issue ? `\n\nCloses #${issue}` : ""}`, acceptedAt: String(accepted.decided_at),
+    title: String(pkg.body.title ?? id), body: summary, acceptedAt: String(accepted.decided_at),
     stillAllowed: async () => (await routine()).ok, deadline: sendBy,
   });
   const record = async (result: PublishResult) => {
@@ -4852,7 +4853,7 @@ async function publishClaimed(
       const opened = await c.query("select 1 from events where body->>'subject' = $1 and body->>'type' = 'package.pr-opened' and (body->'data'->>'revision')::int = $2 limit 1", [id, revision]);
       if (!result.opened && opened.rowCount) return;
       if (result.opened) {
-        await appendEvent(c, "package.pr-opened", id, SYSTEM, { revision, url: result.url, branch: result.branch, head: result.head, reused: result.reused, claim });
+        await appendEvent(c, "package.pr-opened", id, SYSTEM, { revision, url: result.url, branch: result.branch, head: result.head, reused: result.reused, claim, summary });
       } else {
         await appendEvent(c, "package.pr-not-opened", id, SYSTEM, { revision, reason: result.reason, detail: result.detail, claim });
       }
@@ -4907,7 +4908,7 @@ async function pullRequestOf(db: Db, id: string, revision: number) {
     // What GitHub says now, read-only; left out when it cannot be read, so the line is as before.
     const watch = typeof e.data.url === "string" ? await pullRequestWatcher.watch(e.data.url) : undefined;
     void notifySignOff(db, id, revision, "accept", "").catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
-    return { pull_request: { state: "opened", url: e.data.url, branch: e.data.branch, at: e.at, ...(watch ? { watch } : {}) } };
+    return { pull_request: { state: "opened", url: e.data.url, branch: e.data.branch, at: e.at, ...(typeof e.data.summary === "string" ? { summary: e.data.summary } : {}), ...(watch ? { watch } : {}) } };
   }
   if (e.type === "package.pr-not-opened") return { pull_request: { state: e.data.reason === "no-changes" ? "no-changes" : "not-opened", detail: e.data.detail, at: e.at } };
   // An attempt whose claim ran out with no outcome stopped without an answer (the server stopped mid-way).
@@ -4927,4 +4928,11 @@ async function worktreeRemovedOf(db: Db, id: string): Promise<{ worktree_removed
 async function lockOrgOf(c: Tx, user: string): Promise<void> {
   const m = await c.query<{ org_id: string }>("select org_id from members where user_name = $1", [user]);
   if (m.rows[0]) await c.query("select pg_advisory_xact_lock(hashtext('controlrod-admin:' || $1))", [m.rows[0].org_id]);
+}
+
+/** The request a card came from, in the person's words: the capture's text without its leading [tag] header. */
+async function ideaOf(db: Db, captureId: unknown): Promise<string> {
+  if (typeof captureId !== "string") return "";
+  const text = (await db.query<{ text: string | null }>("select body->>'text' as text from captures where id = $1", [captureId])).rows[0]?.text ?? "";
+  return text.replace(/^\s*(?:\[[a-z-]+:[^\]\n]*\]\s*)+/, "").trim();
 }

@@ -6,10 +6,11 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { AutonomyOffer } from "./AutonomyOffer.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../../api/client.js";
-import { browserPasskeys, passkeysDeferred } from "../../lib/decide.js";
+import { browserPasskeys, passkeysDeferred, signAdmin } from "../../lib/decide.js";
 import type { DataLane, WorkspaceProjectArchivePayload, WorkspaceProjectUpdatePayload } from "../../api/types.js";
 import { useActionLock } from "../../lib/scramLock.js";
-import { COLUMNS } from "../../lib/board.js";
+import { COLUMNS, type ColumnId } from "../../lib/board.js";
+import { StopForMe, type StopStep } from "./StopForMe.js";
 import { type Kind, useLook } from "../../lib/kind.js";
 import {
   COLOR_BY_LABEL,
@@ -40,6 +41,7 @@ import { useAgentPlatform, useAgents } from "../../lib/useAgents.js";
 import { PRACTICE_NOTE, usePracticeProjectIds } from "../../lib/practice.js";
 import { FirstRunGuide, type GuideState, guideOpen, useGuideHidden } from "./FirstRunGuide.js";
 import { ALL_SIGNED, cardFlowLine, projectSteps } from "../../lib/signing.js";
+import type { SigningSteps } from "../../api/types.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { BoardListView } from "./BoardListView.js";
 import { BoardReviewDrawer } from "./BoardReviewDrawer.js";
@@ -554,6 +556,23 @@ export function BoardView() {
     }, "Could not update lane agent oversight.");
   }
 
+  // "Stop for me" at the top of the two gated columns: off lets cards pass on their own, on stops
+  // them there for a press. Nuclear-grade boards always stop, so they show no toggle.
+  const STOP_STEP: Partial<Record<ColumnId, StopStep>> = { ready: "release", "needs-signature": "accept" };
+  async function handleStopChange(steps: SigningSteps) {
+    if (!activeProject || projectPending) return;
+    setProjectError(null);
+    setProjectPending(true);
+    try {
+      await signAdmin("project.set-signing-policy", { project_id: activeProject.id, steps });
+      for (const key of ["workspace-projects", "actions", "packages", "office", "inbox"]) await qc.invalidateQueries({ queryKey: [key] });
+    } catch (e) {
+      setProjectError(explain(e, "Could not change where cards stop."));
+    } finally {
+      setProjectPending(false);
+    }
+  }
+
   // Compact cards are one line each, so a column holds three times as many before it folds.
   const COLUMN_FOLD_LIMIT = lens.density === "compact" ? 24 : 8;
 
@@ -577,6 +596,9 @@ export function BoardView() {
           <div className="bd-col-head">
             <Heading id={headingId}>{copy.boardColumns[c.id]}</Heading>
             <div className="bd-col-head-right">
+              {STOP_STEP[c.id] && activeProject && boardSigning && mode !== "nuclear-grade" && (
+                <StopForMe step={STOP_STEP[c.id]!} steps={boardSigning} pending={projectPending} onChange={(steps) => void handleStopChange(steps)} />
+              )}
               {laneAgentCol && activeProject && laneAgentValue && (
                 <select
                   className="bd-col-agent-select"

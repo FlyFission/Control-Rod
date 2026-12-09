@@ -190,6 +190,25 @@ export class ProjectNeedsPasskey extends Refusal {
   }
 }
 
+/**
+ * The project the first prompt in a repo makes: what the board's press sends. The browser may name
+ * the owner's saved agents and mode in `new_project`; the server checks them as it checks the press.
+ */
+export function firstPromptProject(detail: ProjectNeedsPasskey["detail"], body: unknown): Record<string, unknown> {
+  const b = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const np = b.new_project !== null && typeof b.new_project === "object" && !Array.isArray(b.new_project) ? (b.new_project as Record<string, unknown>) : {};
+  return {
+    name: detail.suggested.name,
+    mode: typeof np.mode === "string" ? np.mode : "software",
+    repo: detail.repo_name,
+    repoStrategy: "worktree",
+    workspaceRoot: detail.workspace_root,
+    lane: "internal",
+    ...(np.author !== undefined ? { author: np.author } : {}),
+    ...(np.checker !== undefined ? { checker: np.checker } : {}),
+  };
+}
+
 /** Where a repo_path is: its repo folder name and the (real) Repo folder that holds it. */
 function locate(repoPath: unknown): { name: string; root: string } {
   const outside = () => new Refusal(400, "repo-not-in-folders", "That repository is not inside one of your Repo folders. Choose a repository from the list, or add its folder under Repo folders in Setup.");

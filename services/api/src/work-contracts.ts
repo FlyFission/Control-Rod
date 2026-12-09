@@ -60,21 +60,53 @@ export function outsideScope(changed: string[], scope: string[]): string[] {
   return scope.length ? changed.filter((p) => !inScope(p, scope)) : [];
 }
 
-/** The pull request's description: what the card asked for, and who checked it. */
-export function prBody(pkg: Json, ver: Json | undefined): string {
+/** One changed file in a pull request's summary, counted from the published patch. */
+export type ChangedFile = { path: string; added: number; removed: number; binary?: true };
+
+/** The most files the summary names; the rest are counted. */
+const SUMMARY_FILES = 15;
+
+/**
+ * The pull request's description, which is also the card's summary before merge: what changed, why,
+ * who checked it, and the card. `idea` is the request the card came from, `files` the published patch's files.
+ */
+export function prBody(pkg: Json, ver: Json | undefined, extra: { idea?: string; files?: ChangedFile[] } = {}): string {
   const criteria = Array.isArray(pkg.acceptance_criteria) ? pkg.acceptance_criteria.map((x: unknown) => `- ${String(x)}`).join("\n") : "";
   const checker = ver?.independence?.checker_runtime;
   const checked = ver
     ? `Blind check: **${String(ver.outcome)}**${checker?.provider ? ` by ${String(checker.provider)}${checker.model ? ` (${String(checker.model)})` : ""}` : ""}, ${Array.isArray(ver.findings) ? ver.findings.length : 0} findings.`
     : "No blind check on record.";
+  // What the checker caught, in its own words, first three only; the card holds the rest.
+  const findings = Array.isArray(ver?.findings) ? (ver.findings as Json[]) : [];
+  const caught = findings.slice(0, 3).map((f) => `- ${String(f.severity ?? "note")}: ${String(f.text ?? "").replace(/\s+/g, " ").slice(0, 200)}`);
+  if (findings.length > 3) caught.push(`- and ${findings.length - 3} more on the card`);
+  const files = extra.files ?? [];
+  const named = files.slice(0, SUMMARY_FILES).map((f) => `- \`${f.path}\` ${f.binary ? "(binary)" : `(+${f.added} −${f.removed})`}`);
+  if (files.length > SUMMARY_FILES) named.push(`- and ${files.length - SUMMARY_FILES} more files`);
+  const idea = (extra.idea ?? "").trim().slice(0, 600);
   return [
-    `Opened by Control Rod after the card **${String(pkg.title ?? pkg.id)}** (${String(pkg.id)} r${String(pkg.revision ?? 0)}) was accepted.`,
+    "## What changed",
     "",
+    files.length ? `${files.length} ${files.length === 1 ? "file" : "files"}:` : "No file list on record.",
+    "",
+    ...named,
+    "",
+    "## Why",
+    "",
+    ...(idea ? [idea.split(/\r?\n/).map((l) => `> ${l}`).join("\n"), ""] : []),
     String(pkg.objective ?? ""),
     "",
-    criteria ? `**Acceptance criteria**\n\n${criteria}` : "",
+    "## Checked by",
     "",
     checked,
+    "",
+    ...caught,
+    "",
+    "## Card",
+    "",
+    `Opened by Control Rod after the card **${String(pkg.title ?? pkg.id)}** (${String(pkg.id)} r${String(pkg.revision ?? 0)}) was accepted.`,
+    "",
+    criteria ? `**Acceptance criteria**\n\n${criteria}` : "",
     "",
     "This is a draft: review and merge it when you are happy.",
   ].filter((l, i, a) => !(l === "" && a[i - 1] === "")).join("\n");

@@ -3111,3 +3111,14 @@
 .bd-issues-list li {
   padding: 3px 0;
 }
+
+/* "Stop for me" at the top of Ready and Needs signature: off lets cards pass on their own. */
+.bd-col-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bd-col-stop input { margin: 0; cursor: inherit; }

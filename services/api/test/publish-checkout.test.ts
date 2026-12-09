@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { publishCheckout } from "../src/repo-publish.js";
 import { prBody } from "../src/work-contracts.js";
+import { patchStats } from "../src/change-files.js";
 
 /** Accepted work goes out as a draft pull request (change record pr-on-accept). */
 const g = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -261,6 +262,29 @@ describe("the pull request's description", () => {
     expect(text).toContain("**Add x** (WP-1 r0)");
     expect(text).toContain("- x is 1");
     expect(text).toContain("Blind check: **pass** by codex (gpt-5), 0 findings.");
+  });
+
+  it("leads with what changed and why: the files from the patch and the request in the person's words", () => {
+    const patch = [
+      "diff --git a/src/a.ts b/src/a.ts", "index 1..2 100644", "--- a/src/a.ts", "+++ b/src/a.ts", "@@ -1,2 +1,3 @@", " keep", "-old", "+new", "+more",
+      "diff --git a/logo.png b/logo.png", "new file mode 100644", "index 0..1", "Binary files /dev/null and b/logo.png differ",
+      "diff --git a/gone.md b/gone.md", "deleted file mode 100644", "--- a/gone.md", "+++ /dev/null", "@@ -1 +0,0 @@", "--- a rule line", "",
+    ].join("\n");
+    expect(patchStats(patch)).toEqual([
+      { path: "src/a.ts", added: 2, removed: 1 },
+      { path: "logo.png", added: 0, removed: 0, binary: true },
+      { path: "gone.md", added: 0, removed: 1 },
+    ]);
+    const text = prBody({ id: "WP-1", revision: 0, title: "Add x", objective: "Make x exist" }, undefined, { idea: "Make the board faster\nplease", files: patchStats(patch) });
+    expect(text.indexOf("## What changed")).toBe(0);
+    expect(text).toContain("3 files:\n\n- `src/a.ts` (+2 −1)\n- `logo.png` (binary)\n- `gone.md` (+0 −1)");
+    expect(text).toContain("## Why\n\n> Make the board faster\n> please\n\nMake x exist");
+    expect(text).toContain("## Checked by\n\nNo blind check on record.");
+    const many = prBody({ id: "W" }, undefined, { files: Array.from({ length: 20 }, (_, i) => ({ path: `f${i}`, added: 1, removed: 0 })) });
+    expect(many).toContain("- and 5 more files");
+    expect(many).not.toContain("`f15`");
+    const found = prBody({ id: "W" }, { outcome: "pass", findings: [1, 2, 3, 4].map((i) => ({ id: `F${i}`, severity: "minor", text: `thing  ${i}\nwrapped` })) });
+    expect(found).toContain("- minor: thing 1 wrapped\n- minor: thing 2 wrapped\n- minor: thing 3 wrapped\n- and 1 more on the card");
   });
 });
 

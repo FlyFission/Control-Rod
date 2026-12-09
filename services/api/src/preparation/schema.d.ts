@@ -1153,10 +1153,10 @@ export interface paths {
         put?: never;
         /**
          * @description One task in one repository: a card in that repository's most recently used project, in its own
-         *     worktree. A repository with no project answers 409 project-needs-passkey with the project to make
-         *     (repo_name, workspace_root, suggested); the browser makes it with a project.workspace-create press
-         *     and asks again. Clients should fill the create with the owner's saved author and checker defaults,
-         *     not the suggested ones, which are only the fallback.
+         *     worktree. A repository with no project gets one in the same request, as a project.workspace-create
+         *     press made with new_project (the owner's saved mode, author and checker) or the factory defaults.
+         *     Only a caller who may not make projects gets 409 project-needs-passkey with the project to make
+         *     (repo_name, workspace_root, suggested).
          */
         post: operations["prompt"];
         delete?: never;
@@ -3490,6 +3490,8 @@ export interface components {
             subject_digest: string;
             challenge_nonce?: string;
             assertion: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
+            /** @description Chosen with a press while passkeys were off (the assertion is empty); it stops counting when passkeys are turned on. */
+            pressed?: boolean;
         };
         /** @description The signed policy a decision relied on, without its assertion (the decision carries that). */
         "ControlRod.Records.SigningPolicyRef": {
@@ -3845,6 +3847,8 @@ export interface components {
             at: string;
             /** @description What GitHub says about an opened pull request, read live and read-only. Absent when it could not be read. */
             watch?: components["schemas"]["PullRequestWatch"];
+            /** @description The description Control Rod opened the pull request with, in Markdown: what changed, why, who checked it. The card's summary before merge. */
+            summary?: string;
         };
         /** @description What the web app shows for one package: the revision, its runs, output and decisions. */
         PackageView: {
@@ -3969,14 +3973,24 @@ export interface components {
             sample_dir: string;
             capture: components["schemas"]["ControlRod.Records.Capture"];
         };
+        /** @description The project the first prompt in a repository makes, when it has none: the owner's saved choices. */
+        PromptNewProject: {
+            mode?: string;
+            author?: components["schemas"]["WorkspaceProjects.RuntimeSelection"];
+            checker?: components["schemas"]["WorkspaceProjects.RuntimeSelection"];
+        };
         PromptRequest: {
             /** @description A path from the local repo list. */
             repo_path: string;
             text: string;
+            /** @description Used only when the repository has no project yet. */
+            new_project?: components["schemas"]["PromptNewProject"];
         };
         PromptResult: {
             card_id: string;
             project_id: string;
+            /** @description True when this prompt also made the repository's project. */
+            project_created?: boolean;
             /** @description True when the project's signed policy is set to start cards on its own with a current signing passkey, and the card's lane is routine. Intake can still hold it for a person. */
             expected_to_start: boolean;
         };
@@ -4603,8 +4617,11 @@ export interface components {
             signing_preset?: "light" | "balanced" | "everything";
         };
         "WorkspaceProjects.EffectiveSigning": {
-            /** @enum {string} */
-            source: "own" | "default" | "none";
+            /**
+             * @description factory: no policy is signed and passkeys are off, so the project follows the Light default adopted when it was created.
+             * @enum {string}
+             */
+            source: "own" | "default" | "factory" | "none";
             /** @enum {string} */
             preset?: "light" | "balanced" | "everything" | "custom";
             steps?: components["schemas"]["ControlRod.Records.SigningSteps"];

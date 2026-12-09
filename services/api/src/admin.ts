@@ -519,7 +519,9 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     label: "Choose what needs your passkey",
     catalog: "admin.project-set-signing-policy", signature: "direct", need: "administrator",
     async run(c, caller, p, ctx) {
-      if (!ctx.assertion) throw new Refusal(403, "signature-required", "This step needs a passkey");
+      // While passkeys are off a press chooses the steps (the board's "Stop for me" toggles); the
+      // choice is stored as pressed and stops counting once passkeys are turned on.
+      if (!ctx.assertion && passkeysOn()) throw new Refusal(403, "signature-required", "This step needs a passkey");
       const id = str(p, "project_id")!;
       const r = await c.query<{ body: Record<string, unknown> }>("select body from projects where id = $1 and org_id = $2 for update", [id, caller.orgId]);
       if (!r.rows[0]) throw new Refusal(404, "not-found", "No such project");
@@ -527,11 +529,13 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
       const prior = policyOf(r.rows[0].body);
       const policy = signPolicy({
         prior, preset, steps, signedBy: caller.userName, subject: adminSubject("project.set-signing-policy", caller, p),
-        ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}), assertion: ctx.assertion,
+        ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}),
+        assertion: ctx.assertion ?? { credential_id: "", authenticator_data: "", client_data_json: "", signature: "" },
+        ...(ctx.assertion ? {} : { pressed: true as const }),
       });
       await c.query("update projects set body = jsonb_set(body, '{signing_policy}', $2::jsonb) where id = $1", [id, policy]);
       await appendEvent(c, "project.signing-policy-set", id, actorOf(caller), {
-        policy: policy.id, version: policy.version, preset, steps, ...(prior ? { from: prior.steps } : {}),
+        policy: policy.id, version: policy.version, preset, steps, ...(prior ? { from: prior.steps } : {}), ...(policy.pressed ? { pressed: true } : {}),
       });
       // Drafts already waiting in this project start now, as they would had the policy been there
       // when intake drafted them. autoDecide checks the policy covers each one and leaves the rest.

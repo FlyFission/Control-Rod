@@ -5,6 +5,8 @@ Release decision: **yes**, merge once CI is green (owner's recorded yes below; c
 - Rollback: revert the merge. No data or migration. Follow-up cards already made stay ordinary cards; their publish would then open a new draft pull request instead of updating.
 - Monitoring after merge: on the owner's Mac, an accepted card with failing checks shows "Fix the failing checks"; pressing it puts a card on the board; once that card is accepted, the same pull request gains one commit and its checks run again.
 
+- Limits: no live gh run against GitHub in the cloud container; gh answers are scripted and the push goes to a local bare remote. First use on the owner's Mac is the proof.
+
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |

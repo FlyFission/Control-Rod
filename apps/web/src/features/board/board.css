@@ -2963,3 +2963,63 @@
 .bd-card-edit {
   margin-left: auto;
 }
+
+/* Under a running card: which step of its own plan the agent is on (PlanStepLine.tsx). */
+.bd-plan-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 0;
+  color: var(--text-2);
+  min-width: 0;
+}
+.bd-plan-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.bd-plan-meter {
+  display: inline-flex;
+  gap: 3px;
+  flex: none;
+}
+.bd-plan-meter > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+}
+.bd-plan-meter > span[data-done] {
+  background: var(--done);
+  border-color: var(--done);
+}
+.bd-plan-meter > span[data-now] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+/* "Waiting on: <card>": the card it needs, one press away. */
+.bd-waiting-on {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.bd-waiting-on-label {
+  color: var(--waiting);
+}
+.bd-waiting-on-card {
+  all: unset;
+  cursor: pointer;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 2px;
+}
+.bd-waiting-on-card:hover {
+  text-decoration-color: currentColor;
+}
+.bd-waiting-on-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}

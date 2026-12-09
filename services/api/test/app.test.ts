@@ -144,6 +144,8 @@ describe("a quick question is answered without a package", () => {
 describe("a dependent engineering job runs end to end under the floors", () => {
   let surveyId = "";
   let sowId = "";
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let returnedJob: any = null;
 
   it("takes an attachment and drafts dependent packages", async () => {
     const fence = '```attachment name="field-notes.txt" encoding="base64"\n' + b64("Pump P-101 nameplate and piping notes") + "\n```";
@@ -281,6 +283,31 @@ describe("a dependent engineering job runs end to end under the floors", () => {
     const job = await claim();
     const brief = Buffer.from(job.inputs.find((i: { name: string }) => i.name === "BRIEF.md").content_base64, "base64").toString();
     expect(brief).toContain("Use a 100 ft setback on the north line");
+    // The first revision delivered nothing, so there is no last attempt to carry.
+    expect(job.inputs.some((i: { name: string }) => i.name.startsWith("previous/"))).toBe(false);
+    expect(brief).not.toContain("## Your last attempt");
+    returnedJob = job;
+  });
+
+  it("a card sent back again builds on the work it last delivered", async () => {
+    await asDaemon(`/runner/runs/${returnedJob.run.id}/complete`, {
+      status: "succeeded",
+      outputs: [{ name: "sow.md", content_base64: b64("# Scope\n\nSetback 100 ft north.") }],
+    });
+    const check = await claim(["codex"]);
+    expect(check.run.role).toBe("pre-check");
+    await asDaemon(`/runner/runs/${check.run.id}/complete`, { status: "succeeded", outputs: [], verification: { outcome: "pass", findings: [] } });
+    const r = await decide(sowId, "return", 1, "Also name the east line");
+    expect(r.statusCode, r.body).toBe(201);
+    expect((await decide(sowId, "release", 2)).statusCode).toBe(201);
+    const job = await claim();
+    expect(job.run.round).toBe(1);
+    const prev = job.inputs.find((i: { name: string }) => i.name === "previous/sow.md");
+    expect(prev, "the last delivered file is carried").toBeTruthy();
+    expect(Buffer.from(prev.content_base64, "base64").toString()).toContain("Setback 100 ft north.");
+    const brief = Buffer.from(job.inputs.find((i: { name: string }) => i.name === "BRIEF.md").content_base64, "base64").toString();
+    expect(brief).toContain("## Your last attempt");
+    expect(brief).toContain("Also name the east line");
   });
 });
 

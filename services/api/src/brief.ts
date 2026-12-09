@@ -129,6 +129,15 @@ export function composeBrief(parts: {
  * written as the equivalent escape "<\/" (and the two Unicode line separators as \u escapes), which
  * parses to the same value.
  */
+/**
+ * Said to the author when a person sent the card back: its last delivered files are under previous/,
+ * so the new revision builds on them instead of redoing the whole job.
+ */
+export const LAST_ATTEMPT_SECTION = `## Your last attempt
+
+The person sent this card back. inputs/previous/ holds what you delivered last time. Start from it: keep what still fits and change what the direction from the owner asks for. Do not redo work that was not questioned.
+`;
+
 export const FINDINGS_FENCE = "checker-findings";
 
 export function findingsSection(findings: readonly unknown[]): string {

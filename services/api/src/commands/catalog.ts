@@ -63,6 +63,7 @@ export const COMMANDS = {
   "setup.record": entry("member", "none", "Record agent setup (seats and check-in)"),
   "decision.apply": entry("member", "direct", "Release; Verdict", "write"),
   "package.open-pr": entry("system", "none", "Record a draft pull request attempt for accepted work", "read"),
+  "package.tidy": entry("member", "none", "Remove a finished card's worktree folder after saving its files as a checkpoint"),
   "package.fixup": entry("member", "none", "Start a follow-up card that fixes an accepted card's failing pull request checks or answers its review comments"),
   "verification.record-person": entry("member", "direct", "Record person verification"),
 

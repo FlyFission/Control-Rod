@@ -40,6 +40,7 @@ import { verifyRecordedOutput } from "./run-outputs.js";
 import { CHANGE_PATCH, changePatches, changedRepoFiles, joinPatches, patchFiles } from "./change-files.js";
 import { pullRequestWatcher } from "./pr-watch.js";
 import { fixupTarget } from "./fixup.js";
+import { worktreeRemovedAt } from "./tidy.js";
 import { ACTION_ROLES, type SignerAction, highConsequence, holdsHardwareKey, lockSigner, needsOf, requireAuthority, requireHardwareKey, signingGaps } from "./authority.js";
 import { teach } from "./refusals.js";
 import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, RUNNABLE, activePin, recordProbes, withFake } from "./runtimes.js";
@@ -651,6 +652,7 @@ export async function packageView(db: Db, id: string, cfg?: WorkConfig) {
     decisions: decisions.rows.map((d) => d.body),
     ...(await openQuestionOf(db, pkg, runs.rows.at(-1)?.body?.id)),
     ...(await pullRequestOf(db, id, pkg.revision)),
+    ...(await worktreeRemovedOf(db, id)),
     subject_digest: { algorithm: "sha256", value: s.digest },
     // What a signature on this revision binds, in words; for statuses with a gate decision.
     ...(pkg.status === "draft" || pkg.status === "in-verification"
@@ -4904,6 +4906,12 @@ async function pullRequestOf(db: Db, id: string, revision: number) {
     return { pull_request: { state: "not-opened", detail: "Opening the pull request stopped without an answer. Control Rod tries again the next time it starts.", at: e.at } };
   }
   return { pull_request: { state: "opening", branch: e.data.branch, at: e.at } };
+}
+
+/** When the card's worktree folder was removed (tidy.ts), for the package view. */
+async function worktreeRemovedOf(db: Db, id: string): Promise<{ worktree_removed_at?: string }> {
+  const at = await worktreeRemovedAt(db, id);
+  return at ? { worktree_removed_at: at } : {};
 }
 
 /** Takes the organization's administrative lock for a person, the lock admin commands hold. */

@@ -122,6 +122,36 @@ describe("the drawer after accept", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "UX-RECOMMENDATIONS.md" })).toBeTruthy();
   });
 
+  describe("remove the folder once the work is done with it", () => {
+    const merged = { state: "opened" as const, url: "https://github.com/FlyFission/Control-Rod/pull/123", branch: "b", at: "2026-12-08T19:32:00Z", watch: { state: "merged" as const, checks: "passing" as const, read_at: "2026-12-08T20:00:00Z" } };
+
+    it("offers it after the pull request merged, saves and removes in one press, and says so", async () => {
+      let posted = "";
+      serve(acceptedView(merged));
+      server.use(http.post("*/packages/:id/remove-folder", ({ params }) => { posted = String(params.id); return HttpResponse.json({ removed: "/w/x", saved: "refs/cr-checkpoints/1" }, { status: 201 }); }));
+      await open();
+      const out = await screen.findByRole("region", { name: "Outcome" });
+      await userEvent.setup().click(within(out).getByRole("button", { name: "Remove folder" }));
+      expect(await within(out).findByText("Folder removed. Its files are saved in the repository, and the branch stays.")).toBeTruthy();
+      expect(posted).toBe("EE7C39E3-UX-REVIEW");
+    });
+
+    it("does not offer it while the pull request is open", async () => {
+      serve(acceptedView({ ...merged, watch: { ...merged.watch, state: "open" as const } }));
+      await open();
+      const out = await screen.findByRole("region", { name: "Outcome" });
+      expect(within(out).queryByRole("button", { name: "Remove folder" })).toBeNull();
+    });
+
+    it("says a removed folder instead of its path", async () => {
+      serve({ ...acceptedView(merged), worktree_removed_at: "2026-12-09T01:00:00Z" });
+      await open();
+      const out = await screen.findByRole("region", { name: "Outcome" });
+      expect(within(out).getByText("Removed. Its files are saved in the repository.")).toBeTruthy();
+      expect(within(out).queryByRole("button", { name: "Copy folder path" })).toBeNull();
+    });
+  });
+
   it("says an opened pull request, with its link", async () => {
     serve(acceptedView({ state: "opened", url: "https://github.com/FlyFission/Control-Rod/pull/123", branch: "b", at: "2026-12-08T19:32:00Z" }));
     await open();

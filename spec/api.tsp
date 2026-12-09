@@ -391,6 +391,9 @@ model PackageView {
   /** Set once accepted work bound to a repository checkout goes out as a pull request. */
   pull_request?: PackagePullRequest;
 
+  /** When a person removed the worktree folder this card worked in, after its files were saved as a checkpoint. */
+  worktree_removed_at?: utcDateTime;
+
   /** The question the work waits on: its author stopped to ask the owner. */
   question?: AgentQuestion;
 
@@ -607,6 +610,17 @@ namespace Packages {
   op fixReview(@path id: string): {
     @statusCode _: 201;
     @body result: { card_id: string };
+  } | Refused;
+
+  /**
+   * Removes the worktree folder a finished card worked in: a closed card, or an accepted one whose pull
+   * request is merged or closed. Its files are first saved as a private checkpoint ref; the branch stays.
+   */
+  @route("/{id}/remove-folder")
+  @post
+  op removeFolder(@path id: string): {
+    @statusCode _: 201;
+    @body result: { removed: string; saved?: string };
   } | Refused;
 
   @route("/{id}/runs/{runId}/requeue")

@@ -1111,8 +1111,7 @@
 .bd-col-note {
   margin: 0 0 8px;
   padding: 6px 8px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--needs) 8%, transparent);
+  border-left: 2px solid var(--needs);
   color: var(--text-2);
   line-height: 1.4;
 }

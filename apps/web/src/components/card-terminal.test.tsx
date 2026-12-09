@@ -134,9 +134,10 @@ describe("which view opens first", () => {
     serve([done, live]);
     await renderPage(<CardTerminal packageId="WP-1" />);
     await waitFor(() => expect(screen.getByRole("tab", { name: "Run" }).getAttribute("aria-selected")).toBe("true"));
-    expect(await screen.findByText("Condensed story line")).toBeTruthy();
+    // The sentence leads its group, and the summary strip quotes it as what the agent is doing now.
+    expect((await screen.findAllByText("Condensed story line")).length).toBe(2);
     expect(screen.getByText(/Author/)).toBeTruthy();
-    expect(screen.getByText("Running")).toBeTruthy();
+    expect(screen.getAllByText("Running").length).toBeGreaterThan(0);
   });
 
   it("is Shell when the card's agent is not working", async () => {
@@ -228,7 +229,7 @@ describe("Condensed and Full", () => {
     serve([done, live]);
     await renderPage(<CardTerminal packageId="WP-1" />);
     expect((await screen.findByRole("radio", { name: "Condensed" })).getAttribute("aria-checked")).toBe("true");
-    expect(await screen.findByText("Condensed story line")).toBeTruthy();
+    expect((await screen.findAllByText("Condensed story line")).length).toBeGreaterThan(0);
     await userEvent.click(screen.getByRole("radio", { name: "Full" }));
     expect(await screen.findByText("Reading the brief")).toBeTruthy();
     expect(screen.getByText("ls -la /whole/command/path")).toBeTruthy();
@@ -444,6 +445,9 @@ describe("a tool call that never got a result", () => {
     await renderPage(<CardTerminal packageId="WP-1" />);
     await waitFor(() => expect(screen.getByRole("tab", { name: "Shell" }).getAttribute("aria-selected")).toBe("true"));
     await userEvent.click(screen.getByRole("tab", { name: "Run" }));
+    // A finished group is folded: its summary says a step had no result, and opening it shows which.
+    expect(await screen.findByText(/1 had no result/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /1 step/ }));
     expect(await screen.findByText(/No result: the run ended first/)).toBeTruthy();
     await userEvent.click(screen.getByRole("radio", { name: "Full" }));
     expect(await screen.findByText("No result: the run ended first.")).toBeTruthy();

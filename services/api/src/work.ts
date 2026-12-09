@@ -41,6 +41,7 @@ import { CHANGE_PATCH, changePatches, changedRepoFiles, joinPatches, patchFiles 
 import { pullRequestWatcher } from "./pr-watch.js";
 import { fixupTarget } from "./fixup.js";
 import { worktreeRemovedAt } from "./tidy.js";
+import { issueOf } from "./issues.js";
 import { ACTION_ROLES, type SignerAction, highConsequence, holdsHardwareKey, lockSigner, needsOf, requireAuthority, requireHardwareKey, signingGaps } from "./authority.js";
 import { teach } from "./refusals.js";
 import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, RUNNABLE, activePin, recordProbes, withFake } from "./runtimes.js";
@@ -4617,10 +4618,16 @@ export async function listCaptures(db: Db, orgId: string) {
     [r.rows.map((x) => x.body.id)]);
   const lanes = new Map<string, DataLane>(marked.rows.map((m) => [m.id, m.lane]));
   for (const x of r.rows) if (!lanes.has(x.body.id) && isLane(x.body.lane)) lanes.set(x.body.id, x.body.lane);
+  // Cards brought in from a GitHub issue (issues.ts): the board says Start instead of Classify.
+  const issues = await db.query<{ id: string; n: string }>(
+    `select body->>'subject' as id, body->'data'->>'number' as n from events where body->>'type' = 'capture.from-issue' and body->>'subject' = any($1::text[])`,
+    [r.rows.map((x) => x.body.id)]);
+  const fromIssue = new Map(issues.rows.map((i) => [i.id, Number(i.n)]));
   return r.rows.map((x) => {
     const package_ids=links.rows.filter(p=>p.capture_id===x.body.id).map(p=>p.id);
     const lane = lanes.get(x.body.id);
-    const base={...x.body,...(package_ids.length?{package_ids}:{}),...(lane?{effective_lane:lane}:{})};
+    const issue = fromIssue.get(x.body.id);
+    const base={...x.body,...(package_ids.length?{package_ids}:{}),...(lane?{effective_lane:lane}:{}),...(issue?{from_issue:issue}:{})};
     // Only a pending capture carries its intake state; an answered or packaged one is done.
     if (x.body.disposition !== "pending" || !x.run_id || !x.run_status) return base;
     const error = typeof x.run_body?.error === "string" ? x.run_body.error : undefined;
@@ -4830,11 +4837,13 @@ async function publishClaimed(
     await notOpened("failed", "This fix's branch does not start where the pull request was when the fix began, so nothing was pushed.");
     return;
   }
+  // A card brought in from a GitHub issue closes it when its pull request merges (issues.ts).
+  const issue = fix ? null : await issueOf(db, row.capture_id, String(checkout.repo ?? ""));
   const attempt = (testing.publish ?? publishCheckout)({
     repo: String(checkout.repo ?? ""), root: String(checkout.root ?? ""), path: String(checkout.path ?? ""),
     boundHead: String(checkout.head ?? ""), finalHead, patch, publishBranch: fix ? fix.branch : publishBranchOf(id, revision),
     ...(fix ? { update: { prUrl: fix.prUrl } } : {}),
-    title: String(pkg.body.title ?? id), body: prBody(pkg.body, s.verification ?? undefined), acceptedAt: String(accepted.decided_at),
+    title: String(pkg.body.title ?? id), body: `${prBody(pkg.body, s.verification ?? undefined)}${issue ? `\n\nCloses #${issue}` : ""}`, acceptedAt: String(accepted.decided_at),
     stillAllowed: async () => (await routine()).ok, deadline: sendBy,
   });
   const record = async (result: PublishResult) => {

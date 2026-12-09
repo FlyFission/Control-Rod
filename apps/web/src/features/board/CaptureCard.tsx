@@ -184,7 +184,7 @@ export function CaptureCard({
         <div className="bd-capture-classify">
           <LanePicker id={`bd-lane-${capture.id}`} value={lane} onChange={setLane} />
           <button type="button" className="btn primary small" onClick={() => classify.mutate()} disabled={classify.isPending || scramLock.locked} title={scramLock.why}>
-            Classify
+            {capture.from_issue ? "Start" : "Classify"}
           </button>
           {classify.isError && (
             <p role="alert" className="error small">

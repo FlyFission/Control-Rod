@@ -1,6 +1,6 @@
 // Typed calls to the control plane. Paths match spec/generated/openapi/openapi.json exactly;
 // the API serves this app at the same origin, so every path is relative to it.
-import type { LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
+import type { GithubIssue, IssueImport, LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
   RequirementsConfirmation,
   PreparationView,
   PreparationContent,
@@ -257,6 +257,10 @@ export const api = {
   captures: () => call<CaptureView[]>("GET", "/captures"),
   capture: (body: NewCapture) => call<Capture>("POST", "/captures", body),
   /** Classifies a capture's data lane; until then no AI runtime sees it. */
+  /** A repository's open issues, for the issue picker. Read only when the person opens it. */
+  githubIssues: (repo: string) => call<GithubIssue[]>("GET", `/captures/github-issues?repo=${enc(repo)}`),
+  /** One issue in as an unclassified card bound to a prepared worktree; it waits for Start. */
+  fromIssue: (body: IssueImport) => call<{ capture_id: string }>("POST", "/captures/from-issue", body),
   classifyCapture: (id: string, lane: DataLane) => call<Capture>("POST", `/captures/${enc(id)}/classify`, { lane }),
   /** Dismisses a pending capture from the board (audited). */
   dismissCapture: (id: string) => call<Capture>("POST", `/captures/${enc(id)}/dismiss`),

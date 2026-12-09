@@ -51,6 +51,7 @@ import { LensBar } from "./LensBar.js";
 import { AgentMark } from "../../components/AgentMark.js";
 import { NOT_STARTED, councilLanes, laneCounts, laneWords } from "../../lib/council.js";
 import { PromptBar } from "./PromptBar.js";
+import { IssuePicker } from "./IssuePicker.js";
 import { QuickAdd } from "./QuickAdd.js";
 import { type SavedView, deleteView, loadViews, saveView } from "./savedViews.js";
 import { DaemonNotice } from "../../components/DaemonNotice.js";
@@ -635,6 +636,7 @@ export function BoardView() {
             </details>
           )}
           {includeReadyExtras && c.id === "ready" && <QuickAdd onEditSent={setSentToEdit} />}
+          {includeReadyExtras && c.id === "ready" && <IssuePicker />}
           {includeReadyExtras &&
             c.id === "ready" &&
             visibleCaptures.map((cap) => (

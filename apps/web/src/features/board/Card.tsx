@@ -10,6 +10,8 @@ import { AgentBadge } from "../../components/AgentBadge.js";
 import { elapsedText } from "../../lib/format.js";
 import { showsRunSpinner } from "./boardOrder.js";
 import { type CardFacts, truncateMiddle } from "./cardFacts.js";
+import { type WaitingOn, waitingOnText } from "../../lib/waitingOn.js";
+import { PlanStepLine } from "./PlanStepLine.js";
 
 
 /** One fixed symbol and word per tone; the symbols belong to the meaning, never to a lens. */
@@ -80,10 +82,16 @@ export type CardProps = {
   checker?: string;
   /** The quiet facts row of the full card: branch, worktree folder and what the check said. */
   facts?: CardFacts;
+  /** Cards this one waits for that are not accepted yet. */
+  waitingOn?: WaitingOn[];
+  /** Opens another card (the one this card waits on). */
+  onOpenCard?: (id: string) => void;
+  /** The run executing now: the card reads which step of its own plan the agent is on. */
+  runningRunId?: string;
 };
 
 /** A board card: the small fixed core of spec 6.2. The title opens the review drawer. */
-export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live", unknownSince, onRetry, lastKnown = false, selected = false, nuclear = false, practice = false, actions, edgeColor, compact = false, runRunning = false, author, checker, split, facts }: CardProps) {
+export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live", unknownSince, onRetry, lastKnown = false, selected = false, nuclear = false, practice = false, actions, edgeColor, compact = false, runRunning = false, author, checker, split, facts, waitingOn, onOpenCard, runningRunId }: CardProps) {
   const agent = pkg.agent_assignment[0]?.agent_baseline;
   const tone = TONE[next.tone];
   const titleId = `bd-card-${pkg.id}`;
@@ -161,6 +169,8 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
         )}
       </p>
       {stream === "live" && !lastKnown && next.detail && <p className="bd-next-detail small muted">{next.detail}</p>}
+      {spin && runningRunId && <PlanStepLine packageId={pkg.id} runId={runningRunId} />}
+      {waitingOn && waitingOn.length > 0 && <WaitingOnLine list={waitingOn} {...(onOpenCard ? { onOpenCard } : {})} />}
       {spin && (
         <span className="bd-progress" role="img" aria-label="Agent running">
           <span aria-hidden="true" />
@@ -215,6 +225,31 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
         </span>
       </div>
     </article>
+  );
+}
+
+/**
+ * "Waiting on: Add the login page": the first card this one needs, as a button that opens it, and
+ * how many more. Every one of them is named in the hover text and the drawer's Depends on list.
+ */
+function WaitingOnLine({ list, onOpenCard }: { list: WaitingOn[]; onOpenCard?: (id: string) => void }) {
+  const first = list[0]!;
+  const rest = list.length - 1;
+  const all = list.map((w) => (w.closed ? `${w.title} (closed)` : w.title)).join(", ");
+  return (
+    <p className="bd-waiting-on small" title={`Starts once these are accepted: ${all}`}>
+      <span className="bd-waiting-on-label">Waiting on: </span>
+      {onOpenCard ? (
+        <button type="button" className="bd-waiting-on-card" onClick={() => onOpenCard(first.id)}>
+          {first.title}
+        </button>
+      ) : (
+        <span>{first.title}</span>
+      )}
+      {first.closed && <span className="muted"> (closed)</span>}
+      {rest > 0 && <span className="muted"> and {rest} more</span>}
+      <span className="sr-only">. {waitingOnText(list)}</span>
+    </p>
   );
 }
 

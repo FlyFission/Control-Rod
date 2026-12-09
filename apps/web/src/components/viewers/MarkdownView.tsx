@@ -1,7 +1,9 @@
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { MouseEvent, ReactNode } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import type { Options } from "react-markdown";
 import { CodeView } from "./CodeView.js";
+import { MermaidBlock } from "./MermaidBlock.js";
 import { useBrowserPanel } from "../BrowserPanel.js";
 import { opensInPanel } from "../../lib/webAddress.js";
 
@@ -81,6 +83,7 @@ const components: Components = {
     const lang = /language-([\w+-]+)/.exec(className ?? "")?.[1];
     const text = String(children ?? "").replace(/\n$/, "");
     if (!lang) return <code className={className} dir="ltr">{children}</code>;
+    if (lang === "mermaid") return <MermaidBlock source={text} />;
     return <CodeView code={text} lang={lang} numbered={false} />;
   },
   // Blocks drawn by CodeView bring their own <pre>; a block with no language keeps a plain one, so
@@ -93,11 +96,87 @@ const components: Components = {
   },
 };
 
-/** Markdown as GitHub draws it: tables, task lists, strikethrough, autolinks (remark-gfm). Raw HTML is not rendered. */
+/** Text that may hold math: a `$` (inline `$x$`, a `$$` block) or a ```math block. */
+export function mayHaveMath(text: string): boolean {
+  return text.includes("$") || /^\s*(```|~~~)\s*math\b/m.test(text);
+}
+
+type PluggableList = NonNullable<Options["remarkPlugins"]>;
+
+type MdNode = { type: string; value?: string; children?: MdNode[]; position?: { start: { offset?: number }; end: { offset?: number } } };
+
+/**
+ * GitHub's rule for `$…$`: the opening `$` is followed by a non-space, the closing `$` follows a
+ * non-space and is not followed by a digit. Without it, "costs $5 and $10" turns into a formula.
+ * Inline math that breaks the rule goes back to the text it was written as.
+ */
+export function remarkStrictInlineMath() {
+  return (tree: MdNode, file: { value?: unknown }) => {
+    const source = String(file.value ?? "");
+    const walk = (node: MdNode) => {
+      node.children?.forEach((child, i) => {
+        if (child.type !== "inlineMath") return walk(child);
+        const start = child.position?.start.offset;
+        const end = child.position?.end.offset;
+        if (start === undefined || end === undefined) return;
+        const written = source.slice(start, end);
+        // Only the single-dollar form: `$$x$$` written inline is meant as math.
+        if (written.startsWith("$$")) return;
+        const inner = written.slice(1, -1);
+        const ok = inner.length > 0 && !/^\s/.test(inner) && !/\s$/.test(inner) && !/^\d/.test(source.slice(end, end + 1));
+        if (!ok) node.children![i] = { type: "text", value: written };
+      });
+    };
+    walk(tree);
+  };
+}
+type MathPlugins = { remark: PluggableList; rehype: PluggableList };
+let mathPlugins: Promise<MathPlugins> | undefined;
+
+/**
+ * Math as GitHub writes it (`$x$`, `$$ … $$`, ```math), drawn by KaTeX (MIT). KaTeX, its fonts and
+ * its styles load only for a document that may hold math. KaTeX never runs commands that reach out
+ * (`trust` stays off), and a formula it cannot read shows as its source in the error colour.
+ */
+function loadMath(): Promise<MathPlugins> {
+  mathPlugins ??= Promise.all([import("remark-math"), import("rehype-katex"), import("katex/dist/katex.min.css")]).then(([math, katex]) => ({
+    remark: [math.default, remarkStrictInlineMath],
+    rehype: [[katex.default, { throwOnError: false, strict: "ignore", trust: false, output: "htmlAndMathml" }]],
+  }));
+  return mathPlugins;
+}
+
+function useMathPlugins(text: string): MathPlugins | undefined {
+  const wanted = mayHaveMath(text);
+  const [plugins, setPlugins] = useState<MathPlugins | undefined>(undefined);
+  useEffect(() => {
+    if (!wanted || plugins) return;
+    let live = true;
+    loadMath()
+      .then((p) => {
+        if (live) setPlugins(p);
+      })
+      .catch(() => undefined); // Without KaTeX the formulas stay as their source text.
+    return () => {
+      live = false;
+    };
+  }, [wanted, plugins]);
+  return wanted ? plugins : undefined;
+}
+
+/**
+ * Markdown as GitHub draws it: tables, task lists, strikethrough, autolinks (remark-gfm), Mermaid
+ * diagrams in ```mermaid blocks and math. Raw HTML is not rendered.
+ */
 export function MarkdownView({ text }: { text: string }) {
+  const math = useMathPlugins(text);
   return (
     <div className="markdown preview file-markdown" dir="auto">
-      <Markdown remarkPlugins={[[remarkGfm, { singleTilde: false }]]} components={components}>
+      <Markdown
+        remarkPlugins={[[remarkGfm, { singleTilde: false }], ...(math?.remark ?? [])]}
+        rehypePlugins={math?.rehype ?? []}
+        components={components}
+      >
         {text}
       </Markdown>
     </div>

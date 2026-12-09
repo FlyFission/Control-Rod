@@ -33,6 +33,7 @@ import { strictBase64 } from "./base64.js";
 import { captureLimits } from "./schemas.js";
 import { bindCheckout } from "./repos.js";
 import { type PublishResult, publishCheckout, readPullRequestHead } from "./repo-publish.js";
+import { environmentSecrets, maskSecrets, maskSecretsDeep } from "./secret-mask.js";
 import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
 import { CHANGE_PATCH, changePatches, changedRepoFiles, joinPatches, patchFiles } from "./change-files.js";
@@ -2423,8 +2424,8 @@ export function cutLogLine(line: string, max = MAX_RUN_LOG_LINE_BYTES): string {
   return bytes.subarray(0, end).toString("utf8");
 }
 
-async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown): Promise<number | undefined> {
-  raw = withoutNul(raw);
+async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown, known?: string[]): Promise<number | undefined> {
+  raw = maskSecretsDeep(withoutNul(raw), { known });
   if (!Array.isArray(raw)) throw new Refusal(400, "invalid", "events must be a list");
   if (raw.length > 500) throw new Refusal(400, "too-many-lines", "Send at most 500 events per batch");
   for (const e of raw) validate(cfg, "NormalizedEvent.json", e);
@@ -2822,7 +2823,10 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
       }
     }
     validate(cfg, "Run.json", body);
-    const maxSeq = events !== undefined ? await recordRunEvents(c, cfg, row, events, eventsFrom) : undefined;
+    // Secrets an agent printed are hidden before anything is stored, so no screen, export or
+    // pull request body built from the log can show them (change record secret-guard).
+    const known = environmentSecrets();
+    const maxSeq = events !== undefined ? await recordRunEvents(c, cfg, row, events, eventsFrom, known) : undefined;
     // A heartbeat with no lines leaves the log alone: it is not rewritten, so a long log costs nothing per beat.
     if (lines.length > 0) {
       // Bounded by lines and by bytes: past either, the oldest lines go and the first line says so (review API-10).
@@ -2845,7 +2849,7 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
           end as log
         ) x where runs.id = $1`, [
         runId,
-        lines.map((l) => cutLogLine(withoutNul(l))),
+        lines.map((l) => cutLogLine(maskSecrets(withoutNul(l), { known }))),
         MAX_RUN_LOG_LINES,
         LOG_TRIMMED,
         LOG_TRIMMED_PREFIX,
@@ -4664,7 +4668,8 @@ export async function runtimeStatus(db: Db, orgId: string): Promise<{ reported_a
 /** Outcomes after which this revision never tries again. A failed attempt may be retried. */
 // "not-github" is tried again when the server starts: a card on a local clone whose origin is on
 // GitHub was refused this way before its origin was read, and the check costs one git call.
-const PR_FINAL = new Set(["no-changes", "lane", "shared", "changed", "no-checkout"]);
+// "secret": the same accepted work would hold the same secret, so trying again cannot help.
+const PR_FINAL = new Set(["no-changes", "lane", "shared", "changed", "no-checkout", "secret"]);
 /** When this server started: a claim made before it cannot belong to an attempt that is still running. */
 const STARTED_AT = Date.now();
 

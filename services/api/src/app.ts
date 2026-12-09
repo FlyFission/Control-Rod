@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { environmentSecrets, maskSecrets } from "./secret-mask.js";
 import { passkeysOn } from "./passkeys.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -774,7 +775,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const { etag, lines } = await runLogRead(db, caller.orgId, req.params.id, req.params.runId, asked.tags);
     reply.header("etag", etag);
     if (lines === null || asked.any) return reply.code(304).send();
-    return { lines };
+    // Logs are masked as they arrive; masking again on the way out covers logs stored before that.
+    const known = environmentSecrets();
+    return { lines: lines.map((l) => maskSecrets(l, { known })) };
   });
 
   interface DecisionBody {

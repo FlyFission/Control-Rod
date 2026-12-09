@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getOriginRemoteUrl, gh, git } from "./repo-git.js";
+import { environmentSecrets, findSecrets, secretFileName } from "./secret-mask.js";
 import {
   SAFE_OWNER_REPO,
   assertValidBranch,
@@ -74,7 +75,7 @@ export async function findVerifiedPullRequest(owner: string, repo: string, branc
 
 export type PublishResult =
   | { opened: true; url: string; branch: string; head: string; reused: boolean }
-  | { opened: false; reason: "not-github" | "no-changes" | "failed" | "lane"; detail: string };
+  | { opened: false; reason: "not-github" | "no-changes" | "failed" | "lane" | "secret"; detail: string };
 
 /** What goes out: exactly the accepted work, built from recorded inputs, never from the live tree. */
 interface PublishInput {
@@ -165,6 +166,9 @@ export async function publishCheckout(input: PublishInput, testing: { pushUrl?: 
     // read NUL-separated, never as quoted text.
     const touched = await git(["diff-tree", "-r", "-z", "--no-renames", "--name-only", input.boundHead, tree], opts);
     if (touched.split("\0").some((l) => RUN_DIR_PATH.test(l))) return { opened: false, reason: "failed", detail: "The accepted patch touches a .controlrod-run-* folder; nothing was pushed." };
+    // Nothing that holds a secret may leave: a file named like one, or added text with one in it.
+    const secret = await secretInChange(input.boundHead, tree, opts);
+    if (secret) return { opened: false, reason: "secret", detail: secret };
     // A fixed identity and the accept time make the commit depend only on what was accepted.
     const date = `${Math.floor(when.getTime() / 1000)} +0000`;
     const who = {
@@ -230,6 +234,28 @@ export async function publishCheckout(input: PublishInput, testing: { pushUrl?: 
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+/** The words that end every secret refusal: what is safe, and what the person can do. */
+const SECRET_NEXT = "Nothing was pushed, and the work is still on the card's local branch. Take it out, or open the pull request yourself if it is safe to share.";
+
+/**
+ * Why this change must not be pushed, or null. Looks only at files the change adds or edits
+ * (removing a secret file is fine), and at the lines it adds. Paths are read NUL-separated. The
+ * secret itself is never repeated in the answer, only its kind and where it is.
+ */
+async function secretInChange(from: string, to: string, opts: Parameters<typeof git>[1]): Promise<string | null> {
+  const changed = (await git(["diff-tree", "-r", "-z", "--no-renames", "--diff-filter=AM", "--name-only", from, to], opts)).split("\0").filter(Boolean);
+  const named = changed.find((p) => secretFileName(p));
+  if (named) return `${named} is a kind of file that usually holds passwords or keys. ${SECRET_NEXT}`;
+  const known = environmentSecrets();
+  for (const path of changed) {
+    const diff = await git(["diff-tree", "-p", "-U0", "--no-renames", "--no-color", "--no-ext-diff", from, to, "--", path], opts);
+    const added = diff.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1)).join("\n");
+    const found = findSecrets(added, { known })[0];
+    if (found) return `${path} has ${found.kind} in it. ${SECRET_NEXT}`;
+  }
+  return null;
 }
 
 function mkdtempSyncSafe(): string {

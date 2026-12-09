@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -261,5 +261,62 @@ describe("the pull request's description", () => {
     expect(text).toContain("**Add x** (WP-1 r0)");
     expect(text).toContain("- x is 1");
     expect(text).toContain("Blind check: **pass** by codex (gpt-5), 0 findings.");
+  });
+});
+
+/** Nothing that holds a secret leaves the machine (change record secret-guard). Tokens are built from parts. */
+describe("publishCheckout refuses to push secrets", () => {
+  const addNew = (name: string, text: string) => {
+    mkdirSync(join(worktree, name, ".."), { recursive: true });
+    writeFileSync(join(worktree, name), text);
+    g(worktree, "add", "-N", name);
+  };
+
+  it.each([".env", "api/.env.production", "deploy/id_ed25519", "certs/server.key"])("refuses %s by its name and pushes nothing", async (name) => {
+    addNew(name, "harmless\n");
+    const r = await publishCheckout(accepted(), t());
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining(name) });
+    expect(remoteBranches()).toBe("");
+  });
+
+  it("lets an example file through", async () => {
+    addNew(".env.example", "API_KEY=\n");
+    expect(await publishCheckout(accepted(), t())).toMatchObject({ opened: true });
+  });
+
+  it("refuses an added line holding a token or a private key, naming the kind and file but never the secret", async () => {
+    const token = "ghp_" + "Zx81".repeat(9);
+    writeFileSync(join(worktree, "README.md"), `# app\nuse ${token}\n`);
+    const r = await publishCheckout(accepted(), t());
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("README.md has a GitHub token") });
+    expect((r as { detail: string }).detail).not.toContain(token);
+    expect(remoteBranches()).toBe("");
+    writeFileSync(join(worktree, "README.md"), "# app\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----\n");
+    expect(await publishCheckout(accepted(), t())).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("a private key") });
+  });
+
+  it("refuses this computer's own secret values, such as the GitHub sign-in", async () => {
+    const saved = process.env.MY_DEPLOY_TOKEN;
+    process.env.MY_DEPLOY_TOKEN = "plainvalue-from-this-machine-77";
+    writeFileSync(join(worktree, "README.md"), "# app\nkey plainvalue-from-this-machine-77\n");
+    const r = await publishCheckout(accepted(), t()).finally(() => { if (saved === undefined) delete process.env.MY_DEPLOY_TOKEN; else process.env.MY_DEPLOY_TOKEN = saved; });
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("environment") });
+  });
+
+  it("lets a change that removes a secret file, or a token that was already there, go out", async () => {
+    const main = join(root, "app");
+    const token = "ghp_" + "Qw12".repeat(9);
+    // Already committed before the card: the change does not add it.
+    writeFileSync(join(main, ".env"), "OLD=1\n");
+    writeFileSync(join(main, "notes.md"), `old ${token}\n`);
+    g(main, "add", ".env", "notes.md");
+    g(main, "commit", "-q", "-m", "history");
+    g(worktree, "reset", "-q", "--hard", g(main, "rev-parse", "HEAD"));
+    const head = g(worktree, "rev-parse", "HEAD");
+    g(worktree, "rm", "-q", "--cached", ".env");
+    rmSync(join(worktree, ".env"));
+    writeFileSync(join(worktree, "notes.md"), `old ${token}\nnew line\n`);
+    const r = await publishCheckout(accepted({ boundHead: head, finalHead: head }), t());
+    expect(r).toMatchObject({ opened: true });
   });
 });

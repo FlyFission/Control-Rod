@@ -73,6 +73,12 @@ describe("packs/software", () => {
     expect(parsed.hosts).toEqual([]);
     expect(parsed.tools).toEqual(expect.arrayContaining(["Read", "Write", "Edit", "Glob", "Grep"]));
 
+    // File and formatting commands are allowed; shells, env, network tools and anything that opens apps are not.
+    const bash = parsed.tools.filter((t) => t.startsWith("Bash(")).map((t) => t.slice(5, -3));
+    expect(bash).toEqual(expect.arrayContaining(["git", "pnpm", "ls", "cat", "mv", "mkdir", "gofmt", "tsc", "vitest", "turbo", "make"]));
+    for (const never of ["env", "printenv", "sh", "bash", "zsh", "sudo", "curl", "wget", "ssh", "open", "osascript"]) expect(bash, never).not.toContain(never);
+    expect(parsed.tools.every((t) => /^(Read|Write|Edit|Glob|Grep|Bash\([a-z0-9]+:\*\))$/.test(t))).toBe(true);
+
     const checkerTools = roleToolText(cfg, { role: "pre-check" }, pkg);
     expect(checkerTools).not.toMatch(/^\s*network\s*:/im);
     expect(readRoleTools(checkerTools).hosts).toEqual([]);

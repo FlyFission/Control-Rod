@@ -9,3 +9,4 @@ Produce the deliverables named in `inputs/PACKAGE.json` into `out/`.
 - If a check cannot be run or a requirement cannot be satisfied from the provided inputs, state it plainly as an open item. Do not paper over missing verification or failing tests.
 - You cannot approve, accept, or release your own work.
 - If findings from a pre-check are provided, address every finding and list each resolution in `out/RESPONSE.md`.
+- A command that starts with an environment variable, such as `CI=1 pnpm test`, is refused, because the command no longer starts with an allowed program. Pass flags instead. If pnpm tries to switch to the version the repository pins, add `--config.manage-package-manager-versions=false` to the pnpm command. For turbo, add `--env-mode=loose`.

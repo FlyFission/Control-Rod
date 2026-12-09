@@ -1,8 +1,17 @@
-# Basis: keep secrets out of run logs and pull requests
+# Quick Risk: keep secrets out of run logs and pull requests
 
-**Change slug:** `secret-guard`
-**Date:** 2026-12-09
-**Status:** Built, for owner review.
+## Selected mode
+
+- **Mode:** Quick
+- **Why this mode:** API-only change in `services/api/src` (no CODEOWNERS path, no contract, no dependency). Publishing gains one more refusal, which only stops work leaving the machine.
+
+---
+
+## Change
+
+- Slug: secret-guard
+- Owner: Ben Huffer (decision owner); built by Claude Code in the project thread "Protect secrets and recover crashed cards"
+- Date: 2026-12-09
 
 ## Need
 
@@ -29,14 +38,54 @@ Before strangers install Control Rod, a secret an agent prints or writes must no
 
 `kernel/`, `policies/`, `spec/`, `.github/`, `tests/redteam/`, `daemon/internal/runner/`: untouched. The daemon's own on-disk outbox keeps raw lines until they are delivered; that stays on the person's machine.
 
-## Exit criteria
+## Exit criteria (detail)
 
 New unit tests for each detector and each false-positive class, publish tests for each refusal and pass case, and run-log tests for storage and read-back pass; API typecheck passes.
 
+
+## Scope
+
+- Affected files: `services/api/src/secret-mask.ts` (new), `services/api/src/work.ts`, `services/api/src/app.ts`, `services/api/src/run-reads.ts`, `services/api/src/repo-publish.ts`, `docs/threat-model.md`, tests `services/api/test/secret-mask.test.ts` (new), `publish-checkout.test.ts`, `run-log-limits.test.ts`, and this record.
+- Not touched: `.github/workflows/`, `policies/`, `tests/redteam/`, `spec/`, `kernel/`, `docs/adr/`, `daemon/internal/runner/`.
+- User-visible behavior changed? yes: secrets show as `[secret hidden]` in run logs and events; a card whose accepted change holds a secret says so instead of opening a pull request.
+- Dependency/model/API/prompt/tool permission changed? no.
+- Release or rollback posture changed? no.
+
+## Quick-mode screen
+
+| Question | Answer |
+|---|---|
+| Consequence if wrong | Over-masking hides a harmless value in a log (readable in the checkout itself); a false refusal keeps one pull request local, with the file named so the person can open it. Under-masking leaves today's behavior. |
+| Reversibility | Instant: revert the commit. |
+| Detectability | High: a test for each rule. |
+| Exposure | The API on every install. |
+| Uncertainty | Low. |
+| Why Quick is enough | No trust surface, contract, dependency or public claim changes. |
+
+## Required proof
+
+- Command/check/eval to run: `npx vitest run test/secret-mask.test.ts test/publish-checkout.test.ts test/run-log-limits.test.ts` in services/api, then the whole API suite; API typecheck (`npx tsc --noEmit -p .`).
+- Expected result: all pass.
+- Evidence link/location: `proof.md`.
+
+## Critical-action self-check
+
+- Exact target: the paths in Scope.
+- Stop condition: any edit outside Scope.
+
+## Escalation check
+
+Move up to Standard if this change touches a trust surface or confinement rules. It does not.
+
+## Exit criteria
+
+- Every path this change touches is named in Scope and none is a CODEOWNERS-gated trust surface.
+- The checks in Required proof pass and are recorded in `proof.md`.
+
 ## Required links
 
-[Basis](basis.md), [verification](verification.md).
+[Proof](proof.md).
 
 ## Source-lineage note
 
-Local engineering evidence using the repository workflow, not a compliance certification. Workflow source map: https://github.com/FlyFission/nuclear-grade-context-engineering/blob/main/docs/00-standards-foundation/source-map.md.
+Original Nuclear-grade template inspired by public ideas on software test documentation, verification, work records, and keeping the approved version under control, mapped in `docs/00-standards-foundation/source-map.md` and `docs/01-field-guide/source-to-concept-crosswalk.md`. No compliance claim is made.

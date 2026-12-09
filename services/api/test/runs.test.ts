@@ -718,6 +718,53 @@ describe("run custody", () => {
   });
 });
 
+/** Picking up after a stopped attempt (change record stopped-attempt). */
+describe("an author attempt after a stopped one", () => {
+  it("is told the stopped attempt's changes are still in its checkout, by name, and the first attempt is not", async () => {
+    const root = mkdtempSync(join(realpathSync(homedir()), "cr-stopped-run-"));
+    const base = join(root, "demo");
+    const path = join(root, ".worktrees", "demo", "topic");
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
+    try {
+      mkdirSync(base);
+      git(base, "init", "-b", "main");
+      writeFileSync(join(base, "app.ts"), "export const a = 1;\n");
+      git(base, "add", "app.ts");
+      git(base, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "Initial commit");
+      mkdirSync(dirname(path), { recursive: true });
+      git(base, "worktree", "add", "-b", "topic", path);
+      const id = await releasedPackage("STOPPED", "general-author", { repo: "demo", branch: "topic", local_path: path, workspace_root: root });
+      const first = (await claim(["fake"], true)) as Job;
+      expect(first.run).toMatchObject({ role: "author", package_id: id });
+      expect(input(first, "BRIEF.md")).not.toContain("Picking up after a stopped attempt");
+      // The agent got partway, then quit.
+      writeFileSync(join(path, "app.ts"), "export const a = 2;\n");
+      mkdirSync(join(path, "src"), { recursive: true });
+      writeFileSync(join(path, "src", "half.ts"), "export const half = true;\n");
+      mkdirSync(join(path, ".controlrod-run-x"), { recursive: true });
+      writeFileSync(join(path, ".controlrod-run-x", "note"), "bookkeeping\n");
+      const failed = await asDaemon(`/runner/runs/${first.run.id}/complete`, { status: "failed", error: "agent quit", failure_kind: "exited", outputs: [] });
+      expect(failed.statusCode, failed.body).toBe(200);
+      await h.admin.query("update runs set status = 'stopped' where package_id = $1 and status = 'queued'", [id]);
+      const rq = await asOwner("POST", `/packages/${id}/runs/${first.run.id}/requeue`);
+      expect(rq.statusCode, rq.body).toBe(201);
+      const second = (await claim(["fake"], true)) as Job;
+      expect(second.run.package_id).toBe(id);
+      const brief = input(second, "BRIEF.md")!;
+      expect(brief).toContain("## Picking up after a stopped attempt");
+      expect(brief).toContain("the agent quit with an error");
+      expect(brief).toContain("- `app.ts`");
+      expect(brief).toContain("- `src/half.ts`");
+      expect(brief).not.toContain(".controlrod-run-x");
+      // Nothing in the checkout was touched.
+      expect(readFileSync(join(path, "app.ts"), "utf8")).toBe("export const a = 2;\n");
+      await asDaemon(`/runner/runs/${second.run.id}/complete`, { status: "failed", error: "test over", outputs: [] });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("an author run with no output", () => {
   it("is recorded as failed with a reason and never advances the package", async () => {
     const id = await releasedPackage("EMPTY");

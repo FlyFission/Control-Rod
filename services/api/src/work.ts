@@ -34,6 +34,7 @@ import { captureLimits } from "./schemas.js";
 import { bindCheckout } from "./repos.js";
 import { type PublishResult, publishCheckout, readPullRequestHead } from "./repo-publish.js";
 import { environmentSecrets, maskSecrets, maskSecretsDeep } from "./secret-mask.js";
+import { leftoverPaths, stoppedAttemptBefore, stoppedAttemptSection } from "./stopped-attempt.js";
 import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
 import { CHANGE_PATCH, changePatches, changedRepoFiles, joinPatches, patchFiles } from "./change-files.js";
@@ -1830,6 +1831,12 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
         [pkg.id, pkg.revision, run.round - 1],
       );
       for (const o of prev.rows[0] ? await outputsOf(c, prev.rows[0].id) : []) inputs.push(file(`previous/${o.name}`, o.bytes));
+    }
+    // An earlier attempt at this round stopped partway: its edits are still in the checkout.
+    const stopped = run.checkout?.path ? await stoppedAttemptBefore(c, run) : null;
+    if (stopped) {
+      const section = stoppedAttemptSection(stopped.why, await leftoverPaths(String(run.checkout.path), String(run.checkout.root ?? "")));
+      if (section) extra.push(section);
     }
     const ret = await c.query<{ body: Json }>(
       "select body from decisions where package_id = $1 and kind = 'return' order by created_at desc limit 1",

@@ -12,29 +12,38 @@ function openedWords(w: NonNullable<PackageView["pull_request"]>["watch"]): stri
   if (w.state === "closed") return `Pull request closed without merging${when}`;
   if (w.conflicts) return `Pull request open, conflicting with its base; nothing merges on its own, resolve the branch yourself${when}`;
   if (w.checks === "failing") return `Pull request open, checks failing${w.failing_checks?.length ? ` (${w.failing_checks.join(", ")})` : ""}${when}`;
+  if (w.changes_requested) return `Pull request open, a reviewer asked for changes${when}`;
   if (w.checks === "pending") return `Pull request open, checks running${when}`;
   if (w.checks === "passing") return `Pull request open, checks passing${when}`;
   return `Pull request open${when}`;
 }
 
+/** What each follow-up fixes, in the person's words. */
+const FIXES = {
+  checks: { start: (id: string) => api.fixChecks(id), label: "Fix the failing checks", done: "A card to fix the checks is on the board." },
+  review: { start: (id: string) => api.fixReview(id), label: "Fix from review comments", done: "A card to answer the review is on the board." },
+} as const;
+
 /**
- * One press: a follow-up card that makes the failing checks pass on this pull request's own branch.
- * It goes through the board like any card; nothing is pushed until it is accepted (change record check-fixup).
+ * One press: a follow-up card that fixes the failing checks, or answers the review, on this pull
+ * request's own branch. It goes through the board like any card; nothing is pushed until it is
+ * accepted (change record check-fixup).
  */
-function FixChecksButton({ packageId }: { packageId: string }) {
+function FixButton({ packageId, kind }: { packageId: string; kind: keyof typeof FIXES }) {
   const qc = useQueryClient();
+  const f = FIXES[kind];
   const fix = useMutation({
-    mutationFn: () => api.fixChecks(packageId),
+    mutationFn: () => f.start(packageId),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["captures"] });
       void qc.invalidateQueries({ queryKey: ["packages"] });
     },
   });
-  if (fix.isSuccess) return <span className="pr-fix small">A card to fix the checks is on the board.</span>;
+  if (fix.isSuccess) return <span className="pr-fix small">{f.done}</span>;
   return (
     <span className="pr-fix">
       <button type="button" className="btn small" disabled={fix.isPending} onClick={() => fix.mutate()}>
-        {fix.isPending ? "Starting the fix…" : "Fix the failing checks"}
+        {fix.isPending ? "Starting the fix…" : f.label}
       </button>
       {fix.isError && <span className="small error"> {fix.error instanceof Error ? fix.error.message : "The fix did not start."}</span>}
     </span>
@@ -58,10 +67,16 @@ export function PullRequestLine({ pr, packageId }: { pr: PackageView["pull_reque
         ) : (
           <span>{text}</span>
         )}
-        {packageId && pr.watch?.state === "open" && pr.watch.checks === "failing" && !pr.watch.conflicts && (
+        {packageId && pr.watch?.state === "open" && !pr.watch.conflicts && pr.watch.checks === "failing" && (
           <>
             {" "}
-            <FixChecksButton packageId={packageId} />
+            <FixButton packageId={packageId} kind="checks" />
+          </>
+        )}
+        {packageId && pr.watch?.state === "open" && !pr.watch.conflicts && pr.watch.checks !== "failing" && pr.watch.changes_requested && (
+          <>
+            {" "}
+            <FixButton packageId={packageId} kind="review" />
           </>
         )}
       </p>

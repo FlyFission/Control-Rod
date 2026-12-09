@@ -137,6 +137,7 @@ export function acceptedLine(pr: PackageView["pull_request"]): NextLine {
   if (w?.state === "closed") return { tone: "ok", text: "Pull request closed" };
   if (w?.conflicts) return { tone: "needs", text: "Pull request conflicts with its base" };
   if (w?.checks === "failing") return { tone: "needs", text: failingWords(w.failing_checks) };
+  if (w?.changes_requested) return { tone: "needs", text: "A reviewer asked for changes" };
   if (w?.checks === "pending") return { tone: "wait", text: "Checks running on the pull request" };
   if (w) return { tone: "needs", text: "Pull request ready for you to merge" };
   return { tone: "ok", text: "Accepted" };

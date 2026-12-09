@@ -16,11 +16,12 @@ Accepted cards open a draft pull request, and the card now says when its checks 
 3. It makes a worktree on a new local branch from `origin/<pull request branch>`, checks it starts at exactly the pull request's head, and creates the follow-up capture bound to it. The event `package.fixup-started` on the original card records the pull request, its branch and the head.
 4. `work.ts` publishClaimed: when the accepted card is a fix-up, the publisher runs in update mode on the recorded branch. It refuses if the card's checkout did not start at the recorded head.
 5. `repo-publish.ts` update mode: builds the same one commit as always. It pushes only if the remote branch is the recorded head, using `--force-with-lease=<branch>:<head>` so a concurrent push loses the race safely. A retry where the remote already equals the fix commit is recorded as done. It then confirms through gh that the pull request is from this repository, names this branch and ends at the fix's commit.
+7. Review comments (step 5 of the plan, a second PR under this record): pr-watch reads GitHub's fixed review decision word; on `CHANGES_REQUESTED` the pull request line offers "Fix from review comments". `POST /packages/{id}/fix-review` reads the pull request's reviews and inline comments since the last review fix. It keeps only authors whose repository permission is admin, maintain or write, never bots, the newest 20, each clipped to 2,000 characters, and attaches them as `review-comments.txt` under a banner. At most three review fixes per pull request.
 6. Route `POST /packages/{id}/fix-checks` (spec op `fixChecks`, additive), command `package.fixup` in the catalog, and a "Fix the failing checks" button on the pull request line.
 
 ## Out of scope
 
-Merge conflicts (fixing them needs a merge commit, which the one-commit publisher does not build). Review comments (step 5). Starting a fix without a press. Pull requests Control Rod did not open. Logs from checks outside GitHub Actions for this repository (named, not read).
+Replying to or resolving review threads on GitHub. Merge conflicts (fixing them needs a merge commit, which the one-commit publisher does not build). Starting a fix without a press. Pull requests Control Rod did not open. Logs from checks outside GitHub Actions for this repository (named, not read).
 
 ## Required links
 

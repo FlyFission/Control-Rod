@@ -381,6 +381,8 @@ model PullRequestWatch {
   conflicts?: boolean;
   /** The names of the checks that failed, at most five, as GitHub lists them. Shown to the person only; never given to an agent. */
   failing_checks?: string[];
+  /** true when a reviewer asked for changes on the open pull request (GitHub's review decision). No review text is read for this. */
+  changes_requested?: boolean;
   read_at: utcDateTime;
 }
 
@@ -591,6 +593,18 @@ namespace Packages {
   @route("/{id}/fix-checks")
   @post
   op fixChecks(@path id: string): {
+    @statusCode _: 201;
+    @body result: { card_id: string };
+  } | Refused;
+
+  /**
+   * Starts a follow-up card that answers the review comments on an accepted card's pull request, on
+   * that pull request's own branch. Only comments from people with write access, never bots, at most
+   * three rounds per pull request.
+   */
+  @route("/{id}/fix-review")
+  @post
+  op fixReview(@path id: string): {
     @statusCode _: 201;
     @body result: { card_id: string };
   } | Refused;

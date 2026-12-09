@@ -96,6 +96,8 @@ export const REASONS: Record<string, Reason> = {
   "checks-not-failing": r("GitHub shows no failing check on the pull request now.", "Reload the card; if checks are still running, wait for them."),
   "github-unreadable": r("GitHub did not answer with the pull request's current commit.", "Check the GitHub sign-in with gh auth status, then press again."),
   "fix-already-started": r("A card fixing this pull request's current failure is already on the board.", "Open that card instead of starting another."),
+  "review-rounds-used": r("This pull request has had three review fixes from Control Rod already.", "Take the remaining comments yourself on GitHub."),
+  "no-review-comments": r("No new review comments from people who can write to the repository.", "Wait for a review, or write the change you want as a new card."),
   "branch-moved": r("The pull request's branch changed while the fix was being set up.", "Press again to start from the new commit."),
   "not-found": r("Nothing by that id exists here.", "Check the id, or reload to see what exists now."),
   "reference-missing": r("Something this refers to does not exist in your organization.", "Create or choose an existing record to refer to."),

@@ -6,7 +6,7 @@ import { PullRequestLine } from "./PullRequestLine.js";
 
 /** The pull request line in words (change record pr-watch). */
 const url = "https://github.com/o/r/pull/1";
-const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none"; conflicts?: boolean; failing_checks?: string[] }) => ({
+const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none"; conflicts?: boolean; failing_checks?: string[]; changes_requested?: boolean }) => ({
   state: "opened" as const, url, at: "2026-11-28T01:00:00Z",
   ...(watch ? { watch: { ...watch, read_at: "2026-11-28T02:00:00Z" } } : {}),
 });
@@ -68,6 +68,19 @@ describe("PullRequestLine", () => {
       }
       rerender(withQuery(<PullRequestLine pr={opened({ state: "open", checks: "failing" })} />));
       expect(screen.queryByRole("button")).toBeNull();
+    });
+
+    it("offers a review fix when a reviewer asked for changes and the checks are not failing", async () => {
+      const spy = vi.spyOn(api, "fixReview").mockResolvedValue({ card_id: "C-8" });
+      const { rerender } = render(withQuery(<PullRequestLine pr={opened({ state: "open", checks: "passing", changes_requested: true })} packageId="WP-1" />));
+      expect(screen.getByRole("status").textContent).toMatch(/^Pull request open, a reviewer asked for changes/);
+      fireEvent.click(screen.getByRole("button", { name: "Fix from review comments" }));
+      expect(await screen.findByText("A card to answer the review is on the board.")).toBeTruthy();
+      expect(spy).toHaveBeenCalledWith("WP-1");
+      spy.mockRestore();
+      // Failing checks come first: one button at a time.
+      rerender(withQuery(<PullRequestLine pr={opened({ state: "open", checks: "failing", changes_requested: true })} packageId="WP-2" />));
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Fix the failing checks"]);
     });
 
     it("starts the follow-up card and says where it went", async () => {

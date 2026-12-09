@@ -20,12 +20,12 @@ export const WATCH_WAIT_MS = 2_000;
 const FAILED = new Set(["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"]);
 const PASSED = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 
-/** gh's JSON for `pr view --json state,statusCheckRollup,mergeable`, mapped to fixed words; null if it is not that. */
+/** gh's JSON for `pr view --json state,statusCheckRollup,mergeable,reviewDecision`, mapped to fixed words; null if it is not that. */
 export function watchFromFacts(json: string, readAt: Date): PullRequestWatch | null {
   let facts: unknown;
   try { facts = JSON.parse(json); } catch { return null; }
   if (typeof facts !== "object" || facts === null) return null;
-  const { state, statusCheckRollup, mergeable } = facts as { state?: unknown; statusCheckRollup?: unknown; mergeable?: unknown };
+  const { state, statusCheckRollup, mergeable, reviewDecision } = facts as { state?: unknown; statusCheckRollup?: unknown; mergeable?: unknown; reviewDecision?: unknown };
   const pr = state === "OPEN" ? "open" : state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : null;
   if (!pr) return null;
   const checks = Array.isArray(statusCheckRollup) ? statusCheckRollup : [];
@@ -46,11 +46,14 @@ export function watchFromFacts(json: string, readAt: Date): PullRequestWatch | n
   // A conflict is GitHub's own word, read only while the request is open; unknown (null while it
   // computes) says nothing and is never shown.
   const conflicting = pr === "open" && mergeable === "CONFLICTING";
+  // GitHub's review decision is a fixed word; no review text is read here.
+  const changesRequested = pr === "open" && reviewDecision === "CHANGES_REQUESTED";
   return {
     state: pr,
     checks: failing ? "failing" : pending ? "pending" : checks.length ? "passing" : "none",
     ...(conflicting ? { conflicts: true } : {}),
     ...(failed.length ? { failing_checks: failed } : {}),
+    ...(changesRequested ? { changes_requested: true } : {}),
     read_at: readAt.toISOString(),
   };
 }

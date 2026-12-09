@@ -9,8 +9,15 @@
 //   - A check runs when the daemon starts or when the person runs `controlrod agents`, never on
 //     a timer.
 //   - Nothing is installed without the person's yes. The exact command is shown before it runs.
-//   - Only a CLI installed by npm, from the package this catalog names, gets a command; anything
-//     else is reported with its path and left to the tool that installed it.
+//   - Only a CLI installed by npm, from the package this catalog names, gets an npm command
+//     (Status.Command). Any other copy of an agent that has an updater of its own (Agent.SelfUpdate:
+//     `claude update`, `codex update`) is offered that updater, as the resolved path followed by
+//     the fixed arguments (Status.SelfUpdate). The agent updates the copy it belongs to, so no
+//     second copy is left. Any other agent is reported with its path and left to the tool that
+//     installed it. Neither command is built from anything the registry says except a strict
+//     version (the npm one), and only the npm one carries it.
+//   - No command text crosses the wire: the daemon reports only whether npm's command applies, and
+//     Status.Command stays nil for everything that is not the npm command.
 //   - The latest version is checked against a strict version pattern before it reaches a command.
 package agentupdate
 
@@ -37,16 +44,24 @@ type Agent struct {
 	Name    string
 	Binary  string
 	Package string
+	// SelfUpdate is the arguments of the agent's own update subcommand, run on the resolved
+	// executable. Nil when the agent has none.
+	SelfUpdate []string
 }
 
 // Catalog lists the built-in agents, in the order Control Rod shows them.
 var Catalog = []Agent{
-	{ID: "claude", Name: "Claude Code", Binary: "claude", Package: "@anthropic-ai/claude-code"},
-	{ID: "codex", Name: "Codex CLI", Binary: "codex", Package: "@openai/codex"},
+	{ID: "claude", Name: "Claude Code", Binary: "claude", Package: "@anthropic-ai/claude-code", SelfUpdate: []string{"update"}},
+	{ID: "codex", Name: "Codex CLI", Binary: "codex", Package: "@openai/codex", SelfUpdate: []string{"update"}},
 	{ID: "agy", Name: "Antigravity CLI", Binary: "agy"},
 	{ID: "opencode", Name: "OpenCode", Binary: "opencode", Package: "opencode-ai"},
 	{ID: "grok", Name: "Grok CLI", Binary: "grok", Package: "@xai-official/grok"},
 }
+
+// OutsideNpmNote begins every note that says an agent was found outside npm's global folder. The
+// web card keys on it: it offers an agent's own updater only for an entry whose note starts with
+// this text, so a row kept from an earlier check (R-12) without that finding offers no command.
+const OutsideNpmNote = "installed outside npm ("
 
 // Status is what a check found for one installed agent.
 type Status struct {
@@ -55,8 +70,12 @@ type Status struct {
 	Installed string   // version from `<binary> --version`, empty if it did not answer
 	Latest    string   // latest published version, empty if unknown
 	Command   []string // the command that installs Latest; nil when Control Rod will not run one
-	Note      string   // why there is no command, or why the check is incomplete
-	Stamp     string   // what the executable on PATH was when the version was read; see Stamp
+	// SelfUpdate is the agent's own updater: the resolved executable followed by the agent's
+	// SelfUpdate arguments. Set only with a Latest, for a copy that is not npm's global one, of an
+	// agent that has one. Command is nil then.
+	SelfUpdate []string
+	Note       string // why there is no command, or why the check is incomplete
+	Stamp      string // what the executable on PATH was when the version was read; see Stamp
 }
 
 // Outdated reports whether a newer version is published than the one installed.
@@ -260,8 +279,11 @@ func Check(ctx context.Context, env Env, agents []Agent) []Status {
 		}
 		if st.Latest != "" && npmGlobal(p, npmRoot, a.Package) {
 			st.Command = []string{"npm", "install", "--global", a.Package + "@" + st.Latest}
+		} else if st.Latest != "" && a.SelfUpdate != nil {
+			st.SelfUpdate = append([]string{p}, a.SelfUpdate...)
+			st.Note = OutsideNpmNote + p + ")"
 		} else if st.Latest != "" {
-			st.Note = fmt.Sprintf("installed outside npm (%s); update it with the tool you installed it with", p)
+			st.Note = fmt.Sprintf(OutsideNpmNote+"%s); update it with the tool you installed it with", p)
 		}
 		out = append(out, st)
 	}

@@ -325,3 +325,76 @@ func TestCheckStampsTheProbedPath(t *testing.T) {
 		t.Fatalf("lookups %d, stamped %v, status %#v", calls, stamped, sts)
 	}
 }
+
+// An agent with its own updater, installed outside npm's global folder, is offered that updater:
+// no npm command, no command text on Status.Command (the daemon reports only npm_global).
+func TestCheckOffersTheAgentsOwnUpdaterOutsideNpm(t *testing.T) {
+	codex := "/Users/u/.codex/packages/standalone/releases/0.172.0/codex"
+	grok := "/opt/homebrew/bin/grok"
+	npmCodex := "/usr/lib/node_modules/@openai/codex/bin/codex.js"
+	env := fakeEnv(
+		map[string]string{"codex": codex, "grok": grok, "agy": "/usr/local/bin/agy"},
+		map[string]string{codex: "codex-cli 0.172.0", grok: "grok 1.0.77", "/usr/local/bin/agy": "0.4.1"},
+		map[string]string{"@openai/codex": "0.175.0", "@xai-official/grok": "1.0.92"},
+	)
+	by := map[string]Status{}
+	for _, s := range Check(context.Background(), env, Catalog) {
+		by[s.Agent.ID] = s
+	}
+	c := by["codex"]
+	if c.Command != nil || strings.Join(c.SelfUpdate, " ") != codex+" update" {
+		t.Fatalf("codex outside npm: %+v", c)
+	}
+	if !strings.Contains(c.Note, "installed outside npm ("+codex+")") || c.Note != OutsideNpmNote+codex+")" {
+		t.Fatalf("note: %q", c.Note)
+	}
+	if g := by["grok"]; g.Command != nil || g.SelfUpdate != nil || !strings.HasPrefix(g.Note, OutsideNpmNote) || !strings.Contains(g.Note, "update it with the tool you installed it with") {
+		t.Fatalf("grok has no updater of its own: %+v", g)
+	}
+	if a := by["agy"]; a.Command != nil || a.SelfUpdate != nil {
+		t.Fatalf("agy: %+v", a)
+	}
+	// npm's global copy keeps the npm command and no self-update.
+	env = fakeEnv(map[string]string{"codex": npmCodex}, map[string]string{npmCodex: "0.172.0"}, map[string]string{"@openai/codex": "0.175.0"})
+	n := Check(context.Background(), env, Catalog)[0]
+	if n.SelfUpdate != nil || strings.Join(n.Command, " ") != "npm install --global @openai/codex@0.175.0" {
+		t.Fatalf("npm copy: %+v", n)
+	}
+	// No latest version, no command of either kind.
+	env = fakeEnv(map[string]string{"codex": codex}, map[string]string{codex: "0.172.0"}, nil)
+	if o := Check(context.Background(), env, Catalog)[0]; o.SelfUpdate != nil || o.Command != nil {
+		t.Fatalf("offline: %+v", o)
+	}
+}
+
+// A self-update status passes the recheck without npm, and fails when the executable changed or
+// the installed version is no longer older.
+func TestRecheckAcceptsASelfUpdateStatusWithoutNpm(t *testing.T) {
+	codex := "/Users/u/.codex/packages/standalone/releases/0.172.0/codex"
+	env := fakeEnv(map[string]string{"codex": codex}, map[string]string{codex: "codex-cli 0.172.0"}, nil)
+	env.NpmRoot = func(context.Context) (string, error) {
+		t.Error("npm must not be consulted for a self-update status")
+		return "", errors.New("no npm")
+	}
+	s := Status{Agent: Catalog[1], Path: codex, Installed: "0.172.0", Latest: "0.175.0", SelfUpdate: []string{codex, "update"}}
+	if v, why := Recheck(context.Background(), env, s); why != "" || v != "0.172.0" {
+		t.Fatalf("recheck: %q %q", v, why)
+	}
+	s.Latest = "0.172.0"
+	if _, why := Recheck(context.Background(), env, s); why == "" {
+		t.Error("an installed version that is not older must be refused")
+	}
+	s.Latest, s.Path = "0.175.0", "/elsewhere/codex"
+	if _, why := Recheck(context.Background(), env, s); why == "" {
+		t.Error("a different executable must be refused")
+	}
+}
+
+func TestCheckOffersClaudeItsOwnUpdaterOutsideNpm(t *testing.T) {
+	p := "/Users/u/.local/bin/claude"
+	env := fakeEnv(map[string]string{"claude": p}, map[string]string{p: "2.1.300 (Claude Code)"}, map[string]string{"@anthropic-ai/claude-code": "2.1.330"})
+	s := Check(context.Background(), env, Catalog)[0]
+	if s.Command != nil || strings.Join(s.SelfUpdate, " ") != p+" update" || s.Note != OutsideNpmNote+p+")" {
+		t.Fatalf("claude: %+v", s)
+	}
+}

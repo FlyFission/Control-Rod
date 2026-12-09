@@ -19,6 +19,8 @@ writeFileSync(join(folder, ".git", "config"), "[core]\n");
 writeFileSync(join(folder, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0]));
 writeFileSync(join(folder, "big.txt"), "x".repeat(FOLDER_FILE_MAX + 10));
 writeFileSync(join(outside, "secret.txt"), "not yours\n");
+writeFileSync(join(folder, "..notes.txt"), "dots in the name\n");
+writeFileSync(join(folder, "terraform.tfstate"), "{}\n");
 symlinkSync(join(outside, "secret.txt"), join(folder, "link-out.txt"));
 symlinkSync(join(folder, "src", "app.ts"), join(folder, "link-in.ts"));
 symlinkSync(outside, join(folder, "dir-out"));
@@ -41,6 +43,10 @@ describe("readFolderFile", () => {
     expect(readFolderFile(folder, "./src/../src/app.ts").path).toBe("src/app.ts");
   });
 
+  it("reads a file whose name starts with two dots", () => {
+    expect(readFolderFile(folder, "..notes.txt").content).toBe("dots in the name\n");
+  });
+
   it("follows a link that stays inside the folder", () => {
     expect(readFolderFile(folder, "link-in.ts").path).toBe("src/app.ts");
   });
@@ -58,6 +64,7 @@ describe("readFolderFile", () => {
     expect(refused(".env")).toBe("secret-file");
     expect(refused("server.pem")).toBe("secret-file");
     expect(refused(".git/config")).toBe("secret-file");
+    expect(refused("terraform.tfstate")).toBe("secret-file");
   });
 
   it("refuses folders, binary files and bad paths", () => {

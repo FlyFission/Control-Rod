@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ClippedText, SHOW_CHARS } from "./ClippedText.js";
 import { CloseX } from "./CloseX.js";
 import { backdropClose } from "../lib/dismiss.js";
@@ -58,10 +58,10 @@ export const LOG_TAIL_WINDOW = 500;
  * panel a file:line opens that file from the card's folder over the log, at that line. A very long
  * line keeps its Show all button and stays plain.
  */
-export function LogLine({ text, packageId, i }: { text: string; packageId?: string | undefined; i: number }) {
+export const LogLine = memo(function LogLine({ text, packageId, i }: { text: string; packageId?: string | undefined; i: number }) {
   const openScreen = usePanelScreen();
+  const parts = useMemo(() => logParts(text), [text]);
   if (text.length > SHOW_CHARS) return <ClippedText text={text} what={`of line ${i + 1}`} />;
-  const parts = logParts(text);
   if (parts.length === 1 && parts[0]!.kind === "text") return <>{text}</>;
   return (
     <>
@@ -90,7 +90,7 @@ export function LogLine({ text, packageId, i }: { text: string; packageId?: stri
       })}
     </>
   );
-}
+});
 
 /** The log itself, for the modal and for the side panel. */
 export function LogBody({ title, summary, lines, live = false, packageId }: { title: string; summary: React.ReactNode; lines: readonly string[]; live?: boolean; packageId?: string }) {

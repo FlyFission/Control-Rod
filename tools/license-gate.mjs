@@ -18,7 +18,7 @@ const violations = [];
 for (const [license, packages] of Object.entries(byLicense)) {
   if (!expressionAllowed(license, allowed)) {
     for (const pkg of packages) {
-      if (license === "Unknown" && (pkg.versions ?? []).every((v) => readByHand.has(`${pkg.name}@${v}`))) continue;
+      if (license === "Unknown" && (pkg.versions?.length ?? 0) > 0 && pkg.versions.every((v) => readByHand.has(`${pkg.name}@${v}`))) continue;
       violations.push(`${pkg.name}@${pkg.versions?.join(",") ?? "?"}: ${license}`);
     }
   }

@@ -14,7 +14,12 @@ const TEXT_EXT = new Set(["md", "markdown", "mdx", "txt", "json", "jsonc", "csv"
 
 const URL_RE = /https?:\/\/[^\s"'<>`\\\])}]+/g;
 // A path with a dot extension, then :line and an optional :column. A leading drive letter is allowed.
-const FILE_RE = /(?<![\w/.\\-])((?:[A-Za-z]:)?[\w./\\@+~-]*?[\w@+~-]+\.([A-Za-z][A-Za-z0-9]{0,9})):(\d{1,7})(?::(\d{1,5}))?(?![\w/])/g;
+// Name runs are separated by one "/", "\\" or "." each, and a match starts only where a name run
+// starts, so a long run with no colon fails in one pass instead of backtracking.
+const FILE_RE = /(?<![\w/.\\@+~-])((?:[A-Za-z]:)?[/\\]?(?:[\w@+~-]+[./\\])*?[\w@+~-]+\.([A-Za-z][A-Za-z0-9]{0,9})):(\d{1,7})(?::(\d{1,5}))?(?![\w/])/g;
+
+/** Lines longer than this are left plain: a log's long lines are encoded data, not places. */
+export const LINK_MAX_CHARS = 2000;
 
 /** Punctuation that ends a sentence around an address, not part of it. */
 function trimUrl(u: string): string {
@@ -33,6 +38,7 @@ function looksLikeFile(path: string, ext: string): boolean {
 
 /** Splits a line into text and pressable parts, in order. Text is never altered. */
 export function logParts(line: string): LogPart[] {
+  if (line.length > LINK_MAX_CHARS || !/https?:\/\/|:\d/.test(line)) return [{ kind: "text", text: line }];
   type Hit = { start: number; end: number; part: LogPart };
   const hits: Hit[] = [];
   for (const m of line.matchAll(URL_RE)) {

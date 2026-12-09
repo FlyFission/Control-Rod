@@ -22,7 +22,7 @@ import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScramm
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
 import { bindingSentence } from "./binding.js";
-import { FOCUS_WRITING, RULES, briefHeader, composeBrief, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
+import { FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
 import { detectRepoCommands, repoCommandsSection } from "./repo-commands.js";
 import { type NuclearPack, loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
 import { type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
@@ -1831,6 +1831,16 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
         [pkg.id, pkg.revision, run.round - 1],
       );
       for (const o of prev.rows[0] ? await outputsOf(c, prev.rows[0].id) : []) inputs.push(file(`previous/${o.name}`, o.bytes));
+    } else if (pkg.revision > 0) {
+      // Sent back: the first round of a new revision builds on the last revision's delivered work
+      // instead of starting over. Only files the author delivered are carried; nothing about the checkout moves.
+      const last = await c.query<{ id: string }>(
+        "select id from runs where package_id = $1 and package_revision < $2 and role = 'author' and status = 'succeeded' order by package_revision desc, created_at desc, id desc limit 1",
+        [pkg.id, pkg.revision],
+      );
+      const carried = last.rows[0] ? await outputsOf(c, last.rows[0].id) : [];
+      for (const o of carried) inputs.push(file(`previous/${o.name}`, o.bytes));
+      if (carried.length) extra.push(LAST_ATTEMPT_SECTION);
     }
     // An earlier attempt at this round stopped partway: its edits are still in the checkout.
     const stopped = run.checkout?.path ? await stoppedAttemptBefore(c, run) : null;

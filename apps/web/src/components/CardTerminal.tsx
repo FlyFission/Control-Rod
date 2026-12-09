@@ -420,6 +420,10 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         <Switch label="View" kind="tabs" panelId={panels} value={pane} options={PANES} onChange={choose} />
         {!inShell ? (
           <span className="ct-top-fill" />
+        ) : searching ? (
+          // Search takes the pinned line's place in the top row, so it never covers the screen (the end of
+          // a long prompt sat under it) and never resizes the terminal under a running program.
+          <SearchBar onFind={searchRef} onClose={() => { searchRef.current?.clear(); setSearching(false); focusRef.current(); }} />
         ) : pinShown && last ? (
           <button type="button" className="ct-pin mono" title={`Last thing you sent, ${ago(last.at)}. Click to type it again; Enter runs it.`} onClick={() => typeRef.current(last.text, false)} disabled={!live}>
             <span className="ct-pin-mark" aria-hidden="true">↳</span>
@@ -478,7 +482,6 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         </p>
       )}
       <div className="ct-screen-wrap">
-        {searching && inShell && <SearchBar onFind={searchRef} onClose={() => { searchRef.current?.clear(); setSearching(false); focusRef.current(); }} />}
         <div
           ref={host}
           className="card-terminal-screen"

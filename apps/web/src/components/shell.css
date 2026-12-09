@@ -190,6 +190,13 @@
   color: var(--stuck);
   border-color: var(--stuck);
 }
+.shell .cr-top-pip.is-new {
+  animation: cr-pip-flash 1s steps(1, end) infinite;
+}
+@keyframes cr-pip-flash {
+  0% { opacity: 1; }
+  50% { opacity: 0.2; }
+}
 @keyframes cr-pip-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.86); }
@@ -198,8 +205,12 @@
   animation-play-state: paused;
 }
 @media (prefers-reduced-motion: reduce) {
-  .shell .cr-top-pip {
+  .shell .cr-top-pip,
+  .shell .cr-top-pip.is-new {
     animation: none;
+  }
+  .shell .cr-top-pip.is-new {
+    box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--stuck);
   }
 }
 .shell .topbar .btn.small:focus-visible,

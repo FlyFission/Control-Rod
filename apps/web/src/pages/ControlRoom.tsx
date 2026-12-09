@@ -14,11 +14,13 @@ import { HoldQueueModule } from "../components/control-room/HoldQueueModule.js";
 import { LiveRunsModule } from "../components/control-room/LiveRunsModule.js";
 import { LocalInferenceModule } from "../components/control-room/LocalInferenceModule.js";
 import { RefuelTimeline } from "../components/control-room/RefuelTimeline.js";
+import { SeatStrip } from "../components/control-room/SeatStrip.js";
 import { ShiftAnnunciator } from "../components/control-room/ShiftAnnunciator.js";
 import { TelemetryBackdrop } from "../components/control-room/TelemetryBackdrop.js";
 import { TelemetryTape } from "../components/control-room/TelemetryTape.js";
 import { UsageLimits } from "../components/UsageLimits.js";
 import { useScrams } from "../features/office/Scram.js";
+import { countSeats, deriveSeats } from "../lib/seats.js";
 import { lowestReserve } from "../lib/usage-limits.js";
 import {
   applyPreset,
@@ -398,14 +400,19 @@ export function ControlRoom() {
     (sum, n) => (n.status !== "offline" && n.tg_tps !== undefined ? sum + n.tg_tps : sum),
     0,
   );
+  const seats = useMemo(
+    () => deriveSeats({ providers, now, readAt, pausedIds: new Set((limits.data?.paused_providers ?? []).map((p) => p.provider_id)) }),
+    [providers, now, readAt, limits.data?.paused_providers],
+  );
   const reporting = providers.filter((p) => p.source !== "none" && p.windows.length > 0);
   const lowest = reporting.length > 0 ? lowestReserve(reporting, now) : null;
   const scramActive = Boolean(summary.data?.scram?.active) || (scrams.data?.scrams ?? []).some((s) => !s.stopped);
+  const room = countSeats(seats);
   const backdropTone: "ok" | "needs" | "stuck" = scramActive
     ? summary.data?.scram?.drill ? "needs" : "stuck"
-    : lowest?.reading.tone === "stuck"
+    : room.allOut
       ? "stuck"
-      : lowest?.reading.tone === "needs" || (summary.data?.waiting_on_you ?? 0) > 0
+      : room.out > 0 || room.low > 0 || (summary.data?.waiting_on_you ?? 0) > 0
         ? "needs"
         : "ok";
 
@@ -427,6 +434,8 @@ export function ControlRoom() {
           readAt={readAt}
           now={now}
         />
+
+        {(limits.data || providers.length > 0) && <SeatStrip seats={seats} />}
 
         <div className="cr-toolbar" role="region" aria-label="Control room rack controls">
           <div className="cr-presets" role="group" aria-label="Shift presets">

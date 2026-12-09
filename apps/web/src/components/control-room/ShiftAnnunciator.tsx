@@ -8,8 +8,8 @@ import {
   lowestReserve,
   providerName,
   shortDuration,
-  windowLabel,
 } from "../../lib/usage-limits.js";
+import { countSeats, deriveSeats, fuelTileWords, shiftWords } from "../../lib/seats.js";
 
 export interface ShiftAnnunciatorProps {
   summary: ControlRoomSummary | undefined;
@@ -41,6 +41,9 @@ export function ShiftAnnunciator({
 
   const lowest = reporting.length > 0 ? lowestReserve(reporting, now) : null;
   const depleted = allReservesDepleted(reporting, now);
+  const seats = deriveSeats({ providers, now, readAt: limits?.read_at ?? summary?.read_at, pausedIds });
+  const room = countSeats(seats);
+  const seatWords = shiftWords(seats);
   const readiness = councilReadiness(reporting, now, { pausedIds, localInference: localInf });
 
   const waiting = summary?.waiting_on_you;
@@ -59,12 +62,9 @@ export function ShiftAnnunciator({
   } else if (waiting !== undefined && waiting > 0) {
     headline = `${waiting} ${waiting === 1 ? "item waits" : "items wait"} on you`;
     tone = "needs";
-  } else if (lowest && lowest.reading.tone === "stuck") {
-    headline = `${providerName(lowest.provider.id)} ${windowLabel(lowest.window).toLowerCase()} at ${lowest.reading.left}% fuel reserve`;
-    tone = "stuck";
-  } else if (lowest && lowest.reading.tone === "needs") {
-    headline = `Fuel reserve low on ${providerName(lowest.provider.id)} (${lowest.reading.left}%)`;
-    tone = "needs";
+  } else if (seatWords) {
+    headline = seatWords;
+    tone = room.allOut ? "stuck" : "needs";
   } else if (activeRuns !== undefined && activeRuns > 0) {
     headline = `Plant steady — ${activeRuns} ${activeRuns === 1 ? "run" : "runs"} active`;
   } else if (summaryError && !limits) {
@@ -99,11 +99,8 @@ export function ShiftAnnunciator({
   const localDegraded = localNodes.some((n) => n.status === "degraded");
   const localOnline = localNodes.some((n) => n.status === "online");
   const fuelTileState: "off" | "needs" | "stuck" =
-    depleted || lowestDisplay.tone === "stuck"
-      ? "stuck"
-      : lowestDisplay.tone === "needs"
-        ? "needs"
-        : "off";
+    depleted || room.allOut ? "stuck" : room.out > 0 || room.low > 0 ? "needs" : "off";
+  const fuelWords = fuelTileWords(seats);
   const annunciatorTiles: { id: string; label: string; state: "off" | "live" | "needs" | "stuck"; detail: string }[] = [
     {
       id: "scram",
@@ -115,7 +112,7 @@ export function ShiftAnnunciator({
       id: "fuel",
       label: "FUEL",
       state: fuelTileState,
-      detail: lowestDisplay.value !== "—" ? lowestDisplay.value : "Nominal",
+      detail: fuelWords ?? (lowestDisplay.value !== "—" ? lowestDisplay.value : "Nominal"),
     },
     {
       id: "inbox",
@@ -196,7 +193,14 @@ export function ShiftAnnunciator({
           <div key={tile.id} className={`cr-alarm-tile is-${tile.state}`} title={`${tile.label}: ${tile.detail}`}>
             <span className="cr-alarm-lamp" aria-hidden="true" />
             <span className="cr-alarm-code mono">{tile.label}</span>
-            <span className="cr-alarm-detail mono">{tile.detail}</span>
+            <span className="cr-alarm-detail mono">
+              {tile.detail.split(" · ").map((part, i, all) => (
+                <span key={part} className="cr-alarm-part">
+                  {part}
+                  {i < all.length - 1 ? " · " : ""}
+                </span>
+              ))}
+            </span>
           </div>
         ))}
       </div>

@@ -532,9 +532,13 @@
   font-size: var(--fs-chip);
   color: var(--muted);
   text-align: right;
+  /* Words, not a clipped figure: a long reading wraps instead of ending in an ellipsis. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cr-alarm-part {
+  display: inline-block;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .cr-alarm-tile.is-live {
   border-color: var(--line-2);
@@ -652,6 +656,190 @@
   color: var(--text-2);
 }
 
+
+/* Seat strip: one window per seat (one agent CLI), above the rack. Out seats flash until acknowledged. */
+.cr-seat-strip {
+  margin: 0 0 12px;
+  padding: 8px 10px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.cr-seat-strip-title {
+  margin: 0 0 6px;
+  font-size: var(--fs-chip);
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.cr-seat-strip-count {
+  margin-left: 8px;
+  color: var(--text-2);
+}
+.cr-seat-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+}
+.cr-seat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.cr-seat-main {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  cursor: pointer;
+}
+.cr-seat-main:focus-visible,
+.cr-seat-ack:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.cr-seat-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.cr-seat-lamp {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line-2);
+  flex-shrink: 0;
+}
+.cr-seat-name {
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.cr-seat-state {
+  margin-left: auto;
+  font-size: var(--fs-chip);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cr-seat-newtag {
+  font-size: var(--fs-chip);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 0 4px;
+  color: var(--panel);
+  background: var(--stuck);
+}
+.cr-seat-line {
+  font-size: var(--fs-chip);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.cr-seat-old {
+  font-size: var(--fs-chip);
+  color: var(--muted);
+  font-style: italic;
+}
+.cr-seat-ack {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 5px 9px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: var(--fs-chip);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+  border-top: 1px solid var(--stuck);
+}
+.cr-seat-ack:hover {
+  background: color-mix(in srgb, var(--stuck) 22%, var(--panel));
+}
+.cr-seat.is-live .cr-seat-lamp {
+  background: var(--accent);
+}
+.cr-seat.is-live .cr-seat-state {
+  color: var(--text-2);
+}
+.cr-seat.is-needs {
+  border-color: var(--needs);
+}
+.cr-seat.is-needs .cr-seat-lamp {
+  background: var(--needs);
+}
+.cr-seat.is-needs .cr-seat-state {
+  color: var(--needs);
+}
+.cr-seat.is-stuck {
+  border-color: var(--stuck);
+  background: color-mix(in srgb, var(--stuck) 10%, var(--panel));
+}
+.cr-seat.is-stuck .cr-seat-lamp {
+  background: var(--stuck);
+}
+.cr-seat.is-stuck .cr-seat-state {
+  color: var(--stuck);
+}
+.cr-seat.is-off {
+  border-style: dashed;
+}
+.cr-seat.is-old .cr-seat-line {
+  opacity: 0.7;
+}
+/* New alarm: flashes about once a second (well under three flashes a second) until acknowledged. */
+.cr-seat.is-new {
+  animation: cr-seat-flash 1s steps(1, end) infinite;
+}
+.cr-seat.is-new .cr-seat-lamp {
+  animation: cr-seat-lamp-flash 1s steps(1, end) infinite;
+}
+@keyframes cr-seat-flash {
+  0% { background: color-mix(in srgb, var(--stuck) 38%, var(--panel)); }
+  50% { background: color-mix(in srgb, var(--stuck) 10%, var(--panel)); }
+}
+@keyframes cr-seat-lamp-flash {
+  0% { opacity: 1; }
+  50% { opacity: 0.2; }
+}
+/* Reduced motion: no flashing; a steady heavy outline and the word NEW say the same thing. */
+.cr-seat.is-new.is-calm {
+  animation: none;
+  outline: 3px solid var(--stuck);
+  outline-offset: 1px;
+}
+.cr-seat.is-new.is-calm .cr-seat-lamp {
+  animation: none;
+}
+.shell[data-tab-hidden] .cr-seat.is-new,
+.shell[data-tab-hidden] .cr-seat.is-new .cr-seat-lamp {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cr-seat.is-new,
+  .cr-seat.is-new .cr-seat-lamp {
+    animation: none;
+  }
+}
+.cr-provider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* Usage limits */
 .cr-usage-head {
   display: flex;
@@ -672,7 +860,7 @@
 .cr-summary.warm {
   color: var(--needs);
 }
-.cr-usage:has(.cr-providers .tone-stuck.cr-row) .cr-summary.warm {
+.cr-summary.warm.all-out {
   color: var(--stuck);
 }
 .cr-depleted-banner {

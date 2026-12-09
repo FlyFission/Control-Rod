@@ -1,8 +1,8 @@
 # Ship: an inconclusive pre-check waits for the person
 
-Release decision: **not yet approved.** The owner has not been asked to merge this change.
+Release decision: **merge to main, on the owner's answer recorded below.**
 
-- **Not claimed:** that the database-backed tests pass; independent review; behaviour of a live checker told to report "not checkable here".
+- **Not claimed:** independent review; behaviour of a live checker told to report "not checkable here".
 - The owner's words "Awesome. Push that through to a clean merge and a new PR" were said on 2026-12-08 about the card-edit work. They are not approval of this change.
 
 ## Allowlist additions the owner may strike
@@ -13,13 +13,13 @@ Added to `packs/software/roles/software-author.tools.md`: ls, cat, head, tail, w
 
 | Field | Entry |
 |---|---|
-| Decision | Not yet requested |
-| Question | none |
-| Answer | none |
-| Given | none |
-| Head when asked | none |
-| Limit | none |
-| Recorded by | The agent. Nothing is signed. |
+| Decision | Approved: merge pull request #355. This change touches no trust surface, so this is the owner's go-ahead, not a trust-surface signature |
+| Question | The agent listed pull requests #353, #354 and #355 as green and "waiting on your word to merge". Earlier in the same session it showed the owner the 23 allowlist additions and the commands left out, and said that change "needs your explicit yes" |
+| Answer | "merge" |
+| Given | 2026-12-08 20:35 EST, in the owner's chat session with the agent |
+| Head when asked | 262fd172c4a8f2050024ce7c09afa59e528083a4, CI green (10 checks passed, including the database-backed tests) |
+| Limit | The answer was one word and did not name the allowlist separately. The agent reads it as covering the allowlist because the list was shown and tied to this pull request before the answer. The owner may strike any entry afterwards |
+| Recorded by | The agent, from the owner's message. No signature or initials are typed for the owner |
 
 Rollback: revert the merge. No migration; no stored data changes.
 

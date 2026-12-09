@@ -70,6 +70,21 @@ describe("WorkflowEditor", () => {
     expect(await screen.findByText(/Saved workflow for Control-Rod/i)).toBeTruthy();
   });
 
+  it("marks the check-in choices that are not built, so the Check-ins menu offers nothing it cannot do", () => {
+    render(
+      <WorkflowEditor
+        rows={rows}
+        initialCheckIn="start-and-merge"
+        projectId="proj-1"
+        projectName="Control-Rod"
+        initialSpec={buildPresetSpec("playbook", "light", "start-and-merge")}
+        onSaveSpec={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    const options = within(screen.getByLabelText("Check-ins")).getAllByRole("option").map((o) => o.textContent);
+    expect(options).toEqual(["Just at the start (not built yet)", "At the start and before merge", "At every step (not built yet)"]);
+  });
+
   it("supports swim-lane fork, Modified from upstream badge, Freeze default, Diff view, Nuclear toggle, and New pack", async () => {
     const user = userEvent.setup();
     const initial = buildPresetSpec("superpowers", "light", "start-and-merge");

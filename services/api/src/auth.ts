@@ -11,7 +11,8 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Db } from "./db/index.js";
 import { attestationAnchored } from "./attestation.js";
 import { command } from "./commands/executor.js";
-import { LOCAL_ORG, grantFoundingAuthorities, recordRegistration } from "./tenancy.js";
+import { LOCAL_ORG, addMember, grantFoundingAuthorities, memberIdFor, recordRegistration } from "./tenancy.js";
+import { passkeysOn } from "./passkeys.js";
 import { Refusal } from "./refusal.js";
 
 export interface AuthConfig {
@@ -41,9 +42,32 @@ const CHALLENGE_MINUTES = 5;
 const sha256 = (s: string | Uint8Array) => createHash("sha256").update(s).digest("hex");
 const b64url = (b: Uint8Array) => Buffer.from(b).toString("base64url");
 
+/**
+ * True once a first person exists. That is a member, not a passkey: with passkeys off the first
+ * person is set up with a name and the setup code alone (setupFirstPerson), and a passkey is added later.
+ */
 export async function isRegistered(db: Db): Promise<boolean> {
-  const r = await db.query("select 1 from credentials limit 1");
+  const r = await db.query("select 1 from members limit 1");
   return (r.rowCount ?? 0) > 0;
+}
+
+/** True when at least one passkey that is not revoked exists, so a person here can sign in with one. */
+export async function anyUsablePasskey(db: Db): Promise<boolean> {
+  return (await allowCredentials(db)).length > 0;
+}
+
+/**
+ * Sets up the first person with no passkey (POST /auth/setup, only while passkeys are off): the
+ * founding member and the same founding authorities the first passkey brings. Under the organization
+ * lock the passkey path takes, so two calls at once cannot both become the owner.
+ */
+export async function setupFirstPerson(db: Db, name: string): Promise<void> {
+  await command(db, "auth.setup-owner", async (c) => {
+    await c.query("select pg_advisory_xact_lock(hashtext('controlrod-admin:' || coalesce((select org_id from members where user_name = $1), 'org_local')))", [name]);
+    if ((await c.query("select 1 from members limit 1")).rowCount) throw new Refusal(409, "already-set-up", "Control Rod is already set up");
+    await addMember(c, { id: memberIdFor(name), org_id: LOCAL_ORG, user_name: name, display_name: name, status: "active" }, { kind: "human", id: name });
+    await grantFoundingAuthorities(c, LOCAL_ORG);
+  });
 }
 
 /**
@@ -133,7 +157,7 @@ export async function registrationVerify(db: Db, cfg: AuthConfig, body: Registra
   const attested = await attestationAnchored(info.fmt, body.response.attestationObject, cfg.trustAnchors ?? []);
   await command(db, "auth.register-credential", async (c) => {
     await c.query("select pg_advisory_xact_lock(hashtext('controlrod-admin:' || coalesce((select org_id from members where user_name = $1), 'org_local')))", [String(data.name)]);
-    if (data.kind === "first" && (await c.query("select 1 from credentials limit 1")).rowCount)
+    if (data.kind === "first" && (await c.query("select 1 from members limit 1")).rowCount)
       throw new Error("a passkey was registered first by someone else");
     if (data.kind === "invitation") {
       // An invitation registers a first passkey for an active member, once.
@@ -186,6 +210,9 @@ async function allowCredentials(db: Db) {
 }
 type AuthenticatorTransportFuture = "ble" | "cable" | "hybrid" | "internal" | "nfc" | "smart-card" | "usb";
 
+/** Said wherever a step needs a passkey and the person has none yet. */
+export const NO_PASSKEY = "You have no passkey yet";
+
 /** Authentication options. For a decision, `challenge` is derived from the subject digest. */
 export async function assertionOptions(
   db: Db,
@@ -195,9 +222,13 @@ export async function assertionOptions(
   challenge?: Uint8Array,
   issuedTo?: string,
 ) {
+  const allowed = await allowCredentials(db);
+  // Nothing to sign with: say so now, instead of opening a passkey prompt that can never finish.
+  if (allowed.length === 0 || (issuedTo !== undefined && !(await db.query("select 1 from credentials where user_name = $1 limit 1", [issuedTo])).rowCount))
+    throw new Refusal(409, "no-passkey", NO_PASSKEY);
   const options = await generateAuthenticationOptions({
     rpID: cfg.rpID,
-    allowCredentials: await allowCredentials(db),
+    allowCredentials: allowed,
     userVerification: "required",
     ...(challenge ? { challenge: challenge as Uint8Array<ArrayBuffer> } : {}),
   });
@@ -370,6 +401,34 @@ export async function startSession(db: Db, reply: FastifyReply, user: string, cr
   setSessionCookie(reply, token, secure);
 }
 
+/**
+ * A session for a person who holds no passkey at all, only while passkeys are off (passkeys.ts): the
+ * owner who set up with a name, or a terminal sign-in link. The person must be an active member with
+ * no passkey of any kind; one whose passkeys are all revoked gets no session, as before. The session
+ * names no passkey, and sessionUser stops honouring it the moment CONTROLROD_PASSKEYS is turned on.
+ */
+export async function startSessionWithoutPasskey(db: Db, reply: FastifyReply, user: string, secure = false) {
+  if (passkeysOn()) throw new Error("passkeys are on");
+  const token = b64url(randomBytes(32));
+  const started = await command(db, "auth.session-start", async (c) => {
+    await c.query("select pg_advisory_xact_lock(hashtext('controlrod-admin:' || coalesce((select org_id from members where user_name = $1), 'org_local')))", [user]);
+    return c.query(
+      `insert into sessions (token_hash, user_name, expires_at, credential_id)
+       select $1, $2, now() + interval '${SESSION_DAYS} days', null
+        where exists (select 1 from members where user_name = $2 and body->>'status' = 'active')
+          and not exists (select 1 from credentials where user_name = $2)`,
+      [sha256(token), user],
+    );
+  });
+  if (!started.rowCount) throw new Error("membership is not active, or the person holds a passkey");
+  setSessionCookie(reply, token, secure);
+}
+
+/** True when the person holds no passkey of any kind (revoked ones count as held). */
+export async function holdsNoPasskey(db: Db, user: string): Promise<boolean> {
+  return !(await db.query("select 1 from credentials where user_name = $1 limit 1", [user])).rowCount;
+}
+
 function setSessionCookie(reply: FastifyReply, token: string, secure: boolean) {
   reply.setCookie(SESSION_COOKIE, token, {
     path: "/",
@@ -408,9 +467,13 @@ export async function sessionUser(db: Db, request: FastifyRequest): Promise<stri
     `select s.user_name, s.expires_at < now() + interval '${SESSION_DAYS} days' - interval '${SESSION_TOUCH_MINUTES} minutes' as stale
        from sessions s join members m on m.user_name = s.user_name
       where s.token_hash = $1 and s.expires_at > now() and m.body->>'status' = 'active'
+        and (s.credential_id is not null or $2::boolean is false
+             or exists (select 1 from credentials k where k.user_name = s.user_name))
         and not exists (select 1 from authenticator_credentials a where a.credential_id = s.credential_id and (a.body->>'revoked')::boolean is true
           and a.version = (select max(version) from authenticator_credentials b where b.credential_id = s.credential_id))`,
-    [sha256(token)],
+    // A session that names no passkey (startSessionWithoutPasskey) counts only while passkeys are off, unless its
+    // person holds a passkey (the sessions from before sessions named theirs are like that: revoking a passkey ends them).
+    [sha256(token), passkeysOn()],
   );
   const row = r.rows[0];
   if (!row) return null;

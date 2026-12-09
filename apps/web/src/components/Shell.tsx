@@ -24,6 +24,7 @@ import {
 } from "../lib/projects.js";
 import { PLACES, type PlaceGroup } from "../places/places.js";
 import { ActiveRuns } from "./ActiveRuns.js";
+import { ControlRoomToggle } from "./ControlRoomToggle.js";
 import { RailProjects } from "./RailProjects.js";
 import { closeAllPopovers, usePopover } from "../lib/popover.js";
 import { ScramSwitch } from "./ScramSwitch.js";
@@ -586,6 +587,14 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
     return () => ro?.disconnect();
   }, [phone]);
   const activePlace = PLACES.find((p) => (p.to === "/" ? path === "/" : path.startsWith(p.to)));
+  const onControlRoom = path === "/control-room" || path.startsWith("/control-room/");
+  const lastWorkPath = useRef<string>("/");
+  if (!onControlRoom) lastWorkPath.current = path || "/";
+  const toggleControlRoom = useCallback(() => {
+    void navigate({ to: onControlRoom ? (lastWorkPath.current as "/") : "/control-room" });
+  }, [navigate, onControlRoom]);
+  const toggleControlRoomRef = useRef(toggleControlRoom);
+  toggleControlRoomRef.current = toggleControlRoom;
   useFirstRunSetup(path);
 
   // On a phone the places are one scrolling row: keep the current one in view.
@@ -619,6 +628,11 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
       if (!inField && !hasOpenOverlay && e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         setHelpOpen(true);
+        return;
+      }
+      if (!inField && !hasOpenOverlay && e.key === "`" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        toggleControlRoomRef.current();
         return;
       }
       if (!inField && !hasOpenOverlay && !phoneRef.current && e.key === "[" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -829,6 +843,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
                 Not live
               </span>
             )}
+            {!phone && <ControlRoomToggle active={onControlRoom} keysOn={keysOn} onToggle={toggleControlRoom} />}
             {!phone && <ActiveRuns />}
             {!phone && (
               <button

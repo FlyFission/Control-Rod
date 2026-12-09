@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changedRepoFiles, patchSections, touchedFiles } from "../src/change-files.js";
+import { changedRepoFiles, joinPatches, patchSections, touchedFiles } from "../src/change-files.js";
 
 /** Scope from the patch (change record scope-from-patch): a checkout card's files come from its patch. */
 const diff = (file: string, from: string, to: string) =>
@@ -72,5 +72,27 @@ describe("quoted Git paths and hunk whitespace", () => {
     const plain = (last: string) => `--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1,2 +1,3 @@\n--- a/example.md\n+++ b/example.md\n+${last}\n keep\n`;
     expect(touchedFiles([out("changes.patch", plain("one"))])).toEqual(["docs/guide.md"]);
     expect(changedRepoFiles([out("changes.patch", plain("one"))], [out("changes.patch", plain("two"))])).toEqual(["docs/guide.md"]);
+  });
+});
+
+describe("joinPatches", () => {
+  const bytes = (text: string) => ({ bytes: Buffer.from(text) });
+  it("is null for only an empty patch, so a report-only card publishes nothing", () => {
+    expect(joinPatches([bytes("")])).toBeNull();
+    expect(joinPatches([])).toBeNull();
+  });
+  it("is null for a patch of only blank space", () => {
+    expect(joinPatches([bytes("  \n\t\n")])).toBeNull();
+    expect(joinPatches([bytes("\n"), bytes(" ")])).toBeNull();
+  });
+  it("leaves an empty patch out beside a real one", () => {
+    const real = diff("src/a.ts", "a", "b");
+    expect(joinPatches([bytes(""), bytes(real)])?.toString()).toBe(real);
+    expect(joinPatches([bytes(real), bytes("\n")])?.toString()).toBe(real);
+  });
+  it("ends each patch with a newline before the next one", () => {
+    const a = diff("src/a.ts", "a", "b").trimEnd();
+    const b = diff("src/b.ts", "a", "b");
+    expect(joinPatches([bytes(a), bytes(b)])?.toString()).toBe(`${a}\n${b}`);
   });
 });

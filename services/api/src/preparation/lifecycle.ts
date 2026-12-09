@@ -4,7 +4,8 @@ import { requireAuthorOutputs } from "./artifacts.js";
 import type { Tx } from "../db/index.js";
 import { appendEvent } from "../events.js";
 import { digest, type PreparationGuard } from "../kernel.js";
-import { Refusal, type PackageRow, type WorkConfig } from "../work.js";
+import { Refusal } from "../refusal.js";
+import type { PackageRow, WorkConfig } from "../work-types.js";
 import { rawSha256, resolveBasis } from "./basis.js";
 import { preparationForSubject } from "./release.js";
 

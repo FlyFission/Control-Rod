@@ -6,7 +6,8 @@ import { lockSigner, needsOf, requireAuthority, requireHardwareKey } from "../au
 import { command } from "../commands/executor.js";
 import { appendEvent } from "../events.js";
 import { decidePreparation } from "../kernel.js";
-import { Refusal, type WorkConfig } from "../work.js";
+import { Refusal } from "../refusal.js";
+import type { WorkConfig } from "../work-types.js";
 import { head, lockedPackage, snapshotPackage } from "./store.js";
 import { preparationReadiness, preparationSubjects } from "./readiness.js";
 import type { RequirementsConfirmation, WorkPackage } from "./types.js";

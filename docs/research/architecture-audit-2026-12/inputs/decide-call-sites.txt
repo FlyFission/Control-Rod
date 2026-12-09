@@ -1,0 +1,9 @@
+$ grep -n 'decide(' services/api/src/work.ts services/api/src/app.ts services/api/src/kernel.ts services/api/src/preparation/*.ts
+services/api/src/kernel.ts:59:export function decide(req: KernelRequest): KernelOutcome {
+services/api/src/work.ts:2244:              decide({ status: pkg.status, action: "claim", actor_kind: "agent", actor_id: baseline, ...(preparation?{preparation}:{}) }),
+services/api/src/work.ts:3231:      decide({
+services/api/src/work.ts:3929:  const next = kernel(decide({ status: pkg.status, action: "submit-output", actor_kind: "agent", actor_id: agent.id, ...(claimed_by ? { claimed_by } : {}), ...(preparation?{preparation}:{}) }), "submit output");
+services/api/src/work.ts:4023:    decide({
+services/api/src/work.ts:4054:      decide({ status: pkg.status, action: "revise", actor_kind: "agent", actor_id: author?.body.agent_baseline ?? "author", claimed_by: author?.body.agent_baseline, pre_check: record.outcome, ...(preparation?{preparation}:{}) }),
+services/api/src/work.ts:4163:      const outcome = decide({
+services/api/src/work.ts:4274:    const outcome = decide({

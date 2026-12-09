@@ -1,10 +1,20 @@
 # Ship: OpenCode seat
 
-Release decision: **hold for the owner**. The bridge and the Linux fence are measured with a scripted OpenCode; no live run with an OpenCode login has been made, and the macOS profile has not run on a Mac.
+Release decision: **merge on the owner's yes (below)**. The bridge and the Linux fence are measured with a scripted OpenCode; no live run with an OpenCode login has been made, and the macOS profile has not run on a Mac.
 
 ## Signature
 
-Owner (sole maintainer): not yet given. This change edits `daemon/internal/runner/`, a trust surface; it merges only after the owner's recorded yes.
+| Field | Entry |
+|---|---|
+| Surface | `daemon/internal/runner/` |
+| Decision | Merge the OpenCode seat (commit 2 of pull request #337) |
+| Question | A Control Rod project chat post listing the pull requests still waiting on the owner's yes to merge, #337 among them; an earlier post told him #337 touches the sandbox (`daemon/internal/runner/`) and needs his recorded sign-off. |
+| Answer | Yes. "Yes merge all" |
+| Name | Ben Huffer |
+| Date | 2026-12-09 03:57 UTC |
+| Head when asked | `5cfe0917` |
+| Later changes | A merge of `main` (conflicts only in `services/api/test/workflow-spec.test.ts` and `site/src/pages/index.astro`), the generated provider table and `daemon/internal/providermatrix` rule for macOS-and-Linux runtimes, `docs/providers.md`, and this table. The pull request's own changes under `daemon/internal/runner/` are unchanged since the yes; the merge only brings in what `main` already holds there. |
+| Recorded by | Claude Code (Opus 5.5), from the owner's message in the project chat, relayed word for word |
 
 ## Known limits
 

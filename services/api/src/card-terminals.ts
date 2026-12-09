@@ -15,11 +15,12 @@
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { accessSync, constants as fsConstants, existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import type { Db } from "./db/index.js";
 import { requireOwnPackage } from "./person-verification.js";
 import { Refusal } from "./refusal.js";
-import { resolveWithoutSymlinks } from "./repos.js";
+import { resolveWithoutSymlinks } from "./repo-paths.js";
 
 /** Output kept for replay, per terminal. */
 export const SCROLLBACK_BYTES = 1024 * 1024;
@@ -80,6 +81,26 @@ export function shellEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(env)) if (v !== undefined && !PRIVATE_ENV.test(k)) out[k] = v;
   return out;
+}
+
+/**
+ * The environment name the pty helper reads to learn where to keep the card prompt's shim files
+ * (daemon/internal/terminal PromptDirEnv). It is added after shellEnv, which would drop it, and the
+ * helper removes it before the shell starts, so it never reaches the person's shell.
+ */
+export const PROMPT_DIR_ENV = "CONTROLROD_PTY_CARD_PROMPT_DIR";
+
+/**
+ * Whether the server offers the card prompt: on unless CONTROLROD_TERMINAL_PROMPT is off (also "0", "false",
+ * "no", "disabled"; any case). An unreadable value means on: the setting only ever turns the prompt off.
+ */
+export function cardPromptEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !/^(off|0|false|no|disabled?)$/i.test((env.CONTROLROD_TERMINAL_PROMPT ?? "").trim());
+}
+
+/** Where the card prompt's shim files live: Control Rod's own data folder, never the person's dotfiles. */
+export function cardPromptDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.CONTROLROD_HOME || join(homedir(), ".controlrod"), "terminal-shell");
 }
 
 /** Finds the daemon binary: CONTROLROD_DAEMON_BIN, or `controlrod` on PATH (the launcher puts the daemon's folder first). */
@@ -148,21 +169,28 @@ export class CardTerminals {
   private readonly spawn: SpawnFn;
   private readonly binary: () => string | null;
   private readonly env: () => NodeJS.ProcessEnv;
+  /** The folder for the card prompt's files, or null when the server has the prompt off. */
+  private readonly promptDir: () => string | null;
   private readonly max: number;
   private readonly scrollback: number;
   private readonly killAfterMs: number;
 
-  constructor(opts: { spawn?: SpawnFn; binary?: () => string | null; env?: () => NodeJS.ProcessEnv; max?: number; scrollback?: number; killAfterMs?: number } = {}) {
+  constructor(opts: { spawn?: SpawnFn; binary?: () => string | null; env?: () => NodeJS.ProcessEnv; promptDir?: () => string | null; max?: number; scrollback?: number; killAfterMs?: number } = {}) {
     this.spawn = opts.spawn ?? nodeSpawn;
     this.binary = opts.binary ?? (() => daemonBinary());
     this.env = opts.env ?? (() => shellEnv(process.env));
+    this.promptDir = opts.promptDir ?? (() => (cardPromptEnabled() ? cardPromptDir() : null));
     this.max = opts.max ?? TERMINAL_MAX;
     this.scrollback = opts.scrollback ?? SCROLLBACK_BYTES;
     this.killAfterMs = opts.killAfterMs ?? KILL_AFTER_MS;
   }
 
-  /** Opens the card's terminal, or returns the one already running for this person and card. */
-  open(owner: string, packageId: string, folder: string, size: { cols: number; rows: number }): TerminalView {
+  /**
+   * Opens the card's terminal, or returns the one already running for this person and card. `prompt` is
+   * the person's choice of the card prompt (default on); it applies only to a terminal that starts now, and
+   * only when the server has the prompt on too.
+   */
+  open(owner: string, packageId: string, folder: string, size: { cols: number; rows: number }, prompt = true): TerminalView {
     for (const s of this.sessions.values()) {
       if (s.owner === owner && s.packageId === packageId && s.running && s.folder === folder) return view(s);
     }
@@ -174,9 +202,10 @@ export class CardTerminals {
     if (process.platform === "win32") throw new Refusal(409, "terminal-unsupported", "The card terminal runs on macOS and Linux for now.");
     const bin = this.binary();
     if (!bin) throw new Refusal(409, "daemon-missing", "The run daemon's program was not found, so a terminal cannot start. Run controlrod doctor.");
+    const promptDir = prompt ? this.promptDir() : null;
     const child = this.spawn(bin, ["pty", "--cwd", folder, "--cols", String(size.cols), "--rows", String(size.rows)], {
       cwd: folder,
-      env: this.env(),
+      env: promptDir ? { ...this.env(), [PROMPT_DIR_ENV]: promptDir } : this.env(),
       stdio: ["pipe", "pipe", "pipe"],
     });
     const s: Session = {

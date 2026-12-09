@@ -322,7 +322,7 @@ describe("decision kinds (workbench plan task 1.3)", () => {
         credentialPublicKey: new Uint8Array(cred.rows[0]!.public_key),
       })).toBe(true);
       // R15: the signature is bound to this decision's subject, legacy kind and revision.
-      const { decisionChallenge } = await import("../src/work.js");
+      const { decisionChallenge } = await import("../src/work-contracts.js");
       expect(body.challenge_nonce).toMatch(/^[0-9a-f]{32}$/);
       const signedChallenge = JSON.parse(Buffer.from(body.assertion.client_data_json, "base64url").toString("utf8")).challenge;
       const bound = (subject: string, kind: string, revision: number) =>
@@ -344,7 +344,7 @@ describe("decision kinds (workbench plan task 1.3)", () => {
 
   it("keeps the signature challenge over the legacy kind", async () => {
     const { createHash } = await import("node:crypto");
-    const { decisionChallenge } = await import("../src/work.js");
+    const { decisionChallenge } = await import("../src/work-contracts.js");
     const expected = createHash("sha256").update("abc|accept|0|n1").digest();
     expect(Buffer.from(decisionChallenge("abc", "accept", 0, "n1"))).toEqual(expected);
   });

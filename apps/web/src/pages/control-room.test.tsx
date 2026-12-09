@@ -700,4 +700,52 @@ describe("control room v2: rack presets, contrast, burndown, pause, and local in
     await renderPage(<ControlRoom />);
     await screen.findByText("2 items wait on you");
   });
+
+  it("keeps the telemetry backdrop still when idle, flows when runs are active, and illuminates the annunciator bank", async () => {
+    serve(view({ providers: [{ id: "codex", source: "cli-log", windows: [{ id: "five_hour", used_percent: 10, resets_at: at(HOUR) }] }] }));
+    const { container, unmount } = await renderPage(<ControlRoom />);
+    await screen.findByRole("meter", { name: "Codex 5-hour window" });
+
+    // Idle plant: backdrop must not animate for decoration.
+    expect(container.querySelector(".cr-backdrop")?.getAttribute("data-flowing")).toBe("false");
+    expect(container.querySelectorAll(".cr-bg-pulse")).toHaveLength(0);
+    // Inline sparkline renders inside the burndown toggle.
+    expect(container.querySelector(".cr-bd-spark")).toBeTruthy();
+    // Arrange mode toggles data-arrange.
+    const arrangeBtn = screen.getByRole("button", { name: "Arrange" });
+    expect(arrangeBtn.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(arrangeBtn);
+    expect(arrangeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector(".control-room")?.getAttribute("data-arrange")).toBe("true");
+
+    // 6-window annunciator bank present and calm when healthy.
+    const bank = screen.getByRole("group", { name: "Plant annunciator windows" });
+    expect(within(bank).getByText("SCRAM")).toBeTruthy();
+    expect(within(bank).getByText("FUEL")).toBeTruthy();
+    expect(within(bank).getByText("RUNS")).toBeTruthy();
+    unmount();
+
+    // Active run: backdrop flows and telemetry bus reports the real run.
+    server.use(
+      http.get("*/runs/active", () =>
+        HttpResponse.json([
+          {
+            id: "RUN-9",
+            package_id: "WP-9",
+            package_revision: 1,
+            role: "author",
+            runtime: { provider: "codex", model: "gpt-5-codex" },
+            status: "running",
+            label: "Writing unit tests",
+            title: "Telemetry bus",
+          },
+        ]),
+      ),
+    );
+    const active = await renderPage(<ControlRoom />);
+    await waitFor(() => expect(active.container.querySelector(".cr-backdrop")?.getAttribute("data-flowing")).toBe("true"));
+    expect(active.container.querySelectorAll(".cr-bg-pulse").length).toBeGreaterThan(0);
+    expect(active.container.querySelector(".cr-tape")?.textContent).toContain("Telemetry bus");
+    await expectClean(active.container);
+  });
 });

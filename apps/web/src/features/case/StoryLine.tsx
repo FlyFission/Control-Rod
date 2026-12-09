@@ -6,7 +6,7 @@ import type { StoryStep } from "./story.js";
 export const STORY_TEXT_CAP = 160;
 
 /** One step of a run story: what the agent said, a tool call with its result, or a notice. */
-export const StoryLine = memo(function StoryLine({ step }: { step: StoryStep }) {
+export const StoryLine = memo(function StoryLine({ step, runEnded = false }: { step: StoryStep; runEnded?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const kind = typeof step.kind === "string" ? step.kind : "notice";
   const rawText = typeof step.text === "string" ? step.text : "";
@@ -26,6 +26,7 @@ export const StoryLine = memo(function StoryLine({ step }: { step: StoryStep }) 
         </span>
       )}
       <span className="story-text">{displayText}</span>
+      {kind === "tool" && step.ok === undefined && runEnded && <span className="muted small"> No result: the run ended first.</span>}
       {rawDetail && (!deferDetail || expanded) && <span className="muted small"> {rawDetail}</span>}
       {collapsible && (
         <button

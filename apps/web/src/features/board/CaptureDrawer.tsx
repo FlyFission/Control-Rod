@@ -11,17 +11,25 @@ import { splitAttachments } from "../../lib/attachments.js";
 import { captureLine, captureSummaryText } from "./CaptureCard.js";
 import { Link } from "@tanstack/react-router";
 import { useNoAgentReady } from "../../lib/useAgents.js";
+import { CaptureWordsEditor, EditControl } from "./CardWords.js";
+import { capturePlan } from "./WordsPlan.js";
 
 interface CaptureDrawerProps {
   capture: CaptureView;
   onClose: () => void;
+  /** Opens with the words already in the editor (from the card or right after sending). */
+  startEditing?: boolean;
+  /** The corrected copy replaced this capture; the board can show it instead. */
+  onReplaced?: (id: string | undefined) => void;
 }
 
 /**
  * Unified slide-over drawer for Captures: shows full objective text, data-lane classification,
  * intake run status, full untruncated error details, and Retry intake action.
  */
-export function CaptureDrawer({ capture, onClose }: CaptureDrawerProps) {
+export function CaptureDrawer({ capture, onClose, startEditing = false, onReplaced }: CaptureDrawerProps) {
+  const [editing, setEditing] = useState(startEditing);
+  const plan = capturePlan(capture);
   const qc = useQueryClient();
   const asideRef = useRef<HTMLElement>(null);
   const shown = splitAttachments(capture.text);
@@ -87,7 +95,31 @@ export function CaptureDrawer({ capture, onClose }: CaptureDrawerProps) {
             {explain(dismiss.error, "Could not dismiss capture.")}
           </p>
         )}
-        <h2 className="bd-drawer-title">{summary}</h2>
+        {editing && plan.kind !== "refused" ? (
+          <CaptureWordsEditor
+            capture={capture}
+            onClose={() => setEditing(false)}
+            onReplaced={(id) => {
+              setEditing(false);
+              if (onReplaced) onReplaced(id);
+              else onClose();
+            }}
+          />
+        ) : (
+          <>
+            <div className="bd-title-row">
+              <h2 className="bd-drawer-title" {...(plan.kind !== "refused" ? { onDoubleClick: () => setEditing(true), title: "Edit (double-click)" } : {})}>
+                {summary}
+              </h2>
+              <EditControl plan={plan} onOpen={() => setEditing(true)} {...(plan.kind === "refused" ? { describedBy: "bd-cap-why" } : {})} />
+            </div>
+            {plan.kind === "refused" && (
+              <p id="bd-cap-why" className="small muted bd-edit-why">
+                {plan.why}
+              </p>
+            )}
+          </>
+        )}
 
         {shown.files.length > 0 && (
           <section className="bd-drawer-sec">

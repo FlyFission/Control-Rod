@@ -183,3 +183,15 @@ export function changedRepoFiles(before: Output[], after: Output[]): string[] {
   const names = new Set([...a.keys(), ...b.keys()]);
   return [...names].filter((n) => a.get(n) !== b.get(n)).sort();
 }
+
+/**
+ * The patches that make up an accepted change, as one buffer, or null when there is nothing to apply.
+ * An empty or blank patch (a report-only card writes an empty changes.patch) is left out, so it is
+ * never turned into a lone newline that git then refuses. Each patch ends with a newline so the next
+ * one's header starts a line.
+ */
+export function joinPatches(patches: { bytes: Buffer }[]): Buffer | null {
+  const real = patches.filter((p) => p.bytes.toString("utf8").trim() !== "");
+  if (real.length === 0) return null;
+  return Buffer.concat(real.flatMap((p) => (p.bytes.at(-1) === 0x0a ? [p.bytes] : [p.bytes, Buffer.from("\n")])));
+}

@@ -57,7 +57,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
 
   <section class="peek" aria-labelledby="board-title">
     <div class="wrap">
-      <figure class="shot" style="margin:0">
+      <figure class="shot">
         <div class="frame">
           <img src={href("shared/app/board.png")} width="1440" height="900" fetchpriority="high"
             alt="The Control Rod board with sample cards moving from Ready through Agent working, Being checked and Ready to accept. Cards waiting on you are amber." />
@@ -84,7 +84,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
           </li>
           <li>
             <h3>One agent builds it</h3>
-            <p>It works in its own copy of your repo, so your checkout is never touched.</p>
+            <p>It works in its own copy of your repo and writes the smallest change that does the whole job.</p>
             <span class="who">Author seat</span>
           </li>
           <li>
@@ -120,7 +120,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
           </div>
         ))}
       </div>
-      <p class="small" style="margin-top:1.2rem">Antigravity runs on macOS only today, Grok on macOS and Linux. If an author agent is signed out, the next one in your lineup takes over and the card says so. Checkers never switch.</p>
+      <p class="small note">Antigravity runs on macOS only today, Grok and OpenCode on macOS and Linux. If an author agent is signed out, the next one in your lineup takes over and the card says so. Checkers never switch.</p>
     </div>
   </section>
 
@@ -148,7 +148,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
           <cite><a href="https://metr.org/notes/2026-03-10-many-swe-bench-passing-prs-would-not-be-merged-into-main/">METR, 2026</a></cite>
         </div>
       </div>
-      <p class="small" style="margin-top:2.5rem;max-width:46rem">None of these papers measures one vendor's coding agent checking another's. Control Rod ships an open benchmark to measure that; it has not been run yet, so there are no results to report.</p>
+      <p class="small note">None of these papers measures one vendor's coding agent checking another's. Control Rod ships an open benchmark to measure that; it has not been run yet, so there are no results to report.</p>
     </div>
   </section>
 
@@ -170,29 +170,6 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
     </div>
   </section>
 
-  <section class="section" aria-labelledby="oss-title">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">Open source</p>
-        <h2 id="oss-title">Yours to read, run and change.</h2>
-      </div>
-      <div class="oss">
-        <div>
-          <h3>Apache 2.0</h3>
-          <p>Free to use, fork and ship. Every line is on GitHub.</p>
-        </div>
-        <div>
-          <h3>Runs on your Mac</h3>
-          <p>Your projects and history stay in one folder on your computer. No account, no telemetry.</p>
-        </div>
-        <div>
-          <h3>Built in the open</h3>
-          <p>Pre-alpha. <a class="link" href={`${facts.repo}/blob/main/docs/status.md`}>See what works today</a>, or <a class="link" href={`${facts.repo}/blob/main/CONTRIBUTING.md`}>help build it</a>.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
   <section class="closing" aria-labelledby="closing-title">
     <div class="wrap">
       <h2 id="closing-title">Seat your council.</h2>
@@ -206,7 +183,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
         <li><a href={href("docs/install/#3-sign-in-your-agents")}>Sign in your agents</a></li>
         <li><a href={href("docs/first-card/")}>Add your first card</a></li>
       </ol>
-      <p class="under-cta">Apple silicon and Intel Macs. Windows and Linux are planned.</p>
+      <p class="under-cta">Apache 2.0, no account, no telemetry. Pre-alpha: <a href={`${facts.repo}/blob/main/docs/status.md`}>see what works today</a>.</p>
     </div>
   </section>
 </Page>

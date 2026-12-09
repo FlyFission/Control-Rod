@@ -37,7 +37,7 @@ describe("terminal status bar", () => {
     }
     const env = { PATH: `relative:${bin}` };
     expect(resumeActions(null, env).map((a) => a.command)).toEqual(["claude --continue", "codex resume --last"]);
-    expect(resumeActions({ runtime: "codex", model: null, role: "author", status: "running" }, env).map((a) => a.command)).toEqual(["codex resume --last", "claude --continue"]);
+    expect(resumeActions({ runtime: "codex", model: null, model_source: null, role: "author", status: "running", tokens: null }, env).map((a) => a.command)).toEqual(["codex resume --last", "claude --continue"]);
     expect(resumeActions(null, { PATH: "" })).toEqual([]);
   });
 

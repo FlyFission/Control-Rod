@@ -385,10 +385,22 @@ func ptyMain(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	// The control plane names the folder for the card prompt's files in the environment; it is taken
+	// out here so it never reaches the person's shell.
+	promptDir := os.Getenv(terminal.PromptDirEnv)
+	os.Unsetenv(terminal.PromptDirEnv)
 	cmd, err := terminal.Command(terminal.Shell(os.Getenv), *cwd)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
 		return 1
+	}
+	if promptDir != "" {
+		if dir, err := terminal.PrepareCardPrompt(promptDir); err != nil {
+			// The shell still opens, as it always did; only the card prompt is skipped.
+			fmt.Fprintf(os.Stderr, "\x1b[2m(card prompt off: %v)\x1b[0m\r\n", err)
+		} else {
+			terminal.ApplyCardPrompt(cmd, dir)
+		}
 	}
 	// The control plane ends a terminal with SIGTERM, which works even while the shell is not
 	// reading and stdin is backed up; closing stdin ends it too.

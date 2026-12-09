@@ -22,6 +22,25 @@
   position: relative;
   width: 100%;
   isolation: isolate;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+.plant-zoom-bar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--plant-ground, #000e23) 94%, transparent);
+  border: 1px solid var(--accent, #00f2ff);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.65);
+  color: var(--text, #e8f0f8);
+  font-size: var(--fs-label);
+  font-weight: 600;
 }
 .plant-scene-art {
   position: absolute;
@@ -39,6 +58,15 @@
   display: block;
   max-width: none;
 }
+/* Give painted crew sprites dark figure-ground separation so they never melt into the cyan desks. */
+.plant-crew {
+  filter: drop-shadow(0 1px 2px rgb(0 6 18 / 0.95)) drop-shadow(0 0 4px rgb(0 242 255 / 0.25)) brightness(1.12) contrast(1.08);
+  transition: opacity 180ms ease, filter 180ms ease;
+}
+.plant-figure-art[data-dimmed] .plant-crew {
+  opacity: 0.2;
+  filter: grayscale(0.7);
+}
 /* Room and core state changes are 200 ms opacity crossfades; instant under reduced motion. */
 .plant-fade {
   transition: opacity 200ms linear;
@@ -51,11 +79,13 @@
   filter: brightness(0.55) saturate(0.6);
 }
 @media (prefers-reduced-motion: reduce) {
-  .plant-fade {
+  .plant-fade,
+  .plant-scene-canvas {
     transition: none;
   }
 }
-.plant-scene[data-motion="still"] .plant-fade {
+.plant-scene[data-motion="still"] .plant-fade,
+.plant-scene[data-motion="still"] .plant-scene-canvas {
   transition: none;
 }
 .plant-scene-flow {
@@ -71,10 +101,81 @@
   stroke-dasharray: 26 14;
   stroke-linecap: round;
   stroke-linejoin: round;
-  opacity: 0.9;
+  opacity: 0.92;
+  animation: plant-flow-march 1.8s linear infinite;
 }
 .plant-flow-stripe[data-tone="needs-you"] {
   stroke: var(--plant-needs-you, #fbc246);
+}
+.plant-flow-guide {
+  fill: none;
+  stroke: var(--plant-core-glow, #6bd8f0);
+  stroke-width: 6;
+  stroke-dasharray: 14 22;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.42;
+  animation: plant-flow-march 3.2s linear infinite;
+}
+.plant-flow-guide[data-tone="needs-you"] {
+  stroke: var(--plant-needs-you, #fbc246);
+  opacity: 0.55;
+}
+.plant-flow-spotlight {
+  fill: none;
+  stroke: var(--accent, #00f2ff);
+  stroke-width: 11;
+  stroke-dasharray: 20 14;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.95;
+  filter: drop-shadow(0 0 8px var(--accent, #00f2ff));
+  animation: plant-flow-march 1.2s linear infinite;
+}
+.plant-flow-spotlight[data-state="needs"] {
+  stroke: var(--plant-needs-you, #fbc246);
+  filter: drop-shadow(0 0 8px var(--plant-needs-you, #fbc246));
+}
+.plant-flow-spotlight[data-state="stuck"] {
+  stroke: var(--stuck, #ff7a59);
+  filter: drop-shadow(0 0 8px var(--stuck, #ff7a59));
+}
+.plant-transit-trail {
+  fill: none;
+  stroke: var(--accent, #00f2ff);
+  stroke-width: 10;
+  stroke-linecap: round;
+  opacity: 0.45;
+}
+.plant-transit-puck {
+  fill: #e8fcff;
+  stroke: var(--accent, #00f2ff);
+  stroke-width: 8;
+  filter: drop-shadow(0 0 12px var(--accent, #00f2ff));
+}
+.plant-transit-group[data-state="needs"] .plant-transit-trail,
+.plant-transit-group[data-state="needs"] .plant-transit-puck {
+  stroke: var(--plant-needs-you, #fbc246);
+}
+.plant-transit-group[data-state="stuck"] .plant-transit-trail,
+.plant-transit-group[data-state="stuck"] .plant-transit-puck {
+  stroke: var(--stuck, #ff7a59);
+}
+@keyframes plant-flow-march {
+  from { stroke-dashoffset: 40; }
+  to { stroke-dashoffset: 0; }
+}
+.plant-scene[data-motion="still"] .plant-flow-stripe,
+.plant-scene[data-motion="still"] .plant-flow-guide,
+.plant-scene[data-motion="still"] .plant-flow-spotlight {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .plant-flow-stripe,
+  .plant-flow-guide,
+  .plant-flow-spotlight {
+    animation: none;
+  }
 }
 .plant-lamp {
   position: absolute;
@@ -197,23 +298,120 @@
 .plant-figure {
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 50%;
   background: none;
   color: inherit;
   font: inherit;
   text-align: left;
+  display: grid;
+  place-items: center;
+  z-index: 3;
+  transition: transform 140ms ease, opacity 180ms ease;
+}
+.plant-figure:hover,
+.plant-figure:focus-visible,
+.plant-figure[aria-pressed="true"],
+.plant-figure[data-hot] {
+  z-index: 8;
+}
+.plant-figure[data-dimmed] {
+  opacity: 0.22;
+  filter: grayscale(0.65);
 }
 .plant-figure:focus-visible,
 .plant-more:focus-visible,
 .plant-count:focus-visible {
   outline: 2px solid var(--accent, #00f2ff);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
-.plant-figure[aria-pressed="true"],
-.plant-figure[data-hot] {
-  outline: 2px solid var(--accent, #00f2ff);
-  outline-offset: 1px;
+.plant-figure[aria-pressed="true"] .plant-token-core,
+.plant-figure[data-hot] .plant-token-core {
+  transform: scale(1.18);
+  box-shadow: 0 0 0 2px #020814, 0 0 0 4px var(--token-ring), 0 4px 16px color-mix(in srgb, var(--token-ring) 70%, transparent);
 }
+
+/* High-contrast tactical agent token: dark obsidian puck + colored state rim + CLI icon + state pip. */
+.plant-token {
+  --token-ring: var(--accent, #00f2ff);
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  pointer-events: none;
+}
+.plant-token[data-state="working"] { --token-ring: var(--accent, #00f2ff); }
+.plant-token[data-state="needs"]   { --token-ring: var(--plant-needs-you, #fbc246); }
+.plant-token[data-state="waiting"] { --token-ring: var(--waiting, #b89cff); }
+.plant-token[data-state="stuck"]   { --token-ring: var(--stuck, #ff7a59); }
+.plant-token[data-state="changed"] { --token-ring: var(--changed, #ffb347); }
+
+.plant-token-core {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #102542, #030a16 78%);
+  border: 2px solid var(--token-ring);
+  color: #f0f7ff;
+  box-shadow: 0 0 0 2px rgb(2 8 20 / 0.92), 0 3px 10px rgb(0 0 0 / 0.8), 0 0 12px color-mix(in srgb, var(--token-ring) 55%, transparent);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+.plant-token-core .agent-badge {
+  color: #f0f7ff;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.8));
+}
+.plant-token-state {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #030a16;
+  border: 1.5px solid var(--token-ring);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.9);
+}
+.plant-token-pulse {
+  position: absolute;
+  inset: -4px;
+  z-index: 1;
+  border-radius: 50%;
+  border: 2px solid var(--token-ring);
+  opacity: 0;
+  pointer-events: none;
+}
+.plant-token[data-state="working"] .plant-token-pulse {
+  animation: plant-token-ring 2.6s ease-out infinite;
+}
+.plant-token[data-state="needs"] .plant-token-pulse {
+  border-width: 2.5px;
+  animation: plant-token-ring 1.7s ease-out infinite;
+}
+.plant-token[data-state="stuck"] .plant-token-pulse {
+  border-width: 2.5px;
+  animation: plant-token-ring 1.5s ease-out infinite;
+}
+@keyframes plant-token-ring {
+  0% { transform: scale(0.85); opacity: 0.85; }
+  75% { transform: scale(1.48); opacity: 0; }
+  100% { transform: scale(1.48); opacity: 0; }
+}
+.plant-scene[data-motion="still"] .plant-token-pulse {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .plant-token-pulse {
+    animation: none;
+  }
+}
+
 /* A needs-you ring at the figure's feet: a shape in the needs-you colour that reads at a glance, painted under the crew. */
 .plant-halo {
   position: absolute;
@@ -225,7 +423,7 @@
   box-sizing: border-box;
 }
 .plant-figure-art[data-hot] .plant-crew {
-  filter: drop-shadow(0 0 4px var(--accent, #00f2ff));
+  filter: drop-shadow(0 0 6px var(--accent, #00f2ff)) brightness(1.22);
 }
 /* The state's colour is an accent on a row's left edge and on the chip's shape; never the only signal. */
 .plant-row[data-state="working"],
@@ -248,17 +446,29 @@
   font-size: var(--fs-chip);
   line-height: 15px;
   overflow: hidden;
+  transition: opacity 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
 }
+/* ISA-101: idle rooms recede quietly so occupied bays stand out in 2 seconds. */
 .plant-roster[data-empty] {
   padding: 0 6px;
   justify-content: center;
   color: var(--text-2, #c5d0dc);
   font-size: var(--fs-label);
+  opacity: 0.46;
+  border-color: color-mix(in srgb, var(--plant-linework, #255375) 55%, transparent);
+  background: color-mix(in srgb, var(--plant-ground, #000e23) 72%, transparent);
+}
+.plant-roster[data-empty]:hover {
+  opacity: 0.94;
+}
+.plant-roster:not([data-empty]) {
+  border-color: color-mix(in srgb, var(--accent, #00f2ff) 55%, var(--plant-linework, #255375));
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.65), inset 0 1px 0 color-mix(in srgb, var(--accent, #00f2ff) 25%, transparent);
 }
 .plant-roster[data-open] {
   z-index: 6;
   background: var(--plant-ground, #000e23);
-  box-shadow: 0 4px 14px #000a;
+  box-shadow: 0 8px 22px rgb(0 0 0 / 0.78), 0 0 0 1px color-mix(in srgb, var(--accent, #00f2ff) 35%, transparent);
 }
 .plant-roster[data-collapsed] {
   padding: 0 6px;
@@ -472,6 +682,21 @@
 /* A room's tile reports hover so its collapsed roster opens; figures and plates are stacked above it. */
 .plant-room {
   pointer-events: auto;
+  border-radius: 8px;
+  transition: box-shadow 180ms ease;
+}
+.plant-room[data-occupied]:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent, #00f2ff) 40%, transparent);
+}
+.plant-room[data-alert="needs"] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--plant-needs-you, #fbc246) 65%, transparent), 0 0 18px color-mix(in srgb, var(--plant-needs-you, #fbc246) 24%, transparent);
+}
+.plant-room[data-alert="stuck"] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--stuck, #ff7a59) 65%, transparent), 0 0 18px color-mix(in srgb, var(--stuck, #ff7a59) 24%, transparent);
+}
+.plant-scene[data-active] .plant-reactor-plate {
+  border-color: color-mix(in srgb, var(--plant-core-glow, #6bd8f0) 65%, var(--plant-linework, #255375));
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.65), 0 0 16px color-mix(in srgb, var(--plant-core-glow, #6bd8f0) 24%, transparent);
 }
 
 /* Phone and touch: a micro count stays small to the eye but has a 44 x 44 px hit area. */

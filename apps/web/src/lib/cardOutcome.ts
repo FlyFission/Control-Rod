@@ -56,13 +56,11 @@ export function splitFinding(f: Pick<Finding, "text" | "location">): FindingPart
   }
   let where: FindingParts["where"];
   if (f.location) {
-    const same = prefixPath === f.location.path && prefixLines !== undefined;
-    const line = f.location.line;
-    where = {
-      path: f.location.path,
-      ...(line !== undefined ? { line } : {}),
-      text: same ? `${prefixPath}:${prefixLines}` : line !== undefined ? `${f.location.path}:${line}` : f.location.path,
-    };
+    const { path, line } = f.location;
+    let text = line === undefined ? path : `${path}:${line}`;
+    // The text's own prefix keeps a line range such as 12-14 when it names the same file.
+    if (prefixPath === path && prefixLines !== undefined) text = `${path}:${prefixLines}`;
+    where = { path, ...(line !== undefined ? { line } : {}), text };
   } else if (prefixPath) {
     const first = prefixLines ? Number.parseInt(prefixLines, 10) : undefined;
     where = { path: prefixPath, ...(first !== undefined && !Number.isNaN(first) ? { line: first } : {}), text: prefixLines ? `${prefixPath}:${prefixLines}` : prefixPath };
@@ -159,7 +157,9 @@ export function stageItems(view: Pick<PackageView, "package" | "pre_check">, mod
   const skipped = acceptedDuringCheck(view);
   const check = ids.indexOf("agent-check");
   return ids.map((id, i) => {
-    let state: StageState = at === null ? "upcoming" : i < here ? "done" : i === here ? "current" : "upcoming";
+    // With no column (a closed card) here is -1, so every stage stays upcoming.
+    let state: StageState = i < here ? "done" : "upcoming";
+    if (i === here) state = "current";
     if (skipped && i > check && i < here) state = "skipped";
     // Accepted is where the card ends, so it reads as done, not as something under way.
     if (pkg.status === "accepted" && i === here) state = "done";
@@ -214,9 +214,15 @@ export function whenWords(iso: string, now: Date = new Date()): string {
   return `${d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) })}, ${time}`;
 }
 
+/** The decisions that can finish a card, by the status they leave it in. */
+const FINISHING_KINDS: Partial<Record<WorkPackage["status"], readonly DecisionKind[]>> = {
+  accepted: ["accept", "accept-with-findings"],
+  closed: ["reject"],
+};
+
 /** The decision that finished this card, if the record has one. */
 export function finishingDecision(view: Pick<PackageView, "package" | "decisions">): Decision | undefined {
-  const kinds: readonly DecisionKind[] = view.package.status === "accepted" ? ["accept", "accept-with-findings"] : view.package.status === "closed" ? ["reject"] : [];
+  const kinds = FINISHING_KINDS[view.package.status] ?? [];
   return [...(view.decisions ?? [])]
     .filter((d) => kinds.includes(d.kind))
     .sort((a, b) => (Date.parse(b.decided_at) || 0) - (Date.parse(a.decided_at) || 0))[0];
@@ -226,7 +232,8 @@ export function finishingDecision(view: Pick<PackageView, "package" | "decisions
 export function decidedLine(view: Pick<PackageView, "package" | "decisions" | "pre_check">, now: Date = new Date()): string | undefined {
   const d = finishingDecision(view);
   if (!d) return undefined;
-  const who = d.signing_policy ? "Your signing policy" : d.actor.kind === "human" ? "You" : d.actor.id;
+  let who = d.actor.kind === "human" ? "You" : d.actor.id;
+  if (d.signing_policy) who = "Your signing policy";
   const n = currentPre(view)?.findings.length ?? 0;
   let what: string;
   if (d.kind === "reject") what = "closed this card";

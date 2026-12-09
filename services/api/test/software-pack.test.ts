@@ -53,6 +53,10 @@ describe("packs/software", () => {
     // The smallest-change ladder (Ponytail, MIT) and its never-cut list reach every software author.
     expect(author!.text).toContain("## The smallest complete change");
     expect(author!.text).toContain("Never cut validation of untrusted input");
+    // The after-the-fact simplify pass runs in the same author run, keeps behavior, and may change nothing.
+    expect(author!.text).toContain("## Simplify what you wrote, then hand off");
+    expect(author!.text).toContain("Never change a test to make a simplification pass");
+    expect(author!.text).toContain("If nothing truly gets simpler, change nothing.");
 
     // Family fallback: software-author -> software -> software-pre-check
     const checker = preCheckRole(cfg, "software-author");
@@ -61,6 +65,8 @@ describe("packs/software", () => {
     expect(checker).toContain("Never edit or fix the deliverables yourself");
     // Lean findings are minor, so a bigger-than-needed change is named but never fails the check alone.
     expect(checker).toContain("These findings do not stop a pass.");
+    // A changed expected test result in a behavior-preserving change is a real defect, not a lean note.
+    expect(checker).toMatch(/behavior must not change.{0,80}expected result changed.{0,40}`major`/s);
     expect(preCheckRole(cfg, "software-bugfix")).toBe(checker);
 
     // Job intake.md files must never mask the top-level intake role.

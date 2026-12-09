@@ -209,7 +209,7 @@ def preflight(entries,briefs):
     from theme_art_props import PROPS
     problems=[]
     ids=[e['id'] for e in entries]
-    if len(set(ids))!=len(ids):problems.append('duplicate pack IDs in catalog.ts')
+    if len(set(ids))!=len(ids):problems.append('duplicate pack IDs in the catalog')
     for pid in ids:
         names=briefs.get(pid)
         if names is None:problems.append(f'{pid}: no prop brief in the catalog spec');continue

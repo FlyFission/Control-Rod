@@ -210,15 +210,6 @@ test.describe("no third-party requests", () => {
     expect(outside, "outside requests from the case view").toEqual([]);
   });
 
-  test("themes page", async ({ page }) => {
-    const outside = await routeAll(page, api);
-    // On main this draft page throws on mount (ThemedFloor.tsx renders a router Link and the demo mounts it
-    // with no router), so there is no heading to assert; the page is still loaded and every request it
-    // makes is recorded.
-    await visit(page, outside, "/themes.html");
-    expect(outside, "outside requests from /themes.html").toEqual([]);
-  });
-
   test("a GeoJSON output preview, with the tile setting unset", async ({ page }) => {
     const outside = await routeAll(page, api);
     await visit(page, outside, "/packages/WP-0001");
@@ -281,7 +272,7 @@ test.describe("no third-party requests", () => {
   for (const [name, leak] of Object.entries(LEAKS)) {
     test(`the recorder catches an outside ${name}`, async ({ page }) => {
       const outside = await routeAll(page, api);
-      await visit(page, outside, "/themes.html");
+      await visit(page, outside, "/");
       await leak.run(page);
       await page.waitForTimeout(300);
       await scanDom(page, outside);

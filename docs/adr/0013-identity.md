@@ -1,6 +1,6 @@
 # ADR 0013: Better Auth narrowed, Keycloak for enterprise identity
 
-- Status: Accepted
+- Status: Accepted. Not built: as of 2026-12-08 nothing in this repository uses Better Auth or Keycloak, so this records an intended design and does not describe today's system.
 - Date: 2026-10-22
 
 ## Decision

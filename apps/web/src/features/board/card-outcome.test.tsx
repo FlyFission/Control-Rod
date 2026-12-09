@@ -159,6 +159,26 @@ describe("the drawer after accept", () => {
     expect(within(out).getByRole("link", { name: "FlyFission/Control-Rod/pull/123" }).getAttribute("href")).toBe("https://github.com/FlyFission/Control-Rod/pull/123");
   });
 
+  it("shows the pull request's summary, open while it waits and folded once merged", async () => {
+    const summary = "## What changed\n\n1 file:\n\n- `src/a.ts` (+3 −1)\n\n## Why\n\n> Make a faster\n\n## Checked by\n\nBlind check: **pass** by codex, 0 findings.";
+    const pr = { state: "opened" as const, url: "https://github.com/FlyFission/Control-Rod/pull/123", branch: "b", at: "2026-12-08T19:32:00Z", summary };
+    serve(acceptedView(pr));
+    await open();
+    const out = await screen.findByRole("region", { name: "Outcome" });
+    const box = within(out).getByText("Summary before you merge").closest("details")!;
+    expect(box.open).toBe(true);
+    expect(within(box).getByRole("heading", { name: "What changed" })).toBeTruthy();
+    expect(within(box).getByText("src/a.ts")).toBeTruthy();
+    expect(within(box).getByText("Make a faster")).toBeTruthy();
+  });
+
+  it("folds the summary once the pull request merged", async () => {
+    serve(acceptedView({ state: "opened", url: "https://github.com/o/r/pull/1", branch: "b", at: "2026-12-08T19:32:00Z", summary: "## Why\n\nx", watch: { state: "merged", checks: "passing", read_at: "2026-12-08T20:00:00Z" } }));
+    await open();
+    const out = await screen.findByRole("region", { name: "Outcome" });
+    expect(within(out).getByText("Summary before you merge").closest("details")!.open).toBe(false);
+  });
+
   it("says a failed pull request in plain words with what to do, and keeps the raw text aside", async () => {
     serve(acceptedView({ state: "not-opened", detail: "The checkout is not inside its workspace root.", at: "2026-12-08T19:32:00Z" }));
     await open();

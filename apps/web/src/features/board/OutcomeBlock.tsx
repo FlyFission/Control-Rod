@@ -6,6 +6,7 @@ import { PullRequestLine } from "../../components/PullRequestLine.js";
 import { usePanelScreen } from "../../components/PanelScreen.js";
 import { baseName } from "../../lib/format.js";
 import { decidedLine, decisionNote, finishingDecision, isFinished, pickReport, pullRequestWords, workPlace } from "../../lib/cardOutcome.js";
+import { MarkdownView } from "../../components/viewers/MarkdownView.js";
 import { fileScreen } from "./DrawerOutputs.js";
 import "./card-outcome.css";
 
@@ -86,7 +87,17 @@ export function OutcomeBlock({ view }: { view: PackageView }) {
         </div>
       )}
       {pr && (pr.state === "opened" || pr.state === "opening") ? (
-        <PullRequestLine pr={pr} packageId={pkg.id} />
+        <>
+          <PullRequestLine pr={pr} packageId={pkg.id} />
+          {pr.summary && (
+            // What changed, why and who checked it: the same text as the pull request's description. Open
+            // while the pull request waits for the person, folded once it is merged or closed.
+            <details className="co-summary" open={pr.watch?.state !== "merged" && pr.watch?.state !== "closed"}>
+              <summary>Summary before you merge</summary>
+              <MarkdownView text={pr.summary} />
+            </details>
+          )}
+        </>
       ) : (
         words && (
           <div>

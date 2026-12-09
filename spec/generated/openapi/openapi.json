@@ -15954,6 +15954,10 @@
           "watch": {
             "$ref": "#/components/schemas/PullRequestWatch",
             "description": "What GitHub says about an opened pull request, read live and read-only. Absent when it could not be read."
+          },
+          "summary": {
+            "type": "string",
+            "description": "The description Control Rod opened the pull request with, in Markdown: what changed, why, who checked it. The card's summary before merge."
           }
         },
         "description": "The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout."

@@ -74,3 +74,8 @@
 .co-help-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .co-help-list li { font-size: 13px; }
 .co-fact-outcome { display: block; margin-top: 4px; font-weight: 600; }
+
+/* The pull request's summary (what changed, why, who checked it), read before merging. */
+.co-summary { margin-top: 8px; }
+.co-summary > summary { cursor: pointer; font-weight: 600; }
+.co-summary h2 { font-size: 1em; margin: 12px 0 4px; }

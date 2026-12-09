@@ -195,3 +195,24 @@ export function joinPatches(patches: { bytes: Buffer }[]): Buffer | null {
   if (real.length === 0) return null;
   return Buffer.concat(real.flatMap((p) => (p.bytes.at(-1) === 0x0a ? [p.bytes] : [p.bytes, Buffer.from("\n")])));
 }
+
+/** Each file a git patch changes, with the lines it adds and removes, in patch order. Binary files count none. */
+export function patchStats(patch: string): { path: string; added: number; removed: number; binary?: true }[] {
+  const out: { path: string; added: number; removed: number; binary?: true }[] = [];
+  const lines = patch.split(/\r?\n/);
+  const starts = lines.flatMap((l, i) => (l.startsWith("diff --git ") ? [i] : []));
+  starts.forEach((start, k) => {
+    const chunk = lines.slice(start, starts[k + 1] ?? lines.length);
+    const path = patchFiles(chunk.join("\n"))[0];
+    if (!path) return;
+    let added = 0, removed = 0, hunk = false, binary = false;
+    for (const l of chunk) {
+      if (l.startsWith("@@")) { hunk = true; continue; }
+      if (!hunk) { if (l.startsWith("Binary files ") || l === "GIT binary patch") binary = true; continue; }
+      if (l.startsWith("+")) added++;
+      else if (l.startsWith("-")) removed++;
+    }
+    out.push({ path, added, removed, ...(binary ? { binary: true as const } : {}) });
+  });
+  return out;
+}

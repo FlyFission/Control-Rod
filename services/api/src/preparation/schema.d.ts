@@ -3847,6 +3847,8 @@ export interface components {
             at: string;
             /** @description What GitHub says about an opened pull request, read live and read-only. Absent when it could not be read. */
             watch?: components["schemas"]["PullRequestWatch"];
+            /** @description The description Control Rod opened the pull request with, in Markdown: what changed, why, who checked it. The card's summary before merge. */
+            summary?: string;
         };
         /** @description What the web app shows for one package: the revision, its runs, output and decisions. */
         PackageView: {

@@ -1,9 +1,6 @@
 import { useId, useState } from "react";
 import type { FloorEntity } from "./types.js";
 import { StateMark } from "../../components/StateMark.js";
-export function entityLabel(e: FloorEntity) {
-  return `${e.packageId} rev ${e.revision}, ${e.role ?? e.kind}, ${e.runId ?? ""}: ${e.label}. ${e.detail}`;
-}
 export function FloorActor({
   entity: e,
   art,

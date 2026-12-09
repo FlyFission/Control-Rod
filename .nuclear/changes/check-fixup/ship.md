@@ -1,13 +1,15 @@
 # Ship: Fix a failing check in one press
 
-Release decision: **pending** the owner's recorded yes (changes what an agent receives and what is pushed).
+Release decision: **yes**, merge once CI is green (owner's recorded yes below; changes what an agent receives and what is pushed).
 
 - Rollback: revert the merge. No data or migration. Follow-up cards already made stay ordinary cards; their publish would then open a new draft pull request instead of updating.
 - Monitoring after merge: on the owner's Mac, an accepted card with failing checks shows "Fix the failing checks"; pressing it puts a card on the board; once that card is accepted, the same pull request gains one commit and its checks run again.
 
 ## Signature
 
-Pending.
+| Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
+| --- | --- | --- | --- | --- | --- |
+| Merge the eight upgrade PRs of the 2026-12-09 plan, this one included (step 4, which the plan named as needing this change record), once CI is green; `spec/` change is additive | Decision card: "Merge each of the 8 upgrade PRs into main when its checks pass?" | Chose "Yes, merge each on green" | 2026-12-09 04:17 UTC | Ben's project thread with the agent | Recorded by the agent; not the maintainer's signature or initials |
 
 ## Required links
 

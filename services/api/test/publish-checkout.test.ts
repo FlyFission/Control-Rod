@@ -334,4 +334,50 @@ describe("publishCheckout refuses to push secrets", () => {
     const r = await publishCheckout(accepted({ boundHead: head, finalHead: head }), t());
     expect(r).toMatchObject({ opened: true });
   });
+
+  describe("update mode: a follow-up fix goes onto the pull request it fixes (change record check-fixup)", () => {
+    const prUrl = "https://github.com/acme/app/pull/7";
+    const branchAt = (oid: string) => execFileSync("git", ["--git-dir", bare, "update-ref", "refs/heads/controlrod/WP-1-r0", oid]);
+    const remoteHead = () => execFileSync("git", ["--git-dir", bare, "rev-parse", "refs/heads/controlrod/WP-1-r0"], { encoding: "utf8" }).trim();
+    beforeEach(() => {
+      g(join(root, "app"), "push", "-q", bare, "main:refs/heads/controlrod/WP-1-r0");
+    });
+
+    it("pushes the fix on top of the head it started from and opens nothing new", async () => {
+      writeFileSync(join(worktree, "README.md"), "# app\nfixed\n");
+      const r = await publishCheckout(accepted({ update: { prUrl } }), t());
+      expect(r).toMatchObject({ opened: true, url: prUrl, branch: "controlrod/WP-1-r0", reused: false });
+      expect(remoteHead()).toBe((r as { head: string }).head);
+      expect(execFileSync("git", ["--git-dir", bare, "rev-parse", `${(r as { head: string }).head}^`], { encoding: "utf8" }).trim()).toBe(base);
+      expect(readFileSync(ghLog, "utf8").split("\n")).not.toContain("create");
+    });
+
+    it("pushes nothing when someone moved the branch after the fix started", async () => {
+      const main = join(root, "app");
+      writeFileSync(join(main, "theirs.md"), "a person's commit\n");
+      g(main, "add", "theirs.md");
+      g(main, "commit", "-q", "-m", "theirs");
+      const theirs = g(main, "rev-parse", "HEAD");
+      g(main, "push", "-q", bare, "main:refs/heads/scratch");
+      branchAt(theirs);
+      writeFileSync(join(worktree, "README.md"), "# app\nfixed\n");
+      const r = await publishCheckout(accepted({ update: { prUrl } }), t());
+      expect(r).toMatchObject({ opened: false, detail: expect.stringMatching(/moved on GitHub/) });
+      expect(remoteHead()).toBe(theirs);
+    });
+
+    it("records a retry as done when the fix is already the branch's head", async () => {
+      writeFileSync(join(worktree, "README.md"), "# app\nfixed\n");
+      const input = accepted({ update: { prUrl } });
+      const first = await publishCheckout(input, t());
+      expect(await publishCheckout(input, t())).toMatchObject({ opened: true, reused: true, head: (first as { head: string }).head });
+    });
+
+    it("pushes nothing when the lane was raised", async () => {
+      writeFileSync(join(worktree, "README.md"), "# app\nfixed\n");
+      const r = await publishCheckout(accepted({ update: { prUrl }, stillAllowed: async () => false }), t());
+      expect(r).toMatchObject({ opened: false, reason: "lane" });
+      expect(remoteHead()).toBe(base);
+    });
+  });
 });

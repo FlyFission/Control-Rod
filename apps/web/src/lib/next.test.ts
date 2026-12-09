@@ -177,7 +177,7 @@ describe("hasOtherQualified", () => {
 });
 
 describe("an accepted card's pull request (change record pr-watch)", () => {
-  const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none"; conflicts?: boolean; failing_checks?: string[] }) => ({
+  const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none"; conflicts?: boolean; failing_checks?: string[]; changes_requested?: boolean }) => ({
     state: "opened" as const, url: "https://github.com/o/r/pull/1", at: "2026-11-28T01:00:00Z",
     ...(watch ? { watch: { ...watch, read_at: "2026-11-28T02:00:00Z" } } : {}),
   });
@@ -194,6 +194,8 @@ describe("an accepted card's pull request (change record pr-watch)", () => {
     expect(line(opened({ state: "open", checks: "none" })).tone).toBe("needs");
     expect(line(opened({ state: "open", checks: "failing" }))).toEqual({ tone: "needs", text: "Checks failing on the pull request" });
     expect(line(opened({ state: "open", checks: "pending" }))).toEqual({ tone: "wait", text: "Checks running on the pull request" });
+    expect(line(opened({ state: "open", checks: "passing", changes_requested: true }))).toEqual({ tone: "needs", text: "A reviewer asked for changes" });
+    expect(line(opened({ state: "open", checks: "pending", changes_requested: true })).text).toBe("A reviewer asked for changes");
     expect(line(opened({ state: "merged", checks: "passing" }))).toEqual({ tone: "ok", text: "Merged" });
     expect(line(opened({ state: "closed", checks: "failing" }))).toEqual({ tone: "ok", text: "Pull request closed" });
   });

@@ -20,7 +20,7 @@ import {
 export async function readPullRequestFacts(url: string, timeout = 8_000): Promise<string> {
   const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/[1-9][0-9]*$/.exec(url);
   if (!m || /^\.+$/.test(m[1]!) || /^\.+$/.test(m[2]!)) throw new Error("not a GitHub pull request link");
-  return gh(["pr", "view", url, "--json", "state,statusCheckRollup,mergeable"], { timeout, host: "github.com" });
+  return gh(["pr", "view", url, "--json", "state,statusCheckRollup,mergeable,reviewDecision"], { timeout, host: "github.com" });
 }
 
 /** The commit GitHub currently has as this pull request's head. Read-only. Not the status token. */
@@ -99,6 +99,12 @@ interface PublishInput {
   stillAllowed: () => Promise<boolean>;
   /** Epoch ms after which nothing new is sent: the attempt's claim (the lane barrier) may have run out. */
   deadline?: number;
+  /**
+   * A follow-up fix (fixup.ts): push to this existing pull request's branch instead of opening one.
+   * The bound commit is the pull request's head when the fix started, and the push goes ahead only
+   * while the branch on GitHub still ends there, so nobody's later commits are overwritten.
+   */
+  update?: { prUrl: string };
 }
 
 /** Any path inside one of Control Rod's reserved run folders. */
@@ -186,7 +192,7 @@ export async function publishCheckout(input: PublishInput, testing: { pushUrl?: 
       const status = await gh(["api", `repos/${owner}/compare/${encodeURIComponent(b)}...${oid}`, "--jq", ".status"], ghOpts).catch(() => "");
       return status.trim() === "identical" || status.trim() === "behind";
     });
-    if (!(await onBase(input.boundHead, base))) return { opened: false, reason: "failed", detail: `The commit this card started from is not on ${base} on GitHub, so a pull request would carry commits nobody checked. Push or merge the base first.` };
+    if (!input.update && !(await onBase(input.boundHead, base))) return { opened: false, reason: "failed", detail: `The commit this card started from is not on ${base} on GitHub, so a pull request would carry commits nobody checked. Push or merge the base first.` };
     const target = testing.pushUrl ?? `https://github.com/${owner}.git`;
     const cred = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
     // These git processes run with an empty home of their own, so `gh auth git-credential` cannot
@@ -197,6 +203,7 @@ export async function publishCheckout(input: PublishInput, testing: { pushUrl?: 
     // The branch is this package revision's own: absent, or already exactly this commit (a retry).
     const remote = await git([...pinned, ...cred, "ls-remote", target, `refs/heads/${branch}`], pushOpts);
     const there = remote.split(/\s+/)[0] ?? "";
+    if (input.update) return await pushToPullRequest(input.update.prUrl, { there, head, branch, boundHead: input.boundHead, target, pinned, cred, pushOpts, ghOpts, gate: () => gateFor(input, late) });
     if (there && there !== head) return { opened: false, reason: "failed", detail: `The branch ${branch} already exists on GitHub with other work; nothing was pushed.` };
     // Before anything is sent: the lane first, then the deadline, so a slow lane read cannot outlast the claim.
     const gate = async (what: string): Promise<PublishResult | null> => {
@@ -234,6 +241,34 @@ export async function publishCheckout(input: PublishInput, testing: { pushUrl?: 
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+/** The lane and deadline gate, asked right before anything is sent. */
+async function gateFor(input: PublishInput, late: () => boolean): Promise<PublishResult | null> {
+  if (!(await input.stillAllowed())) return { opened: false, reason: "lane", detail: "The work's lane was raised, so nothing was pushed." };
+  if (late()) return { opened: false, reason: "failed", detail: "Pushing the fix took too long, so nothing was pushed; it is tried again later." };
+  return null;
+}
+
+/**
+ * Update mode: the fix's one commit goes onto the existing pull request's branch, as a fast-forward
+ * from the head the fix started from. Anything else on the branch (a person pushed meanwhile) stops it.
+ */
+async function pushToPullRequest(
+  prUrl: string,
+  a: { there: string; head: string; branch: string; boundHead: string; target: string; pinned: string[]; cred: string[]; pushOpts: Parameters<typeof git>[1]; ghOpts: { timeout: number; ceilingDir: string; host: string }; gate: () => Promise<PublishResult | null> },
+): Promise<PublishResult> {
+  if (a.there !== a.head) {
+    if (a.there !== a.boundHead) return { opened: false, reason: "failed", detail: `The pull request's branch ${a.branch} moved on GitHub after this fix started, so nothing was pushed. Start the fix again from the pull request.` };
+    const stop = await a.gate();
+    if (stop) return stop;
+    await git([...a.pinned, ...a.cred, "push", "--no-follow-tags", "--no-recurse-submodules", "--no-verify", `--force-with-lease=refs/heads/${a.branch}:${a.boundHead}`, a.target, `${a.head}:refs/heads/${a.branch}`], { ...a.pushOpts!, timeout: 90_000 });
+  }
+  const pr = JSON.parse(await gh(["pr", "view", prUrl, "--json", "headRefOid,isCrossRepository,headRefName,state"], a.ghOpts)) as { headRefOid?: string; isCrossRepository?: boolean; headRefName?: string; state?: string };
+  if (pr.headRefOid !== a.head || pr.isCrossRepository !== false || pr.headRefName !== a.branch) {
+    return { opened: false, reason: "failed", detail: `The pull request ${prUrl} does not end at the fix's commit; it is not recorded as fixed.` };
+  }
+  return { opened: true, url: prUrl, branch: a.branch, head: a.head, reused: a.there === a.head };
 }
 
 /** The words that end every secret refusal: what is safe, and what the person can do. */

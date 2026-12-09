@@ -33,6 +33,7 @@ checks the static rules and that this catalog matches the commands executed.
 | `usage.pause-provider` | member | none | Pause new runs on a provider | `usage-limits.ts` pauseUsageProvider | `POST /usage/limits/providers/:id/pause` |
 | `usage.unpause-provider` | member | none | Resume a paused provider | `usage-limits.ts` unpauseUsageProvider | `DELETE /usage/limits/providers/:id/pause` |
 | `setup.record` | member | none | Record agent setup (seats and check-in) | `setup.ts` recordSeat<br>`setup.ts` recordSetup | `PUT /setup/seats/:runtime`, `PUT /setup` |
+| `package.fixup` | member | none | Start a follow-up card that fixes an accepted card's failing pull request checks or answers its review comments | `fixup.ts` startFix | no production caller yet (declared seam) |
 | `verification.record-person` | member | direct | Record person verification | `person-verification.ts` recordPersonVerification | `POST /packages/:id/person-verifications` |
 | `preparation.confirm` | member | direct | Confirm requirements | `preparation/subjects.ts` confirmRequirements | `POST /packages/:id/preparation/confirm` |
 | `migration.backfill-tenancy` | system | none | Migration data change (ownership, members, credential records) | `db/index.ts` openDb | startup (after migrations) |

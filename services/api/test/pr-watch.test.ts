@@ -27,6 +27,13 @@ describe("watchFromFacts", () => {
     expect(watchFromFacts(JSON.stringify({ state: "MERGED", statusCheckRollup: [], mergeable: "CONFLICTING" }), at)?.conflicts).toBeUndefined();
   });
 
+  it("says a reviewer asked for changes only while open, from GitHub's fixed word", () => {
+    const f = (state: string, reviewDecision: unknown) => watchFromFacts(JSON.stringify({ state, statusCheckRollup: [], reviewDecision }), at);
+    expect(f("OPEN", "CHANGES_REQUESTED")?.changes_requested).toBe(true);
+    for (const d of ["APPROVED", "REVIEW_REQUIRED", null, "changes_requested", { x: 1 }]) expect(f("OPEN", d)?.changes_requested).toBeUndefined();
+    expect(f("MERGED", "CHANGES_REQUESTED")?.changes_requested).toBeUndefined();
+  });
+
   it("names the failing checks, cleaned and capped, and nothing else", () => {
     const named = (name: string, conclusion: string) => ({ __typename: "CheckRun", status: "COMPLETED", conclusion, name });
     const status = (context: string, state: string) => ({ __typename: "StatusContext", state, context });

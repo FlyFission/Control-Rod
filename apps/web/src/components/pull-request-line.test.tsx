@@ -1,10 +1,12 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { api } from "../api/client.js";
 import { PullRequestLine } from "./PullRequestLine.js";
 
 /** The pull request line in words (change record pr-watch). */
 const url = "https://github.com/o/r/pull/1";
-const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none"; conflicts?: boolean; failing_checks?: string[] }) => ({
+const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none"; conflicts?: boolean; failing_checks?: string[]; changes_requested?: boolean }) => ({
   state: "opened" as const, url, at: "2026-11-28T01:00:00Z",
   ...(watch ? { watch: { ...watch, read_at: "2026-11-28T02:00:00Z" } } : {}),
 });
@@ -48,5 +50,46 @@ describe("PullRequestLine", () => {
       expect(screen.getByRole("status").textContent).toContain(bad);
       unmount();
     }
+  });
+
+  describe("fix the failing checks (change record check-fixup)", () => {
+    const withQuery = (ui: React.ReactElement) => <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>;
+
+    it("offers one press only for an open pull request whose checks fail, and only with the card's id", () => {
+      const { rerender } = render(withQuery(<PullRequestLine pr={opened({ state: "open", checks: "failing" })} packageId="WP-1" />));
+      expect(screen.getByRole("button", { name: "Fix the failing checks" })).toBeTruthy();
+      for (const watch of [
+        { state: "open" as const, checks: "passing" as const },
+        { state: "open" as const, checks: "failing" as const, conflicts: true },
+        { state: "merged" as const, checks: "failing" as const },
+      ]) {
+        rerender(withQuery(<PullRequestLine pr={opened(watch)} packageId="WP-1" />));
+        expect(screen.queryByRole("button")).toBeNull();
+      }
+      rerender(withQuery(<PullRequestLine pr={opened({ state: "open", checks: "failing" })} />));
+      expect(screen.queryByRole("button")).toBeNull();
+    });
+
+    it("offers a review fix when a reviewer asked for changes and the checks are not failing", async () => {
+      const spy = vi.spyOn(api, "fixReview").mockResolvedValue({ card_id: "C-8" });
+      const { rerender } = render(withQuery(<PullRequestLine pr={opened({ state: "open", checks: "passing", changes_requested: true })} packageId="WP-1" />));
+      expect(screen.getByRole("status").textContent).toMatch(/^Pull request open, a reviewer asked for changes/);
+      fireEvent.click(screen.getByRole("button", { name: "Fix from review comments" }));
+      expect(await screen.findByText("A card to answer the review is on the board.")).toBeTruthy();
+      expect(spy).toHaveBeenCalledWith("WP-1");
+      spy.mockRestore();
+      // Failing checks come first: one button at a time.
+      rerender(withQuery(<PullRequestLine pr={opened({ state: "open", checks: "failing", changes_requested: true })} packageId="WP-2" />));
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Fix the failing checks"]);
+    });
+
+    it("starts the follow-up card and says where it went", async () => {
+      const spy = vi.spyOn(api, "fixChecks").mockResolvedValue({ card_id: "C-9" });
+      render(withQuery(<PullRequestLine pr={opened({ state: "open", checks: "failing" })} packageId="WP-1" />));
+      fireEvent.click(screen.getByRole("button", { name: "Fix the failing checks" }));
+      expect(await screen.findByText("A card to fix the checks is on the board.")).toBeTruthy();
+      expect(spy).toHaveBeenCalledWith("WP-1");
+      spy.mockRestore();
+    });
   });
 });

@@ -171,7 +171,8 @@ namespace WorkspaceProjects {
   }
 
   model EffectiveSigning {
-    source: "own" | "default" | "none";
+    /** factory: no policy is signed and passkeys are off, so the project follows the Light default adopted when it was created. */
+    source: "own" | "default" | "factory" | "none";
     preset?: "light" | "balanced" | "everything" | "custom";
     steps?: ControlRod.Records.SigningSteps;
     version?: int32;

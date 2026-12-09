@@ -18215,8 +18215,10 @@
             "enum": [
               "own",
               "default",
+              "factory",
               "none"
-            ]
+            ],
+            "description": "factory: no policy is signed and passkeys are off, so the project follows the Light default adopted when it was created."
           },
           "preset": {
             "type": "string",

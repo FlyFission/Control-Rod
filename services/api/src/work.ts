@@ -49,7 +49,7 @@ import { exhaustedAgents, usageHoldReason } from "./usage-limits.js";
 import { benchedRuntimes, setupView } from "./setup.js";
 import { projectDefaultLane, projectRuntimePrefs } from "./workspace-projects.js";
 import { currentCredential, ownerOf } from "./tenancy.js";
-import { type SigningPolicy, governingPolicy, modeFor, policyReleasesNow, policyRef } from "./signing-policy.js";
+import { type SigningPolicy, governingPolicy, modeFor, policyReleasesNow, policyRef, policySignerValid } from "./signing-policy.js";
 import { PRACTICE_AUTHOR, PRACTICE_CHECKER, PRACTICE_RUNTIME_HOLD, captureProjectId, guardPracticeCapture, isPracticeProject, isPracticeRuntime, practiceOffer } from "./practice.js";
 import { checkerModelAdmitted, countedProvider, defaultCheckerModel, verifyCountedAttestation } from "./run-attestation.js";
 import { mayBeSameRuntime, vendorFamilies } from "./vendor-families.js";
@@ -4302,8 +4302,7 @@ async function decideTx(
     if (who.kind === "system" && !byPolicy) throw new Refusal(403, "policy-required", "Control Rod takes this step only when your signing policy lets it");
     if (byPolicy) {
       // The policy is only as good as the passkey that signed it and the authority of its signer.
-      const cred = await currentCredential(c, policy!.assertion.credential_id);
-      if (!cred || cred.revoked) throw new Refusal(403, "policy-signature-revoked", "The passkey that signed your signing policy is no longer valid. Choose your signing settings again.");
+      if (!(await policySignerValid(c, policy!))) throw new Refusal(403, "policy-signature-revoked", "The passkey that signed your signing policy is no longer valid. Choose your signing settings again.");
     }
     // Authority is read inside the writer transaction, so a revocation that lands first is honored.
     // Under the policy the signer's authority is what counts; a person acting under it needs their own too.

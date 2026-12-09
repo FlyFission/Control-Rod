@@ -66,15 +66,15 @@ export function cardFlowLine(steps: SigningSteps): string {
 type SigningProject = {
   mode?: string;
   signing?: { steps: SigningSteps } | undefined;
-  effective_signing?: { source: "own" | "default" | "none"; steps?: SigningSteps | undefined; signer_valid?: boolean | undefined } | undefined;
+  effective_signing?: { source: "own" | "default" | "factory" | "none"; steps?: SigningSteps | undefined; signer_valid?: boolean | undefined } | undefined;
 };
 
 /**
  * Which signed policy governs the project's routine cards: its own, the owner's default for every
- * project without one, or none. The server says (effective_signing); a project listed without it
+ * project without one, the factory Light default (passkeys off, nothing signed), or none. The server says (effective_signing); a project listed without it
  * (an older server) counts only its own saved settings.
  */
-export function signingSource(project: SigningProject): "own" | "default" | "none" {
+export function signingSource(project: SigningProject): "own" | "default" | "factory" | "none" {
   if (project.mode === "nuclear-grade") return "none";
   const e = project.effective_signing;
   // A governing policy whose signer's passkey was revoked governs nothing: every step is signed.

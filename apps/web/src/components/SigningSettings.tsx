@@ -122,6 +122,9 @@ export function SigningSettings({ project, passkeys = browserPasskeys }: { proje
             This project follows your default ({presetLabel(project.effective_signing?.preset ?? "balanced")}). Sign and save here only to give it settings of its own.
           </span>
         )}
+        {!saved && signingSource(project) === "factory" && (
+          <span className="muted small">Routine cards here start and finish on their own (Light), the default while passkeys are off.</span>
+        )}
         {!saved && signingSource(project) === "none" && <span className="muted small">Until you save, every step on this project asks for your passkey.</span>}
         {saved && <span className="muted small">Saved as {saved.preset === "custom" ? "custom" : (SIGNING_PRESETS.find((p) => p.id === saved.preset)?.label ?? saved.preset)} by {saved.signed_by}.</span>}
       </div>

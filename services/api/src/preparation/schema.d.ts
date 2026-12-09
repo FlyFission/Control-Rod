@@ -4613,8 +4613,11 @@ export interface components {
             signing_preset?: "light" | "balanced" | "everything";
         };
         "WorkspaceProjects.EffectiveSigning": {
-            /** @enum {string} */
-            source: "own" | "default" | "none";
+            /**
+             * @description factory: no policy is signed and passkeys are off, so the project follows the Light default adopted when it was created.
+             * @enum {string}
+             */
+            source: "own" | "default" | "factory" | "none";
             /** @enum {string} */
             preset?: "light" | "balanced" | "everything" | "custom";
             steps?: components["schemas"]["ControlRod.Records.SigningSteps"];

@@ -301,7 +301,7 @@ export function groupSummary(ticks: readonly Tick[], opts: { live?: boolean; run
   for (const [name, n] of runs) parts.push(n === 1 ? `ran ${name}` : `ran ${name} ×${n}`);
   if (shell) parts.push(shell === 1 ? "ran a shell command" : `ran ${shell} shell commands`);
   for (const [l, n] of other) parts.push(n === 1 ? l.toLowerCase() : `${l.toLowerCase()} ×${n}`);
-  const shownParts = parts.length > 5 ? [...parts.slice(0, 5), `${parts.length - 5} more ${plural(parts.length - 5, "kind", "kinds")}`] : parts;
+  const shownParts = parts.length > 5 ? [...parts.slice(0, 5), `and ${parts.length - 5} other ${plural(parts.length - 5, "kind", "kinds")} of step`] : parts;
   let text = `${t.steps} ${plural(t.steps, "step", "steps")}${live ? " so far" : ""}`;
   if (shownParts.length) text += `: ${shownParts.join(", ")}`;
   if (t.failed) text += ` · ${t.failed} failed`;

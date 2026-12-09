@@ -367,7 +367,7 @@ export function BoardView() {
     [scopedCards],
   );
   const scopedAgentsRunning = useMemo(
-    () => scopedCards.filter((c) => c.runActive).length,
+    () => scopedCards.filter((c) => c.runUnderway ?? c.runActive).length,
     [scopedCards],
   );
 

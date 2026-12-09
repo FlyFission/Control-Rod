@@ -629,6 +629,21 @@ describe("BoardView", () => {
     expect(screen.queryByText(/limit/i)).toBeNull();
   });
 
+  it("never counts a held run, or one waiting for the card it depends on, as an agent running or queued", async () => {
+    api({
+      packages: [
+        pkg({ id: "WP-A", title: "Plan", status: "in-work" }),
+        pkg({ id: "WP-B", title: "Build on the plan", status: "released", depends_on: [{ package_id: "WP-A" }] }),
+        pkg({ id: "WP-C", title: "Check held", status: "in-verification" }),
+        pkg({ id: "WP-D", title: "Queued for a free agent", status: "released" }),
+      ],
+      runs: { "WP-A": "running", "WP-B": "queued", "WP-C": "held", "WP-D": "queued" },
+    });
+    await renderPage(<Page />);
+    // The plan is running and the free card is queued: two. The card waiting for the plan and the held check are not.
+    await waitFor(() => expect(screen.getByText("2 agents running or queued")).toBeTruthy());
+  });
+
   it("says a viewer who originated the work needs a second qualified person", async () => {
     api({ packages: [pkg({ id: "WP-S", title: "Relief valve sizing", grade: "safety", status: "in-verification" })], originators: { "WP-S": ["ben"] } });
     server.use(http.get("*/office", () => HttpResponse.json([{ id: "o1", kind: "accept", package_id: "WP-S", package_revision: 0 }])));

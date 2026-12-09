@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ClippedText } from "./ClippedText.js";
+import { ClippedText, SHOW_CHARS } from "./ClippedText.js";
 import { CloseX } from "./CloseX.js";
 import { backdropClose } from "../lib/dismiss.js";
+import { logParts } from "../lib/logLinks.js";
+import { usePanelScreen } from "./PanelScreen.js";
+import { folderFileScreen } from "./FolderFileView.js";
 
 /** Lines worth a first look when something went wrong: errors, failures, warnings, refusals. */
 const PROBLEM = /\b(error|errors|fail(ed|ure|s)?|fatal|panic|warn(ing)?|refused|denied|exception|timed? ?out|not found)\b/i;
@@ -50,8 +53,47 @@ export function LogViewer({ title, summary, lines, onClose, live = false }: { ti
 /** Initial number of tail lines rendered in LogBody, and step size for "Show earlier lines". */
 export const LOG_TAIL_WINDOW = 500;
 
+/**
+ * One log line with its places pressable: a web address opens in a new tab, and inside a card's side
+ * panel a file:line opens that file from the card's folder over the log, at that line. A very long
+ * line keeps its Show all button and stays plain.
+ */
+export function LogLine({ text, packageId, i }: { text: string; packageId?: string | undefined; i: number }) {
+  const openScreen = usePanelScreen();
+  if (text.length > SHOW_CHARS) return <ClippedText text={text} what={`of line ${i + 1}`} />;
+  const parts = logParts(text);
+  if (parts.length === 1 && parts[0]!.kind === "text") return <>{text}</>;
+  return (
+    <>
+      {parts.map((p, j) => {
+        if (p.kind === "url") {
+          return (
+            <a key={j} className="log-link" href={p.url} target="_blank" rel="noreferrer noopener">
+              {p.text}
+            </a>
+          );
+        }
+        if (p.kind === "file" && openScreen && packageId) {
+          return (
+            <button
+              key={j}
+              type="button"
+              className="log-link log-file-link"
+              title={`Open ${p.path} at line ${p.line}`}
+              onClick={() => openScreen(folderFileScreen(packageId, p.path, p.line))}
+            >
+              {p.text}
+            </button>
+          );
+        }
+        return <span key={j}>{p.text}</span>;
+      })}
+    </>
+  );
+}
+
 /** The log itself, for the modal and for the side panel. */
-export function LogBody({ title, summary, lines, live = false }: { title: string; summary: React.ReactNode; lines: readonly string[]; live?: boolean }) {
+export function LogBody({ title, summary, lines, live = false, packageId }: { title: string; summary: React.ReactNode; lines: readonly string[]; live?: boolean; packageId?: string }) {
   const endRef = useRef<HTMLDivElement>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -143,7 +185,7 @@ export function LogBody({ title, summary, lines, live = false }: { title: string
             <ol className="log-viewer-lines">
               {visible.map((i) => (
                 <li key={i} value={i + 1} data-problem={problemSet.has(i) || undefined}>
-                  <ClippedText text={lines[i]!} what={`of line ${i + 1}`} />
+                  <LogLine text={lines[i]!} packageId={packageId} i={i} />
                 </li>
               ))}
             </ol>

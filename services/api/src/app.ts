@@ -41,6 +41,7 @@ import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
 import { CardTerminals, INPUT_MAX, TERMINAL_HIGH_WATER, cardFolder, shellEnv, terminalSize, type TerminalSink } from "./card-terminals.js";
 import { terminalStatus } from "./terminal-status.js";
+import { readFolderFile } from "./folder-files.js";
 import { extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
 import { command } from "./commands/executor.js";
 import { RUN_ACTIVITY_EVENT, type RunActivityNotice, STREAM_MAX, bus, eventPosition, listEvents, listEventsBefore, verifyOrganizationEvents } from "./events.js";
@@ -1142,6 +1143,17 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       if (e instanceof Refusal && e.status === 409) return { folder: null, terminal: null, reason: e.message };
       throw e;
     }
+  });
+  /**
+   * One text file in the card's folder, for a file:line link in its run log (folder-files.ts). The
+   * same people and the same folder as the terminal; not a command-line route, and not in spec/.
+   */
+  app.get<{ Params: { id: string }; Querystring: { path?: unknown } }>("/packages/:id/folder-file", async (req, reply) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    const folder = await cardFolder(db, caller.orgId, req.params.id);
+    reply.header("cache-control", "no-store");
+    return readFolderFile(folder, req.query.path);
   });
   app.get<{ Params: { id: string } }>("/terminals/:id", async (req) => terminals.view(await person(req), req.params.id));
   /** The status bar: branch and changes, the card's agent and model, and the one-press actions for this folder. */

@@ -75,6 +75,13 @@ import {
 
 const SYSTEM: Actor = { kind: "system", id: "control-plane" };
 const MAX_ROUNDS = 3;
+
+/** The words on a card whose checker could not tell: what happened, what it said, and what the person may do. */
+export function inconclusiveDetail(record: Json): string {
+  const first = Array.isArray(record.findings) ? record.findings.find((f: Json) => typeof f?.text === "string" && f.text.trim() !== "") : undefined;
+  const said = first ? ` It said: ${String(first.text).trim().replace(/\s+/g, " ").slice(0, 200)}` : "";
+  return `The checker could not confirm this work.${said} No new agent run was started, because another run cannot change that. Accept with findings if you are satisfied, check again, or Return it to change the request.`;
+}
 const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const now = () => new Date().toISOString();
 
@@ -4001,7 +4008,9 @@ async function finishPreCheck(c: Tx, cfg: WorkConfig, row: Json, body: Json, out
     owner_override: Boolean(sharedRuntime && override),
     ...(samePolicy ? { shared_runtime_policy: policyRef(samePolicy) } : {}),
   });
-  if (record.outcome !== "pass" && row.round < MAX_ROUNDS) {
+  // Only a fail goes back to the author by itself. An inconclusive check means the checker could not
+  // tell, and another author round cannot change that, so the card waits for the person.
+  if (record.outcome === "fail" && row.round < MAX_ROUNDS) {
     const next = kernel(
       decide({ status: pkg.status, action: "revise", actor_kind: "agent", actor_id: author?.body.agent_baseline ?? "author", claimed_by: author?.body.agent_baseline, pre_check: record.outcome, ...(preparation?{preparation}:{}) }),
       "revise",
@@ -4341,9 +4350,10 @@ export async function office(db: Db, orgId: string) {
   const latestAuthors = byPackage((await db.query<{ package_id: string; round: number }>(
     `select distinct on (r.package_id) r.package_id, r.round from runs r join ${current} c on c.id = r.package_id and c.revision = r.package_revision
       where r.role = 'author' order by r.package_id, r.round desc, r.created_at desc`, [orgId])).rows);
+  // A later inconclusive check does not replace a pass or fail of the same round, as the package view has it.
   const verifications = new Map((await db.query<{ package_id: string; round: number; body: Json; created_at: Date }>(
     `select distinct on (v.package_id, v.round) v.package_id, v.round, v.body, v.created_at from verifications v join ${current} c on c.id = v.package_id and c.revision = v.package_revision
-      order by v.package_id, v.round, v.created_at desc`, [orgId])).rows.map((v) => [`${v.package_id}#${v.round}`, v]));
+      order by v.package_id, v.round, (v.body->>'outcome' = 'inconclusive'), v.created_at desc`, [orgId])).rows.map((v) => [`${v.package_id}#${v.round}`, v]));
   // Questions an author stopped to ask, still waiting on the person.
   const questions = await openQuestions(db, pk.rows.filter((p) => p.status === "in-work").map((p) => ({ id: p.id, revision: p.revision, latestRunId: latestRuns.get(p.id)?.id })));
   for (const p of pk.rows) {
@@ -4360,11 +4370,22 @@ export async function office(db: Db, orgId: string) {
     }
     if (p.status === "in-verification") {
       const author = latestAuthors.get(p.id) ?? null;
+      const last = latestRuns.get(p.id);
       const ver = author ? verifications.get(`${p.id}#${author.round}`) ?? null : null;
       if (!ver) {
         // No pre-check yet: nothing to accept, but a held, lost or failed pre-check still shows below.
       } else if (ver.body.outcome === "pass") {
         items.push({ kind: "accept", package_id: p.id, package_revision: p.revision, title, detail: "Pre-check passed. Review and accept.", since: ver.created_at.toISOString() });
+      } else if (ver.body.outcome === "inconclusive" && last?.status === "succeeded") {
+        // The checker could not tell and nothing else is queued or running: only the person can move it.
+        items.push({
+          kind: "dispute",
+          package_id: p.id,
+          package_revision: p.revision,
+          title,
+          detail: inconclusiveDetail(ver.body),
+          since: ver.created_at.toISOString(),
+        });
       } else if (author && author.round >= MAX_ROUNDS) {
         items.push({
           kind: "dispute",

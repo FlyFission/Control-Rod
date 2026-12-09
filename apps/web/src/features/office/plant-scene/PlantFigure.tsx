@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { AgentBadge } from "../../../components/AgentBadge.js";
 import { STATE_INFO, StateMark } from "../../../components/StateMark.js";
 import { type FigureState, type StageFigure, marksInWords } from "../OfficeStage.js";
 import type { Placed } from "./figure-layout.js";
@@ -51,12 +52,28 @@ export function Marks({ figure: f }: { figure: StageFigure }) {
 }
 
 /**
- * One agent on the Plant: a button over the painted figure, with its full accessible name and a
- * tooltip with the full name that opens on hover and on focus. The agent's badge, short title and
- * state chip are on the room's roster plate (PlantRoster), not here; focusing or hovering a figure
- * highlights its roster row and the other way round (`hot`). The focus ring is the accent outline.
+ * One agent on the Plant: a focusable button over the painted figure carrying a high-contrast
+ * tactical crew token (CLI mark + state rim + pedestal shadow) so agents never blend into the
+ * monochrome blueprint rooms, plus a tooltip with the full name that opens on hover and focus.
+ * Focusing or hovering a figure highlights its roster row and the other way round (`hot`).
  */
-export function PlantFigure({ figure: f, placed, selected, hot, onSelect, onHot }: { figure: StageFigure; placed: Placed; selected: boolean; hot: boolean; onSelect: ((id: string) => void) | undefined; onHot: (id: string | undefined) => void }) {
+export function PlantFigure({
+  figure: f,
+  placed,
+  selected,
+  hot,
+  dimmed,
+  onSelect,
+  onHot,
+}: {
+  figure: StageFigure;
+  placed: Placed;
+  selected: boolean;
+  hot: boolean;
+  dimmed?: boolean | undefined;
+  onSelect: ((id: string) => void) | undefined;
+  onHot: (id: string | undefined) => void;
+}) {
   const label = STATE_INFO[f.state].label;
   const name = f.name ?? f.code;
   const m = f.marks ?? {};
@@ -77,6 +94,7 @@ export function PlantFigure({ figure: f, placed, selected, hot, onSelect, onHot 
       data-figure={f.id}
       data-region={f.region}
       data-hot={hot ? "" : undefined}
+      data-dimmed={dimmed ? "" : undefined}
       data-safety={m.safety ? "" : undefined}
       data-tint={f.tint}
       onClick={() => onSelect?.(f.id)}
@@ -85,6 +103,15 @@ export function PlantFigure({ figure: f, placed, selected, hot, onSelect, onHot 
       onFocus={() => onHot(f.id)}
       onBlur={() => onHot(undefined)}
     >
+      <span className="plant-token" data-state={f.state} aria-hidden="true">
+        <span className="plant-token-pulse" />
+        <span className="plant-token-core">
+          <AgentBadge runtime={f.runtime} role={f.role} size={13} />
+        </span>
+        <span className="plant-token-state">
+          <StateMark kind={f.state} size={8} title={label} {...(f.tint ? { color: f.tint } : {})} />
+        </span>
+      </span>
       <span className="plant-tip" data-side={placed.tip} data-align={placed.align} aria-hidden="true">
         {name}
         {f.title ? `: ${f.title}` : ""}

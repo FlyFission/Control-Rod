@@ -1,3 +1,4 @@
+import { BrowserPanel, BrowserPanelContext } from "./BrowserPanel.js";
 import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CloseX } from "./CloseX.js";
 import { AgentUpdates } from "./AgentUpdates.js";
@@ -554,9 +555,19 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   useEffect(() => closeAllPopovers(), [path]);
   // A card opened from anywhere (CardPanel.tsx) shows in the side panel; moving to another page
   // closes it, as the page's own selection would.
-  const [panelCard, setPanelCard] = useState<CardOpen | undefined>(undefined);
+  // Each open is its own request, so asking again for the same run's log (after Back to the card)
+  // opens it again instead of matching the last request and doing nothing.
+  const [panelCard, setPanelCard] = useState<(CardOpen & { request: number }) | undefined>(undefined);
+  const panelRequests = useRef(0);
+  const openPanelCard = useCallback((o: CardOpen) => setPanelCard({ ...o, request: ++panelRequests.current }), []);
   useEffect(() => setPanelCard(undefined), [path]);
   const closePanelCard = useCallback(() => setPanelCard(undefined), []);
+  // A web page opened from a link (BrowserPanel.tsx) sits over whatever the panel showed; closing it
+  // shows that again. It stays open across pages: it is reading, not a selection on one page.
+  const [web, setWeb] = useState<{ url: string | undefined; request: number } | undefined>(undefined);
+  const webRequests = useRef(0);
+  const openWeb = useCallback((url?: string) => setWeb({ url, request: ++webRequests.current }), []);
+  const closeWeb = useCallback(() => setWeb(undefined), []);
   // The phone's sticky stage headers sit under the top bar: publish its height.
   const shellRef = useRef<HTMLDivElement>(null);
   // Restart, beside SCRAM while one holds: open the review and restart of the SCRAM the lamp shows (a real
@@ -930,7 +941,8 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   return (
     <ScramLockContext.Provider value={lock}>
     <SidePanelProvider host={side.host}>
-    <CardPanelContext.Provider value={setPanelCard}>
+    <CardPanelContext.Provider value={openPanelCard}>
+    <BrowserPanelContext.Provider value={openWeb}>
     <NewWorkContext.Provider value={openNewWork}>
     <div className="shell" ref={shellRef} data-phone={phone ? "" : undefined} data-look={look} data-mode={mode} data-scram={scramKind} data-tab-hidden={tabHidden ? "" : undefined}>
       <a className="skip" href="#main">
@@ -977,12 +989,14 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           key={panelCard.id}
           packageId={panelCard.id}
           mode={mode}
-          {...(panelCard.runLog ? { openRunLog: panelCard.runLog } : {})}
+          {...(panelCard.runLog ? { openRunLog: panelCard.runLog, openRunLogRequest: panelCard.request } : {})}
           onClose={closePanelCard}
         />
       )}
+      {web && <BrowserPanel url={web.url} request={web.request} onClose={closeWeb} />}
     </div>
     </NewWorkContext.Provider>
+    </BrowserPanelContext.Provider>
     </CardPanelContext.Provider>
     </SidePanelProvider>
     </ScramLockContext.Provider>

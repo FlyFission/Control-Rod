@@ -1,9 +1,11 @@
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import type { Options } from "react-markdown";
 import { CodeView } from "./CodeView.js";
 import { MermaidBlock } from "./MermaidBlock.js";
+import { useBrowserPanel } from "../BrowserPanel.js";
+import { opensInPanel } from "../../lib/webAddress.js";
 
 /** Only web, mail, and in-page fragment links open; anything else (javascript:, data:) is dropped. */
 export function safeHref(href: string | undefined): string | undefined {
@@ -33,17 +35,31 @@ export function isRemoteImageSrc(src: string | undefined): boolean {
   }
 }
 
+/**
+ * A web link. Inside the app it opens the page in the side panel's browser, beside the work; a
+ * modified click (Cmd, Ctrl, Shift, middle) still makes a new tab, and sites known to refuse frames
+ * (github.com) go straight to one.
+ */
+function WebLink({ href, children }: { href: string; children: ReactNode }) {
+  const openWeb = useBrowserPanel();
+  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (!openWeb || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (!opensInPanel(href)) return;
+    e.preventDefault();
+    openWeb(href);
+  };
+  return (
+    <a href={href} target="_blank" rel="noreferrer noopener" onClick={onClick}>
+      {children}
+    </a>
+  );
+}
+
 const components: Components = {
   a: ({ href, children }) => {
     const safe = safeHref(href);
     if (!safe) return <span>{children}</span>;
-    return safe.startsWith("#") ? (
-      <a href={safe}>{children}</a>
-    ) : (
-      <a href={safe} target="_blank" rel="noreferrer noopener">
-        {children}
-      </a>
-    );
+    return safe.startsWith("#") ? <a href={safe}>{children}</a> : <WebLink href={safe}>{children}</WebLink>;
   },
   img: ({ src, alt }) => {
     if (isRemoteImageSrc(src)) {

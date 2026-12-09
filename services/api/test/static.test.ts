@@ -77,6 +77,9 @@ describe("built web serving", () => {
       expect(csp).toContain("object-src 'none'");
       expect(csp).toContain("base-uri 'none'");
       expect(csp).toContain("frame-ancestors 'none'");
+      // The side panel's browser frames web pages; nothing else widens.
+      expect(csp).toContain("frame-src 'self' http: https:");
+      expect(csp).toContain("connect-src 'self'");
       expect(csp).not.toMatch(/script-src[^;]*('unsafe-inline'|'unsafe-eval'|\*|https?:)/);
     }
     // The static plugin's own answer for the shell carries it too.
@@ -137,7 +140,7 @@ describe("built web serving", () => {
         expect(res.body, bad).not.toContain("controlrod-map-tile-url");
         expect(String(res.headers["content-security-policy"]), bad).toContain("img-src 'self' data: blob:;");
         expect(String(res.headers["content-security-policy"]), bad).not.toMatch(/https?:\/\//);
-        expect(String(res.headers["content-security-policy"]).split("; ").length, bad).toBe(10);
+        expect(String(res.headers["content-security-policy"]).split("; ").length, bad).toBe(11);
         expect(warn, bad).toHaveBeenCalledTimes(1);
       }
     } finally {

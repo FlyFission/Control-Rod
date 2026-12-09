@@ -41,6 +41,8 @@ interface BoardReviewDrawerProps {
   initialPkg?: WorkPackage;
   /** Opens this run's full log over the card once the card has loaded (from the runs list). */
   openRunLog?: string;
+  /** Which ask to open it this is: a new number opens the log again, even the same run's. */
+  openRunLogRequest?: number;
   mode: EngineeringMode;
   autoFocus?: boolean;
   /** Opens with the title and request already in the editor (from the card's menu). */
@@ -148,7 +150,7 @@ export function drawerStep(view: PackageView, allowed: readonly DecisionKind[], 
  * primary step. Everything a decision rests on (what was asked, the check, outputs, runs, custody,
  * switches, the signing digest) is one click away under Details, and in full on the case page.
  */
-export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = true, openRunLog, startEditing = false, onClose }: BoardReviewDrawerProps) {
+export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = true, openRunLog, openRunLogRequest, startEditing = false, onClose }: BoardReviewDrawerProps) {
   const [editing, setEditing] = useState(startEditing);
   const asideRef = useRef<HTMLElement>(null);
   // Closing hands focus back to whatever opened the drawer (the card or button), if it is still on the page.
@@ -191,15 +193,17 @@ export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = tru
   }, []);
   const backTo = screenFor?.packageId === packageId ? screenFor.under?.at(-1)?.title : undefined;
   const screen = screenFor?.packageId === packageId ? screenFor.screen : undefined;
-  // Asked to open a run's log: once, when the card's runs are known.
+  // Asked to open a run's log: once per ask, when the card's runs are known. A later ask for the same
+  // run (Back to the card, then the run again from the Runs list) is a new ask and opens it again.
   const runLogDone = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!openRunLog || runLogDone.current === `${packageId}:${openRunLog}`) return;
+    const ask = `${packageId}:${openRunLog}:${openRunLogRequest ?? 0}`;
+    if (!openRunLog || runLogDone.current === ask) return;
     const r = q.data?.runs?.find((x) => x.id === openRunLog);
     if (!r) return;
-    runLogDone.current = `${packageId}:${openRunLog}`;
+    runLogDone.current = ask;
     setScreenFor({ packageId, screen: runLogScreen(packageId, r) });
-  }, [openRunLog, packageId, q.data]);
+  }, [openRunLog, openRunLogRequest, packageId, q.data]);
 
   return (
     <SidePanel label={`Review ${packageId}`} onClose={onClose} autoFocus={autoFocus}>

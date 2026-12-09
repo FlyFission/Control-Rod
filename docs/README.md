@@ -36,7 +36,7 @@
 
 ## Specs and plans
 
-Design specifications and implementation plans live in [`superpowers/specs/`](superpowers/specs/) and [`superpowers/plans/`](superpowers/plans/), with execution ledgers in `superpowers/execution/`. Each change also has a record under [`../.nuclear/changes/`](../.nuclear/changes/).
+Design specifications and implementation plans live in [`superpowers/specs/`](superpowers/specs/) and [`superpowers/plans/`](superpowers/plans/), with execution ledgers in `superpowers/execution/`. A change to how work gets approved, signed or trusted also has a record under [`../.nuclear/changes/`](../.nuclear/changes/) ([AGENTS.md](../AGENTS.md) rule 1).
 
 - [Platform buildout specification](superpowers/specs/2026-10-23-platform-buildout-design.md)
 - [Workbench ontology specification](superpowers/specs/2026-10-29-workbench-ontology-design.md), which maps each of its sections to the Platform Plan in its [alignment table](superpowers/specs/2026-10-29-workbench-ontology-design.md#2-platform-plan-alignment)

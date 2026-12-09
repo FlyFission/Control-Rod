@@ -193,7 +193,7 @@ describe("an inconclusive pre-check", () => {
     await check(id, INCONCLUSIVE);
     expect(await claim(["fake", "codex"])).toBeNull();
     const view = (await asOwner("GET", `/packages/${id}`)).json();
-    expect(view.status).toBe("in-verification");
+    expect(view.package.status).toBe("in-verification");
     expect(view.pre_check.outcome).toBe("inconclusive");
     expect((view.runs as { role: string }[]).filter((r) => r.role === "author")).toHaveLength(1);
     const dispute = await disputeOf(id);
@@ -210,7 +210,7 @@ describe("an inconclusive pre-check", () => {
     await check(id, FAIL);
     const next = await claimRole(id, "author", ["fake"]);
     expect(next.run.round).toBe(2);
-    expect((await asOwner("GET", `/packages/${id}`)).json().status).toBe("in-work");
+    expect((await asOwner("GET", `/packages/${id}`)).json().package.status).toBe("in-work");
   });
 
   it("lets the person send it back, and the author runs again on the new draft once released", async () => {
@@ -220,7 +220,7 @@ describe("an inconclusive pre-check", () => {
     const returned = await decide(id, "return", 0, "The criteria asked for repository checks the checker cannot make");
     expect(returned.statusCode, returned.body).toBe(201);
     const view = (await asOwner("GET", `/packages/${id}`)).json();
-    expect(view).toMatchObject({ status: "draft", revision: 1 });
+    expect(view.package).toMatchObject({ status: "draft", revision: 1 });
     expect((await decide(id, "release", 1)).statusCode).toBe(201);
     const again = await claimRole(id, "author", ["fake"]);
     expect(again.run.round).toBe(1);
@@ -242,6 +242,6 @@ describe("an inconclusive pre-check", () => {
     await check(id, INCONCLUSIVE);
     const accepted = await decide(id, "accept-with-findings", 0, "I read the report myself");
     expect(accepted.statusCode, accepted.body).toBe(201);
-    expect((await asOwner("GET", `/packages/${id}`)).json().status).toBe("accepted");
+    expect((await asOwner("GET", `/packages/${id}`)).json().package.status).toBe("accepted");
   });
 });

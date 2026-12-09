@@ -405,9 +405,28 @@ async function releaseHold(c: Tx, cfg: WorkConfig, row: { id: string; body: Json
   row.body = body;
 }
 
+/** The last reason each queued run was logged as waiting, so a claim scan says each reason once per run. */
+const waitLogged = new Map<string, string>();
+const WAIT_LOGGED_MAX = 2000;
+
+/**
+ * Says in the server log, once per run and reason, why a queued run is not being handed out. A run
+ * can wait without any record (no agent ready, a package that moved on); this is the trace to read
+ * when a card sat waiting and nothing said why. Returns whether a line was written.
+ */
+export function logWhyWaiting(row: { id: string; role: string; package_id?: string; round?: number }, reason: string): boolean {
+  if (waitLogged.get(row.id) === reason) return false;
+  waitLogged.delete(row.id);
+  waitLogged.set(row.id, reason);
+  if (waitLogged.size > WAIT_LOGGED_MAX) waitLogged.delete(waitLogged.keys().next().value as string);
+  console.warn(`[control-rod] claim: queued ${row.role} run ${row.id}${row.package_id ? ` for ${row.package_id}` : ""}${row.round ? ` round ${row.round}` : ""} is not being handed out: ${reason}`);
+  return true;
+}
+
 /** Records why a queued run is held; `key` names what it waits on when one decision resolves it for many runs. */
 async function holdRun(c: Tx, cfg: WorkConfig, row: { id: string; role: string; body: Json }, subject: string, reason: string, cause: WaitingCause, key?: string) {
   if (row.body.waiting_reason === reason && row.body.waiting_cause === cause && row.body.waiting_key === key) return;
+  logWhyWaiting({ id: row.id, role: row.role, package_id: subject }, `${cause}: ${reason}`);
   const held = { ...row.body, waiting_reason: reason, waiting_cause: cause };
   if (key) held.waiting_key = key;
   else delete held.waiting_key;
@@ -2035,8 +2054,14 @@ async function claimOnce(
           await releaseHold(c, cfg, row, "preparation");
           if (row.role === "author") {
             if (pkg.status === "released") {
-              if (!(await dependenciesReady(c, pkg)).ready) continue;
-            } else if (pkg.status !== "in-work") continue;
+              if (!(await dependenciesReady(c, pkg)).ready) {
+                logWhyWaiting(row, "it waits for the packages it depends on to be accepted");
+                continue;
+              }
+            } else if (pkg.status !== "in-work") {
+              logWhyWaiting(row, `its package is ${pkg.status}, not released or in work`);
+              continue;
+            }
           }
           // The disclosure gate: only runtimes that every transmitted source's lane admits may see the
           // job. The claim holds the marking lock shared (command catalog), so no raise lands before it
@@ -2102,7 +2127,10 @@ async function claimOnce(
           let model: string | undefined;
           let effort: string | undefined;
           if (row.role === "pre-check") {
-            if (pkg.status !== "in-verification") continue;
+            if (pkg.status !== "in-verification") {
+              logWhyWaiting(row, `its package is ${pkg.status}, not in verification`);
+              continue;
+            }
             const a = await latestAuthorRun(c, pkg.id, pkg.revision);
             const authorRuntime = runtimeName(a?.body.runtime?.provider);
             const preferredChecker =
@@ -2119,9 +2147,12 @@ async function claimOnce(
               model = resolveRunModel(runtime, capPrefs.checker, projPrefs?.checker, projPrefs?.checkerModel);
               effort = resolveRunEffort(runtime, capPrefs.checker, projPrefs?.checker, projPrefs?.checkerReasoning);
             }
-            if (!runtime && offer.includes(authorRuntime)) {
+            if (!runtime && offer.length > 0) {
               // Held, not skipped silently: say why on the run and in the office, replacing any older hold.
+              // This covers an offer of only the author's runtime, and one of runtimes that cannot check.
               await holdRun(c, cfg, row, pkg.id, WAITING_FOR_INDEPENDENT_RUNTIME, "independent-runtime");
+            } else if (!runtime) {
+              logWhyWaiting(row, `no agent was ready to check it (offered: none; the author ran on ${authorRuntime || "an unknown runtime"})`);
             }
           } else {
             const preferredAuthor =
@@ -2146,6 +2177,7 @@ async function claimOnce(
           }
           if (!runtime) {
             await releaseHold(c, cfg, row, "usage-limit");
+            if (row.role !== "pre-check") logWhyWaiting(row, `no agent was ready to run it (offered: ${offer.join(", ") || "none"})`);
             continue;
           }
           const resets = spent.get(runtime);
@@ -2249,7 +2281,10 @@ async function claimOnce(
         const intakeSpec = await resolveSavedWorkflowSpec(c, { package_id: row.package_id, role: "intake" }, undefined);
         const preferredIntake = specStageAgent(intakeSpec, "intake");
         const runtime = spareOf(pickRuntime(netIntake.offer, preferredIntake), Boolean(preferredIntake), (left) => pickRuntime(left), netIntake.offer);
-        if (!runtime) continue;
+        if (!runtime) {
+          logWhyWaiting(row, `no agent was ready to read it (offered: ${netIntake.offer.join(", ") || "none"})`);
+          continue;
+        }
         const intakeResets = spent.get(runtime);
         if (intakeResets) {
           await holdRun(c, cfg, row, row.package_id, usageHoldReason(runtime, intakeResets), "usage-limit", `usage-limit:${runtime}`);

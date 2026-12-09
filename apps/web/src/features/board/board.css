@@ -2967,17 +2967,20 @@
 /* Under a running card: which step of its own plan the agent is on (PlanStepLine.tsx). */
 .bd-plan-step {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   margin: 4px 0 0;
   color: var(--text-2);
   min-width: 0;
 }
+/* Two lines at most: the step's words are the useful part, so they wrap rather than cut at once. */
 .bd-plan-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 .bd-plan-meter {
   display: inline-flex;

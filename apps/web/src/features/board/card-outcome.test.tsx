@@ -37,7 +37,7 @@ describe("the drawer while the check is inconclusive", () => {
       "✓Ready (done)", "✓Agent working (done)", "●Being checked (you are here)", "○Ready to accept (not yet)", "○Accepted (not yet)",
     ]);
     expect(items[2]!.getAttribute("aria-current")).toBe("step");
-    expect(within(where).getByText("The checker could not confirm this work. You decide what happens next.")).toBeTruthy();
+    expect(within(where).getByText("Checked 3 times without a clear result. It is waiting for you.")).toBeTruthy();
     // The old, nearly empty "step 3 of 5" box is gone.
     expect(screen.queryByText(/step 3 of 5/)).toBeNull();
   });
@@ -45,9 +45,11 @@ describe("the drawer while the check is inconclusive", () => {
   it("explains inconclusive, the environment, the rounds, and what each choice does", async () => {
     serve(inconclusiveView(), choices);
     await open();
-    expect(await screen.findByText("The checker could not confirm this work. It did not find it wrong.")).toBeTruthy();
+    expect(await screen.findByText("It did not find it wrong.")).toBeTruthy();
+    expect(screen.getByText("The checker could not confirm this work.")).toBeTruthy();
+    expect(screen.queryByText("The check found issues. Accept with a note, or send it back.")).toBeNull();
     expect(screen.getByText(/All 3 findings are about the checking environment, not the work itself\. Sending it back to the agent is unlikely to change them\./)).toBeTruthy();
-    expect(screen.getAllByText("Checked 3 times, inconclusive each time.").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Checked 3 times, inconclusive each time.")).toBeNull();
     const help = screen.getByRole("list", { name: "What each choice does" });
     expect(within(help).getByText(/Marks this done and records the 3 findings as open\. Opens a pull request if there are code changes\./)).toBeTruthy();
     expect(within(help).getByText(/Ends this card\. It cannot be reopened\./)).toBeTruthy();
@@ -86,7 +88,7 @@ describe("the drawer while the check is inconclusive", () => {
     const v = inconclusiveView();
     serve({ ...v, pre_check: { ...v.pre_check!, findings: [...v.pre_check!.findings, { id: "F-9", severity: "major", text: "Table 2 contradicts figure 3." }] } }, choices);
     await open();
-    await screen.findByText("The checker could not confirm this work. It did not find it wrong.");
+    await screen.findByText("It did not find it wrong.");
     expect(screen.queryByText(/about the checking environment/)).toBeNull();
   });
 });

@@ -173,7 +173,7 @@ export function acceptedDuringCheck(view: Pick<PackageView, "package" | "pre_che
 }
 
 /** One sentence under the stages: what is happening and what, if anything, the person must do. */
-export function stageSentence(view: Pick<PackageView, "package" | "pre_check" | "runs">): string {
+export function stageSentence(view: Pick<PackageView, "package" | "pre_check" | "runs" | "checker_attempts">): string {
   const pkg = view.package;
   const runs = view.runs ?? [];
   const live = (role: string) => runs.some((r) => r.role === role && r.package_revision === pkg.revision && (r.status === "running" || r.status === "queued"));
@@ -188,7 +188,11 @@ export function stageSentence(view: Pick<PackageView, "package" | "pre_check" | 
       const o = currentPre(view)?.outcome;
       if (o === "pass") return "The checker passed this work. It is ready for your sign-off.";
       if (o === "fail") return "The checker found problems. Send it back with a note, or close the card.";
-      if (o === "inconclusive") return "The checker could not confirm this work. You decide what happens next.";
+      if (o === "inconclusive") {
+        const n = attemptsNow(view).length;
+        if (n === 0) return "The checker could not confirm this work. It is waiting for you.";
+        return `${n === 1 ? "Checked once" : `Checked ${n} times`} without a clear result. It is waiting for you.`;
+      }
       return "Waiting for the check to start.";
     }
     case "accepted":

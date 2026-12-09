@@ -89,12 +89,12 @@ test("the inconclusive card: where it stands, what inconclusive means, readable 
   const where = drawer.getByRole("region", { name: "Where this stands" });
   await expect(where).toContainText("Being checked");
   await expect(where.locator("[aria-current=step]")).toHaveText(/Being checked/);
-  await expect(where).toContainText("The checker could not confirm this work. You decide what happens next.");
+  await expect(where).toContainText("Checked 3 times without a clear result. It is waiting for you.");
   await expect(drawer).not.toContainText("step 3 of 5");
-  await expect(drawer.getByText("The checker could not confirm this work. It did not find it wrong.")).toBeVisible();
+  await expect(drawer.getByText("It did not find it wrong.")).toBeVisible();
   await expect(drawer.getByText(/All 3 findings are about the checking environment, not the work itself\./)).toBeVisible();
   await expect(drawer.getByText("Checked by Antigravity. 3 findings: 2 major, 1 minor.")).toBeVisible();
-  await expect(drawer.getByText("Checked 3 times, inconclusive each time.").first()).toBeVisible();
+  await expect(drawer.getByText("The check found issues.")).toHaveCount(0);
   await expect(drawer.getByRole("list", { name: "What each choice does" })).toContainText("Marks this done and records the 3 findings as open.");
   await expect(drawer.getByRole("button", { name: "Accept with findings" })).toBeVisible();
   await shot(page, "drawer-inconclusive-top");

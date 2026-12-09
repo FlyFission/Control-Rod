@@ -143,8 +143,12 @@ describe("stages and sentences", () => {
     expect(acceptedDuringCheck(passed)).toBe(false);
     expect(stageSentence(passed)).toBe("Accepted. The work is done.");
   });
+  it("says how many checks the inconclusive result came from", () => {
+    const v = inconclusiveView();
+    expect(stageSentence({ ...v, checker_attempts: v.checker_attempts!.slice(0, 1) })).toBe("Checked once without a clear result. It is waiting for you.");
+  });
   it("says what is happening in each state", () => {
-    expect(stageSentence(inconclusiveView())).toBe("The checker could not confirm this work. You decide what happens next.");
+    expect(stageSentence(inconclusiveView())).toBe("Checked 3 times without a clear result. It is waiting for you.");
     const v = view({}, { status: "draft" });
     expect(stageSentence(v)).toMatch(/^This card is ready/);
     expect(stageSentence(view({}, { status: "closed" }))).toBe("This card is closed.");

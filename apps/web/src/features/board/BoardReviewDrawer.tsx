@@ -131,6 +131,8 @@ export function drawerStep(view: PackageView, allowed: readonly DecisionKind[], 
     return { tone: "needs", text: "The check found problems. Send it back with a note on what to fix.", action: { kind: "decide", decision: "return" } };
   }
   const primary = PRIMARY.find((k) => allowed.includes(k));
+  if (primary === "accept-with-findings" && view.pre_check?.outcome === "inconclusive")
+    return { tone: "needs", text: "The checker could not confirm this work.", action: { kind: "decide", decision: primary } };
   if (primary) return { tone: "needs", text: PRIMARY_TEXT[primary] ?? "Ready for you.", action: { kind: "decide", decision: primary } };
   return { tone: "wait", text: refusedReason ? sentence(refusedReason) : "Nothing for you to do yet." };
 }
@@ -258,7 +260,8 @@ function CalmBody({ view, mode }: { view: PackageView; mode: EngineeringMode }) 
       ) : (
         <WhereThisStands view={view} mode={mode} />
       )}
-      <NextStep key={stepKey(step)} view={view} step={step} d={d} />
+      {/* A finished card says its result once, in the outcome block above. */}
+      {!isFinished(pkg) && <NextStep key={stepKey(step)} view={view} step={step} d={d} />}
       <DrawerDetails view={view} mode={mode} d={d} />
       <div className="bd-calm-foot small">
         <Link to="/packages/$id" params={{ id: pkg.id }}>

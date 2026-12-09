@@ -31,8 +31,8 @@ describe("skillPorting", () => {
     expect(parsed.defaultStage).toBe("plan");
   });
 
-  it("normalizes GitHub owner/repo shorthand into full HTTPS URL", () => {
-    expect(normalizeRepoInput("FlyFission/universal-skills")).toBe("https://github.com/FlyFission/universal-skills");
+  it("trims GitHub owner/repo shorthand and URLs without embedding remote hosts", () => {
+    expect(normalizeRepoInput("  FlyFission/universal-skills  ")).toBe("FlyFission/universal-skills");
     expect(normalizeRepoInput("https://github.com/obra/superpowers")).toBe("https://github.com/obra/superpowers");
   });
 });

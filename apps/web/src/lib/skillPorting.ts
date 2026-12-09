@@ -109,11 +109,7 @@ export function parseSkillMarkdown(raw: string, fallbackFilename = "custom-skill
   };
 }
 
-/** Normalizes shorthand `owner/repo` into `https://github.com/owner/repo`. */
+/** Normalizes repository input (trimmed; `owner/repo` shorthand is expanded server-side). */
 export function normalizeRepoInput(raw: string): string {
-  const trimmed = raw.trim();
-  if (/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(trimmed)) {
-    return `https://github.com/${trimmed}`;
-  }
-  return trimmed;
+  return raw.trim();
 }

@@ -312,7 +312,7 @@ describe("WorkflowEditor", () => {
     await user.type(screen.getByLabelText("GitHub repository or manifest URL"), "FlyFission/universal-skills");
     await user.click(screen.getByRole("button", { name: "Inspect & cherry-pick" }));
 
-    expect(inspectSpy).toHaveBeenCalledWith("https://github.com/FlyFission/universal-skills");
+    expect(inspectSpy).toHaveBeenCalledWith("FlyFission/universal-skills");
     const list = await screen.findByRole("list", { name: "Discovered repository skills" });
     expect(within(list).getByText("Repo Siphon")).toBeTruthy();
     expect(within(list).getByText("Strict Check")).toBeTruthy();

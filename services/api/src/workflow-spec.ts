@@ -1570,9 +1570,13 @@ function isPrivateOrUnsafeHost(hostname: string): boolean {
 }
 
 export function validateRepoUrl(rawUrl: string): URL {
+  const trimmed = rawUrl.trim();
+  const expanded = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(trimmed)
+    ? `https://github.com/${trimmed}`
+    : trimmed;
   let parsed: URL;
   try {
-    parsed = new URL(rawUrl);
+    parsed = new URL(expanded);
   } catch {
     throw new Error("Invalid repository URL.");
   }

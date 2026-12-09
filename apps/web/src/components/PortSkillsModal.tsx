@@ -65,7 +65,7 @@ export function PortSkillsModal({
     e.preventDefault();
     const normalized = normalizeRepoInput(repoInput);
     if (!normalized) {
-      setError("Enter a GitHub repository (e.g. obra/superpowers or https://github.com/org/skills).");
+      setError("Enter a GitHub repository (e.g. obra/superpowers) or manifest URL.");
       return;
     }
     setBusy(true);
@@ -83,7 +83,7 @@ export function PortSkillsModal({
   const handleInspectRepo = async () => {
     const normalized = normalizeRepoInput(repoInput);
     if (!normalized) {
-      setError("Enter a GitHub repository (e.g. obra/superpowers or https://github.com/org/skills).");
+      setError("Enter a GitHub repository (e.g. obra/superpowers) or manifest URL.");
       return;
     }
     setInspecting(true);
@@ -284,7 +284,7 @@ export function PortSkillsModal({
                 id="wfs-gh-url"
                 type="text"
                 className="wfe-input"
-                placeholder="owner/repo or https://github.com/org/skills-repo"
+                placeholder="owner/repo or repository URL"
                 value={repoInput}
                 onChange={(e) => {
                   setRepoInput(e.target.value);

@@ -2217,6 +2217,17 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		}
 		captured = c
 	}
+	// An author in a checkout just edits files: the daemon takes its changes from the checkout with
+	// git, so a run never fails for a missing or wrong hand-written patch. Only once the checkout's
+	// identity was confirmed after the run, so the patch is read from the checkout that was bound.
+	if captured != nil && ws.Checkout != nil && job.Run.Role == "author" && checkoutFinal != nil && comp.Status == "succeeded" {
+		patch, perr := worktreePatch(context.Background(), ws.Checkout, MaxOutputFile)
+		if perr != nil {
+			comp.Status, comp.Error = "failed", "read the author's changes from the checkout: "+perr.Error()
+		} else if note := withWorktreePatch(captured, patch); note != "" {
+			finalEvents = append(finalEvents, policyEvent(time.Now(), note))
+		}
+	}
 	// The kind names the run's own error. A check after the run that changed the failure (the
 	// checkout, the outputs) leaves no kind, so the control plane never retries on a stale reason.
 	if err != nil && comp.Error != runErr {

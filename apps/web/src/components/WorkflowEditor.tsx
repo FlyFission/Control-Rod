@@ -1,9 +1,13 @@
 import "./workflow.css";
 import { QueryClientContext } from "@tanstack/react-query";
-import { useContext, useEffect, useMemo, useState } from "react";
-import type { CheckIn, SigningSteps } from "../api/types.js";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { api } from "../api/client.js";
+import type { CheckIn, SigningSteps, WorkPackage } from "../api/types.js";
 import { CHECK_IN_CHOICES, type AgentRow } from "../lib/agents.js";
-import { buildCouncilFlow, councilOf } from "../lib/councilFlow.js";
+import { buildCouncilFlow, councilOf, type FlowStep } from "../lib/councilFlow.js";
+import { spineOf } from "../lib/councilLayout.js";
+import { DEFAULT_DRILL_SCENARIO, simulateCouncilDrill, type DrillScenario } from "../lib/drillSimulator.js";
+import type { ParsedSkillDraft } from "../lib/skillPorting.js";
 import { WORKFLOWS, WORKFLOW_LABEL, type Workflow } from "../lib/workflow.js";
 import { workflowApi, type CardWorkflowRunLogEntry, type WorkflowScope } from "../lib/workflowApi.js";
 import { describeWorkflowInForce, type WorkflowInForce } from "../lib/workflowInForce.js";
@@ -33,14 +37,82 @@ import {
   validateWorkflowSpec,
   type ConflictChoice,
   type ContextDepth,
+  type WorkflowLaneSpec,
   type WorkflowSpecV1,
 } from "../lib/workflowSpec.js";
 import { AgentTray } from "./AgentTray.js";
+import { AnnunciatorStrip } from "./AnnunciatorStrip.js";
+import type { LiveStationBadge } from "./FlowCanvas.js";
+import { PfdInspectorDrawer } from "./PfdInspectorDrawer.js";
+import { PortSkillsModal } from "./PortSkillsModal.js";
 import { CouncilStrip, DecisionMatrix, WorkflowDiagram } from "./WorkflowDiagram.js";
 import { WorkflowEditorCanvas } from "./WorkflowEditorCanvas.js";
 import { WorkflowSwimLanes } from "./WorkflowSwimLanes.js";
 
 export type EditorView = "editor" | "council" | "matrix";
+export type PfdMode = "design" | "live" | "drill";
+export type PfdStreamFilter = "full" | "main";
+
+const WAITING_STATIONS = new Set(["approve", "merge", "dispute"]);
+
+type LivePackageLike = WorkPackage & {
+  check_blocked?: unknown;
+  checker_attempts?: unknown[];
+  pre_check?: { outcome?: string };
+};
+
+function mapPackagesToLiveStations(packages: readonly LivePackageLike[]): {
+  badges: Record<string, LiveStationBadge>;
+  totalActive: number;
+  waitingCount: number;
+  activeCount: number;
+} {
+  const counts: Record<string, number> = {};
+  let totalActive = 0;
+  let waitingCount = 0;
+  let activeCount = 0;
+
+  for (const pkg of packages) {
+    if (pkg.status === "accepted" || pkg.status === "closed") continue;
+    let station: "plan" | "approve" | "author" | "check" | "merge" | "dispute";
+    if (pkg.status === "draft") {
+      station = !pkg.deliverables || pkg.deliverables.length === 0 ? "plan" : "approve";
+    } else if (pkg.status === "released" || pkg.status === "in-work") {
+      station = "author";
+    } else {
+      // in-verification
+      const failedOut =
+        Boolean(pkg.check_blocked) ||
+        ((pkg.checker_attempts?.length ?? 0) >= 3 && pkg.pre_check?.outcome !== "pass");
+      if (failedOut) {
+        station = "dispute";
+      } else if (pkg.pre_check?.outcome === "pass") {
+        station = "merge";
+      } else {
+        station = "check";
+      }
+    }
+    counts[station] = (counts[station] ?? 0) + 1;
+    totalActive += 1;
+    if (WAITING_STATIONS.has(station)) {
+      waitingCount += 1;
+    } else {
+      activeCount += 1;
+    }
+  }
+
+  const badges: Record<string, LiveStationBadge> = {};
+  for (const [station, count] of Object.entries(counts)) {
+    const tone = WAITING_STATIONS.has(station) ? "waiting" : "active";
+    badges[station] = {
+      count,
+      tone,
+      label: `${count} ${tone === "waiting" ? "waiting" : "active"}`,
+    };
+  }
+
+  return { badges, totalActive, waitingCount, activeCount };
+}
 
 export interface WorkflowEditorProps {
   rows: readonly AgentRow[];
@@ -66,19 +138,28 @@ export function WorkflowEditor({
   const [spec, setSpec] = useState<WorkflowSpecV1>(
     () => initialSpec ?? buildPresetSpec("superpowers", "light", initialCheckIn),
   );
+  const [historyPast, setHistoryPast] = useState<WorkflowSpecV1[]>([]);
+  const [historyFuture, setHistoryFuture] = useState<WorkflowSpecV1[]>([]);
   const [view, setView] = useState<EditorView>("editor");
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [selectedPfdStepId, setSelectedPfdStepId] = useState<string | null>(null);
+  const [portModalOpen, setPortModalOpen] = useState(false);
+  const [pfdMode, setPfdMode] = useState<PfdMode>("design");
+  const [pfdStreamFilter, setPfdStreamFilter] = useState<PfdStreamFilter>("full");
+  const [livePackages, setLivePackages] = useState<WorkPackage[]>([]);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [liveRefreshTick, setLiveRefreshTick] = useState(0);
+  const [drillScenario, setDrillScenario] = useState<DrillScenario>(DEFAULT_DRILL_SCENARIO);
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [checkingLaneId, setCheckingLaneId] = useState<string | null>(null);
   const [laneStatus, setLaneStatus] = useState<string | null>(null);
   const [cardRuns, setCardRuns] = useState<CardWorkflowRunLogEntry[]>([]);
-  // What runs follow today, and the spec as it was last read or saved, so the page can say whether
-  // what you see is in force or still needs saving (choosing a preset alone saves nothing).
   const [inForce, setInForce] = useState<WorkflowInForce | null>(null);
   const [baseline, setBaseline] = useState<string | null>(() => (initialSpec ? JSON.stringify(initialSpec) : null));
   const queryClient = useContext(QueryClientContext);
+  const drillEnabled = pfdMode === "drill";
 
   const scopeTarget: WorkflowScope = useMemo(
     () =>
@@ -100,10 +181,11 @@ export function WorkflowEditor({
         let current = res.spec;
         if (!res.offline) {
           setSpec(current);
+          setHistoryPast([]);
+          setHistoryFuture([]);
           setBaseline(JSON.stringify(current));
           setInForce(describeWorkflowInForce(res, scopeTarget.scope === "default" ? "default" : "project"));
         }
-        // On-start check for lanes with auto-update policy (no background timers or cron).
         if (!res.offline && current.lanes.some((l) => l.enabled && l.updatePolicy === "auto")) {
           const check = await workflowApi.checkLaneUpdates(undefined, scopeTarget, current);
           if (!active) return;
@@ -133,18 +215,135 @@ export function WorkflowEditor({
     };
   }, [scopeTarget, packageId, initialSpec]);
 
+  useEffect(() => {
+    if (view !== "council" || pfdMode !== "live") return;
+    let active = true;
+    setLiveLoading(true);
+    api
+      .packages()
+      .then((pkgs) => {
+        if (!active) return;
+        const scoped = projectId ? pkgs.filter((p) => p.project === projectId) : pkgs;
+        setLivePackages(scoped);
+      })
+      .catch(() => {
+        if (active) setLivePackages([]);
+      })
+      .finally(() => {
+        if (active) setLiveLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [view, pfdMode, projectId, liveRefreshTick]);
+
   const council = useMemo(() => councilOf([...rows]), [rows]);
   const councilFlow = useMemo(
     () => buildCouncilFlow([...rows], spec.checkIn, spec.name, signingSteps),
     [rows, spec.checkIn, spec.name, signingSteps],
   );
+  const displayedCouncilFlow = useMemo(() => {
+    if (pfdStreamFilter === "full") return councilFlow;
+    const spineIds = new Set(spineOf(councilFlow.steps, councilFlow.edges));
+    return {
+      ...councilFlow,
+      steps: councilFlow.steps.filter((s) => spineIds.has(s.id)),
+      edges: councilFlow.edges.filter(
+        (e) =>
+          spineIds.has(e.from) &&
+          spineIds.has(e.to) &&
+          e.kind !== "send-back" &&
+          e.kind !== "fallback" &&
+          e.kind !== "no",
+      ),
+    };
+  }, [councilFlow, pfdStreamFilter]);
   const validation = useMemo(() => validateWorkflowSpec(spec, council), [spec, council]);
 
-  const mutateSpec = (updater: (current: WorkflowSpecV1) => WorkflowSpecV1) => {
+  const livePlant = useMemo(() => mapPackagesToLiveStations(livePackages), [livePackages]);
+
+  const pfdSkillCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const planCount = spec.stages
+      .filter((s) => s.role === "intake" || s.id === "brainstorm" || s.id === "plan")
+      .reduce((n, s) => n + s.skills.length, 0);
+    const authorCount = spec.stages
+      .filter((s) => s.role === "author" || s.role === "custom")
+      .reduce((n, s) => n + s.skills.length, 0);
+    const checkCount = spec.stages
+      .filter((s) => s.role === "pre-check" || s.isBlindChecker)
+      .reduce((n, s) => n + s.skills.length, 0);
+    counts.plan = planCount;
+    counts.author = authorCount;
+    counts.fallback = authorCount;
+    counts.check = checkCount;
+    counts["fallback-check"] = checkCount;
+    return counts;
+  }, [spec.stages]);
+
+  const drillTrace = useMemo(
+    () => (drillEnabled ? simulateCouncilDrill(councilFlow, drillScenario) : null),
+    [drillEnabled, councilFlow, drillScenario],
+  );
+
+  const selectedPfdStep: FlowStep | null = useMemo(
+    () => (selectedPfdStepId ? displayedCouncilFlow.steps.find((s) => s.id === selectedPfdStepId) ?? null : null),
+    [selectedPfdStepId, displayedCouncilFlow.steps],
+  );
+
+  const mutateSpec = useCallback((updater: (current: WorkflowSpecV1) => WorkflowSpecV1) => {
     setSaveStatus(null);
     setSaveError(null);
-    setSpec(updater);
-  };
+    setSpec((cur) => {
+      const next = updater(cur);
+      if (next !== cur) {
+        setHistoryPast((past) => [...past.slice(-24), cur]);
+        setHistoryFuture([]);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setHistoryPast((past) => {
+      if (past.length === 0) return past;
+      const previous = past[past.length - 1]!;
+      setSpec((cur) => {
+        setHistoryFuture((fut) => [cur, ...fut.slice(0, 24)]);
+        return previous;
+      });
+      return past.slice(0, -1);
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setHistoryFuture((fut) => {
+      if (fut.length === 0) return fut;
+      const next = fut[0]!;
+      setSpec((cur) => {
+        setHistoryPast((past) => [...past.slice(-24), cur]);
+        return next;
+      });
+      return fut.slice(1);
+    });
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key.toLowerCase() === "z" && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if ((e.key.toLowerCase() === "z" && e.shiftKey) || e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleUndo, handleRedo]);
 
   const handlePresetChange = (preset: Workflow) => {
     mutateSpec((cur) => {
@@ -162,6 +361,62 @@ export function WorkflowEditor({
 
   const handleCheckIn = (checkIn: CheckIn) => {
     mutateSpec((cur) => ({ ...cur, checkIn }));
+  };
+
+  const handleImportLocalSkills = (opts: {
+    packName: string;
+    skills: ParsedSkillDraft[];
+    attachToStages: boolean;
+  }) => {
+    mutateSpec((cur) => {
+      const packId = `custom-${opts.packName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "pack"}-${Date.now().toString(36).slice(-4)}`;
+      const laneEntries = opts.skills.map((s) => ({
+        skill: s.skill,
+        label: s.label,
+        defaultStage: s.defaultStage,
+        digest: s.digest,
+      }));
+      const newLane: WorkflowLaneSpec = {
+        id: packId,
+        name: opts.packName,
+        kind: "custom",
+        enabled: true,
+        source: {
+          type: "custom",
+          commit: "local-import",
+          digest: laneEntries[0]?.digest ?? "sha256:local-custom",
+        },
+        forked: true,
+        updatePolicy: "freeze",
+        nativeSkills: laneEntries,
+        skills: laneEntries,
+        versions: [],
+        pendingConflict: null,
+      };
+
+      let next: WorkflowSpecV1 = {
+        ...cur,
+        lanes: [...cur.lanes, newLane],
+      };
+
+      if (opts.attachToStages) {
+        for (const s of opts.skills) {
+          const targetStage =
+            next.stages.find((st) => st.id === s.defaultStage) ??
+            next.stages.find((st) => st.role === "author") ??
+            next.stages[0];
+          if (targetStage && targetStage.role !== "review" && targetStage.role !== "ship") {
+            next = addSkillToStage(next, targetStage.id, {
+              packId,
+              skill: s.skill,
+              label: s.label,
+            });
+          }
+        }
+      }
+      return next;
+    });
+    setLaneStatus(`Ported ${opts.skills.length} skill${opts.skills.length === 1 ? "" : "s"} into "${opts.packName}".`);
   };
 
   const handleSave = async () => {
@@ -321,6 +576,37 @@ export function WorkflowEditor({
         </div>
 
         <div className="wfe-topbar-right">
+          <div className="wfs-history-group" role="group" aria-label="Undo and redo">
+            <button
+              type="button"
+              className="wfe-icon-btn"
+              disabled={historyPast.length === 0}
+              onClick={handleUndo}
+              aria-label="Undo workflow change"
+              title="Undo (⌘Z)"
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              className="wfe-icon-btn"
+              disabled={historyFuture.length === 0}
+              onClick={handleRedo}
+              aria-label="Redo workflow change"
+              title="Redo (⇧⌘Z)"
+            >
+              ↷
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="wfe-btn"
+            onClick={() => setPortModalOpen(true)}
+          >
+            + Port skills
+          </button>
+
           <div className="seg" role="group" aria-label="Workflow view">
             <button
               type="button"
@@ -358,6 +644,8 @@ export function WorkflowEditor({
           </button>
         </div>
       </div>
+
+      <AnnunciatorStrip spec={spec} councilFlow={councilFlow} validation={validation} />
 
       {(() => {
         const unsaved = baseline !== null && JSON.stringify(spec) !== baseline;
@@ -485,8 +773,197 @@ export function WorkflowEditor({
         </div>
       )}
 
-      {view === "council" && <WorkflowDiagram flow={councilFlow} initialView="flow" />}
+      {view === "council" && (
+        <div className="wfs-pfd-stage">
+          <div className="wfs-drill-bar" role="region" aria-label="Process flow instrument bar">
+            <div className="wfs-pfd-toolbar">
+              <div className="wfs-pfd-toolbar-left">
+                <div className="seg" role="group" aria-label="PFD mode">
+                  <button
+                    type="button"
+                    className={pfdMode === "design" ? "active" : ""}
+                    aria-pressed={pfdMode === "design"}
+                    onClick={() => setPfdMode("design")}
+                  >
+                    Design
+                  </button>
+                  <button
+                    type="button"
+                    className={pfdMode === "live" ? "active" : ""}
+                    aria-pressed={pfdMode === "live"}
+                    onClick={() => setPfdMode("live")}
+                  >
+                    Live
+                  </button>
+                  <button
+                    type="button"
+                    className={pfdMode === "drill" ? "active" : ""}
+                    aria-pressed={pfdMode === "drill"}
+                    aria-label="Simulate drill"
+                    onClick={() => setPfdMode("drill")}
+                  >
+                    Drill
+                  </button>
+                </div>
+                {pfdMode === "design" && (
+                  <span className="muted small">
+                    Click any station on the Process Flow Diagram to inspect its skills, seat, and compiled brief.
+                  </span>
+                )}
+                {pfdMode === "drill" && (
+                  <span className="muted small">
+                    DRILL MODE — toggle faults to trace stand-in routing, recycle loops, and passkey gates.
+                  </span>
+                )}
+              </div>
+
+              <div className="wfs-pfd-toolbar-right">
+                <div className="seg" role="group" aria-label="Process stream filter">
+                  <button
+                    type="button"
+                    className={pfdStreamFilter === "full" ? "active" : ""}
+                    aria-pressed={pfdStreamFilter === "full"}
+                    onClick={() => setPfdStreamFilter("full")}
+                  >
+                    Full PFD
+                  </button>
+                  <button
+                    type="button"
+                    className={pfdStreamFilter === "main" ? "active" : ""}
+                    aria-pressed={pfdStreamFilter === "main"}
+                    onClick={() => setPfdStreamFilter("main")}
+                  >
+                    Main stream
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {pfdMode === "live" && (
+              <div className="wfs-live-readout" role="status">
+                <span className={`wfs-live-pill${livePlant.totalActive > 0 ? " is-active" : ""}`}>
+                  <span className="wf-live-dot" aria-hidden="true" />
+                  LIVE
+                </span>
+                <span>
+                  {liveLoading
+                    ? "Live plant: loading active cards…"
+                    : livePlant.totalActive === 0
+                      ? "Live plant: 0 active cards — all stations idle"
+                      : `Live plant: ${livePlant.totalActive} active ${livePlant.totalActive === 1 ? "card" : "cards"} — ${
+                          livePlant.waitingCount > 0 && livePlant.activeCount > 0
+                            ? `${livePlant.waitingCount} waiting · ${livePlant.activeCount} running`
+                            : livePlant.waitingCount > 0
+                              ? `${livePlant.waitingCount} waiting`
+                              : `${livePlant.activeCount} running`
+                        }`}
+                </span>
+                <button
+                  type="button"
+                  className="wfe-btn wfs-btn-xs wfs-live-refresh"
+                  disabled={liveLoading}
+                  onClick={() => setLiveRefreshTick((t) => t + 1)}
+                >
+                  Refresh
+                </button>
+              </div>
+            )}
+
+            {drillEnabled && (
+              <div className="wfs-drill-controls">
+                <button
+                  type="button"
+                  className={`wfe-pill wfs-drill-chip${drillScenario.authorUnavailable ? " is-on" : ""}`}
+                  aria-pressed={drillScenario.authorUnavailable}
+                  onClick={() =>
+                    setDrillScenario((s) => ({ ...s, authorUnavailable: !s.authorUnavailable }))
+                  }
+                >
+                  Author unavailable
+                </button>
+                <div className="seg" role="group" aria-label="Simulated blind-check failures">
+                  {([0, 1, 2, 3] as const).map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      className={drillScenario.checkFailures === n ? "active" : ""}
+                      aria-pressed={drillScenario.checkFailures === n}
+                      onClick={() => setDrillScenario((s) => ({ ...s, checkFailures: n }))}
+                    >
+                      {n === 0 ? "Passes 1st try" : n === 3 ? "3× fail (dispute)" : `${n}× send-back`}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className={`wfe-pill wfs-drill-chip${drillScenario.touchesTrustSurface ? " is-on" : ""}`}
+                  aria-pressed={drillScenario.touchesTrustSurface}
+                  onClick={() =>
+                    setDrillScenario((s) => ({ ...s, touchesTrustSurface: !s.touchesTrustSurface }))
+                  }
+                >
+                  Touches CODEOWNERS
+                </button>
+              </div>
+            )}
+            {drillTrace && (
+              <div className="wfs-drill-readout" role="status">
+                <span className="wfs-drill-badge">DRILL</span>
+                <span>{drillTrace.summary}</span>
+                {drillTrace.stopsTriggered.length > 0 && (
+                  <span className="wfs-drill-stops">
+                    Stops ({drillTrace.stopsTriggered.length}): {drillTrace.stopsTriggered.join(" → ")}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className={`wfs-pfd-layout${selectedPfdStep ? " has-inspector" : ""}`}>
+            <div className="wfs-pfd-main">
+              <WorkflowDiagram
+                flow={displayedCouncilFlow}
+                initialView="flow"
+                embedded
+                selectedStepId={selectedPfdStepId}
+                onSelectStep={(step) => setSelectedPfdStepId((cur) => (cur === step.id ? null : step.id))}
+                skillCounts={pfdSkillCounts}
+                drillTrace={drillTrace}
+                {...(pfdMode === "live" ? { liveBadges: livePlant.badges } : {})}
+              />
+            </div>
+
+            {selectedPfdStep && (
+              <PfdInspectorDrawer
+                step={selectedPfdStep}
+                spec={spec}
+                council={council}
+                validation={validation}
+                onClose={() => setSelectedPfdStepId(null)}
+                onAssignAgentToSkill={(blockId, agentId) =>
+                  mutateSpec((cur) => assignAgentToSkill(cur, blockId, agentId, council))
+                }
+                onAddSkillToStage={(stageId, skill) => mutateSpec((cur) => addSkillToStage(cur, stageId, skill))}
+                onRemoveSkillFromStage={(stageId, blockId) =>
+                  mutateSpec((cur) => removeSkillFromStage(cur, stageId, blockId))
+                }
+                onOpenPortSkills={() => setPortModalOpen(true)}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
       {view === "matrix" && <DecisionMatrix flow={councilFlow} />}
+
+      {portModalOpen && (
+        <PortSkillsModal
+          stages={spec.stages}
+          onClose={() => setPortModalOpen(false)}
+          onImportRepoUrl={handleImportRepo}
+          onImportLocalSkills={handleImportLocalSkills}
+        />
+      )}
 
       {packageId && (
         <section className="wfe-lanes" aria-label="Recorded card skill versions">

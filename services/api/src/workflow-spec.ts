@@ -162,6 +162,34 @@ export interface RepoFetcherResponse {
 
 export type RepoFetcher = (url: string, init?: RequestInit) => Promise<RepoFetcherResponse>;
 
+export interface ParsedSkillFrontmatter {
+  name?: string;
+  title?: string;
+  description?: string;
+  stage?: string;
+  license?: string;
+}
+
+export interface InspectedRepoSkill {
+  skill: string;
+  label: string;
+  description: string;
+  defaultStage: string;
+  digest: string;
+  license?: string;
+  sourcePath: string;
+}
+
+export interface RepoSkillInspection {
+  id: string;
+  name: string;
+  repoUrl: string;
+  commit: string;
+  digest: string;
+  license?: string;
+  skills: InspectedRepoSkill[];
+}
+
 export interface CustomPackEnvelope {
   schema_version: "1.0.0";
   kind: "control-rod-custom-pack";
@@ -1574,14 +1602,110 @@ function inferStageFromSkillName(skill: string): string {
   return "author";
 }
 
+const MAX_IMPORTED_SKILLS = 30;
+const MAX_SKILL_BLOB_BYTES = 100 * 1024;
+const RAW_FETCH_CONCURRENCY = 6;
+
+function unquoteYamlScalar(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed
+      .slice(1, -1)
+      .replace(/\\n/g, "\n")
+      .replace(/\\r/g, "\r")
+      .replace(/\\t/g, "\t")
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, "\\");
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).replace(/''/g, "'");
+  }
+  return trimmed;
+}
+
 /**
- * Imports a skill pack from an `https://` repository URL (GitHub repo or HTTPS manifest endpoint)
- * into a new swim lane with `forked: false` and `updatePolicy: "auto"`.
+ * Parses YAML frontmatter (`name`, `title`, `description`, `stage`, `license`)
+ * from a `SKILL.md` markdown document. Returns `{}` when no valid frontmatter block exists.
  */
-export async function importSkillsFromRepoUrl(
+export function parseSkillFrontmatter(markdown: string): ParsedSkillFrontmatter {
+  if (typeof markdown !== "string" || markdown.length === 0) return {};
+  const normalized = markdown.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(normalized);
+  if (!match) return {};
+
+  const out: ParsedSkillFrontmatter = {};
+  const lines = match[1]!.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.trim() || /^\s*#/.test(line)) continue;
+    // Skip indented continuation lines that were not part of a recognized block scalar
+    if (/^\s/.test(line)) continue;
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const key = line.slice(0, colon).trim().toLowerCase();
+    if (key !== "name" && key !== "title" && key !== "description" && key !== "stage" && key !== "license") {
+      continue;
+    }
+    const rawVal = line.slice(colon + 1).trim();
+    let value: string;
+    if (rawVal === ">" || rawVal === ">-" || rawVal === "|" || rawVal === "|-") {
+      const folded = rawVal.startsWith(">");
+      const blockLines: string[] = [];
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1]!;
+        if (next.trim() === "") {
+          blockLines.push("");
+          i++;
+          continue;
+        }
+        if (/^[ \t]+/.test(next)) {
+          blockLines.push(next.trim());
+          i++;
+          continue;
+        }
+        break;
+      }
+      value = (folded ? blockLines.join(" ").replace(/\s+/g, " ") : blockLines.join("\n")).trim();
+    } else {
+      value = unquoteYamlScalar(rawVal).trim();
+    }
+    if (value) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+async function fetchRawSkillContent(
+  rawUrl: string,
+  fetcher: RepoFetcher,
+): Promise<string | null> {
+  try {
+    validateRepoUrl(rawUrl);
+    const rawRes = await fetcher(rawUrl, {
+      redirect: "error",
+      headers: { Accept: "text/plain", "User-Agent": "control-rod-workflow-importer" },
+    });
+    if (rawRes.url) validateRepoUrl(rawRes.url);
+    if (!rawRes.ok) return null;
+    const text = await rawRes.text();
+    if (typeof text !== "string" || text.trim().length === 0) return null;
+    if (Buffer.byteLength(text, "utf8") > MAX_SKILL_BLOB_BYTES) return null;
+    return text;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Inspects an `https://` repository URL (GitHub repo or HTTPS manifest endpoint) and returns
+ * enriched skill metadata (frontmatter + real content SHA-256 digests when raw `SKILL.md`
+ * files are readable, gracefully falling back to tree path/sha metadata otherwise).
+ */
+export async function inspectSkillsFromRepoUrl(
   url: string,
   fetcher: RepoFetcher = globalThis.fetch as unknown as RepoFetcher,
-): Promise<WorkflowLaneSpec> {
+): Promise<RepoSkillInspection> {
   const parsed = validateRepoUrl(url);
   const pathParts = parsed.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
 
@@ -1604,56 +1728,96 @@ export async function importSkillsFromRepoUrl(
     }
     const data = (await res.json()) as {
       sha?: string;
-      tree?: { path?: string; type?: string; sha?: string }[];
+      tree?: { path?: string; type?: string; sha?: string; size?: number }[];
       license?: string;
     };
     const commit = typeof data.sha === "string" && data.sha.length > 0 ? data.sha : sha256Hex(`${owner}/${repo}`).slice(7, 47);
     const tree = Array.isArray(data.tree) ? data.tree : [];
 
-    // Discover SKILL.md files (e.g. skills/<name>/SKILL.md or <name>/SKILL.md)
-    const entries: LaneSkillEntry[] = [];
-    const seen = new Set<string>();
+    // Discover SKILL.md blobs (cap at 30 skills, ignore blobs > 100KB)
+    const discovered: { path: string; sha?: string; skillSlug: string }[] = [];
+    const seenPaths = new Set<string>();
     for (const item of tree) {
+      if (discovered.length >= MAX_IMPORTED_SKILLS) break;
       if (item.type !== "blob" || typeof item.path !== "string") continue;
       if (!item.path.endsWith("/SKILL.md") && item.path !== "SKILL.md") continue;
+      if (typeof item.size === "number" && item.size > MAX_SKILL_BLOB_BYTES) continue;
       const segs = item.path.split("/");
       const skillSlug = segs.length >= 2 ? segs[segs.length - 2]! : repo;
-      if (!SLUG_SAFE.test(skillSlug) || seen.has(skillSlug)) continue;
-      seen.add(skillSlug);
-      entries.push({
-        skill: skillSlug,
-        label: humanizeSlug(skillSlug),
-        defaultStage: inferStageFromSkillName(skillSlug),
-        digest: sha256Hex(`${item.path}:${item.sha ?? commit}`),
-      });
+      if (!SLUG_SAFE.test(skillSlug) || seenPaths.has(skillSlug)) continue;
+      seenPaths.add(skillSlug);
+      discovered.push({ path: item.path, ...(typeof item.sha === "string" ? { sha: item.sha } : {}), skillSlug });
     }
 
-    if (entries.length === 0) {
+    if (discovered.length === 0) {
       throw new Error(`No SKILL.md files found in https://github.com/${owner}/${repo}.`);
     }
 
+    // Fetch raw SKILL.md content in bounded batches, falling back gracefully on error
+    const rawContents: (string | null)[] = new Array(discovered.length).fill(null);
+    for (let i = 0; i < discovered.length; i += RAW_FETCH_CONCURRENCY) {
+      const batch = discovered.slice(i, i + RAW_FETCH_CONCURRENCY);
+      const results = await Promise.all(
+        batch.map((item) => {
+          const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${commit}/${item.path}`;
+          return fetchRawSkillContent(rawUrl, fetcher);
+        }),
+      );
+      for (let j = 0; j < results.length; j++) {
+        rawContents[i + j] = results[j] ?? null;
+      }
+    }
+
+    const skills: InspectedRepoSkill[] = [];
+    const usedSlugs = new Set<string>();
+    for (let i = 0; i < discovered.length; i++) {
+      const item = discovered[i]!;
+      const rawContent = rawContents[i];
+      const fm = rawContent ? parseSkillFrontmatter(rawContent) : {};
+
+      const candidateSlug = fm.name && SLUG_SAFE.test(fm.name) && !usedSlugs.has(fm.name) ? fm.name : item.skillSlug;
+      const skill = usedSlugs.has(candidateSlug) ? item.skillSlug : candidateSlug;
+      if (usedSlugs.has(skill)) continue;
+      usedSlugs.add(skill);
+
+      const label = fm.title
+        ? fm.title
+        : fm.name
+          ? SLUG_SAFE.test(fm.name)
+            ? humanizeSlug(fm.name)
+            : fm.name
+          : humanizeSlug(skill);
+
+      const fmStage = fm.stage ? fm.stage.trim().toLowerCase() : "";
+      const defaultStage = fmStage && SLUG_SAFE.test(fmStage) ? fmStage : inferStageFromSkillName(skill);
+      const digest = rawContent ? sha256Hex(rawContent) : sha256Hex(`${item.path}:${item.sha ?? commit}`);
+
+      skills.push({
+        skill,
+        label,
+        description: fm.description ?? "",
+        defaultStage,
+        digest,
+        ...(fm.license ? { license: fm.license } : {}),
+        sourcePath: item.path,
+      });
+    }
+
     const id = `${owner.toLowerCase()}-${repo.toLowerCase()}`.replace(/[^a-z0-9._-]+/g, "-");
-    const digest = computeLaneDigest(entries, commit);
+    const digest = computeLaneDigest(skills, commit);
+    const repoLicense =
+      typeof data.license === "string" && data.license.trim()
+        ? data.license.trim()
+        : skills.find((s) => s.license)?.license;
 
     return {
       id,
       name: humanizeSlug(repo),
-      kind: "workflow",
-      enabled: true,
-      source: {
-        type: "git-url",
-        url: `https://github.com/${owner}/${repo}`,
-        commit,
-        digest,
-        ...(typeof data.license === "string" ? { license: data.license } : {}),
-      },
-      forked: false,
-      updatePolicy: "auto",
-      nativeSkills: cloneSkills(entries),
-      skills: cloneSkills(entries),
-      versions: [],
-      pendingConflict: null,
-      packError: null,
+      repoUrl: `https://github.com/${owner}/${repo}`,
+      commit,
+      digest,
+      ...(repoLicense ? { license: repoLicense } : {}),
+      skills,
     };
   }
 
@@ -1671,7 +1835,7 @@ export async function importSkillsFromRepoUrl(
     name?: string;
     commit?: string;
     license?: string;
-    skills?: { skill: string; label?: string; defaultStage?: string; content?: string; digest?: string }[];
+    skills?: { skill: string; label?: string; description?: string; defaultStage?: string; content?: string; digest?: string; license?: string; sourcePath?: string }[];
   };
 
   if (!body || typeof body !== "object" || !Array.isArray(body.skills) || body.skills.length === 0) {
@@ -1679,32 +1843,63 @@ export async function importSkillsFromRepoUrl(
   }
 
   const commit = typeof body.commit === "string" && body.commit.length > 0 ? body.commit : sha256Hex(JSON.stringify(body)).slice(7, 47);
-  const entries: LaneSkillEntry[] = body.skills.map((s) => {
+  const skills: InspectedRepoSkill[] = body.skills.slice(0, MAX_IMPORTED_SKILLS).map((s) => {
     const skillName = assertSafeSkillRef(s.skill, "manifest.skills[].skill");
     const stage = typeof s.defaultStage === "string" && s.defaultStage ? assertSafeSlug(s.defaultStage, "manifest.skills[].defaultStage") : inferStageFromSkillName(skillName);
     return {
       skill: skillName,
       label: typeof s.label === "string" ? s.label : humanizeSlug(skillName),
+      description: typeof s.description === "string" ? s.description : "",
       defaultStage: stage,
       digest: typeof s.digest === "string" ? s.digest : sha256Hex(typeof s.content === "string" ? s.content : skillName),
+      ...(typeof s.license === "string" && s.license.trim() ? { license: s.license.trim() } : {}),
+      sourcePath: typeof s.sourcePath === "string" && s.sourcePath.trim() ? s.sourcePath.trim() : parsed.pathname || "/",
     };
   });
 
   const fallbackId = (pathParts[pathParts.length - 1] ?? parsed.hostname).replace(/\.json$/i, "").replace(/[^a-z0-9._-]+/gi, "-").toLowerCase();
   const id = typeof body.id === "string" && SLUG_SAFE.test(body.id) ? body.id : fallbackId;
-  const digest = computeLaneDigest(entries, commit);
+  const digest = computeLaneDigest(skills, commit);
+  const manifestLicense = typeof body.license === "string" && body.license.trim() ? body.license.trim() : undefined;
 
   return {
     id,
     name: typeof body.name === "string" && body.name.trim() ? body.name.trim() : humanizeSlug(id),
+    repoUrl: parsed.toString(),
+    commit,
+    digest,
+    ...(manifestLicense ? { license: manifestLicense } : {}),
+    skills,
+  };
+}
+
+/**
+ * Imports a skill pack from an `https://` repository URL (GitHub repo or HTTPS manifest endpoint)
+ * into a new swim lane with `forked: false` and `updatePolicy: "auto"`.
+ */
+export async function importSkillsFromRepoUrl(
+  url: string,
+  fetcher: RepoFetcher = globalThis.fetch as unknown as RepoFetcher,
+): Promise<WorkflowLaneSpec> {
+  const inspected = await inspectSkillsFromRepoUrl(url, fetcher);
+  const entries: LaneSkillEntry[] = inspected.skills.map((s) => ({
+    skill: s.skill,
+    label: s.label,
+    defaultStage: s.defaultStage,
+    digest: s.digest,
+  }));
+
+  return {
+    id: inspected.id,
+    name: inspected.name,
     kind: "workflow",
     enabled: true,
     source: {
       type: "git-url",
-      url: parsed.toString(),
-      commit,
-      digest,
-      ...(typeof body.license === "string" ? { license: body.license } : {}),
+      url: inspected.repoUrl,
+      commit: inspected.commit,
+      digest: inspected.digest,
+      ...(inspected.license ? { license: inspected.license } : {}),
     },
     forked: false,
     updatePolicy: "auto",

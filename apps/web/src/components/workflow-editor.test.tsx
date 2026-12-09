@@ -161,4 +161,168 @@ describe("WorkflowEditor", () => {
     expect(screen.queryByText(/Unsaved changes/)).toBeNull();
     expect(screen.getByText(/saved for this project/)).toBeTruthy();
   });
+
+  it("eliminates duplicate council strips in Council flow, runs Drill simulator, supports Undo/Redo, and ports custom skills", async () => {
+    const user = userEvent.setup();
+    render(
+      <WorkflowEditor
+        rows={rows}
+        initialCheckIn="start-and-merge"
+        initialSpec={buildPresetSpec("superpowers", "light", "start-and-merge")}
+        onSaveSpec={async () => {}}
+      />,
+    );
+
+    // ISA-101 Annunciator Strip is present
+    expect(screen.getByRole("status", { name: "Workflow safety invariants" })).toBeTruthy();
+
+    // Switch to Council flow: exactly ONE council strip ("At the table"), no duplicate "Flow diagram" button
+    await user.click(screen.getByRole("button", { name: "Council flow" }));
+    expect(screen.getAllByRole("list", { name: "At the table" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Flow diagram" })).toBeNull();
+
+    // Run Drill simulator
+    await user.click(screen.getByRole("button", { name: "Simulate drill" }));
+    await user.click(screen.getByRole("button", { name: "3× fail (dispute)" }));
+    expect(screen.getByText("DRILL")).toBeTruthy();
+    expect(screen.getAllByText(/You settle the dispute/i).length).toBeGreaterThanOrEqual(1);
+
+    // Open + Port skills modal and create a custom skill attached to Author
+    await user.click(screen.getByRole("button", { name: "+ Port skills" }));
+    await user.click(screen.getByRole("tab", { name: "Write custom skill" }));
+    await user.type(screen.getByLabelText("Skill name"), "Threat Model Check");
+    await user.click(screen.getByRole("button", { name: "Create & attach skill" }));
+
+    // Undo restores previous state and Redo reapplies it
+    const undoBtn = screen.getByRole("button", { name: "Undo workflow change" }) as HTMLButtonElement;
+    expect(undoBtn.disabled).toBe(false);
+    await user.click(undoBtn);
+    const redoBtn = screen.getByRole("button", { name: "Redo workflow change" }) as HTMLButtonElement;
+    expect(redoBtn.disabled).toBe(false);
+  });
+
+  it("provides Process Engineer instrument bar with Design/Live/Drill modes, Main stream filter, and Live plant readout", async () => {
+    const user = userEvent.setup();
+    const { api } = await import("../api/client.js");
+    const packagesSpy = vi.spyOn(api, "packages").mockResolvedValueOnce([]);
+
+    render(
+      <WorkflowEditor
+        rows={rows}
+        initialCheckIn="start-and-merge"
+        initialSpec={buildPresetSpec("superpowers", "light", "start-and-merge")}
+        onSaveSpec={async () => {}}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Council flow" }));
+
+    // Full PFD is default and includes stand-in & dispute steps in the accessible StepList
+    expect(screen.getByRole("button", { name: "Full PFD" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getAllByText(/Steps in as author/).length).toBeGreaterThanOrEqual(1);
+
+    // Switching to Main stream filters out bypass/dispute branches to only spine steps
+    await user.click(screen.getByRole("button", { name: "Main stream" }));
+    expect(screen.getByRole("button", { name: "Main stream" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByText(/Steps in as author/)).toBeNull();
+    expect(screen.queryByText(/You settle the dispute/)).toBeNull();
+
+    // Switch back to Full PFD
+    await user.click(screen.getByRole("button", { name: "Full PFD" }));
+    expect(screen.getAllByText(/Steps in as author/).length).toBeGreaterThanOrEqual(1);
+
+    // Live mode with empty plant shows calm idle summary
+    await user.click(screen.getByRole("button", { name: "Live" }));
+    expect(await screen.findByText("Live plant: 0 active cards — all stations idle")).toBeTruthy();
+
+    // Refresh with active packages shows waiting & running counts
+    packagesSpy.mockResolvedValueOnce([
+      {
+        id: "pkg-1",
+        title: "Draft waiting approval",
+        project: "proj-1",
+        status: "draft",
+        deliverables: [{ kind: "code", description: "Patch" }],
+      },
+      {
+        id: "pkg-2",
+        title: "Author working",
+        project: "proj-1",
+        status: "in-work",
+        deliverables: [],
+      },
+      {
+        id: "pkg-3",
+        title: "Blocked dispute",
+        project: "proj-1",
+        status: "in-verification",
+        deliverables: [],
+        check_blocked: { reason: "failed 3 times" },
+      },
+    ] as never);
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText(/Live plant: 3 active cards — 2 waiting · 1 running/)).toBeTruthy();
+
+    packagesSpy.mockRestore();
+  });
+
+  it("supports Inspect & cherry-pick in PortSkillsModal GitHub repo tab", async () => {
+    const user = userEvent.setup();
+    const { workflowApi } = await import("../lib/workflowApi.js");
+    const inspectSpy = vi.spyOn(workflowApi, "inspectRepoLane").mockResolvedValueOnce({
+      ok: true,
+      preview: {
+        id: "repo-universal-skills",
+        name: "Universal Skills",
+        repoUrl: "https://github.com/FlyFission/universal-skills",
+        commit: "abc12345def",
+        digest: "sha256:repo-digest",
+        license: "MIT",
+        skills: [
+          {
+            skill: "universal:repo-siphon",
+            label: "Repo Siphon",
+            description: "Compare an outside repo against ours",
+            defaultStage: "plan",
+            digest: "sha256:s1",
+            license: "MIT",
+          },
+          {
+            skill: "universal:strict-check",
+            label: "Strict Check",
+            description: "Run extra blind verification checks",
+            defaultStage: "check",
+            digest: "sha256:s2",
+            license: "Apache-2.0",
+          },
+        ],
+      },
+    });
+
+    render(
+      <WorkflowEditor
+        rows={rows}
+        initialCheckIn="start-and-merge"
+        initialSpec={buildPresetSpec("superpowers", "light", "start-and-merge")}
+        onSaveSpec={async () => {}}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "+ Port skills" }));
+    await user.type(screen.getByLabelText("GitHub repository or manifest URL"), "FlyFission/universal-skills");
+    await user.click(screen.getByRole("button", { name: "Inspect & cherry-pick" }));
+
+    expect(inspectSpy).toHaveBeenCalledWith("https://github.com/FlyFission/universal-skills");
+    const list = await screen.findByRole("list", { name: "Discovered repository skills" });
+    expect(within(list).getByText("Repo Siphon")).toBeTruthy();
+    expect(within(list).getByText("Strict Check")).toBeTruthy();
+    expect(within(list).getByText("Apache-2.0")).toBeTruthy();
+
+    // Uncheck Repo Siphon so only Strict Check is imported
+    await user.click(within(list).getByRole("checkbox", { name: /Repo Siphon/ }));
+    await user.click(screen.getByRole("button", { name: "Import 1 selected skill" }));
+
+    expect(screen.getByText(/Ported 1 skill into "Universal Skills"/)).toBeTruthy();
+    inspectSpy.mockRestore();
+  });
 });

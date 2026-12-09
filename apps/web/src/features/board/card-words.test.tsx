@@ -300,7 +300,7 @@ describe("right after sending", () => {
     const onEditSent = vi.fn();
     await renderPage(<PromptBar onEditSent={onEditSent} />);
     const box = await screen.findByRole("textbox", { name: "What should it do?" });
-    await screen.findByRole("button", { name: /Repo alpha\./ });
+    await screen.findByRole("button", { name: /Repo alpha/ });
     const user = userEvent.setup();
     await user.type(box, "Fix the loging bug{Enter}");
     await user.click(await screen.findByRole("button", { name: "Edit the card you just added" }));

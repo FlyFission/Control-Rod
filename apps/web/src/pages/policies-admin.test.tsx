@@ -28,7 +28,6 @@ function view(over: Partial<AdminView> = {}): AdminView {
     projects: [{ id: "prj_1", org_id: "org_local", name: "Plant A", mode: "capital-projects", default_rigor: "standard", lanes: ["internal"], qa_overlays: [], autonomy_level: 0, status: "active" }],
     policy: { settings: { autonomy_ceiling: "2" }, hardware_attestation_formats: ["packed", "tpm"] } as never,
     hardware_formats_in_force: ["packed", "tpm"],
-    themes: [],
     commands: [],
     actions: [
       allow("member.enroll", "Enroll a member"), allow("member.invite", "Invite a member"), allow("member.suspend", "Suspend a member"),

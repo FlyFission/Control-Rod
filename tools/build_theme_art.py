@@ -4,9 +4,7 @@ All geometry is authored here; no reference images, downloaded assets, fonts,
 franchise characters or model calls are used. Exports remain draft artwork.
 """
 from pathlib import Path
-import hashlib
 import json
-import math
 import random
 import re
 import sys
@@ -211,7 +209,7 @@ def preflight(entries,briefs):
     from theme_art_props import PROPS
     problems=[]
     ids=[e['id'] for e in entries]
-    if len(set(ids))!=len(ids):problems.append('duplicate pack IDs in catalog.ts')
+    if len(set(ids))!=len(ids):problems.append('duplicate pack IDs in the catalog')
     for pid in ids:
         names=briefs.get(pid)
         if names is None:problems.append(f'{pid}: no prop brief in the catalog spec');continue
@@ -222,18 +220,18 @@ def preflight(entries,briefs):
     return problems
 
 
+CATALOG=ROOT/'tools/theme_catalog.json'
+
+
 def main():
-    catalogpath=ROOT/'apps/web/src/features/floor/themes/catalog.ts'
-    content=catalogpath.read_text()
-    entries=json.loads(content.split(' = ',1)[1].rsplit(';',1)[0])
-    packdir=ROOT/'apps/web/src/features/floor/themes/packs';packdir.mkdir(exist_ok=True)
+    """Redraws each world's editable sources under design/overlay-themes/; the office worlds draw from them."""
+    entries=json.loads(CATALOG.read_text())
     briefs=catalog_props()
     problems=preflight(entries,briefs)
     if problems:
         raise SystemExit('Nothing written; fix these first:\n'+'\n'.join(problems))
     for world,entry in enumerate(entries):
-        pid=entry['id'];palette=entry['palette'];propnames=briefs[pid]
-        public=ROOT/f'apps/web/public/floor-themes/{pid}';public.mkdir(parents=True,exist_ok=True)
+        pid=entry['id'];palette=entry['palette']
         source=ROOT/f'design/overlay-themes/{pid}';source.mkdir(parents=True,exist_ok=True)
         background=scene(world,entry);chars=[character(world,v,palette) for v in range(6)]
         inner=background.split('>',1)[1].rsplit('</svg>',1)[0]
@@ -241,34 +239,11 @@ def main():
             char=chars[i].replace('<svg ',f'<svg x="{r["x"]+r["w"]*.5-55}" y="{r["y"]+66}" ')
             char=char.replace('width="128" height="128"','width="110" height="110"')
             inner+=char
-        is_pixel = world in (4, 8, 9)
-        thumbnail=svg(inner,800,480,'0 0 1000 600',is_pixel=is_pixel)
-        raw_assets={'scene':background,'thumbnail':thumbnail,**{f'character-{i}':c for i,c in enumerate(chars)},**{f'prop-{i}':prop(name,palette) for i,name in enumerate(propnames)}}
-        previous=json.loads((public/'assets.json').read_text())['assets'] if (public/'assets.json').exists() else []
-        assets=[]
-        for key,value in raw_assets.items():
-            data=value.encode();sha=hashlib.sha256(data).hexdigest();name=f'{key}.{sha[:12]}.svg'
-            (public/name).write_bytes(data);(source/f'{key}.svg').write_bytes(data)
-            w,h=(1000,600) if key=='scene' else (800,480) if key=='thumbnail' else (128,128)
-            assets.append(dict(key=key,path=name,sha256=sha,bytes=len(data),width=w,height=h,creator='Original procedural vector illustration (Codex, Claude Code)',rightsBasis='original',licenseNoticeId='Apache-2.0'))
-        current_names={a['path'] for a in assets}
-        for old in previous:
-            if old['path'] not in current_names and Path(old['path']).name==old['path']:
-                (public/old['path']).unlink(missing_ok=True)
-        manifest=dict(schemaVersion=1,packId=pid,version='0.1.0',title=entry['title'],assets=assets)
-        (public/'assets.json').write_text(json.dumps(manifest,indent=2)+'\n')
-        (public/'NOTICE.txt').write_text('Original Control-Rod vector artwork, authored in tools/build_theme_art.py.\nLicensed under Apache-2.0. No franchise characters, reference images, fonts or audio are included.\nDraft artwork; human art/distribution review remains pending.\n')
-        (source/'source.json').write_text(json.dumps({'packId':pid,'generator':'tools/build_theme_art.py','palette':palette,'status':'draft','props':propnames,'sourceAssets':'Editable SVG siblings; identical geometry to hashed public exports'},indent=2)+'\n')
-        def ref(key):
-            a=next(a for a in assets if a['key']==key)
-            return {k:v for k,v in {**a,'path':f'/floor-themes/{pid}/{a["path"]}'}.items() if k!='key'}
-        accent_color = palette[1] if pid == 'midnight-bureau' else palette[2]
-        surface_color = '#162534' if pid == 'midnight-bureau' else mix(palette[0], .32)
-        pack=dict(schemaVersion=1,id=pid,version='0.1.0',title=entry['title'],description=entry['description'],moodTags=entry['moodTags'],availability='development',tokens=dict(backdrop=mix(palette[0],.18),surface=surface_color,ink='#ffffff',mutedInk='#d4e0eb',accent=accent_color,focus='#ffffff'),assets=dict(scene=ref('scene'),thumbnail=ref('thumbnail'),characters=[ref(f'character-{i}') for i in range(6)],props={f'prop-{i}':ref(f'prop-{i}') for i in range(6)}),stations={key:{**value,'label':entry['stationLabels'][key]} for key,value in STATIONS.items()},motionProfile='shared-v1',signature=entry['signature'],credits=['Original Control-Rod vector artwork · Apache-2.0'])
-        (packdir/f'{pid}.ts').write_text('import type { ThemePackV1 } from "../types.js";\nexport default '+json.dumps(pack,indent=2)+' satisfies ThemePackV1;\n')
-        entry['thumbnail']=ref('thumbnail')['path']
-    catalogpath.write_text('import type { ThemeRegistryEntry } from "./types.js";\nexport const THEME_CATALOG: readonly ThemeRegistryEntry[] = '+json.dumps(entries,indent=2)+';\n')
-    print('Built fifteen original draft worlds, ninety characters and ninety props with reproducible sources and SHA-256 manifests.')
+        thumbnail=svg(inner,800,480,'0 0 1000 600',is_pixel=world in (4, 8, 9))
+        drawings={'scene':background,'thumbnail':thumbnail,**{f'character-{i}':c for i,c in enumerate(chars)},**{f'prop-{i}':prop(name,palette) for i,name in enumerate(briefs[pid])}}
+        for key,value in drawings.items():(source/f'{key}.svg').write_bytes(value.encode())
+        (source/'source.json').write_text(json.dumps({'packId':pid,'generator':'tools/build_theme_art.py','palette':palette,'status':'draft','props':briefs[pid],'sourceAssets':'Editable SVG siblings; identical geometry to hashed public exports'},indent=2)+'\n')
+    print('Drew the fifteen worlds: scenes, ninety characters and ninety props.')
 
 
 if __name__=='__main__': main()

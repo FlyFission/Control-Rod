@@ -71,7 +71,6 @@ checks the static rules and that this catalog matches the commands executed.
 | `admin.scram-restart` | member | direct | SCRAM (staged restart) | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
 | `admin.runtime-rollback` | member | direct | Pin runtime (rollback) | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
 | `admin.budget-set` | member | none | Set budget | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
-| `admin.theme-select` | member | none | Select office theme | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
 | `admin.chain-seal` | member | direct | Seal chain | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
 | `grant.issue` | system | none | Grant issue | `preparation/grants.ts` issuePreparationGrant | no production caller yet (declared seam) |
 | `grant.begin-use` | agent-via-daemon | none | Grant begin use | `preparation/grants.ts` beginGrantUse | `POST /runner/preparation-grants/:id/begin` |

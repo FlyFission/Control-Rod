@@ -38,7 +38,6 @@ function adminView(over: Partial<AdminView> = {}): AdminView {
     members: [{ id: "mem_1", org_id: "org_local", user_name: "ben", display_name: "Ben", status: "active" }],
     projects: [],
     policy: null,
-    themes: [],
     commands: [
       { name: "runtime.pin", label: "Pin a runtime version", signature: "direct", need: "administrator" },
       { name: "scram.pull", label: "Pull SCRAM", signature: "direct", need: "member" },

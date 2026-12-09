@@ -96,7 +96,7 @@ export default defineConfig(({ mode }) => {
             out = outDir;
           if (!existsSync(publicRoot)) return;
           for (const name of readdirSync(publicRoot))
-            if (name !== "floor-themes" && name !== "office-themes")
+            if (name !== "office-themes")
               cpSync(resolve(publicRoot, name), resolve(out, name), {
                 recursive: true,
               });
@@ -135,39 +135,6 @@ export default defineConfig(({ mode }) => {
               }
             }
           }
-          const art = resolve(publicRoot, "floor-themes");
-          if (!existsSync(art)) return;
-          const records = JSON.parse(
-            readFileSync(
-              resolve("src/features/floor/themes/release-manifest.json"),
-              "utf8",
-            ),
-          ) as { packId: string }[];
-          if (!Array.isArray(records))
-            throw new Error("Invalid theme release manifest");
-          const ids = draftBuild
-            ? readdirSync(art)
-            : records.map((r) => r.packId);
-          for (const id of ids) {
-            if (!/^[a-z-]+$/.test(id))
-              throw new Error("Invalid theme distribution ID");
-            const manifest = JSON.parse(
-              readFileSync(resolve(art, id, "assets.json"), "utf8"),
-            ) as { assets: { path: string }[] };
-            const destination = resolve(out, "floor-themes", id);
-            mkdirSync(destination, { recursive: true });
-            for (const asset of manifest.assets) {
-              if (!/^[a-z0-9-]+\.[a-f0-9]{12}\.svg$/.test(asset.path))
-                throw new Error("Invalid public theme asset path");
-              cpSync(
-                resolve(art, id, asset.path),
-                resolve(destination, asset.path),
-              );
-            }
-            for (const file of ["assets.json", "NOTICE.txt"])
-              if (existsSync(resolve(art, id, file)))
-                cpSync(resolve(art, id, file), resolve(destination, file));
-          }
           writeFileSync(
             resolve(out, BUILD_MARKER),
             JSON.stringify({ draft: draftBuild }) + "\n",
@@ -192,7 +159,7 @@ export default defineConfig(({ mode }) => {
       sourcemap: false,
       rollupOptions: {
         input: draftBuild
-          ? { app: "index.html", themes: "themes.html", officeHarness: "office-harness.html" }
+          ? { app: "index.html", officeHarness: "office-harness.html" }
           : { app: "index.html" },
       },
     },

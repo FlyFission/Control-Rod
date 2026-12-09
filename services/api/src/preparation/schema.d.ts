@@ -4772,7 +4772,6 @@ export interface operations {
                          *     defaults while no policy has been approved, so a first proposal can start from what is in force.
                          */
                         hardware_formats_in_force: components["schemas"]["ControlRod.Records.AttestationFormat"][];
-                        themes: string[];
                         commands: components["schemas"]["AdminCommandInfo"][];
                         actions: components["schemas"]["ActionDescriptor"][];
                         /** @description The floors in force: no person, decision or setting lifts them. */

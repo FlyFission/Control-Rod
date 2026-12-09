@@ -78,12 +78,6 @@
                           },
                           "description": "The hardware attestation formats signing accepts now: the approved policy's, or Control Rod's\ndefaults while no policy has been approved, so a first proposal can start from what is in force."
                         },
-                        "themes": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        },
                         "commands": {
                           "type": "array",
                           "items": {
@@ -133,7 +127,6 @@
                         "policy",
                         "default_signing_policy",
                         "hardware_formats_in_force",
-                        "themes",
                         "commands",
                         "actions",
                         "floors",

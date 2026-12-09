@@ -1,7 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { defaultPolicyKey, defaultPolicyOf, parseSteps, policyOf, policyRef, signPolicy } from "./signing-policy.js";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import type { CommandName } from "./commands/catalog.js";
 import { command } from "./commands/executor.js";
 import type { Db, Tx } from "./db/index.js";
@@ -159,27 +157,6 @@ export async function authorizeInstallSetting(c: Tx, caller: Caller): Promise<vo
   const bootstrap = (orgs.rowCount ?? 0) === 1 && (await needsBootstrap(c, caller.orgId))
     && (await firstMemberOf(c, caller.orgId)) === caller.memberId;
   await authorize(c, caller, "administrator", bootstrap);
-}
-
-/** Bundled office themes: each pack's manifest and its digest. Only these can be selected. */
-export function bundledThemes(root: string): Map<string, string> {
-  const dir = join(root, "apps", "web", "public", "floor-themes");
-  const out = new Map<string, string>();
-  // An install without the web assets has no themes to offer; it never fails the page that lists them.
-  let ids: string[];
-  try {
-    ids = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
-  } catch {
-    return out;
-  }
-  for (const id of ids) {
-    try {
-      out.set(id, createHash("sha256").update(readFileSync(join(dir, id, "assets.json"))).digest("hex"));
-    } catch {
-      // Not a theme pack.
-    }
-  }
-  return out;
 }
 
 async function lastUsableCredential(c: Tx, memberId: string, except: string): Promise<boolean> {
@@ -850,22 +827,6 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     catalog: "admin.runtime-rollback", signature: "direct", need: "administrator",
     async run(c, caller, p) {
       return { pins: await rollbackRuntime(c, caller.orgId, p, actorOf(caller)) };
-    },
-  },
-
-  "theme.select": {
-    label: "Choose the office theme",
-    catalog: "admin.theme-select", signature: "none", need: "member",
-    async run(c, caller, p, ctx) {
-      const themeId = str(p, "theme_id")!;
-      const manifest = bundledThemes(ctx.root).get(themeId);
-      if (!manifest) throw new Refusal(400, "unknown-theme", "Only bundled office themes can be selected");
-      const selection = { theme_id: themeId, manifest_digest: { algorithm: "sha256", value: manifest } };
-      checkSchema("OfficeThemeSelection.json", selection);
-      // Only the theme changes; a concurrent status change is never overwritten.
-      await c.query("update members set body = jsonb_set(body, '{office_theme}', $2::jsonb) where id = $1 and body->>'status' = 'active'", [caller.memberId, selection]);
-      await appendEvent(c, "member.theme-selected", caller.memberId, actorOf(caller), selection);
-      return selection;
     },
   },
 };

@@ -77,7 +77,7 @@ import { listArchivedProjects, listWorkspaceProjects, projectRepairs } from "./w
 import { defaultPolicyOf, policySummary } from "./signing-policy.js";
 import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
-import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, bundledThemes, callerFor, needsBootstrap, runAdmin } from "./admin.js";
+import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, callerFor, needsBootstrap, runAdmin } from "./admin.js";
 import { DEFAULT_HARDWARE_FORMATS, currentPolicySet, currentQualification } from "./tenancy.js";
 import { Refusal } from "./refusal.js";
 import type { WorkConfig } from "./work-types.js";
@@ -583,7 +583,6 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       // The owner's signed default for what needs a passkey: the choice, never the assertion.
       default_signing_policy: defaultSigning,
       hardware_formats_in_force: [...((await currentPolicySet(db, caller.orgId))?.record.hardware_attestation_formats ?? DEFAULT_HARDWARE_FORMATS)],
-      themes: [...bundledThemes(cfg.root).keys()].sort(),
       commands: adminCatalog(),
       actions: await adminActions(db, caller),
       // The floors (specification 11.2): no person, decision or setting lifts them.

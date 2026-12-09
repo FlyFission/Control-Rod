@@ -4,7 +4,7 @@ import { PullRequestLine } from "./PullRequestLine.js";
 
 /** The pull request line in words (change record pr-watch). */
 const url = "https://github.com/o/r/pull/1";
-const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none"; conflicts?: boolean }) => ({
+const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none"; conflicts?: boolean; failing_checks?: string[] }) => ({
   state: "opened" as const, url, at: "2026-11-28T01:00:00Z",
   ...(watch ? { watch: { ...watch, read_at: "2026-11-28T02:00:00Z" } } : {}),
 });
@@ -20,6 +20,11 @@ describe("PullRequestLine", () => {
     const line = screen.getByRole("status");
     expect(line.textContent).toMatch(/^Pull request open, checks failing \(checked .+\): o\/r\/pull\/1$/);
     expect(screen.getByRole("link").getAttribute("href")).toBe(url);
+  });
+
+  it("names the failing checks when GitHub gave them", () => {
+    render(<PullRequestLine pr={opened({ state: "open", checks: "failing", failing_checks: ["api tests", "lint"] })} />);
+    expect(screen.getByRole("status").textContent).toMatch(/^Pull request open, checks failing \(api tests, lint\) \(checked .+\): o\/r\/pull\/1$/);
   });
 
   it("says a conflicting branch in plain words, and keeps the link for resolving it", () => {

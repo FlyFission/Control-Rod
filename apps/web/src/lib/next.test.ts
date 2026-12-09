@@ -177,7 +177,7 @@ describe("hasOtherQualified", () => {
 });
 
 describe("an accepted card's pull request (change record pr-watch)", () => {
-  const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none" }) => ({
+  const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none"; conflicts?: boolean; failing_checks?: string[] }) => ({
     state: "opened" as const, url: "https://github.com/o/r/pull/1", at: "2026-11-28T01:00:00Z",
     ...(watch ? { watch: { ...watch, read_at: "2026-11-28T02:00:00Z" } } : {}),
   });
@@ -196,6 +196,12 @@ describe("an accepted card's pull request (change record pr-watch)", () => {
     expect(line(opened({ state: "open", checks: "pending" }))).toEqual({ tone: "wait", text: "Checks running on the pull request" });
     expect(line(opened({ state: "merged", checks: "passing" }))).toEqual({ tone: "ok", text: "Merged" });
     expect(line(opened({ state: "closed", checks: "failing" }))).toEqual({ tone: "ok", text: "Pull request closed" });
+  });
+
+  it("names the failing check, and says a conflict instead of ready to merge", () => {
+    expect(line(opened({ state: "open", checks: "failing", failing_checks: ["api tests"] }))).toEqual({ tone: "needs", text: "Check failing: api tests" });
+    expect(line(opened({ state: "open", checks: "failing", failing_checks: ["api tests", "lint", "web"] })).text).toBe("Checks failing: api tests and 2 more");
+    expect(line(opened({ state: "open", checks: "passing", conflicts: true }))).toEqual({ tone: "needs", text: "Pull request conflicts with its base" });
   });
 });
 

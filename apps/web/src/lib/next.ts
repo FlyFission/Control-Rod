@@ -135,10 +135,19 @@ export function acceptedLine(pr: PackageView["pull_request"]): NextLine {
   const w = pr?.state === "opened" ? pr.watch : undefined;
   if (w?.state === "merged") return { tone: "ok", text: "Merged" };
   if (w?.state === "closed") return { tone: "ok", text: "Pull request closed" };
-  if (w?.checks === "failing") return { tone: "needs", text: "Checks failing on the pull request" };
+  if (w?.conflicts) return { tone: "needs", text: "Pull request conflicts with its base" };
+  if (w?.checks === "failing") return { tone: "needs", text: failingWords(w.failing_checks) };
   if (w?.checks === "pending") return { tone: "wait", text: "Checks running on the pull request" };
   if (w) return { tone: "needs", text: "Pull request ready for you to merge" };
   return { tone: "ok", text: "Accepted" };
+}
+
+/** "Check failing: api tests", "Checks failing: api tests and 2 more", or the plain words without names. */
+export function failingWords(names: readonly string[] | undefined): string {
+  const list = (names ?? []).filter(Boolean);
+  if (list.length === 0) return "Checks failing on the pull request";
+  if (list.length === 1) return `Check failing: ${list[0]}`;
+  return `Checks failing: ${list[0]} and ${list.length - 1} more`;
 }
 
 /** Why an action is refused, in the API's own words where it gave them. */

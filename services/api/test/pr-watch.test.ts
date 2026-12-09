@@ -27,6 +27,20 @@ describe("watchFromFacts", () => {
     expect(watchFromFacts(JSON.stringify({ state: "MERGED", statusCheckRollup: [], mergeable: "CONFLICTING" }), at)?.conflicts).toBeUndefined();
   });
 
+  it("names the failing checks, cleaned and capped, and nothing else", () => {
+    const named = (name: string, conclusion: string) => ({ __typename: "CheckRun", status: "COMPLETED", conclusion, name });
+    const status = (context: string, state: string) => ({ __typename: "StatusContext", state, context });
+    const w = watchFromFacts(
+      facts("OPEN", [named("api tests", "FAILURE"), named("web tests", "SUCCESS"), status("ci/lint\u202e\n  extra", "ERROR"), named("api tests", "FAILURE"), named("x".repeat(200), "TIMED_OUT")]),
+      at,
+    );
+    expect(w?.checks).toBe("failing");
+    expect(w?.failing_checks).toEqual(["api tests", "ci/lint extra", "x".repeat(80)]);
+    const many = Array.from({ length: 9 }, (_, i) => named(`job ${i}`, "FAILURE"));
+    expect(watchFromFacts(facts("OPEN", many), at)?.failing_checks).toHaveLength(5);
+    expect(watchFromFacts(facts("OPEN", [named("ok", "SUCCESS")]), at)?.failing_checks).toBeUndefined();
+  });
+
   it("treats a check it does not know as still running, never as passing", () => {
     expect(watchFromFacts(facts("OPEN", [run("COMPLETED", "STALE")]), at)?.checks).toBe("pending");
     expect(watchFromFacts(facts("OPEN", [null]), at)?.checks).toBe("pending");

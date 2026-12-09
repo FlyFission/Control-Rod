@@ -370,8 +370,8 @@ model PackagePullRequest {
 }
 
 /**
- * An opened pull request as GitHub last reported it. Only these fixed words are read, never any text
- * from GitHub. A draft counts as open: Control Rod always opens drafts.
+ * An opened pull request as GitHub last reported it. Only these fixed words are read, and the names of
+ * failing checks; never a title, body or comment from GitHub. A draft counts as open: Control Rod always opens drafts.
  */
 model PullRequestWatch {
   state: "open" | "merged" | "closed";
@@ -379,6 +379,8 @@ model PullRequestWatch {
   checks: "passing" | "failing" | "pending" | "none";
   /** true when GitHub reports the branch conflicts with its base. Control Rod merges nothing: a person resolves the branch. */
   conflicts?: boolean;
+  /** The names of the checks that failed, at most five, as GitHub lists them. Shown to the person only; never given to an agent. */
+  failing_checks?: string[];
   read_at: utcDateTime;
 }
 

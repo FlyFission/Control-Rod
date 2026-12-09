@@ -3866,8 +3866,8 @@ export interface components {
             paused: false;
         };
         /**
-         * @description An opened pull request as GitHub last reported it. Only these fixed words are read, never any text
-         *     from GitHub. A draft counts as open: Control Rod always opens drafts.
+         * @description An opened pull request as GitHub last reported it. Only these fixed words are read, and the names of
+         *     failing checks; never a title, body or comment from GitHub. A draft counts as open: Control Rod always opens drafts.
          */
         PullRequestWatch: {
             /** @enum {string} */
@@ -3879,6 +3879,8 @@ export interface components {
             checks: "passing" | "failing" | "pending" | "none";
             /** @description true when GitHub reports the branch conflicts with its base. Control Rod merges nothing: a person resolves the branch. */
             conflicts?: boolean;
+            /** @description The names of the checks that failed, at most five, as GitHub lists them. Shown to the person only; never given to an agent. */
+            failing_checks?: string[];
             /** Format: date-time */
             read_at: string;
         };

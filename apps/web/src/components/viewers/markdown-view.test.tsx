@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { isRemoteImageSrc, MarkdownView, safeHref } from "./MarkdownView.js";
 
@@ -105,5 +105,27 @@ describe("MarkdownView hygiene (C-006)", () => {
     expect(screen.getByRole("link", { name: "mail" }).getAttribute("href")).toBe("mailto:a@b.c");
     expect(screen.getByRole("link", { name: "anchor" }).getAttribute("href")).toBe("#top");
     expect(container.querySelectorAll("a")).toHaveLength(3);
+  });
+});
+
+describe("MarkdownView code blocks (Focus rule 11: anything to copy is one press)", () => {
+  it("gives fenced blocks a Copy button that copies the block's text, and leaves inline code alone", async () => {
+    const writes: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: (t: string) => (writes.push(t), Promise.resolve()) },
+    });
+    render(<MarkdownView text={"Run `this` inline.\n\n```\ncontrolrod update\n```\n\n```ts\nconst y = 2;\n```"} />);
+    const buttons = screen.getAllByRole("button", { name: "Copy code" });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]!);
+    fireEvent.click(buttons[1]!);
+    expect(writes).toEqual(["controlrod update", "const y = 2;"]);
+    expect(await screen.findAllByRole("button", { name: "Copied" })).toHaveLength(2);
+  });
+
+  it("does not offer Copy on a diagram", () => {
+    render(<MarkdownView text={"```mermaid\ngraph TD; A-->B\n```"} />);
+    expect(screen.queryByRole("button", { name: "Copy code" })).toBeNull();
   });
 });

@@ -568,7 +568,7 @@ export function WorkflowEditor({
             >
               {CHECK_IN_CHOICES.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.label}
+                  {c.today ? c.label : `${c.label} (not built yet)`}
                 </option>
               ))}
             </select>

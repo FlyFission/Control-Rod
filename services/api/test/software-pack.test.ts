@@ -66,7 +66,7 @@ describe("packs/software", () => {
     // Lean findings are minor, so a bigger-than-needed change is named but never fails the check alone.
     expect(checker).toContain("These findings do not stop a pass.");
     // A changed expected test result in a behavior-preserving change is a real defect, not a lean note.
-    expect(checker).toMatch(/behavior must not change.{0,80}expected result changed.{0,40}`major`/s);
+    expect(checker).toMatch(/behavior must not change.{0,120}expected result changed.{0,40}`major`.{0,80}If you cannot see how the tests changed, say nothing/s);
     expect(preCheckRole(cfg, "software-bugfix")).toBe(checker);
 
     // Job intake.md files must never mask the top-level intake role.

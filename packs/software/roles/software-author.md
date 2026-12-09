@@ -30,7 +30,7 @@ Before you write new code, take the first answer that fully works (adapted from 
 
 ## Simplify what you wrote, then hand off
 
-Once the change works and its tests pass, re-read your own diff once before you finish. This is the same run, not a new one.
+Once the change works and its tests pass, re-read the code you changed once before you finish. This is the same run, not a new one.
 
 - Look only at the lines you changed. Never tidy code you did not need to touch.
 - Change a line only when a reader would follow it faster afterwards: a nested ternary becomes an `if` chain or a lookup, deep nesting becomes early returns, a helper or wrapper you added with one use is folded into its caller, a copy of something the repository already has becomes a call to it, and anything you added that nothing uses is removed. Fewer lines is not the goal.

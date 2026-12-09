@@ -72,7 +72,7 @@ function asNeedsProject(e: unknown): NeedsProject | null {
  * project takes one press (project.workspace-create), then goes on its way. Running,
  * checking and needs-you cards stay where the board shows them.
  */
-export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
+export function PromptBar({ mode = "software", onEditSent }: { mode?: EngineeringMode; onEditSent?: (cardId: string) => void }) {
   const qc = useQueryClient();
   const scramLock = useActionLock();
   const defaultSigning = useDefaultSigning();
@@ -95,6 +95,8 @@ export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
   const [needs, setNeeds] = useState<{ detail: NeedsProject; texts: string[]; target: LocalRepo } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // The card a single send just made, so a typo is one press from the editor.
+  const [sentId, setSentId] = useState<string | null>(null);
 
   const repos = useQuery({ queryKey: ["local-repos"], queryFn: () => api.localRepos() });
   const list: LocalRepo[] = repos.data ?? [];
@@ -144,18 +146,22 @@ export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
     setBusy(true);
     setError(null);
     setNote(null);
+    setSentId(null);
     setNeeds(null);
     let sent = 0;
     let waits = false;
+    let lastId: string | null = null;
     try {
       for (const t of texts) {
         const r = await api.prompt({ repo_path: target.path, text: t });
+        lastId = r.card_id ?? null;
         sent += 1;
         if (!r.expected_to_start) waits = true;
       }
       setText("");
       setMany(null);
       setNote(waits ? "Added. It waits for you to start it." : texts.length > 1 ? `Added ${texts.length} cards.` : "Added.");
+      setSentId(texts.length === 1 ? lastId : null);
     } catch (e) {
       const remaining = texts.slice(sent);
       setText(remaining.join("\n"));
@@ -333,7 +339,19 @@ export function PromptBar({ mode = "software" }: { mode?: EngineeringMode }) {
           </button>
         </p>
       )}
-      {note && <p role="status" className="small muted">{note}</p>}
+      {note && (
+        <p role="status" className="small muted">
+          {note}
+          {sentId && onEditSent && (
+            <>
+              {" "}
+              <button type="button" className="bd-link small" aria-label="Edit the card you just added" disabled={locked} onClick={() => onEditSent(sentId)}>
+                Edit
+              </button>
+            </>
+          )}
+        </p>
+      )}
       {error && <p role="alert" className="error small">{error}</p>}
     </div>
   );

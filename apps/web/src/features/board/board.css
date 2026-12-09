@@ -2893,3 +2893,73 @@
 .bd-fact {
   min-width: 0;
 }
+
+/* Editing a card's words: the pencil, the editor and the reason beside a closed control. */
+.bd-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.bd-title-row > h2 {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.bd-edit-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.bd-edit-icon {
+  min-width: 28px;
+  min-height: 28px;
+  justify-content: center;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+}
+.bd-edit-icon:hover,
+.bd-edit-icon:focus-visible {
+  color: var(--text);
+  border-color: var(--line-2);
+}
+.bd-edit-btn[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.bd-edit-why {
+  margin: 4px 0 0;
+}
+.bd-asked-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+.bd-words {
+  display: grid;
+  gap: 8px;
+}
+.bd-words-field {
+  display: grid;
+  gap: 4px;
+}
+.bd-words-field input,
+.bd-words-field textarea {
+  width: 100%;
+  font: inherit;
+}
+.bd-words-note {
+  margin: 0;
+}
+.bd-words-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bd-card-edit {
+  margin-left: auto;
+}

@@ -3,7 +3,7 @@ import { DECISION_LABEL } from "../../lib/decide.js";
 
 /** One entry in a card's Move to menu: a decision or Stop, never a column name (spec 6.2, B3). */
 export type MenuItem = {
-  id: DecisionKind | "stop";
+  id: DecisionKind | "stop" | "edit";
   label: string;
   enabled: boolean;
   /** Why it is not open now, in the server's own words. */
@@ -50,4 +50,12 @@ export function primaryItem(items: MenuItem[]): MenuItem | undefined {
     if (item) return item;
   }
   return undefined;
+}
+
+/**
+ * Edit, in the card's menu: a draft edits in place; once an agent has the work it is "Edit and run
+ * again". Opening the editor sends nothing, so a SCRAM lock does not close it; saving does check the lock.
+ */
+export function editItem(status: string): MenuItem {
+  return { id: "edit", label: status === "draft" ? "Edit" : "Edit and run again", enabled: true };
 }

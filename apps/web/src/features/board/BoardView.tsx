@@ -203,6 +203,10 @@ export function BoardView() {
   const searchRef = useRef<HTMLInputElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedCaptureId, setSelectedCaptureId] = useState<string | null>(null);
+  // The card whose words are open in the editor the moment its drawer shows (from its menu or "Edit" after sending).
+  const [editing, setEditing] = useState<{ kind: "card" | "capture"; id: string } | null>(null);
+  // A card just sent from the prompt or Quick add whose Edit was pressed before the board had read it.
+  const [sentToEdit, setSentToEdit] = useState<string | null>(null);
   const [expandedCols, setExpandedCols] = useState<Record<string, boolean>>({});
   const [draggingCard, setDraggingCard] = useState<string | null>(null);
   const [trashOver, setTrashOver] = useState(false);
@@ -432,12 +436,30 @@ export function BoardView() {
   const closeDrawer = useCallback(() => {
     setSelectedId(null);
     setSelectedCaptureId(null);
+    setEditing(null);
     const el = triggerRef.current;
     triggerRef.current = null;
     if (el) {
       requestAnimationFrame(() => el.focus());
     }
   }, []);
+
+  // "Edit" on a card just sent: open it once the board has read it; say so if intake already took it in.
+  useEffect(() => {
+    if (sentToEdit === null) return;
+    if (data.captures.some((c) => c.id === sentToEdit)) {
+      setSelectedId(null);
+      setSelectedCaptureId(sentToEdit);
+      setEditing({ kind: "capture", id: sentToEdit });
+      setSentToEdit(null);
+      return;
+    }
+    const t = setTimeout(() => {
+      setSentToEdit(null);
+      setJumpNote("That card has already been taken in. Open it on the board and press Edit.");
+    }, 8000);
+    return () => clearTimeout(t);
+  }, [sentToEdit, data.captures]);
 
   // J / K move across visible board card titles; N jumps to the next one marked Needs you or Blocked.
   // N reads the stream through a ref, so a card's tone is trusted only while the board is live.
@@ -581,7 +603,7 @@ export function BoardView() {
               </ul>
             </details>
           )}
-          {includeReadyExtras && c.id === "ready" && <QuickAdd />}
+          {includeReadyExtras && c.id === "ready" && <QuickAdd onEditSent={setSentToEdit} />}
           {includeReadyExtras &&
             c.id === "ready" &&
             visibleCaptures.map((cap) => (
@@ -599,6 +621,13 @@ export function BoardView() {
                   triggerRef.current = document.activeElement as HTMLElement | null;
                   setSelectedId(null);
                   setSelectedCaptureId(cap.id);
+                  setEditing(null);
+                }}
+                onEdit={() => {
+                  triggerRef.current = document.activeElement as HTMLElement | null;
+                  setSelectedId(null);
+                  setSelectedCaptureId(cap.id);
+                  setEditing({ kind: "capture", id: cap.id });
                 }}
               />
             ))}
@@ -621,7 +650,17 @@ export function BoardView() {
               edgeColor={edgeColor(x, lens)}
               compact={lens.density === "compact"}
               {...(data.splits.get(x.pkg.id) ? { split: data.splits.get(x.pkg.id)! } : {})}
-              actions={<CardActions card={x} />}
+              actions={
+                <CardActions
+                  card={x}
+                  onEdit={() => {
+                    triggerRef.current = document.activeElement as HTMLElement | null;
+                    setSelectedCaptureId(null);
+                    setSelectedId(x.pkg.id);
+                    setEditing({ kind: "card", id: x.pkg.id });
+                  }}
+                />
+              }
               {...(data.unknownSince ? { unknownSince: data.unknownSince } : {})}
               {...(x.owner ? { owner: x.owner } : {})}
               {...(x.retry ? { onRetry: x.retry } : {})}
@@ -629,6 +668,7 @@ export function BoardView() {
                 triggerRef.current = document.activeElement as HTMLElement | null;
                 setSelectedCaptureId(null);
                 setSelectedId(x.pkg.id);
+                setEditing(null);
               }}
             />
           ))}
@@ -656,7 +696,7 @@ export function BoardView() {
 
   return (
     <div className="bd" data-look={look} data-mode={mode} data-density={lens.density}>
-      <PromptBar mode={mode} />
+      <PromptBar mode={mode} onEditSent={setSentToEdit} />
       <header className="bd-head">
         <div className="bd-head-top">
           <h1 id="board-title">{activeProject ? activeProject.name : "Board"}</h1>
@@ -998,13 +1038,23 @@ export function BoardView() {
         )}
         {selectedId && (
           <BoardReviewDrawer
+            key={editing?.kind === "card" && editing.id === selectedId ? `${selectedId}:edit` : selectedId}
             packageId={selectedId}
+            startEditing={editing?.kind === "card" && editing.id === selectedId}
             {...(selectedCard ? { initialPkg: selectedCard.pkg } : {})}
             mode={mode}
             onClose={closeDrawer}
           />
         )}
-        {selectedCapture && <CaptureDrawer key={selectedCapture.id} capture={selectedCapture} onClose={closeDrawer} />}
+        {selectedCapture && (
+          <CaptureDrawer
+            key={`${selectedCapture.id}${editing?.kind === "capture" && editing.id === selectedCapture.id ? ":edit" : ""}`}
+            capture={selectedCapture}
+            startEditing={editing?.kind === "capture" && editing.id === selectedCapture.id}
+            onReplaced={() => closeDrawer()}
+            onClose={closeDrawer}
+          />
+        )}
       </div>
       {draggingCard && (
         <div

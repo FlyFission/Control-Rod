@@ -9,6 +9,8 @@ import { splitAttachments } from "../../lib/attachments.js";
 import { usePracticeProjectIds } from "../../lib/practice.js";
 import { extractBracketTag } from "../../lib/projects.js";
 import { useNoAgentReady } from "../../lib/useAgents.js";
+import { PencilIcon } from "./CardWords.js";
+import { capturePlan } from "./WordsPlan.js";
 
 /** Intake states a person can recover from with a retry (as on the Packages page). */
 const RETRYABLE = new Set(["failed", "lost", "stopped"]);
@@ -55,6 +57,7 @@ export function CaptureCard({
   capture,
   selected = false,
   onOpen,
+  onEdit,
   onDismiss,
   onDragStartCard,
   onDragEndCard,
@@ -62,6 +65,8 @@ export function CaptureCard({
   capture: CaptureView;
   selected?: boolean;
   onOpen?: () => void;
+  /** Opens the card's drawer with its words in the editor. */
+  onEdit?: () => void;
   onDismiss?: () => void;
   onDragStartCard?: () => void;
   onDragEndCard?: () => void;
@@ -115,6 +120,20 @@ export function CaptureCard({
         {capture.effective_lane !== undefined && <span className="bd-chip">{capture.effective_lane}</span>}
         {practice && <span className="bd-practice">Practice</span>}
         <span className="bd-id mono small muted">{capture.id}</span>
+        {onEdit && (
+          <button
+            type="button"
+            className="bd-card-dismiss bd-card-edit"
+            aria-label={`Edit ${capture.id}`}
+            title={capturePlan(capture).kind === "refused" ? "Edit, not available (open the card for why)" : "Edit"}
+            onClick={(e) => {
+              e.stopPropagation();
+              onEdit();
+            }}
+          >
+            <PencilIcon />
+          </button>
+        )}
         {onDismiss && (
           <button
             type="button"

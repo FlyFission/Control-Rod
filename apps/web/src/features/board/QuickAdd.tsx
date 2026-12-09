@@ -19,11 +19,10 @@ import type { WorkspaceProject } from "../../api/types.js";
  * (Internal). The server keeps it at or above its project's lane and classifies only for a sender
  * with lane authority (M-0).
  */
-export async function quickCapture(text: string, title: string, project: WorkspaceProject | null): Promise<void> {
+export async function quickCapture(text: string, title: string, project: WorkspaceProject | null): Promise<string | undefined> {
   const lane = defaultLaneFor(project);
   if (!project) {
-    await api.capture({ text, source: "web", lane });
-    return;
+    return (await api.capture({ text, source: "web", lane }))?.id;
   }
   let checkout: { repo: string; local_path: string; branch: string; workspace_root?: string } | undefined;
   if (project.repo) {
@@ -37,7 +36,7 @@ export async function quickCapture(text: string, title: string, project: Workspa
     });
     checkout = { repo: project.repo, local_path: made.local_path, branch: made.branch, ...(root ? { workspace_root: root } : {}) };
     try {
-      await api.capture({ text, source: "web", lane, checkout });
+      return (await api.capture({ text, source: "web", lane, checkout }))?.id;
     } catch (e) {
       // Only a clear refusal means nothing owns the worktree just made for it; after a lost reply or a
       // server error the capture may have been saved, so the worktree stays.
@@ -45,9 +44,8 @@ export async function quickCapture(text: string, title: string, project: Workspa
       if (refused && made.repo_path) await api.removeRepo({ worktree_path: made.local_path, repo_path: made.repo_path, ...(root ? { workspace_root: root } : {}) }).catch(() => undefined);
       throw e;
     }
-    return;
   }
-  await api.capture({ text, source: "web", lane });
+  return (await api.capture({ text, source: "web", lane }))?.id;
 }
 
 /** The lines of a paste, one card each: trimmed, empty lines dropped. */
@@ -74,7 +72,7 @@ export function inTypingContext(target: EventTarget | null): boolean {
  * card's lane can still be raised from its drawer. The disclosure gate (M-0) is unchanged: the server
  * classifies only for a sender with lane authority, and anyone else's card waits unclassified.
  */
-export function QuickAdd() {
+export function QuickAdd({ onEditSent }: { onEditSent?: (cardId: string) => void } = {}) {
   const scramLock = useActionLock();
   const lockedRef = useRef(scramLock.locked);
   lockedRef.current = scramLock.locked;
@@ -85,6 +83,8 @@ export function QuickAdd() {
   const [text, setText] = useState("");
   const [many, setMany] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The card the last single add made, so a typo is one press from the editor.
+  const [sentId, setSentId] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   // Set by close(): the opener is not in the tree while the field is open, so it is focused after the swap.
@@ -127,13 +127,16 @@ export function QuickAdd() {
   const send = useMutation({
     mutationFn: async (titles: string[]) => {
       batchProgress.current = { titles, sent: 0 };
+      let lastId: string | undefined;
       // Cards are posted in the order typed, one request at a time, so a failure says which one stopped.
       for (const t of titles) {
-        await quickCapture(`${capturePrefix}${t}`, t, activeProject ?? null);
+        lastId = await quickCapture(`${capturePrefix}${t}`, t, activeProject ?? null);
         batchProgress.current.sent += 1;
       }
+      return titles.length === 1 ? lastId : undefined;
     },
-    onSuccess: () => {
+    onSuccess: (id) => {
+      setSentId(id ?? null);
       batchProgress.current = { titles: [], sent: 0 };
       setText("");
       setMany(null);
@@ -142,6 +145,7 @@ export function QuickAdd() {
       void qc.invalidateQueries({ queryKey: ["captures"] });
     },
     onError: (e) => {
+      setSentId(null);
       const { titles, sent } = batchProgress.current;
       batchProgress.current = { titles: [], sent: 0 };
       if (titles.length > 1) {
@@ -169,6 +173,7 @@ export function QuickAdd() {
 
   function close() {
     returnFocus.current = true;
+    setSentId(null);
     refocusInput.current = false;
     batchProgress.current = { titles: [], sent: 0 };
     setOpen(false);
@@ -258,6 +263,7 @@ export function QuickAdd() {
         aria-describedby={descId}
         onChange={(e) => {
           setText(e.target.value);
+          setSentId(null);
           if (many !== null) setMany(null);
           batchProgress.current = { titles: [], sent: 0 };
         }}
@@ -287,6 +293,14 @@ export function QuickAdd() {
           {LOCAL_ONLY.has(lane) ? " Stays on this computer; no cloud agent sees it." : " Cloud agents may work on it."}
         </span>
       </div>
+      {sentId !== null && onEditSent && error === null && (
+        <p role="status" className="small muted">
+          Added.{" "}
+          <button type="button" className="bd-link small" aria-label="Edit the card you just added" onClick={() => onEditSent(sentId)}>
+            Edit
+          </button>
+        </p>
+      )}
       {error !== null && (
         <p role="alert" className="error small">
           {error}

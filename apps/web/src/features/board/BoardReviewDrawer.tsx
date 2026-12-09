@@ -24,6 +24,8 @@ import { stalledLine, stalledRun } from "../../lib/next.js";
 import { plainError } from "../../lib/plainError.js";
 import { useActionLock } from "../../lib/scramLock.js";
 import { ContextSwitch } from "./ContextSwitch.js";
+import { EditControl, EditableTitle } from "./CardWords.js";
+import { wordsPlan } from "./WordsPlan.js";
 import { WorkflowSwitch } from "./WorkflowSwitch.js";
 import { projectWorkflowDefault } from "../../lib/workflow.js";
 import { ScopeDriftNote } from "../../components/FindingDetail";
@@ -40,6 +42,8 @@ interface BoardReviewDrawerProps {
   openRunLog?: string;
   mode: EngineeringMode;
   autoFocus?: boolean;
+  /** Opens with the title and request already in the editor (from the card's menu). */
+  startEditing?: boolean;
   onClose: () => void;
 }
 
@@ -143,7 +147,8 @@ export function drawerStep(view: PackageView, allowed: readonly DecisionKind[], 
  * primary step. Everything a decision rests on (what was asked, the check, outputs, runs, custody,
  * switches, the signing digest) is one click away under Details, and in full on the case page.
  */
-export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = true, openRunLog, onClose }: BoardReviewDrawerProps) {
+export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = true, openRunLog, startEditing = false, onClose }: BoardReviewDrawerProps) {
+  const [editing, setEditing] = useState(startEditing);
   const asideRef = useRef<HTMLElement>(null);
   // Closing hands focus back to whatever opened the drawer (the card or button), if it is still on the page.
   const opener = useRef<Element | null>(null);
@@ -197,7 +202,13 @@ export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = tru
             </>
           ) : (
             <>
-              {pkg ? <h2 className="bd-calm-title">{pkg.title}</h2> : <h2 className="bd-calm-title mono">{packageId}</h2>}
+              {view ? (
+                <EditableTitle view={view} editing={editing} setEditing={setEditing} />
+              ) : pkg ? (
+                <h2 className="bd-calm-title">{pkg.title}</h2>
+              ) : (
+                <h2 className="bd-calm-title mono">{packageId}</h2>
+              )}
               <p className="bd-calm-meta small muted">
                 <span className="mono">{packageId}</span>
                 {pkg && <> {"·"} {columnWord(pkg.status, view?.pre_check?.outcome, mode)}</>}
@@ -215,7 +226,7 @@ export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = tru
         <div hidden={Boolean(screen)} className="bd-calm-card">
           <PanelScreenContext.Provider value={openScreen}>
             {view ? (
-              <CalmBody key={view.package.id} view={view} mode={mode} />
+              <CalmBody key={view.package.id} view={view} mode={mode} onEdit={() => setEditing(true)} />
             ) : q.isLoading ? (
               <p className="muted">Loading…</p>
             ) : null}
@@ -236,7 +247,7 @@ export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = tru
   );
 }
 
-function CalmBody({ view, mode }: { view: PackageView; mode: EngineeringMode }) {
+function CalmBody({ view, mode, onEdit }: { view: PackageView; mode: EngineeringMode; onEdit: () => void }) {
   const d = useDecisionSigner(view);
   // Why the step that moves the work forward (Release, Accept) is closed, even when Send back or
   // Reject are open: that reason is what the person needs to act on.
@@ -262,7 +273,7 @@ function CalmBody({ view, mode }: { view: PackageView; mode: EngineeringMode }) 
       )}
       {/* A finished card says its result once, in the outcome block above. */}
       {!isFinished(pkg) && <NextStep key={stepKey(step)} view={view} step={step} d={d} />}
-      <DrawerDetails view={view} mode={mode} d={d} />
+      <DrawerDetails view={view} mode={mode} d={d} onEdit={onEdit} />
       <div className="bd-calm-foot small">
         <Link to="/packages/$id" params={{ id: pkg.id }}>
           Open the full case {"↗"}
@@ -466,7 +477,7 @@ export function AnswerQuestion({ packageId, question, onDone }: { packageId: str
 type Section = "asked" | "check" | "outputs" | "runs" | "settings" | "signing";
 
 /** Everything else, folded: one disclosure, then one short row per topic. */
-function DrawerDetails({ view, mode, d }: { view: PackageView; mode: EngineeringMode; d: DecisionSigner }) {
+function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: EngineeringMode; d: DecisionSigner; onEdit: () => void }) {
   const pkg = view.package;
   const copy = MODE_COPY[mode];
   const projects = useProjects();
@@ -489,6 +500,7 @@ function DrawerDetails({ view, mode, d }: { view: PackageView; mode: Engineering
         ? "Did not finish"
         : "Not run yet";
   const outputCount = view.outputs.length;
+  const askedPlan = wordsPlan(view, d.actions.data);
 
   const row = (id: Section, label: string, summary: string, body: ReactNode) => (
     <div className="bd-fold">
@@ -516,6 +528,14 @@ function DrawerDetails({ view, mode, d }: { view: PackageView; mode: Engineering
         `${pkg.acceptance_criteria.length} ${pkg.acceptance_criteria.length === 1 ? "criterion" : "criteria"}`,
         <>
           {pkg.objective && <p className="small">{pkg.objective}</p>}
+          <div className="bd-asked-edit small">
+            <EditControl plan={askedPlan} onOpen={onEdit} {...(askedPlan.kind === "refused" ? { describedBy: "bd-asked-why" } : {})} />
+            {askedPlan.kind === "refused" && (
+              <span id="bd-asked-why" className="muted">
+                {askedPlan.why}
+              </span>
+            )}
+          </div>
           {pkg.acceptance_criteria.length > 0 ? (
             <ol className="bd-drawer-list">
               {pkg.acceptance_criteria.map((c, idx) => (

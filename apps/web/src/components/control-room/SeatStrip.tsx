@@ -26,7 +26,7 @@ const TONE: Record<Seat["state"], "stuck" | "needs" | "live" | "off"> = {
  * One compact window per seat, like an annunciator on a plant panel. Out seats flash until
  * acknowledged, then burn steady; with reduced motion they do not flash, they carry the word NEW.
  */
-export function SeatStrip({ seats }: { seats: readonly Seat[] }) {
+export function SeatStrip({ seats, onShow = jumpToSeat }: { seats: readonly Seat[]; onShow?: (seatId: string) => void }) {
   const { isAcked, ack } = useSeatAcks();
   const calm = useReducedMotion();
   if (seats.length === 0) return null;
@@ -51,7 +51,7 @@ export function SeatStrip({ seats }: { seats: readonly Seat[] }) {
               data-seat={s.id}
               data-state={s.state}
             >
-              <button type="button" className="cr-seat-main" onClick={() => jumpToSeat(s.id)} title={`Show ${s.name} in Usage limits`}>
+              <button type="button" className="cr-seat-main" onClick={() => onShow(s.id)} title={`Show ${s.name} in Usage limits`}>
                 <span className="cr-seat-head">
                   <span className="cr-seat-lamp" aria-hidden="true" />
                   <span className="cr-seat-name">{s.name}</span>

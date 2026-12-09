@@ -129,6 +129,9 @@ test.describe("seat strip", () => {
       "2 of 6 seats out: Codex (7-day window, resets in 1d 10h), opencode Go (monthly, resets in 11d 7h). 3 available. Claude Code has no reading yet.",
     );
     await expect(page.locator('.cr-alarm-tile[title^="FUEL"]')).toContainText("2 out · 3 available");
+    const vital = page.locator(".cr-vital", { hasText: "Seats" });
+    await expect(vital).toContainText("3 of 6 available");
+    await expect(vital).toContainText("Next back: Codex in 1d 10h");
     await head.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${OUT}/4-usage-headline.png` });
 

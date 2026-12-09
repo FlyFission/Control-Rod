@@ -829,4 +829,45 @@ describe("control room: seats", () => {
     expect(container.querySelector("#seat-codex")?.getAttribute("aria-label")).toBe("Codex limits");
     expect(container.querySelector("#seat-claude")?.getAttribute("aria-label")).toBe("Claude Code limits");
   });
+
+  it("shows a seats vital in place of the lowest-reserve figure: how many are available and who is next back", async () => {
+    serve(room());
+    const { container } = await renderPage(<ControlRoom />);
+    await screen.findByRole("region", { name: "Seats" });
+    const vital = await waitFor(() => {
+      const v = [...container.querySelectorAll<HTMLElement>(".cr-vital")].find((el) => el.querySelector("dt")?.textContent === "Seats");
+      if (!v) throw new Error("no seats vital yet");
+      return v;
+    });
+    expect(vital.textContent).toContain("3 of 6 available");
+    expect(vital.textContent).toContain("Next back: Codex in 1d 10h");
+    expect(vital.className).toContain("tone-needs");
+    expect(screen.queryByText("Lowest fuel reserve")).toBeNull();
+    expect(container.textContent).not.toMatch(/Codex 0%/);
+  });
+
+  it("opens the Usage limits module when its seat tile is clicked while it is folded", async () => {
+    serve(room());
+    await renderPage(<ControlRoom />);
+    await screen.findByRole("meter", { name: "Codex 7-day window" });
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Usage limits" }));
+    expect(screen.getByRole("button", { name: "Expand Usage limits" })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("region", { name: "Seats" })).getByRole("button", { name: /Antigravity/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Collapse Usage limits" })).toBeTruthy());
+    await waitFor(() => expect(document.activeElement?.id).toBe("seat-agy"));
+  });
+
+  it("brings the Usage limits module back when it was hidden from the layout", async () => {
+    window.localStorage.setItem(
+      LAYOUT_KEY,
+      JSON.stringify({ order: ["annunciator", "usage-limits"], hidden: ["usage-limits"], collapsed: [], widths: {}, preset: "custom", highContrast: false }),
+    );
+    serve(room());
+    await renderPage(<ControlRoom />);
+    const strip = await screen.findByRole("region", { name: "Seats" });
+    expect(screen.queryByRole("region", { name: "Codex limits" })).toBeNull();
+    fireEvent.click(within(strip).getByRole("button", { name: /Antigravity/ }));
+    await waitFor(() => expect(document.activeElement?.id).toBe("seat-agy"));
+  });
 });
+

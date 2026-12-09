@@ -14,7 +14,7 @@ import { HoldQueueModule } from "../components/control-room/HoldQueueModule.js";
 import { LiveRunsModule } from "../components/control-room/LiveRunsModule.js";
 import { LocalInferenceModule } from "../components/control-room/LocalInferenceModule.js";
 import { RefuelTimeline } from "../components/control-room/RefuelTimeline.js";
-import { SeatStrip } from "../components/control-room/SeatStrip.js";
+import { jumpToSeat, SeatStrip } from "../components/control-room/SeatStrip.js";
 import { ShiftAnnunciator } from "../components/control-room/ShiftAnnunciator.js";
 import { TelemetryBackdrop } from "../components/control-room/TelemetryBackdrop.js";
 import { TelemetryTape } from "../components/control-room/TelemetryTape.js";
@@ -389,6 +389,42 @@ export function ControlRoom() {
     });
   };
 
+  // A seat tile takes you to its card in Usage limits: open the module first if it is folded or hidden.
+  const [pendingSeat, setPendingSeat] = useState<string | null>(null);
+  const showSeat = (seatId: string) => {
+    setLayout((cur) =>
+      cur.hidden.includes("usage-limits") || cur.collapsed.includes("usage-limits")
+        ? {
+            ...cur,
+            hidden: cur.hidden.filter((h) => h !== "usage-limits"),
+            collapsed: cur.collapsed.filter((c) => c !== "usage-limits"),
+          }
+        : cur,
+    );
+    setPendingSeat(seatId);
+  };
+  useEffect(() => {
+    if (pendingSeat === null) return;
+    const hold = layout.hidden.includes("usage-limits") || layout.collapsed.includes("usage-limits");
+    if (!hold && document.getElementById(`seat-${pendingSeat}`)) {
+      jumpToSeat(pendingSeat);
+      setPendingSeat(null);
+      return;
+    }
+    // The card may take a moment to appear (the module just mounted); give up after about a second.
+    const t = window.setTimeout(() => setPendingSeat(null), 1000);
+    const poll = window.setInterval(() => {
+      if (document.getElementById(`seat-${pendingSeat}`)) {
+        jumpToSeat(pendingSeat);
+        setPendingSeat(null);
+      }
+    }, 100);
+    return () => {
+      window.clearTimeout(t);
+      window.clearInterval(poll);
+    };
+  }, [pendingSeat, layout.hidden, layout.collapsed]);
+
   const ctx: ModuleContext = { now, summary, limits, activeRuns, scrams };
   const providers = limits.data?.providers ?? summary.data?.providers ?? [];
   const localInference = limits.data?.local_inference ?? summary.data?.local_inference ?? null;
@@ -435,7 +471,7 @@ export function ControlRoom() {
           now={now}
         />
 
-        {(limits.data || providers.length > 0) && <SeatStrip seats={seats} />}
+        {(limits.data || providers.length > 0) && <SeatStrip seats={seats} onShow={showSeat} />}
 
         <div className="cr-toolbar" role="region" aria-label="Control room rack controls">
           <div className="cr-presets" role="group" aria-label="Shift presets">

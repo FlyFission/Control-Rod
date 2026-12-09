@@ -536,9 +536,13 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* A reading with two parts stacks them, with no dangling separator. */
 .cr-alarm-part {
-  display: inline-block;
+  display: block;
   white-space: nowrap;
+}
+.cr-alarm-sep {
+  display: none;
 }
 .cr-alarm-tile.is-live {
   border-color: var(--line-2);

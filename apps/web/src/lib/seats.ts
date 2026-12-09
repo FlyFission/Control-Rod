@@ -290,3 +290,31 @@ export function chipLabel(seats: readonly Seat[]): string | null {
 export function spokenComesBack(b: SeatBinding): string {
   return b.resetsInMs === null ? "reset time not reported" : `resets in ${spokenDuration(b.resetsInMs)}`;
 }
+
+export interface SeatsVital {
+  value: string;
+  sub: string;
+  tone: "ok" | "needs" | "stuck";
+}
+
+/** The Shift annunciator's seats vital: "3 of 6 available", and who is next back. */
+export function seatsVital(seats: readonly Seat[]): SeatsVital {
+  const c = countSeats(seats);
+  if (c.withReading === 0) return { value: "No readings yet", sub: "No seat has reported", tone: "ok" };
+  const value = `${c.available} of ${c.total} available`;
+  if (c.out > 0) {
+    const outs = seats.filter((x) => x.state === "out");
+    const soonest = [...outs].sort((a, b) => (a.binding?.resetsInMs ?? Infinity) - (b.binding?.resetsInMs ?? Infinity))[0]!;
+    const ms = soonest.binding?.resetsInMs ?? null;
+    return {
+      value,
+      sub: ms === null ? `Next back: ${soonest.name}, time not reported` : `Next back: ${soonest.name} in ${shortDuration(ms)}`,
+      tone: c.allOut ? "stuck" : "needs",
+    };
+  }
+  if (c.low > 0) {
+    const low = seats.filter((x) => x.state === "low" && x.binding).sort((a, b) => a.binding!.left - b.binding!.left)[0];
+    return { value, sub: low?.binding ? `Lowest: ${low.name} ${low.binding.left}% left` : "Some seats running low", tone: "needs" };
+  }
+  return { value, sub: "None out or low", tone: "ok" };
+}

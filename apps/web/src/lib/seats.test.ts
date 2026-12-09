@@ -7,6 +7,7 @@ import {
   deriveSeats,
   fuelTileWords,
   roomHeadline,
+  seatsVital,
   shiftWords,
   STALE_READING_MS,
 } from "./seats.js";
@@ -225,5 +226,29 @@ describe("seats: the whole room", () => {
     expect(roomHeadline(seats)).toBe("No seat has a reading yet.");
     expect(chipWords(seats)).toBeNull();
     expect(fuelTileWords(seats)).toBeNull();
+  });
+});
+
+describe("seats: the shift vital", () => {
+  it("says how many are available and who is next back", () => {
+    expect(seatsVital(derive(FIXTURE))).toEqual({ value: "3 of 6 available", sub: "Next back: Codex in 1d 10h", tone: "needs" });
+  });
+
+  it("names the out seat that resets soonest", () => {
+    const seats = derive(FIXTURE.map((p) => (p.id === "agy" ? { ...p, windows: [{ ...p.windows[0]!, used_percent: 100, resets_at: at(2 * HOUR) }] } : p)));
+    expect(seatsVital(seats).sub).toBe("Next back: Antigravity in 2h 0m");
+  });
+
+  it("is red only when every seat with a reading is out", () => {
+    const allOut = derive(FIXTURE.map((p) => (p.windows.length ? { ...p, windows: p.windows.map((w) => ({ ...w, used_percent: 100 })) } : p)));
+    expect(seatsVital(allOut)).toMatchObject({ value: "0 of 6 available", tone: "stuck" });
+  });
+
+  it("names the lowest seat when only low seats exist, and is calm when none is out or low", () => {
+    const low = derive([{ id: "agy", source: "cli-log", observed_at: at(-MIN), windows: [{ id: "seven_day", used_percent: 82, resets_at: at(DAY) }] }]);
+    expect(seatsVital(low)).toEqual({ value: "1 of 3 available", sub: "Lowest: Antigravity 18% left", tone: "needs" });
+    const calm = derive([{ id: "agy", source: "cli-log", observed_at: at(-MIN), windows: [{ id: "seven_day", used_percent: 10, resets_at: at(DAY) }] }]);
+    expect(seatsVital(calm)).toEqual({ value: "1 of 3 available", sub: "None out or low", tone: "ok" });
+    expect(seatsVital(derive([])).value).toBe("No readings yet");
   });
 });

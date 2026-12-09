@@ -198,6 +198,20 @@ export const QUESTION_GUIDE = [
   "",
 ].join("\n");
 
+/** The output where an author lists the choices it made that the card did not settle. */
+export const CHOICES_FILE = "CHOICES.json";
+
+/**
+ * Asks the author to name the choices a reviewer should check, so the person reviews a few decisions
+ * instead of a whole diff. Shown on the card; "This is wrong" on one sends the card back with it.
+ */
+export const CHOICES_GUIDE = [
+  "## Choices you made",
+  "",
+  `If you made a choice the card did not settle, and a reviewer would want to know it, list it in ${CHOICES_FILE} in your outputs: {"choices": [{"choice": "...", "if_wrong": "..."}]}. At most three, most important first. "choice" is one sentence on what you decided; "if_wrong" is one sentence on what changes if the person disagrees. Leave out routine calls. No file, or an empty list, is fine when nothing needs a second look.`,
+  "",
+].join("\n");
+
 /** Checks an answer against the open question: one of its options, a note, or both. */
 export function readAnswer(q: OpenQuestion, body: Json): { choice?: number; text?: string } {
   const choice = body?.choice;

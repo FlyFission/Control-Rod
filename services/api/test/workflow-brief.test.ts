@@ -1,5 +1,5 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { QUESTION_GUIDE } from "../src/questions.js";
+import { CHOICES_GUIDE, QUESTION_GUIDE } from "../src/questions.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -147,6 +147,7 @@ const beforeBrief = (id: string, key: string) =>
     `## The work package\n\nSee inputs/PACKAGE.json. Objective: Produce ${key}\n`,
     // An author may stop to ask the owner (src/questions.ts).
     QUESTION_GUIDE,
+    CHOICES_GUIDE,
     // Focus writing is the install default (setup.ts), so it sits just before the rules.
     FOCUS_WRITING,
     RULES_BEFORE,

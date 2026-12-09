@@ -3,8 +3,8 @@ import { useSidePanelActive, useWidePanel } from "./SidePanel.js";
 
 /**
  * Something opened at the side panel's full size over a card: an output file, a run's full log.
- * The panel widens while it is open and returns to the person's width after. "Back to the card"
- * or Esc goes back one level; X still closes the panel.
+ * The panel widens while it is open and returns to the person's width after. "Back" or Esc goes
+ * back one level (to the screen it opened from, else the card); X still closes the panel.
  */
 export interface PanelScreen {
   /** A stable name for what is open, so reopening the same thing keeps its place. */
@@ -26,7 +26,7 @@ export function usePanelScreen() {
   return useContext(PanelScreenContext);
 }
 
-export function PanelScreenView({ screen, onBack }: { screen: PanelScreen; onBack: () => void }) {
+export function PanelScreenView({ screen, onBack, backTo }: { screen: PanelScreen; onBack: () => void; backTo?: string }) {
   useWidePanel();
   const active = useSidePanelActive();
   useEffect(() => {
@@ -49,7 +49,7 @@ export function PanelScreenView({ screen, onBack }: { screen: PanelScreen; onBac
     <div className="file-screen">
       <div className="file-screen-bar">
         <button type="button" className="btn ghost small" onClick={onBack}>
-          <span aria-hidden="true">←</span> Back to the card
+          <span aria-hidden="true">←</span> {backTo ? `Back to ${backTo}` : "Back to the card"}
         </button>
         {screen.links && <span className="file-screen-links small">{screen.links}</span>}
       </div>

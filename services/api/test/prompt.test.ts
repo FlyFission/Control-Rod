@@ -206,6 +206,42 @@ describe("POST /prompt", () => {
     expect(r.json().project_id).toBe(first);
   });
 
+  it("a project saved with another folder still owns the repo of its name, so the first task makes no second project", async () => {
+    // Made before Repo folders existed (or from the clones list): its folder does not hold the repo.
+    const old = join(home, "old-root");
+    mkdirSync(old);
+    gitRepo(join(drive, "sandbox"));
+    await saveFolders([drive]);
+    const projectId = await makeProject("sandbox", old, "Sandbox");
+    const l = (await local()).find((x) => x.name === "sandbox")!;
+    expect(l.project_id).toBe(projectId);
+    expect(l.project_name).toBe("Sandbox");
+    const r = await prompt(join(drive, "sandbox"), "Add a hello line");
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json().project_id).toBe(projectId);
+    const cap = (await captures()).find((c) => c.id === r.json().card_id)!;
+    expect(cap.checkout!.path.startsWith(join(drive, ".worktrees", "sandbox"))).toBe(true);
+  });
+
+  it("a project whose own folder holds its repo is never lent to a same-named repo elsewhere, and two same-named repos share none", async () => {
+    const second = join(scratch, "more");
+    gitRepo(join(drive, "app"));
+    gitRepo(join(second, "app"));
+    gitRepo(join(drive, "tool"));
+    gitRepo(join(second, "tool"));
+    const old = join(home, "old-root");
+    mkdirSync(old);
+    await saveFolders([drive, second]);
+    const placed = await makeProject("app", drive, "Placed");
+    await makeProject("tool", old, "Elsewhere");
+    const l = await local();
+    expect(l.find((x) => x.path === join(drive, "app"))!.project_id).toBe(placed);
+    expect(l.find((x) => x.path === join(second, "app"))!.project_id).toBeUndefined();
+    // Two Repo folders hold a "tool": which one the project meant is a guess, so neither takes it.
+    expect(l.filter((x) => x.name === "tool").map((x) => x.project_id)).toEqual([undefined, undefined]);
+    expect((await prompt(join(second, "tool"), "one")).statusCode).toBe(409);
+  });
+
   it("refuses a repo_path outside the named folders", async () => {
     const outside = join(scratch, "outside");
     gitRepo(join(outside, "app"));

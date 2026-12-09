@@ -181,6 +181,21 @@ describe("card terminal routes", () => {
     expect(spawned.length).toBe(n);
   });
 
+  it("reads one text file in the card's folder for a run log link, and nothing outside it", async () => {
+    writeFileSync(join(cardFolder, "linked-from-log.ts"), "export const x = 1;\n");
+    const get = (path: string, headers: Record<string, string> = { cookie: ben }) =>
+      h.app.inject({ method: "GET", url: `/packages/${cardPackage}/folder-file?path=${encodeURIComponent(path)}`, headers });
+    const ok = await get("linked-from-log.ts");
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(ok.json()).toMatchObject({ path: "linked-from-log.ts", content: "export const x = 1;\n", truncated: false });
+    expect(ok.headers["cache-control"]).toBe("no-store");
+    expect((await get("../../../../etc/passwd")).statusCode).toBe(404);
+    expect((await get("linked-from-log.ts", {})).statusCode).toBe(401);
+    expect((await get("linked-from-log.ts", { authorization: `Bearer ${DAEMON_TOKEN}` })).statusCode).toBe(403);
+    const none = await h.app.inject({ method: "GET", url: `/packages/${plainPackage}/folder-file?path=a.ts`, headers: { cookie: ben } });
+    expect(none.statusCode).toBe(409);
+  });
+
   it("answers 404 for a card that does not exist and for someone else's terminal id", async () => {
     expect((await post(`/packages/does-not-exist/terminal`, {})).statusCode).toBe(404);
     expect((await post(`/terminals/${"0".repeat(32)}/input`, { data: "x" })).statusCode).toBe(404);

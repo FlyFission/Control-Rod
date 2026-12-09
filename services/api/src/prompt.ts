@@ -92,26 +92,60 @@ async function lastUsedByProject(db: Db, orgId: string, ids: string[]): Promise<
   return out;
 }
 
-/** Active projects bound to a repository, with their folder resolved. A project whose folder is not allowed now is left out. */
-async function boundProjects(db: Db, orgId: string): Promise<Map<string, BoundProject[]>> {
+/** Most recently used first; on a tie, the newest project. */
+function byRecent(a: BoundProject, b: BoundProject): number {
+  return a.lastUsed < b.lastUsed ? 1 : a.lastUsed > b.lastUsed ? -1 : b.project.createdAt.localeCompare(a.project.createdAt);
+}
+
+/**
+ * Active projects bound to a repository. `exact` keys a project by its folder and repo name. `loose`
+ * keys, by repo name alone, a project whose repository is not where its folder says: one made before
+ * Repo folders, from the clones list, or whose folder is no longer allowed. Without it, such a project
+ * looks missing and the first task makes a second project for the same repository.
+ */
+async function boundProjects(db: Db, orgId: string): Promise<{ exact: Map<string, BoundProject[]>; loose: Map<string, BoundProject[]> }> {
   const projects = (await listWorkspaceProjects(db, orgId)).filter((p) => p.repo && !p.practice);
   const used = await lastUsedByProject(db, orgId, projects.map((p) => p.id));
-  const byRepo = new Map<string, BoundProject[]>();
+  const exact = new Map<string, BoundProject[]>();
+  const loose = new Map<string, BoundProject[]>();
+  const add = (m: Map<string, BoundProject[]>, k: string, b: BoundProject) => m.set(k, [...(m.get(k) ?? []), b]);
   for (const project of projects) {
-    let folder: string;
-    try { folder = resolveSafeWorkspaceRoot(project.workspaceRoot || undefined); } catch { continue; }
-    const key = `${folder}\u0000${localRepoName(project.repo)}`;
-    const list = byRepo.get(key) ?? [];
-    list.push({ project, folder, lastUsed: used.get(project.id) ?? project.createdAt });
-    byRepo.set(key, list);
+    const name = localRepoName(project.repo);
+    const lastUsed = used.get(project.id) ?? project.createdAt;
+    let folder: string | undefined;
+    try { folder = resolveSafeWorkspaceRoot(project.workspaceRoot || undefined); } catch { folder = undefined; }
+    if (folder !== undefined) add(exact, `${folder}\u0000${name}`, { project, folder, lastUsed });
+    if (folder === undefined || gitRepoKind(join(folder, name)) !== "repo") add(loose, name, { project, folder: folder ?? "", lastUsed });
   }
-  for (const list of byRepo.values()) list.sort((a, b) => (a.lastUsed < b.lastUsed ? 1 : a.lastUsed > b.lastUsed ? -1 : b.project.createdAt.localeCompare(a.project.createdAt)));
-  return byRepo;
+  for (const list of [...exact.values(), ...loose.values()]) list.sort(byRecent);
+  return { exact, loose };
+}
+
+/** Repository names listed under the available Repo folders, with how many folders hold each. */
+function listedNameCounts(): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const f of repoFolders()) {
+    if (!f.available) continue;
+    let names: string[];
+    try { names = readdirSync(f.real, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name); } catch { continue; }
+    for (const n of names) if (gitRepoKind(join(f.real, n)) === "repo") counts.set(n, (counts.get(n) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * The project a listed repository belongs to: the one bound to its folder, else a project of the same
+ * repo name whose own folder does not hold it, but only while one Repo folder alone holds that name,
+ * so two clones with one name never share a project by guess.
+ */
+function projectOf(bound: Awaited<ReturnType<typeof boundProjects>>, counts: Map<string, number>, root: string, name: string): BoundProject | undefined {
+  return bound.exact.get(`${root}\u0000${name}`)?.[0] ?? ((counts.get(name) ?? 0) === 1 ? bound.loose.get(name)?.[0] : undefined);
 }
 
 /** Git repos one level under each Repo folder, most recently used first. An unavailable folder gives nothing. */
 export async function listLocalRepos(db: Db, orgId: string): Promise<LocalRepoView[]> {
   const bound = await boundProjects(db, orgId);
+  const counts = listedNameCounts();
   const out: (LocalRepoView & { sort: string })[] = [];
   for (const f of repoFolders()) {
     if (!f.available) continue;
@@ -122,7 +156,7 @@ export async function listLocalRepos(db: Db, orgId: string): Promise<LocalRepoVi
     for (const name of names) {
       const path = join(f.real, name);
       if (gitRepoKind(path) !== "repo") continue;
-      const top = bound.get(`${f.real}\u0000${name}`)?.[0];
+      const top = projectOf(bound, counts, f.real, name);
       out.push({
         name, path, folder: f.typed, folder_path: f.real, available: true,
         ...(top ? {
@@ -199,7 +233,7 @@ export async function submitPrompt(deps: PromptDeps, body: unknown): Promise<Pro
   if (typeof b.text !== "string" || !b.text.trim()) throw new Refusal(400, "invalid", "Say what needs doing");
   const text = b.text.trim();
   const { name, root } = locate(b.repo_path);
-  const top = (await boundProjects(deps.db, deps.orgId)).get(`${root}\u0000${name}`)?.[0];
+  const top = projectOf(await boundProjects(deps.db, deps.orgId), listedNameCounts(), root, name);
   if (!top) {
     throw new ProjectNeedsPasskey({
       repo_name: name, workspace_root: root,

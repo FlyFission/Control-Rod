@@ -40,6 +40,11 @@ export const REASONS: Record<string, Reason> = {
   // The card terminal (card-terminals.ts).
   "no-card-folder": r("This card has no folder of its own, so a terminal has nowhere to open.", "Cards made on a repository get their own folder; add the work from the repository prompt."),
   "card-folder-gone": r("This card's folder is no longer there.", "It may have been removed after the work was accepted; open a terminal from a card whose folder still exists."),
+  "file-not-in-folder": r("This file is not in the card's folder.", "It may have been moved, or the agent worked on a copy elsewhere; open the card's terminal to look for it."),
+  "invalid-path": r("That is not the path of a file.", "Give the path of a file in the card's folder."),
+  "not-a-file": r("That is a folder or something else, not a file.", "Open a file in it instead."),
+  "not-text": r("This is not a text file, so it cannot be shown here.", "Open it from the card's terminal or download it from the card's outputs."),
+  "secret-file": r("This file usually holds passwords or keys, so it is not shown here.", "Open it from the card's terminal if you need it."),
   "card-folder-moved": r("This card's folder now leads somewhere else through a link.", "Open a terminal of your own in the folder you mean; Control Rod opens only the card's real folder."),
   "no-question": r("This card is not waiting on that question any more.", "Open the card to see where it stands now."),
   "terminal-busy": r("The terminal is not taking input yet.", "Wait for the running command to finish or stop it with Ctrl+C, then type again."),

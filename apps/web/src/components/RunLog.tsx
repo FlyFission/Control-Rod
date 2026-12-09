@@ -396,5 +396,5 @@ function LiveLog({ packageId, run: opened, title }: { packageId: string; run: Ru
     queryFn: () => api.runLog(packageId, run.id),
     refetchInterval: () => (live && isVisible() ? 2000 : false),
   });
-  return <LogBody title={title} summary={run.error !== undefined ? <RunError raw={run.error} /> : <p>{runStatusText(run)}</p>} lines={log.data?.lines ?? []} live={live} />;
+  return <LogBody title={title} summary={run.error !== undefined ? <RunError raw={run.error} /> : <p>{runStatusText(run)}</p>} lines={log.data?.lines ?? []} live={live} packageId={packageId} />;
 }

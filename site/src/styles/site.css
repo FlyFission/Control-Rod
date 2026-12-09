@@ -277,8 +277,6 @@ html, body { overflow-x: clip; }
 .peek + .section { border-top: 0; }
 .peek .section-head { margin: 0 0 2rem; }
 
-/* Open source band */
-
 /* Get started steps in the closing */
 .steps { list-style: none; padding: 0; margin: 2.5rem auto 0; display: flex; justify-content: center; gap: 2.5rem; flex-wrap: wrap; counter-reset: s; }
 .steps li { counter-increment: s; display: flex; align-items: center; gap: .7rem; color: var(--text-2); }

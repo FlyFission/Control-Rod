@@ -11,7 +11,6 @@ import { CANVAS, ROOMS } from "./geometry.js";
  */
 const known = new Map<string, Region>(PLANT_LAYOUT.regions.map((r) => [r.id, r]));
 
-/** "project-controls" as "Project controls": a readable name for a room nobody has named yet. */
 const regions: Region[] = Object.entries(ROOMS).map(([id, room]) => {
   const meta = known.get(id);
   const [x0, y0, x1, y1] = room.bbox;

@@ -1,10 +1,12 @@
 # Ship: Take an author's changes from its checkout, not from a hand-written patch
 
-Release decision: **awaiting the owner.**
+Release decision: **approved by the owner; merge on green.**
 
 ## Signature
 
-Owner (sole maintainer): not yet signed. Trust surface touched (daemon/internal/runner/).
+| Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
+| --- | --- | --- | --- | --- | --- |
+| Merge PR #390 (daemon/internal/runner/) once CI is green (sole-maintainer sign-off) | Decision card in the project thread: "Merge PR 390 so cards can cross the board on their own?" | "Yes, merge PR 390" (tapped option) | 2026-12-09 08:21 America/New_York (2026-12-09 13:21 UTC) | Ben's tap on that card in the project thread | Recorded by the agent; not the maintainer's signature or initials |
 
 - Rollback: revert the merge; authors fall back to being asked for a patch.
 - Monitoring after merge: the ten-card rerun (issue #375) shows whether edit-only authors reach a pull request.

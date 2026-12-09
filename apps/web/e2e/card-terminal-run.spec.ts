@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { sampleRun } from "../src/components/run-story-fixture.js";
 
 /** What the API keeps of one log line (MAX_RUN_LOG_LINE_BYTES in services/api/src/work.ts). */
 const SERVER_LINE_LIMIT = 256 * 1024;
@@ -538,5 +539,106 @@ test("the more menu offers the card prompt choice", async ({ page }) => {
   await shot(page, "menu-card-prompt", 1440);
   await item.click();
   await expect(page.getByText(/Card prompt off\. It applies to the next terminal/)).toBeVisible();
+  expect(mock.errors).toEqual([]);
+});
+
+/** The owner's recorded run, told as a story: sentences lead, steps fold, tokens leave the transcript. */
+const asStory = (mock: Mock, opts: Parameters<typeof sampleRun>[0] = { rounds: 3 }) => mock.events.splice(0, mock.events.length, ...sampleRun(opts));
+
+test("Condensed tells a running run as sentences with a live group open", async ({ page }) => {
+  const mock = await mockApp(page);
+  asStory(mock);
+  await openTerminal(page, "Controller patch");
+  const box = log(page);
+  await expect(box.getByText("Web: 1604 of 1604 tests pass.")).toBeVisible();
+  const strip = page.getByRole("region", { name: "Run summary" });
+  await expect(strip).toContainText("Running for");
+  await expect(strip).toContainText("Now: Web: 1604 of 1604 tests pass.");
+  await expect(strip).toContainText("skipped (needed permission)");
+  await expect(strip).toContainText("The agent was blocked from some commands and worked around them.");
+  await expect(box.getByText("Running node…")).toBeVisible();
+  // No token line anywhere, and the live group is the only one open.
+  await expect(box).not.toContainText(/Used \d+ input/);
+  await expect(box).not.toContainText("Print mode");
+  await expect(box.locator(".rs-toggle[aria-expanded=true]")).toHaveCount(1);
+  expect(await box.locator(".rs-toggle[aria-expanded=false]").count()).toBeGreaterThan(5);
+  await expect.poll(() => gap(box)).toBeLessThan(4);
+  await shot(page, "story-running");
+  // The tail is followed as the run goes on.
+  mock.events.push({ seq: 100000, event: { at: new Date().toISOString(), kind: "message", text: "TAIL-SENTENCE-ONE: a new sentence." } });
+  // Condensed asks again every 15 s while the event stream is up.
+  await expect(box).toContainText("TAIL-SENTENCE-ONE", { timeout: 20_000 });
+  await expect.poll(() => gap(box)).toBeLessThan(4);
+  expect(mock.errors).toEqual([]);
+});
+
+test("a finished run reads folded, and a group opens in place without moving the reader", async ({ page }) => {
+  const mock = await mockApp(page);
+  asStory(mock, { rounds: 3, finished: true });
+  await openTerminal(page, "Lighting layout");
+  await isRunView(page).click();
+  const box = log(page);
+  await expect(box.getByText("The run ended.")).toBeVisible();
+  await expect(box.getByText("Used 1.2M tokens in all, most of them cached.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Run summary" })).toContainText("Finished in");
+  await expect(box.locator(".rs-toggle[aria-expanded=true]")).toHaveCount(0);
+  await expect(box).not.toContainText(/Used \d+ input/);
+  await shot(page, "story-finished");
+  // Open one group near the top of the view: it grows below, the reader's place holds.
+  await box.hover();
+  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -500);
+  await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  const toggle = box.getByRole("button", { name: /ran node ×8/ }).first();
+  await expect(toggle).toBeInViewport();
+  const before = (await toggle.boundingBox())!;
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(Math.abs((await toggle.boundingBox())!.y - before.y)).toBeLessThanOrEqual(2);
+  await expect(box.getByText("Run: node").first()).toBeVisible();
+  await expect(box.getByText("×8").first()).toBeVisible();
+  await expect(box.getByText("go: updates to go.mod needed").first()).toBeVisible();
+  await shot(page, "story-group-open");
+  // From the keyboard too.
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(mock.errors).toEqual([]);
+});
+
+test("refusals read in plain words, Show them filters, and Show every step opens everything and is remembered", async ({ page }) => {
+  const mock = await mockApp(page);
+  asStory(mock, { rounds: 1, finished: true });
+  await openTerminal(page, "Lighting layout");
+  await isRunView(page).click();
+  const box = log(page);
+  await page.getByRole("button", { name: "Show them" }).click();
+  await expect(box.getByText("Skipped: cat. It needed your permission, and an agent running on its own cannot ask.")).toBeVisible();
+  await expect(box.getByText(/^Skipped: a shell command\./).first()).toBeVisible();
+  await expect(box).not.toContainText("GOTELEMETRYoff");
+  await expect(box).not.toContainText("Run: null");
+  await shot(page, "story-permission");
+  await page.getByRole("button", { name: "Show everything" }).click();
+  await page.getByRole("checkbox", { name: "Show every step" }).check();
+  await expect(box.getByRole("button", { expanded: true }).first()).toBeVisible();
+  await expect(box.locator(".rs-toggle[aria-expanded=false]")).toHaveCount(0);
+  await expect(box.getByText("×8").first()).toBeVisible();
+  await shot(page, "story-every-step");
+  await page.reload();
+  await page.getByRole("button", { name: "Lighting layout", exact: true }).click();
+  await page.getByRole("button", { name: /^Terminal, / }).click();
+  await isRunView(page).click();
+  await expect(page.getByRole("checkbox", { name: "Show every step" })).toBeChecked();
+  expect(mock.errors).toEqual([]);
+});
+
+test("Condensed reads on a phone", async ({ page }) => {
+  const mock = await mockApp(page);
+  asStory(mock);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openTerminal(page, "Controller patch");
+  const box = log(page);
+  await expect(box.getByText("Running node…")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await shot(page, "story-narrow", 390);
   expect(mock.errors).toEqual([]);
 });

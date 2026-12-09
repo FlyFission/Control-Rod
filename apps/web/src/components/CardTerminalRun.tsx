@@ -3,8 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
 import type { Run } from "../api/types.js";
 import { isVisible } from "../lib/live.js";
-import { story } from "../features/case/story.js";
-import { StoryLine } from "../features/case/StoryLine.js";
 import { ROLE_WORDS } from "./AgentPanel.js";
 import { runState, runStatusText } from "./RunLog.js";
 import { StateMark } from "./StateMark.js";
@@ -13,6 +11,8 @@ import { ClippedText, SHOW_CHARS, headOf, moreName, sizeWords } from "./ClippedT
 import { runtimeName } from "../lib/runtimeName.js";
 import { runTokens, tokensText } from "./run-usage.js";
 import { TailContext, isLive, useRunEvents, useTailFollow } from "./run-tail.js";
+import { buildRunStory, onlySkipped, storyTotals } from "./run-story.js";
+import { RunSummary, StoryList, readEvery, writeEvery } from "./RunStoryView.js";
 
 /**
  * The Run view of the card terminal: what the card's agent is doing now (or did last), as a
@@ -215,30 +215,53 @@ function Scroller({ label, live, tail, shown, hidden, onEarlier, children }: {
   );
 }
 
+/** Groups drawn at once in Condensed; earlier ones load on request. */
+export const RUN_GROUPS = 80;
+
 function CondensedBody({ packageId, run }: { packageId: string; run: Run }) {
   const events = useRunEvents(packageId, run);
-  const steps = useMemo(() => (events.data ? story(events.data) : []), [events.data]);
-  const [size, setSize] = useState(RUN_WINDOW);
-  const shown = steps.length > size ? steps.slice(-size) : steps;
-  const hidden = steps.length - shown.length;
+  const live = isLive(run);
+  const whole = useMemo(() => buildRunStory(events.data ?? []), [events.data]);
+  const totals = useMemo(() => storyTotals(whole), [whole]);
+  const [every, setEvery] = useState(readEvery);
+  const [filtered, setFiltered] = useState(false);
+  const story = useMemo(() => (filtered ? onlySkipped(whole) : whole), [whole, filtered]);
+  const [size, setSize] = useState(RUN_GROUPS);
+  const shownGroups = story.groups.length > size ? story.groups.slice(-size) : story.groups;
+  const hidden = story.groups.length - shownGroups.length;
+  const shown = useMemo(() => (shownGroups === story.groups ? story : { ...story, groups: shownGroups }), [story, shownGroups]);
+  const empty = whole.groups.length === 0;
   return (
-    <Scroller label="Run, condensed" live={isLive(run)} tail={`${steps.length}:${steps.at(-1)?.text.length ?? 0}:${steps.at(-1)?.ok}`} shown={shown.length} hidden={hidden} onEarlier={() => setSize((n) => n + RUN_WINDOW)}>
-      {events.isLoading ? (
-        <p className="ct-run-empty small muted">Loading the run…</p>
-      ) : events.isError && events.data === undefined ? (
-        <p className="ct-run-empty small error" role="alert">
-          {explain(events.error, "The run could not be loaded.")}
-        </p>
-      ) : shown.length === 0 ? (
-        <p className="ct-run-empty small muted">{isLive(run) ? "Nothing yet; this updates as the agent works." : "No events were recorded for this run."}</p>
-      ) : (
-        <ol className="story ct-story">
-          {shown.map((s) => (
-            <StoryLine key={s.seq} step={s} {...(isLive(run) ? {} : { runEnded: true })} />
-          ))}
-        </ol>
+    <>
+      {!empty && (
+        <RunSummary
+          run={run}
+          live={live}
+          story={whole}
+          totals={totals}
+          filtered={filtered}
+          onFiltered={setFiltered}
+          every={every}
+          onEvery={(on) => {
+            setEvery(on);
+            writeEvery(on);
+          }}
+        />
       )}
-    </Scroller>
+      <Scroller label="Run, condensed" live={live} tail={`${whole.last}:${filtered}:${whole.groups.at(-1)?.sig}`} shown={shownGroups.length} hidden={hidden} onEarlier={() => setSize((n) => n + RUN_GROUPS)}>
+        {events.isLoading ? (
+          <p className="ct-run-empty small muted">Loading the run…</p>
+        ) : events.isError && events.data === undefined ? (
+          <p className="ct-run-empty small error" role="alert">
+            {explain(events.error, "The run could not be loaded.")}
+          </p>
+        ) : empty ? (
+          <p className="ct-run-empty small muted">{live ? "Nothing yet; this updates as the agent works." : "No events were recorded for this run."}</p>
+        ) : (
+          <StoryList story={shown} live={live} every={every} pinned={filtered} />
+        )}
+      </Scroller>
+    </>
   );
 }
 

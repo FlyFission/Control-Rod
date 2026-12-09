@@ -208,3 +208,23 @@ describe("a card whose agent asked a question", () => {
     expect(nextLine({ ...base, office: [{ ...q, package_revision: base.pkg.revision + 1 }] }).text).not.toBe("An agent asked you a question");
   });
 });
+
+describe("a card whose checker could not tell", () => {
+  const acts = [allowed("accept-with-findings", "Accept with findings"), allowed("return", "Return for revision")];
+  it("says it needs the person, with the reason, not Being checked", () => {
+    const line = nextLine({ ...input({ status: "in-verification", actions: acts }), preOutcome: "inconclusive", runs: [run({ role: "pre-check", status: "succeeded" })] });
+    expect(line).toEqual({ tone: "needs", text: "Needs your decision", detail: "The checker could not confirm this work" });
+  });
+  it("does not say it while a check is queued or running", () => {
+    for (const status of ["queued", "running"] as const) {
+      const line = nextLine({ ...input({ status: "in-verification", actions: acts, runActive: status === "running" }), preOutcome: "inconclusive", runs: [run({ role: "pre-check", status })] });
+      expect(line.text).not.toBe("Needs your decision");
+    }
+  });
+  it("does not say it for a failed or passed check, or outside verification", () => {
+    for (const preOutcome of ["fail", "pass"]) {
+      expect(nextLine({ ...input({ status: "in-verification", actions: acts }), preOutcome, runs: [] }).text).not.toBe("Needs your decision");
+    }
+    expect(nextLine({ ...input({ status: "in-work", actions: acts }), preOutcome: "inconclusive", runs: [] }).text).not.toBe("Needs your decision");
+  });
+});

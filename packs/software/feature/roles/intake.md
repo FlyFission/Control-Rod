@@ -9,7 +9,7 @@ Job guidance for a request to design and implement new software functionality. D
 
 ## Acceptance criteria guidance
 
-Require concrete, testable outcomes:
+Require concrete, testable outcomes. Use these only when the request is to change code. For a report or review, follow the general criteria rules: no test or build pass criteria, and ask for a "What I could not run or verify, and why" section instead.
 - Every new behavior and edge case covered by automated unit or integration tests.
 - Public interfaces, error handling, and configuration updates documented accurately without unverified claims.
 - Typecheck, relevant test suites, and build checks passing after the final edit, citing observed outputs.

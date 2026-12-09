@@ -1,0 +1,644 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { createServer } from "node:http";
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { sampleRun } from "../src/components/run-story-fixture.js";
+
+/** What the API keeps of one log line (MAX_RUN_LOG_LINE_BYTES in services/api/src/work.ts). */
+const SERVER_LINE_LIMIT = 256 * 1024;
+
+/**
+ * The card terminal's Run view in a real browser, against recorded API answers: the default view,
+ * Condensed and Full, following the tail, holding still when the reader scrolls or opens a result,
+ * and leaving the hidden shell alone.
+ *
+ * Run: pnpm -C apps/web exec playwright test -c playwright.board.config.ts e2e/card-terminal-run.spec.ts --project=chromium
+ * (the board config keeps the JSON evidence file untouched). Set RUN_VIEW_SHOTS=<folder> to also save the
+ * screenshots the visual review uses.
+ */
+test.skip(process.env["THEME_TEST_LEGACY"] === "true", "Dedicated legacy rollback run");
+test.skip(process.env["THEME_TEST_RELEASE"] === "true", "Dedicated release artifact run");
+
+const SHOTS = process.env["RUN_VIEW_SHOTS"];
+
+const base = {
+  schema_version: "0.1.0", revision: 0, project: "general", mode: "capital-projects", rigor_mode: "quick", data_lane: "internal",
+  objective: "Do the work.", design_inputs: [], agent_assignment: [{ role: "author", agent_baseline: "site-author", baseline_revision: 1 }],
+  acceptance_criteria: ["It is right."],
+  verification: { method: "agent-pre-check", verifier: "site-checker", verifier_receives: ["deliverable"], required_custody: { decisive_evidence_generated_by: "verifier", preparer_may_present: false } },
+  deliverables: [{ id: "D1", type: "patch", format: ["diff"] }], grade: "general-service",
+};
+const packages = [
+  { ...base, id: "WP-1", title: "Controller patch", status: "in-work" },
+  { ...base, id: "WP-2", title: "Lighting layout", status: "in-work" },
+  { ...base, id: "WP-3", title: "Cable schedule", status: "draft" },
+];
+const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+const runOf = (id: string, pkg: string, status: "running" | "succeeded", extra: Record<string, unknown> = {}) => ({
+  schema_version: "0.1.0", id, package_id: pkg, package_revision: 0, role: "author", agent_baseline: "site-author", round: 1, status,
+  runtime: { kind: "local", provider: "claude", model: "any" }, queued_at: ago(400), started_at: ago(380), ...extra,
+});
+const runsOf: Record<string, unknown[]> = {
+  "WP-1": [runOf("R-1", "WP-1", "running")],
+  "WP-2": [runOf("R-2", "WP-2", "succeeded", { finished_at: ago(20) })],
+  "WP-3": [],
+};
+
+type Ev = { seq: number; event: Record<string, unknown> };
+
+/** A realistic Claude Code run: events for Condensed, and the raw stream-json lines behind them for Full. */
+function script() {
+  const events: Ev[] = [];
+  const lines: string[] = [];
+  const at = new Date().toISOString();
+  let seq = 0;
+  let id = 0;
+  const j = (v: unknown) => JSON.stringify(v);
+  const ev = (event: Record<string, unknown>) => events.push({ seq: ++seq, event: { at, ...event } });
+  lines.push(j({ type: "system", subtype: "init", model: "claude-opus-5-5", tools: ["Bash", "Read", "Edit"], cwd: "/work/.worktrees/app/cr-controller-patch" }));
+  const say = (text: string) => {
+    ev({ kind: "message", text });
+    lines.push(j({ type: "assistant", message: { content: [{ type: "text", text }], usage: { input_tokens: 1200 + seq * 31, output_tokens: 80 + seq } } }));
+  };
+  const tool = (name: string, summary: string, input: Record<string, unknown>, result: string, ok = true) => {
+    const call = `toolu_${++id}`;
+    ev({ kind: "tool_start", tool: name, summary, call_id: call });
+    lines.push(j({ type: "assistant", message: { content: [{ type: "tool_use", id: call, name, input }] } }));
+    ev({ kind: "tool_end", tool: name, call_id: call, ok });
+    lines.push(j({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: call, content: result, ...(ok ? {} : { is_error: true }) }] } }));
+  };
+  say("Reading the brief and the current controller code before changing anything.");
+  tool("Read", "Read: BRIEF.md", { file_path: "/work/inputs/BRIEF.md" }, "# Brief\nAdd a watchdog to the pump controller.\nKeep the public API unchanged.");
+  tool("Bash", "Run: git", { command: "git status --short && git log --oneline -5" }, " M src/controller.ts\n3f2a9c1 Add pump state machine\n8d1e004 Initial import");
+  tool("Read", "Read: controller.ts", { file_path: "/work/src/controller.ts" }, Array.from({ length: 30 }, (_, i) => `${i + 1}\tconst step${i} = () => ${i};`).join("\n"));
+  say("The state machine has no timeout. I will add a watchdog that trips after three missed heartbeats.");
+  tool("Edit", "Edit: controller.ts", { file_path: "/work/src/controller.ts", old_string: "const MAX_MISSED = 0;\nlet missed = 0;", new_string: "const MAX_MISSED = 3;\nlet missed = 0;\nfunction trip() {\n  state = \"fault\";\n}" }, "The file /work/src/controller.ts has been updated.");
+  tool("Bash", "Run: pnpm", { command: "pnpm test --run src/controller.test.ts" }, "\u001b[1m\u001b[7m\u001b[36m RUN \u001b[39m\u001b[27m\u001b[22m \u001b[36mv5.1.0\u001b[39m\n\n \u001b[32m✓\u001b[39m src/controller.test.ts \u001b[2m(4 tests)\u001b[22m\n \u001b[31m×\u001b[39m watchdog trips after three misses\n   \u001b[31mAssertionError: expected 'idle' to be 'fault'\u001b[39m\nprogress 10%\rprogress 60%\rprogress 100%\n\u001b[32m1 passed\u001b[39m | \u001b[31m1 failed\u001b[39m", false);
+  lines.push(j({ type: "stream_event", event: { type: "content_block_delta", index: 0 } }));
+  lines.push(j({ type: "stream_event", event: { type: "content_block_delta", index: 1 } }));
+  lines.push(j({ type: "stream_event", event: { type: "content_block_stop", index: 1 } }));
+  say("One test fails: the watchdog does not run while the controller is idle. I will check the loop.");
+  tool("Bash", "Run: grep", { command: "grep -rn 'heartbeat' src | head -20" }, "src/controller.ts:12:  heartbeat();\nsrc/loop.ts:8:export function heartbeat() {}");
+  tool("Bash", "Run: pnpm", { command: "pnpm test --run" }, Array.from({ length: 120 }, (_, i) => `test ${String(i + 1).padStart(3, "0")} ... ok`).join("\n"));
+  for (let i = 0; i < 6; i++) {
+    say(`Checking ${["the idle loop", "the timer reset", "the fault latch", "the reset input", "the alarm output", "the docs"][i]}.`);
+    tool("Read", `Read: file-${i}.ts`, { file_path: `/work/src/file-${i}.ts` }, `export const value${i} = ${i};\nexport default value${i};`);
+  }
+  // A file read so large that the server keeps only the first 256 KiB of the line.
+  const big = Array.from({ length: 8000 }, (_, i) => `row ${i}: ${"abcdefghij".repeat(3)}`).join("\n");
+  const bigCall = `toolu_${++id}`;
+  ev({ kind: "tool_start", tool: "Read", summary: "Read: telemetry.csv", call_id: bigCall });
+  lines.push(j({ type: "assistant", message: { content: [{ type: "tool_use", id: bigCall, name: "Read", input: { file_path: "/work/data/telemetry.csv" } }] } }));
+  ev({ kind: "tool_end", tool: "Read", call_id: bigCall, ok: true });
+  const bigLine = j({ type: "user", message: { content: [{ tool_use_id: bigCall, type: "tool_result", content: big }] } });
+  if (bigLine.length < SERVER_LINE_LIMIT) throw new Error("the cut line must be longer than the limit");
+  lines.push(bigLine.slice(0, SERVER_LINE_LIMIT));
+  for (let i = 0; i < 5; i++) {
+    tool("Edit", `Edit: step-${i}.ts`, { file_path: `/work/src/step-${i}.ts`, old_string: `return ${i};`, new_string: `return ${i} + 1;` }, "The file has been updated.");
+    say(`Step ${i + 1} of 5 is in place.`);
+  }
+  tool("Bash", "Run: pnpm", { command: "pnpm test --run src/controller.test.ts" }, "\u001b[32m✓\u001b[39m src/controller.test.ts \u001b[2m(5 tests)\u001b[22m\n\u001b[32m5 passed\u001b[39m");
+  say("All five tests pass. Writing the summary of the change.");
+  lines.push("[stderr] npm warn config production Use `--omit=dev` instead.");
+  return { events, lines };
+}
+
+const TERMINAL_STATUS = {
+  git: { branch: "cr-controller-patch", changed: 3, ahead: 1, behind: 0, upstream: "origin/main" },
+  agent: { runtime: "claude", model: "claude-opus-5-5", model_source: "reported", role: "author", status: "running", tokens: { input: 12_400, output: 3100, cached: null, cumulative: true } },
+  live: null,
+  run: [{ id: "checks", label: "Run the checks", command: "pnpm test" }],
+  resume: [],
+};
+
+interface Mock {
+  lines: string[];
+  events: Ev[];
+  resizes: number;
+  errors: string[];
+}
+
+/**
+ * What the shell prints on screen in the browser. RUN_VIEW_SHELL_CAPTURE names a file holding the real
+ * output of a real shell with the card prompt (see the research folder's capture script); without it the
+ * screen shows a stand-in with the plain stock prompt.
+ */
+const STOCK_SHELL = "\u001b[32mben@studio\u001b[0m cr-controller-patch % ls\r\nREADME.md  package.json  src  tests\r\n\u001b[32mben@studio\u001b[0m cr-controller-patch % git status -sb\r\n## cr-controller-patch...origin/main [ahead 1]\r\n M src/controller.ts\r\n\u001b[32mben@studio\u001b[0m cr-controller-patch % ";
+
+async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
+  const mock: Mock = { ...script(), resizes: 0, errors: [] };
+  page.on("console", (m) => {
+    if (m.type() === "error") mock.errors.push(m.text());
+  });
+  page.on("pageerror", (e) => mock.errors.push(String(e)));
+  await page.addInitScript((shell: string) => {
+    window.localStorage.setItem("cr.look", "a");
+    window.localStorage.setItem("cr.mode", "capital-projects");
+    // The event stream opens and stays quiet; a card terminal's stream prints a few lines of shell.
+    class Source {
+      listeners = new Map<string, ((e: Event) => void)[]>();
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readyState = 1;
+      constructor(url: string) {
+        setTimeout(() => {
+          this.emit(new Event("open"));
+          this.onopen?.();
+          if (url.includes("/terminals/")) {
+            this.emit(new MessageEvent("out", { data: btoa(unescape(encodeURIComponent(shell))) }));
+          }
+        }, 30);
+      }
+      emit(e: Event) {
+        (this.listeners.get(e.type) ?? []).forEach((fn) => fn(e));
+      }
+      addEventListener(type: string, fn: (e: Event) => void) {
+        this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
+      }
+      close() {}
+    }
+    Object.defineProperty(window, "EventSource", { value: Source, configurable: true });
+  }, shellText);
+  const ok = (json: unknown) => ({ json });
+  await page.route("**/workspace/projects", (r) => r.fulfill(ok([])));
+  await page.route("**/workspace/projects/archived", (r) => r.fulfill(ok([])));
+  await page.route("**/auth/session", (r) => r.fulfill(ok({ registered: true, signed_in: true, user: "ben" })));
+  await page.route("**/inbox**", (r) => r.fulfill(ok({ items: [], since: [] })));
+  await page.route("**/office", (r) => r.fulfill(ok([])));
+  await page.route("**/admin", (r) => r.fulfill(ok({ bootstrap: false, actions: [], members: [{ id: "mem_ben", org_id: "o", user_name: "ben", display_name: "Ben", status: "active" }], registry: { qualifications: [] } })));
+  await page.route("**/captures", (r) => r.fulfill(ok([])));
+  await page.route("**/packages", (r) => r.fulfill(ok(packages)));
+  await page.route("**/packages/*", (r) => {
+    const id = new URL(r.request().url()).pathname.split("/")[2]!;
+    return r.fulfill(ok({ package: packages.find((p) => p.id === id), runs: runsOf[id] ?? [], outputs: [], decisions: [], subject_digest: { algorithm: "sha256", value: "0".repeat(64) }, originators: ["ben"] }));
+  });
+  await page.route("**/packages/*/actions", (r) => r.fulfill(ok([])));
+  await page.route("**/packages/*/person-verifications", (r) => r.fulfill(ok([])));
+  await page.route("**/packages/*/runs/*/events**", (r) => {
+    const after = Number(new URL(r.request().url()).searchParams.get("after") ?? 0);
+    return r.fulfill(ok({ events: mock.events.filter((e) => e.seq > after) }));
+  });
+  await page.route("**/packages/*/runs/*/log", (r) => r.fulfill(ok({ lines: mock.lines })));
+  await page.route("**/packages/*/terminal", (r) => {
+    const id = new URL(r.request().url()).pathname.split("/")[2]!;
+    const folder = `/work/.worktrees/app/cr-${id.toLowerCase()}`;
+    return r.fulfill(ok(r.request().method() === "POST" ? { id: `t-${id}`, package_id: id, folder, running: true, exit_code: null } : { folder, terminal: null }));
+  });
+  await page.route("**/terminals/*/status", (r) => r.fulfill(ok(TERMINAL_STATUS)));
+  await page.route("**/terminals/*/input", (r) => r.fulfill(ok({})));
+  await page.route("**/terminals/*/resize", (r) => {
+    mock.resizes++;
+    return r.fulfill(ok({}));
+  });
+  // What the app's own shell asks for on every screen.
+  await page.route("**/runtimes", (r) => r.fulfill(ok({ runtimes: [], pins: [] })));
+  await page.route("**/scrams", (r) => r.fulfill(ok({ scrams: [] })));
+  await page.route("**/subscriptions", (r) => r.fulfill(ok({ reported: true, platform: "darwin", probes: [], checkers: [], tiers: [], local_rule: "", pins: [] })));
+  await page.route("**/update-notice", (r) => r.fulfill(ok(null)));
+  await page.route("**/usage/limits", (r) => r.fulfill(ok({ providers: [{ id: "claude", source: "oauth", windows: [{ id: "five_hour", window_minutes: 300, used_percent: 42, resets_at: new Date(Date.now() + 3_600_000).toISOString(), status: "ok" }] }] })));
+  return mock;
+}
+
+async function openTerminal(page: Page, title: string) {
+  await page.goto("/");
+  await page.getByRole("button", { name: title, exact: true }).click();
+  await page.getByRole("button", { name: /^Terminal, / }).click();
+  await expect(page.getByRole("tablist", { name: "View" })).toBeVisible();
+}
+
+const isRunView = (page: Page) => page.getByRole("tab", { name: "Run" });
+const log = (page: Page) => page.getByRole("log", { name: /^Run, / });
+const gap = (l: Locator) => l.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+
+async function shot(page: Page, name: string, width = 1440) {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: join(SHOTS, `${name}-${width}.png`) });
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+test("opens on Run for a working card and Shell for a finished or empty one", async ({ page }) => {
+  const mock = await mockApp(page);
+  await openTerminal(page, "Controller patch");
+  await expect(isRunView(page)).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText("Reading the brief and the current controller code")).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Condensed" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByLabel("Terminal status")).toContainText("Live");
+  await shot(page, "run-condensed");
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Lighting layout", exact: true }).click();
+  await page.getByRole("button", { name: /^Terminal, / }).click();
+  await expect(page.getByRole("tab", { name: "Shell" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel", { name: "Shell" })).toBeVisible();
+  await page.getByRole("tab", { name: "Run" }).click();
+  await expect(page.getByRole("radio", { name: "Condensed" })).toBeVisible();
+  await expect(page.getByText("author").first()).toBeVisible();
+  await shot(page, "run-finished");
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Cable schedule", exact: true }).click();
+  await page.getByRole("button", { name: /^Terminal, / }).click();
+  await expect(page.getByRole("tab", { name: "Shell" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "Run" }).click();
+  await expect(page.getByText("No agent has run on this card yet.")).toBeVisible();
+  await shot(page, "run-empty");
+  expect(mock.errors).toEqual([]);
+});
+
+test("shows the shell, with its own controls, and keeps it when flipping views", async ({ page }) => {
+  const mock = await mockApp(page);
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await expect(page.locator(".xterm")).toBeVisible();
+  await expect(page.locator(".xterm-rows")).toContainText("README.md");
+  await expect(page.locator(".ct-top").getByRole("button", { name: /^Checks/ })).toBeVisible();
+  await shot(page, "shell");
+  await page.getByRole("tab", { name: "Run" }).click();
+  await expect(page.locator(".ct-top").getByRole("button", { name: "More", exact: true })).toHaveCount(0);
+  await expect(page.locator(".ct-top").getByRole("button", { name: /^Checks/ })).toHaveCount(0);
+  await expect(page.locator(".xterm")).toBeHidden();
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await expect(page.locator(".xterm-rows")).toContainText("README.md");
+  expect(mock.errors).toEqual([]);
+});
+
+test("Condensed and Full switch, and the choice survives a reload", async ({ page }) => {
+  const mock = await mockApp(page);
+  await openTerminal(page, "Controller patch");
+  await expect(page.getByText("The state machine has no timeout.")).toBeVisible();
+  await page.getByRole("radio", { name: "Full" }).click();
+  // The whole command and a coloured result, with its colour codes gone.
+  await expect(log(page)).toContainText("pnpm test --run src/controller.test.ts");
+  await expect(log(page)).toContainText("1 passed | 1 failed");
+  await expect(log(page)).not.toContainText("[31m");
+  await expect(log(page)).toContainText("progress 100%");
+  await expect(log(page)).not.toContainText("progress 10%");
+  await expect(log(page)).toContainText("Session started · claude-opus-5-5");
+  await expect(log(page)).toContainText("stream_event × 3");
+  await expect(log(page)).toContainText("This line was cut at 256 KB when it was saved.");
+  await expect(log(page)).toContainText("Failed · Bash");
+  await expect.poll(() => gap(log(page))).toBeLessThan(4);
+  await shot(page, "run-full");
+
+  await page.reload();
+  await page.getByRole("button", { name: "Controller patch", exact: true }).click();
+  await page.getByRole("button", { name: /^Terminal, / }).click();
+  await expect(page.getByRole("radio", { name: "Full" })).toHaveAttribute("aria-checked", "true");
+  await expect(log(page)).toContainText("pnpm test --run src/controller.test.ts");
+  expect(mock.errors).toEqual([]);
+});
+
+test("follows new lines while at the tail, and holds still once the reader scrolls up", async ({ page }) => {
+  const mock = await mockApp(page);
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("radio", { name: "Full" }).click();
+  const box = log(page);
+  await expect(box).toContainText("npm warn config production");
+  await expect.poll(() => gap(box)).toBeLessThan(4);
+  await expect(page.getByRole("button", { name: "Jump to latest" })).toHaveCount(0);
+
+  mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "TAIL-MARKER-ONE: a new line at the end." }] } }));
+  await expect(box).toContainText("TAIL-MARKER-ONE");
+  await expect.poll(() => gap(box)).toBeLessThan(4);
+  await expect(page.getByText("TAIL-MARKER-ONE")).toBeInViewport();
+
+  await box.hover();
+  await page.mouse.wheel(0, -900);
+  await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  await shot(page, "run-full-scrolled-up");
+  const held = await box.evaluate((el) => el.scrollTop);
+  for (let i = 0; i < 3; i++) mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: `TAIL-MARKER-LATER-${i}` }] } }));
+  await expect(box).toContainText("TAIL-MARKER-LATER-2");
+  expect(Math.abs((await box.evaluate((el) => el.scrollTop)) - held)).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: "Jump to latest" }).click();
+  await expect(page.getByRole("button", { name: "Jump to latest" })).toHaveCount(0);
+  await expect.poll(() => gap(box)).toBeLessThan(4);
+  mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "TAIL-MARKER-AFTER-JUMP" }] } }));
+  await expect(box).toContainText("TAIL-MARKER-AFTER-JUMP");
+  await expect.poll(() => gap(box)).toBeLessThan(4);
+  expect(mock.errors).toEqual([]);
+});
+
+test("opening a long result does not move what the reader is looking at", async ({ page }) => {
+  const mock = await mockApp(page);
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("radio", { name: "Full" }).click();
+  const box = log(page);
+  const more = page.getByRole("button", { name: "Show all 120 lines" });
+  await expect(box).toContainText("npm warn config production");
+  await box.hover();
+  for (let i = 0; i < 40 && !(await more.isVisible() && (await more.evaluate((el) => { const r = el.getBoundingClientRect(); return r.top > 200 && r.bottom < innerHeight - 100; }))); i++) {
+    await page.mouse.wheel(0, -300);
+    await page.waitForTimeout(60);
+  }
+  await expect(more).toBeInViewport();
+  const before = (await more.boundingBox())!;
+  await more.click();
+  await expect(page.getByRole("button", { name: "Show fewer lines" }).first()).toBeVisible();
+  const after = (await page.getByRole("button", { name: "Show fewer lines" }).first().boundingBox())!;
+  expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(2);
+  await expect(box).toContainText("test 120 ... ok");
+  await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  await shot(page, "run-full-expanded");
+  // New lines arriving now do not pull the reader away from the result they opened.
+  const y = (await page.getByRole("button", { name: "Show fewer lines" }).first().boundingBox())!.y;
+  mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "LATE-LINE-AFTER-OPEN" }] } }));
+  await expect(box).toContainText("LATE-LINE-AFTER-OPEN");
+  expect(Math.abs((await page.getByRole("button", { name: "Show fewer lines" }).first().boundingBox())!.y - y)).toBeLessThanOrEqual(2);
+  expect(mock.errors).toEqual([]);
+});
+
+test("sends the shell no resize while it is hidden, and none when its size is unchanged", async ({ page }) => {
+  const mock = await mockApp(page);
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await expect(page.locator(".xterm-rows")).toContainText("README.md");
+  await page.waitForTimeout(700);
+  const settled = mock.resizes;
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole("tab", { name: "Run" }).click();
+    await expect(page.locator(".xterm")).toBeHidden();
+    await page.waitForTimeout(400);
+    expect(mock.resizes).toBe(settled);
+    await page.getByRole("tab", { name: "Shell" }).click();
+    await expect(page.locator(".xterm")).toBeVisible();
+    await page.waitForTimeout(400);
+    expect(mock.resizes).toBe(settled);
+  }
+  expect(mock.errors).toEqual([]);
+});
+
+test("reads well on a phone", async ({ page }) => {
+  const mock = await mockApp(page);
+  // The widest header: a token total beside the status and the clock.
+  mock.events.push({ seq: mock.events.length + 1000, event: { at: new Date().toISOString(), kind: "usage", input_tokens: 123456, output_tokens: 7890, cumulative: true } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openTerminal(page, "Controller patch");
+  await expect(page.getByText("Reading the brief and the current controller code")).toBeVisible();
+  await expect(page.locator(".ct-run-head")).toContainText("123k in · 7.9k out");
+  // Neither switch crowds the other, nothing runs off the screen sideways.
+  const head = page.locator(".ct-run-head");
+  expect(await head.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await shot(page, "run-condensed", 390);
+  await page.getByRole("radio", { name: "Full" }).click();
+  await expect(log(page)).toContainText("npm warn config production");
+  await shot(page, "run-full", 390);
+  expect(mock.errors).toEqual([]);
+});
+
+test("one 256 KiB line with no newline starts collapsed, and Show all draws the rest on request", async ({ page }) => {
+  const mock = await mockApp(page);
+  const head = "HUGE-LINE-HEAD ";
+  // Not JSON, so it is a raw entry: a single run of characters the page could not lay out quickly.
+  mock.lines.push(head + "0123456789abcdef".repeat(SERVER_LINE_LIMIT / 16));
+  mock.lines.push("AFTER-THE-HUGE-LINE");
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("radio", { name: "Full" }).click();
+  const box = log(page);
+  await expect(box).toContainText("AFTER-THE-HUGE-LINE");
+  await expect(box).toContainText(head);
+  // Only the first 4,000 characters are in the page until the reader asks.
+  const drawn = await box.evaluate((el) => el.textContent?.length ?? 0);
+  expect(drawn).toBeLessThan(120_000);
+  const more = box.getByRole("button", { name: "Show all 256 KB of this line" });
+  await expect(more).toBeVisible();
+  await more.click();
+  await expect(box.getByRole("button", { name: "Show less of this line" })).toBeVisible();
+  expect(await box.evaluate((el) => el.textContent?.length ?? 0)).toBeGreaterThan(SERVER_LINE_LIMIT);
+  await box.getByRole("button", { name: "Show less of this line" }).click();
+  expect(await box.evaluate((el) => el.textContent?.length ?? 0)).toBeLessThan(drawn + 1000);
+  expect(mock.errors).toEqual([]);
+});
+
+test("the app asks for the log with If-None-Match itself, and a 304 changes nothing on screen", async ({ page }) => {
+  const mock = await mockApp(page);
+  const seen: { inm: string | undefined; status: number }[] = [];
+  // Replaces the plain answer with one that has a tag, as the API does; the tag changes with the lines.
+  await page.route("**/packages/*/runs/*/log", (r) => {
+    const tag = `"t${mock.lines.length}"`;
+    const inm = r.request().headers()["if-none-match"];
+    const status = inm === tag ? 304 : 200;
+    seen.push({ inm, status });
+    return status === 304
+      ? r.fulfill({ status, headers: { etag: tag, "cache-control": "private, no-store" } })
+      : r.fulfill({ status, contentType: "application/json", headers: { etag: tag, "cache-control": "private, no-store" }, body: JSON.stringify({ lines: mock.lines }) });
+  });
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("radio", { name: "Full" }).click();
+  await expect(log(page)).toContainText("pnpm test --run src/controller.test.ts");
+  await expect.poll(() => seen.filter((s) => s.status === 304).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  expect(seen[0]).toEqual({ inm: undefined, status: 200 });
+  for (const s of seen.slice(1)) expect(s.inm).toBe(`"t${mock.lines.length}"`);
+  await expect(log(page)).toContainText("pnpm test --run src/controller.test.ts");
+  // A changed log is fetched whole and shown.
+  mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "TAG-CHANGED-LINE" }] } }));
+  await expect(log(page)).toContainText("TAG-CHANGED-LINE");
+  expect(mock.errors).toEqual([]);
+});
+
+test("the browser keeps nothing of a no-store log: a plain fetch never sends a validator", async ({ page }) => {
+  const seen: (string | undefined)[] = [];
+  const server = createServer((req, res) => {
+    if (req.url?.endsWith("/log")) seen.push(req.headers["if-none-match"]);
+    res.writeHead(200, { "cache-control": "private, no-store", etag: '"v1"', "content-type": "application/json" });
+    res.end(JSON.stringify({ lines: ["one"] }));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const port = (server.address() as { port: number }).port;
+  try {
+    await page.goto(`http://127.0.0.1:${port}/`);
+    for (let i = 0; i < 3; i++) await page.evaluate(async () => (await fetch("/packages/P/runs/R/log")).json());
+    expect(seen).toEqual([undefined, undefined, undefined]);
+  } finally {
+    server.close();
+  }
+});
+
+/** Every piece of the status bar that is shown, with whether its text fits whole. */
+const barState = (page: Page) =>
+  page.getByLabel("Terminal status").evaluate((bar) => ({
+    fits: bar.scrollWidth <= bar.clientWidth + 1,
+    text: bar.textContent ?? "",
+    clipped: [...bar.querySelectorAll<HTMLElement>(".ct-seg")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
+  }));
+
+test("the status bar shows the card run's model, tokens and usage wide, and sheds them in order on a phone", async ({ page }) => {
+  const mock = await mockApp(page);
+  await openTerminal(page, "Controller patch");
+  const bar = page.getByLabel("Terminal status");
+  await expect(bar).toContainText("claude-opus-5-5");
+  await expect(bar).toContainText("15.5k tok");
+  await expect(bar).toContainText("author running");
+  await expect(bar).toContainText("5h 42%");
+  expect(await barState(page)).toMatchObject({ fits: true, clipped: [] });
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await expect(page.locator(".xterm-rows")).toContainText("README.md");
+  await page.waitForTimeout(300);
+  await shot(page, "status-bar", 1440);
+
+  // Phone: the agent's name stays whole, and what gives way gives way in the stated order.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(bar).not.toContainText("5h 42%");
+  const phone = await barState(page);
+  expect(phone.fits).toBe(true);
+  // Only the branch's name may be cut (with an ellipsis, its changes marker kept); the agent never is.
+  expect(phone.clipped.filter((t) => !t!.includes("⎇"))).toEqual([]);
+  expect(await page.locator(".ct-agent").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  // The branch keeps a readable part of its name, not just the marker.
+  expect(await page.locator(".ct-bname").evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(60);
+  for (const kept of ["Live", "⎇", "✱3", "↑1", "Claude Code", "running"]) expect(phone.text).toContain(kept);
+  for (const gone of ["5h 42%", "15.5k tok", "claude-opus-5-5", "×"]) expect(phone.text).not.toContain(gone);
+  await page.waitForTimeout(600);
+  await shot(page, "status-bar", 390);
+
+  // In between, the pieces leave one at a time and only in the stated order: size, usage, tokens, model
+  // (so a piece is never shown while one that goes before it is gone), and none comes back as it narrows.
+  const seen: { room: number; code: string }[] = [];
+  for (const width of [1600, 1440, 1200, 1000, 900, 800, 700, 600, 520, 470, 430, 410, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.waitForTimeout(600);
+    const t = (await barState(page)).text;
+    const room = await page.getByLabel("Terminal status").evaluate((b) => b.clientWidth);
+    seen.push({ room, code: ["×", "5h 42%", "tok", "claude-opus"].map((p) => (t.includes(p) ? "1" : "0")).join("") });
+  }
+  // Judged by the bar's own width: the panel around it is not a straight line of the window's width.
+  seen.sort((a, b) => b.room - a.room);
+  const where = seen.map((s) => `${s.room}px=${s.code}`).join(" ");
+  for (const { code } of seen) expect(code, where).toMatch(/^(1111|0111|0011|0001|0000)$/);
+  const present = seen.map((s) => s.code.split("").filter((x) => x === "1").length);
+  expect(present, where).toEqual([...present].sort((a, b) => b - a));
+  expect(seen.at(-1)!.code, where).toBe("0000");
+  expect(mock.errors).toEqual([]);
+});
+
+test("shows the card prompt in a real shell's own output", async ({ page }) => {
+  const capture = process.env["RUN_VIEW_SHELL_CAPTURE"];
+  test.skip(!capture, "needs RUN_VIEW_SHELL_CAPTURE: the bytes of a real zsh with the card prompt");
+  const { readFileSync } = await import("node:fs");
+  const mock = await mockApp(page, readFileSync(capture!, "utf8"));
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await expect(page.locator(".xterm-rows")).toContainText("❯");
+  await shot(page, "shell-prompt", 1440);
+  expect(mock.errors).toEqual([]);
+});
+
+test("the more menu offers the card prompt choice", async ({ page }) => {
+  const mock = await mockApp(page);
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await page.getByTestId("side").getByRole("button", { name: "More", exact: true }).click();
+  const item = page.getByRole("menuitem", { name: "Card prompt: on" });
+  await expect(item).toBeVisible();
+  await shot(page, "menu-card-prompt", 1440);
+  await item.click();
+  await expect(page.getByText(/Card prompt off\. It applies to the next terminal/)).toBeVisible();
+  expect(mock.errors).toEqual([]);
+});
+
+/** The owner's recorded run, told as a story: sentences lead, steps fold, tokens leave the transcript. */
+const asStory = (mock: Mock, opts: Parameters<typeof sampleRun>[0] = { rounds: 3 }) => mock.events.splice(0, mock.events.length, ...sampleRun(opts));
+
+test("Condensed tells a running run as sentences with a live group open", async ({ page }) => {
+  const mock = await mockApp(page);
+  asStory(mock);
+  await openTerminal(page, "Controller patch");
+  const box = log(page);
+  await expect(box.getByText("Web: 1604 of 1604 tests pass.")).toBeVisible();
+  const strip = page.getByRole("region", { name: "Run summary" });
+  await expect(strip).toContainText("Running for");
+  await expect(strip).toContainText("Now: Web: 1604 of 1604 tests pass.");
+  await expect(strip).toContainText("skipped (needed permission)");
+  await expect(strip).toContainText("The agent was blocked from some commands and worked around them.");
+  await expect(box.getByText("Running node…")).toBeVisible();
+  // No token line anywhere, and the live group is the only one open.
+  await expect(box).not.toContainText(/Used \d+ input/);
+  await expect(box).not.toContainText("Print mode");
+  await expect(box.locator(".rs-toggle[aria-expanded=true]")).toHaveCount(1);
+  expect(await box.locator(".rs-toggle[aria-expanded=false]").count()).toBeGreaterThan(5);
+  await expect.poll(() => gap(box)).toBeLessThan(4);
+  await shot(page, "story-running");
+  // The tail is followed as the run goes on.
+  mock.events.push({ seq: 100000, event: { at: new Date().toISOString(), kind: "message", text: "TAIL-SENTENCE-ONE: a new sentence." } });
+  // Condensed asks again every 15 s while the event stream is up.
+  await expect(box).toContainText("TAIL-SENTENCE-ONE", { timeout: 20_000 });
+  await expect.poll(() => gap(box)).toBeLessThan(4);
+  expect(mock.errors).toEqual([]);
+});
+
+test("a finished run reads folded, and a group opens in place without moving the reader", async ({ page }) => {
+  const mock = await mockApp(page);
+  asStory(mock, { rounds: 3, finished: true });
+  await openTerminal(page, "Lighting layout");
+  await isRunView(page).click();
+  const box = log(page);
+  await expect(box.getByText("The run ended.")).toBeVisible();
+  await expect(box.getByText("Used 1.2M tokens in all, most of them cached.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Run summary" })).toContainText("Finished in");
+  await expect(box.locator(".rs-toggle[aria-expanded=true]")).toHaveCount(0);
+  await expect(box).not.toContainText(/Used \d+ input/);
+  await shot(page, "story-finished");
+  // Open one group near the top of the view: it grows below, the reader's place holds.
+  await box.hover();
+  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -500);
+  await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  const toggle = box.getByRole("button", { name: /ran node ×8/ }).first();
+  await expect(toggle).toBeInViewport();
+  const before = (await toggle.boundingBox())!;
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(Math.abs((await toggle.boundingBox())!.y - before.y)).toBeLessThanOrEqual(2);
+  await expect(box.getByText("Run: node").first()).toBeVisible();
+  await expect(box.getByText("×8").first()).toBeVisible();
+  await expect(box.getByText("go: updates to go.mod needed").first()).toBeVisible();
+  await shot(page, "story-group-open");
+  // From the keyboard too.
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(mock.errors).toEqual([]);
+});
+
+test("refusals read in plain words, Show them filters, and Show every step opens everything and is remembered", async ({ page }) => {
+  const mock = await mockApp(page);
+  asStory(mock, { rounds: 1, finished: true });
+  await openTerminal(page, "Lighting layout");
+  await isRunView(page).click();
+  const box = log(page);
+  await page.getByRole("button", { name: "Show them" }).click();
+  await expect(box.getByText("Skipped: cat. It needed your permission, and an agent running on its own cannot ask.")).toBeVisible();
+  await expect(box.getByText(/^Skipped: a shell command\./).first()).toBeVisible();
+  await expect(box).not.toContainText("GOTELEMETRYoff");
+  await expect(box).not.toContainText("Run: null");
+  await shot(page, "story-permission");
+  await page.getByRole("button", { name: "Show everything" }).click();
+  await page.getByRole("checkbox", { name: "Show every step" }).check();
+  await expect(box.getByRole("button", { expanded: true }).first()).toBeVisible();
+  await expect(box.locator(".rs-toggle[aria-expanded=false]")).toHaveCount(0);
+  await expect(box.getByText("×8").first()).toBeVisible();
+  await shot(page, "story-every-step");
+  await page.reload();
+  await page.getByRole("button", { name: "Lighting layout", exact: true }).click();
+  await page.getByRole("button", { name: /^Terminal, / }).click();
+  await isRunView(page).click();
+  await expect(page.getByRole("checkbox", { name: "Show every step" })).toBeChecked();
+  expect(mock.errors).toEqual([]);
+});
+
+test("Condensed reads on a phone", async ({ page }) => {
+  const mock = await mockApp(page);
+  asStory(mock);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openTerminal(page, "Controller patch");
+  const box = log(page);
+  await expect(box.getByText("Running node…")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await shot(page, "story-narrow", 390);
+  expect(mock.errors).toEqual([]);
+});

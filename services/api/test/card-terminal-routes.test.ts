@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CardTerminals, type SpawnFn } from "../src/card-terminals.js";
+import { CardTerminals, PROMPT_DIR_ENV, type SpawnFn } from "../src/card-terminals.js";
+import { cardAgent } from "../src/terminal-status.js";
 import { clearRepoFolders } from "../src/repo-folders.js";
 import { CLI_TOKEN, DAEMON_TOKEN, type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 
@@ -13,10 +14,10 @@ import { CLI_TOKEN, DAEMON_TOKEN, type Harness, ORIGIN, VirtualAuthenticator, b6
 let h: Harness;
 let ben: string;
 const key = new VirtualAuthenticator();
-const spawned: { args: string[]; cwd?: string; stdin: PassThrough; stdout: PassThrough; child: EventEmitter }[] = [];
+const spawned: { args: string[]; cwd?: string; env?: NodeJS.ProcessEnv | undefined; stdin: PassThrough; stdout: PassThrough; child: EventEmitter }[] = [];
 const spawn: SpawnFn = (_cmd, args, options) => {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), killed: [] as string[], kill(sig: string) { this.killed.push(sig); return true; } });
-  spawned.push({ args, cwd: options.cwd as string, stdin: child.stdin, stdout: child.stdout, child });
+  spawned.push({ args, cwd: options.cwd as string, env: options.env, stdin: child.stdin, stdout: child.stdout, child });
   return child as unknown as ChildProcess;
 };
 
@@ -184,4 +185,153 @@ describe("card terminal routes", () => {
     expect((await post(`/packages/does-not-exist/terminal`, {})).statusCode).toBe(404);
     expect((await post(`/terminals/${"0".repeat(32)}/input`, { data: "x" })).statusCode).toBe(404);
   });
+
+  it("starts the card prompt unless the person turned it off, and only for the terminal that starts", async () => {
+    const closeRunning = async () => {
+      const cur = (await h.app.inject({ method: "GET", url: `/packages/${cardPackage}/terminal`, headers: { cookie: ben } })).json().terminal;
+      if (cur?.running) expect((await h.app.inject({ method: "DELETE", url: `/terminals/${cur.id}`, headers: { cookie: ben, origin: ORIGIN } })).statusCode).toBe(204);
+    };
+    await closeRunning();
+    expect((await post(`/packages/${cardPackage}/terminal`, { prompt: "off" })).statusCode).toBe(201);
+    expect(spawned.at(-1)!.env).toEqual({});
+    await closeRunning();
+    expect((await post(`/packages/${cardPackage}/terminal`, { prompt: "on" })).statusCode).toBe(201);
+    // The helper is told where the files go (Control Rod's own data folder), and nothing else of ours.
+    expect(spawned.at(-1)!.env).toEqual({ [PROMPT_DIR_ENV]: join(scratch, "crhome", "terminal-shell") });
+    await closeRunning();
+    expect((await post(`/packages/${cardPackage}/terminal`, { prompt: { x: 1 } })).statusCode).toBe(201);
+    expect(spawned.at(-1)!.env).toHaveProperty(PROMPT_DIR_ENV);
+  });
 });
+
+/** The status bar's agent for a card whose own runs were headless (terminal-status.ts cardAgent). */
+describe("a card's own run in the status bar", () => {
+  let n = 0;
+  async function seat(provider: string, model: string, opts: { trace?: Record<string, unknown>; events?: Record<string, unknown>[]; status?: string; log?: string[] } = {}) {
+    const id = `R-STATUS-${++n}`;
+    // One live run per card: the earlier ones in these tests are over.
+    await h.admin.query("update runs set status = 'stopped' where package_id = $1 and status in ('queued', 'running')", [cardPackage]);
+    const body = { id, package_id: cardPackage, role: "author", status: opts.status ?? "running", runtime: { kind: "subscription", provider, model }, ...(opts.trace ? { trace: opts.trace } : {}) };
+    await h.admin.query(
+      "insert into runs (id, package_id, package_revision, role, round, status, body, created_at) values ($1, $2, 0, 'author', 1, $3, $4, now() + ($5 || ' seconds')::interval)",
+      [id, cardPackage, body.status, body, String(n * 10)],
+    );
+    if (opts.log) await h.admin.query("update runs set log = $2::text[] where id = $1", [id, opts.log]);
+    let seq = 0;
+    for (const e of opts.events ?? []) await h.admin.query("insert into run_events (run_id, seq, body) values ($1, $2, $3)", [id, ++seq, { at: new Date().toISOString(), ...e }]);
+    return id;
+  }
+
+  it("never shows the word default: no model is none", async () => {
+    await seat("claude", "default");
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ runtime: "claude", model: null, model_source: null, status: "running", tokens: null });
+  });
+
+  it("shows the model that was asked for, until the agent's own report is in", async () => {
+    await seat("claude", "claude-opus-4-6");
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ model: "claude-opus-4-6", model_source: "configured" });
+  });
+
+  it("prefers the model the agent reported when its run finished", async () => {
+    await seat("claude", "default", { status: "succeeded", trace: { reported_model: "claude-sonnet-5-5" } });
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ model: "claude-sonnet-5-5", model_source: "reported", status: "succeeded" });
+  });
+
+  it("adds up the steps' usage when the agent reported steps", async () => {
+    await seat("codex", "default", { events: [{ kind: "usage", input_tokens: 1000, output_tokens: 100, cached_tokens: 400 }, { kind: "usage", input_tokens: 2000, output_tokens: 50, cached_tokens: 900 }] });
+    expect((await cardAgent(h.db, cardPackage))!.tokens).toEqual({ input: 3000, output: 150, cached: 1300, cumulative: false });
+  });
+
+  it("takes the last cumulative report as the whole run's, never adding the steps to it", async () => {
+    await seat("claude", "default", { events: [
+      { kind: "usage", input_tokens: 10, output_tokens: 5 },
+      { kind: "usage", input_tokens: 20, output_tokens: 6 },
+      { kind: "usage", input_tokens: 25, output_tokens: 9, cumulative: true },
+    ] });
+    expect((await cardAgent(h.db, cardPackage))!.tokens).toEqual({ input: 25, output: 9, cached: null, cumulative: true });
+  });
+
+  it("shows nothing for a Claude run that has only per-message counts: its steps repeat and cannot be added", async () => {
+    await seat("claude", "default", { events: [{ kind: "usage", input_tokens: 10, output_tokens: 5 }, { kind: "usage", input_tokens: 10, output_tokens: 5 }] });
+    expect((await cardAgent(h.db, cardPackage))!.tokens).toBeNull();
+  });
+
+  it("shows nothing for a runtime it does not know until that runtime reports a whole-run figure", async () => {
+    await seat("newcli", "default", { events: [{ kind: "usage", input_tokens: 7, output_tokens: 3 }] });
+    expect((await cardAgent(h.db, cardPackage))!.tokens).toBeNull();
+    await seat("newcli", "default", { events: [{ kind: "usage", input_tokens: 7, output_tokens: 3 }, { kind: "usage", input_tokens: 9, output_tokens: 4, cumulative: true }] });
+    expect((await cardAgent(h.db, cardPackage))!.tokens).toEqual({ input: 9, output: 4, cached: null, cumulative: true });
+  });
+
+  it("reports no tokens when events were lost, because the total would be wrong", async () => {
+    await seat("claude", "default", { events: [{ kind: "usage", input_tokens: 10, output_tokens: 5, cumulative: true }, { kind: "dropped", dropped: 4 }] });
+    expect((await cardAgent(h.db, cardPackage))!.tokens).toBeNull();
+  });
+
+  it("gives an agent it has never heard of by its own name, with its model if it reported one", async () => {
+    await seat("NewCLI", "newcli-1", { trace: { reported_model: "newcli-1.2-big" } });
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ runtime: "newcli", model: "newcli-1.2-big", model_source: "reported" });
+  });
+});
+
+describe("a live run's model from the first lines of its log", () => {
+  let n = 0;
+  async function live(provider: string, log: string[], over: Record<string, unknown> = {}) {
+    const id = `R-LOGMODEL-${++n}`;
+    await h.admin.query("update runs set status = 'stopped' where package_id = $1 and status in ('queued', 'running')", [cardPackage]);
+    const body = { id, package_id: cardPackage, role: "author", status: "running", runtime: { kind: "subscription", provider, model: "default" }, ...over };
+    await h.admin.query(
+      "insert into runs (id, package_id, package_revision, role, round, status, body, log, created_at) values ($1, $2, 0, 'author', 1, 'running', $3, $4::text[], now() + ($5 || ' seconds')::interval)",
+      [id, cardPackage, body, log, String(1000 + n * 10)],
+    );
+    return id;
+  }
+  const j = (v: unknown) => JSON.stringify(v);
+
+  it("shows a Claude-shaped run's real model, from the line that names it at the top", async () => {
+    await live("claude", [j({ type: "system", subtype: "init", model: "claude-opus-5-5", tools: ["Bash"] }), j({ type: "assistant", message: { content: [] } })]);
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ runtime: "claude", model: "claude-opus-5-5", model_source: "log", status: "running" });
+  });
+
+  it("reads message.model when only the message names it", async () => {
+    await live("someagent", ["plain text", j({ type: "assistant", message: { model: "some-model-2", content: [] } })]);
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ model: "some-model-2", model_source: "log" });
+  });
+
+  it("shows nothing, not the word default, for a stream that never names a model", async () => {
+    await live("codex", [j({ type: "thread.started", thread_id: "t1" }), j({ type: "item.completed", item: { type: "agent_message", text: "hi", model_note: 1 } })]);
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ runtime: "codex", model: null, model_source: null });
+  });
+
+  it("falls back to the model asked for when the first lines were trimmed away", async () => {
+    await live("claude", ["[Control Rod kept only the last 39999 lines of this log. The run's events are all kept.]", j({ type: "user", message: { content: [] } })], { runtime: { kind: "subscription", provider: "claude", model: "claude-opus-4-6" } });
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ model: "claude-opus-4-6", model_source: "configured" });
+  });
+
+  it("skips a line longer than 64 KiB without parsing it", async () => {
+    const huge = j({ type: "system", model: "huge-model", pad: "x".repeat(70 * 1024) });
+    await live("claude", [huge, j({ type: "system", model: "claude-sonnet-5-5" })]);
+    expect(await cardAgent(h.db, cardPackage)).toMatchObject({ model: "claude-sonnet-5-5", model_source: "log" });
+  });
+
+  it("never selects the whole log, and finds the model only in its first 60 lines", async () => {
+    const lines = Array.from({ length: 5000 }, (_, i) => j({ type: "assistant", message: { content: [{ type: "text", text: `line ${i}` }] } }));
+    lines[60] = j({ type: "system", model: "too-late" });
+    const id = await live("claude", lines);
+    const seen: string[] = [];
+    const spy = { query: (sql: string, params?: unknown[]) => (seen.push(sql), h.db.query(sql, params as never)) } as unknown as typeof h.db;
+    const { liveRunModel } = await import("../src/terminal-status.js");
+    expect(await liveRunModel(spy, id)).toBeNull();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatch(/log\[1:60\]/);
+    expect(seen[0]).not.toMatch(/select\s+(r\.)?log\s+from|select\s+\*/i);
+    lines[59] = j({ type: "system", model: "just-in-time" });
+    await h.admin.query("update runs set log = $2::text[] where id = $1", [id, lines]);
+    expect(await liveRunModel(spy, id)).toBe("just-in-time");
+    // Found once, kept: no second read.
+    const before = seen.length;
+    expect(await liveRunModel(spy, id)).toBe("just-in-time");
+    expect(seen.length).toBe(before);
+  });
+});
+

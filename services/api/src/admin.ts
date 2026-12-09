@@ -22,7 +22,9 @@ import { pullScram, restartAfterScram, reviewQuarantine } from "./scram.js";
 import { sealChain } from "./seals.js";
 import { checkBudget } from "./budgets.js";
 import { getObject, recordObject, transition } from "./workbench.js";
-import { Refusal, type WorkConfig, autoDecide } from "./work.js";
+import { Refusal } from "./refusal.js";
+import { autoDecide } from "./work.js";
+import type { WorkConfig } from "./work-types.js";
 import { enterScramGate } from "./scram.js";
 import { archiveWorkspaceProject, createWorkspaceProject, restoreWorkspaceProject, projectDefaultLane, repointWorkspaceProject, updateWorkspaceProject } from "./workspace-projects.js";
 import { defaultPracticeDir, startPracticeProject } from "./practice.js";
@@ -478,7 +480,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     // A press makes the project. A signing preset in the same request is a policy, so it needs the
     // passkey: the signature over the create also signs the preset.
     run: async (c, caller, p, ctx) => {
-      if (!ctx.assertion && p.signing_preset !== undefined) throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
+      if (!ctx.assertion && p.signing_preset !== undefined) throw new Refusal(403, "signature-required", "This step needs a passkey");
       // A project made below the starting lane widens where its data may go, like lowering one.
       const lane = laneOf(p.lane);
       if (!ctx.assertion && passkeysOn() && lane && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(FLOOR_LANE)) throw new Refusal(403, "signature-required", LOWERING);
@@ -540,7 +542,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     label: "Choose what needs your passkey",
     catalog: "admin.project-set-signing-policy", signature: "direct", need: "administrator",
     async run(c, caller, p, ctx) {
-      if (!ctx.assertion) throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
+      if (!ctx.assertion) throw new Refusal(403, "signature-required", "This step needs a passkey");
       const id = str(p, "project_id")!;
       const r = await c.query<{ body: Record<string, unknown> }>("select body from projects where id = $1 and org_id = $2 for update", [id, caller.orgId]);
       if (!r.rows[0]) throw new Refusal(404, "not-found", "No such project");
@@ -575,7 +577,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     // Signed like a project's policy, with the same assertion, and checked the same way later.
     catalog: "admin.default-signing-policy", signature: "direct", need: "administrator",
     async run(c, caller, p, ctx) {
-      if (!ctx.assertion) throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
+      if (!ctx.assertion) throw new Refusal(403, "signature-required", "This step needs a passkey");
       const { preset, steps } = parseSteps(p.preset, p.steps);
       const prior = await defaultPolicyOf(c, caller.orgId);
       const policy = signPolicy({
@@ -784,7 +786,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     // Any active Member may vouch, with their passkey, for the chain as they saw it (specification 11.6).
     catalog: "admin.chain-seal", signature: "direct", need: "member",
     async run(c, caller, p, ctx) {
-      if (!ctx.signed || !ctx.assertion) throw new Refusal(403, "signature-required", "A seal needs your passkey");
+      if (!ctx.signed || !ctx.assertion) throw new Refusal(403, "signature-required", "This step needs a passkey");
       return sealChain(c, caller.orgId, caller.memberId, p, { ...ctx.signed, assertion: ctx.assertion }, actorOf(caller));
     },
   },

@@ -8,12 +8,9 @@ import { type Actor, appendEvent } from "../events.js";
 import { CONFIGURED_KINDS, basisRef, configuredLane, covers, laneOf, markObject, mostSensitive, type Ref } from "../markings.js";
 import type { DataLane } from "../disclosure.js";
 import { digest } from "../kernel.js";
-import {
-  currentPackage,
-  Refusal,
-  type PackageRow,
-  type WorkConfig,
-} from "../work.js";
+import { currentPackage } from "../work.js";
+import { Refusal } from "../refusal.js";
+import type { PackageRow, WorkConfig } from "../work-types.js";
 import {
   packageContract,
   preparationReadiness,

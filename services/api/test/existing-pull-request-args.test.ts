@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { existingPullRequestListArgs } from "../src/repos.js";
+import { existingPullRequestListArgs } from "../src/repo-publish.js";
 
 describe("existingPullRequestListArgs", () => {
   it("filters by branch name, not owner:branch", () => {

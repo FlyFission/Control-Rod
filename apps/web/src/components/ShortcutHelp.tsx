@@ -11,6 +11,7 @@ export function shortcuts(mac: boolean): Shortcut[] {
     { keys: ["C"], what: "New work; on the board, add a card in Ready", where: "Anywhere" },
     { keys: ["/"], what: "Go to the prompt and type a task", where: "Board" },
     { keys: ["["], what: "Hide or show the navigation (drag its edge to resize)", where: "Anywhere on a wide screen" },
+    { keys: ["`"], what: "Toggle the Control room console", where: "Anywhere" },
     { keys: ["J"], what: "Next card", where: "Board" },
     { keys: ["K"], what: "Previous card", where: "Board" },
     { keys: ["N"], what: "Next card marked Needs you or Blocked", where: "Board" },

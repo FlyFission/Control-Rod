@@ -243,4 +243,41 @@ describe("PlantScene", () => {
     expect(flowSegments(o, true, true)).toEqual([]);
     expect(flowSegments(new Map(), true, false)).toEqual([]);
   });
+
+  it("renders a high-contrast tactical token with CLI icon and state mark on every figure", () => {
+    const figs: StageFigure[] = [{ ...fig("A", "working", "process"), runtime: "claude" }];
+    const { container } = scene(figs);
+    const token = container.querySelector('[data-figure="A"] .plant-token');
+    expect(token).not.toBeNull();
+    expect(token!.getAttribute("data-state")).toBe("working");
+    expect(token!.querySelector(".agent-badge")).not.toBeNull();
+    expect(token!.querySelector(".plant-token-state svg")).not.toBeNull();
+  });
+
+  it("draws a projected next-stage guide when one bay is active and animates a transit puck when an agent rotates bays", () => {
+    const first = [fig("A", "working", "process")];
+    const { container, rerender } = render(<PlantScene figures={first} instruments={lit} occupancy={occ(first)} />);
+    expect(container.querySelectorAll(".plant-flow-guide").length).toBeGreaterThan(0);
+    const moved = [fig("A", "working", "verification")];
+    rerender(<PlantScene figures={moved} instruments={lit} occupancy={occ(moved)} />);
+    expect(container.querySelectorAll(".plant-transit-puck")).toHaveLength(1);
+  });
+
+  it("dims non-matching figures when a stateFilter is active", () => {
+    const figs = [fig("W", "working", "process"), fig("N", "needs", "your-office")];
+    const { container } = render(<PlantScene figures={figs} instruments={lit} occupancy={occ(figs)} stateFilter="needs" />);
+    expect(container.querySelector('[data-figure="W"]')!.hasAttribute("data-dimmed")).toBe(true);
+    expect(container.querySelector('[data-figure="N"]')!.hasAttribute("data-dimmed")).toBe(false);
+  });
+
+  it("zooms into a room on double-click and resets on Escape", async () => {
+    const figs = [fig("A", "working", "process")];
+    const { container } = scene(figs);
+    const room = container.querySelector('.plant-room[data-region="process"]')!;
+    await userEvent.dblClick(room);
+    expect(container.querySelector(".plant-scene")!.hasAttribute("data-zoomed")).toBe(true);
+    expect(screen.getByRole("button", { name: "Reset view (Esc)" })).toBeTruthy();
+    await userEvent.keyboard("{Escape}");
+    expect(container.querySelector(".plant-scene")!.hasAttribute("data-zoomed")).toBe(false);
+  });
 });

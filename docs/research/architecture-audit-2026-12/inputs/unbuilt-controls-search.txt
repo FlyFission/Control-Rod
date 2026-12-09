@@ -1,0 +1,50 @@
+$ git grep -n -i -E "cedar|tessera|rekor|opentimestamps|rfc ?3161" -- kernel services daemon apps scripts packages tests spec ":!spec/generated" ":!*.test.*"   (code and contracts; docs and change records are not searched)
+kernel/src/lib.rs:8://! and canonical digests of records (RFC 8785). Lifecycle, arbiter, Cedar authority and
+(exit: 0)
+
+$ git grep -n -i "witness" -- services/api/src daemon apps/web/src ":!*.test.*"
+apps/web/src/api/types.ts:52:  witnessed: false;
+apps/web/src/api/types.ts:53:  statement: "Local chain, not witnessed";
+apps/web/src/pages/Records.tsx:12: * nothing outside the database witnesses, and every view here says so.
+apps/web/src/pages/Records.tsx:18:const NOT_WITNESSED =
+apps/web/src/pages/Records.tsx:19:  "Local chain, not witnessed. Nothing outside this database vouches for it yet, and a database alone cannot prove that a sealed stretch
+apps/web/src/pages/Records.tsx:50:          {NOT_WITNESSED}
+apps/web/src/pages/Records.tsx:143:          <p className="muted small">{NOT_WITNESSED}</p>
+apps/web/src/pages/Records.tsx:288:          <p className="muted small">{NOT_WITNESSED}</p>
+apps/web/src/pages/Records.tsx:376:          <p className="muted small">{NOT_WITNESSED}</p>
+services/api/src/pr-receipt.ts:7:import { type InclusionBundle, NOT_WITNESSED, keyDigest, verifyInclusion } from "./seals.js";
+services/api/src/pr-receipt.ts:58:  witnessed: false;
+services/api/src/pr-receipt.ts:242:      lines.push(`- **Verify offline:** save this receipt as \`pr-receipt.md\`, then \`pnpm cr verify --receipt pr-receipt.md ${sanitiz
+services/api/src/pr-receipt.ts:245:      lines.push(`- **Verify offline:** \`pnpm cr verify ${sanitizeCode(p.bundlePath)}\` (${noDiff}${digestPart}${sealText}; ${NOT_WITN
+services/api/src/pr-receipt.ts:559:        witnessed: false,
+services/api/src/preparation/schema.d.ts:7588:                            witnessed: false;
+services/api/src/preparation/schema.d.ts:7590:                            statement: "Local chain, not witnessed";
+services/api/src/preparation/schema.d.ts:9133:                            witnessed: false;
+services/api/src/preparation/schema.d.ts:9135:                            statement: "Local chain, not witnessed";
+services/api/src/preparation/schema.d.ts:9202:                         * @description Nothing outside this database witnesses the chain yet.
+services/api/src/preparation/schema.d.ts:9205:                        witnessed: false;
+services/api/src/preparation/schema.d.ts:9207:                        statement: "Local chain, not witnessed";
+services/api/src/seals.ts:22: * A database alone cannot prove a sealed suffix was not truncated, and nothing outside witnesses this
+services/api/src/seals.ts:23: * chain yet; every view says "local chain, not witnessed" (specification 11.7, chain_witnessed false).
+services/api/src/seals.ts:30:export const NOT_WITNESSED = "Local chain, not witnessed";
+services/api/src/seals.ts:215:    witnessed: false as const,
+services/api/src/seals.ts:216:    statement: NOT_WITNESSED,
+services/api/src/seals.ts:244:  witnessed: false;
+services/api/src/seals.ts:324:    witnessed: false, statement: NOT_WITNESSED,
+services/api/src/verify-bundle.ts:6:import { type InclusionBundle, NOT_WITNESSED, type WindowBundle, keyDigest, verifyInclusion, verifyWindow } from "./seals.js";
+services/api/src/verify-bundle.ts:26: * installation witnesses the chain yet.
+services/api/src/verify-bundle.ts:134:  lines.push(`      ${NOT_WITNESSED}: nothing outside this installation shows that later entries were not cut.`);
+
+$ git grep -n -E "decide.*explain|Cedar|cedar" -- docs/adr/0008-authorization-cedar.md | head -5
+# ADR 0008: Cedar authorization that fails closed
+
+- Status: Accepted; Gate R spike passed with conditions
+- Date: 2026-10-22
+
+## Decision
+Cedar policies decide who may do what. Organization floors are forbid policies, which override any project permit.
+
+## Conditions
+Cedar skips a policy that errors during evaluation, so the kernel denies any request whose evaluation reports an error. Every floor change must pass analysis showing the policy cannot error and the ne
+
+## Spike evidence

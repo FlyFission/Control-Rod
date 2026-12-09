@@ -1,0 +1,10 @@
+# Control Rod card prompt: runs the person's own .zlogin, gives ZDOTDIR back as they had it, then
+# installs the card prompt unless their files already brought a prompt of their own.
+if [[ $_cr_orig_set == 1 ]]; then ZDOTDIR=$_cr_orig; else unset ZDOTDIR; fi
+[[ -r ${ZDOTDIR:-$HOME}/.zlogin ]] && builtin source "${ZDOTDIR:-$HOME}/.zlogin"
+# (If their .zlogin moved ZDOTDIR, that is the value that stays.)
+builtin source "$_cr_shim/../card-prompt.zsh"
+_cr_install
+unset CR_CARD_ZDOTDIR CR_CARD_ZDOTDIR_SET
+unset -f _cr_install _cr_has_own_prompt
+unset _cr_shim _cr_orig _cr_orig_set _cr_base_prompt _cr_base_rprompt

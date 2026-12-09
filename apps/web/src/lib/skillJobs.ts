@@ -62,10 +62,6 @@ const bare = (skill: string) => (skill.includes(":") ? skill.slice(skill.indexOf
 const runs = (role: string) => role !== "review" && role !== "ship";
 
 /** The job a skill does, if the table knows it (for labels in the editor). */
-export function skillJob(packId: string, skill: string, laneUrl?: string, t: SkillJobTable = SKILL_JOBS): string | null {
-  return packFor(t, packId, laneUrl)?.skills[bare(skill)]?.job ?? null;
-}
-
 export function skillJobIssues(stages: readonly Stage[], lanes: readonly Lane[], t: SkillJobTable = SKILL_JOBS): SkillJobIssue[] {
   const laneUrl = new Map(lanes.map((l) => [l.id, l.source?.url]));
   const byJob = new Map<string, Map<string, { label: string; blockIds: string[] }>>();

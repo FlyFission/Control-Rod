@@ -1,0 +1,38 @@
+# Control Rod card prompt: runs the person's own .zshrc (see zshenv), after noting what the system's
+# files left as the prompt, so zlogin can tell whether the person set one of their own.
+# The system's files have run by now, with ZDOTDIR still this folder. macOS's /etc/zshrc (and
+# /etc/zshrc_Apple_Terminal, with TERM_PROGRAM=Apple_Terminal) build the history file, the session folder
+# and the session files from ${ZDOTDIR:-$HOME}, so every one of them points inside this folder and would
+# keep the person's history and sessions here. Whatever points inside this folder is moved to the same place
+# under the person's own ZDOTDIR-or-HOME, and the session folder is made there, mode 700 as the system
+# makes it. This is done for every scalar and array parameter, not a list of names, so a variable a
+# newer macOS adds is covered too.
+if [[ $_cr_orig_set == 1 ]]; then _cr_to=$_cr_orig; else _cr_to=$HOME; fi
+for _cr_n in ${(k)parameters}; do
+  [[ $_cr_n == _cr_* || $_cr_n == ZDOTDIR ]] && continue
+  case ${parameters[$_cr_n]} in
+    scalar|scalar-export) 
+      if [[ ${(P)_cr_n} == "$_cr_shim"/* ]]; then
+        _cr_v=${(P)_cr_n}
+        typeset -g -- "$_cr_n=$_cr_to${_cr_v#"$_cr_shim"}" 2>/dev/null
+      fi ;;
+    array|array-export)
+      _cr_arr=("${(@P)_cr_n}")
+      if (( ${_cr_arr[(I)"$_cr_shim"/*]} )); then
+        _cr_arr=("${(@)_cr_arr/#"$_cr_shim"\//$_cr_to/}")
+        set -A "$_cr_n" "${(@)_cr_arr}" 2>/dev/null
+      fi ;;
+  esac
+done
+if [[ -n ${SHELL_SESSION_DIR-} && ${SHELL_SESSION_DIR} == "$_cr_to"/* ]]; then
+  /bin/mkdir -m 700 -p -- "$SHELL_SESSION_DIR" 2>/dev/null
+fi
+# The folder the system made under this one is empty; take it away.
+/bin/rmdir -- "$_cr_shim/.zsh_sessions" 2>/dev/null
+unset _cr_n _cr_v _cr_arr _cr_to
+_cr_base_prompt=$PROMPT
+_cr_base_rprompt=${RPROMPT-}
+if [[ $_cr_orig_set == 1 ]]; then ZDOTDIR=$_cr_orig; else unset ZDOTDIR; fi
+[[ -r ${ZDOTDIR:-$HOME}/.zshrc ]] && builtin source "${ZDOTDIR:-$HOME}/.zshrc"
+if (( ${+ZDOTDIR} )); then _cr_orig=$ZDOTDIR _cr_orig_set=1; else _cr_orig='' _cr_orig_set=0; fi
+ZDOTDIR=$_cr_shim

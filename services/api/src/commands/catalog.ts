@@ -29,6 +29,7 @@ export const COMMANDS = {
   "auth.challenge-consume": entry("member-or-system", "none", "operational"),
   "auth.register-credential": entry("member", "none", "Register authenticator credential"),
   "auth.record-assertion": entry("member", "none", "operational"),
+  "auth.setup-owner": entry("member", "none", "operational"),
   "auth.session-start": entry("member", "none", "operational"),
   "auth.session-end": entry("member", "none", "operational"),
   "auth.session-end-all": entry("member", "none", "operational"),

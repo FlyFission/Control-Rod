@@ -67,3 +67,13 @@ Each row is a pass or fail test that a reviewer applies to a screenshot. The num
 |---|---|---|
 | First run | Each detected agent lights up as a seat at the table with its icon, then the three-way confirm | 5 |
 | Roster | The council shown as seats with toggles, status and usage left, not a settings list | 5, 3 |
+
+## Workflow
+
+| State | Bar (pass or fail) | Borrow from |
+|---|---|---|
+| Default (PFD) | Full Process Flow Diagram fits cleanly with zero clipped nodes, zero duplicated council strips or toggles, clean orthogonal stream labels, and near-monochrome calm | 3, 9 |
+| Editing / Inspect | Clicking a PFD station opens the contextual Inspector Drawer (skills, seat, compiled brief) without stuffing forms inside diagram blocks | 3, 6 |
+| Invalid rule | Violating blind-checker vendor independence lights the offending block and annunciator lamp in red with a plain fix | Real control rooms, 4 |
+| Drill | Simulated fault paths are unmistakably marked as a drill (striped DRILL readout and numbered step badges), never confused with live runs | Real control rooms, 4 |
+| Phone | Vertical spine with touch zoom; Inspector and Port Skills open cleanly with zero horizontal page scroll | 2 |

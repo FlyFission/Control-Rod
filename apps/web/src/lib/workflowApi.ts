@@ -71,6 +71,30 @@ export interface LaneUpdateCheckResponse {
   results?: LaneUpdateCheckResult[];
 }
 
+export interface RepoInspectSkillPreview {
+  skill: string;
+  label: string;
+  description?: string;
+  defaultStage: string;
+  digest: string;
+  license?: string;
+}
+
+export interface RepoInspectPreview {
+  id: string;
+  name: string;
+  repoUrl: string;
+  commit: string;
+  digest: string;
+  license?: string;
+  skills: RepoInspectSkillPreview[];
+}
+
+export interface InspectRepoLaneResponse {
+  ok: boolean;
+  preview?: RepoInspectPreview;
+}
+
 export interface CardWorkflowRunLogEntry {
   eventId: string;
   at: string;
@@ -233,6 +257,25 @@ export const workflowApi = {
         };
       }
       throw err;
+    }
+  },
+
+  async inspectRepoLane(repoUrl: string): Promise<InspectRepoLaneResponse> {
+    try {
+      const res = await request<{ ok?: boolean; preview?: RepoInspectPreview } & Partial<RepoInspectPreview>>(
+        "POST",
+        "/v1/workflows/packs/inspect-repo",
+        { url: repoUrl, repoUrl },
+      );
+      if (res && typeof res === "object" && "preview" in res && res.preview) {
+        return { ok: res.ok ?? true, preview: res.preview };
+      }
+      if (res && typeof res === "object" && Array.isArray(res.skills) && typeof res.id === "string") {
+        return { ok: true, preview: res as RepoInspectPreview };
+      }
+      return { ok: false };
+    } catch {
+      return { ok: false };
     }
   },
 

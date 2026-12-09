@@ -1,6 +1,5 @@
 import { Link } from "@tanstack/react-router";
 import { WorkflowEditor } from "../components/WorkflowEditor.js";
-import { CHECK_IN_CHOICES } from "../lib/agents.js";
 import { useActiveProject } from "../lib/projects.js";
 import { projectSteps } from "../lib/signing.js";
 import { useAgents } from "../lib/useAgents.js";
@@ -17,23 +16,17 @@ export function Workflow() {
   const packageId =
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("package") || undefined : undefined;
   const checkIn = agents.setup?.check_in ?? "start-and-merge";
-  const choice = CHECK_IN_CHOICES.find((c) => c.id === checkIn)!;
   return (
     <div className="place workflow">
       <header className="place-head">
         <h1>Your workflow</h1>
         <p className="muted">
-          Who plans, who writes, who checks, and where a card stops for you. Check-ins: {choice.label.toLowerCase()}
-          {choice.today ? "" : " (saved for later; today what stops a card for you is set under What needs your passkey)"}
-          {packageId ? `. Card: ${packageId}` : project ? `. Project: ${project.name}` : ""}. Change seats and check-ins on <Link to="/setup">Setup</Link>.
-        </p>
-        <p className="muted small">
           {packageId
-            ? "What you save here applies to this card only."
+            ? `Card scope: ${packageId} (applies to this card only).`
             : project
-              ? `What you save here applies to every card in ${project.name}.`
-              : "What you save here is your default: it applies to every card whose project has no workflow of its own."}{" "}
-          Start work on the <Link to="/">Board</Link>; its prompt names the workflow a new card will follow.
+              ? `Project scope: ${project.name} (applies to every card in this project).`
+              : "Default scope (applies to every project without its own workflow)."}{" "}
+          Manage council seats on <Link to="/setup">Setup</Link> or start work on the <Link to="/">Board</Link>.
         </p>
       </header>
       {agents.error && (

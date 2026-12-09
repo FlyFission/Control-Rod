@@ -9,7 +9,7 @@ Job guidance for a request to diagnose and fix a defect in existing software. Dr
 
 ## Acceptance criteria guidance
 
-Require concrete, testable outcomes:
+Require concrete, testable outcomes. Use these only when the request is to change code. For a report or review, follow the general criteria rules: no test or build pass criteria, and ask for a "What I could not run or verify, and why" section instead.
 - A failing regression test (or deterministic reproducer) demonstrating the defect before/against the fix.
 - Relevant test suite, typecheck, and lint/build commands passing after the final edit, citing observed exit codes and counts.
 - Scope bounded to the defect and its tests, with no unrequested refactoring or trust-surface edits.

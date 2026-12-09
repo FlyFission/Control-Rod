@@ -7,7 +7,7 @@ import type { DecisionKind } from "../../api/types.js";
 import { needsIndependentCheck } from "../../lib/board.js";
 import { DECISION_LABEL, NEEDS_REASON, browserPasskeys, decide, type Passkeys } from "../../lib/decide.js";
 import { useActionLock } from "../../lib/scramLock.js";
-import { type MenuItem, menuItems, primaryItem } from "./actions.js";
+import { type MenuItem, editItem, menuItems, primaryItem } from "./actions.js";
 import { MoveMenu } from "./MoveMenu.js";
 import type { BoardCard } from "./useBoardData.js";
 
@@ -23,7 +23,7 @@ const REASON_PROMPT: Partial<Record<DecisionKind, string>> = {
  * the kernel on the server still decides. A refusal, from the menu or from the server, is shown here
  * in the card's own alert region, and the card stays where it is until the board is read again.
  */
-export function CardActions({ card, passkeys = browserPasskeys }: { card: BoardCard; passkeys?: Passkeys }) {
+export function CardActions({ card, passkeys = browserPasskeys, onEdit }: { card: BoardCard; passkeys?: Passkeys; onEdit?: () => void }) {
   const qc = useQueryClient();
   const scramLock = useActionLock(card.pkg.project);
   const [pending, setPending] = useState<DecisionKind | null>(null);
@@ -39,11 +39,15 @@ export function CardActions({ card, passkeys = browserPasskeys }: { card: BoardC
   const base = menuItems(card.offered, card.activeRunId !== undefined);
   if (base.length === 0 && card.requeueRunId === undefined && card.settleRunId === undefined && !card.openChecks) return null;
   // Under a SCRAM or drill every decision is held, so each is shown refused with the lock's reason; Stop stays open.
-  const items: MenuItem[] = scramLock.locked ? base.map((i) => (i.id === "stop" ? i : { ...i, enabled: false, ...(scramLock.why ? { reason: scramLock.why } : {}) })) : base;
+  // Edit sits in the same menu while the card can still be corrected. The drawer it opens says in
+  // words when the words cannot change (guided preparation, or a refusal from the server).
+  const editable = onEdit !== undefined && card.pkg.status !== "accepted" && card.pkg.status !== "closed";
+  const listed: MenuItem[] = editable ? [...base, editItem(card.pkg.status)] : base;
+  const items: MenuItem[] = scramLock.locked ? listed.map((i) => (i.id === "stop" || i.id === "edit" ? i : { ...i, enabled: false, ...(scramLock.why ? { reason: scramLock.why } : {}) })) : listed;
   const primary = primaryItem(base);
   // A decision is signable only while the card's current reads still offer it. A reason form opened
   // before the decision was withdrawn is put away and says why; its text is kept if it opens again.
-  const openNow = (id: DecisionKind) => items.some((i) => i.id === id && i.enabled);
+  const openNow = (id: MenuItem["id"]) => items.some((i) => i.id === id && i.enabled);
   const pendingItem = pending !== null ? items.find((i) => i.id === pending) : undefined;
   const pendingOpen = pending !== null && openNow(pending);
   const pkg = card.pkg;
@@ -131,6 +135,10 @@ export function CardActions({ card, passkeys = browserPasskeys }: { card: BoardC
     setAlert(null);
     if (item.id === "stop") {
       void stop();
+      return;
+    }
+    if (item.id === "edit") {
+      onEdit?.();
       return;
     }
     if (NEEDS_REASON.has(item.id)) {

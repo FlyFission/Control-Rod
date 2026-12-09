@@ -1,6 +1,7 @@
 // Electron-builder configuration for Control Rod.
-// macOS .dmg first (ad-hoc signed, or Developer ID signed and notarized for releases); Windows, Linux, signing, notarization, and auto-update
-// are structured here as config additions / documented follow-ups (no redesign needed).
+// macOS .dmg (ad-hoc signed, or Developer ID signed and notarized for releases), Windows NSIS installer
+// (.exe, unsigned), Linux AppImage and .deb. Each is built on its own OS for that machine's architecture
+// (scripts/build-desktop.mjs). Auto-update is a documented follow-up.
 // Patterned on anomalyco/opencode (MIT) desktop packaging layout.
 
 /**
@@ -29,6 +30,11 @@ export function macSigning(env = process.env) {
     entitlements: "assets/entitlements.mac.plist",
     entitlementsInherit: "assets/entitlements.mac.plist",
   };
+}
+
+/** The build machine's architecture, the only one its staged binaries run on. */
+export function hostArch(arch = process.arch) {
+  return arch === "x64" ? "x64" : "arm64";
 }
 
 /** @type {import("electron-builder").Configuration} */
@@ -76,7 +82,7 @@ const config = {
         // Only the build machine's own architecture: scripts/build-desktop.mjs stages the Go daemon
         // and the embedded PostgreSQL binaries for the host, so a second arch would ship binaries
         // that cannot run on it. Build each arch on its own runner.
-        arch: [process.arch === "x64" ? "x64" : "arm64"],
+        arch: [hostArch()],
       },
     ],
     // Signing: see macSigning() below. Ad-hoc by default; Developer ID + notarized when the
@@ -97,21 +103,41 @@ const config = {
       { x: 410, y: 180, type: "link", path: "/Applications" },
     ],
   },
-  // Follow-up (Windows): flip CI target to `--win nsis` and stage the Windows Go daemon +
-  // @embedded-postgres/windows-x64 in scripts/build-desktop.mjs.
+  // Windows: a per-user NSIS installer (no administrator prompt), x64 only. The daemon and embedded
+  // PostgreSQL staged by scripts/build-desktop.mjs are the Windows runner's own. Unsigned: SmartScreen
+  // shows "More info > Run anyway" once. Native Windows opens the workspace; agent runs need WSL2
+  // (scripts/lib/doctor.mjs says so on first run).
   win: {
     icon: "assets/icon.ico",
-    target: ["nsis"],
+    target: [{ target: "nsis", arch: ["x64"] }],
     artifactName: "Control-Rod-${version}-${arch}.${ext}",
   },
-  // Follow-up (Linux): flip CI target to `--linux AppImage deb` and stage the Linux Go daemon +
-  // @embedded-postgres/linux-* in scripts/build-desktop.mjs.
+  nsis: {
+    oneClick: false,
+    perMachine: false,
+    allowToChangeInstallationDirectory: true,
+    createDesktopShortcut: true,
+    createStartMenuShortcut: true,
+    shortcutName: "Control Rod",
+    // Work and settings live under the user's home (~/.controlrod), never in the install folder.
+    deleteAppDataOnUninstall: false,
+  },
+  // Linux: AppImage (any distribution, no install) and .deb (Debian, Ubuntu), for the build machine's
+  // architecture. Agent runs need bubblewrap and socat, which the .deb recommends.
   linux: {
     executableName: "control-rod",
     icon: "assets/icon.png",
     category: "Development",
-    target: ["AppImage", "deb"],
+    synopsis: "A council of AI coding agents on your own machine",
+    maintainer: "FlyFission <264728857+FlyFission@users.noreply.github.com>",
+    target: [
+      { target: "AppImage", arch: [hostArch()] },
+      { target: "deb", arch: [hostArch()] },
+    ],
     artifactName: "Control-Rod-${version}-${arch}.${ext}",
+  },
+  deb: {
+    recommends: ["bubblewrap", "socat"],
   },
   appImage: {
     compression: "gzip",

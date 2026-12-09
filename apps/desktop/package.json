@@ -20,5 +20,11 @@
     "electron-builder": "26.18.0",
     "typescript": "5.9.3",
     "vitest": "5.1.0"
-  }
+  },
+  "homepage": "https://github.com/FlyFission/Control-Rod",
+  "author": {
+    "name": "FlyFission",
+    "email": "264728857+FlyFission@users.noreply.github.com"
+  },
+  "desktopName": "control-rod.desktop"
 }

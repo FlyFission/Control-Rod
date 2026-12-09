@@ -6,8 +6,9 @@ import { describe, expect, it } from "vitest";
 
 const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 type Run = (cmd: string, args: string[], env?: Record<string, string>) => string;
-type Mod = { verifyApp: (app: string, o?: { run?: Run; platform?: string }) => string[]; sumsFor: (f: string[]) => string };
-const load = async () => (await import(pathToFileURL(join(desktopDir, "verify-dmg.mjs")).href)) as Mod;
+type Check = (app: string, o?: { run?: Run; platform?: string }) => string[];
+type Mod = { verifyApp: Check; verifyInstalled: Check; sumsFor: (f: string[]) => string };
+const load = async () => (await import(pathToFileURL(join(desktopDir, "verify-installer.mjs")).href)) as Mod;
 
 function app(skip: string[] = []): string {
   const root = join(mkdtempSync(join(tmpdir(), "cr-app-")), "Control Rod.app");
@@ -30,6 +31,57 @@ function app(skip: string[] = []): string {
   }
   return root;
 }
+
+/** An installed Windows or Linux app folder: the program beside `resources`. */
+function installed(platform: "linux" | "win32", skip: string[] = []): string {
+  const root = join(mkdtempSync(join(tmpdir(), "cr-inst-")), "Control Rod");
+  const exe = platform === "win32" ? "Control Rod.exe" : "control-rod";
+  const daemon = platform === "win32" ? "controlrod.exe" : "controlrod";
+  const files: Record<string, string> = {
+    [exe]: "",
+    "resources/app.asar": "",
+    "resources/app-runtime/scripts/cr.mjs": "",
+    "resources/app-runtime/services/api/dist/server.js": "",
+    "resources/app-runtime/apps/web/dist/index.html": "",
+    "resources/app-runtime/node_modules/proper-lockfile/package.json": "{}",
+    [`resources/app-runtime/bin/${daemon}`]: "",
+    "resources/licenses/LICENSE": "Apache",
+    "resources/licenses/THIRD-PARTY-LICENSES.txt": "commander 14.0.0 (MIT)",
+  };
+  for (const [rel, text] of Object.entries(files)) {
+    if (skip.some((s) => rel.includes(s))) continue;
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), text);
+  }
+  return root;
+}
+
+describe("the Windows and Linux install check", () => {
+  for (const platform of ["linux", "win32"] as const) {
+    it(`passes a whole ${platform} app, running its launcher as the app does`, async () => {
+      const { verifyInstalled } = await load();
+      const calls: string[] = [];
+      const run: Run = (cmd, args, env) => {
+        const name = cmd.split(/[\\/]/).pop() ?? "";
+        calls.push(`${name} ${args.map((a) => a.split(/[\\/]/).pop()).join(" ")}${env?.ELECTRON_RUN_AS_NODE ? " (as node)" : ""}`);
+        return name.startsWith("controlrod") ? "0.2.0\n" : "Control Rod 0.2.0 (2026-12-08)\n";
+      };
+      expect(verifyInstalled(installed(platform), { run, platform })).toEqual([]);
+      const [exe, daemon] = platform === "win32" ? ["Control Rod.exe", "controlrod.exe"] : ["control-rod", "controlrod"];
+      expect(calls).toEqual([`${exe} cr.mjs --version (as node)`, `${daemon} version`]);
+    });
+  }
+
+  it("names what is missing, including the Windows daemon", async () => {
+    const { verifyInstalled } = await load();
+    const run: Run = () => "Control Rod 0.2.0";
+    expect(verifyInstalled(installed("win32", ["controlrod.exe", "Control Rod.exe", "app.asar"]), { run, platform: "win32" })).toEqual([
+      "missing resources/app.asar",
+      "missing the app's program Control Rod.exe",
+      "missing resources/app-runtime/bin/controlrod.exe",
+    ]);
+  });
+});
 
 describe("the .dmg install check", () => {
   it("passes a whole app whose launcher and daemon start, running the launcher as the app does", async () => {

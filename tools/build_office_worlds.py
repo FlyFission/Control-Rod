@@ -238,7 +238,8 @@ def main(argv):
     out, ids = render()
     owned = [ROOT / f'apps/web/public/office-themes/{pid}' for pid in ids] + [ROOT / 'apps/web/src/features/office/themes/worlds']
     stale = [p for p, text in out.items() if not (ROOT / p).exists() or (ROOT / p).read_text() != text]
-    extra = [str(f.relative_to(ROOT)) for d in owned if d.exists() for f in d.iterdir() if str(f.relative_to(ROOT)) not in out]
+    # as_posix: the keys of `out` use forward slashes on every OS, Windows included.
+    extra = [f.relative_to(ROOT).as_posix() for d in owned if d.exists() for f in d.iterdir() if f.relative_to(ROOT).as_posix() not in out]
     if '--check' in argv:
         for p in stale:
             print(f'stale: {p}')

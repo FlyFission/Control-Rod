@@ -1,5 +1,6 @@
 import type { PackageView } from "../../api/types.js";
 import { baseName } from "../../lib/format.js";
+import { boardOutcomeLine } from "../../lib/cardOutcome.js";
 
 /** The quiet facts a full card can show, each present only when the board's reads carry it. */
 export type CardFacts = {
@@ -7,6 +8,8 @@ export type CardFacts = {
   where?: { branch: string; folder?: string };
   /** What the check said, in a few plain words. */
   checks?: { text: string };
+  /** For an accepted card: the result in a few words ("Report ready", "Pull request #12"). */
+  outcome?: { text: string };
 };
 
 /** Shortens a long name in the middle, so both the start and the end still read. */
@@ -48,5 +51,7 @@ export function cardFactsOf(view: PackageView | undefined, revision: number): Ca
       out.checks = { text: n > 0 ? `Checks ${outcome}, ${n} ${n === 1 ? "finding" : "findings"}` : `Checks ${outcome}` };
     }
   }
-  return out.where || out.checks ? out : undefined;
+  const outcome = boardOutcomeLine(view);
+  if (outcome) out.outcome = { text: outcome };
+  return out.where || out.checks || out.outcome ? out : undefined;
 }

@@ -139,9 +139,13 @@ describe("seven jobs on one board", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Blocked job" }));
     const drawer = await screen.findByRole("complementary", { name: "Review WP-BLOCK" });
-    await user.click(await within(drawer).findByRole("button", { name: /Check result/ }));
+    // A check that could not decide opens its findings at once; any other opens with a click.
+    const fold = await within(drawer).findByRole("button", { name: /Check result/ });
+    if (fold.getAttribute("aria-expanded") !== "true") await user.click(fold);
     expect(within(drawer).getByText(BLOCKED_EVIDENCE.text)).toBeTruthy();
-    expect(within(drawer).getByText(new RegExp(`Evidence: ${BLOCKED_EVIDENCE.evidence}`))).toBeTruthy();
+    // The evidence sits under "What the checker saw", folded until asked for.
+    await user.click(within(drawer).getByText("What the checker saw"));
+    expect(within(drawer).getByText(new RegExp(BLOCKED_EVIDENCE.evidence))).toBeTruthy();
     expect(within(drawer).getByText(`${BLOCKED_EVIDENCE.path}:${BLOCKED_EVIDENCE.line}`)).toBeTruthy();
   });
 

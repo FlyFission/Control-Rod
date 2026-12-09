@@ -69,6 +69,7 @@ h3 { font-size: 1.15rem; line-height: 1.3; letter-spacing: -.01em; }
 .lede { font-size: clamp(1.1rem, 1.5vw, 1.3rem); line-height: 1.55; color: var(--text-2); max-width: var(--measure); margin: 1.4rem 0 0; text-wrap: pretty; }
 .plain { color: var(--text-2); max-width: var(--measure); margin: 1rem 0 0; text-wrap: pretty; }
 .small { font-size: .875rem; color: var(--muted); }
+.small.note { margin-top: 1.5rem; max-width: 46rem; }
 .mono { font-family: var(--mono); }
 
 /* ---------- Buttons ---------- */
@@ -184,7 +185,7 @@ h3 { font-size: 1.15rem; line-height: 1.3; letter-spacing: -.01em; }
 .frame::before, .frame::after { content: ""; position: absolute; width: 18px; height: 18px; border: 1px solid var(--accent-dim); }
 .frame::before { left: -7px; top: -7px; border-right: 0; border-bottom: 0; }
 .frame::after { right: -7px; bottom: -7px; border-left: 0; border-top: 0; }
-.shot { margin: 3.5rem 0 0; }
+.shot { margin: 0; }
 .caption { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-top: 1rem; font-size: .82rem; color: var(--muted); font-family: var(--mono); letter-spacing: .02em; }
 
 /* ---------- The loop: a flat schematic with work moving along it ---------- */
@@ -277,10 +278,6 @@ html, body { overflow-x: clip; }
 .peek .section-head { margin: 0 0 2rem; }
 
 /* Open source band */
-.oss { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; margin-top: 3rem; }
-.oss div { border-top: 1px solid var(--rule-hi); padding-top: 1.3rem; }
-.oss p { margin: .6rem 0 0; color: var(--text-2); }
-@media (max-width: 900px) { .oss { grid-template-columns: 1fr; } }
 
 /* Get started steps in the closing */
 .steps { list-style: none; padding: 0; margin: 2.5rem auto 0; display: flex; justify-content: center; gap: 2.5rem; flex-wrap: wrap; counter-reset: s; }

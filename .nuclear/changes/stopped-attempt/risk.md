@@ -25,7 +25,7 @@ What was missing: a stopped attempt's half-done edits stay in the checkout, and 
 
 ## What changes
 
-When an author attempt follows one at the same revision and round that failed, stopped or was lost, its brief gets a short section: what stopped the earlier attempt, in plain words, and the files it left changed (up to 40, then a count). The agent is told to treat them as a draft and that its patch must still hold the whole change.
+When an author attempt follows one at the same revision and round that failed, stopped or was lost, its brief gets a short section: what stopped the earlier attempt, in plain words, and the files it left changed (up to 40, then a count; a new folder is listed once). The agent is told to treat them as a draft and that its patch must still hold the whole change.
 
 ## Threat model (short)
 

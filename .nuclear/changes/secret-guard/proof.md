@@ -22,13 +22,13 @@ Each detector hides its kind and leaves each listed kind of ordinary text alone;
 ## Result
 
 - Status: pass.
-- Targeted tests: 62 detector tests, 30 publish tests (7 new), 17 run-log tests (2 new): all pass.
-- Whole API suite: 137 files, 1,611 tests pass, 3 skipped. API typecheck passes. `tools/check_originality.py`, `check_public_claims.py` and `check_owner_decisions.py` pass; `git diff --check origin/main` is clean.
+- Targeted tests: 69 detector tests, 32 publish tests (9 new), 18 run-log tests (3 new): all pass.
+- Whole API suite: 137 files, 1,622 tests pass, 3 skipped. API typecheck passes. `tools/check_originality.py`, `check_public_claims.py` and `check_owner_decisions.py` pass; `git diff --check origin/main` is clean.
 
 ### Gaps
 
 - Not run on macOS or against a real GitHub push; the publish tests use a local bare repository and a stand-in `gh`, as the existing publish tests do.
-- Blind review: recorded here before merge.
+- Blind review round 1 (Claude Sonnet, read-only; Codex reviews were used up on Dec 8): FIX FIRST, 2 P1 and 3 P2 on this record, all fixed with a test each. The name-matching pattern was slow on a 256 KiB line of separators (now bounded, tested under a second); a private key printed over many log lines hid only its first line (now hidden line by line, also across batches, and stops at the first line that cannot be key text); an added line starting with `++` was skipped (the diff is now read by hunk); tokens right after a JSON `\\n` were missed (fixed); one git call per file, and a file past git's output limit failed the publish (one call, then file by file, and a file too large to read is left to its name check). P3s fixed: `os.environ[...]` and camelCase names no longer masked; a variable holding a path to a secret is not a secret.
 
 ## Reviewer note
 

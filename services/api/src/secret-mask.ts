@@ -18,21 +18,28 @@
 /** What replaces a secret. Plain words, so a reader knows nothing broke. */
 export const HIDDEN = "[secret hidden]";
 
+/**
+ * Where a token may start: not inside a word, or right after a JSON escape such as `\n` (in
+ * JSON text the `n` of `\n` is a letter, so a plain word boundary would miss the token).
+ */
+const START = String.raw`(?:(?<![A-Za-z0-9])|(?<=\\[nrtbf]))`;
+const ts = (body: string) => new RegExp(START + body, "g");
+
 /** Token formats with a published prefix. `keep` is how much of the match stays visible. */
 const TOKEN_FORMATS: { name: string; re: RegExp; keep: number }[] = [
-  { name: "GitHub token", re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}\b/g, keep: 4 },
-  { name: "GitHub token", re: /\bgithub_pat_[A-Za-z0-9_]{60,255}\b/g, keep: 11 },
-  { name: "Anthropic key", re: /\bsk-ant-[A-Za-z0-9_-]{20,}/g, keep: 7 },
-  { name: "OpenAI key", re: /\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{32,}/g, keep: 3 },
-  { name: "xAI key", re: /\bxai-[A-Za-z0-9]{40,}\b/g, keep: 4 },
-  { name: "AWS access key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, keep: 4 },
-  { name: "Google API key", re: /\bAIza[0-9A-Za-z_-]{35}\b/g, keep: 4 },
-  { name: "Slack token", re: /\bxox[abeoprs]-[A-Za-z0-9-]{10,}/g, keep: 5 },
-  { name: "Stripe key", re: /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}\b/g, keep: 8 },
-  { name: "GitLab token", re: /\bglpat-[A-Za-z0-9_-]{20,}\b/g, keep: 6 },
-  { name: "npm token", re: /\bnpm_[A-Za-z0-9]{36}\b/g, keep: 4 },
-  { name: "Hugging Face token", re: /\bhf_[A-Za-z0-9]{34,}\b/g, keep: 3 },
-  { name: "JSON web token", re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, keep: 3 },
+  { name: "GitHub token", re: ts(String.raw`(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}\b`), keep: 4 },
+  { name: "GitHub token", re: ts(String.raw`github_pat_[A-Za-z0-9_]{60,255}\b`), keep: 11 },
+  { name: "Anthropic key", re: ts(String.raw`sk-ant-[A-Za-z0-9_-]{20,}`), keep: 7 },
+  { name: "OpenAI key", re: ts(String.raw`sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{32,}`), keep: 3 },
+  { name: "xAI key", re: ts(String.raw`xai-[A-Za-z0-9]{40,}\b`), keep: 4 },
+  { name: "AWS access key", re: ts(String.raw`(?:AKIA|ASIA)[0-9A-Z]{16}\b`), keep: 4 },
+  { name: "Google API key", re: ts(String.raw`AIza[0-9A-Za-z_-]{35}\b`), keep: 4 },
+  { name: "Slack token", re: ts(String.raw`xox[abeoprs]-[A-Za-z0-9-]{10,}`), keep: 5 },
+  { name: "Stripe key", re: ts(String.raw`(?:sk|rk)_live_[A-Za-z0-9]{20,}\b`), keep: 8 },
+  { name: "GitLab token", re: ts(String.raw`glpat-[A-Za-z0-9_-]{20,}\b`), keep: 6 },
+  { name: "npm token", re: ts(String.raw`npm_[A-Za-z0-9]{36}\b`), keep: 4 },
+  { name: "Hugging Face token", re: ts(String.raw`hf_[A-Za-z0-9]{34,}\b`), keep: 3 },
+  { name: "JSON web token", re: ts(String.raw`eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`), keep: 3 },
 ];
 
 /**
@@ -43,11 +50,15 @@ const TOKEN_FORMATS: { name: string; re: RegExp; keep: number }[] = [
 const PRIVATE_KEY = /-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY( BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g;
 
 /** A setting whose name says it holds a secret, given a value: NAME=value, NAME: value, "name": "value". */
-const SECRET_SETTING =
-  /((?:^|[^A-Za-z0-9_])["']?[A-Za-z0-9_.-]*?(?:TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|AUTH_?KEY|CLIENT_?SECRET|CREDENTIALS?)\\?["']?\s*(?:=|:)\s*\\?["']?)([^\s"'\\,;}{)(\]]{8,})(?=[\s"'\\,;}{)\]]|$)/gi;
+const SECRET_SETTING = new RegExp(
+  // The name starts where no name character comes before it (or after a JSON escape), so a long
+  // run of name characters is tried once, not from every position in it, and the name is bounded.
+  String.raw`(?:(?<![A-Za-z0-9_.-])|(?<=\\[nrtbf]))(["']?[A-Za-z0-9_.-]{0,64}?(?:TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|AUTH_?KEY|CLIENT_?SECRET|CREDENTIALS?)\\?["']?\s{0,8}(?:=|:)\s{0,8}\\?["']?)([^\s"'\\,;}{)(\[\]]{8,})(?=[\s"'\\,;}{)\]]|$)`,
+  "gi",
+);
 
 /** Credentials inside a URL: scheme://user:password@host. */
-const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@"']+:)([^\s@/"']{3,})(@)/gi;
+const URL_CREDENTIALS = /(?<![A-Za-z0-9+.-])([a-z][a-z0-9+.-]{0,30}:\/\/[^\s:/@"']{1,256}:)([^\s@/"']{3,256})(@)/gi;
 
 /** An Authorization header's credential. */
 const AUTH_HEADER = /\b((?:authorization|proxy-authorization)["']?\s*[:=]\s*["']?(?:bearer|basic|token)\s+)([A-Za-z0-9._~+/=-]{8,})/gi;
@@ -58,6 +69,7 @@ const AUTH_HEADER = /\b((?:authorization|proxy-authorization)["']?\s*[:=]\s*["']
  */
 function looksLikeCode(v: string): boolean {
   if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(v)) return true;
+  if (/^[a-z]+(?:[A-Z][a-z]+)+$/.test(v)) return true;
   return /^[A-Za-z_]+$/.test(v) && v.length < 16;
 }
 
@@ -78,6 +90,8 @@ export function environmentSecrets(env: NodeJS.ProcessEnv = process.env): string
   const out = new Set<string>();
   for (const [k, v] of Object.entries(env)) {
     if (!v || v.length < 12 || !SECRET_ENV_NAME.test(k) || placeholder(v)) continue;
+    // A variable that names where a secret lives (GOOGLE_APPLICATION_CREDENTIALS=/home/me/key.json) holds a path, not the secret.
+    if (/^(?:\/|~\/|\.\.?\/|[A-Za-z]:[\\/])/.test(v)) continue;
     out.add(v);
   }
   return [...out].sort((a, b) => b.length - a.length);
@@ -101,6 +115,45 @@ export function maskSecrets(text: string, options: MaskOptions = {}): string {
   out = out.replace(URL_CREDENTIALS, (_m, head: string, _v: string, at: string) => head + HIDDEN + at);
   out = out.replace(SECRET_SETTING, (m, head: string, value: string) => (placeholder(value) || looksLikeCode(value) ? m : head + HIDDEN));
   return out;
+}
+
+/** A line that can only be part of a private key's body: base64, a PEM header such as `Proc-Type: 4,ENCRYPTED`, or a body line already hidden. */
+const KEY_BODY_LINE = /^\s*(?:[A-Za-z0-9+/=]*|[A-Za-z-]{2,30}: [^\s]*|\[secret hidden\])\s*$/;
+const KEY_BEGIN = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;
+const KEY_END = /-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;
+
+/** Whether log lines that come after these are still inside a private key that began and has not ended. */
+export function openKeyAfter(lines: readonly string[], open = false): boolean {
+  for (const line of lines) {
+    const begin = line.search(KEY_BEGIN);
+    const end = line.search(KEY_END);
+    if (begin >= 0 && begin > end) open = true;
+    else if (end >= 0) open = false;
+    else if (open && !KEY_BODY_LINE.test(line)) open = false;
+  }
+  return open;
+}
+
+/**
+ * Log lines masked one after another, so a private key printed over many lines (`cat key.pem`) is
+ * hidden whole: after a BEGIN line with no END on it, key body lines are hidden until the END line
+ * or the first line that cannot be part of a key. `open` says a key began in lines stored earlier.
+ */
+export function maskLines(lines: readonly string[], options: MaskOptions & { open?: boolean } = {}): string[] {
+  const known = options.known ?? environmentSecrets();
+  let open = options.open ?? false;
+  return lines.map((line) => {
+    if (open) {
+      if (KEY_END.test(line) && !KEY_BEGIN.test(line)) {
+        open = false;
+        return line.replace(/^[\s\S]*?(-----END )/, `${HIDDEN} $1`);
+      }
+      if (KEY_BODY_LINE.test(line)) return line.trim() === "" ? line : HIDDEN;
+      open = false;
+    }
+    open = openKeyAfter([line]);
+    return maskSecrets(line, { known });
+  });
 }
 
 /** Every string inside a JSON value masked, none made longer; keys, numbers and structure stay as they are. */

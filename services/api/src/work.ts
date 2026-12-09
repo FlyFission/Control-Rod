@@ -33,7 +33,7 @@ import { strictBase64 } from "./base64.js";
 import { captureLimits } from "./schemas.js";
 import { bindCheckout } from "./repos.js";
 import { type PublishResult, publishCheckout, readPullRequestHead } from "./repo-publish.js";
-import { environmentSecrets, maskSecrets, maskSecretsDeep } from "./secret-mask.js";
+import { environmentSecrets, maskLines, maskSecretsDeep, openKeyAfter } from "./secret-mask.js";
 import { leftoverPaths, stoppedAttemptBefore, stoppedAttemptSection } from "./stopped-attempt.js";
 import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
@@ -2485,6 +2485,23 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
   return seq > last.n ? seq : undefined;
 }
 
+/**
+ * Whether the stored log ends inside a private key that began in an earlier batch (its BEGIN line
+ * is kept, masked, so it is still found). Only the last lines that name a key are read.
+ */
+async function keyOpenInLog(c: Tx, runId: string): Promise<boolean> {
+  const r = await c.query<{ e: string }>(
+    `select e from unnest((select log from runs where id = $1)) with ordinality as t(e, ord)
+      where e like '%PRIVATE KEY%-----%' order by ord desc limit 1`, [runId]);
+  const last = r.rows[0]?.e;
+  if (last === undefined || !openKeyAfter([last])) return false;
+  // Open only if every line after that BEGIN line could still be key body.
+  const after = await c.query<{ e: string }>(
+    `with l as (select e, ord from unnest((select log from runs where id = $1)) with ordinality as t(e, ord))
+     select e from l where ord > (select max(ord) from l where e like '%PRIVATE KEY%-----%') order by ord`, [runId]);
+  return openKeyAfter(after.rows.map((x) => x.e), true);
+}
+
 /** At most this many lease renewals without a heartbeat; a heartbeat resets the count. */
 const MAX_GRACE_RENEWALS = 1;
 
@@ -2856,7 +2873,7 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
           end as log
         ) x where runs.id = $1`, [
         runId,
-        lines.map((l) => cutLogLine(maskSecrets(withoutNul(l), { known }))),
+        maskLines(lines.map((l) => withoutNul(l)), { known, open: await keyOpenInLog(c, runId) }).map((l) => cutLogLine(l)),
         MAX_RUN_LOG_LINES,
         LOG_TRIMMED,
         LOG_TRIMMED_PREFIX,

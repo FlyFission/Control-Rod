@@ -295,6 +295,21 @@ describe("publishCheckout refuses to push secrets", () => {
     expect(await publishCheckout(accepted(), t())).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("a private key") });
   });
 
+  it("reads an added line that itself starts with ++, and a file whose name looks like a pathspec", async () => {
+    const token = "ghp_" + "Ab90".repeat(9);
+    addNew("src/[id].tsx", `++${token}\n`);
+    const r = await publishCheckout(accepted(), t());
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("src/[id].tsx has a GitHub token") });
+  });
+
+  it("names the right file when several change", async () => {
+    const token = "ghp_" + "Cd78".repeat(9);
+    addNew("a.md", "fine\n");
+    addNew("b.md", `x ${token}\n`);
+    addNew("c.md", "fine\n");
+    expect(await publishCheckout(accepted(), t())).toMatchObject({ reason: "secret", detail: expect.stringContaining("b.md has") });
+  });
+
   it("refuses this computer's own secret values, such as the GitHub sign-in", async () => {
     const saved = process.env.MY_DEPLOY_TOKEN;
     process.env.MY_DEPLOY_TOKEN = "plainvalue-from-this-machine-77";

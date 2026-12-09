@@ -18,9 +18,13 @@ describe("stoppedAttemptSection", () => {
   it("lists at most the cap and counts the rest", () => {
     const paths = Array.from({ length: LEFTOVER_LIST_MAX + 3 }, (_, i) => `f${i}.ts`);
     const text = stoppedAttemptSection("it was stopped", paths)!;
-    expect(text).toContain(`these ${paths.length} files`);
+    expect(text).toContain(`these ${paths.length} files or folders`);
     expect(text).toContain("- and 3 more");
     expect(text).not.toContain(`f${LEFTOVER_LIST_MAX}.ts`);
+  });
+
+  it("cuts a very long file name", () => {
+    expect(stoppedAttemptSection("it was stopped", ["a".repeat(500)])).toContain("a".repeat(200) + "...`");
   });
 
   it("keeps a file name from adding lines or code spans to the brief", () => {
@@ -55,7 +59,7 @@ describe("leftoverPaths", () => {
       writeFileSync(join(repo, "new", "b.txt"), "b\n");
       mkdirSync(join(repo, ".controlrod-run-1"));
       writeFileSync(join(repo, ".controlrod-run-1", "x"), "x\n");
-      expect(await leftoverPaths(repo, root)).toEqual([".gitattributes", "a.txt", "gone.txt", "new/b.txt"]);
+      expect(await leftoverPaths(repo, root)).toEqual([".gitattributes", "a.txt", "gone.txt", "new/"]);
       expect(existsSync(join(root, "ran"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });

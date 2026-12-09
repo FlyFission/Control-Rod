@@ -249,13 +249,61 @@ async function secretInChange(from: string, to: string, opts: Parameters<typeof 
   const named = changed.find((p) => secretFileName(p));
   if (named) return `${named} is a kind of file that usually holds passwords or keys. ${SECRET_NEXT}`;
   const known = environmentSecrets();
+  const check = (path: string, added: string[]): string | null => {
+    const found = findSecrets(added.join("\n"), { known })[0];
+    return found ? `${path} has ${found.kind} in it. ${SECRET_NEXT}` : null;
+  };
+  const diffArgs = ["diff-tree", "-p", "-U0", "-r", "--no-renames", "--no-color", "--no-ext-diff", "--diff-filter=AM", "--src-prefix=a/", "--dst-prefix=b/"];
+  let whole: string | null = null;
+  try {
+    whole = await git([...diffArgs, from, to], opts);
+  } catch {
+    // Past git's output limit: each file on its own, and a file too large to read is left to its name check.
+  }
+  if (whole !== null) {
+    for (const [path, added] of addedLinesByFile(whole, changed)) {
+      const why = check(path, added);
+      if (why) return why;
+    }
+    return null;
+  }
   for (const path of changed) {
-    const diff = await git(["diff-tree", "-p", "-U0", "--no-renames", "--no-color", "--no-ext-diff", from, to, "--", path], opts);
-    const added = diff.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1)).join("\n");
-    const found = findSecrets(added, { known })[0];
-    if (found) return `${path} has ${found.kind} in it. ${SECRET_NEXT}`;
+    const one = await git(["--literal-pathspecs", ...diffArgs, from, to, "--", path], opts).catch(() => null);
+    if (one === null) continue;
+    for (const [, added] of addedLinesByFile(one, [path])) {
+      const why = check(path, added);
+      if (why) return why;
+    }
   }
   return null;
+}
+
+/**
+ * The lines a unified diff adds, per file. Only lines inside a hunk count, so an added line that
+ * itself starts with "++" is read as added text, never as a file header. Files are matched in the
+ * order git printed them, against the NUL-separated names read before, so no quoted header is parsed.
+ */
+export function addedLinesByFile(diff: string, paths: readonly string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  let file = -1;
+  let inHunk = false;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      file += 1;
+      inHunk = false;
+      continue;
+    }
+    if (line.startsWith("@@")) {
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk || !line.startsWith("+")) continue;
+    const path = paths[file] ?? `file ${file + 1}`;
+    const list = out.get(path) ?? [];
+    list.push(line.slice(1));
+    out.set(path, list);
+  }
+  return out;
 }
 
 function mkdtempSyncSafe(): string {

@@ -754,7 +754,7 @@ describe("an author attempt after a stopped one", () => {
       expect(brief).toContain("## Picking up after a stopped attempt");
       expect(brief).toContain("the agent quit with an error");
       expect(brief).toContain("- `app.ts`");
-      expect(brief).toContain("- `src/half.ts`");
+      expect(brief).toContain("- `src/`");
       expect(brief).not.toContain(".controlrod-run-x");
       // Nothing in the checkout was touched.
       expect(readFileSync(join(path, "app.ts"), "utf8")).toBe("export const a = 2;\n");

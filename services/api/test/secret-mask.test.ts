@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HIDDEN, environmentSecrets, findSecrets, maskSecrets, maskSecretsDeep, secretFileName } from "../src/secret-mask.js";
+import { HIDDEN, environmentSecrets, findSecrets, maskLines, maskSecrets, maskSecretsDeep, openKeyAfter, secretFileName } from "../src/secret-mask.js";
 
 /** Secrets in run logs and pushes (change record secret-guard). Fake tokens are built from parts so no scanner mistakes this file for a leak. */
 const ghp = "ghp_" + "A1b2C3d4E5".repeat(4).slice(0, 36);
@@ -130,4 +130,48 @@ describe("secretFileName", () => {
     "treats %s as a secret file", (p) => expect(secretFileName(p)).toBe(true));
   it.each([".env.example", ".env.sample", ".env.template", "app/.env.local.example", "id_rsa.pub", "README.md", "src/env.ts", "environment.yml", "keys.ts", "docs/.envrc.md", "credentials.md"])(
     "lets %s through", (p) => expect(secretFileName(p)).toBe(false));
+});
+
+describe("review round 1", () => {
+  it("masks a long line of separators or dotted text quickly", () => {
+    for (const text of ["-".repeat(262144), "a.".repeat(131072), "a ".repeat(131072), "TOKEN".repeat(50000), "x://a:".repeat(40000)]) {
+      const t0 = performance.now();
+      maskSecrets(text, none);
+      expect(performance.now() - t0).toBeLessThan(1000);
+    }
+  });
+
+  it("finds a token right after a JSON escape", () => {
+    expect(maskSecrets(`{"text":"x\\n${ghp}\\t${aws}"}`, none)).toBe(`{"text":"x\\nghp_${HIDDEN}\\tAKIA${HIDDEN}"}`);
+    expect(maskSecrets(`"x\\nAPI_KEY=abcd1234efgh"`, none)).toBe(`"x\\nAPI_KEY=${HIDDEN}"`);
+  });
+
+  it("hides a private key printed over many log lines, and only until it ends", () => {
+    const body = ["MIIEowIBAAKCAQEA" + "b".repeat(48), "c".repeat(64), "dd=="];
+    const out = maskLines([pem[0]!, ...body, pem[2]!, "Done reading the key file"], none);
+    expect(out.join("\n")).not.toMatch(/MIIEow|cccc|dd==/);
+    expect(out[out.length - 1]).toBe("Done reading the key file");
+  });
+
+  it("carries an open key into the next batch, including through lines already hidden", () => {
+    const first = maskLines([pem[0]!, "MIIEowIBAAKCAQEA" + "b".repeat(48)], none);
+    expect(openKeyAfter(first)).toBe(true);
+    const next = maskLines(["e".repeat(64), pem[2]!], { ...none, open: openKeyAfter(first) });
+    expect(next.join()).not.toContain("eeee");
+    expect(openKeyAfter([...first, ...next])).toBe(false);
+  });
+
+  it("stops hiding at the first line that cannot be part of a key", () => {
+    const out = maskLines([pem[0]!, "error: could not parse key, giving up"], none);
+    expect(out[1]).toBe("error: could not parse key, giving up");
+  });
+
+  it("does not hide code that reads a setting", () => {
+    expect(maskSecrets('const token = os.environ["GITHUB_TOKEN"]', none)).toBe('const token = os.environ["GITHUB_TOKEN"]');
+    expect(maskSecrets("password: userLoginFormField", none)).toBe("password: userLoginFormField");
+  });
+
+  it("does not treat a variable that holds a path to a secret as a secret", () => {
+    expect(environmentSecrets({ GOOGLE_APPLICATION_CREDENTIALS: "/home/someone/key.json" })).toEqual([]);
+  });
 });

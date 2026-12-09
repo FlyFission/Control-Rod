@@ -233,6 +233,15 @@ describe("secrets in a run log", () => {
     expect(ev.rows.map((r) => r.body.text).join()).not.toContain(token);
   });
 
+  it("hides a private key printed over lines in two batches", async () => {
+    const run = await freshRun();
+    await run.feed(["$ cat id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW"]);
+    await run.feed(["QyNTUxOQAAACDx1Mh3vQe0kq8Z9Xq3h2Y8pRrWm4cJt7f5nL2aB9eKfQAAAJgbL0n1Gy9J", "-----END OPENSSH PRIVATE KEY-----", "$ echo done"]);
+    const stored = (await run.stored()).join("\n");
+    expect(stored).not.toMatch(/b3BlbnNzaC1rZXkt|QyNTUxOQAAACDx1/);
+    expect(stored).toContain("$ echo done");
+  });
+
   it("hides a secret on the way out even in a log stored before masking existed", async () => {
     const run = await freshRun();
     const token = "ghp_" + "Pq56".repeat(9);

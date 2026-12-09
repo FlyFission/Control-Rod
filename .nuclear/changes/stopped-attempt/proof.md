@@ -22,13 +22,13 @@ A first attempt gets no section; an attempt after a failed one is told why it st
 ## Result
 
 - Status: pass.
-- Targeted tests: 11 unit tests and the new run test (real worktree) pass.
-- Whole API suite: 137 files, 1,611 tests pass, 3 skipped. API typecheck passes. `tools/check_originality.py` passes; `git diff --check origin/main` is clean.
+- Targeted tests: 12 unit tests and the new run test (real worktree) pass.
+- Whole API suite: 137 files, 1,622 tests pass, 3 skipped. API typecheck passes. `tools/check_originality.py` passes; `git diff --check origin/main` is clean.
 
 ### Gaps
 
 - Not run on macOS or against a real GitHub push; the publish tests use a local bare repository and a stand-in `gh`, as the existing publish tests do.
-- Blind review: recorded here before merge.
+- Blind review round 1 (Claude Sonnet, read-only): 1 P2 and 2 P3 on this record, fixed. The earlier attempt is now chosen only among runs created before this one; untracked folders are listed once (`--untracked-files=normal`, 5 s limit) because this runs while the run is handed to the daemon; file names are cut at 200 characters and introduced as data, not instructions.
 
 ## Reviewer note
 

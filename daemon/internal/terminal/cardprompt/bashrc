@@ -1,0 +1,16 @@
+# Control Rod card prompt for bash: used as --rcfile, which bash reads only for a shell that is not a
+# login shell, so this file does what a login shell would (the system's profile, then the first of the
+# person's ~/.bash_profile, ~/.bash_login and ~/.profile; the person's own files decide whether they
+# read ~/.bashrc), and only then sets the prompt. Nothing here edits their files.
+[ -r /etc/profile ] && . /etc/profile
+_cr_base_ps1=$PS1
+_cr_base_pc=${PROMPT_COMMAND-}
+for _cr_f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+  if [ -r "$_cr_f" ]; then . "$_cr_f"; break; fi
+done
+unset _cr_f
+_cr_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "$_cr_dir/../card-prompt.bash"
+_cr_install
+unset -f _cr_install _cr_has_own_prompt
+unset _cr_dir _cr_base_ps1 _cr_base_pc

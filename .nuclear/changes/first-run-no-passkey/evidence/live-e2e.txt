@@ -1,0 +1,8 @@
+✓ built in 293ms
+
+Running 2 tests using 2 workers
+
+  ✓  1 [chromium] › e2e/live/no-passkey.spec.ts:20:3 › @functional first run without a passkey › name, Start, a project, a card, and a release press, with no passkey ever (2.8s)
+  ✓  2 [chromium] › e2e/live/nav-trim.spec.ts:10:3 › @functional › the rail and the board stay short on a fresh project (2.2s)
+
+  2 passed (19.1s)

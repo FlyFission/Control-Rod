@@ -59,6 +59,16 @@ Example minimal valid draft (`out/packages/EXAMPLE.json`):
 }
 ```
 
+## Criteria that someone can judge
+
+Write only criteria the checker can judge from the deliverables alone. The checker is given the deliverables, the criteria and the design inputs. It has no copy of the repository and cannot run anything in it. The author works in a sandbox with no network, no access to the home folder, and no way to listen on a port, so some repository commands cannot run there.
+
+- Keep the list short: the fewest criteria that say what done means.
+- Unless the request is to change code, do not require that tests, builds or lint pass, or that exit codes or counts are recorded.
+- For a report or review request, ask for a section called "What I could not run or verify, and why" in place of pass or fail claims about commands.
+- Do not require a full commit SHA, or proof that a file or line "exists at the reviewed commit". The checker cannot make that proof. Ask the author to state the commit it read.
+- Do not write a criterion that needs a person, a network, or a tool the author or the checker does not have.
+
 Do not invent numbers. If a value is not given and cannot be computed, record it as an assumption the owner confirms.
 
 The owner reviews and edits every draft before releasing it.

@@ -1,20 +1,32 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
-/** Draws GeoJSON as offline vector geometry by default, with opt-in OpenStreetMap tiles. */
+/** The installation's tile URL template. The API writes it into the served page (CONTROLROD_MAP_TILE_URL); there is none in development. */
+function configuredTileUrl(): string | undefined {
+  const content = document.querySelector('meta[name="controlrod-map-tile-url"]')?.getAttribute("content")?.trim();
+  return content ? content : undefined;
+}
+
+/** The host a tile template loads from, for the attribution line. */
+function tileHost(template: string): string {
+  try {
+    return new URL(template.replace(/^(https?:\/\/)\{s\}\./, "$1").replace(/\{[sxyz]\}/g, "0")).host;
+  } catch {
+    return "configured source";
+  }
+}
+
+/** Draws GeoJSON as offline vector geometry, with map tiles underneath only when the installation sets a tile source. */
 export default function GeoMap({ data }: { data: unknown }) {
   const el = useRef<HTMLDivElement>(null);
-  const [tilesEnabled, setTilesEnabled] = useState(false);
+  const tileUrl = configuredTileUrl();
 
   useEffect(() => {
     if (el.current === null) return;
     const map = L.map(el.current, { scrollWheelZoom: false });
-    if (tilesEnabled) {
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-      }).addTo(map);
+    if (tileUrl) {
+      L.tileLayer(tileUrl, { maxZoom: 19, attribution: `Map tiles: ${tileHost(tileUrl)}` }).addTo(map);
     }
     // Leaflet writes colours into SVG attributes, so read the design tokens as values.
     const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -28,20 +40,15 @@ export default function GeoMap({ data }: { data: unknown }) {
     return () => {
       map.remove();
     };
-  }, [data, tilesEnabled]);
+  }, [data, tileUrl]);
 
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px", gap: "8px", flexWrap: "wrap" }}>
-        <span className="small muted">
-          {tilesEnabled ? "OpenStreetMap base tiles enabled." : "Vector preview (no external map tile requests)."}
-        </span>
-        {!tilesEnabled && (
-          <button type="button" className="btn small" onClick={() => setTilesEnabled(true)}>
-            Load map tiles (OpenStreetMap)
-          </button>
-        )}
-      </div>
+      {!tileUrl && (
+        <p className="small muted" style={{ margin: "0 0 6px" }}>
+          Map tiles are off. An installation turns them on with the setting <code>CONTROLROD_MAP_TILE_URL</code>.
+        </p>
+      )}
       <div ref={el} className="geomap" role="img" aria-label="Map of the GeoJSON output" />
     </div>
   );

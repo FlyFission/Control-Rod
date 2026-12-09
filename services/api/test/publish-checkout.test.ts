@@ -3,8 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { publishCheckout } from "../src/repos.js";
-import { prBody } from "../src/work.js";
+import { publishCheckout } from "../src/repo-publish.js";
+import { prBody } from "../src/work-contracts.js";
 
 /** Accepted work goes out as a draft pull request (change record pr-on-accept). */
 const g = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -195,6 +195,15 @@ describe("publishCheckout", () => {
 
   it("opens nothing when the accepted work changes nothing", async () => {
     expect(await publishCheckout(accepted(), t())).toMatchObject({ opened: false, reason: "no-changes" });
+  });
+
+  it("says nothing to publish, not a git error, for a blank patch", async () => {
+    for (const patch of [Buffer.from("\n"), Buffer.from("  \n\t"), Buffer.alloc(0)]) {
+      const r = await publishCheckout(accepted({ patch }), t());
+      expect(r).toMatchObject({ opened: false, reason: "no-changes" });
+      expect(JSON.stringify(r)).not.toMatch(/No valid patches/);
+    }
+    expect(remoteBranches()).toBe("");
   });
 
   it("opens nothing for a repository that is not on GitHub", async () => {

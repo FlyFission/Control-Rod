@@ -137,6 +137,11 @@ export function MembersSection({ view, passkeys = browserPasskeys }: Props) {
           </tbody>
         </table>
       </div>
+      {registry.credentials.every((c: Json) => c.member_id !== view.me.memberId) && (
+        <p className="small muted">
+          No passkey yet. Add one with <code>controlrod passkey add</code>.
+        </p>
+      )}
       <div className="admin-forms">
         {specs.map((s) => (
           <CommandForm key={`${s.title ?? s.name}:${s.resetKey ?? ""}`} spec={s} action={action(s.name)} passkeys={passkeys} />

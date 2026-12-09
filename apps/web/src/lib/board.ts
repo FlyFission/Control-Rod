@@ -11,6 +11,20 @@ export const COLUMNS: { id: ColumnId; title: string }[] = [
   { id: "reached", title: "Accepted" },
 ];
 
+/** The card's line when the checker could not tell and nothing is running: it waits on the person. */
+export const NEEDS_YOUR_DECISION = "Needs your decision";
+export const CHECKER_COULD_NOT_CONFIRM = "The checker could not confirm this work";
+
+/**
+ * Whether a card waits on the person because its latest check was inconclusive and no run is queued
+ * or running. The server starts no new author run after an inconclusive check, so nothing else will
+ * move the card. A queued check (a held one, or one the person asked for) is not this: it is waiting
+ * on a runtime, and the card says so.
+ */
+export function waitsOnPersonAfterCheck(pkg: WorkPackage, preOutcome: string | undefined, runs: readonly { status: string }[] | undefined): boolean {
+  return pkg.status === "in-verification" && preOutcome === "inconclusive" && !(runs ?? []).some((r) => r.status === "queued" || r.status === "running");
+}
+
 export type PreCheck = "none" | "passed" | "disputed";
 
 /**

@@ -43,11 +43,30 @@ export async function runDetail(db: Db, orgId: string, packageId: string, runId:
   return { ...row.body, id: row.id, package_id: packageId, package_revision: row.package_revision, role: row.role, status: row.status };
 }
 
-export async function runLogLines(db: Db, orgId: string, packageId: string, runId: string): Promise<string[]> {
-  const { rows } = await db.query<{ log: string[] }>(
-    `select r.log ${OWNED_RUNS} ${RUN_SCOPE}`, [orgId, packageId, runId],
+/** The log of one run and its validator. `lines` is null when the caller already holds this exact log (`known`). */
+export type RunLogRead = { etag: string; lines: string[] | null };
+
+/**
+ * The stored log. The tag is an MD5 of the whole array computed in the database, so it changes
+ * whenever any line is added, cut or trimmed away, and a matching caller is sent no lines at all.
+ * Not a secret and not a signature: it only has to name this content.
+ */
+export async function runLogRead(db: Db, orgId: string, packageId: string, runId: string, known: readonly string[] = []): Promise<RunLogRead> {
+  const { rows } = await db.query<{ tag: string; log: string[] | null }>(
+    `select x.tag, case when x.tag = any($4::text[]) then null else x.log end as log
+       from (select r.log, md5(r.log::text) as tag ${OWNED_RUNS} ${RUN_SCOPE}) x`,
+    [orgId, packageId, runId, [...known]],
   );
-  return (rows[0] ?? missingRun()).log;
+  const row = rows[0] ?? missingRun();
+  return { etag: `"${row.tag}"`, lines: row.log };
+}
+
+/** The tags an If-None-Match header names (weak or strong), without quotes; `*` matches anything. */
+export function ifNoneMatchTags(header: string | undefined): { any: boolean; tags: string[] } {
+  if (!header) return { any: false, tags: [] };
+  const parts = header.split(",").map((t) => t.trim()).filter(Boolean);
+  if (parts.includes("*")) return { any: true, tags: [] };
+  return { any: false, tags: parts.map((t) => t.replace(/^W\//, "").replace(/^"|"$/g, "")) };
 }
 
 export type RunEventQuery = { after?: string; before?: string; recent?: string; limit?: string };

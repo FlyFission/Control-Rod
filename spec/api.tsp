@@ -86,6 +86,9 @@ namespace Auth {
 
     /** "off" while passkeys are deferred: a press by the signed-in person stands in for them (CONTROLROD_PASSKEYS). */
     passkeys?: "on" | "off";
+
+    /** Present once someone is set up: whether anyone here can sign in with a passkey. False means a terminal link (`controlrod open`) or the desktop app signs in. */
+    has_passkey?: boolean;
   }
 
   /** WebAuthn options as JSON, passed straight to the browser API. */
@@ -94,6 +97,12 @@ namespace Auth {
   }
 
   @route("/session") @get op session(): Session;
+  /**
+   * First run while passkeys are off: sets up the first person with a name and the one-time setup code, no passkey, and signs them in.
+   * Refused while passkeys are on, and once anyone is set up.
+   */
+  @route("/setup") @post op setup(@body body: { name: string; setup_code?: string }): Session | Refused;
+
   @route("/register/options") @post op registerOptions(@body body: { name: string; setup_code?: string }): Options | Refused;
   @route("/register/verify") @post op registerVerify(@body body: Record<unknown>): Session | Refused;
   @route("/login/options") @post op loginOptions(): Options | Refused;
@@ -103,7 +112,7 @@ namespace Auth {
   /** Ends every session of the signed-in person, on every browser. */
   @route("/logout-all") @post op logoutAll(): Session | Refused;
 
-  /** A one-time link from the terminal (`controlrod open`). Command-line token only. */
+  /** A one-time link from the terminal (`controlrod open`). Before anyone is set up it opens the setup page with the setup code in the address fragment. Command-line token only. */
   @route("/cli/sign-in-link") @post op cliSignInLink(): TerminalLink | Refused;
 
   /** A one-time link that adds a passkey for the owner (`controlrod passkey add`). Command-line token only. */

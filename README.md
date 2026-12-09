@@ -30,6 +30,8 @@
 - **You choose where you step in.** Each project's settings say what needs your passkey (Touch ID, Windows Hello, or a hardware security key). *Balanced* is the default for new projects: a card starts on its own once its plan is drafted, and you sign each accept before the work is handed over. *Everything* signs every step. *Light* is there if you choose it: a card starts on its own, a pass from the checker is accepted on its own, and the work opens as a draft pull request, all without your passkey. A project with no saved settings asks at every step. Safety work, restricted lanes and Nuclear-grade projects always ask. **SCRAM** stops everything with one press, and restarting after it is always signed.
 - **A shareable PR receipt anyone can check offline.** Export a provenance receipt (`pnpm cr receipt`) and check it against its sealed inclusion proof anywhere, without a server, via `pnpm cr verify`. On its own, that shows the record is whole and was sealed with the key the file carries. Add `--trusted-key <sha256>` with the signer's key from a source you trust, and it also shows the seal is theirs ([how](docs/auditing.md#checking-against-a-key-you-already-trust)). Or run the standalone blind checker on any git branch in 30 seconds.
 
+**Where it sits ([ADR 0026](docs/adr/0026-gate-over-outside-workspaces.md)).** You can keep launching and watching agents in the workspace you like. Control Rod is the place that work is checked by a different vendor's agent, accepted the way your project's settings require, and recorded. Today `controlrod check` checks a branch from any workspace; bringing outside work in for acceptance is planned (#132).
+
 ---
 
 ## Try the blind checker in 30 seconds
@@ -173,7 +175,7 @@ pnpm cr start -b      # checks your setup, builds, starts in the background and 
 
 A plain `mise install` also fetches the contributor tools (Rust, cargo-deny, go-licenses, uv); you need those only to change Control Rod itself. Add the `mise activate` line to your shell's startup file so new terminals find pnpm too.
 
-Choose **Set up this machine**, type the setup code that `pnpm cr start` printed, register a passkey, confirm your seated agents, and land on the Board. `controlrod stop` stops everything cleanly; your data stays in `~/.controlrod`. To preview the standalone interactive landing page locally, run `node scripts/serve-site.mjs` (`http://localhost:7310`).
+Type your name (the desktop app and `controlrod open` fill in the setup code that `pnpm cr start` printed; passkeys are optional and come later with `controlrod passkey add`), confirm your seated agents, and land on the Board. `controlrod stop` stops everything cleanly; your data stays in `~/.controlrod`. To preview the standalone interactive landing page locally, run `node scripts/serve-site.mjs` (`http://localhost:7310`).
 
 After that:
 
@@ -190,7 +192,7 @@ After that:
 
 | Surface | Windows (WSL2) | Linux | macOS |
 | --- | --- | --- | --- |
-| **Web workspace (`pnpm cr start`)** | Verified live | Unit tests in CI; the app start is not yet run in CI | Expected to work; not yet verified live |
+| **Web workspace (`pnpm cr start`)** | Verified live | Unit tests in CI; the CI `product` job starts the app on Ubuntu and checks that it answers | Expected to work; not yet verified live |
 | **Native CLI sandbox confinement** | Verified with live logins | Scripted CI ([Ubuntu 24.04 AppArmor step](docs/daemon.md#linux-setup)) | Scripted CI (`sandbox-exec`) |
 
 Stuck? See **[docs/getting-started.md](docs/getting-started.md)** for step-by-step troubleshooting.
@@ -203,7 +205,9 @@ Every state change is decided by pure Rust functions in [`kernel/`](kernel/) com
 
 **What Control Rod contacts:** it sends no telemetry. When it starts, the API asks this checkout's git origin (GitHub, for a normal clone) whether main has moved, and the daemon asks the npm registry (or `CONTROLROD_NPM_REGISTRY`) for the newest version of each agent CLI. Set `CONTROLROD_UPDATE_CHECK=0` to turn both off; `controlrod daemon --no-update-check` turns off the daemon's alone. With checks off, **Check again** in Setup and `controlrod agents check` still check when you press or run them. Through `gh`, it contacts GitHub only for what you ask for, such as listing your repositories, opening a pull request for accepted work, and reading that pull request's state. The agent CLIs you sign in to talk to their own vendors as they always do.
 
-**What it is not:** Control Rod is **not** a quality assurance program, a certification, or a substitute for qualified engineering judgment, and the full web app is not yet air-gap ready. Nothing here claims compliance with any standard; if you work under 10 CFR 50 Appendix B, NQA-1, or ISO 9001, **[docs/qa-standards.md](docs/qa-standards.md)** maps how its controls line up with every gap marked plainly.
+**The web app and the network:** in the places checked, the web app made no third-party request. It ships its own fonts and loads map tiles only if `CONTROLROD_MAP_TILE_URL` names a source. A scan of the built files for hard-coded outside URLs (`pnpm --filter @control-rod/web run check:dist`) runs in CI. A browser test with a mocked API is still run by hand. They check the app's own pages, not links inside your data. Details are in [docs/status.md](docs/status.md).
+
+**What it is not:** Control Rod is **not** a quality assurance program, a certification, or a substitute for qualified engineering judgment. Nothing here claims compliance with any standard; if you work under 10 CFR 50 Appendix B, NQA-1, or ISO 9001, **[docs/qa-standards.md](docs/qa-standards.md)** maps how its controls line up with every gap marked plainly.
 
 ---
 

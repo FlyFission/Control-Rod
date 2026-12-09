@@ -1,0 +1,218 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type DaemonReply } from "./counted-check.js";
+import { type Harness, ORIGIN, VirtualAuthenticator, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
+import { LOG_TRIMMED, MAX_RUN_LOG_BYTES, RUN_ROW_COLUMNS, MAX_RUN_LOG_LINES, MAX_RUN_LOG_LINE_BYTES, cutLogLine } from "../src/work.js";
+
+/** What one run keeps of its raw log: a long line, the whole log's bytes, its line count, and what a reader is told about changes. */
+let h: Harness;
+let cookie: string;
+beforeAll(async () => {
+  h = await startHarness();
+  cookie = await signIn(h.app, new VirtualAuthenticator());
+}, 120_000);
+afterAll(async () => h?.stop());
+
+const asOwner = (method: "GET" | "POST", url: string, payload?: unknown, extra: Record<string, string> = {}) =>
+  h.app.inject({ method, url, headers: { cookie, ...extra, ...(method === "GET" ? {} : { origin: ORIGIN }) }, ...(payload !== undefined ? { payload: payload as object } : {}) });
+const asDaemon = async (url: string, payload: unknown): Promise<DaemonReply> =>
+  await h.app.inject({ method: "POST", url, headers: daemonHeaders, payload: withClaim(url, payload as Record<string, unknown>) }) as DaemonReply;
+
+/** A fresh running run, and the URLs to feed and read its log. */
+async function freshRun() {
+  await h.admin.query("update runs set status = 'stopped' where status in ('queued', 'running')");
+  const c = await asOwner("POST", "/captures", { lane: "internal", text: "A request whose agent prints a lot" });
+  expect(c.statusCode, c.body).toBe(201);
+  const pkg = (c.json() as { id: string }).id;
+  const cl = await asDaemon("/runner/claim", { runtimes: ["fake"] });
+  expect(cl.statusCode, cl.body).toBe(200);
+  const job = cl.json() as { run: { id: string }; claim: { token: string } };
+  claims.set(job.run.id, job.claim.token);
+  const feed = async (lines: string[], extra: Record<string, unknown> = {}) => {
+    const r = await asDaemon(`/runner/runs/${job.run.id}/log`, { lines, ...extra });
+    expect(r.statusCode, r.body).toBe(200);
+  };
+  const stored = async () => (await h.admin.query<{ log: string[] }>("select log from runs where id = $1", [job.run.id])).rows[0]!.log;
+  const read = (headers: Record<string, string> = {}) => asOwner("GET", `/packages/${pkg}/runs/${job.run.id}/log`, undefined, headers);
+  return { id: job.run.id, feed, stored, read };
+}
+const bytes = (s: string) => Buffer.byteLength(s, "utf8");
+
+describe("one long line (API-10)", () => {
+  it("keeps a 300 KiB line up to 256 KiB, and the reader gets those bytes", async () => {
+    const run = await freshRun();
+    await run.feed(["a".repeat(300 * 1024), "short"]);
+    const log = await run.stored();
+    expect(log).toHaveLength(2);
+    expect(log[0]!.length).toBe(MAX_RUN_LOG_LINE_BYTES);
+    expect(log[1]).toBe("short");
+    const got = await run.read();
+    expect(got.statusCode).toBe(200);
+    expect((got.json() as { lines: string[] }).lines[0]!.length).toBe(MAX_RUN_LOG_LINE_BYTES);
+  });
+
+  it("cuts on a character boundary: a two-byte character across the limit is dropped whole", async () => {
+    const run = await freshRun();
+    await run.feed(["a".repeat(MAX_RUN_LOG_LINE_BYTES - 1) + "é" + "tail"]);
+    const [line] = await run.stored();
+    expect(line).toBe("a".repeat(MAX_RUN_LOG_LINE_BYTES - 1));
+    expect(line).not.toContain("�");
+  });
+
+  it("never splits a surrogate pair: a four-byte character across the limit is dropped whole", async () => {
+    const run = await freshRun();
+    for (const lead of [1, 2, 3]) {
+      await run.feed(["a".repeat(MAX_RUN_LOG_LINE_BYTES - lead) + "😀😀"]);
+    }
+    const log = await run.stored();
+    expect(log.map((l) => bytes(l))).toEqual([MAX_RUN_LOG_LINE_BYTES - 1, MAX_RUN_LOG_LINE_BYTES - 2, MAX_RUN_LOG_LINE_BYTES - 3]);
+    for (const l of log) expect(l).not.toContain("�");
+    // A line that fits exactly keeps its last four-byte character.
+    const fits = "a".repeat(MAX_RUN_LOG_LINE_BYTES - 4) + "😀";
+    expect(cutLogLine(fits + "x")).toBe(fits);
+  });
+
+  it("counts bytes, not characters: 200,000 three-byte characters keep 87,381 of them", async () => {
+    const run = await freshRun();
+    await run.feed(["€".repeat(200_000)]);
+    const [line] = await run.stored();
+    expect([...line!].length).toBe(Math.floor(MAX_RUN_LOG_LINE_BYTES / 3));
+    expect(bytes(line!)).toBeLessThanOrEqual(MAX_RUN_LOG_LINE_BYTES);
+  });
+});
+
+describe("the whole log's bytes (API-10)", () => {
+  it("drops the oldest lines past 16 MiB, keeps the newest, and says so in the first line", async () => {
+    const run = await freshRun();
+    const pad = "p".repeat(200 * 1024 - 8);
+    for (let b = 0; b < 10; b++) await run.feed(Array.from({ length: 10 }, (_, i) => `${String(b * 10 + i).padStart(5, "0")} ${pad}`));
+    const log = await run.stored();
+    expect(log[0]).toBe(LOG_TRIMMED);
+    expect(log.filter((l) => l === LOG_TRIMMED)).toHaveLength(1);
+    const total = log.reduce((n, l) => n + bytes(l), 0);
+    expect(total).toBeLessThanOrEqual(MAX_RUN_LOG_BYTES);
+    expect(total).toBeGreaterThan(MAX_RUN_LOG_BYTES - 200 * 1024 - 1);
+    expect(log.length).toBeLessThan(MAX_RUN_LOG_LINES);
+    // What is left is the newest lines, in order and with none missing.
+    const ids = log.slice(1).map((l) => Number(l.slice(0, 5)));
+    expect(ids.at(-1)).toBe(99);
+    expect(ids).toEqual(ids.map((_, i) => 99 - (ids.length - 1 - i)));
+  }, 60_000);
+
+  it("keeps the line limit as before and does not keep a second marker", async () => {
+    const run = await freshRun();
+    for (let b = 0; b < 12; b++) await run.feed(Array.from({ length: 500 }, (_, i) => `line ${b * 500 + i}`));
+    const log = await run.stored();
+    expect(log).toHaveLength(MAX_RUN_LOG_LINES);
+    expect(log[0]).toBe(LOG_TRIMMED);
+    expect(log[1]).toBe(`line ${6000 - (MAX_RUN_LOG_LINES - 1)}`);
+    expect(log.at(-1)).toBe("line 5999");
+    expect(log.filter((l) => l === LOG_TRIMMED)).toHaveLength(1);
+  });
+
+  it("replaces the marker an earlier version wrote, rather than keeping both", async () => {
+    const run = await freshRun();
+    const old = "[Control Rod kept only the last 4999 lines of this log. The run's events are all kept.]";
+    await h.admin.query("update runs set log = $2::text[] where id = $1", [run.id, [old, "one", "two"]]);
+    await run.feed(["three"]);
+    expect(await run.stored()).toEqual([LOG_TRIMMED, "one", "two", "three"]);
+  });
+
+  it("leaves a log that is within both limits exactly as sent, and a beat with no lines leaves it alone", async () => {
+    const run = await freshRun();
+    await run.feed(["a", "b"]);
+    await run.feed(["c"]);
+    await run.feed([], { label: "Thinking" });
+    expect(await run.stored()).toEqual(["a", "b", "c"]);
+  });
+
+  it("states the new marker in words that are true for both limits", () => {
+    expect(LOG_TRIMMED).toContain(`${MAX_RUN_LOG_LINES - 1} lines`);
+    expect(LOG_TRIMMED).toContain("16 MiB");
+  });
+});
+
+describe("a resent batch (API-10)", () => {
+  it("records a resent batch's events once, and the log keeps the lines it was sent", async () => {
+    const run = await freshRun();
+    const events = [{ kind: "message", at: new Date().toISOString(), text: "hello" }];
+    await run.feed(["one"], { events, events_from: 0 });
+    await run.feed(["one"], { events, events_from: 0 });
+    const n = (await h.admin.query<{ n: string }>("select count(*) n from run_events where run_id = $1", [run.id])).rows[0]!.n;
+    expect(Number(n)).toBe(1);
+    // The contract has no index for lines: the daemon resends only after a failed answer, and the
+    // log keeps what each accepted batch carried. The second beat's line is therefore kept too.
+    expect(await run.stored()).toEqual(["one", "one"]);
+  });
+});
+
+describe("reading the log with a validator (API-10)", () => {
+  it("answers 304 to a matching If-None-Match, with the tag and no body", async () => {
+    const run = await freshRun();
+    await run.feed(["one", "two"]);
+    const first = await run.read();
+    expect(first.statusCode).toBe(200);
+    expect(first.headers["cache-control"]).toBe("private, no-store");
+    const tag = String(first.headers["etag"]);
+    expect(tag).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(first.json()).toEqual({ lines: ["one", "two"] });
+    for (const sent of [tag, `W/${tag}`, `"nope", ${tag}`, "*"]) {
+      const again = await run.read({ "if-none-match": sent });
+      expect(again.statusCode, sent).toBe(304);
+      expect(again.body).toBe("");
+      expect(again.headers["etag"]).toBe(tag);
+      expect(again.headers["cache-control"]).toBe("private, no-store");
+    }
+    const other = await run.read({ "if-none-match": '"0123456789abcdef0123456789abcdef"' });
+    expect(other.statusCode).toBe(200);
+  });
+
+  it("changes the tag when a line is appended, and when the oldest lines are trimmed", async () => {
+    const run = await freshRun();
+    await run.feed(["one"]);
+    const t1 = String((await run.read()).headers["etag"]);
+    await run.feed(["two"]);
+    const afterAppend = await run.read({ "if-none-match": t1 });
+    expect(afterAppend.statusCode).toBe(200);
+    const t2 = String(afterAppend.headers["etag"]);
+    expect(t2).not.toBe(t1);
+    expect((await run.read({ "if-none-match": t2 })).statusCode).toBe(304);
+    // Fill to the line limit with lines that stay equal in count and size, then trim by one more.
+    for (let b = 0; b < 10; b++) await run.feed(Array.from({ length: 500 }, (_, i) => `l${String(b * 500 + i).padStart(5, "0")}`));
+    const full = String((await run.read()).headers["etag"]);
+    await run.feed(["l99999"]);
+    const trimmed = await run.read({ "if-none-match": full });
+    expect(trimmed.statusCode).toBe(200);
+    expect(String(trimmed.headers["etag"])).not.toBe(full);
+    const lines = (trimmed.json() as { lines: string[] }).lines;
+    expect(lines[0]).toBe(LOG_TRIMMED);
+    expect(lines.at(-1)).toBe("l99999");
+  });
+
+  it("changes the tag when a trim swaps the first kept line for another of the same size", async () => {
+    const run = await freshRun();
+    // Over the byte budget by exactly the same amount each time: the count and total stay equal.
+    const line = (i: number) => String(i).padStart(5, "0") + "z".repeat(MAX_RUN_LOG_LINE_BYTES - 5);
+    // Fed 16 lines at a time: 64 separate beats of 256 KiB each took over the default 5 s on a slow machine.
+    for (let i = 0; i < 64; i += 16) await run.feed([line(i), ...Array.from({ length: 15 }, (_, k) => line(i + k + 1))]);
+    const before = String((await run.read()).headers["etag"]);
+    await run.feed([line(64)]);
+    const after = await run.read({ "if-none-match": before });
+    expect(after.statusCode).toBe(200);
+    expect(String(after.headers["etag"])).not.toBe(before);
+  }, 60_000);
+
+  it("refuses to tell a caller about a run that is not theirs, whatever tag they send", async () => {
+    const run = await freshRun();
+    const res = await asOwner("GET", `/packages/WP-nope/runs/${run.id}/log`, undefined, { "if-none-match": "*" });
+    expect(res.statusCode).toBe(404);
+  });
+});
+
+describe("the columns a run's code reads (API-10)", () => {
+  it("RUN_ROW_COLUMNS is every column of runs but log", async () => {
+    const real = (await h.admin.query<{ column_name: string }>(
+      "select column_name from information_schema.columns where table_schema = current_schema() and table_name = 'runs' and column_name <> 'log'")).rows.map((r) => r.column_name).sort();
+    const listed = RUN_ROW_COLUMNS.split(",").map((c) => c.trim()).sort();
+    expect(listed, "The runs table and RUN_ROW_COLUMNS (services/api/src/work.ts) disagree. A column was added to or removed from runs: add it to (or drop it from) RUN_ROW_COLUMNS, and to the RunRow type if code reads it, or run code will not see it.").toEqual(real);
+  });
+});

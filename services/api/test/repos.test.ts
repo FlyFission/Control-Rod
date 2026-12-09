@@ -14,14 +14,13 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { HOST_GIT_ARGS, hostGitEnv } from "../src/repo-git.js";
 import { Refusal } from "../src/refusal.js";
 import { teach } from "../src/refusals.js";
 import {
   CAPITAL_PROJECT_DIRS,
-  HOST_GIT_ARGS,
   type HeldCheckout,
   createCheckpoint,
-  hostGitEnv,
   isDangerousWorktreeRemovalPath,
   removeWorktreeSafely,
   repoRoutes,

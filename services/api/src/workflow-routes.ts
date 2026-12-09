@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Caller } from "./admin.js";
 import { command } from "./commands/executor.js";
 import type { Db, Tx } from "./db/index.js";
@@ -13,6 +13,7 @@ import {
   exportCustomPack,
   importCustomPackJson,
   importSkillsFromRepoUrl,
+  inspectSkillsFromRepoUrl,
   mergeLaneUpdate,
   parseLaneSpec,
   parseWorkflowSpec,
@@ -631,4 +632,24 @@ export function workflowRoutes(
       return reply.code(400).send({ code: "invalid-custom-pack", message: (e as Error).message });
     }
   });
+
+  /* ---- POST /v1/workflows/packs/inspect-repo ---- */
+  const inspectRepoHandler = async (
+    req: FastifyRequest<{ Body: { url?: string } }>,
+    reply: FastifyReply,
+  ) => {
+    await getCaller(req);
+    const url = typeof req.body?.url === "string" ? req.body.url.trim() : "";
+    if (!url) {
+      return reply.code(400).send({ code: "invalid-url", message: "Repository URL is required." });
+    }
+    try {
+      const preview = await inspectSkillsFromRepoUrl(url, opts.fetcher);
+      return reply.code(200).send({ ok: true, preview });
+    } catch (e) {
+      return reply.code(400).send({ code: "repo-inspect-failed", message: (e as Error).message });
+    }
+  };
+  app.post<{ Body: { url?: string } }>("/v1/workflows/packs/inspect-repo", inspectRepoHandler);
+  app.post<{ Body: { url?: string } }>("/workflows/packs/inspect-repo", inspectRepoHandler);
 }

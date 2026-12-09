@@ -1,0 +1,6 @@
+$ python3 docs/research/architecture-audit-2026-12/inputs/check-citations.py   (script text: check-citations.py in this folder; exit 0 means no problems)
+files read: 42
+citations checked: 1503
+missing file or line out of range: 0
+bare line numbers with no path before them: 0
+exit: 0

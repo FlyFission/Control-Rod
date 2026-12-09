@@ -34,7 +34,7 @@ describe("the card terminal row", () => {
   it("offers a terminal in the card's own folder and opens it over the card", async () => {
     serve("/work/.worktrees/app/cr-add-a-health-check-1a2b3c");
     await renderPage(<BoardReviewDrawer packageId="WP-1" mode="software" onClose={() => {}} />);
-    const row = await screen.findByRole("button", { name: "Open a terminal in the folder of Health check" });
+    const row = await screen.findByRole("button", { name: "Terminal, opens in cr-add-a-health-check-1a2b3c, for Health check" });
     expect(row.textContent).toContain("Opens in cr-add-a-health-check-1a2b3c");
     await userEvent.click(row);
     expect(await screen.findByText("terminal for WP-1")).toBeTruthy();
@@ -44,7 +44,7 @@ describe("the card terminal row", () => {
   it("says Running when the person's terminal there is still running", async () => {
     serve("/work/.worktrees/app/cr-x", true);
     await renderPage(<BoardReviewDrawer packageId="WP-1" mode="software" onClose={() => {}} />);
-    expect((await screen.findByRole("button", { name: /Open a terminal/ })).textContent).toContain("Running");
+    expect((await screen.findByRole("button", { name: "Terminal, running, for Health check" })).textContent).toContain("Running");
   });
 
   it("is not offered for a card without a folder of its own", async () => {
@@ -52,13 +52,13 @@ describe("the card terminal row", () => {
     await renderPage(<BoardReviewDrawer packageId="WP-1" mode="software" onClose={() => {}} />);
     await screen.findByRole("heading", { name: "Health check" });
     await screen.findByText("Details");
-    expect(screen.queryByRole("button", { name: /Open a terminal/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Terminal, / })).toBeNull();
   });
 
   it("leaves Escape to the shell, and Back to the card still goes back", async () => {
     serve("/work/.worktrees/app/cr-x");
     await renderPage(<BoardReviewDrawer packageId="WP-1" mode="software" onClose={() => {}} />);
-    await userEvent.click(await screen.findByRole("button", { name: /Open a terminal/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Terminal, / }));
     const input = await screen.findByLabelText("Terminal input");
     fireEvent.keyDown(input, { key: "Escape" });
     expect(screen.getByText("terminal for WP-1")).toBeTruthy();

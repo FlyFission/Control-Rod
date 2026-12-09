@@ -1,0 +1,19 @@
+# Control Rod card prompt: this folder stands in for the person's ZDOTDIR for the card terminal's zsh,
+# so each of zsh's startup files reaches the person's own file first. Nothing here edits their files.
+# While their file runs, ZDOTDIR is theirs again (a file that says $ZDOTDIR/aliases still works); this
+# folder is put back only so zsh reads the next shim, and the last shim gives ZDOTDIR back as they had it.
+# Their files are sourced here at the top level, never inside a function, so a `typeset` or `local`
+# in them behaves as it does without this folder.
+_cr_shim=${${(%):-%x}:A:h}
+_cr_orig=$CR_CARD_ZDOTDIR
+_cr_orig_set=$CR_CARD_ZDOTDIR_SET
+_cr_root=$PWD
+if [[ $_cr_orig_set == 1 ]]; then ZDOTDIR=$_cr_orig; else unset ZDOTDIR; fi
+[[ -r ${ZDOTDIR:-$HOME}/.zshenv ]] && builtin source "${ZDOTDIR:-$HOME}/.zshenv"
+if (( ${+ZDOTDIR} )); then _cr_orig=$ZDOTDIR _cr_orig_set=1; else _cr_orig='' _cr_orig_set=0; fi
+if [[ -o norcs ]]; then
+  # NO_RCS in their .zshenv stops zsh reading the other files: nothing else will run, so hand ZDOTDIR back now.
+  unset CR_CARD_ZDOTDIR CR_CARD_ZDOTDIR_SET _cr_shim _cr_root
+else
+  ZDOTDIR=$_cr_shim
+fi

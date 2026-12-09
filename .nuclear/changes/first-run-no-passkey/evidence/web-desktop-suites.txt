@@ -1,0 +1,6 @@
+apps/web: pnpm test
+ Test Files  136 passed (136)
+      Tests  1604 passed (1604)
+apps/desktop: vitest run
+ Test Files  15 passed (15)
+      Tests  83 passed (83)

@@ -17,7 +17,7 @@ import { type DataLane, LANE_ORDER, admitted, hasLaneAuthority, isLane, laneHold
 import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
 import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
-import { QUESTION_FILE, QUESTION_GUIDE, answerSection, answeredFor, openQuestions, questionIn, readAnswer, recordQuestion } from "./questions.js";
+import { CHOICES_GUIDE, QUESTION_FILE, QUESTION_GUIDE, answerSection, answeredFor, openQuestions, questionIn, readAnswer, recordQuestion } from "./questions.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
@@ -1866,7 +1866,7 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
           inputs.push(file(`previous/${o.name}`, o.bytes));
         }
       }
-      extra.push(QUESTION_GUIDE);
+      extra.push(QUESTION_GUIDE, CHOICES_GUIDE);
     }
   }
   const commands = repoCommandsSection(detectRepoCommands(await checkoutFolder(c, run, pkg.capture_id)), run.role);

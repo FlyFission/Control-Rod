@@ -11,16 +11,6 @@ const KIND_ORDER: Record<OfficeItem["kind"], number> = {
   release: 4,
 };
 
-export const KIND_LABEL: Record<OfficeItem["kind"], string> = {
-  permission: "Permission",
-  question: "Question",
-  lost: "Lost run",
-  dispute: "Dispute",
-  unfinished: "Did not finish",
-  accept: "Accept",
-  release: "Release",
-};
-
 /** Sorted by kind, then oldest first. Never mutates the input. */
 export function sortOffice(items: OfficeItem[]): OfficeItem[] {
   return [...items].sort((a, b) => {

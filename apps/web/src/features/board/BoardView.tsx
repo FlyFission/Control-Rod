@@ -695,10 +695,18 @@ export function BoardView() {
               {...(data.unknownSince ? { unknownSince: data.unknownSince } : {})}
               {...(x.owner ? { owner: x.owner } : {})}
               {...(x.retry ? { onRetry: x.retry } : {})}
+              {...(x.waitingOn ? { waitingOn: x.waitingOn } : {})}
+              {...(x.runningRunId ? { runningRunId: x.runningRunId } : {})}
               onOpen={() => {
                 triggerRef.current = document.activeElement as HTMLElement | null;
                 setSelectedCaptureId(null);
                 setSelectedId(x.pkg.id);
+                setEditing(null);
+              }}
+              onOpenCard={(id) => {
+                triggerRef.current = document.activeElement as HTMLElement | null;
+                setSelectedCaptureId(null);
+                setSelectedId(id);
                 setEditing(null);
               }}
             />

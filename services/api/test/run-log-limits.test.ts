@@ -216,3 +216,38 @@ describe("the columns a run's code reads (API-10)", () => {
     expect(listed, "The runs table and RUN_ROW_COLUMNS (services/api/src/work.ts) disagree. A column was added to or removed from runs: add it to (or drop it from) RUN_ROW_COLUMNS, and to the RunRow type if code reads it, or run code will not see it.").toEqual(real);
   });
 });
+
+/** Secrets an agent prints are hidden before the log is stored (change record secret-guard). Tokens are built from parts. */
+describe("secrets in a run log", () => {
+  it("stores and shows a log line with its token hidden, and its events with their text hidden", async () => {
+    const run = await freshRun();
+    const token = "ghp_" + "Mn34".repeat(9);
+    await run.feed([`$ git push https://x:${token}@github.com/a/b`, "OPENAI_API_KEY=sk-proj-" + "a1".repeat(20)], {
+      events: [{ kind: "notice", at: new Date().toISOString(), text: `printed ${token}` }], events_from: 0,
+    });
+    const stored = (await run.stored()).join("\n");
+    expect(stored).not.toContain(token);
+    expect(stored).not.toContain("a1a1a1a1");
+    expect(stored).toContain("[secret hidden]");
+    const ev = await h.admin.query<{ body: { text: string } }>("select body from run_events where run_id = $1", [run.id]);
+    expect(ev.rows.map((r) => r.body.text).join()).not.toContain(token);
+  });
+
+  it("hides a private key printed over lines in two batches", async () => {
+    const run = await freshRun();
+    await run.feed(["$ cat id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW"]);
+    await run.feed(["QyNTUxOQAAACDx1Mh3vQe0kq8Z9Xq3h2Y8pRrWm4cJt7f5nL2aB9eKfQAAAJgbL0n1Gy9J", "-----END OPENSSH PRIVATE KEY-----", "$ echo done"]);
+    const stored = (await run.stored()).join("\n");
+    expect(stored).not.toMatch(/b3BlbnNzaC1rZXkt|QyNTUxOQAAACDx1/);
+    expect(stored).toContain("$ echo done");
+  });
+
+  it("hides a secret on the way out even in a log stored before masking existed", async () => {
+    const run = await freshRun();
+    const token = "ghp_" + "Pq56".repeat(9);
+    await h.admin.query("update runs set log = $2 where id = $1", [run.id, [`old line ${token}`]]);
+    const got = await run.read();
+    expect(got.statusCode).toBe(200);
+    expect(JSON.stringify(got.json())).not.toContain(token);
+  });
+});

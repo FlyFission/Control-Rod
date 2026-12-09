@@ -10,6 +10,7 @@ import { useLiveStatus } from "../../lib/live.js";
 import { projectContextDefault, resolveContextProfile } from "../../lib/context-profile.js";
 import { type NextLine, hasOtherQualified, nextLine } from "../../lib/next.js";
 import { type CardFacts, cardFactsOf } from "./cardFacts.js";
+import { type WaitingOn, waitingOn } from "../../lib/waitingOn.js";
 
 export type BoardCard = {
   pkg: WorkPackage;
@@ -53,6 +54,10 @@ export type BoardCard = {
   checker?: string;
   /** The quiet facts of the full card, from the package view; absent when the view has none. */
   facts?: CardFacts;
+  /** Cards this one waits for that are not accepted yet: it starts only once they are. */
+  waitingOn?: WaitingOn[];
+  /** The run executing now, so the card can say which step of its plan the agent is on. */
+  runningRunId?: string;
   /** The brief carries the Nuclear context (card value, else project default; Safety and Material always). */
   nuclear: boolean;
 };
@@ -241,6 +246,12 @@ export function useBoardData(): BoardData {
       });
       offered = offeredNow;
     }
+    // A queued run held only because the cards it needs are not accepted is not waiting for an agent.
+    const waits = waitingOn(p, packages.data ?? []);
+    if (waits.length > 0 && activeRun?.status === "queued" && activeRun.role === "author" && next.tone === "wait" && next.command === undefined) {
+      next = { tone: "wait", text: waits.length === 1 ? "Starts once the card it needs is accepted" : "Starts once the cards it needs are accepted" };
+    }
+    const runningRun = (view?.runs ?? []).find((r) => r.status === "running");
     if (next === CHECKING || next === NO_NEXT || retry !== undefined) undetermined = true;
     const facts = cardFactsOf(view, p.revision);
     const nuclear = resolveContextProfile(p, projectContextDefault(admin.data?.projects, p.project)).profile === "nuclear";
@@ -257,6 +268,8 @@ export function useBoardData(): BoardData {
       runUnderway,
       ...latestProviders(view?.runs),
       ...(facts ? { facts } : {}),
+      ...(waits.length > 0 ? { waitingOn: waits } : {}),
+      ...(runningRun ? { runningRunId: runningRun.id } : {}),
       ...(retry ? { retry } : {}),
       lastKnown: !cardFresh,
       nuclear,

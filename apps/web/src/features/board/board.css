@@ -2744,6 +2744,45 @@
 .bd-chip-empty {
   margin: 6px 4px 2px;
 }
+.bd-chip-label {
+  color: var(--muted);
+  font-size: var(--fs-label);
+}
+.bd-chip-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 4px 8px;
+}
+.bd-chip-group {
+  margin: 8px 8px 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: var(--fs-label);
+}
+.bd-chip-group-line {
+  margin: 0 8px 4px;
+}
+.bd-chip-opt-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bd-chip-opt-name {
+  font-size: var(--fs-small);
+  font-weight: 500;
+  color: var(--text);
+}
+.bd-chip-opt-now {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.bd-chip-foot {
+  margin: 6px 4px 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-2);
+}
 @media (max-width: 640px) {
   .bd-prompt-row {
     flex-wrap: wrap;
@@ -2973,4 +3012,78 @@
 }
 .bd-card-edit {
   margin-left: auto;
+}
+
+/* Under a running card: which step of its own plan the agent is on (PlanStepLine.tsx). */
+.bd-plan-step {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0 0;
+  color: var(--text-2);
+  min-width: 0;
+}
+/* Two lines at most: the step's words are the useful part, so they wrap rather than cut at once. */
+.bd-plan-text {
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.bd-plan-meter {
+  display: inline-flex;
+  gap: 3px;
+  flex: none;
+}
+.bd-plan-meter > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+}
+.bd-plan-meter > span[data-done] {
+  background: var(--done);
+  border-color: var(--done);
+}
+.bd-plan-meter > span[data-now] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+/* "Waiting on: <card>": the card it needs, one press away. */
+.bd-waiting-on {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.bd-waiting-on-label {
+  color: var(--waiting);
+}
+.bd-waiting-on-card {
+  all: unset;
+  cursor: pointer;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 2px;
+}
+.bd-waiting-on-card:hover {
+  text-decoration-color: currentColor;
+}
+.bd-waiting-on-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* The agent's own choices (CHOICES.json), right under the next step. */
+.bd-choices {
+  margin: 12px 0;
+}
+.bd-choices h3 {
+  margin: 0 0 6px;
+}
+.bd-choice .bd-link {
+  margin-left: 8px;
 }

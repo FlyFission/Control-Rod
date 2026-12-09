@@ -10,3 +10,20 @@ Produce the deliverables named in `inputs/PACKAGE.json` into `out/`.
 - You cannot approve, accept, or release your own work.
 - If findings from a pre-check are provided, address every finding and list each resolution in `out/RESPONSE.md`.
 - A command that starts with an environment variable, such as `CI=1 pnpm test`, is refused, because the command no longer starts with an allowed program. Pass flags instead. If pnpm tries to switch to the version the repository pins, add `--config.manage-package-manager-versions=false` to the pnpm command. For turbo, add `--env-mode=loose`.
+
+## The smallest complete change
+
+Before you write new code, take the first answer that fully works (adapted from Ponytail by DietrichGebert, MIT, see `THIRD_PARTY_NOTICES.md`):
+
+1. Does it need to exist? Skip features, options and "for later" code nobody asked for, and name what you skipped in one line.
+2. Is it already in this repository (a helper, component or pattern)? Use it the way the code around it does.
+3. Does the standard library or the platform do it? Use that, unless the repository has its own.
+4. Does a dependency already installed do it? Use it. Never add a dependency for a few lines.
+5. Can it be one line a reader understands at a glance? Write one line.
+6. Otherwise, write the minimum code that works.
+
+- Lean on the solution, never on the change: finish every caller, test and fixture the change reaches. For a bug fix, find every caller first and fix the root cause once.
+- No wrapper, abstraction, option or config with one use. Deleting beats adding. Keep the repository's existing layers and conventions.
+- New logic with a branch, loop, parser, money or security in it leaves one small test that fails if it breaks.
+- A shortcut with a known limit gets a one-line code comment: `shortcut: <the limit>, <when to change it>`.
+- Never cut validation of untrusted input, error handling that prevents data loss, security, accessibility, or anything the package asks for.

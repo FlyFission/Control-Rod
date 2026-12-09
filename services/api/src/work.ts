@@ -17,12 +17,12 @@ import { type DataLane, LANE_ORDER, admitted, hasLaneAuthority, isLane, laneHold
 import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
 import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
-import { QUESTION_FILE, QUESTION_GUIDE, answerSection, answeredFor, openQuestions, questionIn, readAnswer, recordQuestion } from "./questions.js";
+import { CHOICES_GUIDE, QUESTION_FILE, QUESTION_GUIDE, answerSection, answeredFor, openQuestions, questionIn, readAnswer, recordQuestion } from "./questions.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
 import { bindingSentence } from "./binding.js";
-import { FOCUS_WRITING, RULES, briefHeader, composeBrief, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
+import { FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
 import { detectRepoCommands, repoCommandsSection } from "./repo-commands.js";
 import { type NuclearPack, loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
 import { type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
@@ -33,6 +33,8 @@ import { strictBase64 } from "./base64.js";
 import { captureLimits } from "./schemas.js";
 import { bindCheckout } from "./repos.js";
 import { type PublishResult, publishCheckout, readPullRequestHead } from "./repo-publish.js";
+import { environmentSecrets, maskLines, maskSecretsDeep, openKeyAfter } from "./secret-mask.js";
+import { leftoverPaths, stoppedAttemptBefore, stoppedAttemptSection } from "./stopped-attempt.js";
 import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
 import { CHANGE_PATCH, changePatches, changedRepoFiles, joinPatches, patchFiles } from "./change-files.js";
@@ -1829,6 +1831,22 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
         [pkg.id, pkg.revision, run.round - 1],
       );
       for (const o of prev.rows[0] ? await outputsOf(c, prev.rows[0].id) : []) inputs.push(file(`previous/${o.name}`, o.bytes));
+    } else if (pkg.revision > 0) {
+      // Sent back: the first round of a new revision builds on the last revision's delivered work
+      // instead of starting over. Only files the author delivered are carried; nothing about the checkout moves.
+      const last = await c.query<{ id: string }>(
+        "select id from runs where package_id = $1 and package_revision < $2 and role = 'author' and status = 'succeeded' order by package_revision desc, created_at desc, id desc limit 1",
+        [pkg.id, pkg.revision],
+      );
+      const carried = last.rows[0] ? await outputsOf(c, last.rows[0].id) : [];
+      for (const o of carried) inputs.push(file(`previous/${o.name}`, o.bytes));
+      if (carried.length) extra.push(LAST_ATTEMPT_SECTION);
+    }
+    // An earlier attempt at this round stopped partway: its edits are still in the checkout.
+    const stopped = run.checkout?.path ? await stoppedAttemptBefore(c, run) : null;
+    if (stopped) {
+      const section = stoppedAttemptSection(stopped.why, await leftoverPaths(String(run.checkout.path), String(run.checkout.root ?? "")));
+      if (section) extra.push(section);
     }
     const ret = await c.query<{ body: Json }>(
       "select body from decisions where package_id = $1 and kind = 'return' order by created_at desc limit 1",
@@ -1848,7 +1866,7 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
           inputs.push(file(`previous/${o.name}`, o.bytes));
         }
       }
-      extra.push(QUESTION_GUIDE);
+      extra.push(QUESTION_GUIDE, CHOICES_GUIDE);
     }
   }
   const commands = repoCommandsSection(detectRepoCommands(await checkoutFolder(c, run, pkg.capture_id)), run.role);
@@ -2423,8 +2441,8 @@ export function cutLogLine(line: string, max = MAX_RUN_LOG_LINE_BYTES): string {
   return bytes.subarray(0, end).toString("utf8");
 }
 
-async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown): Promise<number | undefined> {
-  raw = withoutNul(raw);
+async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown, known?: string[]): Promise<number | undefined> {
+  raw = maskSecretsDeep(withoutNul(raw), { known });
   if (!Array.isArray(raw)) throw new Refusal(400, "invalid", "events must be a list");
   if (raw.length > 500) throw new Refusal(400, "too-many-lines", "Send at most 500 events per batch");
   for (const e of raw) validate(cfg, "NormalizedEvent.json", e);
@@ -2475,6 +2493,23 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
       await appendEvent(c, "run.breaker", row.id, agent, { package: row.package_id, role: row.role, text: e.text });
   }
   return seq > last.n ? seq : undefined;
+}
+
+/**
+ * Whether the stored log ends inside a private key that began in an earlier batch (its BEGIN line
+ * is kept, masked, so it is still found). Only the last lines that name a key are read.
+ */
+async function keyOpenInLog(c: Tx, runId: string): Promise<boolean> {
+  const r = await c.query<{ e: string }>(
+    `select e from unnest((select log from runs where id = $1)) with ordinality as t(e, ord)
+      where e like '%PRIVATE KEY%-----%' order by ord desc limit 1`, [runId]);
+  const last = r.rows[0]?.e;
+  if (last === undefined || !openKeyAfter([last])) return false;
+  // Open only if every line after that BEGIN line could still be key body.
+  const after = await c.query<{ e: string }>(
+    `with l as (select e, ord from unnest((select log from runs where id = $1)) with ordinality as t(e, ord))
+     select e from l where ord > (select max(ord) from l where e like '%PRIVATE KEY%-----%') order by ord`, [runId]);
+  return openKeyAfter(after.rows.map((x) => x.e), true);
 }
 
 /** At most this many lease renewals without a heartbeat; a heartbeat resets the count. */
@@ -2822,7 +2857,10 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
       }
     }
     validate(cfg, "Run.json", body);
-    const maxSeq = events !== undefined ? await recordRunEvents(c, cfg, row, events, eventsFrom) : undefined;
+    // Secrets an agent printed are hidden before anything is stored, so no screen, export or
+    // pull request body built from the log can show them (change record secret-guard).
+    const known = environmentSecrets();
+    const maxSeq = events !== undefined ? await recordRunEvents(c, cfg, row, events, eventsFrom, known) : undefined;
     // A heartbeat with no lines leaves the log alone: it is not rewritten, so a long log costs nothing per beat.
     if (lines.length > 0) {
       // Bounded by lines and by bytes: past either, the oldest lines go and the first line says so (review API-10).
@@ -2845,7 +2883,7 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
           end as log
         ) x where runs.id = $1`, [
         runId,
-        lines.map((l) => cutLogLine(withoutNul(l))),
+        maskLines(lines.map((l) => withoutNul(l)), { known, open: await keyOpenInLog(c, runId) }).map((l) => cutLogLine(l)),
         MAX_RUN_LOG_LINES,
         LOG_TRIMMED,
         LOG_TRIMMED_PREFIX,
@@ -4665,7 +4703,8 @@ export async function runtimeStatus(db: Db, orgId: string): Promise<{ reported_a
 /** Outcomes after which this revision never tries again. A failed attempt may be retried. */
 // "not-github" is tried again when the server starts: a card on a local clone whose origin is on
 // GitHub was refused this way before its origin was read, and the check costs one git call.
-const PR_FINAL = new Set(["no-changes", "lane", "shared", "changed", "no-checkout"]);
+// "secret": the same accepted work would hold the same secret, so trying again cannot help.
+const PR_FINAL = new Set(["no-changes", "lane", "shared", "changed", "no-checkout", "secret"]);
 /** When this server started: a claim made before it cannot belong to an attempt that is still running. */
 const STARTED_AT = Date.now();
 

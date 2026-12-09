@@ -50,12 +50,17 @@ describe("packs/software", () => {
     expect(author!.text).toBe(readFileSync(join(softwarePack, "roles", "software-author.md"), "utf8"));
     expect(author!.text).toContain("out/");
     expect(author!.text).toContain("acceptance criterion");
+    // The smallest-change ladder (Ponytail, MIT) and its never-cut list reach every software author.
+    expect(author!.text).toContain("## The smallest complete change");
+    expect(author!.text).toContain("Never cut validation of untrusted input");
 
     // Family fallback: software-author -> software -> software-pre-check
     const checker = preCheckRole(cfg, "software-author");
     expect(checker).toBe(readFileSync(join(softwarePack, "roles", "software-pre-check.md"), "utf8"));
     expect(checker).toContain("inputs/deliverables/");
     expect(checker).toContain("Never edit or fix the deliverables yourself");
+    // Lean findings are minor, so a bigger-than-needed change is named but never fails the check alone.
+    expect(checker).toContain("These findings do not stop a pass.");
     expect(preCheckRole(cfg, "software-bugfix")).toBe(checker);
 
     // Job intake.md files must never mask the top-level intake role.

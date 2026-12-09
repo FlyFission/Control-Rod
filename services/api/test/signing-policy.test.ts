@@ -287,7 +287,9 @@ describe("signing policy on a project", () => {
       const id = await opened("WATCHA");
       const pr = (await view(id)).pull_request;
       expect(pr).toMatchObject({ state: "opened", url, watch: { state: "open", checks: "failing" } });
-      expect(Object.keys(pr.watch).sort()).toEqual(["checks", "read_at", "state"]);
+      // Only fixed words and the failing check's name; the title is never kept.
+      expect(Object.keys(pr.watch).sort()).toEqual(["checks", "failing_checks", "read_at", "state"]);
+      expect(pr.watch.failing_checks).toEqual(["ci"]);
       await view(id);
       expect(asked).toEqual([url]);
 

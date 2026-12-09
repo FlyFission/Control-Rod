@@ -15815,12 +15815,19 @@
             "type": "boolean",
             "description": "true when GitHub reports the branch conflicts with its base. Control Rod merges nothing: a person resolves the branch."
           },
+          "failing_checks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the checks that failed, at most five, as GitHub lists them. Shown to the person only; never given to an agent."
+          },
           "read_at": {
             "type": "string",
             "format": "date-time"
           }
         },
-        "description": "An opened pull request as GitHub last reported it. Only these fixed words are read, never any text\nfrom GitHub. A draft counts as open: Control Rod always opens drafts."
+        "description": "An opened pull request as GitHub last reported it. Only these fixed words are read, and the names of\nfailing checks; never a title, body or comment from GitHub. A draft counts as open: Control Rod always opens drafts."
       },
       "RegistryCredential": {
         "type": "object",

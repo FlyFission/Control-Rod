@@ -9,7 +9,7 @@ function openedWords(w: NonNullable<PackageView["pull_request"]>["watch"]): stri
   if (w.state === "merged") return `Pull request merged${when}`;
   if (w.state === "closed") return `Pull request closed without merging${when}`;
   if (w.conflicts) return `Pull request open, conflicting with its base; nothing merges on its own, resolve the branch yourself${when}`;
-  if (w.checks === "failing") return `Pull request open, checks failing${when}`;
+  if (w.checks === "failing") return `Pull request open, checks failing${w.failing_checks?.length ? ` (${w.failing_checks.join(", ")})` : ""}${when}`;
   if (w.checks === "pending") return `Pull request open, checks running${when}`;
   if (w.checks === "passing") return `Pull request open, checks passing${when}`;
   return `Pull request open${when}`;

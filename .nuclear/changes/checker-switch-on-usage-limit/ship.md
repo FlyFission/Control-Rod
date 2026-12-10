@@ -7,6 +7,7 @@ Release decision: **approved by the owner; merge on green.**
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
 | Let another vendor's agent check when the chosen checker's usage runs out (amends ADR 0024 decision 6; spec/ additive) | Decision card: "When the checker's usage runs out, may another vendor check instead?" | "Yes, switch to a free checker" (tapped option) | 2026-12-09 21:52 America/New_York (2026-12-10 02:52 UTC) | Ben's tap on that card in the project thread | Recorded by the agent; not the maintainer's signature or initials |
+| Merge PR #403 once CI is green (sole-maintainer sign-off) | Decision card: "Merge PR 403 so a spent checker's work goes to another vendor?" | "Yes, merge PR 403 on green" (tapped option) | 2026-12-09 22:27 America/New_York (2026-12-10 03:27 UTC) | Ben's tap on that card in the project thread | Recorded by the agent; not the maintainer's signature or initials |
 
 - Rollback: revert; checks wait for the chosen checker's reset again.
 - Monitoring: the next card whose checker is used up shows the switch line.

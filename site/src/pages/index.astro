@@ -50,7 +50,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
           ? <a class="pill" href={download.page}><b>{download.version}</b>Pre-alpha Mac app</a>
           : <p class="eyebrow">Free · Open source · For Mac</p>}
         <h1>Your coding agents, <span class="dim">at one table.</span></h1>
-        <p class="lede">One agent builds. A different one checks. You step in only where you choose.</p>
+        <p class="lede"><b>Build fast. Audit slow.</b> Your agents work at full speed, another company's agent checks every change blind, and each change you accept leaves a receipt anyone can verify.</p>
         <div class="actions">
           <a class="btn btn-primary" href={download.primary}><Fragment set:html={apple} />Download for Mac</a>
           <a class="link" href={facts.repo}>View on GitHub</a>
@@ -71,9 +71,40 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
   <div class="walk" id="walk">
     <div class="spine" aria-hidden="true"><i></i></div>
 
+    <section class="area" aria-labelledby="value-title">
+      <div class="wrap">
+        <p class="tag"><b>Area 01</b> What you get</p>
+        <h2 id="value-title">Fast agents. Work that holds up.</h2>
+        <p class="plain">A neutral referee for whichever AI you use. The proof builds itself while you work, with no extra clicks.</p>
+        <div class="value">
+          <div class="v">
+            <span class="v-n">01</span>
+            <h3>A second opinion from another company</h3>
+            <p>Claude's change is checked by Codex, or the other way round. The checker judges the diff and the tests alone, so one model's blind spot meets a different model.</p>
+          </div>
+          <div class="v">
+            <span class="v-n">02</span>
+            <h3>Idea in, draft pull request out</h3>
+            <p>Type one line. It becomes a plan, a build, a blind check and a draft PR, and it stops for you only where your project says.</p>
+          </div>
+          <div class="v">
+            <span class="v-n">03</span>
+            <h3>A receipt for every accepted change</h3>
+            <p>Who built it, who checked it, which tests ran and who signed, sealed in a receipt anyone can verify offline with <code>pnpm cr verify</code>.</p>
+          </div>
+          <div class="v">
+            <span class="v-n">04</span>
+            <h3>Any vendor, one control room</h3>
+            <p>Claude, OpenAI, Google and xAI agents under one set of rules, on your own machine, with the subscriptions you already pay for.</p>
+          </div>
+        </div>
+        <p class="small note"><b class="coming">Coming</b> A governance control room: a control matrix, flight recorder and AI bill of materials for each change, in the app and the terminal.</p>
+      </div>
+    </section>
+
     <section class="area" aria-labelledby="board-title">
       <div class="wrap">
-        <p class="tag"><b>Area 01</b> Control room</p>
+        <p class="tag"><b>Area 02</b> Control room</p>
         <h2 id="board-title">Work moves on its own.</h2>
         <p class="plain">Amber means it needs you. Everything else keeps going.</p>
         <figure class="console">
@@ -105,7 +136,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
 
     <section class="area" aria-labelledby="loop-title">
       <div class="wrap">
-        <p class="tag"><b>Area 02</b> Process line</p>
+        <p class="tag"><b>Area 03</b> Process line</p>
         <h2 id="loop-title">No agent grades its own homework.</h2>
         <div class="pid">
           <div class="pipe" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -122,7 +153,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
 
     <section class="area" aria-labelledby="seats-title">
       <div class="wrap">
-        <p class="tag"><b>Area 03</b> The council</p>
+        <p class="tag"><b>Area 04</b> The council</p>
         <h2 id="seats-title">Bring the agents you already pay for.</h2>
         <p class="plain">It drives the agents already signed in on your Mac, on the subscriptions you already have.</p>
         <div class="desk">
@@ -145,7 +176,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
 
     <section class="area" aria-labelledby="why-title">
       <div class="wrap">
-        <p class="tag"><b>Area 04</b> Annunciator</p>
+        <p class="tag"><b>Area 05</b> Annunciator</p>
         <h2 id="why-title">Why one brief and a separate check.</h2>
         <p class="plain">From published studies. Control Rod's own benchmark is built, and its first results are next.</p>
         <div class="annun">
@@ -171,9 +202,13 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
     <section class="area" aria-labelledby="method-title">
       <div class="wrap split">
         <div>
-          <p class="tag"><b>Area 05</b> The core</p>
-          <h2 id="method-title">Nuclear-grade context engineering.</h2>
-          <p class="plain">Seven habits from how nuclear plants handle risk, written for agents. Light by default. Nuclear when it matters.</p>
+          <p class="tag"><b>Area 06</b> The core</p>
+          <h2 id="method-title">Rigor you can dial in.</h2>
+          <p class="plain">Seven habits from how nuclear plants handle risk, written for agents. Each rod is one habit.</p>
+          <dl class="modes">
+            <div><dt>Light</dt><dd>A short brief: the task and your repo's rules. Routine fixes move fast and cheap.</dd></div>
+            <div><dt>Nuclear</dt><dd>The agent states its assumptions, matches care to the stakes, backs every claim with a test or review, checks before risky commands, and names what's still open. You get a change you can defend.</dd></div>
+          </dl>
           <div class="actions"><a class="btn btn-quiet" href={href("method/")}>Read the method</a></div>
         </div>
         <Reactor id="core-home" />

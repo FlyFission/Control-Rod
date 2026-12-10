@@ -10,7 +10,7 @@ Control Rod seats several coding agents at one table and gives each a job.
 - **Author** builds the change, in its own copy of your repo.
 - **Checker** reviews it. By default the checker comes from a **different company** than the author, so a model never grades its own work. You can override that in writing if you only have one company's agents.
 
-The checker sees the change and the test results. It does not see the author's reasoning or self-justification, so it can't be talked into agreeing.
+The checker sees only the change and the test results, so it judges the work on its own merits.
 
 ## Who can sit where
 
@@ -29,8 +29,8 @@ Each board column has an agent picker at the top. Cards follow it. To use a diff
 
 ## When an agent is missing
 
-If the author agent is signed out or not installed, the next eligible agent in your lineup takes the seat. The card says so plainly, and by default it stops before merge so you can look.
+If the author agent is signed out or missing, the next eligible agent in your lineup takes the seat. The card says so plainly, and by default it stops before merge so you can look.
 
-Checkers never switch. A checker swap could be used to shop for a pass, so a missing checker waits for you instead.
+Checkers stay fixed, so a pass comes from the checker you chose. A missing checker waits for you.
 
 If you only have one company's agent, you can still run cards by signing a written override that says so.

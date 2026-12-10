@@ -39,7 +39,7 @@ const ogImage = new URL(href("og.jpg"), Astro.site);
           Control Rod
         </a>
         <nav class="nav-links" aria-label="Main">
-          <a href={href("method/")} aria-current={current === "method" ? "page" : undefined}>The method</a>
+          <a class="method-link" href={href("method/")} aria-current={current === "method" ? "page" : undefined}>The method</a>
           <a class="hide-xs" href={href("docs/install/")}>Docs</a>
           <a class="gh hide-sm" href={facts.repo} aria-label={starLabel ? `GitHub, ${starLabel} stars` : "Star on GitHub"}><Fragment set:html={star} />{starLabel ?? "Star"}</a>
           <a class="btn btn-primary" href={download.primary}>Download</a>

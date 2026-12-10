@@ -303,8 +303,8 @@ html[data-state="scram"] .walk .on .tag::before { border-color: var(--trip); box
 .tag.center { justify-content: center; }
 
 /* Areas fade up once; nothing moves for people who ask for less motion. */
-.area > .wrap > *:not(script) { opacity: 0; transform: translateY(14px); transition: opacity .7s ease, transform .7s cubic-bezier(.2,.8,.2,1); }
-.area.on > .wrap > * { opacity: 1; transform: none; }
+.js .area > .wrap > *:not(script) { opacity: 0; transform: translateY(14px); transition: opacity .7s ease, transform .7s cubic-bezier(.2,.8,.2,1); }
+.js .area.on > .wrap > * { opacity: 1; transform: none; }
 .area.on > .wrap > *:nth-child(2) { transition-delay: .06s; }
 .area.on > .wrap > *:nth-child(3) { transition-delay: .12s; }
 .area.on > .wrap > *:nth-child(n+4) { transition-delay: .18s; }
@@ -358,7 +358,8 @@ html[data-state="scram"] .leds i:first-child { background: var(--trip); box-shad
 .card[data-col="done"] .who s { color: var(--done); }
 .card.moved { animation: arrive .5s cubic-bezier(.2,.8,.2,1); }
 @keyframes arrive { from { transform: translateY(-8px) scale(.97); box-shadow: inset 0 0 0 1px var(--accent), 0 0 30px -6px #00f2ffaa; } }
-html[data-state="scram"] .card { filter: grayscale(1); opacity: .45; }
+html[data-state="scram"] .card { filter: grayscale(1); opacity: .8; }
+html[data-state="scram"] .card .t { color: var(--text-2); }
 html[data-state="scram"] .card .who s::before { animation: none; background: var(--trip); }
 .console .caption { padding: 0 .4rem; margin-top: .9rem; }
 @media (max-width: 760px) {
@@ -388,8 +389,8 @@ html[data-state="scram"] .card .who s::before { animation: none; background: var
 .pipe i:nth-child(3) { animation-delay: 3s; }
 @keyframes flow { from { left: -3rem; } to { left: 100%; } }
 html[data-state="scram"] .pipe i { animation-play-state: paused; background: linear-gradient(90deg, transparent, var(--trip)); box-shadow: none; }
-.wall { position: absolute; top: -1rem; bottom: -1rem; left: calc(50% - .1rem); width: 0; border-left: 2px dashed #ffffff30; }
-.wall span { position: absolute; top: -1.4rem; left: 50%; transform: translateX(-50%); white-space: nowrap; font: 500 .62rem var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); background: var(--ground); padding: 0 .4rem; }
+.wall { position: absolute; top: -1rem; bottom: -1rem; left: calc(50% - .1rem); width: 0; border-left: 2px dashed #ffb02088; }
+.wall span { position: absolute; top: -1.6rem; left: 50%; transform: translateX(-50%); white-space: nowrap; font: 600 .75rem var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); background: var(--ground); padding: 0 .4rem; }
 @media (max-width: 900px) {
   .pid ol { grid-template-columns: 1fr 1fr; row-gap: 2.5rem; }
   .pipe, .wall { display: none; }
@@ -421,7 +422,7 @@ html[data-state="scram"] .station .screen img { filter: grayscale(1) brightness(
 @media (max-width: 520px) { .desk { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* ---------- Area 04: research on an annunciator panel ---------- */
-.annun { margin-top: 3rem; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 10px; border-radius: 14px; background: #0b1119; box-shadow: 0 0 0 1px var(--rule-hi), inset 0 0 0 4px #05080d; }
+.annun { margin-top: 3rem; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 10px; border-radius: 14px; background: #0b1119; box-shadow: 0 0 0 1px var(--rule-hi), inset 0 0 0 4px #05080d; }
 .tile { position: relative; padding: 1.3rem 1.2rem 1.1rem; border-radius: 6px; background: #101820; box-shadow: inset 0 0 0 1px #ffffff12; display: flex; flex-direction: column; min-height: 15rem; }
 .tile .big { font: 600 clamp(2rem, 3.4vw, 2.9rem)/1 var(--mono); letter-spacing: -.03em; }
 .tile .big small { font-size: .45em; letter-spacing: 0; opacity: .7; }
@@ -437,7 +438,7 @@ html[data-state="scram"] .station .screen img { filter: grayscale(1) brightness(
 .on .tile.lit:nth-child(2) { transition-delay: .25s; }
 .on .tile.lit:nth-child(3) { transition-delay: .5s; }
 html[data-state="scram"] .on .tile.lit { background: radial-gradient(ellipse at 50% 30%, #4a1114, #22080a 80%); box-shadow: inset 0 0 0 1px #ff5a5a66, 0 0 30px -10px #ff5a5a66; }
-@media (max-width: 900px) { .annun { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 900px) { .annun { grid-template-columns: 1fr; } .tile { min-height: 0; } }
 @media (max-width: 520px) { .annun { grid-template-columns: 1fr; } .tile { min-height: 0; } }
 
 /* ---------- Area 05: the core, with seven rods and a Light/Nuclear switch ---------- */
@@ -455,7 +456,8 @@ html[data-state="scram"] .on .tile.lit { background: radial-gradient(ellipse at 
 .fuel i { border-radius: 3px; background: linear-gradient(180deg, #00f2ff, #0a8b99); opacity: .55; box-shadow: 0 0 16px #00f2ff66; animation: cherenkov 3.5s ease-in-out infinite; }
 .fuel i:nth-child(3n) { animation-delay: .8s; } .fuel i:nth-child(5n) { animation-delay: 1.7s; } .fuel i:nth-child(7n) { animation-delay: 2.3s; }
 @keyframes cherenkov { 50% { opacity: .9; } }
-.reactor[data-mode="nuclear"] .fuel i { opacity: .28; animation-duration: 6s; }
+.reactor[data-mode="light"] .fuel i { opacity: .2; animation: none; box-shadow: none; }
+.reactor[data-mode="nuclear"] .fuel i { opacity: .6; }
 .rods { position: absolute; inset: 1rem 8% 1rem; display: grid; grid-template-columns: repeat(7, 1fr); gap: 6%; }
 .rod { display: flex; flex-direction: column; align-items: center; gap: .6rem; min-width: 0; }
 .shaft { flex: 1; width: 34%; min-width: 10px; position: relative; }
@@ -463,8 +465,8 @@ html[data-state="scram"] .on .tile.lit { background: radial-gradient(ellipse at 
 .reactor[data-mode="nuclear"] .shaft i { height: 78%; }
 html[data-state="scram"] .shaft i { height: 100% !important; transition-duration: .35s; transition-delay: 0s; box-shadow: 0 2px 0 var(--trip), 0 6px 18px #ff5a5a55; }
 html[data-state="scram"] .fuel i { opacity: .12; animation: none; }
-.rod span { font: 500 .64rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
-@media (max-width: 620px) { .reactor { height: 17rem; } .rod span { font-size: .5rem; letter-spacing: 0; } }
+.rod span { font: 500 .72rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+@media (max-width: 620px) { .reactor { height: 18rem; } .rod span { font-size: .58rem; letter-spacing: 0; writing-mode: vertical-rl; transform: rotate(180deg); } .rods { bottom: .5rem; } }
 
 /* ---------- Closing: start-up checklist over the plant ---------- */
 .walk .closing { text-align: center; border-bottom: 0; }
@@ -476,9 +478,6 @@ html[data-state="scram"] .fuel i { opacity: .12; animation: none; }
 .checklist a { color: var(--text); text-decoration: none; }
 .checklist a:hover { color: var(--accent); }
 .checklist .lamp { width: .55rem; height: .55rem; border-radius: 50%; background: #2a3a4d; transition: background .3s, box-shadow .3s; }
-.closing.on .checklist li:nth-child(1) .lamp { background: var(--done); box-shadow: 0 0 10px var(--done); transition-delay: .3s; }
-.closing.on .checklist li:nth-child(2) .lamp { background: var(--done); box-shadow: 0 0 10px var(--done); transition-delay: .7s; }
-.closing.on .checklist li:nth-child(3) .lamp { background: var(--done); box-shadow: 0 0 10px var(--done); transition-delay: 1.1s; }
 
 @media (max-width: 720px) {
   .walk .wrap { padding-left: 2rem; }
@@ -495,3 +494,21 @@ html.paused *, html.paused *::before, html.paused *::after { animation-play-stat
 /* Grok and OpenCode marks draw in currentColor, which is black inside an <img>. */
 img[src$="grok.svg"], img[src$="opencode.svg"] { filter: invert(1) brightness(.92) !important; }
 html[data-state="scram"] img[src$="grok.svg"], html[data-state="scram"] img[src$="opencode.svg"] { filter: invert(1) brightness(.45) !important; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* Phone: one column board, the blind wall still shows, SCRAM sits tight under the CTA. */
+@media (max-width: 560px) {
+  .board { grid-template-columns: 1fr; }
+  .col-body:empty { display: none; }
+}
+@media (max-width: 900px) {
+  .pid li.blind { padding-top: 1.6rem; border-top: 2px dashed #ffffff30; }
+  .pid li.blind::before { content: "Blind wall"; position: absolute; top: -.7rem; left: 0; padding-right: .5rem; background: var(--ground); font: 500 .7rem var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .scram { margin: 0 1.5rem 2.5rem; }
+  .plant { opacity: .8; }
+}
+@media (max-width: 440px) {
+  .nav-links a.gh.hide-sm { display: inline-flex; }
+  .nav-links a.method-link { display: none; }
+}

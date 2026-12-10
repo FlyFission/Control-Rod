@@ -2913,6 +2913,57 @@ select {
   border: 0;
   accent-color: var(--accent);
 }
+/* Plain blockquotes get a subtle left rule. */
+.file-markdown blockquote {
+  margin: 10px 0;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--line-2);
+  color: var(--text-2);
+  max-width: var(--measure);
+}
+/* GitHub alert callouts */
+.file-markdown .md-alert {
+  margin: 10px 0;
+  padding: 10px 14px;
+  border-left: 3px solid;
+  border-radius: 0 6px 6px 0;
+  background: var(--surface);
+  max-width: var(--measure);
+}
+.file-markdown .md-alert > p:last-child {
+  margin-bottom: 0;
+}
+.file-markdown .md-alert-title {
+  font-weight: 600;
+  font-size: var(--fs-small);
+  margin: 0 0 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.file-markdown .md-alert-note {
+  border-color: var(--kind-code);
+}
+.file-markdown .md-alert-note .md-alert-title {
+  color: var(--kind-code);
+}
+.file-markdown .md-alert-tip {
+  border-color: var(--done);
+}
+.file-markdown .md-alert-tip .md-alert-title {
+  color: var(--done);
+}
+.file-markdown .md-alert-warning {
+  border-color: var(--needs);
+}
+.file-markdown .md-alert-warning .md-alert-title {
+  color: var(--needs);
+}
+.file-markdown .md-alert-caution {
+  border-color: var(--stuck);
+}
+.file-markdown .md-alert-caution .md-alert-title {
+  color: var(--stuck);
+}
 .csv-view td.num,
 .csv-view th.num {
   text-align: right;

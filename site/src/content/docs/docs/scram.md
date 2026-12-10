@@ -15,4 +15,4 @@ The Plant view turns red and the board locks, so it's obvious work is stopped.
 
 ## Starting again
 
-Restarting is a separate, signed step, so nothing restarts by accident. You review the stopped runs first, then restart the scope.
+Restarting is its own signed step. You review the stopped runs first, then restart the scope.

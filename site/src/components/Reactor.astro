@@ -1,0 +1,194 @@
+---
+/**
+ * A PWR in cutaway: control rod drive mechanisms (CRDMs) stand on the closure head, a drive rod
+ * runs down each guide tube to a rod cluster control assembly (RCCA), and the RCCA's rodlets drop
+ * into the fuel assembly below. One cluster per Core 7 habit. The core water glows with Cherenkov
+ * light, which dims as the rods go in. Light leaves the rods mostly withdrawn, Nuclear drives them
+ * deep, and the page's SCRAM drops them all.
+ *
+ * The token readout comes from the measured budgets (facts.json), never a typed number.
+ */
+import { facts } from "../lib/site";
+import { core7 } from "../lib/core7";
+
+interface Props { id: string }
+const { id } = Astro.props;
+const b = facts.method.briefs;
+const fmt = (n: number) => n.toLocaleString("en-US");
+
+// Geometry, in viewBox units.
+const W = 600;
+const N = core7.length;
+const AW = 42, GAP = 6;                       // fuel assembly width and gap
+const coreW = N * AW + (N - 1) * GAP;
+const x0 = (W - coreW) / 2;
+const cx = (i: number) => x0 + i * (AW + GAP) + AW / 2;
+const coreTop = 474, coreH = 168;             // active fuel
+const rodLen = coreH - 8;                     // rodlet length
+const travel = coreH - 4;                     // rod travel from fully out to fully in
+const spiderOut = coreTop - rodLen - 8;       // fully withdrawn: rodlets wait in the guide tubes above the core
+const vesselL = 96, vesselR = W - 96, wall = 16;
+const flangeY = 262, bodyBottom = 676;
+// Light: mostly withdrawn, a little staggered. Nuclear: driven deep, in banks.
+const light = [0.14, 0.08, 0.18, 0.1, 0.16, 0.06, 0.12];
+const nuclear = [0.74, 0.62, 0.8, 0.68, 0.78, 0.58, 0.7];
+---
+<figure class="reactor-fig" id={id} data-mode="light">
+  <svg class="pwr" viewBox={`0 0 ${W} 800`} role="img" aria-labelledby={`${id}-title`}>
+    <title id={`${id}-title`}>Cutaway of a pressurized water reactor. Seven control rod clusters, one per habit, drive down into the fuel; the core water glows blue.</title>
+    <defs>
+      <pattern id={`${id}-hatch`} width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="7" height="7" fill="#1a2533" /><line x1="0" y1="0" x2="0" y2="7" stroke="#2f4258" stroke-width="2" />
+      </pattern>
+      <linearGradient id={`${id}-water`} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#03121d" /><stop offset=".55" stop-color="#05253a" /><stop offset="1" stop-color="#031827" />
+      </linearGradient>
+      <radialGradient id={`${id}-cherenkov`} cx="50%" cy="55%" r="55%">
+        <stop offset="0" stop-color="#bfe8ff" stop-opacity=".95" />
+        <stop offset=".25" stop-color="#5fb4ff" stop-opacity=".8" />
+        <stop offset=".6" stop-color="#2a5cff" stop-opacity=".35" />
+        <stop offset="1" stop-color="#1a2cff" stop-opacity="0" />
+      </radialGradient>
+      <linearGradient id={`${id}-fuel`} x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#3a6d8c" /><stop offset=".5" stop-color="#9ed8f0" /><stop offset="1" stop-color="#3a6d8c" />
+      </linearGradient>
+      <linearGradient id={`${id}-steel`} x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#4b5d72" /><stop offset=".45" stop-color="#c3d1e0" /><stop offset="1" stop-color="#5b6f86" />
+      </linearGradient>
+      <filter id={`${id}-blur`} x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14" /></filter>
+      <filter id={`${id}-soft`} x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3" /></filter>
+      <clipPath id={`${id}-inside`}>
+        <path d={`M${vesselL + wall} ${flangeY - 2} V${bodyBottom} A${(vesselR - vesselL) / 2 - wall} 80 0 0 0 ${vesselR - wall} ${bodyBottom} V${flangeY - 2} Z`} />
+      </clipPath>
+    </defs>
+
+    <!-- Habit tags above each drive mechanism -->
+    <g class="tags">
+      {core7.map((c, i) => (
+        <text x={cx(i)} y="26" text-anchor="middle">{c.short}</text>
+      ))}
+    </g>
+
+    <!-- CRDM housings on the closure head: pressure housing, latch housing, rod position coils -->
+    <g class="crdm">
+      {core7.map((_, i) => (
+        <g>
+          <rect x={cx(i) - 6} y="40" width="12" height="190" rx="2" fill={`url(#${id}-steel)`} opacity=".55" />
+          <rect x={cx(i) - 10} y="58" width="20" height="54" rx="3" fill="#1a2533" stroke="#4b5d72" />
+          {[0, 1, 2, 3, 4].map((k) => <line x1={cx(i) - 9} x2={cx(i) + 9} y1={64 + k * 10} y2={64 + k * 10} stroke="#2f4258" stroke-width="3" />)}
+          <rect x={cx(i) - 8} y="130" width="16" height="22" rx="2" fill="#141e2a" stroke="#3b4b5e" />
+          <circle class="crdm-lamp" cx={cx(i)} cy="141" r="2.6" />
+        </g>
+      ))}
+    </g>
+
+    <!-- Closure head (dome) and flange, drawn cut, with studs -->
+    <path class="cut" d={`M${vesselL - 8} ${flangeY} Q${W / 2} ${flangeY - 130} ${vesselR + 8} ${flangeY} Z`} fill={`url(#${id}-hatch)`} />
+    <path d={`M${vesselL + 8} ${flangeY} Q${W / 2} ${flangeY - 104} ${vesselR - 8} ${flangeY} Z`} fill="#081521" />
+    <rect x={vesselL - 18} y={flangeY} width={vesselR - vesselL + 36} height="18" fill={`url(#${id}-hatch)`} stroke="#3b4b5e" />
+    {[0, 1, 2, 3, 4, 5].map((k) => <rect x={vesselL - 12 + k * ((vesselR - vesselL + 24) / 5) - 3} y={flangeY - 10} width="6" height="34" fill="#5b6f86" />)}
+
+    <!-- Vessel body and bottom head, cut -->
+    <path class="cut" d={`M${vesselL} ${flangeY + 18} V${bodyBottom} A${(vesselR - vesselL) / 2} 96 0 0 0 ${vesselR} ${bodyBottom} V${flangeY + 18} Z`} fill={`url(#${id}-hatch)`} />
+    <path d={`M${vesselL + wall} ${flangeY + 18} V${bodyBottom} A${(vesselR - vesselL) / 2 - wall} 80 0 0 0 ${vesselR - wall} ${bodyBottom} V${flangeY + 18} Z`} fill={`url(#${id}-water)`} />
+    <!-- Inlet and outlet nozzles -->
+    <rect x={vesselL - 46} y="306" width="46" height="34" fill={`url(#${id}-hatch)`} stroke="#3b4b5e" />
+    <rect x={vesselR} y="306" width="46" height="34" fill={`url(#${id}-hatch)`} stroke="#3b4b5e" />
+    <rect x={vesselL - 46} y="313" width="46" height="20" fill="#05253a" />
+    <rect x={vesselR} y="313" width="46" height="20" fill="#05253a" />
+
+    <g clip-path={`url(#${id}-inside)`}>
+      <!-- Cherenkov glow: brightest around the fuel, dims as rods go in -->
+      <g class="cherenkov">
+        <ellipse cx={W / 2} cy={coreTop + coreH / 2} rx={coreW * 0.85} ry={coreH * 1.05} fill={`url(#${id}-cherenkov)`} filter={`url(#${id}-blur)`} />
+        <rect class="shimmer" x={x0 - 10} y={coreTop - 30} width={coreW + 20} height={coreH + 60} fill={`url(#${id}-cherenkov)`} filter={`url(#${id}-blur)`} opacity=".6" />
+      </g>
+
+      <!-- Core barrel -->
+      <rect x={x0 - 20} y={flangeY + 22} width={coreW + 40} height={bodyBottom - flangeY - 8} fill="none" stroke="#3b4b5e" stroke-width="5" />
+      <!-- Upper internals: guide tubes from the upper support plate to the upper core plate -->
+      <rect x={x0 - 20} y={flangeY + 30} width={coreW + 40} height="10" fill="#2a3a4d" />
+      {core7.map((_, i) => (
+        <rect x={cx(i) - 7} y={flangeY + 40} width="14" height={coreTop - flangeY - 52} fill="none" stroke="#2f4258" stroke-width="2" />
+      ))}
+      <rect x={x0 - 20} y={coreTop - 12} width={coreW + 40} height="7" fill="#2a3a4d" />
+
+      <!-- Fuel assemblies: nozzles, grids and fuel rods -->
+      {core7.map((_, i) => {
+        const x = cx(i) - AW / 2;
+        return (
+          <g class="fa">
+            <rect x={x} y={coreTop - 4} width={AW} height="8" fill="#4b5d72" />
+            <rect x={x} y={coreTop + 4} width={AW} height={coreH - 8} fill={`url(#${id}-fuel)`} opacity=".55" />
+            {[0, 1, 2, 3, 4, 5, 6].map((k) => <line x1={x + 4 + k * ((AW - 8) / 6)} x2={x + 4 + k * ((AW - 8) / 6)} y1={coreTop + 4} y2={coreTop + coreH - 4} stroke="#cfefff" stroke-width="1.4" opacity=".55" />)}
+            {[0, 1, 2, 3].map((k) => <rect x={x - 1} y={coreTop + 18 + k * 42} width={AW + 2} height="5" fill="#8ea2b8" opacity=".8" />)}
+            <rect x={x} y={coreTop + coreH - 4} width={AW} height="10" fill="#4b5d72" />
+          </g>
+        );
+      })}
+      <rect x={x0 - 20} y={coreTop + coreH + 6} width={coreW + 40} height="8" fill="#2a3a4d" />
+
+      <!-- Rod cluster control assemblies: drive rod, spider, rodlets -->
+      {core7.map((_, i) => (
+        <g class="rcca" style={`--i:${i}; --light:${light[i]}; --nuclear:${nuclear[i]}; --travel:${travel}px`}>
+          <rect x={cx(i) - 2} y={spiderOut - 420} width="4" height="420" fill={`url(#${id}-steel)`} />
+          <rect x={cx(i) - 6} y={spiderOut - 6} width="12" height="8" rx="2" fill="#c3d1e0" />
+          <line x1={cx(i) - 15} x2={cx(i) + 15} y1={spiderOut} y2={spiderOut} stroke="#c3d1e0" stroke-width="3" />
+          {[-15, -5, 5, 15].map((dx) => (
+            <rect class="rodlet" x={cx(i) + dx - 1.6} y={spiderOut} width="3.2" height={rodLen} rx="1.6" />
+          ))}
+        </g>
+      ))}
+    </g>
+
+    <!-- Callouts, the way a drawing labels a section -->
+    <g class="callouts">
+      <line x1={cx(N - 1) + 10} y1="84" x2="560" y2="84" /><text x="562" y="80" text-anchor="end">CRDM</text>
+      <line x1={vesselR - 6} y1="216" x2="560" y2="200" /><text x="562" y="196" text-anchor="end">Closure head</text>
+      <line x1={cx(N - 1) + 15} y1={coreTop + 40} x2="560" y2={coreTop + 10} /><text x="562" y={coreTop + 6} text-anchor="end">RCCA</text>
+      <line x1={cx(N - 1)} y1={coreTop + 150} x2="560" y2={coreTop + 150} /><text x="562" y={coreTop + 146} text-anchor="end">Fuel</text>
+      <line x1={vesselL + 4} y1="560" x2="40" y2="580" /><text x="38" y="598">Vessel</text>
+      <line x1={vesselL - 30} y1="323" x2="40" y2="370" /><text x="38" y="388">Inlet</text>
+    </g>
+
+    <text class="readout" x={W / 2} y="790" text-anchor="middle"><tspan class="ins">Rods 13% in</tspan></text>
+  </svg>
+
+  <figcaption class="reactor-controls">
+    <div class="mode" role="group" aria-label="Context mode">
+      <button type="button" data-mode="light" aria-pressed="true">Light</button>
+      <button type="button" data-mode="nuclear" aria-pressed="false">Nuclear</button>
+    </div>
+    <p class="readout-line" data-mode="light" aria-live="polite">
+      <span data-show="light">Light brief: up to <b>{fmt(b.lightMax)}</b> tokens</span>
+      <span data-show="nuclear">Nuclear brief: <b>{fmt(b.nuclearMin)}–{fmt(b.nuclearMax)}</b> tokens</span>
+    </p>
+    <p class="small">Measured on sample author briefs. Each rod is one habit; Nuclear drives them in.</p>
+  </figcaption>
+</figure>
+
+<script>
+  // Each reactor on the page: the switch sets the rods, the readout follows, SCRAM drops them all.
+  const avg = (a: number[]) => a.reduce((s, x) => s + x, 0) / a.length;
+  document.querySelectorAll<HTMLElement>(".reactor-fig").forEach((fig) => {
+    const rods = [...fig.querySelectorAll<SVGGElement>(".rcca")];
+    const ins = fig.querySelector(".ins")!;
+    const line = fig.querySelector<HTMLElement>(".readout-line")!;
+    const update = () => {
+      const scram = document.documentElement.dataset.state === "scram";
+      const mode = fig.dataset.mode as "light" | "nuclear";
+      const levels = rods.map((r) => (scram ? 1 : parseFloat(getComputedStyle(r).getPropertyValue(`--${mode}`))));
+      const a = avg(levels);
+      fig.style.setProperty("--glow", String(Math.max(0.06, 1 - a * 1.05)));
+      ins.textContent = scram ? "SCRAM: all rods in" : `Rods ${Math.round(a * 100)}% in`;
+    };
+    fig.querySelectorAll<HTMLButtonElement>(".mode button").forEach((b) => b.addEventListener("click", () => {
+      fig.dataset.mode = b.dataset.mode!;
+      line.dataset.mode = b.dataset.mode!;
+      fig.querySelectorAll(".mode button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      update();
+    }));
+    new MutationObserver(update).observe(document.documentElement, { attributes: true, attributeFilter: ["data-state"] });
+    update();
+  });
+</script>

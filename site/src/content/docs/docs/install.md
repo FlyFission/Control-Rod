@@ -16,7 +16,7 @@ Open the `.dmg` and drag Control Rod into Applications.
 
 ## 2. Open it the first time
 
-Release builds are not notarized by Apple yet, so macOS asks once:
+macOS asks once before the first open:
 
 1. Open Control Rod. macOS says it can't check it. Press **Done**.
 2. Open **System Settings**, then **Privacy & Security**.
@@ -30,7 +30,7 @@ Each release has a `SHA256SUMS` file. In Terminal, run `shasum -a 256 ~/Download
 
 ## 3. Sign in your agents
 
-Control Rod uses the coding agents already signed in on your Mac. It never asks for API keys and never reads your login tokens.
+Control Rod uses the coding agents already signed in on your Mac. It runs them with the sign-ins they already have.
 
 You need at least one, and two from different companies so one can check the other:
 
@@ -44,7 +44,7 @@ You need at least one, and two from different companies so one can check the oth
 
 ## 4. Type your name and start
 
-The first screen is **Set up Control Rod**. Type your name and press **Start**. There's no password, and passkeys are off by default. Your workspace data stays in `~/.controlrod` on your Mac.
+The first screen is **Set up Control Rod**. Type your name and press **Start**. That's all it takes. Passkeys are optional. Your workspace data stays in `~/.controlrod` on your Mac.
 
 ### Add a passkey when you want one
 

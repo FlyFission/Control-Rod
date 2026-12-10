@@ -384,8 +384,8 @@ describe("custom packs & upstream repo URL import", () => {
   it("flags stage-canvas Nuclear removals (with zero false positives on unmodified presets) and syncs stage blocks on auto-update", () => {
     const catalog = buildCatalog(REPO_ROOT);
     const spec = buildPresetSpec("superpowers", "nuclear", catalog);
-    // Unmodified Nuclear preset must produce zero warnings
-    expect(validateWorkflowSpec(spec).warnings).toEqual([]);
+    // Unmodified Nuclear preset must produce no warnings beyond the helper-script notes on its own skills
+    expect(validateWorkflowSpec(spec).warnings.filter((w) => w.code !== "skill_need_unmet")).toEqual([]);
     // Remove a nuclear-grade skill directly from stages without touching nuclearLane.skills
     for (const st of spec.stages) {
       st.skills = st.skills.filter((b) => !(b.packId === "nuclear-grade" && b.skill === "proving-claims"));
@@ -516,28 +516,64 @@ describe("skill conflicts (packs/workflows/skill-jobs.json)", () => {
     check.skills.push({ id: "c1", packId: "cloudflare-security-audit-skill", skill: "security-audit" });
     const result = validateWorkflowSpec(spec, council);
     expect(result.errors.filter((e) => e.code === "skill_job_conflict")).toEqual([]);
-    const needs = result.warnings.filter((w) => w.code === "skill_need_unmet");
-    expect(needs).toHaveLength(1);
-    expect(needs[0]?.blockId).toBe("c1");
+    // Only the added blocks matter here; the preset's own helper-script warnings are checked below.
+    const needs = result.warnings.filter((w) => w.code === "skill_need_unmet" && ["a1", "c1"].includes(w.blockId ?? ""));
+    expect(needs.map((w) => w.blockId)).toEqual(["c1"]);
     expect(needs[0]?.message).toMatch(/sub-agents/);
   });
 
-  it("warns that add-on skills point at helper scripts the pack does not ship", () => {
-    const spec = buildPresetSpec("superpowers", "light", buildCatalog(REPO_ROOT));
-    const author = spec.stages.find((s) => s.id === "author")!;
-    const flagged: [string, string, string][] = [
-      ["addyosmani-agent-skills", "idea-refine", "idea-refine.sh"],
-      ["addyosmani-agent-skills", "accessibility-engineering", "audit-a11y.sh"],
-      ["addyosmani-agent-skills", "constraint-driven-development", "quality-gate.mjs"],
-      ["cloudflare-security-audit-skill", "security-audit", "validate-findings.cjs"],
+  it("warns that skills point at helper scripts the pack does not ship", () => {
+    const flagged: [preset: "superpowers" | "pocock", packId: string, skill: string, script: string][] = [
+      ["superpowers", "addyosmani-agent-skills", "idea-refine", "idea-refine.sh"],
+      ["superpowers", "addyosmani-agent-skills", "accessibility-engineering", "audit-a11y.sh"],
+      ["superpowers", "addyosmani-agent-skills", "constraint-driven-development", "quality-gate.mjs"],
+      ["superpowers", "cloudflare-security-audit-skill", "security-audit", "validate-findings.cjs"],
+      ["superpowers", "superpowers", "brainstorming", "start-server.sh"],
+      ["superpowers", "superpowers", "subagent-driven-development", "review-package"],
+      ["superpowers", "superpowers", "executing-plans", "task-start"],
+      ["superpowers", "superpowers", "systematic-debugging", "find-polluter.sh"],
+      ["pocock", "pocock", "diagnosing-bugs", "hitl-loop.template.sh"],
+      ["pocock", "pocock", "wizard", "template.sh"],
     ];
-    flagged.forEach(([packId, skill], i) => author.skills.push({ id: `n${i}`, packId, skill }));
-    const warnings = validateWorkflowSpec(spec, council).warnings.filter((w) => w.code === "skill_need_unmet");
-    flagged.forEach(([, , script], i) => {
-      const w = warnings.find((x) => x.blockId === `n${i}`);
-      expect(w?.message, script).toMatch(/does not ship/);
-      expect(w?.message, script).toContain(script);
-    });
+    for (const preset of ["superpowers", "pocock"] as const) {
+      const spec = buildPresetSpec(preset, "light", buildCatalog(REPO_ROOT));
+      const author = spec.stages.find((s) => s.id === "author")!;
+      const mine = flagged.map((f, i) => ({ f, i })).filter(({ f }) => f[0] === preset);
+      mine.forEach(({ f: [, packId, skill], i }) => author.skills.push({ id: `n${i}`, packId, skill }));
+      const warnings = validateWorkflowSpec(spec, council).warnings.filter((w) => w.code === "skill_need_unmet");
+      for (const { f: [, , skill, script] } of mine) {
+        // One warning per skill, on its first block, so a skill the preset already places is matched by its text.
+        const w = warnings.find((x) => x.message.includes(script));
+        expect(w, `${skill} warns`).toBeDefined();
+        expect(w?.message, script).toMatch(/does not ship/);
+        expect(w?.message, script).toContain(script);
+      }
+    }
+  });
+
+  it("flags every skill whose Markdown names a helper script, and leaves the examples alone", () => {
+    const table = JSON.parse(readFileSync(join(REPO_ROOT, "packs/workflows/skill-jobs.json"), "utf8")) as {
+      packs: Record<string, { skills: Record<string, { needs?: string[]; note?: string }> }>;
+    };
+    const flaggedSkills = (pack: string) =>
+      Object.entries(table.packs[pack]!.skills)
+        .filter(([, e]) => e.needs?.includes("scripts-not-shipped"))
+        .map(([skill, e]) => {
+          expect(e.note, `${pack}:${skill} names the missing files`).toBeTruthy();
+          return skill;
+        })
+        .sort();
+    expect(flaggedSkills("superpowers")).toEqual([
+      "brainstorming",
+      "executing-plans",
+      "subagent-driven-development",
+      "systematic-debugging",
+    ]);
+    expect(flaggedSkills("pocock")).toEqual(["diagnosing-bugs", "wizard"]);
+    // Their code samples and file names (writing-plans, diagnosing-superpowers) are inline examples, not helpers.
+    for (const skill of ["writing-plans", "diagnosing-superpowers", "test-driven-development"]) {
+      expect(table.packs["superpowers"]!.skills[skill]?.needs ?? [], skill).not.toContain("scripts-not-shipped");
+    }
   });
 
   it("ignores skills parked in Review or Ship, which never run", () => {

@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { publishCheckout } from "../src/repos.js";
-import { prBody } from "../src/work.js";
+import { publishCheckout } from "../src/repo-publish.js";
+import { prBody } from "../src/work-contracts.js";
+import { patchStats } from "../src/change-files.js";
 
 /** Accepted work goes out as a draft pull request (change record pr-on-accept). */
 const g = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -197,6 +198,15 @@ describe("publishCheckout", () => {
     expect(await publishCheckout(accepted(), t())).toMatchObject({ opened: false, reason: "no-changes" });
   });
 
+  it("says nothing to publish, not a git error, for a blank patch", async () => {
+    for (const patch of [Buffer.from("\n"), Buffer.from("  \n\t"), Buffer.alloc(0)]) {
+      const r = await publishCheckout(accepted({ patch }), t());
+      expect(r).toMatchObject({ opened: false, reason: "no-changes" });
+      expect(JSON.stringify(r)).not.toMatch(/No valid patches/);
+    }
+    expect(remoteBranches()).toBe("");
+  });
+
   it("opens nothing for a repository that is not on GitHub", async () => {
     expect(await publishCheckout(accepted({ repo: "app" }), t())).toMatchObject({ opened: false, reason: "not-github" });
     g(join(root, "app"), "remote", "add", "origin", "https://gitlab.com/acme/app.git");
@@ -252,5 +262,146 @@ describe("the pull request's description", () => {
     expect(text).toContain("**Add x** (WP-1 r0)");
     expect(text).toContain("- x is 1");
     expect(text).toContain("Blind check: **pass** by codex (gpt-5), 0 findings.");
+  });
+
+  it("leads with what changed and why: the files from the patch and the request in the person's words", () => {
+    const patch = [
+      "diff --git a/src/a.ts b/src/a.ts", "index 1..2 100644", "--- a/src/a.ts", "+++ b/src/a.ts", "@@ -1,2 +1,3 @@", " keep", "-old", "+new", "+more",
+      "diff --git a/logo.png b/logo.png", "new file mode 100644", "index 0..1", "Binary files /dev/null and b/logo.png differ",
+      "diff --git a/gone.md b/gone.md", "deleted file mode 100644", "--- a/gone.md", "+++ /dev/null", "@@ -1 +0,0 @@", "--- a rule line", "",
+    ].join("\n");
+    expect(patchStats(patch)).toEqual([
+      { path: "src/a.ts", added: 2, removed: 1 },
+      { path: "logo.png", added: 0, removed: 0, binary: true },
+      { path: "gone.md", added: 0, removed: 1 },
+    ]);
+    const text = prBody({ id: "WP-1", revision: 0, title: "Add x", objective: "Make x exist" }, undefined, { idea: "Make the board faster\nplease", files: patchStats(patch) });
+    expect(text.indexOf("## What changed")).toBe(0);
+    expect(text).toContain("3 files:\n\n- `src/a.ts` (+2 −1)\n- `logo.png` (binary)\n- `gone.md` (+0 −1)");
+    expect(text).toContain("## Why\n\n> Make the board faster\n> please\n\nMake x exist");
+    expect(text).toContain("## Checked by\n\nNo blind check on record.");
+    const many = prBody({ id: "W" }, undefined, { files: Array.from({ length: 20 }, (_, i) => ({ path: `f${i}`, added: 1, removed: 0 })) });
+    expect(many).toContain("- and 5 more files");
+    expect(many).not.toContain("`f15`");
+    const found = prBody({ id: "W" }, { outcome: "pass", findings: [1, 2, 3, 4].map((i) => ({ id: `F${i}`, severity: "minor", text: `thing  ${i}\nwrapped` })) });
+    expect(found).toContain("- minor: thing 1 wrapped\n- minor: thing 2 wrapped\n- minor: thing 3 wrapped\n- and 1 more on the card");
+  });
+});
+
+/** Nothing that holds a secret leaves the machine (change record secret-guard). Tokens are built from parts. */
+describe("publishCheckout refuses to push secrets", () => {
+  const addNew = (name: string, text: string) => {
+    mkdirSync(join(worktree, name, ".."), { recursive: true });
+    writeFileSync(join(worktree, name), text);
+    g(worktree, "add", "-N", name);
+  };
+
+  it.each([".env", "api/.env.production", "deploy/id_ed25519", "certs/server.key"])("refuses %s by its name and pushes nothing", async (name) => {
+    addNew(name, "harmless\n");
+    const r = await publishCheckout(accepted(), t());
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining(name) });
+    expect(remoteBranches()).toBe("");
+  });
+
+  it("lets an example file through", async () => {
+    addNew(".env.example", "API_KEY=\n");
+    expect(await publishCheckout(accepted(), t())).toMatchObject({ opened: true });
+  });
+
+  it("refuses an added line holding a token or a private key, naming the kind and file but never the secret", async () => {
+    const token = "ghp_" + "Zx81".repeat(9);
+    writeFileSync(join(worktree, "README.md"), `# app\nuse ${token}\n`);
+    const r = await publishCheckout(accepted(), t());
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("README.md has a GitHub token") });
+    expect((r as { detail: string }).detail).not.toContain(token);
+    expect(remoteBranches()).toBe("");
+    writeFileSync(join(worktree, "README.md"), "# app\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----\n");
+    expect(await publishCheckout(accepted(), t())).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("a private key") });
+  });
+
+  it("reads an added line that itself starts with ++, and a file whose name looks like a pathspec", async () => {
+    const token = "ghp_" + "Ab90".repeat(9);
+    addNew("src/[id].tsx", `++${token}\n`);
+    const r = await publishCheckout(accepted(), t());
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("src/[id].tsx has a GitHub token") });
+  });
+
+  it("names the right file when several change", async () => {
+    const token = "ghp_" + "Cd78".repeat(9);
+    addNew("a.md", "fine\n");
+    addNew("b.md", `x ${token}\n`);
+    addNew("c.md", "fine\n");
+    expect(await publishCheckout(accepted(), t())).toMatchObject({ reason: "secret", detail: expect.stringContaining("b.md has") });
+  });
+
+  it("refuses this computer's own secret values, such as the GitHub sign-in", async () => {
+    const saved = process.env.MY_DEPLOY_TOKEN;
+    process.env.MY_DEPLOY_TOKEN = "plainvalue-from-this-machine-77";
+    writeFileSync(join(worktree, "README.md"), "# app\nkey plainvalue-from-this-machine-77\n");
+    const r = await publishCheckout(accepted(), t()).finally(() => { if (saved === undefined) delete process.env.MY_DEPLOY_TOKEN; else process.env.MY_DEPLOY_TOKEN = saved; });
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("environment") });
+  });
+
+  it("lets a change that removes a secret file, or a token that was already there, go out", async () => {
+    const main = join(root, "app");
+    const token = "ghp_" + "Qw12".repeat(9);
+    // Already committed before the card: the change does not add it.
+    writeFileSync(join(main, ".env"), "OLD=1\n");
+    writeFileSync(join(main, "notes.md"), `old ${token}\n`);
+    g(main, "add", ".env", "notes.md");
+    g(main, "commit", "-q", "-m", "history");
+    g(worktree, "reset", "-q", "--hard", g(main, "rev-parse", "HEAD"));
+    const head = g(worktree, "rev-parse", "HEAD");
+    g(worktree, "rm", "-q", "--cached", ".env");
+    rmSync(join(worktree, ".env"));
+    writeFileSync(join(worktree, "notes.md"), `old ${token}\nnew line\n`);
+    const r = await publishCheckout(accepted({ boundHead: head, finalHead: head }), t());
+    expect(r).toMatchObject({ opened: true });
+  });
+
+  describe("update mode: a follow-up fix goes onto the pull request it fixes (change record check-fixup)", () => {
+    const prUrl = "https://github.com/acme/app/pull/7";
+    const branchAt = (oid: string) => execFileSync("git", ["--git-dir", bare, "update-ref", "refs/heads/controlrod/WP-1-r0", oid]);
+    const remoteHead = () => execFileSync("git", ["--git-dir", bare, "rev-parse", "refs/heads/controlrod/WP-1-r0"], { encoding: "utf8" }).trim();
+    beforeEach(() => {
+      g(join(root, "app"), "push", "-q", bare, "main:refs/heads/controlrod/WP-1-r0");
+    });
+
+    it("pushes the fix on top of the head it started from and opens nothing new", async () => {
+      writeFileSync(join(worktree, "README.md"), "# app\nfixed\n");
+      const r = await publishCheckout(accepted({ update: { prUrl } }), t());
+      expect(r).toMatchObject({ opened: true, url: prUrl, branch: "controlrod/WP-1-r0", reused: false });
+      expect(remoteHead()).toBe((r as { head: string }).head);
+      expect(execFileSync("git", ["--git-dir", bare, "rev-parse", `${(r as { head: string }).head}^`], { encoding: "utf8" }).trim()).toBe(base);
+      expect(readFileSync(ghLog, "utf8").split("\n")).not.toContain("create");
+    });
+
+    it("pushes nothing when someone moved the branch after the fix started", async () => {
+      const main = join(root, "app");
+      writeFileSync(join(main, "theirs.md"), "a person's commit\n");
+      g(main, "add", "theirs.md");
+      g(main, "commit", "-q", "-m", "theirs");
+      const theirs = g(main, "rev-parse", "HEAD");
+      g(main, "push", "-q", bare, "main:refs/heads/scratch");
+      branchAt(theirs);
+      writeFileSync(join(worktree, "README.md"), "# app\nfixed\n");
+      const r = await publishCheckout(accepted({ update: { prUrl } }), t());
+      expect(r).toMatchObject({ opened: false, detail: expect.stringMatching(/moved on GitHub/) });
+      expect(remoteHead()).toBe(theirs);
+    });
+
+    it("records a retry as done when the fix is already the branch's head", async () => {
+      writeFileSync(join(worktree, "README.md"), "# app\nfixed\n");
+      const input = accepted({ update: { prUrl } });
+      const first = await publishCheckout(input, t());
+      expect(await publishCheckout(input, t())).toMatchObject({ opened: true, reused: true, head: (first as { head: string }).head });
+    });
+
+    it("pushes nothing when the lane was raised", async () => {
+      writeFileSync(join(worktree, "README.md"), "# app\nfixed\n");
+      const r = await publishCheckout(accepted({ update: { prUrl }, stillAllowed: async () => false }), t());
+      expect(r).toMatchObject({ opened: false, reason: "lane" });
+      expect(remoteHead()).toBe(base);
+    });
   });
 });

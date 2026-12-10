@@ -39,7 +39,7 @@ function passkeys(calls: unknown[]): Passkeys {
 describe("menuItems", () => {
   it("lists decisions by their decision labels, never column names", () => {
     const items = menuItems([allow("release"), allow("accept"), allow("return"), allow("reject"), allow("accept-with-findings")], false);
-    expect(items.map((i) => i.label)).toEqual(["Release", "Accept", "Accept with findings", "Return with direction", "Reject"]);
+    expect(items.map((i) => i.label)).toEqual(["Release", "Accept", "Accept with findings", "Return with direction", "Close card"]);
     const columnTitles = COLUMNS.map((c) => c.title);
     for (const i of items) expect(columnTitles).not.toContain(i.label);
   });

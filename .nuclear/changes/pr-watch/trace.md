@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | Fixed words from gh's answer; unknown checks never count as passing | `pr-watch.ts` watchFromFacts | `pr-watch.test.ts` "maps each pull request state...", "treats a check it does not know as still running..." |
 | No GitHub text kept | same | "refuses anything that is not gh's answer, and keeps no text from GitHub" |
+| Failing check names: at most five, cleaned, shown to the person only (amendment 2026-12-09) | `pr-watch.ts` checkName; `PullRequestLine.tsx`; `next.ts` | `pr-watch.test.ts` "names the failing checks..."; `next.test.ts` |
 | Read at most once while fresh; never after merge; one read shared | PullRequestWatcher | "reads once while fresh...", "answers nothing when the first read fails..." |
 | Last good reading survives a failed read | same | "keeps the last good reading when a later read fails..." |
 | Package view carries the reading, or nothing when it cannot be read | `work.ts` pullRequestOf | `signing-policy.test.ts` "shows what GitHub says about the opened pull request..." |

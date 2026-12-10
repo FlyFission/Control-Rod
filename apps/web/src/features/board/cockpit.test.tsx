@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -83,7 +84,8 @@ describe("the drawer, calm", () => {
     for (const name of [/What was asked/, /Check result/, /Outputs/, /Agent runs/, /Who and how/, /Signing record/]) {
       expect(within(details).getByRole("button", { name }).getAttribute("aria-expanded")).toBe("false");
     }    // The same words as the board: the column it sits in, versions from 1, agents by name, no "2 of 1 file".
-    expect(within(drawer).getByText(/Ready to accept/)).toBeTruthy();
+    // (The stage row repeats the word, so the header line is checked on its own.)
+    expect(drawer.querySelector(".bd-calm-meta")?.textContent).toContain("Ready to accept");
     expect(within(details).queryByText(/Revision \d/)).toBeNull();
     expect(within(details).queryByText(/\d+ of \d+ files?/)).toBeNull();
     expect(within(details).getByText(/writes, .* checks/)).toBeTruthy();
@@ -151,6 +153,30 @@ describe("the drawer, calm", () => {
     expect(await screen.findByText("error: boom")).toBeTruthy();
     expect(document.querySelector("dialog[open]")).toBeNull();
     expect(screen.getByRole("checkbox", { name: /Only problem lines \(1\)/ })).toBeTruthy();
+  });
+
+  it("opens the same run's log again when asked again after going back to the card", async () => {
+    serve();
+    server.use(http.get("*/packages/:id/runs/:run/log", () => HttpResponse.json({ lines: ["start", "error: boom", "done"] })));
+    // The shell numbers each ask (CardLink from the Runs list); the same run asked twice is two asks.
+    function Harness() {
+      const [request, setRequest] = useState(1);
+      return (
+        <>
+          <button type="button" onClick={() => setRequest((n) => n + 1)}>
+            Ask again
+          </button>
+          <BoardReviewDrawer packageId="WP-1" mode="software" openRunLog="R-1" openRunLogRequest={request} onClose={() => {}} />
+        </>
+      );
+    }
+    await renderPage(<Harness />);
+    const user = userEvent.setup();
+    expect(await screen.findByRole("heading", { level: 2, name: "Author log, round 1" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Back to the card/ }));
+    await waitFor(() => expect(screen.queryByRole("heading", { level: 2, name: "Author log, round 1" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Ask again" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Author log, round 1" })).toBeTruthy();
   });
 
   it("says a check that could not finish in plain words, offers Run again, and keeps the raw error behind a toggle", async () => {

@@ -12,14 +12,15 @@ checks the static rules and that this catalog matches the commands executed.
 | `auth.challenge-consume` | member-or-system | none | operational | `auth.ts` takeChallengeFor | `POST /admin/commands/:name/options`, `POST /auth/login/verify`, `POST /auth/register/options`, `POST /auth/register/verify`, `POST /packages/:id/decisions`, `POST /packages/:id/person-verifications`, `POST /packages/:id/preparation/confirm`, `POST /packages/:id/recheck-overrides`, `POST /packages/:id/runs/:runId/override-independence`, `POST /packages/:id/runs/:runId/reconcile` |
 | `auth.register-credential` | member | none | Register authenticator credential | `auth.ts` registrationVerify | `POST /auth/register/verify` |
 | `auth.record-assertion` | member | none | operational | `auth.ts` checkAssertion | `POST /admin/commands/:name/options`, `POST /auth/login/verify`, `POST /auth/register/options`, `POST /packages/:id/decisions`, `POST /packages/:id/person-verifications`, `POST /packages/:id/preparation/confirm`, `POST /packages/:id/recheck-overrides`, `POST /packages/:id/runs/:runId/override-independence`, `POST /packages/:id/runs/:runId/reconcile` |
-| `auth.session-start` | member | none | operational | `auth.ts` startSession | `POST /auth/login/verify`, `POST /auth/register/verify`, `POST /auth/sign-in-link` |
+| `auth.setup-owner` | member | none | operational | `auth.ts` setupFirstPerson | `POST /auth/setup` |
+| `auth.session-start` | member | none | operational | `auth.ts` startSession<br>`auth.ts` startSessionWithoutPasskey | `POST /auth/login/verify`, `POST /auth/register/verify`, `POST /auth/setup`, `POST /auth/sign-in-link` |
 | `auth.session-end` | member | none | operational | `auth.ts` endSession | `POST /auth/logout` |
 | `auth.session-end-all` | member | none | operational | `auth.ts` endAllSessions | `POST /auth/logout-all` |
 | `auth.session-touch` | member | none | operational | `auth.ts` sessionUser | every request that carries a session (the `person` guard in `app.ts`) |
 | `output.record-mismatch` | system | none | Submit output (integrity record) | `run-outputs.ts` verifyRecordedOutput | `GET /packages/:id/outputs/*`, `GET /packages/:id/runs/:runId/outputs/preview` |
 | `run.log` | agent-via-daemon | none | Submit output (run log) | `work.ts` runLog | `POST /runner/runs/:id/log` |
 | `run.record-refused` | agent-via-daemon | none | Submit output (refused completion record) | `work.ts` recordRefused | `POST /runner/runs/:id/complete` |
-| `daemon.enroll-first-key` | agent-via-daemon | none | Enroll daemon signing key (first use) | `app.ts` executeAdminCommand | `POST /admin/commands/:name/options`, `POST /admin/commands/:name`, `POST /workspace/projects/:id/archive`, `POST /workspace/projects` |
+| `daemon.enroll-first-key` | agent-via-daemon | none | Enroll daemon signing key (first use) | `app.ts` executeAdminCommand | `POST /admin/commands/:name/options`, `POST /admin/commands/:name`, `POST /workspace/projects/:id/archive`, `POST /workspace/projects/:id/restore`, `POST /workspace/projects` |
 | `run.sweep-lost` | system | none | Sweep lost | `work.ts` sweepLost | timer (lease sweep) |
 | `run.reconcile-evidence` | agent-via-daemon | none | Reconcile (daemon restart evidence) | `work.ts` runEvidence | `POST /runner/runs/:id/evidence` |
 | `run.reconcile` | member | direct | Reconcile | `work.ts` reconcileRun | `POST /packages/:id/runs/:runId/reconcile` |
@@ -32,43 +33,45 @@ checks the static rules and that this catalog matches the commands executed.
 | `usage.pause-provider` | member | none | Pause new runs on a provider | `usage-limits.ts` pauseUsageProvider | `POST /usage/limits/providers/:id/pause` |
 | `usage.unpause-provider` | member | none | Resume a paused provider | `usage-limits.ts` unpauseUsageProvider | `DELETE /usage/limits/providers/:id/pause` |
 | `setup.record` | member | none | Record agent setup (seats and check-in) | `setup.ts` recordSeat<br>`setup.ts` recordSetup | `PUT /setup/seats/:runtime`, `PUT /setup` |
+| `capture.from-issue` | member | none | Bring in a GitHub issue as an unclassified card | `issues.ts` importIssue | `POST /captures/from-issue` |
+| `package.tidy` | member | none | Remove a finished card's worktree folder after saving its files as a checkpoint | `tidy.ts` removeCardWorktree | `POST /packages/:id/remove-folder` |
+| `package.fixup` | member | none | Start a follow-up card that fixes an accepted card's failing pull request checks or answers its review comments | `fixup.ts` startFix | no production caller yet (declared seam) |
 | `verification.record-person` | member | direct | Record person verification | `person-verification.ts` recordPersonVerification | `POST /packages/:id/person-verifications` |
 | `preparation.confirm` | member | direct | Confirm requirements | `preparation/subjects.ts` confirmRequirements | `POST /packages/:id/preparation/confirm` |
 | `migration.backfill-tenancy` | system | none | Migration data change (ownership, members, credential records) | `db/index.ts` openDb | startup (after migrations) |
 | `migration.backfill-checker-attempts` | system | none | Migration data change (checker attempts) | `db/index.ts` openDb | startup (after migrations) |
-| `admin.org-create` | member | direct | Create organization | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.member-enroll` | member | direct | Enroll Member | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.member-invite` | member | direct | Enroll Member (new invitation) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.member-suspend` | member | none | Suspend Member | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.member-reactivate` | member | direct | Suspend Member (reversal) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.member-remove` | member | none | Remove Member | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.credential-revoke` | member | direct | Revoke authenticator credential | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.qualification-issue` | member | direct | Issue SignerQualification | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.qualification-revoke` | member | direct | Revoke SignerQualification | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.delegation-create` | member | direct | Delegate | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.delegation-revoke` | member | none | Revoke delegation | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.project-create` | member | none | Create project | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.project-update` | member | none | Update or archive a workspace project (a press) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.project-update-signed` | member | direct | Set mode, default rigor, lanes, overlays | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.project-set-autonomy` | member | direct | Set autonomy level | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.project-set-signing-policy` | member | direct | Choose what needs a passkey | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.default-signing-policy` | member | direct | Choose the default for what needs a passkey | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.project-repoint` | member | none | Point a project at its repository folder | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.repo-folders` | member | none | Choose Repo folders | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.repo-bind` | member | none | Bind repository | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.repo-unbind` | member | none | Unbind repository | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.policy-propose` | member | none | Change policy set (proposal) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.policy-approve` | member | direct | Change policy set | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.runtime-pin` | member | direct | Pin runtime | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.daemon-enroll-key` | member | direct | Enroll daemon signing key | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.daemon-retire-key` | member | direct | Retire daemon signing key | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.scram-pull` | member | none | SCRAM (one press; signed when a passkey comes with it) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.scram-review` | member | direct | SCRAM (quarantine review) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.scram-restart` | member | direct | SCRAM (staged restart) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.runtime-rollback` | member | direct | Pin runtime (rollback) | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.budget-set` | member | none | Set budget | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.theme-select` | member | none | Select office theme | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
-| `admin.chain-seal` | member | direct | Seal chain | `admin.ts` runAdmin | `POST /admin/commands/:name/options` |
+| `admin.org-create` | member | direct | Create organization | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.member-enroll` | member | direct | Enroll Member | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.member-invite` | member | direct | Enroll Member (new invitation) | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.member-suspend` | member | none | Suspend Member | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.member-reactivate` | member | direct | Suspend Member (reversal) | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.member-remove` | member | none | Remove Member | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.credential-revoke` | member | direct | Revoke authenticator credential | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.qualification-issue` | member | direct | Issue SignerQualification | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.qualification-revoke` | member | direct | Revoke SignerQualification | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.delegation-create` | member | direct | Delegate | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.delegation-revoke` | member | none | Revoke delegation | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.project-create` | member | none | Create project | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.project-update` | member | none | Update or archive a workspace project (a press) | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.project-update-signed` | member | direct | Set mode, default rigor, lanes, overlays | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.project-set-autonomy` | member | direct | Set autonomy level | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.project-set-signing-policy` | member | direct | Choose what needs a passkey | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.default-signing-policy` | member | direct | Choose the default for what needs a passkey | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.project-repoint` | member | none | Point a project at its repository folder | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.repo-folders` | member | none | Choose Repo folders | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.repo-bind` | member | none | Bind repository | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.repo-unbind` | member | none | Unbind repository | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.policy-propose` | member | none | Change policy set (proposal) | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.policy-approve` | member | direct | Change policy set | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.runtime-pin` | member | direct | Pin runtime | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.daemon-enroll-key` | member | direct | Enroll daemon signing key | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.daemon-retire-key` | member | direct | Retire daemon signing key | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.scram-pull` | member | none | SCRAM (one press; signed when a passkey comes with it) | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.scram-review` | member | direct | SCRAM (quarantine review) | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.scram-restart` | member | direct | SCRAM (staged restart) | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.runtime-rollback` | member | direct | Pin runtime (rollback) | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.budget-set` | member | none | Set budget | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
+| `admin.chain-seal` | member | direct | Seal chain | `admin.ts` runAdmin | `POST /admin/commands/:name/options`, `POST /prompt` |
 | `grant.issue` | system | none | Grant issue | `preparation/grants.ts` issuePreparationGrant | no production caller yet (declared seam) |
 | `grant.begin-use` | agent-via-daemon | none | Grant begin use | `preparation/grants.ts` beginGrantUse | `POST /runner/preparation-grants/:id/begin` |
 | `grant.finish-use` | agent-via-daemon | none | Grant finalize use | `preparation/grants.ts` finishGrantUse | `POST /runner/preparation-grants/:id/finalize` |

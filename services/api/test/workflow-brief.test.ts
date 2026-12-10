@@ -1,5 +1,5 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { QUESTION_GUIDE } from "../src/questions.js";
+import { CHOICES_GUIDE, QUESTION_GUIDE } from "../src/questions.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -147,6 +147,7 @@ const beforeBrief = (id: string, key: string) =>
     `## The work package\n\nSee inputs/PACKAGE.json. Objective: Produce ${key}\n`,
     // An author may stop to ask the owner (src/questions.ts).
     QUESTION_GUIDE,
+    CHOICES_GUIDE,
     // Focus writing is the install default (setup.ts), so it sits just before the rules.
     FOCUS_WRITING,
     RULES_BEFORE,
@@ -462,6 +463,48 @@ describe("a workflow picked for one card", () => {
       const author = await claimFor(picked);
       expect(await workflowEvents(author.run.id)).toEqual([expect.objectContaining({ workflow: "superpowers", reason: "The card is set to superpowers" })]);
       await finish(author);
+    } finally {
+      await h.admin.query("delete from workflow_specs where org_id = $1 and scope_kind = 'default'", [org]);
+    }
+  });
+
+  it("ships an add-on pack's skill files, checked against its manifest, when a saved workflow places one", async () => {
+    const id = await releasedPackage("ADDON1");
+    const org = await orgOf("package", id);
+    const spec = { ...buildPresetSpec("pocock", "light", buildCatalog(root)), name: "With security" };
+    spec.stages.find((s) => s.id === "author")!.skills.push({ id: "author:cloudflare-security:security-audit", packId: "cloudflare-security", skill: "security-audit" });
+    await h.admin.query(
+      `insert into workflow_specs (scope_kind, scope_id, org_id, schema_version, body) values ('default', 'default', $1, $2, $3)
+       on conflict (org_id, scope_kind, scope_id) do update set body = excluded.body`,
+      [org, spec.schema_version, spec],
+    );
+    try {
+      const job = await claimFor(id);
+      expect(names(job)).toEqual(expect.arrayContaining(["workflow/cloudflare-security/security-audit/SKILL.md", "workflow/cloudflare-security/security-audit/HUNTING.md"]));
+      const skill = job.inputs.find((i) => i.name === "workflow/cloudflare-security/security-audit/SKILL.md")!;
+      expect(Buffer.from(skill.content_base64, "base64").toString("utf8")).toContain("SKILL-MARKER-cloudflare-security");
+      expect(input(job, "BRIEF.md")).toContain("`cloudflare-security:security-audit`");
+      await finish(job);
+    } finally {
+      await h.admin.query("delete from workflow_specs where org_id = $1 and scope_kind = 'default'", [org]);
+    }
+  });
+
+  it("does not start a run whose stage names a skill the add-on pack does not ship", async () => {
+    const id = await releasedPackage("ADDON2");
+    const org = await orgOf("package", id);
+    const spec = { ...buildPresetSpec("pocock", "light", buildCatalog(root)), name: "Missing add-on skill" };
+    spec.stages.find((s) => s.id === "author")!.skills.push({ id: "author:cloudflare-security:gone", packId: "cloudflare-security", skill: "gone" });
+    await h.admin.query(
+      `insert into workflow_specs (scope_kind, scope_id, org_id, schema_version, body) values ('default', 'default', $1, $2, $3)
+       on conflict (org_id, scope_kind, scope_id) do update set body = excluded.body`,
+      [org, spec.schema_version, spec],
+    );
+    try {
+      await claim();
+      const run = (await h.db.query<{ status: string; body: { error?: string } }>("select status, body from runs where package_id = $1 and role = 'author'", [id])).rows[0]!;
+      expect(run.status).toBe("failed");
+      expect(run.body.error).toMatch(/stage skill cloudflare-security:gone is not in the cloudflare-security add-on pack/);
     } finally {
       await h.admin.query("delete from workflow_specs where org_id = $1 and scope_kind = 'default'", [org]);
     }

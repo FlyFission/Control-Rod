@@ -1,7 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { defaultPolicyKey, defaultPolicyOf, parseSteps, policyOf, policyRef, signPolicy } from "./signing-policy.js";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import type { CommandName } from "./commands/catalog.js";
 import { command } from "./commands/executor.js";
 import type { Db, Tx } from "./db/index.js";
@@ -22,9 +20,11 @@ import { pullScram, restartAfterScram, reviewQuarantine } from "./scram.js";
 import { sealChain } from "./seals.js";
 import { checkBudget } from "./budgets.js";
 import { getObject, recordObject, transition } from "./workbench.js";
-import { Refusal, type WorkConfig, autoDecide } from "./work.js";
+import { Refusal } from "./refusal.js";
+import { autoDecide } from "./work.js";
+import type { WorkConfig } from "./work-types.js";
 import { enterScramGate } from "./scram.js";
-import { archiveWorkspaceProject, createWorkspaceProject, projectDefaultLane, repointWorkspaceProject, updateWorkspaceProject } from "./workspace-projects.js";
+import { archiveWorkspaceProject, createWorkspaceProject, restoreWorkspaceProject, projectDefaultLane, repointWorkspaceProject, updateWorkspaceProject } from "./workspace-projects.js";
 import { defaultPracticeDir, startPracticeProject } from "./practice.js";
 import { resolveChoice } from "./work-lanes.js";
 import { saveRepoFolders } from "./repo-folders.js";
@@ -157,27 +157,6 @@ export async function authorizeInstallSetting(c: Tx, caller: Caller): Promise<vo
   const bootstrap = (orgs.rowCount ?? 0) === 1 && (await needsBootstrap(c, caller.orgId))
     && (await firstMemberOf(c, caller.orgId)) === caller.memberId;
   await authorize(c, caller, "administrator", bootstrap);
-}
-
-/** Bundled office themes: each pack's manifest and its digest. Only these can be selected. */
-export function bundledThemes(root: string): Map<string, string> {
-  const dir = join(root, "apps", "web", "public", "floor-themes");
-  const out = new Map<string, string>();
-  // An install without the web assets has no themes to offer; it never fails the page that lists them.
-  let ids: string[];
-  try {
-    ids = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
-  } catch {
-    return out;
-  }
-  for (const id of ids) {
-    try {
-      out.set(id, createHash("sha256").update(readFileSync(join(dir, id, "assets.json"))).digest("hex"));
-    } catch {
-      // Not a theme pack.
-    }
-  }
-  return out;
 }
 
 async function lastUsableCredential(c: Tx, memberId: string, except: string): Promise<boolean> {
@@ -478,7 +457,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     // A press makes the project. A signing preset in the same request is a policy, so it needs the
     // passkey: the signature over the create also signs the preset.
     run: async (c, caller, p, ctx) => {
-      if (!ctx.assertion && p.signing_preset !== undefined) throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
+      if (!ctx.assertion && p.signing_preset !== undefined) throw new Refusal(403, "signature-required", "This step needs a passkey");
       // A project made below the starting lane widens where its data may go, like lowering one.
       const lane = laneOf(p.lane);
       if (!ctx.assertion && passkeysOn() && lane && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(FLOOR_LANE)) throw new Refusal(403, "signature-required", LOWERING);
@@ -530,11 +509,19 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     run: (c, caller, p) => archiveWorkspaceProject(c, caller, str(p, "project_id")!),
   },
 
+  "project.workspace-restore": {
+    label: "Restore an archived workspace project",
+    catalog: "admin.project-update", signature: "press-or-sign", need: "administrator",
+    run: (c, caller, p) => restoreWorkspaceProject(c, caller, str(p, "project_id")!),
+  },
+
   "project.set-signing-policy": {
     label: "Choose what needs your passkey",
     catalog: "admin.project-set-signing-policy", signature: "direct", need: "administrator",
     async run(c, caller, p, ctx) {
-      if (!ctx.assertion) throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
+      // While passkeys are off a press chooses the steps (the board's "Stop for me" toggles); the
+      // choice is stored as pressed and stops counting once passkeys are turned on.
+      if (!ctx.assertion && passkeysOn()) throw new Refusal(403, "signature-required", "This step needs a passkey");
       const id = str(p, "project_id")!;
       const r = await c.query<{ body: Record<string, unknown> }>("select body from projects where id = $1 and org_id = $2 for update", [id, caller.orgId]);
       if (!r.rows[0]) throw new Refusal(404, "not-found", "No such project");
@@ -542,11 +529,13 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
       const prior = policyOf(r.rows[0].body);
       const policy = signPolicy({
         prior, preset, steps, signedBy: caller.userName, subject: adminSubject("project.set-signing-policy", caller, p),
-        ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}), assertion: ctx.assertion,
+        ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}),
+        assertion: ctx.assertion ?? { credential_id: "", authenticator_data: "", client_data_json: "", signature: "" },
+        ...(ctx.assertion ? {} : { pressed: true as const }),
       });
       await c.query("update projects set body = jsonb_set(body, '{signing_policy}', $2::jsonb) where id = $1", [id, policy]);
       await appendEvent(c, "project.signing-policy-set", id, actorOf(caller), {
-        policy: policy.id, version: policy.version, preset, steps, ...(prior ? { from: prior.steps } : {}),
+        policy: policy.id, version: policy.version, preset, steps, ...(prior ? { from: prior.steps } : {}), ...(policy.pressed ? { pressed: true } : {}),
       });
       // Drafts already waiting in this project start now, as they would had the policy been there
       // when intake drafted them. autoDecide checks the policy covers each one and leaves the rest.
@@ -569,7 +558,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     // Signed like a project's policy, with the same assertion, and checked the same way later.
     catalog: "admin.default-signing-policy", signature: "direct", need: "administrator",
     async run(c, caller, p, ctx) {
-      if (!ctx.assertion) throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
+      if (!ctx.assertion) throw new Refusal(403, "signature-required", "This step needs a passkey");
       const { preset, steps } = parseSteps(p.preset, p.steps);
       const prior = await defaultPolicyOf(c, caller.orgId);
       const policy = signPolicy({
@@ -778,7 +767,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     // Any active Member may vouch, with their passkey, for the chain as they saw it (specification 11.6).
     catalog: "admin.chain-seal", signature: "direct", need: "member",
     async run(c, caller, p, ctx) {
-      if (!ctx.signed || !ctx.assertion) throw new Refusal(403, "signature-required", "A seal needs your passkey");
+      if (!ctx.signed || !ctx.assertion) throw new Refusal(403, "signature-required", "This step needs a passkey");
       return sealChain(c, caller.orgId, caller.memberId, p, { ...ctx.signed, assertion: ctx.assertion }, actorOf(caller));
     },
   },
@@ -838,22 +827,6 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     catalog: "admin.runtime-rollback", signature: "direct", need: "administrator",
     async run(c, caller, p) {
       return { pins: await rollbackRuntime(c, caller.orgId, p, actorOf(caller)) };
-    },
-  },
-
-  "theme.select": {
-    label: "Choose the office theme",
-    catalog: "admin.theme-select", signature: "none", need: "member",
-    async run(c, caller, p, ctx) {
-      const themeId = str(p, "theme_id")!;
-      const manifest = bundledThemes(ctx.root).get(themeId);
-      if (!manifest) throw new Refusal(400, "unknown-theme", "Only bundled office themes can be selected");
-      const selection = { theme_id: themeId, manifest_digest: { algorithm: "sha256", value: manifest } };
-      checkSchema("OfficeThemeSelection.json", selection);
-      // Only the theme changes; a concurrent status change is never overwritten.
-      await c.query("update members set body = jsonb_set(body, '{office_theme}', $2::jsonb) where id = $1 and body->>'status' = 'active'", [caller.memberId, selection]);
-      await appendEvent(c, "member.theme-selected", caller.memberId, actorOf(caller), selection);
-      return selection;
     },
   },
 };

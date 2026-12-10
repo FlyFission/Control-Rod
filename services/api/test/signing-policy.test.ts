@@ -270,6 +270,21 @@ describe("signing policy on a project", () => {
     await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM_ACTOR, { revision: 0, reason: "failed", detail: "x", claim: "left" }));
   });
 
+  it("opens the pull request with the card's summary, and the card shows that same text (issue 395)", async () => {
+    const id = (await asOwner("GET", "/packages")).json().find((p: { id: string }) => p.id.endsWith("-PROUT")).id;
+    let sent = "";
+    await publishAccepted(h.db, id, 0, false, {
+      publish: async (a: { body: string; publishBranch: string }) => {
+        sent = a.body;
+        return { opened: true, url: "https://github.com/example/demo/pull/9", branch: a.publishBranch, head: "abc", reused: false };
+      },
+    });
+    expect(sent).toMatch(/^## What changed\n/);
+    expect(sent).toContain("## Why");
+    expect(sent).toContain("## Checked by\n\nBlind check: **pass**");
+    expect((await view(id)).pull_request).toMatchObject({ state: "opened", url: "https://github.com/example/demo/pull/9", summary: sent });
+  });
+
   it("shows what GitHub says about the opened pull request, and nothing when it cannot be read (change record pr-watch)", async () => {
     const SYSTEM = { kind: "system" as const, id: "control-rod" };
     const url = "https://github.com/example/demo/pull/7";
@@ -287,7 +302,9 @@ describe("signing policy on a project", () => {
       const id = await opened("WATCHA");
       const pr = (await view(id)).pull_request;
       expect(pr).toMatchObject({ state: "opened", url, watch: { state: "open", checks: "failing" } });
-      expect(Object.keys(pr.watch).sort()).toEqual(["checks", "read_at", "state"]);
+      // Only fixed words and the failing check's name; the title is never kept.
+      expect(Object.keys(pr.watch).sort()).toEqual(["checks", "failing_checks", "read_at", "state"]);
+      expect(pr.watch.failing_checks).toEqual(["ci"]);
       await view(id);
       expect(asked).toEqual([url]);
 

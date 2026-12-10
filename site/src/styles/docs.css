@@ -1,0 +1,97 @@
+/* Docs pages wear the same control-room palette as the landing page, in both color schemes. */
+:root, :root[data-theme="light"], :root[data-theme="dark"] {
+  color-scheme: dark;
+  --sl-font: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --sl-font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --sl-color-accent-low: #06343a;
+  --sl-color-accent: #00c9d4;
+  --sl-color-accent-high: #8ff8ff;
+  --sl-color-white: #edf4fc;
+  --sl-color-gray-1: #dbe5f0;
+  --sl-color-gray-2: #c3d1e0;
+  --sl-color-gray-3: #8ea2b8;
+  --sl-color-gray-4: #4b5d72;
+  --sl-color-gray-5: #24334a;
+  --sl-color-gray-6: #0e1520;
+  --sl-color-black: #05080d;
+  --sl-color-text-accent: #00f2ff;
+  --sl-color-bg-nav: #05080dcc;
+  --sl-color-bg-sidebar: #070b11;
+  --sl-color-hairline: #1b2838;
+  --sl-color-hairline-light: #2b3f59;
+  --sl-color-hairline-shade: #05080d;
+  --sl-color-orange: #ffb020;
+  --sl-color-orange-low: #2a1d05;
+  --sl-color-orange-high: #ffd58a;
+  --sl-color-text-invert: #001a1c;
+  --sl-color-purple: #8ff8ff;
+  --sl-color-purple-low: #06262b;
+  --sl-color-purple-high: #c9fbff;
+  --sl-color-blue: #7cc4ff;
+  --sl-color-blue-low: #0a1a2b;
+  --sl-color-blue-high: #c4e3ff;
+  --sl-color-green: #22f59e;
+  --sl-color-green-low: #072619;
+  --sl-color-green-high: #a6fcd6;
+  --sl-color-red: #ff6b6b;
+  --sl-color-red-low: #2a0d12;
+  --sl-color-red-high: #ffc4c4;
+  --sl-text-h1: 2.4rem;
+  --sl-line-height: 1.7;
+}
+.sl-markdown-content { max-width: 44rem; }
+header.header { backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.site-title { font-weight: 650; letter-spacing: -.01em; color: var(--sl-color-white); font-size: 1.05rem; gap: .55rem; }
+.site-title img { height: 1.4rem; width: auto; }
+h1#_top { letter-spacing: -.03em; }
+.sl-markdown-content table { display: table; width: 100%; }
+.sl-markdown-content th { color: var(--sl-color-gray-3); font-weight: 500; font-size: .85rem; }
+.sidebar-content a[aria-current="page"], .sidebar-content a[aria-current="page"]:hover { color: var(--sl-color-text-invert); }
+.sidebar-content a.sb-download { color: var(--sl-color-text-accent); font-weight: 600; }
+
+/* ---------- The plant look for the docs ---------- */
+body {
+  background:
+    linear-gradient(#5fd8ff07 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(90deg, #5fd8ff07 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(#5fd8ff0b 1px, transparent 1px) 0 0 / 160px 160px,
+    linear-gradient(90deg, #5fd8ff0b 1px, transparent 1px) 0 0 / 160px 160px,
+    #05080d;
+}
+header.header { border-bottom: 1px solid #1b2838; box-shadow: 0 1px 0 #00f2ff14; }
+.sidebar-pane { border-right: 1px solid #1b2838; }
+
+/* Sidebar: group names read like panel labels; the current page is a lit line, not a filled block. */
+.sidebar-content .group-label .large,
+.sidebar-content summary .large { font: 600 .7rem var(--sl-font-mono); letter-spacing: .16em; text-transform: uppercase; color: #8ea2b8; }
+.sidebar-content a { border-radius: 6px; }
+.sidebar-content a[aria-current="page"], .sidebar-content a[aria-current="page"]:hover {
+  background: #00f2ff10; color: #edf4fc; box-shadow: inset 2px 0 0 #00f2ff; font-weight: 600;
+}
+
+/* Page title with an area-style tag above it. */
+.content-panel:first-of-type h1#_top::before {
+  content: "Docs"; display: block; width: fit-content; margin-bottom: .9rem;
+  font: 600 .68rem var(--sl-font-mono); letter-spacing: .16em; text-transform: uppercase;
+  color: #00f2ff; padding: .22rem .5rem; border: 1px solid #00f2ff44; border-radius: 4px; background: #00f2ff0d;
+}
+.sl-markdown-content h2 { padding-top: 1.4rem; border-top: 1px solid #1b2838; letter-spacing: -.02em; }
+.sl-markdown-content h2::before { content: ""; display: inline-block; width: .55rem; height: .55rem; margin-right: .7rem; vertical-align: .18em; border-radius: 50%; border: 2px solid #00f2ff; box-shadow: 0 0 10px #00f2ff88; }
+
+/* Tables and code sit in instrument panels. */
+.sl-markdown-content table { border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px #2b3f59; background: #0a0f17; }
+.sl-markdown-content th { font: 600 .7rem var(--sl-font-mono); letter-spacing: .12em; text-transform: uppercase; background: #0e1520; }
+.sl-markdown-content td, .sl-markdown-content th { border-color: #1b2838; }
+.expressive-code .frame { box-shadow: 0 0 0 1px #2b3f59, 0 20px 40px -24px #000 !important; border-radius: 10px; }
+
+/* Asides as annunciator tiles: tip lit cyan, caution lit amber. */
+.starlight-aside { border-radius: 8px; border-inline-start-width: 0; box-shadow: inset 0 0 0 1px currentColor; }
+.starlight-aside--tip { background: radial-gradient(ellipse at 20% 0%, #06343a, #071218 80%); color: #8ff8ff; }
+.starlight-aside--caution { background: radial-gradient(ellipse at 20% 0%, #3a2a08, #1a1305 80%); color: #ffd58a; }
+.starlight-aside--note { background: #0a1a2b; color: #c4e3ff; }
+.starlight-aside__title { font-family: var(--sl-font-mono); font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; }
+.starlight-aside__content { color: #dbe5f0; }
+
+/* Prev / next links as console buttons. */
+.pagination-links a { border-radius: 10px; box-shadow: inset 0 0 0 1px #2b3f59; border: 0; background: #0a0f17; }
+.pagination-links a:hover { box-shadow: inset 0 0 0 1px #00f2ff; }

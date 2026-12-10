@@ -251,7 +251,9 @@ describe("typed criterion verification admission", () => {
     for (const execution of ["open", "fail"]) {
       const p = await f.draft();
       await f.release(p.id);
-      for (let round = 1; round <= 3; round++) {
+      // A fail sends the work back to the author for up to three rounds. An inconclusive check does not:
+      // it leaves the card waiting on the person, so the open case has one round.
+      for (let round = 1; round <= (execution === "open" ? 1 : 3); round++) {
         const a = await f.claim();
         expect(a.statusCode, a.body).toBe(200);
         expect(a.json().run.package_id).toBe(p.id);

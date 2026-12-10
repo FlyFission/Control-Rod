@@ -1,0 +1,5 @@
+# Control Rod card prompt: runs the person's own .zprofile (see zshenv).
+if [[ $_cr_orig_set == 1 ]]; then ZDOTDIR=$_cr_orig; else unset ZDOTDIR; fi
+[[ -r ${ZDOTDIR:-$HOME}/.zprofile ]] && builtin source "${ZDOTDIR:-$HOME}/.zprofile"
+if (( ${+ZDOTDIR} )); then _cr_orig=$ZDOTDIR _cr_orig_set=1; else _cr_orig='' _cr_orig_set=0; fi
+ZDOTDIR=$_cr_shim

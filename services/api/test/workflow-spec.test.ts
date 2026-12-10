@@ -2,7 +2,11 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import Fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
+import type { Caller } from "../src/admin.js";
+import type { Db } from "../src/db/index.js";
+import { workflowRoutes } from "../src/workflow-routes.js";
 import {
   HYBRID_PICKS,
   WORKFLOW_SPEC_VERSION,
@@ -14,16 +18,22 @@ import {
   exportCustomPack,
   importCustomPackJson,
   importSkillsFromRepoUrl,
+  inspectSkillsFromRepoUrl,
   mergeLaneUpdate,
+  parseSkillFrontmatter,
   parseWorkflowSpec,
   resolveLaneConflict,
   rollbackLane,
+  runAgentConflicts,
   serializeWorkflowSpec,
+  sha256Hex,
   syncStageSkillsFromLaneUpdate,
   validateWorkflowSpec,
+  withCatalogLanes,
   type RepoFetcher,
   type WorkflowLaneSpec,
 } from "../src/workflow-spec.js";
+import { loadAddonPack } from "../src/workflow.js";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 
@@ -43,7 +53,7 @@ afterEach(() => {
 describe("buildCatalog & buildPresetSpec", () => {
   it("loads built-in workflow and context packs with real commits and SHA-256 digests", () => {
     const catalog = buildCatalog(REPO_ROOT);
-    expect(catalog.workflowLanes.map((l) => l.id)).toEqual(["superpowers", "pocock"]);
+    expect(catalog.workflowLanes.map((l) => l.id)).toEqual(["superpowers", "pocock", "agent-skills", "cloudflare-security"]);
     expect(catalog.contextLanes.map((l) => l.id)).toEqual(["light", "nuclear-grade"]);
 
     const sp = catalog.workflowLanes.find((l) => l.id === "superpowers")!;
@@ -374,8 +384,8 @@ describe("custom packs & upstream repo URL import", () => {
   it("flags stage-canvas Nuclear removals (with zero false positives on unmodified presets) and syncs stage blocks on auto-update", () => {
     const catalog = buildCatalog(REPO_ROOT);
     const spec = buildPresetSpec("superpowers", "nuclear", catalog);
-    // Unmodified Nuclear preset must produce zero warnings
-    expect(validateWorkflowSpec(spec).warnings).toEqual([]);
+    // Unmodified Nuclear preset must produce no warnings beyond the helper-script notes on its own skills
+    expect(validateWorkflowSpec(spec).warnings.filter((w) => w.code !== "skill_need_unmet")).toEqual([]);
     // Remove a nuclear-grade skill directly from stages without touching nuclearLane.skills
     for (const st of spec.stages) {
       st.skills = st.skills.filter((b) => !(b.packId === "nuclear-grade" && b.skill === "proving-claims"));
@@ -506,10 +516,64 @@ describe("skill conflicts (packs/workflows/skill-jobs.json)", () => {
     check.skills.push({ id: "c1", packId: "cloudflare-security-audit-skill", skill: "security-audit" });
     const result = validateWorkflowSpec(spec, council);
     expect(result.errors.filter((e) => e.code === "skill_job_conflict")).toEqual([]);
-    const needs = result.warnings.filter((w) => w.code === "skill_need_unmet");
-    expect(needs).toHaveLength(1);
-    expect(needs[0]?.blockId).toBe("c1");
+    // Only the added blocks matter here; the preset's own helper-script warnings are checked below.
+    const needs = result.warnings.filter((w) => w.code === "skill_need_unmet" && ["a1", "c1"].includes(w.blockId ?? ""));
+    expect(needs.map((w) => w.blockId)).toEqual(["c1"]);
     expect(needs[0]?.message).toMatch(/sub-agents/);
+  });
+
+  it("warns that skills point at helper scripts the pack does not ship", () => {
+    const flagged: [preset: "superpowers" | "pocock", packId: string, skill: string, script: string][] = [
+      ["superpowers", "addyosmani-agent-skills", "idea-refine", "idea-refine.sh"],
+      ["superpowers", "addyosmani-agent-skills", "accessibility-engineering", "audit-a11y.sh"],
+      ["superpowers", "addyosmani-agent-skills", "constraint-driven-development", "quality-gate.mjs"],
+      ["superpowers", "cloudflare-security-audit-skill", "security-audit", "validate-findings.cjs"],
+      ["superpowers", "superpowers", "brainstorming", "start-server.sh"],
+      ["superpowers", "superpowers", "subagent-driven-development", "review-package"],
+      ["superpowers", "superpowers", "executing-plans", "task-start"],
+      ["superpowers", "superpowers", "systematic-debugging", "find-polluter.sh"],
+      ["pocock", "pocock", "diagnosing-bugs", "hitl-loop.template.sh"],
+      ["pocock", "pocock", "wizard", "template.sh"],
+    ];
+    for (const preset of ["superpowers", "pocock"] as const) {
+      const spec = buildPresetSpec(preset, "light", buildCatalog(REPO_ROOT));
+      const author = spec.stages.find((s) => s.id === "author")!;
+      const mine = flagged.map((f, i) => ({ f, i })).filter(({ f }) => f[0] === preset);
+      mine.forEach(({ f: [, packId, skill], i }) => author.skills.push({ id: `n${i}`, packId, skill }));
+      const warnings = validateWorkflowSpec(spec, council).warnings.filter((w) => w.code === "skill_need_unmet");
+      for (const { f: [, , skill, script] } of mine) {
+        // One warning per skill, on its first block, so a skill the preset already places is matched by its text.
+        const w = warnings.find((x) => x.message.includes(script));
+        expect(w, `${skill} warns`).toBeDefined();
+        expect(w?.message, script).toMatch(/does not ship/);
+        expect(w?.message, script).toContain(script);
+      }
+    }
+  });
+
+  it("flags every skill whose Markdown names a helper script, and leaves the examples alone", () => {
+    const table = JSON.parse(readFileSync(join(REPO_ROOT, "packs/workflows/skill-jobs.json"), "utf8")) as {
+      packs: Record<string, { skills: Record<string, { needs?: string[]; note?: string }> }>;
+    };
+    const flaggedSkills = (pack: string) =>
+      Object.entries(table.packs[pack]!.skills)
+        .filter(([, e]) => e.needs?.includes("scripts-not-shipped"))
+        .map(([skill, e]) => {
+          expect(e.note, `${pack}:${skill} names the missing files`).toBeTruthy();
+          return skill;
+        })
+        .sort();
+    expect(flaggedSkills("superpowers")).toEqual([
+      "brainstorming",
+      "executing-plans",
+      "subagent-driven-development",
+      "systematic-debugging",
+    ]);
+    expect(flaggedSkills("pocock")).toEqual(["diagnosing-bugs", "wizard"]);
+    // Their code samples and file names (writing-plans, diagnosing-superpowers) are inline examples, not helpers.
+    for (const skill of ["writing-plans", "diagnosing-superpowers", "test-driven-development"]) {
+      expect(table.packs["superpowers"]!.skills[skill]?.needs ?? [], skill).not.toContain("scripts-not-shipped");
+    }
   });
 
   it("ignores skills parked in Review or Ship, which never run", () => {
@@ -530,5 +594,357 @@ describe("skill conflicts (packs/workflows/skill-jobs.json)", () => {
         for (const n of e.needs ?? []) expect(table.needs[n], `${pack}:${skill} need ${n}`).toBeDefined();
       }
     }
+  });
+});
+
+describe("one agent per run", () => {
+  it("warns on a later skill in the same run that names another agent", () => {
+    const spec = buildPresetSpec("pocock-superpowers", "light", buildCatalog(REPO_ROOT), "every-step");
+    const author = spec.stages.filter((st) => st.role === "author").flatMap((st) => st.skills);
+    const check = spec.stages.filter((st) => st.role === "pre-check" || st.isBlindChecker).flatMap((st) => st.skills);
+    author[0]!.agent = "codex";
+    author[1]!.agent = "codex";
+    check[0]!.agent = "claude";
+    expect(runAgentConflicts(spec)).toEqual([]);
+    author[1]!.agent = "grok";
+    const issues = runAgentConflicts(spec);
+    expect(issues.map((i) => [i.code, i.blockId])).toEqual([["run_agent_conflict", author[1]!.id]]);
+    expect(issues[0]!.message).toContain('earlier skill chose "codex"');
+    expect(validateWorkflowSpec(spec).warnings.some((w) => w.code === "run_agent_conflict")).toBe(true);
+  });
+});
+
+describe("parseSkillFrontmatter & inspectSkillsFromRepoUrl", () => {
+  it("parses YAML frontmatter fields including quoted and multiline scalars", () => {
+    const md = [
+      "\uFEFF---",
+      "# Skill metadata",
+      "name: security-audit",
+      'title: "Security Audit: Deep Check"',
+      "description: >",
+      "  Inspects diffs for injection,",
+      "  SSRF, and privilege escalation.",
+      "stage: check",
+      "license: 'Apache-2.0'",
+      "---",
+      "",
+      "# Security Audit",
+    ].join("\r\n");
+
+    expect(parseSkillFrontmatter(md)).toEqual({
+      name: "security-audit",
+      title: "Security Audit: Deep Check",
+      description: "Inspects diffs for injection, SSRF, and privilege escalation.",
+      stage: "check",
+      license: "Apache-2.0",
+    });
+
+    expect(parseSkillFrontmatter("# Plain markdown without frontmatter\n")).toEqual({});
+    expect(parseSkillFrontmatter("---\nname: unclosed\n")).toEqual({});
+  });
+
+  it("enriches discovered skills with raw SKILL.md frontmatter and real SHA-256 content digests", async () => {
+    const commit = "deadbeef1234567890abcdef1234567890abcdef";
+    const grillContent = [
+      "---",
+      "name: grill-me",
+      'title: "Grill Me Hard"',
+      "description: Stress-tests design decisions before coding.",
+      "stage: plan",
+      "license: MIT",
+      "---",
+      "Ask sharp questions.",
+    ].join("\n");
+    const reviewContent = [
+      "---",
+      "name: strict-review",
+      "description: Audits pull requests for correctness.",
+      "---",
+      "Check edge cases.",
+    ].join("\n");
+
+    const requestedUrls: string[] = [];
+    const mockFetcher: RepoFetcher = async (url, init) => {
+      expect(init?.redirect).toBe("error");
+      requestedUrls.push(url);
+      if (url === "https://api.github.com/repos/acme/custom-skills/git/trees/HEAD?recursive=1") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            sha: commit,
+            tree: [
+              { path: "skills/grill-me/SKILL.md", type: "blob", sha: "aaa", size: grillContent.length },
+              { path: "skills/strict-review/SKILL.md", type: "blob", sha: "bbb", size: reviewContent.length },
+              { path: "skills/too-large/SKILL.md", type: "blob", sha: "ccc", size: 100 * 1024 + 1 },
+              { path: "README.md", type: "blob", sha: "ddd", size: 42 },
+            ],
+          }),
+          text: async () => "",
+        };
+      }
+      if (url === `https://raw.githubusercontent.com/acme/custom-skills/${commit}/skills/grill-me/SKILL.md`) {
+        return { ok: true, status: 200, json: async () => ({}), text: async () => grillContent };
+      }
+      if (url === `https://raw.githubusercontent.com/acme/custom-skills/${commit}/skills/strict-review/SKILL.md`) {
+        return { ok: true, status: 200, json: async () => ({}), text: async () => reviewContent };
+      }
+      return { ok: false, status: 404, json: async () => ({}), text: async () => "" };
+    };
+
+    const preview = await inspectSkillsFromRepoUrl("https://github.com/acme/custom-skills", mockFetcher);
+    expect(preview.id).toBe("acme-custom-skills");
+    expect(preview.name).toBe("Custom Skills");
+    expect(preview.repoUrl).toBe("https://github.com/acme/custom-skills");
+    expect(preview.commit).toBe(commit);
+    expect(preview.license).toBe("MIT");
+    expect(preview.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(preview.skills).toEqual([
+      {
+        skill: "grill-me",
+        label: "Grill Me Hard",
+        description: "Stress-tests design decisions before coding.",
+        defaultStage: "plan",
+        digest: sha256Hex(grillContent),
+        license: "MIT",
+        sourcePath: "skills/grill-me/SKILL.md",
+      },
+      {
+        skill: "strict-review",
+        label: "Strict Review",
+        description: "Audits pull requests for correctness.",
+        defaultStage: "check",
+        digest: sha256Hex(reviewContent),
+        sourcePath: "skills/strict-review/SKILL.md",
+      },
+    ]);
+    // Oversized (>100KB) blob was ignored and never fetched
+    expect(requestedUrls.some((u) => u.includes("too-large"))).toBe(false);
+
+    // importSkillsFromRepoUrl leverages the same frontmatter enrichment
+    const lane = await importSkillsFromRepoUrl("https://github.com/acme/custom-skills", mockFetcher);
+    expect(lane.source.license).toBe("MIT");
+    expect(lane.skills[0]).toEqual({
+      skill: "grill-me",
+      label: "Grill Me Hard",
+      defaultStage: "plan",
+      digest: sha256Hex(grillContent),
+    });
+  });
+
+  it("gracefully falls back to path/sha metadata when raw fetch fails and caps at 30 skills", async () => {
+    const commit = "1111222233334444555566667777888899990000";
+    const tree = Array.from({ length: 35 }, (_, idx) => ({
+      path: `skills/skill-${String(idx + 1).padStart(2, "0")}/SKILL.md`,
+      type: "blob",
+      sha: `sha-${idx + 1}`,
+      size: 256,
+    }));
+
+    const mockFetcher: RepoFetcher = async (url) => {
+      if (url.startsWith("https://api.github.com/")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ sha: commit, tree }),
+          text: async () => "",
+        };
+      }
+      throw new Error("raw.githubusercontent.com unreachable");
+    };
+
+    const preview = await inspectSkillsFromRepoUrl("https://github.com/acme/many-skills", mockFetcher);
+    expect(preview.skills).toHaveLength(30);
+    expect(preview.skills[0]).toEqual({
+      skill: "skill-01",
+      label: "Skill 01",
+      description: "",
+      defaultStage: "author",
+      digest: sha256Hex("skills/skill-01/SKILL.md:sha-1"),
+      sourcePath: "skills/skill-01/SKILL.md",
+    });
+  });
+
+  it("POST /v1/workflows/packs/inspect-repo authenticates via getCaller and returns preview without mutating DB", async () => {
+    const commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const rawMd = "---\nname: tdd-guard\ntitle: TDD Guard\ndescription: Enforces red-green-refactor.\nstage: author\nlicense: MIT\n---\nWrite tests first.";
+    const mockFetcher: RepoFetcher = async (url) => {
+      if (url.startsWith("https://api.github.com/")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            sha: commit,
+            tree: [{ path: "skills/tdd-guard/SKILL.md", type: "blob", sha: "s1", size: rawMd.length }],
+          }),
+          text: async () => "",
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => rawMd };
+    };
+
+    let callerChecks = 0;
+    const stubCaller: Caller = {
+      userName: "dev",
+      memberId: "mem-1",
+      orgId: "org-1",
+    };
+    const noTouchDb = {
+      query: async () => {
+        throw new Error("inspect-repo must not query or mutate DB");
+      },
+    } as unknown as Db;
+
+    const app = Fastify();
+    workflowRoutes(
+      app,
+      noTouchDb,
+      REPO_ROOT,
+      async () => {
+        callerChecks++;
+        return stubCaller;
+      },
+      { fetcher: mockFetcher },
+    );
+
+    try {
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/workflows/packs/inspect-repo",
+        payload: { url: "https://github.com/acme/tdd-pack" },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(callerChecks).toBe(1);
+      const body = res.json() as { ok: boolean; preview: { id: string; commit: string; skills: { skill: string; digest: string; description: string }[] } };
+      expect(body.ok).toBe(true);
+      expect(body.preview.id).toBe("acme-tdd-pack");
+      expect(body.preview.commit).toBe(commit);
+      expect(body.preview.skills[0]?.skill).toBe("tdd-guard");
+      expect(body.preview.skills[0]?.digest).toBe(sha256Hex(rawMd));
+      expect(body.preview.skills[0]?.description).toBe("Enforces red-green-refactor.");
+
+      const badUrl = await app.inject({
+        method: "POST",
+        url: "/v1/workflows/packs/inspect-repo",
+        payload: { url: "http://127.0.0.1/private" },
+      });
+      expect(badUrl.statusCode).toBe(400);
+      expect(badUrl.json().code).toBe("repo-inspect-failed");
+
+      const emptyUrl = await app.inject({
+        method: "POST",
+        url: "/v1/workflows/packs/inspect-repo",
+        payload: {},
+      });
+      expect(emptyUrl.statusCode).toBe(400);
+      expect(emptyUrl.json().code).toBe("invalid-url");
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("add-on packs (agent-skills, cloudflare-security)", () => {
+  it("offers each as a switched-off lane of verified skills that no preset places", () => {
+    const catalog = buildCatalog(REPO_ROOT);
+    for (const id of ["agent-skills", "cloudflare-security"]) {
+      const lane = catalog.workflowLanes.find((l) => l.id === id)!;
+      expect(lane.packError, id).toBeNull();
+      expect(lane.enabled).toBe(false);
+      expect(lane.source.commit).toMatch(/^[0-9a-f]{40}$/);
+      expect(lane.source.license).toBe("MIT");
+    }
+    const addy = catalog.workflowLanes.find((l) => l.id === "agent-skills")!;
+    expect(addy.skills.find((e) => e.skill === "security-and-hardening")?.defaultStage).toBe("author");
+    const cf = catalog.workflowLanes.find((l) => l.id === "cloudflare-security")!;
+    expect(cf.skills.map((e) => [e.skill, e.defaultStage])).toEqual([["security-audit", "check"]]);
+    for (const preset of ["superpowers", "pocock", "pocock-superpowers"] as const) {
+      const blocks = buildPresetSpec(preset, "light", catalog).stages.flatMap((s) => s.skills);
+      expect(blocks.some((b) => b.packId === "agent-skills" || b.packId === "cloudflare-security"), preset).toBe(false);
+    }
+  });
+
+  it("ships Markdown only, each file checked against its manifest digest", () => {
+    const pack = loadAddonPack(join(REPO_ROOT, "packs", "workflows"), "cloudflare-security")!;
+    const names = pack.skills["security-audit"]!.map((f) => f.name);
+    expect(names).toContain("SKILL.md");
+    expect(names.every((n) => n.endsWith(".md"))).toBe(true);
+
+    const scratch = makeScratchRepo();
+    writeFileSync(join(scratch, "packs/workflows/cloudflare-security/reference/security-audit/SKILL.md"), "tampered\n");
+    expect(() => loadAddonPack(join(scratch, "packs", "workflows"), "cloudflare-security")).toThrow(/manifest digest/);
+    expect(buildCatalog(scratch).workflowLanes.find((l) => l.id === "cloudflare-security")?.packError).toMatch(/manifest digest/);
+  });
+
+  it("offers lanes a saved spec predates without touching its stages", () => {
+    const catalog = buildCatalog(REPO_ROOT);
+    const saved = buildPresetSpec("superpowers", "light", catalog);
+    saved.lanes = saved.lanes.filter((l) => l.id !== "agent-skills" && l.id !== "cloudflare-security");
+    const offered = withCatalogLanes(saved, catalog);
+    expect(offered.lanes.filter((l) => l.id === "agent-skills" || l.id === "cloudflare-security").map((l) => l.enabled)).toEqual([false, false]);
+    expect(offered.stages).toEqual(saved.stages);
+    expect(withCatalogLanes(offered, catalog)).toBe(offered);
+  });
+
+  describe("refreshes built-in add-on lanes already in a saved spec", () => {
+    const CF = "cloudflare-security";
+    const saved = () => {
+      const catalog = buildCatalog(REPO_ROOT);
+      const spec = buildPresetSpec("superpowers", "light", catalog);
+      const lane = spec.lanes.find((l) => l.id === CF)!;
+      lane.enabled = true;
+      // The user dragged the audit onto Check.
+      spec.stages.find((s) => s.id === "check")!.skills.push({ id: "check:cf:security-audit", packId: CF, skill: "security-audit" });
+      return { catalog, spec };
+    };
+
+    it("refreshes a stale digest and skill list, keeping stage placements and the enabled flag", () => {
+      const { catalog, spec } = saved();
+      const fresh = catalog.workflowLanes.find((l) => l.id === CF)!;
+      const lane = spec.lanes.find((l) => l.id === CF)!;
+      lane.source = { ...lane.source, digest: "sha256:" + "0".repeat(64), commit: "old" };
+      lane.nativeSkills = lane.nativeSkills.map((e) => ({ ...e, digest: "sha256:stale" }));
+      lane.skills = lane.skills.map((e) => ({ ...e, digest: "sha256:stale" }));
+      const out = withCatalogLanes(spec, catalog);
+      const got = out.lanes.find((l) => l.id === CF)!;
+      expect(got.source.digest).toBe(fresh.source.digest);
+      expect(got.source.commit).toBe(fresh.source.commit);
+      expect(got.nativeSkills).toEqual(fresh.nativeSkills);
+      expect(got.skills).toEqual(fresh.skills);
+      expect(got.enabled).toBe(true);
+      expect(out.stages).toEqual(spec.stages);
+      expect(out.stages.find((s) => s.id === "check")!.skills.map((b) => b.skill)).toContain("security-audit");
+      expect(withCatalogLanes(out, catalog)).toBe(out);
+    });
+
+    it("shows a pack error that appears after the spec was saved, and clears it when the pack is good again", () => {
+      const { catalog, spec } = saved();
+      const scratch = makeScratchRepo();
+      writeFileSync(join(scratch, `packs/workflows/${CF}/reference/security-audit/SKILL.md`), "tampered\n");
+      const broken = withCatalogLanes(spec, buildCatalog(scratch));
+      const lane = broken.lanes.find((l) => l.id === CF)!;
+      expect(lane.packError).toMatch(/manifest digest/);
+      expect(lane.source.digest).not.toBe(spec.lanes.find((l) => l.id === CF)!.source.digest);
+      expect(lane.skills.map((e) => e.skill)).toContain("security-audit");
+      expect(broken.stages).toEqual(spec.stages);
+      expect(withCatalogLanes(broken, catalog).lanes.find((l) => l.id === CF)!.packError).toBeNull();
+    });
+
+    it("shows a pack error when the pack was removed from the catalog", () => {
+      const { spec } = saved();
+      const scratch = makeScratchRepo();
+      rmSync(join(scratch, "packs/workflows", CF), { recursive: true, force: true });
+      const lane = withCatalogLanes(spec, buildCatalog(scratch)).lanes.find((l) => l.id === CF)!;
+      expect(lane.packError).toMatch(/not installed/);
+      expect(lane.enabled).toBe(true);
+    });
+
+    it("leaves a forked lane alone", () => {
+      const { catalog, spec } = saved();
+      const lane = spec.lanes.find((l) => l.id === CF)!;
+      lane.forked = true;
+      lane.source = { ...lane.source, digest: "sha256:" + "1".repeat(64) };
+      expect(withCatalogLanes(spec, catalog)).toBe(spec);
+    });
   });
 });

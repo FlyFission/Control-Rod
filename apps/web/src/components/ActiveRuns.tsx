@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api } from "../api/client.js";
 import { useLiveStatus } from "../lib/live.js";
+import { usePopover } from "../lib/popover.js";
 import { recentRuns } from "../lib/runPreferences.js";
 import { CardLink } from "./CardPanel.js";
 import { sessionIdentity } from "../lib/session.js";
@@ -14,6 +15,7 @@ export function ActiveRuns() {
   const disclosure = useRef<HTMLDetailsElement>(null);
   const summary = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
+  usePopover(disclosure);
   function close() {
     if (disclosure.current) disclosure.current.open = false;
   }
@@ -23,15 +25,6 @@ export function ActiveRuns() {
       className="active-runs"
       ref={disclosure}
       onToggle={(event) => setOpen(event.currentTarget.open)}
-      onBlur={(event) => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) close();
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !event.currentTarget.open) return;
-        event.preventDefault();
-        close();
-        summary.current?.focus();
-      }}
     >
       <summary className="btn small" ref={summary}>Runs</summary>
       <section className="active-runs-panel" aria-label="Active runs">

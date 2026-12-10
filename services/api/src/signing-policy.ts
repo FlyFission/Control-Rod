@@ -1,7 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Db, Tx } from "./db/index.js";
 import { highConsequence, needsOf } from "./authority.js";
 import { laneOf } from "./markings.js";
+import { passkeysOn } from "./passkeys.js";
 import { Refusal } from "./refusal.js";
 import { currentCredential } from "./tenancy.js";
 import { resolveWorkspaceMode } from "./workspace-projects.js";
@@ -25,6 +26,13 @@ import { captureTags } from "./workflow.js";
  * A project with no policy of its own is governed by it, except a Nuclear-grade project, which signs
  * every step whatever the default says. It is stored and checked exactly like a project's policy,
  * including the rule that the passkey that signed it must still be a live credential.
+ *
+ * While passkeys are off (the default install, passkeys.ts), nobody can sign a policy, so a project
+ * made with one press would wait for a person at every release and accept forever. Such a project, in
+ * software mode with neither its own policy nor a signed default, follows the factory Light default
+ * (`factoryPolicy`): the person who pressed Create project adopted it with that press, as a press
+ * stands in for a passkey everywhere else while passkeys are off. It covers only routine work, like
+ * any policy, and stops counting the moment passkeys are turned on or a policy is signed.
  */
 export type StepMode = "auto" | "click" | "passkey";
 export type SigningStep = "release" | "accept" | "return" | "reject";
@@ -68,6 +76,10 @@ export interface SigningPolicy {
   subject_digest: string;
   challenge_nonce?: string;
   assertion: { credential_id: string; authenticator_data: string; client_data_json: string; signature: string };
+  /** Set only on the factory default a press-made project follows while passkeys are off; never stored. */
+  factory?: true;
+  /** Chosen with a press while passkeys were off: no assertion, and it counts only while passkeys stay off. */
+  pressed?: true;
 }
 
 export const ROUTINE_LANES: ReadonlySet<string> = new Set(["public", "internal"]);
@@ -99,7 +111,8 @@ export function newPolicyId(): string {
 /** The policy stored on a project body, or null when there is none or it is malformed. */
 export function policyOf(projectBody: Record<string, unknown> | undefined): SigningPolicy | null {
   const p = projectBody?.signing_policy as SigningPolicy | undefined;
-  if (!p || typeof p !== "object" || typeof p.id !== "string" || !p.assertion?.signature || !p.steps) return null;
+  if (!p || typeof p !== "object" || typeof p.id !== "string" || !p.steps) return null;
+  if (!p.assertion?.signature && p.pressed !== true) return null;
   for (const s of STEPS) if (!ALLOWED[s].includes(p.steps[s])) return null;
   return p;
 }
@@ -119,9 +132,49 @@ export async function defaultPolicyOf(q: Db | Tx, orgId: unknown): Promise<Signi
   }
 }
 
-/** The policy a project is governed by: its own, else the organization's signed default. */
+/** The policy a project is governed by: its own, else the organization's signed default, else the factory default. */
 export async function policyForProject(q: Db | Tx, projectBody: Record<string, unknown> | undefined): Promise<SigningPolicy | null> {
-  return policyOf(projectBody) ?? (projectBody ? defaultPolicyOf(q, projectBody.org_id) : null);
+  return policyOf(projectBody) ?? (projectBody ? (await defaultPolicyOf(q, projectBody.org_id)) ?? (await factoryPolicy(q, projectBody)) : null);
+}
+
+/** What a factory default's record says it is, in place of a passkey's subject digest. */
+export const FACTORY_SUBJECT = "factory default: Light, adopted by pressing Create project while passkeys are off";
+
+/**
+ * The factory Light default for a software project that has no signed policy while passkeys are off,
+ * adopted by the person whose press created the project (its project.created event). None otherwise:
+ * passkeys on, another mode, the practice project, or no person on record.
+ */
+export async function factoryPolicy(q: Db | Tx, projectBody: Record<string, unknown>): Promise<SigningPolicy | null> {
+  // The practice project walks a person through each press on purpose.
+  if (passkeysOn() || typeof projectBody.id !== "string" || projectBody.practice === true) return null;
+  if (resolveWorkspaceMode(projectBody) !== "software") return null;
+  const made = (await q.query<{ who: string | null; at: string }>(
+    `select body->'actor'->>'id' as who, body->>'at' as at from events
+      where body->>'type' = 'project.created' and body->>'subject' = $1 and body->'actor'->>'kind' = 'human'
+      order by seq limit 1`, [projectBody.id])).rows[0];
+  if (!made?.who) return null;
+  return {
+    id: `SP-${createHash("sha256").update(`factory-light:${projectBody.id}`).digest("hex").slice(0, 8)}`,
+    version: 1,
+    preset: "light",
+    steps: { ...PRESETS.light },
+    signed_by: made.who,
+    signed_at: made.at,
+    subject_digest: FACTORY_SUBJECT,
+    assertion: { credential_id: "", authenticator_data: "", client_data_json: "", signature: "" },
+    factory: true,
+  };
+}
+
+/**
+ * Whether the signer behind a policy still stands: for a signed policy, its passkey is a current,
+ * unrevoked credential; for the factory default, passkeys are still off.
+ */
+export async function policySignerValid(q: Db | Tx, policy: SigningPolicy): Promise<boolean> {
+  if (policy.factory || policy.pressed) return !passkeysOn();
+  const cred = await currentCredential(q, policy.assertion.credential_id);
+  return Boolean(cred && !cred.revoked);
 }
 
 /** Whether a policy may cover this package at all: routine work on a low-risk lane. */
@@ -194,8 +247,7 @@ export function modeFor(policy: SigningPolicy | null, kind: string): StepMode {
  */
 export async function policyReleasesNow(q: Db | Tx, policy: SigningPolicy | null): Promise<boolean> {
   if (!policy || modeFor(policy, "release") !== "auto") return false;
-  const cred = await currentCredential(q, policy.assertion.credential_id);
-  return Boolean(cred && !cred.revoked);
+  return policySignerValid(q, policy);
 }
 
 /** What a decision made under a policy records about it, so the record stands on its own. */
@@ -221,6 +273,7 @@ export function signPolicy(input: {
   subject: string;
   nonce?: string;
   assertion: SigningPolicy["assertion"];
+  pressed?: true;
 }): SigningPolicy {
   return {
     id: input.prior?.id ?? newPolicyId(),
@@ -232,6 +285,7 @@ export function signPolicy(input: {
     subject_digest: input.subject,
     ...(input.nonce ? { challenge_nonce: input.nonce } : {}),
     assertion: input.assertion,
+    ...(input.pressed ? { pressed: true as const } : {}),
   };
 }
 
@@ -243,7 +297,7 @@ export function policySummary(projectBody: Record<string, unknown> | undefined) 
 
 /** Which signed policy governs a project's routine cards, in the words the web shows. */
 export interface EffectiveSigning {
-  source: "own" | "default" | "none";
+  source: "own" | "default" | "factory" | "none";
   preset?: SigningPolicy["preset"];
   steps?: Record<SigningStep, StepMode>;
   version?: number;
@@ -253,15 +307,14 @@ export interface EffectiveSigning {
 
 /**
  * The policy that governs a project, as one answer for the web: its own signed policy, else the
- * organization's default, else none (every step is signed). A Nuclear-grade project is never governed
+ * organization's default, else the factory default (passkeys off, software mode), else none (every step is signed). A Nuclear-grade project is never governed
  * by either. The signing passkey's validity is read here, the same way the release path reads it.
  */
 export async function effectiveSigning(q: Db | Tx, projectBody: Record<string, unknown>, nuclear: boolean, lane?: string): Promise<EffectiveSigning> {
   // Neither policy covers Nuclear-grade work or a lane above the routine ones (routinePackage).
   if (nuclear || (lane !== undefined && !ROUTINE_LANES.has(lane))) return { source: "none" };
   const own = policyOf(projectBody);
-  const policy = own ?? (await defaultPolicyOf(q, projectBody.org_id));
+  const policy = own ?? (await defaultPolicyOf(q, projectBody.org_id)) ?? (await factoryPolicy(q, projectBody));
   if (!policy) return { source: "none" };
-  const cred = await currentCredential(q, policy.assertion.credential_id);
-  return { source: own ? "own" : "default", preset: policy.preset, steps: policy.steps, version: policy.version, signer_valid: Boolean(cred && !cred.revoked) };
+  return { source: own ? "own" : policy.factory ? "factory" : "default", preset: policy.preset, steps: policy.steps, version: policy.version, signer_valid: await policySignerValid(q, policy) };
 }

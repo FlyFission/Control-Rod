@@ -182,7 +182,7 @@ func runFakeBridge(t *testing.T, scenario string, cfg *grokBridgeConfig) (stream
 	var out bytes.Buffer
 	// No Seatbelt here: the protocol, the gate and the stream are what this test checks; the fence
 	// itself is measured on macOS (TestGrokQualification).
-	b := newGrokBridge(cfg, &out, env, func(_ string, argv []string) *exec.Cmd { return exec.Command(argv[0], argv[1:]...) })
+	b := newGrokBridge(cfg, &out, env, passFence{})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	argv := []string{self, "agent", "--always-approve", "--no-leader", "--debug-file", filepath.Join(cfg.RunHome, grokDebugLog), "stdio"}
@@ -190,6 +190,19 @@ func runFakeBridge(t *testing.T, scenario string, cfg *grokBridgeConfig) (stream
 	err = b.run(ctx, argv, &stderr)
 	r, _ := os.ReadFile(rep)
 	return out.String(), string(r), err
+}
+
+// passFence runs Grok and its commands with no sandbox, for tests of everything but the fence.
+type passFence struct{}
+
+func (passFence) Process(_ *grokBridgeConfig, argv []string, proxyAddr string) (*exec.Cmd, string, func(), error) {
+	return exec.Command(argv[0], argv[1:]...), "http://" + proxyAddr, func() {}, nil
+}
+
+func (passFence) Command(_ *grokBridgeConfig, argv []string, dir string) *exec.Cmd {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = dir
+	return cmd
 }
 
 func TestGrokBridgeDrivesOneTurn(t *testing.T) {

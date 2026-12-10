@@ -57,15 +57,62 @@ const angleOf = (p: PlaceId) => {
 };
 
 /** Points along the ring from one room's angle to the other's, the short way round. */
-export function ringPath(from: PlaceId, to: PlaceId, steps = 28): string {
+export function ringPoints(from: PlaceId, to: PlaceId, steps = 28): Array<{ x: number; y: number }> {
   const a = angleOf(from);
   let d = angleOf(to) - a;
   while (d > Math.PI) d -= 2 * Math.PI;
   while (d < -Math.PI) d += 2 * Math.PI;
-  const pts: string[] = [];
+  const pts: Array<{ x: number; y: number }> = [];
   for (let i = 0; i <= steps; i++) {
     const t = a + (d * i) / steps;
-    pts.push(`${(RING.cx + RING.rx * Math.cos(t)).toFixed(1)},${(RING.cy + RING.ry * Math.sin(t)).toFixed(1)}`);
+    pts.push({
+      x: Number((RING.cx + RING.rx * Math.cos(t)).toFixed(1)),
+      y: Number((RING.cy + RING.ry * Math.sin(t)).toFixed(1)),
+    });
   }
-  return pts.join(" ");
+  return pts;
+}
+
+/** Points along the ring from one room's angle to the other's, the short way round. */
+export function ringPath(from: PlaceId, to: PlaceId, steps = 28): string {
+  return ringPoints(from, to, steps)
+    .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+    .join(" ");
+}
+
+/** SVG path `d` string along the ring road for animated agent transit along the track. */
+export function ringPathD(from: PlaceId, to: PlaceId, steps = 28): string {
+  const pts = ringPoints(from, to, steps);
+  if (pts.length === 0) return "";
+  return pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+}
+
+/** The next nominal stage along the facility ring for a given bay. */
+export function nextStageOf(place: PlaceId): PlaceId | undefined {
+  if (BAYS.includes(place)) return "verification";
+  if (place === "verification") return "review";
+  if (place === "review") return "your-office";
+  return undefined;
+}
+
+/**
+ * Projected next-stage routes for occupied bays whose downstream station is not yet active,
+ * so the pipeline direction stays legible even when only one bay is running.
+ */
+export function projectedRoutes(occ: OccupancyMap, existing: readonly Segment[], scram: boolean): Segment[] {
+  if (scram) return [];
+  const seen = new Set(existing.map((s) => s.id));
+  const out: Segment[] = [];
+  for (const [room, info] of occ) {
+    if (info.count <= 0) continue;
+    const from = room as PlaceId;
+    if (!(from in ROOMS)) continue;
+    const to = nextStageOf(from);
+    if (!to || !(to in ROOMS)) continue;
+    const id = `${from}>${to}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, from, to, tone: to === "your-office" ? "needs-you" : "screen" });
+  }
+  return out;
 }

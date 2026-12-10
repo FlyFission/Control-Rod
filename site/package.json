@@ -1,0 +1,17 @@
+{
+  "name": "@control-rod/site",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "prepare-assets": "node prepare-assets.mjs",
+    "dev": "node prepare-assets.mjs && astro dev",
+    "build": "node prepare-assets.mjs && astro build",
+    "preview": "astro preview"
+  },
+  "devDependencies": {
+    "@astrojs/starlight": "0.43.2",
+    "astro": "7.4.14"
+  }
+}

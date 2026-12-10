@@ -28,7 +28,6 @@ function view(over: Partial<AdminView> = {}): AdminView {
     projects: [{ id: "prj_1", org_id: "org_local", name: "Plant A", mode: "capital-projects", default_rigor: "standard", lanes: ["internal"], qa_overlays: [], autonomy_level: 0, status: "active" }],
     policy: { settings: { autonomy_ceiling: "2" }, hardware_attestation_formats: ["packed", "tpm"] } as never,
     hardware_formats_in_force: ["packed", "tpm"],
-    themes: [],
     commands: [],
     actions: [
       allow("member.enroll", "Enroll a member"), allow("member.invite", "Invite a member"), allow("member.suspend", "Suspend a member"),
@@ -73,6 +72,18 @@ beforeEach(() => {
   );
 });
 const form = (name: string) => screen.getByRole("form", { name });
+
+describe("an owner with no passkey", () => {
+  it("sees one line on how to add one, and a holder of a passkey does not", async () => {
+    const none = await renderPage(<MembersSection view={view()} passkeys={passkeys} />);
+    expect(screen.getByText(/^No passkey yet\. Add one with/).textContent).toBe("No passkey yet. Add one with controlrod passkey add.");
+    none.unmount();
+    const mine = view().me.memberId;
+    const held = view({ registry: { ...view().registry, credentials: [{ id: "c", credential_id: "k", member_id: mine, revoked: false, registered_at: new Date().toISOString(), hardware: false }] } as never });
+    await renderPage(<MembersSection view={held} passkeys={passkeys} />);
+    expect(screen.queryByText(/^No passkey yet/)).toBeNull();
+  });
+});
 
 describe("administration forms", () => {
   it("states exactly what a command changes before it is signed, and signs exactly that", async () => {

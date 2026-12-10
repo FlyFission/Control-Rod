@@ -7,7 +7,8 @@ import { checkSchema, createProject, type DataLane } from "./tenancy.js";
 import { Refusal } from "./refusal.js";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { isContainedIn, isSafeRepoIdentifier, localRepoName, resolveSafeWorkspaceRoot, unresolvedWorkspaceRoot } from "./repos.js";
+import { isContainedIn, isSafeRepoIdentifier, resolveSafeWorkspaceRoot, unresolvedWorkspaceRoot } from "./repo-paths.js";
+import { localRepoName } from "./repos.js";
 import { repoFolders } from "./repo-folders.js";
 import { type WorkLaneSet, laneSetOf, proposePreset, resolveChoice } from "./work-lanes.js";
 import { refusePracticePick } from "./practice.js";
@@ -390,13 +391,34 @@ export async function updateWorkspaceProject(
     ...((typeof patch.setup === "boolean" ? patch.setup : currentSetup) === false ? { setup: false } : {}),
   });
   // Work lanes live on the project record, beside its other settings, and are checked against the spec.
-  const body = r.rows[0].body;
+  let body = r.rows[0].body;
+  if (patch.name !== undefined) {
+    const name = typeof patch.name === "string" ? patch.name.trim() : "";
+    if (!name || name.length > 120) throw new Refusal(400, "invalid", "Project name is required (max 120 chars)");
+    if (name !== body.name) {
+      // Older cards may name the project by its name instead of its ID; a rename would cut them off.
+      const legacy = await c.query<{ count: string }>(
+        `select count(*)::text as count from packages p
+         join object_owners o on o.object_kind = 'package' and o.object_id = p.id and o.org_id = $1
+         where p.body->>'project' <> $2 and lower(p.body->>'project') = lower($3)`,
+        [caller.orgId, projectId, String(body.name ?? "")],
+      );
+      const n = Number(legacy.rows[0]?.count ?? 0);
+      if (n > 0) {
+        throw new Refusal(409, "invalid", `${n} older ${n === 1 ? "card names" : "cards name"} this project by its name, so renaming it would separate ${n === 1 ? "it" : "them"} from the project. Keep the name for now.`);
+      }
+      body = { ...body, name };
+      checkSchema("Project.json", body);
+      await c.query("update projects set body = $2 where id = $1", [projectId, body]);
+      await appendEvent(c, "project.renamed", projectId, actor, { name });
+    }
+  }
   let lanes = laneSetOf(body.work_lanes);
   if (patch.work_lanes !== undefined) {
     lanes = resolveChoice(patch.work_lanes);
-    const nextBody = { ...body, work_lanes: lanes };
-    checkSchema("Project.json", nextBody);
-    await c.query("update projects set body = $2 where id = $1", [projectId, nextBody]);
+    body = { ...body, work_lanes: lanes };
+    checkSchema("Project.json", body);
+    await c.query("update projects set body = $2 where id = $1", [projectId, body]);
   }
   map[projectId] = next;
   await writePrefsMap(c, caller.orgId, map);
@@ -412,7 +434,7 @@ export async function updateWorkspaceProject(
   });
   return {
     id: projectId,
-    name: String(r.rows[0].body.name ?? projectId),
+    name: String(body.name ?? projectId),
     mode: resolveWorkspaceMode(r.rows[0].body),
     status: String(r.rows[0].body.status ?? "active"),
     ...next,
@@ -422,7 +444,10 @@ export async function updateWorkspaceProject(
   };
 }
 
-/** Soft-archives a project (refusing if any package in the project awaits a signature). */
+/**
+ * Archives a project (refusing if any package in the project awaits a signature). It leaves the
+ * project list and can be restored. Projects archived before restore existed are retired, which is final.
+ */
 export async function archiveWorkspaceProject(c: Tx, caller: Caller, projectId: string): Promise<{ id: string; status: "archived" }> {
   const actor = { kind: "human" as const, id: caller.userName };
   const r = await c.query<{ body: Record<string, unknown> }>(
@@ -431,7 +456,7 @@ export async function archiveWorkspaceProject(c: Tx, caller: Caller, projectId: 
   );
   const project = r.rows[0]?.body;
   if (!project) throw new Refusal(404, "not-found", "No such project");
-  if (project.status === "retired") return { id: projectId, status: "archived" as const };
+  if (project.status === "retired" || project.status === "suspended") return { id: projectId, status: "archived" as const };
   const name = String(project.name ?? "");
   const pending = await c.query<{ count: string }>(
     `select count(*)::text as count from packages p
@@ -441,13 +466,44 @@ export async function archiveWorkspaceProject(c: Tx, caller: Caller, projectId: 
     [caller.orgId, projectId, name],
   );
   if (Number(pending.rows[0]?.count ?? 0) > 0) {
-    throw new Refusal(409, "pending-signatures", "Cannot archive a project while packages are awaiting verification or signature");
+    const n = Number(pending.rows[0]?.count ?? 0);
+    throw new Refusal(409, "pending-signatures", `${n} ${n === 1 ? "card in this project is" : "cards in this project are"} being checked or waiting for your sign-off. Finish or close ${n === 1 ? "it" : "them"} first, then archive.`);
   }
-  const next = { ...project, status: "retired" };
+  // Suspended, not retired: the lifecycle rules make retirement final, and an archive can be undone.
+  const next = { ...project, status: "suspended" };
   checkSchema("Project.json", next);
   await c.query("update projects set body = $2 where id = $1", [projectId, next]);
   await appendEvent(c, "project.archived", projectId, actor, { name });
   return { id: projectId, status: "archived" as const };
+}
+
+/** Archived projects of the organization, newest first: archive is never a dead end. */
+export async function listArchivedProjects(db: Db, orgId: string): Promise<{ id: string; name: string; mode: EngineeringMode; restorable: boolean }[]> {
+  const rows = await db.query<{ id: string; body: Record<string, unknown> }>(
+    "select id, body from projects where org_id = $1 and body->>'status' in ('suspended', 'retired') order by created_at desc, id desc",
+    [orgId],
+  );
+  return rows.rows.map((r) => ({ id: r.id, name: String(r.body.name ?? r.id), mode: resolveWorkspaceMode(r.body), restorable: r.body.status === "suspended" }));
+}
+
+/** Brings an archived project back as it was: its settings and cards were kept. */
+export async function restoreWorkspaceProject(c: Tx, caller: Caller, projectId: string): Promise<{ id: string; status: "active" }> {
+  const actor = { kind: "human" as const, id: caller.userName };
+  const r = await c.query<{ body: Record<string, unknown> }>(
+    "select body from projects where id = $1 and org_id = $2 for update",
+    [projectId, caller.orgId],
+  );
+  const project = r.rows[0]?.body;
+  if (!project) throw new Refusal(404, "not-found", "No such project");
+  if (project.status === "active") return { id: projectId, status: "active" as const };
+  if (project.status !== "suspended") {
+    throw new Refusal(409, "invalid", "This project was archived before archives could be undone, so it stays archived. Make a new project on the same repository; its cards are kept.");
+  }
+  const next = { ...project, status: "active" };
+  checkSchema("Project.json", next);
+  await c.query("update projects set body = $2 where id = $1", [projectId, next]);
+  await appendEvent(c, "project.restored", projectId, actor, { name: String(project.name ?? "") });
+  return { id: projectId, status: "active" as const };
 }
 
 export interface ProjectRepair { project_id: string; name: string; repo: string; missing_path: string; suggested_path?: string }

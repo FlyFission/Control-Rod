@@ -158,3 +158,78 @@ func TestUpdateRechecksAfterTheYes(t *testing.T) {
 		t.Fatalf("code %d, ran %v:\n%s", code, r.ran, out.String())
 	}
 }
+
+func selfUpdating(id string) agentupdate.Status {
+	var a agentupdate.Agent
+	for _, c := range agentupdate.Catalog {
+		if c.ID == id {
+			a = c
+		}
+	}
+	p := "/Users/u/.local/bin/" + a.Binary
+	return agentupdate.Status{Agent: a, Path: p, Installed: "0.172.0", Latest: "0.175.0", SelfUpdate: []string{p, "update"},
+		Note: agentupdate.OutsideNpmNote + p + ")"}
+}
+
+func TestUpdateRunsTheAgentsOwnUpdaterAfterYes(t *testing.T) {
+	for _, id := range []string{"codex", "claude"} {
+		var out bytes.Buffer
+		r := &recorder{}
+		rechecked := 0
+		recheck := func(agentupdate.Status) string { rechecked++; return "" }
+		code := update(&out, strings.NewReader("y\n"), []agentupdate.Status{selfUpdating(id)}, nil, false, false, true, r.run, recheck)
+		bin := map[string]string{"codex": "codex", "claude": "claude"}[id]
+		want := "/Users/u/.local/bin/" + bin + " update"
+		s := out.String()
+		if code != 0 || len(r.ran) != 1 || r.ran[0] != want || rechecked != 1 || !strings.Contains(s, "will run: "+want) {
+			t.Fatalf("%s: code %d, ran %v, rechecked %d:\n%s", id, code, r.ran, rechecked, s)
+		}
+		if !strings.Contains(s, "the agent's own updater chose the version; run controlrod agents to see what is installed now.") {
+			t.Errorf("%s: version line missing:\n%s", id, s)
+		}
+		if !strings.Contains(s, "pinned") {
+			t.Errorf("%s: pinned-runtime line missing:\n%s", id, s)
+		}
+		doctor := strings.Contains(s, "Then run controlrod doctor: a newer Codex can turn on features Control Rod has not qualified, and Codex is not offered for work until it has.")
+		if doctor != (id == "codex") {
+			t.Errorf("%s: doctor line = %v:\n%s", id, doctor, s)
+		}
+	}
+}
+
+func TestUpdateAsksBeforeTheAgentsOwnUpdater(t *testing.T) {
+	var out bytes.Buffer
+	r := &recorder{}
+	update(&out, strings.NewReader("n\n"), []agentupdate.Status{selfUpdating("codex")}, nil, false, false, true, r.run, nil)
+	if len(r.ran) != 0 {
+		t.Fatalf("ran %v without a yes", r.ran)
+	}
+	// Update all shows the command before the one yes.
+	out.Reset()
+	update(&out, strings.NewReader("n\n"), []agentupdate.Status{selfUpdating("codex")}, nil, true, false, true, r.run, nil)
+	if !strings.Contains(out.String(), "Codex CLI: /Users/u/.local/bin/codex update") || len(r.ran) != 0 {
+		t.Fatalf("ran %v:\n%s", r.ran, out.String())
+	}
+}
+
+func TestStatusesShowTheAgentsOwnUpdater(t *testing.T) {
+	var out bytes.Buffer
+	printStatuses(&out, []agentupdate.Status{selfUpdating("codex")})
+	if !strings.Contains(out.String(), "update runs: /Users/u/.local/bin/codex update") {
+		t.Fatalf("agents:\n%s", out.String())
+	}
+}
+
+// --yes without a terminal runs the agent's own updater, and the npm command shows no such line.
+func TestYesWithoutTerminalRunsASelfUpdate(t *testing.T) {
+	var out bytes.Buffer
+	r := &recorder{}
+	if code := update(&out, strings.NewReader(""), []agentupdate.Status{selfUpdating("claude")}, nil, true, true, false, r.run, nil); code != 0 || len(r.ran) != 1 || r.ran[0] != "/Users/u/.local/bin/claude update" {
+		t.Fatalf("code %d, ran %v:\n%s", code, r.ran, out.String())
+	}
+	out.Reset()
+	update(&out, strings.NewReader(""), outdated()[:1], nil, true, true, false, r.run, nil)
+	if strings.Contains(out.String(), "own updater chose") {
+		t.Fatalf("npm update printed the self-update line:\n%s", out.String())
+	}
+}

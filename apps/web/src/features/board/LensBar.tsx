@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { usePopover } from "../../lib/popover.js";
 import { type ColorBy, DEFAULT_LENS, type Density, type GroupBy, type Lens, lensesEqual } from "../../lib/lenses.js";
 import type { SavedView } from "./savedViews.js";
 import type { BoardCard, Confidence } from "./useBoardData.js";
@@ -18,6 +19,8 @@ export type LensBarProps = {
  * density switch, and per-user saved views. Uses real buttons and selects.
  */
 export function LensBar({ lens, cards, countsStatus = "current", views, onChange, onSaveView, onDeleteView }: LensBarProps) {
+  const viewOptions = useRef<HTMLDetailsElement>(null);
+  usePopover(viewOptions);
   const [saving, setSaving] = useState(false);
   const [viewName, setViewName] = useState("");
   const [selectedName, setSelectedName] = useState("");
@@ -97,7 +100,7 @@ export function LensBar({ lens, cards, countsStatus = "current", views, onChange
         Mine
       </button>
 
-      <details className="bd-view-settings">
+      <details className="bd-view-settings" ref={viewOptions}>
         <summary className="btn small">
           View options
           {(matchedView || customizedLayout) && (
@@ -210,6 +213,8 @@ export function LensBar({ lens, cards, countsStatus = "current", views, onChange
                   onChange={(e) => setViewName(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Escape") {
+                      // First Esc drops the name being typed; the next closes View options.
+                      e.preventDefault();
                       setSaving(false);
                       setViewName("");
                     }

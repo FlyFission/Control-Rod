@@ -92,8 +92,8 @@ async function decide(id: string, kind: string, revision: number, reason?: strin
 type CheckoutSelection = { repo: string; branch: string; local_path: string; workspace_root: string };
 
 /** Captures a request, lets intake draft one package with the given role, and releases it. */
-async function releasedPackage(key: string, role = "general-author", checkout?: CheckoutSelection): Promise<string> {
-  const c = await asOwner("POST", "/captures", { lane: "internal", text: `Make ${key}`, ...(checkout ? { checkout } : {}) });
+async function releasedPackage(key: string, role = "general-author", checkout?: CheckoutSelection, tags = ""): Promise<string> {
+  const c = await asOwner("POST", "/captures", { lane: "internal", text: `${tags}Make ${key}`, ...(checkout ? { checkout } : {}) });
   expect(c.statusCode, c.body).toBe(201);
   const job = await claim();
   if (!job) throw new Error("no intake job");
@@ -718,6 +718,53 @@ describe("run custody", () => {
   });
 });
 
+/** Picking up after a stopped attempt (change record stopped-attempt). */
+describe("an author attempt after a stopped one", () => {
+  it("is told the stopped attempt's changes are still in its checkout, by name, and the first attempt is not", async () => {
+    const root = mkdtempSync(join(realpathSync(homedir()), "cr-stopped-run-"));
+    const base = join(root, "demo");
+    const path = join(root, ".worktrees", "demo", "topic");
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
+    try {
+      mkdirSync(base);
+      git(base, "init", "-b", "main");
+      writeFileSync(join(base, "app.ts"), "export const a = 1;\n");
+      git(base, "add", "app.ts");
+      git(base, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "Initial commit");
+      mkdirSync(dirname(path), { recursive: true });
+      git(base, "worktree", "add", "-b", "topic", path);
+      const id = await releasedPackage("STOPPED", "general-author", { repo: "demo", branch: "topic", local_path: path, workspace_root: root });
+      const first = (await claim(["fake"], true)) as Job;
+      expect(first.run).toMatchObject({ role: "author", package_id: id });
+      expect(input(first, "BRIEF.md")).not.toContain("Picking up after a stopped attempt");
+      // The agent got partway, then quit.
+      writeFileSync(join(path, "app.ts"), "export const a = 2;\n");
+      mkdirSync(join(path, "src"), { recursive: true });
+      writeFileSync(join(path, "src", "half.ts"), "export const half = true;\n");
+      mkdirSync(join(path, ".controlrod-run-x"), { recursive: true });
+      writeFileSync(join(path, ".controlrod-run-x", "note"), "bookkeeping\n");
+      const failed = await asDaemon(`/runner/runs/${first.run.id}/complete`, { status: "failed", error: "agent quit", failure_kind: "exited", outputs: [] });
+      expect(failed.statusCode, failed.body).toBe(200);
+      await h.admin.query("update runs set status = 'stopped' where package_id = $1 and status = 'queued'", [id]);
+      const rq = await asOwner("POST", `/packages/${id}/runs/${first.run.id}/requeue`);
+      expect(rq.statusCode, rq.body).toBe(201);
+      const second = (await claim(["fake"], true)) as Job;
+      expect(second.run.package_id).toBe(id);
+      const brief = input(second, "BRIEF.md")!;
+      expect(brief).toContain("## Picking up after a stopped attempt");
+      expect(brief).toContain("the agent quit with an error");
+      expect(brief).toContain("- `app.ts`");
+      expect(brief).toContain("- `src/`");
+      expect(brief).not.toContain(".controlrod-run-x");
+      // Nothing in the checkout was touched.
+      expect(readFileSync(join(path, "app.ts"), "utf8")).toBe("export const a = 2;\n");
+      await asDaemon(`/runner/runs/${second.run.id}/complete`, { status: "failed", error: "test over", outputs: [] });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("an author run with no output", () => {
   it("is recorded as failed with a reason and never advances the package", async () => {
     const id = await releasedPackage("EMPTY");
@@ -732,8 +779,11 @@ describe("an author run with no output", () => {
     expect(run.error).toMatch(/without writing anything to out/);
     expect(view.runs.some((x: { role: string }) => x.role === "pre-check")).toBe(false);
     const item = ((await asOwner("GET", "/office")).json() as { kind: string; package_id: string; detail: string }[]).find((o) => o.package_id === id);
-    expect(item?.kind).toBe("dispute");
+    // A run that did not finish is not a disagreement about the work.
+    expect(item?.kind).toBe("unfinished");
     expect(item?.detail).toMatch(/without writing anything/);
+    const box = (await asOwner("GET", "/inbox")).json() as { items: { kind: string; package_id: string; risk: { label: string } }[] };
+    expect(box.items.filter((i) => i.package_id === id)).toEqual([expect.objectContaining({ kind: "unfinished", risk: expect.objectContaining({ label: "Did not finish" }) })]);
     expect((await asOwner("POST", `/packages/${id}/runs/${job.run.id}/requeue`)).statusCode).toBe(201);
     const again = (await claim()) as Job;
     expect(again.run.package_id).toBe(id);
@@ -1490,6 +1540,35 @@ describe("usage limits hold work until they reset (change record usage-hold)", (
     const ok = await claimWith(["codex"], reading("codex", { id: "primary", used_percent: 100, status: "allowed", resets_at: future }));
     expect(ok?.run).toMatchObject({ role: "author", package_id: allowed });
     await complete(ok!, { status: "failed", error: "test done", outputs: [] });
+  });
+
+  it("hands a check whose chosen checker is spent to another vendor's agent, recorded on the run (owner's choice, Dec 2026)", async () => {
+    // The person chose Codex to check this card.
+    const id = await releasedPackage("SWITCHCHK", undefined, undefined, "[checker:codex/gpt-6.2-sol]\n\n");
+    const author = await claimWith(["fake"], { read_at: new Date().toISOString(), providers: [] });
+    expect(author?.run).toMatchObject({ role: "author", package_id: id });
+    expect((await complete(author!, { status: "succeeded", outputs: [{ name: "p.md", content_base64: b64("# P") }] })).statusCode).toBeLessThan(300);
+    const job = await claimWith(["fake", "codex", "claude"], reading("codex", { id: "secondary", used_percent: 100, resets_at: future }));
+    expect(job?.run).toMatchObject({ role: "pre-check", package_id: id, runtime: { provider: expect.stringMatching(/claude|anthropic/i) } });
+    const check = (await h.db.query<{ id: string; body: Record<string, any> }>("select id, body from runs where package_id = $1 and role = 'pre-check' order by created_at desc limit 1", [id])).rows[0]!;
+    expect(check.body.waiting_cause).toBeUndefined();
+    const ev = await h.db.query<{ body: Record<string, any> }>("select body from events where body->>'subject' = $1 and body->>'type' = 'run.checker-switched'", [check.id]);
+    expect(ev.rows[0]?.body.data).toMatchObject({ package: id, from: "codex", to: "claude" });
+    expect((await asOwner("GET", `/packages/${id}`)).json().checker_switch).toEqual({ from: "codex", to: "claude", reason: "usage-limit", until: new Date(future).toISOString() });
+    await complete(job!, { status: "succeeded", outputs: [], verification: { outcome: "pass", findings: [] } });
+  });
+
+  it("never switches a spent checker to the author's own agent", async () => {
+    const id = await releasedPackage("NOSELFSWITCH", undefined, undefined, "[checker:codex/gpt-6.2-sol]\n\n");
+    const author = await claimWith(["claude"], { read_at: new Date().toISOString(), providers: [] });
+    expect(author?.run).toMatchObject({ role: "author", package_id: id });
+    expect((await complete(author!, { status: "succeeded", outputs: [{ name: "p.md", content_base64: b64("# P") }] })).statusCode).toBeLessThan(300);
+    expect(await claimWith(["claude", "codex"], reading("codex", { id: "secondary", used_percent: 100, resets_at: future }))).toBeNull();
+    const check = (await h.db.query<{ body: Record<string, any> }>("select body from runs where package_id = $1 and role = 'pre-check' order by created_at desc limit 1", [id])).rows[0]!.body;
+    expect(check).toMatchObject({ waiting_cause: "usage-limit", waiting_key: "usage-limit:codex" });
+    expect((await asOwner("GET", `/packages/${id}`)).json().checker_switch).toBeUndefined();
+    const job = await claimWith(["claude", "codex"], reading("codex", { id: "secondary", used_percent: 100, resets_at: past }));
+    await complete(job!, { status: "succeeded", outputs: [], verification: { outcome: "pass", findings: [] } });
   });
 
   it("holds a blind check for a spent independent agent, never moving it to the author's own agent", async () => {

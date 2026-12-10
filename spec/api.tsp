@@ -86,6 +86,9 @@ namespace Auth {
 
     /** "off" while passkeys are deferred: a press by the signed-in person stands in for them (CONTROLROD_PASSKEYS). */
     passkeys?: "on" | "off";
+
+    /** Present once someone is set up: whether anyone here can sign in with a passkey. False means a terminal link (`controlrod open`) or the desktop app signs in. */
+    has_passkey?: boolean;
   }
 
   /** WebAuthn options as JSON, passed straight to the browser API. */
@@ -94,6 +97,12 @@ namespace Auth {
   }
 
   @route("/session") @get op session(): Session;
+  /**
+   * First run while passkeys are off: sets up the first person with a name and the one-time setup code, no passkey, and signs them in.
+   * Refused while passkeys are on, and once anyone is set up.
+   */
+  @route("/setup") @post op setup(@body body: { name: string; setup_code?: string }): Session | Refused;
+
   @route("/register/options") @post op registerOptions(@body body: { name: string; setup_code?: string }): Options | Refused;
   @route("/register/verify") @post op registerVerify(@body body: Record<unknown>): Session | Refused;
   @route("/login/options") @post op loginOptions(): Options | Refused;
@@ -103,7 +112,7 @@ namespace Auth {
   /** Ends every session of the signed-in person, on every browser. */
   @route("/logout-all") @post op logoutAll(): Session | Refused;
 
-  /** A one-time link from the terminal (`controlrod open`). Command-line token only. */
+  /** A one-time link from the terminal (`controlrod open`). Before anyone is set up it opens the setup page with the setup code in the address fragment. Command-line token only. */
   @route("/cli/sign-in-link") @post op cliSignInLink(): TerminalLink | Refused;
 
   /** A one-time link that adds a passkey for the owner (`controlrod passkey add`). Command-line token only. */
@@ -162,7 +171,8 @@ namespace WorkspaceProjects {
   }
 
   model EffectiveSigning {
-    source: "own" | "default" | "none";
+    /** factory: no policy is signed and passkeys are off, so the project follows the Light default adopted when it was created. */
+    source: "own" | "default" | "factory" | "none";
     preset?: "light" | "balanced" | "everything" | "custom";
     steps?: ControlRod.Records.SigningSteps;
     version?: int32;
@@ -180,6 +190,11 @@ namespace WorkspaceProjects {
   }
 
   model UpdateProject {
+    /** Renames the project. Its cards keep their place: they name the project by its ID. */
+    @minLength(1)
+    @maxLength(120)
+    name?: string;
+
     repo?: string;
     repoStrategy?: RepoStrategy;
     workspaceRoot?: string;
@@ -203,7 +218,7 @@ namespace WorkspaceProjects {
     name: string;
 
     mode?: EngineeringMode;
-    ...OmitProperties<UpdateProject, "laneAgents">;
+    ...OmitProperties<UpdateProject, "laneAgents" | "name">;
     laneAgents?: Record<string>;
 
     /** What needs a passkey on routine cards. Setting it needs a passkey assertion: a press that carries it is refused. Left out, the project follows the owner's signed default. Ignored for Nuclear-grade. */
@@ -242,6 +257,21 @@ namespace WorkspaceProjects {
     status: "archived";
   }
 
+  model RestoredProject {
+    id: string;
+    status: "active";
+  }
+
+  /** An archived project, listed so it can be found and restored. */
+  model ArchivedProjectEntry {
+    id: string;
+    name: string;
+    mode: EngineeringMode;
+
+    /** False for a project archived before archives could be undone: it stays archived. */
+    restorable: boolean;
+  }
+
   /** A project whose local repository folder cannot be found, and where a repository of the same name was found under a Repo folder. */
   model ProjectRepair {
     project_id: string;
@@ -262,6 +292,10 @@ namespace WorkspaceProjects {
   } | Refused;
   @route("/{id}") @patch op update(@path id: string, @body body: SignedProjectUpdate): WorkspaceProject | Refused;
   @route("/{id}/archive") @post op archive(@path id: string, @body body: SignedProjectArchive): ArchivedProject | Refused;
+  /** Archived projects, newest first, so archive is never a dead end. */
+  @route("/archived") @get op archived(): ArchivedProjectEntry[] | Refused;
+  /** Brings an archived project back, with its settings and cards. A press, like archive. */
+  @route("/{id}/restore") @post op restore(@path id: string, @body body: SignedProjectArchive): RestoredProject | Refused;
 }
 
 @route("/captures")
@@ -288,12 +322,26 @@ namespace Captures {
 
     /** The capture's effective lane (specification 11.3 M-3), shown wherever it appears. */
     effective_lane?: ControlRod.Records.DataLane;
+
+    /** The GitHub issue number this card was brought in from; it waits unclassified until a person starts it. */
+    from_issue?: int32;
   }
 
   @get op list(): CaptureView[];
   @post op create(@body body: NewCapture): {
     @statusCode _: 201;
     @body capture: Capture;
+  } | Refused;
+  /** A repository's open issues, newest first, for a person to pick which to bring in. Read only when asked. */
+  @route("/github-issues") @get op githubIssues(@query repo: string): GithubIssue[] | Refused;
+
+  /**
+   * Brings one GitHub issue in as an unclassified card bound to a prepared worktree. The issue as
+   * written goes in an attachment; no agent sees it until a person starts (classifies) the card.
+   */
+  @route("/from-issue") @post op fromIssue(@body body: IssueImport): {
+    @statusCode _: 201;
+    @body result: { capture_id: string };
   } | Refused;
   @route("/{id}/classify") @post op classify(@path id: string, @body body: Classification): Capture | Refused;
 
@@ -334,11 +382,14 @@ model PackagePullRequest {
   at: utcDateTime;
   /** What GitHub says about an opened pull request, read live and read-only. Absent when it could not be read. */
   watch?: PullRequestWatch;
+
+  /** The description Control Rod opened the pull request with, in Markdown: what changed, why, who checked it. The card's summary before merge. */
+  summary?: string;
 }
 
 /**
- * An opened pull request as GitHub last reported it. Only these fixed words are read, never any text
- * from GitHub. A draft counts as open: Control Rod always opens drafts.
+ * An opened pull request as GitHub last reported it. Only these fixed words are read, and the names of
+ * failing checks; never a title, body or comment from GitHub. A draft counts as open: Control Rod always opens drafts.
  */
 model PullRequestWatch {
   state: "open" | "merged" | "closed";
@@ -346,13 +397,49 @@ model PullRequestWatch {
   checks: "passing" | "failing" | "pending" | "none";
   /** true when GitHub reports the branch conflicts with its base. Control Rod merges nothing: a person resolves the branch. */
   conflicts?: boolean;
+  /** The names of the checks that failed, at most five, as GitHub lists them. Shown to the person only; never given to an agent. */
+  failing_checks?: string[];
+  /** true when a reviewer asked for changes on the open pull request (GitHub's review decision). No review text is read for this. */
+  changes_requested?: boolean;
   read_at: utcDateTime;
+}
+
+/** One open issue in a repository, as the issue picker lists it. */
+model GithubIssue {
+  number: int32;
+  title: string;
+  url: string;
+  author: string;
+  /** Already brought in as a card. */
+  on_board: boolean;
+}
+
+/** One issue to bring in, the card header to give it, and the worktree prepared for it. */
+model IssueImport {
+  repo: string;
+  number: int32;
+  header?: string;
+  checkout: {
+    repo: string;
+    local_path: string;
+    branch: string;
+    workspace_root?: string;
+  };
 }
 
 /** What the web app shows for one package: the revision, its runs, output and decisions. */
 model PackageView {
   /** Set once accepted work bound to a repository checkout goes out as a pull request. */
   pull_request?: PackagePullRequest;
+
+  /** When a person removed the worktree folder this card worked in, after its files were saved as a checkpoint. */
+  worktree_removed_at?: utcDateTime;
+
+  /**
+   * The latest check of this revision went to another vendor's agent because the chosen checker's
+   * usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024). Shown on the card.
+   */
+  checker_switch?: CheckerSwitch;
 
   /** The question the work waits on: its author stopped to ask the owner. */
   question?: AgentQuestion;
@@ -549,6 +636,40 @@ namespace Packages {
     @body result: { answered: boolean; run: Run };
   } | Refused;
 
+  /**
+   * Starts a follow-up card that fixes an accepted card's failing pull request checks on that pull
+   * request's own branch. One per failing head; the follow-up is checked and accepted like any card.
+   */
+  @route("/{id}/fix-checks")
+  @post
+  op fixChecks(@path id: string): {
+    @statusCode _: 201;
+    @body result: { card_id: string };
+  } | Refused;
+
+  /**
+   * Starts a follow-up card that answers the review comments on an accepted card's pull request, on
+   * that pull request's own branch. Only comments from people with write access, never bots, at most
+   * three rounds per pull request.
+   */
+  @route("/{id}/fix-review")
+  @post
+  op fixReview(@path id: string): {
+    @statusCode _: 201;
+    @body result: { card_id: string };
+  } | Refused;
+
+  /**
+   * Removes the worktree folder a finished card worked in: a closed card, or an accepted one whose pull
+   * request is merged or closed. Its files are first saved as a private checkpoint ref; the branch stays.
+   */
+  @route("/{id}/remove-folder")
+  @post
+  op removeFolder(@path id: string): {
+    @statusCode _: 201;
+    @body result: { removed: string; saved?: string };
+  } | Refused;
+
   @route("/{id}/runs/{runId}/requeue")
   @post
   op requeue(@path id: string, @path runId: string): {
@@ -708,7 +829,11 @@ model AgentQuestion {
 }
 
 model OfficeItem {
-  kind: "release" | "accept" | "dispute" | "permission" | "lost" | "question";
+  /**
+   * What waits. A dispute is a check that disagrees or could not tell; unfinished is a run that failed or
+   * was stopped before it finished, which is not a disagreement about the work.
+   */
+  kind: "release" | "accept" | "dispute" | "unfinished" | "permission" | "lost" | "question";
 
   /** For a question: what the agent asked. */
   question?: AgentQuestion;
@@ -734,7 +859,7 @@ model AttentionTarget {
  * risk orders the Inbox (gate risk, then age).
  */
 model AttentionItem {
-  kind: "release" | "accept" | "dispute" | "permission" | "lost" | "scram" | "confirm" | "question";
+  kind: "release" | "accept" | "dispute" | "unfinished" | "permission" | "lost" | "scram" | "confirm" | "question";
 
   /** For a question: what the agent asked. */
   question?: AgentQuestion;
@@ -1090,25 +1215,36 @@ model LocalRepo {
 @get
 op localRepos(): LocalRepo[];
 
+/** The project the first prompt in a repository makes, when it has none: the owner's saved choices. */
+model PromptNewProject {
+  mode?: string;
+  author?: WorkspaceProjects.RuntimeSelection;
+  checker?: WorkspaceProjects.RuntimeSelection;
+}
+
 model PromptRequest {
   /** A path from the local repo list. */
   repo_path: string;
   text: string;
+  /** Used only when the repository has no project yet. */
+  new_project?: PromptNewProject;
 }
 
 model PromptResult {
   card_id: string;
   project_id: string;
+  /** True when this prompt also made the repository's project. */
+  project_created?: boolean;
   /** True when the project's signed policy is set to start cards on its own with a current signing passkey, and the card's lane is routine. Intake can still hold it for a person. */
   expected_to_start: boolean;
 }
 
 /**
  * One task in one repository: a card in that repository's most recently used project, in its own
- * worktree. A repository with no project answers 409 project-needs-passkey with the project to make
- * (repo_name, workspace_root, suggested); the browser makes it with a project.workspace-create press
- * and asks again. Clients should fill the create with the owner's saved author and checker defaults,
- * not the suggested ones, which are only the fallback.
+ * worktree. A repository with no project gets one in the same request, as a project.workspace-create
+ * press made with new_project (the owner's saved mode, author and checker) or the factory defaults.
+ * Only a caller who may not make projects gets 409 project-needs-passkey with the project to make
+ * (repo_name, workspace_root, suggested).
  */
 @route("/prompt")
 @post
@@ -1658,7 +1794,6 @@ op admin(): {
    */
   hardware_formats_in_force: AttestationFormat[];
 
-  themes: string[];
   commands: AdminCommandInfo[];
   actions: ActionDescriptor[];
 

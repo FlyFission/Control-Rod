@@ -25,12 +25,20 @@ What agents write for a person to read follows the same aim: something they can 
 4. Stay on what was asked; a second issue goes last, after "Separately:".
 5. Say where things stand.
 6. Show what now works, concretely.
-7. State errors plainly: where, what, the fix.
-8. Keep a visible list to five, most important first, the rest grouped.
+7. State errors plainly: where, what, the fix. When the evidence does not show the cause, say so and name the check that would.
+8. Keep a visible list to five, most important first, the rest grouped; grouping never drops an item.
 9. Give time only in real units, from something measured.
 10. No preamble, recap or sign-off.
+11. Anything to copy goes in its own code block, which the screen gives a Copy button.
+12. A choice leads with the recommendation, then 2 to 4 options with one line of trade-off each.
+
+Before finishing, the agent cuts announcing openers, recaps, asides, empty hedges and figures of speech, then checks that the first and last line alone say what happened and what to do next.
 
 It shapes prose only. Nothing the work needs is dropped, and each role's required files and sections stay as they are. Standard leaves each agent's own style. The rules are adapted from [i-have-adhd](https://github.com/ayghri/i-have-adhd) by Ayoub Ghriss (MIT; see `THIRD_PARTY_NOTICES.md`). People working on this repository, and the agents they run, write replies, PR descriptions and run summaries the same way.
+
+## The board card
+
+A full card shows the title, what happens next, the one action, then a quiet facts row: the branch, the worktree folder and the check result ("Checks passed", "Checks failed, 2 findings"). When the board is not live the row reads "Last known:" so old facts are not taken for current ones. The row does not show a diff summary or a cost, because the board's reads do not carry either (token counts exist per run elsewhere, but not in what the board loads). `seven-jobs.test.tsx` loads seven jobs in seven states and checks that each can be triaged from the board alone. `board-keyboard.test.tsx` runs the same board from the keyboard: Tab order, names on every control, the drawer's focus trap and return, and the `?` list. It also runs axe on the board, the drawer and the list, and finds nothing.
 
 ## Not decided here
 

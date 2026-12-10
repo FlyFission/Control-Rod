@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { parse } from "yaml";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -55,7 +56,6 @@ describe("bootstrap", () => {
   it("starts the first Member with founding authorities, who then records their own roles", async () => {
     const state = (await h.app.inject({ method: "GET", url: "/admin", headers: { cookie: ben } })).json();
     expect(state.bootstrap).toBe(false);
-    expect(state.themes).toContain("corner-cafe");
     // People see labels, never command names alone, and the floors in force.
     expect(state.actions.find((x: { command: string }) => x.command === "scram.pull")).toMatchObject({ label: "Pull SCRAM", allowed: true });
     expect(state.commands.every((c: { label: string; name: string }) => c.label.length > 0 && c.label !== c.name)).toBe(true);
@@ -85,6 +85,30 @@ describe("signatures", () => {
     const r = await unsigned(ben, "member.enroll", { user_name: "nobody" });
     expect(r.statusCode).toBe(403);
     expect(r.json().code).toBe("signature-required");
+  });
+
+  it("renames a project with a press; its cards keep their place, and an empty name is refused", async () => {
+    const made = await unsigned(ben, "project.workspace-create", { name: "Old name" });
+    expect(made.statusCode, made.body).toBe(200);
+    const id = made.json().id;
+    const patch = (name: unknown) => h.app.inject({ method: "PATCH", url: `/workspace/projects/${id}`, headers: { cookie: ben, origin: ORIGIN }, payload: { payload: { project_id: id, patch: { name } } } });
+    const ok = await patch("  New name ");
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(ok.json()).toMatchObject({ id, name: "New name" });
+    const listed = (await h.app.inject({ method: "GET", url: "/workspace/projects", headers: { cookie: ben } })).json().find((p: Json) => p.id === id);
+    expect(listed.name).toBe("New name");
+    expect((await patch("   ")).statusCode).toBe(400);
+  });
+
+  it("refuses a rename that would cut off older cards naming the project by its name", async () => {
+    const made = await unsigned(ben, "project.workspace-create", { name: "Legacy named" });
+    const id = made.json().id;
+    const example = parse(readFileSync(new URL("../../../spec/examples/work-package.hvac-load-calc.yaml", import.meta.url), "utf8"));
+    await h.admin.query("insert into object_owners (object_kind, object_id, org_id) values ('package', 'WP-LEGACY-NAME', $1)", [LOCAL_ORG]);
+    await h.admin.query("insert into packages (id, revision, status, body) values ('WP-LEGACY-NAME', 0, 'draft', $1)", [{ ...example, id: "WP-LEGACY-NAME", revision: 0, status: "draft", project: "legacy NAMED" }]);
+    const r = await h.app.inject({ method: "PATCH", url: `/workspace/projects/${id}`, headers: { cookie: ben, origin: ORIGIN }, payload: { payload: { project_id: id, patch: { name: "Renamed" } } } });
+    expect(r.statusCode, r.body).toBe(409);
+    expect(r.json().message).toContain("1 older card names this project by its name");
   });
 
   it("lowering a project's default data lane needs a passkey over the request; raising, keeping or other edits stay a press", async () => {
@@ -141,7 +165,7 @@ describe("signatures", () => {
     const by = (sig: string) => Object.entries(ADMIN_COMMANDS).filter(([, c]) => c.signature === sig).map(([n]) => n).sort();
     expect(by("press-or-sign")).toEqual([
       "budget.set", "delegation.revoke", "member.remove", "member.suspend", "project.create", "project.practice-start", "project.repoint",
-      "project.workspace-archive", "project.workspace-create", "project.workspace-update", "repo.bind", "repo.unbind", "scram.pull", "settings.repo-folders",
+      "project.workspace-archive", "project.workspace-create", "project.workspace-restore", "project.workspace-update", "repo.bind", "repo.unbind", "scram.pull", "settings.repo-folders",
     ]);
     expect(by("direct")).toEqual([
       "chain.seal", "credential.revoke", "daemon.enroll-key", "daemon.retire-key", "delegation.create", "marking.approve-declassification", "member.enroll",
@@ -248,9 +272,19 @@ describe("commands", () => {
     expect(archived.statusCode, archived.body).toBe(200);
     expect(archived.json()).toEqual({ id, status: "archived" });
     const stored = await h.db.query("select body->>'status' as status from projects where id = $1", [id]);
-    expect(stored.rows[0]?.status).toBe("retired");
+    expect(stored.rows[0]?.status).toBe("suspended");
     expect(await projectRuntimePrefs(h.db, LOCAL_ORG, payload.name)).toBeNull();
     expect(await projectRuntimePrefs(h.db, otherOrg, payload.name)).toMatchObject({ author: "claude", checker: "codex" });
+    // Archive is never a dead end: the project is listed, and a press brings it back with its settings.
+    const listed = await h.app.inject({ method: "GET", url: "/workspace/projects/archived", headers: { cookie: ben } });
+    expect(listed.statusCode, listed.body).toBe(200);
+    expect(listed.json()).toContainEqual(expect.objectContaining({ id, name: payload.name, restorable: true }));
+    const restored = await post(ben, `/workspace/projects/${id}/restore`, await signedPayload(ben, benKey, "project.workspace-restore", { project_id: id }));
+    expect(restored.statusCode, restored.body).toBe(200);
+    expect(restored.json()).toEqual({ id, status: "active" });
+    expect(await projectRuntimePrefs(h.db, LOCAL_ORG, payload.name)).toMatchObject({ author: "codex", checker: "claude" });
+    const after = await h.app.inject({ method: "GET", url: "/workspace/projects/archived", headers: { cookie: ben } });
+    expect(after.json()).not.toContainEqual(expect.objectContaining({ id }));
   });
 
   it("proposes work lanes from the repository at setup, stores them on the project, and lets an administrator change them", async () => {
@@ -416,7 +450,7 @@ describe("commands", () => {
   it("issues and revokes a qualification, and revocation voids pending challenges of that Member", async () => {
     const q = await signed(ben, benKey, "qualification.issue", { member_id: ALICE, licenses: [], disciplines: ["mechanical"], grades: ["general-service"], roles: ["checker"], authorities: [], reason: "checker" });
     expect(q.json()).toMatchObject({ member_id: ALICE, version: 1, roles: ["checker"] });
-    await post(alice, "/admin/commands/theme.select/options", { payload: {} });
+    await post(alice, "/admin/commands/policy.propose/options", { payload: {} });
     const revoked = await signed(ben, benKey, "qualification.revoke", { member_id: ALICE, reason: "reassigned" });
     expect(revoked.json()).toMatchObject({ version: 2, revoked: true });
     expect((await h.db.query("select count(*)::int as n from challenges where purpose = 'admin' and data->>'member' = $1", [ALICE])).rows[0].n).toBe(0);
@@ -438,19 +472,10 @@ describe("commands", () => {
     expect((await signed(ben, benKey, "member.suspend", { member_id: BEN, reason: "x" })).json().code).toBe("last-administrator");
     expect((await signed(ben, benKey, "member.suspend", { member_id: ALICE, reason: "leave" })).json().status).toBe("suspended");
     // Suspension ends the session at once.
-    const blocked = await unsigned(alice, "theme.select", { theme_id: "corner-cafe" });
+    const blocked = await unsigned(alice, "policy.propose", {});
     expect(blocked.statusCode).toBe(401);
     expect((await signed(ben, benKey, "member.reactivate", { member_id: ALICE, reason: "back" })).json().status).toBe("active");
     alice = await logIn(h.app, aliceKey);
-  });
-
-  it("selects only a bundled office theme, recording its manifest digest", async () => {
-    const r = await unsigned(alice, "theme.select", { theme_id: "corner-cafe" });
-    expect(r.statusCode, r.body).toBe(200);
-    expect(r.json()).toMatchObject({ theme_id: "corner-cafe", manifest_digest: { algorithm: "sha256" } });
-    expect((await unsigned(alice, "theme.select", { theme_id: "not-a-theme" })).json().code).toBe("unknown-theme");
-    const m = await h.db.query("select body from members where id = $1", [ALICE]);
-    expect(m.rows[0].body.office_theme.theme_id).toBe("corner-cafe");
   });
 
   it("revokes a passkey, never the last one, and a revoked passkey cannot sign in", async () => {

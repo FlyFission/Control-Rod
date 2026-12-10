@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { OfficeItem, PersonVerificationEntry } from "../api/types.js";
 import { pkg } from "../test/fixtures.js";
-import { COLUMNS, boardColumn, isVerified, needsIndependentCheck, preCheckState, workStep } from "./board.js";
+import { COLUMNS, boardColumn, isVerified, needsIndependentCheck, preCheckState, workStep, waitsOnPersonAfterCheck } from "./board.js";
 
 describe("boardColumn with person verification", () => {
   it("puts Safety work with a passed pre-check and no verification in Person verifies", () => {
@@ -56,6 +56,12 @@ describe("pre-check and verification reads", () => {
     expect(boardColumn(a, preCheckState(a, office), null)).toBe("agent-check");
     expect(boardColumn(a, preCheckState(a, [dispute("A", 1), accept("A", 1)]), true)).toBe("agent-check");
   });
+  it("never reads a run that did not finish as a check that found problems", () => {
+    const a = pkg({ id: "A", status: "in-verification", revision: 1 });
+    const unfinished: OfficeItem = { ...accept("A", 1), kind: "unfinished" };
+    expect(preCheckState(a, [unfinished])).toBe("none");
+    expect(preCheckState(a, [unfinished, accept("A", 1)])).toBe("passed");
+  });
 });
 
 describe("workStep, where a card stands", () => {
@@ -68,5 +74,19 @@ describe("workStep, where a card stands", () => {
     expect(workStep(pkg({ status: "accepted", grade: "safety" }), undefined)).toEqual({ n: 6, of: 6 });
     expect(workStep(pkg({ status: "in-verification", grade: "safety" }), "pass")).toEqual({ n: 5, of: 6 });
     expect(workStep(pkg({ status: "closed" }), undefined)).toBeNull();
+  });
+});
+
+describe("waitsOnPersonAfterCheck", () => {
+  const v = pkg({ status: "in-verification" });
+  it("is true for an inconclusive check with nothing queued or running", () => {
+    expect(waitsOnPersonAfterCheck(v, "inconclusive", [])).toBe(true);
+    expect(waitsOnPersonAfterCheck(v, "inconclusive", [{ status: "succeeded" }])).toBe(true);
+  });
+  it("is false while a run is queued or running, for other outcomes, and outside verification", () => {
+    expect(waitsOnPersonAfterCheck(v, "inconclusive", [{ status: "queued" }])).toBe(false);
+    expect(waitsOnPersonAfterCheck(v, "inconclusive", [{ status: "running" }])).toBe(false);
+    expect(waitsOnPersonAfterCheck(v, "fail", [])).toBe(false);
+    expect(waitsOnPersonAfterCheck(pkg({ status: "in-work" }), "inconclusive", [])).toBe(false);
   });
 });

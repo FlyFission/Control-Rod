@@ -1,1 +1,6 @@
 dist/
+.astro/
+node_modules/
+# Copied in by prepare-assets.mjs from the app and the repo; the originals are the source.
+public/shared/
+src/generated/

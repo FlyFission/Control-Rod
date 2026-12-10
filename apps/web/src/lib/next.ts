@@ -1,6 +1,6 @@
 import { plainError } from "./plainError.js";
 import type { ActionDescriptor, AdminView, OfficeItem, PackageView, PersonVerificationEntry, Run, WorkPackage } from "../api/types.js";
-import { blockUnverifiedAccept, boardColumn, isVerified, preCheckState } from "./board.js";
+import { CHECKER_COULD_NOT_CONFIRM, NEEDS_YOUR_DECISION, blockUnverifiedAccept, boardColumn, isVerified, preCheckState, waitsOnPersonAfterCheck } from "./board.js";
 
 export type NextLine = {
   tone: "needs" | "wait" | "block" | "ok";
@@ -115,6 +115,8 @@ export type NextInput = {
    * not the person's to return then: the check has not run. Found by the live persona pass.
    */
   heldPreCheck?: boolean;
+  /** The outcome of the latest pre-check (the package view's pre_check.outcome), when there is one. */
+  preOutcome?: string;
   /** Runs for the current revision, or explicit hold metadata from a queued run. */
   runs?: readonly Run[];
   waitingReason?: string;
@@ -133,10 +135,20 @@ export function acceptedLine(pr: PackageView["pull_request"]): NextLine {
   const w = pr?.state === "opened" ? pr.watch : undefined;
   if (w?.state === "merged") return { tone: "ok", text: "Merged" };
   if (w?.state === "closed") return { tone: "ok", text: "Pull request closed" };
-  if (w?.checks === "failing") return { tone: "needs", text: "Checks failing on the pull request" };
+  if (w?.conflicts) return { tone: "needs", text: "Pull request conflicts with its base" };
+  if (w?.checks === "failing") return { tone: "needs", text: failingWords(w.failing_checks) };
+  if (w?.changes_requested) return { tone: "needs", text: "A reviewer asked for changes" };
   if (w?.checks === "pending") return { tone: "wait", text: "Checks running on the pull request" };
   if (w) return { tone: "needs", text: "Pull request ready for you to merge" };
   return { tone: "ok", text: "Accepted" };
+}
+
+/** "Check failing: api tests", "Checks failing: api tests and 2 more", or the plain words without names. */
+export function failingWords(names: readonly string[] | undefined): string {
+  const list = (names ?? []).filter(Boolean);
+  if (list.length === 0) return "Checks failing on the pull request";
+  if (list.length === 1) return `Check failing: ${list[0]}`;
+  return `Checks failing: ${list[0]} and ${list.length - 1} more`;
 }
 
 /** Why an action is refused, in the API's own words where it gave them. */
@@ -192,6 +204,11 @@ export function nextLine(i: NextInput): NextLine {
       tone: "needs",
       text: holdReason ? `Check waiting: ${holdReason}` : "Check waiting for an agent other than the author's, or your signed override",
     };
+  }
+
+  // The checker could not tell and nothing is queued or running: only the person can move the card.
+  if (!i.runActive && waitsOnPersonAfterCheck(pkg, i.preOutcome, i.runs)) {
+    return { tone: "needs", text: NEEDS_YOUR_DECISION, detail: CHECKER_COULD_NOT_CONFIRM };
   }
 
   // Ruling 16: the verification outranks an allowed accept (screen-only until D-4; see blockUnverifiedAccept).

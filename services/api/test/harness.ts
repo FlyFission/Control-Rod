@@ -31,6 +31,77 @@ const openDbRaw = async (url: string) => {
   return c;
 };
 
+/** Tries one login and ends the connection again; resolves only if the server let the login in. */
+const tryLogin = async (url: string): Promise<void> => {
+  const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 5000 });
+  await c.connect();
+  await c.end();
+};
+
+/**
+ * Tests create and drop databases on the server in TEST_DATABASE_URL, so it must be this machine's own
+ * server (localhost, 127.0.0.1, ::1 or a unix socket folder) unless CONTROLROD_TEST_ALLOW_REMOTE_DB=1 says
+ * the remote server is a disposable test server. This is a host-name check only: it cannot tell a test
+ * server from a real one that happens to be local.
+ */
+export function assertTestServerIsLocal(url: string, env: NodeJS.ProcessEnv = process.env): void {
+  if (env.CONTROLROD_TEST_ALLOW_REMOTE_DB === "1") return;
+  const u = new URL(url);
+  // A ?host= parameter overrides the URL's host in libpq and node-postgres, so judge that one when present.
+  const param = u.searchParams.get("host");
+  const host = (param ?? u.hostname).replace(/^\[|\]$/g, "");
+  const socketHost = decodeURIComponent(host);
+  const socket = socketHost.startsWith("/");
+  if (socket || host === "" || ["localhost", "127.0.0.1", "::1"].includes(host)) return;
+  throw new Error(
+    `TEST_DATABASE_URL points at ${host}, which is not this machine. The tests create and drop databases on that server, so they refuse to run against a remote one. Use a local test server, or set CONTROLROD_TEST_ALLOW_REMOTE_DB=1 if that server is a disposable test server. See docs/test-database.md.`,
+  );
+}
+
+/**
+ * Proves a caller-given server checks passwords for TCP logins: a login as the URL's own role with a
+ * deliberately wrong password must be refused. A server on trust authentication lets it in, and then
+ * the command-boundary tests (SEC-01, SEC-03) would fail for a reason that has nothing to do with the code.
+ */
+export async function assertServerChecksPasswords(url: string, login: (url: string) => Promise<void> = tryLogin): Promise<void> {
+  const probe = new URL(url);
+  if (!probe.username) {
+    throw new Error(
+      "TEST_DATABASE_URL has no user name. The guard must try a login as the role the tests will use, so put that role in the URL (postgres://role:password@host:port/database). See docs/test-database.md.",
+    );
+  }
+  probe.password = `wrong-${randomBytes(8).toString("hex")}`;
+  try {
+    await login(probe.toString());
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    const said = error instanceof Error ? error.message : String(error);
+    // Only 28P01 ("invalid password") shows the server checked the password and said no.
+    if (code === "28P01") return;
+    if (code === "28000") {
+      throw new Error(
+        `TEST_DATABASE_URL: the server turned the login away, but not over the password (${said}). The role in the URL may not exist or may not be allowed to log in, so the guard could not prove that passwords are checked. Use an existing login role. See docs/test-database.md.`,
+      );
+    }
+    if (code === "3D000") {
+      throw new Error(
+        `TEST_DATABASE_URL: the database named in the URL (${decodeURIComponent(probe.pathname.slice(1)) || "the default for the role"}) does not exist (${said}), so the guard could not prove that passwords are checked. Name a database that exists, such as postgres. See docs/test-database.md.`,
+      );
+    }
+    throw new Error(
+      `TEST_DATABASE_URL: could not reach the database server to check its password rules (${said}). ` +
+        "This is a network or setup problem, not a password-authentication problem. Check the host, port and role in TEST_DATABASE_URL. See docs/test-database.md.",
+    );
+  }
+  throw new Error(
+    "TEST_DATABASE_URL points at a server that accepts logins without checking passwords (trust authentication). " +
+      "The command-boundary tests need password authentication (for example scram-sha-256) for TCP logins, so they would fail here for environmental reasons. " +
+      "Point TEST_DATABASE_URL at a server that requires passwords, or unset it so the harness starts its own server. See docs/test-database.md.",
+  );
+}
+
+let passwordCheck: Promise<void> | undefined;
+
 // The API offers the test-only fake runtime only where this is set, as the daemon does (API-19).
 // Tests that check the production behaviour unset it for their own case.
 process.env.CONTROLROD_ALLOW_FAKE ??= "1";
@@ -101,6 +172,9 @@ export async function startHarness(
   const external = process.env.TEST_DATABASE_URL;
   if (external) {
     // A fresh database per test file on a Postgres the caller provides (CI service or local server).
+    assertTestServerIsLocal(external);
+    passwordCheck ??= assertServerChecksPasswords(external);
+    await passwordCheck;
     const name = `cr_test_${randomBytes(6).toString("hex")}`;
     const admin = await openDbRaw(external);
     await admin.query(`create database ${name}`);

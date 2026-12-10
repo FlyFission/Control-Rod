@@ -7,6 +7,8 @@ export type Session = S["Auth.Session"];
 export type Capture = S["ControlRod.Records.Capture"];
 export type NewCapture = S["Captures.NewCapture"];
 export type CaptureView = S["Captures.CaptureView"];
+export type GithubIssue = S["GithubIssue"];
+export type IssueImport = S["IssueImport"];
 export type WorkPackage = S["ControlRod.Records.WorkPackage"];
 export type PackageStatus = S["ControlRod.Records.PackageStatus"];
 export type PackageView = S["PackageView"];
@@ -184,6 +186,8 @@ export type WorkspaceProjectCreatePayload = S["WorkspaceProjects.CreateProjectPa
 export type WorkspaceProjectUpdatePayload = S["WorkspaceProjects.UpdateProjectPayload"];
 export type WorkspaceProjectArchivePayload = S["WorkspaceProjects.ArchiveProjectPayload"];
 export type WorkspaceProjectArchive = S["WorkspaceProjects.ArchivedProject"];
+export type WorkspaceProjectRestored = S["WorkspaceProjects.RestoredProject"];
+export type ArchivedProjectEntry = S["WorkspaceProjects.ArchivedProjectEntry"];
 export type SubscriptionView = S["SubscriptionView"];
 export type AgentSetupView = S["AgentSetupView"];
 export type AgentSetupRequest = S["AgentSetupRequest"];
@@ -220,7 +224,6 @@ export interface AdminView {
   default_signing_policy?: { preset: "light" | "balanced" | "everything" | "custom"; steps: SigningSteps; version: number; signed_by: string; signed_at: string } | null;
   /** The hardware attestation formats signing accepts now, defaults included while no policy is approved. */
   hardware_formats_in_force: string[];
-  themes: string[];
   commands: AdminCommandInfo[];
   actions: ActionDescriptor[];
   floors: { code: string; sentence: string; change: string }[];

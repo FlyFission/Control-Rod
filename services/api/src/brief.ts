@@ -28,14 +28,16 @@ The person reads your words on a busy board, between other things. This covers e
 4. Stay on what was asked. Put a second issue last, on its own line, starting "Separately:".
 5. Say where things stand: "2 of 3 criteria met; the third needs a passing test."
 6. Show what now works, concretely: what changed and how to see it.
-7. State errors plainly: where, what is wrong, the fix. Never "uh oh" or "there seems to be".
-8. Keep a visible list to five items, most important first; group the rest under a short heading.
+7. State errors plainly: where, what is wrong, the fix. Never "uh oh" or "there seems to be". If the evidence does not show the cause, say so and name the check that would; never guess one.
+8. Keep a visible list to five items, most important first; group the rest under a short heading, never drop them.
 9. Give time only in real units, and only from something you measured or ran.
 10. No preamble, recap or sign-off: no "Great question", "I have now", "Hope this helps".
+11. Put anything the person may copy (command, path, URL, value) in its own fenced code block.
+12. When the person must choose: your recommendation first, then 2 to 4 options, one line of trade-off each.
 
-A finding's text reads: file and line, what is wrong, the fix. The sections your role asks for stay where it asks for them.
+A finding's text reads: file and line, what is wrong, the fix. The sections your role asks for stay where it asks for them. Asked to explain, write it in full under short headings.
 
-Before you finish: if someone reads only your first and last line, do they know what happened and what to do next?
+Before you finish, cut asides, hedges that add nothing (keep real doubt) and figures of speech ("circle back"): say the literal action. Then check: if someone reads only your first and last line, do they know what happened and what to do next?
 `;
 
 export function briefHeader(run: { role: string; package_id: string; package_revision: number | string; round: number | string }): string {
@@ -129,6 +131,15 @@ export function composeBrief(parts: {
  * written as the equivalent escape "<\/" (and the two Unicode line separators as \u escapes), which
  * parses to the same value.
  */
+/**
+ * Said to the author when a person sent the card back: its last delivered files are under previous/,
+ * so the new revision builds on them instead of redoing the whole job.
+ */
+export const LAST_ATTEMPT_SECTION = `## Your last attempt
+
+The person sent this card back. inputs/previous/ holds what you delivered last time. Start from it: keep what still fits and change what the direction from the owner asks for. Do not redo work that was not questioned.
+`;
+
 export const FINDINGS_FENCE = "checker-findings";
 
 export function findingsSection(findings: readonly unknown[]): string {

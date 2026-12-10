@@ -7,7 +7,9 @@ import { realpath, stat } from "node:fs/promises";
 import { resolve, relative, isAbsolute } from "node:path";
 import type { Db, Tx } from "../db/index.js";
 import { digest } from "../kernel.js";
-import { currentPackage, Refusal, type WorkConfig } from "../work.js";
+import { currentPackage } from "../work.js";
+import { Refusal } from "../refusal.js";
+import type { WorkConfig } from "../work-types.js";
 import type { PreparationContent } from "./types.js";
 const exec = promisify(execFile);
 const MAX_SOURCE = 5 * 1024 * 1024,

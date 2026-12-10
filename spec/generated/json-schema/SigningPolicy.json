@@ -52,6 +52,10 @@
         },
         "assertion": {
             "$ref": "PasskeyAssertion.json"
+        },
+        "pressed": {
+            "type": "boolean",
+            "description": "Chosen with a press while passkeys were off (the assertion is empty); it stops counting when passkeys are turned on."
         }
     },
     "required": [

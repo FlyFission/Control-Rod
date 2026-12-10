@@ -76,6 +76,7 @@ const KIND_TAG: Record<string, string> = {
   question: "An agent asked you",
   lost: "Lost track of a run",
   dispute: "The check found problems",
+  unfinished: "Did not finish",
   release: "Ready to start",
   accept: "Ready to accept",
   confirm: "Confirm the requirements",

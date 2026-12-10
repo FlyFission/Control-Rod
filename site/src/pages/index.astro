@@ -1,0 +1,307 @@
+---
+import Page from "../layouts/Page.astro";
+import { download, facts, href } from "../lib/site";
+import Reactor from "../components/Reactor.astro";
+
+const seats = [
+  { name: "Claude Code", mark: "claude", status: "Builds · checks", on: true },
+  { name: "Codex", mark: "codex", status: "Builds · checks", on: true },
+  { name: "Antigravity", mark: "agy", status: "Checks", on: true },
+  { name: "Grok", mark: "grok", status: "Checks", on: true },
+  { name: "OpenCode", mark: "opencode", status: "Open models", on: true },
+  { name: "Your model", mark: null, status: "Planned", on: false },
+];
+
+// The drawn board: an illustration of how work moves, so it stays true as the app changes.
+// Each card has an author and a different checker.
+const tasks = [
+  { t: "Fix login redirect", a: "claude", c: "codex" },
+  { t: "Retry webhook on 429", a: "codex", c: "claude" },
+  { t: "Upgrade worker to Node 22", a: "agy", c: "codex" },
+  { t: "Cache search index", a: "grok", c: "claude" },
+  { t: "Rotate signing keys", a: "codex", c: "agy" },
+  { t: "Flaky checkout test", a: "claude", c: "grok" },
+];
+const cols = [
+  { id: "build", name: "Building", tag: "AUTHOR" },
+  { id: "check", name: "Checking, blind", tag: "CHECKER" },
+  { id: "you", name: "Needs you", tag: "YOU" },
+  { id: "done", name: "Accepted", tag: "DRAFT PR" },
+];
+
+const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M16.37 12.6c-.02-2.2 1.8-3.27 1.88-3.32-1.03-1.5-2.62-1.7-3.18-1.73-1.35-.14-2.64.8-3.33.8-.69 0-1.74-.78-2.87-.76-1.47.02-2.83.86-3.59 2.18-1.54 2.66-.39 6.6 1.1 8.76.73 1.06 1.6 2.24 2.73 2.2 1.1-.05 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.07 2.65-2.13.84-1.22 1.18-2.41 1.2-2.47-.03-.01-2.3-.88-2.32-3.5zM14.2 6.12c.6-.73 1.01-1.75.9-2.76-.87.04-1.92.58-2.54 1.31-.56.64-1.05 1.67-.92 2.66.97.08 1.96-.49 2.56-1.21z"/></svg>`;
+---
+<Page
+  title="Control Rod: your coding agents, at one table"
+  description="A free, open-source Mac app. Claude, Codex and other coding agents build and check each other's work, and you step in only where you choose."
+>
+  <section class="hero" id="hero">
+    <div class="hero-art" aria-hidden="true">
+      <div class="plant">
+        <img class="base" src={href("shared/plant/base.webp")} alt="" width="2400" height="1500" fetchpriority="high" />
+        <img class="core healthy" src={href("shared/plant/core-healthy.webp")} alt="" width="1428" height="1050" />
+        <img class="core tripped" src={href("shared/plant/core-tripped.webp")} alt="" width="1428" height="1050" loading="lazy" />
+        <div class="glow"></div>
+      </div>
+    </div>
+    <div class="wrap">
+      <div class="hero-copy">
+        {download.version
+          ? <a class="pill" href={download.page}><b>{download.version}</b>Pre-alpha Mac app</a>
+          : <p class="eyebrow">Free · Open source · For Mac</p>}
+        <h1>Your coding agents, <span class="dim">at one table.</span></h1>
+        <p class="lede"><b>Build fast. Audit slow.</b> Your agents work at full speed, another company's agent checks every change blind, and each change you accept leaves a receipt anyone can verify.</p>
+        <div class="actions">
+          <a class="btn btn-primary" href={download.primary}><Fragment set:html={apple} />Download for Mac</a>
+          <a class="link" href={facts.repo}>View on GitHub</a>
+        </div>
+        <p class="under-cta">
+          Free, for Apple silicon. <a href={download.intel}>Intel Mac</a> ·{" "}
+          <a href={href("docs/install/")}>First open takes one extra step</a>
+        </p>
+      </div>
+    </div>
+    <div class="scram" role="group" aria-label="Try the stop switch (demo)">
+      <span class="lamp" aria-hidden="true"></span>
+      <span class="scram-text" aria-live="polite">Demo: agents are working.</span>
+      <button type="button" aria-pressed="false">SCRAM</button>
+    </div>
+  </section>
+
+  <div class="walk" id="walk">
+    <div class="spine" aria-hidden="true"><i></i></div>
+
+    <section class="area" aria-labelledby="value-title">
+      <div class="wrap">
+        <p class="tag"><b>Area 01</b> What you get</p>
+        <h2 id="value-title">Fast agents. Work that holds up.</h2>
+        <p class="plain">A neutral referee for whichever AI you use. The proof builds itself while you work, with no extra clicks.</p>
+        <div class="value">
+          <div class="v">
+            <span class="v-n">01</span>
+            <h3>A second opinion from another company</h3>
+            <p>Claude's change is checked by Codex, or the other way round. The checker judges the diff and the tests alone, so one model's blind spot meets a different model.</p>
+          </div>
+          <div class="v">
+            <span class="v-n">02</span>
+            <h3>Idea in, draft pull request out</h3>
+            <p>Type one line. It becomes a plan, a build, a blind check and a draft PR, and it stops for you only where your project says.</p>
+          </div>
+          <div class="v">
+            <span class="v-n">03</span>
+            <h3>A receipt for every accepted change</h3>
+            <p>Who built it, who checked it, which tests ran and who signed, sealed in a receipt anyone can verify offline with <code>pnpm cr verify</code>.</p>
+          </div>
+          <div class="v">
+            <span class="v-n">04</span>
+            <h3>Any vendor, one control room</h3>
+            <p>Claude, OpenAI, Google and xAI agents under one set of rules, on your own machine, with the subscriptions you already pay for.</p>
+          </div>
+        </div>
+        <p class="small note"><b class="coming">Coming</b> A governance control room: a control matrix, flight recorder and AI bill of materials for each change, in the app and the terminal.</p>
+      </div>
+    </section>
+
+    <section class="area" aria-labelledby="board-title">
+      <div class="wrap">
+        <p class="tag"><b>Area 02</b> Control room</p>
+        <h2 id="board-title">Work moves on its own.</h2>
+        <p class="plain">Amber means it needs you. Everything else keeps going.</p>
+        <figure class="console">
+          <div class="console-bar" aria-hidden="true">
+            <span class="leds"><i></i><i></i><i></i></span>
+            <span>Sample board · drawing</span>
+            <span class="rec"><span>Moving</span></span>
+          </div>
+          <p class="sr-only">A drawing of a board: cards are built by one agent, checked blind by an agent from another company, wait in amber when they need you, then are accepted and get a draft pull request.</p>
+          <div class="board" id="board" aria-hidden="true">
+            {cols.map((c) => (
+              <div class={`col col-${c.id}`} data-col={c.id}>
+                <div class="col-head"><span>{c.name}</span><em>{c.tag}</em></div>
+                <div class="col-body"></div>
+              </div>
+            ))}
+            <template id="card-tpl">
+              <div class="card"><span class="t"></span><span class="who"><img alt="" width="16" height="16" /><s></s></span></div>
+            </template>
+          </div>
+          <figcaption class="caption">
+            <span>A drawing of how cards move.</span>
+            <span>Real screens, shown with sample data: <a class="link" href={`${facts.repo}#readme`}>watch the tour</a></span>
+          </figcaption>
+        </figure>
+        <script is:inline type="application/json" id="board-data" set:html={JSON.stringify({ tasks, marks: href("shared/agent-marks/") })}></script>
+      </div>
+    </section>
+
+    <section class="area" aria-labelledby="loop-title">
+      <div class="wrap">
+        <p class="tag"><b>Area 03</b> Process line</p>
+        <h2 id="loop-title">No agent grades its own homework.</h2>
+        <div class="pid">
+          <div class="pipe" aria-hidden="true"><i></i><i></i><i></i></div>
+          <ol>
+            <li class="you"><span class="bubble"><b>YOU</b><s>01</s></span><h3>Write the task</h3><p>One line is enough.</p></li>
+            <li><span class="bubble"><b>AUT</b><s>02</s></span><h3>One agent builds</h3><p>In its own copy of your repo.</p></li>
+            <li class="blind"><span class="bubble"><b>CHK</b><s>03</s></span><h3>Another checks, blind</h3><p>Sees only the change and the test results.</p></li>
+            <li class="you"><span class="bubble"><b>YOU</b><s>04</s></span><h3>Accepted, then a draft PR</h3><p>You sign, or your project's setting lets routine work through.</p></li>
+          </ol>
+          <div class="wall" aria-hidden="true"><span>Blind wall</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="area" aria-labelledby="seats-title">
+      <div class="wrap">
+        <p class="tag"><b>Area 04</b> The council</p>
+        <h2 id="seats-title">Bring the agents you already pay for.</h2>
+        <p class="plain">It drives the agents already signed in on your Mac, on the subscriptions you already have.</p>
+        <div class="desk">
+          {seats.map((s) => (
+            <div class={`station${s.on ? "" : " off"}`}>
+              <div class="screen">
+                {s.mark
+                  ? <img src={href(`shared/agent-marks/${s.mark}.svg`)} alt="" width="44" height="44" />
+                  : <span class="glyph" aria-hidden="true">+</span>}
+              </div>
+              <span class="lamp" aria-hidden="true"></span>
+              <b class="plate">{s.name}</b>
+              <span class="role">{s.status}</span>
+            </div>
+          ))}
+        </div>
+        <p class="small note">Today only Claude Code and Codex build inside your repo. Antigravity (macOS), Grok and OpenCode (macOS, Linux) check, and build outside a repo. If an author is signed out, the next eligible one takes over and the card says so. Checkers never switch.</p>
+      </div>
+    </section>
+
+    <section class="area" aria-labelledby="why-title">
+      <div class="wrap">
+        <p class="tag"><b>Area 05</b> Annunciator</p>
+        <h2 id="why-title">Why one brief and a separate check.</h2>
+        <p class="plain">From published studies. Control Rod's own benchmark is built, and its first results are next.</p>
+        <div class="annun">
+          <div class="tile lit">
+            <div class="big">39%</div>
+            <p>average drop across 15 models and six tasks when instructions arrive piece by piece instead of as one brief.</p>
+            <cite><a href="https://arxiv.org/abs/2505.06120">Laban et al., 2025</a></cite>
+          </div>
+          <div class="tile lit">
+            <div class="big">2% <small>vs</small> 38%</div>
+            <p>GPT-4 solving graph coloring when it checked itself, against an exact outside checker.</p>
+            <cite><a href="https://arxiv.org/abs/2402.08115">Stechly et al., 2024, Table 1</a></cite>
+          </div>
+          <div class="tile lit">
+            <div class="big">About half</div>
+            <p>of the test-passing AI pull requests METR studied that maintainers would not have merged.</p>
+            <cite><a href="https://metr.org/notes/2026-03-10-many-swe-bench-passing-prs-would-not-be-merged-into-main/">METR, 2026</a></cite>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="area" aria-labelledby="method-title">
+      <div class="wrap split">
+        <div>
+          <p class="tag"><b>Area 06</b> The core</p>
+          <h2 id="method-title">Rigor you can dial in.</h2>
+          <p class="plain">Seven habits from how nuclear plants handle risk, written for agents. Each rod is one habit.</p>
+          <dl class="modes">
+            <div><dt>Light</dt><dd>A short brief: the task and your repo's rules. Routine fixes move fast and cheap.</dd></div>
+            <div><dt>Nuclear</dt><dd>The agent states its assumptions, matches care to the stakes, backs every claim with a test or review, checks before risky commands, and names what's still open. You get a change you can defend.</dd></div>
+          </dl>
+          <div class="actions"><a class="btn btn-quiet" href={href("method/")}>Read the method</a></div>
+        </div>
+        <Reactor id="core-home" />
+      </div>
+    </section>
+
+    <section class="closing" aria-labelledby="closing-title">
+      <div class="closing-art" aria-hidden="true"><img src={href("shared/plant/base-1440.webp")} alt="" width="1440" height="900" loading="lazy" /></div>
+      <div class="wrap">
+        <p class="tag center"><b>Start-up</b> checklist</p>
+        <h2 id="closing-title">Seat your council.</h2>
+        <ol class="checklist" aria-label="Get started">
+          <li><span class="lamp" aria-hidden="true"></span>Download the app</li>
+          <li><span class="lamp" aria-hidden="true"></span><a href={href("docs/install/#3-sign-in-your-agents")}>Sign in your agents</a></li>
+          <li><span class="lamp" aria-hidden="true"></span><a href={href("docs/first-card/")}>Add your first card</a></li>
+        </ol>
+        <div class="actions">
+          <a class="btn btn-primary" href={download.primary}><Fragment set:html={apple} />Download for Mac</a>
+          <a class="btn btn-quiet" href={facts.repo}>Star on GitHub</a>
+        </div>
+        <p class="under-cta">Apache 2.0, local-first and private. Pre-alpha: <a href={`${facts.repo}/blob/main/docs/status.md`}>see what works today</a>.</p>
+      </div>
+    </section>
+  </div>
+</Page>
+
+<script>
+  const root = document.documentElement;
+  root.classList.add("js");
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const scrammed = () => root.dataset.state === "scram";
+
+  // SCRAM: the hero switch trips the whole page, as the real one stops every agent.
+  const btn = document.querySelector<HTMLButtonElement>(".scram button");
+  const text = document.querySelector(".scram-text");
+  btn?.addEventListener("click", () => {
+    const trip = !scrammed();
+    root.dataset.state = trip ? "scram" : "normal";
+    btn.setAttribute("aria-pressed", String(trip));
+    btn.textContent = trip ? "RESTART" : "SCRAM";
+    text!.textContent = trip ? "Demo: SCRAM. Agents stopped." : "Demo: agents are working.";
+  });
+
+  // The process line down the page fills as you walk the plant.
+  const walk = document.getElementById("walk")!;
+  const fill = () => {
+    const r = walk.getBoundingClientRect();
+    const p = Math.min(1, Math.max(0, (innerHeight * 0.6 - r.top) / r.height));
+    walk.style.setProperty("--fill", String(p));
+  };
+  if (!reduce) addEventListener("scroll", fill, { passive: true });
+  addEventListener("resize", fill);
+  if (reduce) walk.style.setProperty("--fill", "1"); else fill();
+
+  // Areas light up once as they come into view.
+  const io = new IntersectionObserver((es) => es.forEach((e) => {
+    if (e.isIntersecting) { e.target.classList.add("on"); io.unobserve(e.target); }
+  }), { threshold: 0.25 });
+  document.querySelectorAll(".area, .closing").forEach((el) => io.observe(el));
+
+  // The drawn board: cards step build → check → (sometimes) you → done.
+  const data = JSON.parse(document.getElementById("board-data")!.textContent!);
+  const tpl = document.getElementById("card-tpl") as HTMLTemplateElement;
+  const body = (c: string) => document.querySelector(`[data-col="${c}"] .col-body`)!;
+  type Card = { el: HTMLElement; stage: number; task: any; needsYou: boolean };
+  const flow = ["build", "check", "you", "done"];
+  const cards: Card[] = data.tasks.map((task: any, i: number) => {
+    const el = (tpl.content.firstElementChild!.cloneNode(true)) as HTMLElement;
+    el.querySelector(".t")!.textContent = task.t;
+    return { el, stage: [0, 0, 1, 1, 2, 3][i], task, needsYou: i % 3 === 1 };
+  });
+  const paint = (c: Card) => {
+    const col = flow[c.stage];
+    const mark = col === "check" ? c.task.c : c.task.a;
+    const img = c.el.querySelector("img")!;
+    img.src = `${data.marks}${mark}.svg`;
+    c.el.querySelector("s")!.textContent = col === "build" ? "building" : col === "check" ? "checking" : col === "you" ? "needs your sign-off" : "accepted · draft PR";
+    c.el.dataset.col = col;
+    body(col).appendChild(c.el);
+  };
+  cards.forEach(paint);
+  let k = 0;
+  const step = () => {
+    if (scrammed() || document.hidden) return;
+    const c = cards[k++ % cards.length];
+    c.el.classList.remove("moved");
+    if (c.stage === 3) { c.stage = 0; c.needsYou = !c.needsYou; }
+    else if (c.stage === 1 && !c.needsYou) c.stage = 3;
+    else c.stage += 1;
+    paint(c);
+    void c.el.offsetWidth;
+    c.el.classList.add("moved");
+  };
+  if (!reduce) setInterval(step, 1500);
+
+</script>

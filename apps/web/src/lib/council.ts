@@ -9,6 +9,8 @@ export interface CouncilCard {
   author?: string | undefined;
   checker?: string | undefined;
   runActive: boolean;
+  /** Running, or queued with nothing holding it (see BoardCard.runUnderway); runActive when not given. */
+  runUnderway?: boolean | undefined;
   next: { tone: string };
 }
 
@@ -33,7 +35,8 @@ export function laneCounts(cards: readonly CouncilCard[]): { working: number; ne
   let working = 0;
   let needsYou = 0;
   for (const c of cards) {
-    if (c.runActive) working++;
+    // A run held, or waiting for the cards it depends on, is not an agent at work.
+    if (c.runUnderway ?? c.runActive) working++;
     else if (c.next.tone === "needs" || c.next.tone === "block") needsYou++;
   }
   return { working, needsYou };

@@ -2099,9 +2099,10 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 						return &r, perr
 					}
 					// Fail closed: a run not proven to execute the verified bytes is stopped whole.
-					// A checker is bubblewrap around that binary; the child is what must match.
+					// A checker is bubblewrap around that binary, and the Grok bridge starts Grok in a
+					// sandbox of its own; for both a descendant is what must match.
 					confirm := verified.Confirm
-					if ws.Checker {
+					if ws.Checker || bridgeExeIndex(cmd.Args) > 0 {
 						confirm = verified.ConfirmSandbox
 					}
 					if cerr := confirm(pid); cerr != nil {
@@ -2215,6 +2216,17 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 			comp.Status, comp.Error = "failed", "collect outputs: "+cerr.Error()
 		}
 		captured = c
+	}
+	// An author in a checkout just edits files: the daemon takes its changes from the checkout with
+	// git, so a run never fails for a missing or wrong hand-written patch. Only once the checkout's
+	// identity was confirmed after the run, so the patch is read from the checkout that was bound.
+	if captured != nil && ws.Checkout != nil && job.Run.Role == "author" && checkoutFinal != nil && comp.Status == "succeeded" {
+		patch, perr := worktreePatch(context.Background(), ws.Checkout, MaxOutputFile)
+		if perr != nil {
+			comp.Status, comp.Error = "failed", "read the author's changes from the checkout: "+perr.Error()
+		} else if note := withWorktreePatch(captured, patch); note != "" {
+			finalEvents = append(finalEvents, policyEvent(time.Now(), note))
+		}
 	}
 	// The kind names the run's own error. A check after the run that changed the failure (the
 	// checkout, the outputs) leaves no kind, so the control plane never retries on a stale reason.

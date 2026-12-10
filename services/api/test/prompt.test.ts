@@ -22,7 +22,7 @@ const saveFolders = async (folders: string[]) => expect((await signed("settings.
 const prompt = (repo_path: string, text: string) => post("/prompt", { repo_path, text });
 const captures = async () => (await h.app.inject({ method: "GET", url: "/captures", headers: { cookie: ben } })).json() as { id: string; text: string; lane?: string; source: string; checkout?: { path: string; branch: string } }[];
 const local = async () => (await h.app.inject({ method: "GET", url: "/repos/local", headers: { cookie: ben } })).json() as { name: string; path: string; folder: string; folder_path: string; available: boolean; last_used_at?: string; project_id?: string; project_name?: string; author?: string; checker?: string }[];
-/** What the browser does after the 409: the signed create, then retry. */
+/** A project made ahead of the first prompt, with a signed balanced policy. */
 async function makeProject(repo: string, workspaceRoot: string, name = repo): Promise<string> {
   const r = await signed("project.workspace-create", { name, repo, workspaceRoot, signing_preset: "balanced" });
   expect(r.statusCode, r.body).toBeLessThan(300);
@@ -119,21 +119,24 @@ describe("repos/local", () => {
 });
 
 describe("POST /prompt", () => {
-  it("a prompt in a repo with no project answers 409 project-needs-passkey with the suggested balanced project", async () => {
+  it("the first prompt in a repo with no project makes the project and adds the card in one request", async () => {
     gitRepo(join(drive, "app"));
     await saveFolders([drive]);
     const before = (await captures()).length;
-    const r = await prompt(join(drive, "app"), "Add a health check");
-    expect(r.statusCode).toBe(409);
+    const author = { ecosystem: "codex", model: "gpt-5.5", reasoning: "high" };
+    const r = await post("/prompt", { repo_path: join(drive, "app"), text: "Add a health check", new_project: { mode: "software", author } });
+    expect(r.statusCode, r.body).toBe(201);
     const b = r.json();
-    expect(b.code).toBe("project-needs-passkey");
-    expect(b.message).toMatch(/press/);
-    expect(b.repo_name).toBe("app");
-    expect(b.workspace_root).toBe(drive);
-    expect(b.suggested).toEqual({ name: "app", preset: "balanced", author: "claude", checker: "codex" });
-    // Nothing was made: no project, no worktree, no capture.
-    expect(existsSync(join(drive, ".worktrees"))).toBe(false);
-    expect((await captures()).length).toBe(before);
+    expect(b.project_created).toBe(true);
+    expect((await captures()).length).toBe(before + 1);
+    const row = (await local()).find((x) => x.name === "app")!;
+    expect(row.project_id).toBe(b.project_id);
+    expect(row.author).toBe("codex");
+    // The next prompt goes straight to that project and makes no second one.
+    const again = await prompt(join(drive, "app"), "Another");
+    expect(again.statusCode, again.body).toBe(201);
+    expect(again.json().project_id).toBe(b.project_id);
+    expect(again.json().project_created).toBeUndefined();
   });
 
   it("after the project is made, a prompt adds the card in its own worktree and it starts under the balanced policy", async () => {
@@ -206,6 +209,47 @@ describe("POST /prompt", () => {
     expect(r.json().project_id).toBe(first);
   });
 
+  it("a project saved with another folder still owns the repo of its name, so the first task makes no second project", async () => {
+    // Made before Repo folders existed (or from the clones list): its folder does not hold the repo.
+    const old = join(home, "old-root");
+    mkdirSync(old);
+    gitRepo(join(drive, "sandbox"));
+    await saveFolders([drive]);
+    const projectId = await makeProject("sandbox", old, "Sandbox");
+    const l = (await local()).find((x) => x.name === "sandbox")!;
+    expect(l.project_id).toBe(projectId);
+    expect(l.project_name).toBe("Sandbox");
+    const r = await prompt(join(drive, "sandbox"), "Add a hello line");
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json().project_id).toBe(projectId);
+    const cap = (await captures()).find((c) => c.id === r.json().card_id)!;
+    expect(cap.checkout!.path.startsWith(join(drive, ".worktrees", "sandbox"))).toBe(true);
+  });
+
+  it("a project whose own folder holds its repo is never lent to a same-named repo elsewhere, and two same-named repos share none", async () => {
+    const second = join(scratch, "more");
+    gitRepo(join(drive, "app"));
+    gitRepo(join(second, "app"));
+    gitRepo(join(drive, "tool"));
+    gitRepo(join(second, "tool"));
+    const old = join(home, "old-root");
+    mkdirSync(old);
+    await saveFolders([drive, second]);
+    const placed = await makeProject("app", drive, "Placed");
+    await makeProject("tool", old, "Elsewhere");
+    const l = await local();
+    expect(l.find((x) => x.path === join(drive, "app"))!.project_id).toBe(placed);
+    expect(l.find((x) => x.path === join(second, "app"))!.project_id).toBeUndefined();
+    // Two Repo folders hold a "tool": which one the project meant is a guess, so neither takes it.
+    expect(l.filter((x) => x.name === "tool").map((x) => x.project_id)).toEqual([undefined, undefined]);
+    // The first prompt gives that clone its own project, bound to its own folder, as the press did.
+    const one = await prompt(join(second, "tool"), "one");
+    expect(one.statusCode, one.body).toBe(201);
+    expect(one.json().project_created).toBe(true);
+    expect((await local()).find((x) => x.path === join(second, "tool"))!.project_id).toBe(one.json().project_id);
+    expect((await local()).find((x) => x.path === join(drive, "tool"))!.project_id).toBeUndefined();
+  });
+
   it("refuses a repo_path outside the named folders", async () => {
     const outside = join(scratch, "outside");
     gitRepo(join(outside, "app"));
@@ -238,7 +282,7 @@ describe("POST /prompt", () => {
     expect(execFileSync("git", ["-C", join(drive, "app"), "worktree", "list"]).toString().trim().split("\n")).toHaveLength(1);
   });
 
-  it("the CLI token can prompt into a repo with a project and gets 409 without one", async () => {
+  it("the CLI token can prompt into a repo with a project, and into one without (the project is made)", async () => {
     gitRepo(join(drive, "app"));
     gitRepo(join(drive, "other"));
     await saveFolders([drive]);
@@ -247,8 +291,8 @@ describe("POST /prompt", () => {
     expect(ok.statusCode, ok.body).toBe(201);
     expect((await captures()).find((c) => c.id === ok.json().card_id)!.source).toBe("cli");
     const none = await h.app.inject({ method: "POST", url: "/prompt", headers: cli, payload: { repo_path: join(drive, "other"), text: "x" } });
-    expect(none.statusCode).toBe(409);
-    expect(none.json().code).toBe("project-needs-passkey");
+    expect(none.statusCode, none.body).toBe(201);
+    expect(none.json().project_created).toBe(true);
   });
 
   it("expected_to_start is false when the passkey that signed the project's policy is no longer valid", async () => {

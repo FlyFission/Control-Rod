@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - run: pnpm install --frozen-lockfile
       - name: Contracts regenerate with no drift
         # pnpm spec writes all three outputs: the generated contracts, the runner schemas embedded
@@ -36,6 +36,24 @@ jobs:
           pnpm spec
           git diff --exit-code -- spec/generated daemon/internal/wire/schemas services/api/src/preparation/schema.d.ts
           test -z "$(git status --porcelain -- spec/generated daemon/internal/wire/schemas services/api/src/preparation/schema.d.ts)"
+      - run: pnpm -r run typecheck
+      # The API suite runs in its own job (api, below), on its own runner, at the same time as these.
+      - run: pnpm -r --filter '!@control-rod/api' run test
+      - name: The built web app names no outside address
+        # Builds apps/web, then scans the built files for hard-coded outside URLs against an allowlist
+        # (tools/check_offline_assets.py --dist). The Playwright no-third-party spec is not run here.
+        run: pnpm --filter @control-rod/web run check:dist
+
+  api:
+    # The API suite (about 160 s) used to run after the web suite in the typescript job, because pnpm
+    # runs packages in dependency levels. Run together on one runner they fight for its 4 CPUs and
+    # time-sensitive web tests time out, so it gets its own runner.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - run: pnpm install --frozen-lockfile
       - name: PostgreSQL 17 client tools for the backup and restore rehearsal
         # The API tests run on the bundled PostgreSQL 17, as `controlrod start` does, even though
         # the runner image has a newer PostgreSQL of its own. Only the backup and restore rehearsal
@@ -47,8 +65,7 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y -q --no-install-recommends postgresql-client-17
           /usr/lib/postgresql/17/bin/pg_dump --version
-      - run: pnpm -r run typecheck
-      - run: pnpm -r run test
+      - run: pnpm --filter @control-rod/api run test
         env:
           CONTROLROD_TEST_PG_SERVER: bundled
           CONTROLROD_TEST_PG_BIN: /usr/lib/postgresql/17/bin
@@ -59,7 +76,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
@@ -73,7 +90,7 @@ jobs:
         working-directory: daemon
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       # The daemon runs many goroutines at once (runs, leases, outbox, streams), so the tests run
@@ -90,7 +107,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - run: rustup target add wasm32-unknown-unknown
       - name: wasm-bindgen CLI, the version the wasm-bindgen crate is pinned to
         run: |
@@ -115,7 +132,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - name: Not root
         run: test "$(id -u)" -ne 0
       - run: pnpm install --frozen-lockfile
@@ -161,7 +178,7 @@ jobs:
           repository: FlyFission/nuclear-grade-context-engineering
           ref: ${{ env.NUCLEAR_GRADE_SHA }}
           path: .ng
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - run: pnpm install --frozen-lockfile
       - name: tools/ tests
         run: uv run --no-project --with pytest==9.1.1 python -m pytest -q tools
@@ -201,7 +218,7 @@ jobs:
         working-directory: sdk/python
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -212,7 +229,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - run: pnpm install --frozen-lockfile
       - name: Node dependencies
         run: node tools/license-gate.mjs
@@ -232,7 +249,7 @@ jobs:
           repository: FlyFission/nuclear-grade-context-engineering
           ref: ${{ env.NUCLEAR_GRADE_SHA }}
           path: .ng
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - name: Red-team catalog is well formed
         run: uv run --no-project --with pyyaml==6.0.3 python tools/check_redteam.py
       - name: Validate every change record
@@ -248,7 +265,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           format: cyclonedx-json
           artifact-name: control-rod-sbom.cdx.json

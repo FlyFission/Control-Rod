@@ -14,9 +14,14 @@ import { HoldQueueModule } from "../components/control-room/HoldQueueModule.js";
 import { LiveRunsModule } from "../components/control-room/LiveRunsModule.js";
 import { LocalInferenceModule } from "../components/control-room/LocalInferenceModule.js";
 import { RefuelTimeline } from "../components/control-room/RefuelTimeline.js";
+import { jumpToSeat, SeatStrip } from "../components/control-room/SeatStrip.js";
 import { ShiftAnnunciator } from "../components/control-room/ShiftAnnunciator.js";
+import { TelemetryBackdrop } from "../components/control-room/TelemetryBackdrop.js";
+import { TelemetryTape } from "../components/control-room/TelemetryTape.js";
 import { UsageLimits } from "../components/UsageLimits.js";
 import { useScrams } from "../features/office/Scram.js";
+import { countSeats, deriveSeats } from "../lib/seats.js";
+import { lowestReserve } from "../lib/usage-limits.js";
 import {
   applyPreset,
   loadLayout,
@@ -174,6 +179,7 @@ export function ControlRoom() {
   const [announce, setAnnounce] = useState("");
   const [dragging, setDragging] = useState<string | null>(null);
   const [modulesOpen, setModulesOpen] = useState(false);
+  const [arrangeMode, setArrangeMode] = useState(false);
 
   const grid = useRef<HTMLDivElement>(null);
   const popoverWrap = useRef<HTMLDivElement>(null);
@@ -383,84 +389,173 @@ export function ControlRoom() {
     });
   };
 
+  // A seat tile takes you to its card in Usage limits: open the module first if it is folded or hidden.
+  const [pendingSeat, setPendingSeat] = useState<string | null>(null);
+  const showSeat = (seatId: string) => {
+    setLayout((cur) =>
+      cur.hidden.includes("usage-limits") || cur.collapsed.includes("usage-limits")
+        ? {
+            ...cur,
+            hidden: cur.hidden.filter((h) => h !== "usage-limits"),
+            collapsed: cur.collapsed.filter((c) => c !== "usage-limits"),
+          }
+        : cur,
+    );
+    setPendingSeat(seatId);
+  };
+  useEffect(() => {
+    if (pendingSeat === null) return;
+    const hold = layout.hidden.includes("usage-limits") || layout.collapsed.includes("usage-limits");
+    if (!hold && document.getElementById(`seat-${pendingSeat}`)) {
+      jumpToSeat(pendingSeat);
+      setPendingSeat(null);
+      return;
+    }
+    // The card may take a moment to appear (the module just mounted); give up after about a second.
+    const t = window.setTimeout(() => setPendingSeat(null), 1000);
+    const poll = window.setInterval(() => {
+      if (document.getElementById(`seat-${pendingSeat}`)) {
+        jumpToSeat(pendingSeat);
+        setPendingSeat(null);
+      }
+    }, 100);
+    return () => {
+      window.clearTimeout(t);
+      window.clearInterval(poll);
+    };
+  }, [pendingSeat, layout.hidden, layout.collapsed]);
+
   const ctx: ModuleContext = { now, summary, limits, activeRuns, scrams };
+  const providers = limits.data?.providers ?? summary.data?.providers ?? [];
+  const localInference = limits.data?.local_inference ?? summary.data?.local_inference ?? null;
+  const readAt = limits.data?.read_at ?? summary.data?.read_at ?? null;
+  const runningCount = activeRuns.data
+    ? activeRuns.data.filter((r) => r.status === "running").length
+    : (summary.data?.active_runs ?? 0);
+  const localTps = (localInference?.nodes ?? []).reduce(
+    (sum, n) => (n.status !== "offline" && n.tg_tps !== undefined ? sum + n.tg_tps : sum),
+    0,
+  );
+  const seats = useMemo(
+    () => deriveSeats({ providers, now, readAt, pausedIds: new Set((limits.data?.paused_providers ?? []).map((p) => p.provider_id)) }),
+    [providers, now, readAt, limits.data?.paused_providers],
+  );
+  const reporting = providers.filter((p) => p.source !== "none" && p.windows.length > 0);
+  const lowest = reporting.length > 0 ? lowestReserve(reporting, now) : null;
+  const scramActive = Boolean(summary.data?.scram?.active) || (scrams.data?.scrams ?? []).some((s) => !s.stopped);
+  const room = countSeats(seats);
+  const backdropTone: "ok" | "needs" | "stuck" = scramActive
+    ? summary.data?.scram?.drill ? "needs" : "stuck"
+    : room.allOut
+      ? "stuck"
+      : room.out > 0 || room.low > 0 || (summary.data?.waiting_on_you ?? 0) > 0
+        ? "needs"
+        : "ok";
 
   return (
-    <div className="place control-room" data-contrast={layout.highContrast ? "high" : undefined}>
-      <header className="place-head cr-head">
-        <div>
-          <h1>Control room</h1>
-          <p className="muted">Modular plant telemetry: fuel reserves, refueling schedule, on-site generator, and live runs.</p>
-        </div>
-      </header>
+    <div
+      className="place control-room"
+      data-contrast={layout.highContrast ? "high" : undefined}
+      data-arrange={arrangeMode ? "true" : "false"}
+    >
+      <TelemetryBackdrop activeRuns={runningCount} localTps={localTps} tone={backdropTone} />
 
-      <div className="cr-toolbar" role="region" aria-label="Control room rack controls">
-        <div className="cr-presets" role="group" aria-label="Shift presets">
-          {SHIFT_PRESETS.map((p, idx) => (
-            <button
-              key={p.id}
-              type="button"
-              className={`cr-tool-btn${layout.preset === p.id ? " active" : ""}`}
-              aria-pressed={layout.preset === p.id}
-              onClick={() => selectPreset(p.id)}
-              title={`Preset ${idx + 1}: ${p.label}`}
-            >
-              <span className="cr-keycap mono" aria-hidden="true">{idx + 1}</span>
-              {p.label}
-            </button>
-          ))}
-        </div>
+      <div className="cr-stage">
+        <h1 className="sr-only">Control room</h1>
 
-        <div className="cr-toolbar-right">
-          <div className="cr-popover-wrap" ref={popoverWrap}>
-            <button
-              ref={modulesBtn}
-              type="button"
-              className="cr-tool-btn"
-              aria-expanded={modulesOpen}
-              aria-haspopup="true"
-              onClick={() => setModulesOpen((o) => !o)}
-            >
-              Modules ({visibleOrder.length}/{MODULES.length})
-            </button>
-            {modulesOpen && (
-              <div className="cr-popover" role="dialog" aria-label="Show or hide modules">
-                <p className="cr-popover-title mono">RACK MODULES</p>
-                <ul className="cr-popover-list">
-                  {MODULES.map((m) => {
-                    const shown = !layout.hidden.includes(m.id);
-                    return (
-                      <li key={m.id}>
-                        <label className="cr-popover-check">
-                          <input
-                            type="checkbox"
-                            checked={shown}
-                            onChange={() => toggleHidden(m.id)}
-                          />
-                          <span>{m.title}</span>
-                        </label>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            )}
+        <TelemetryTape
+          activeRuns={activeRuns.data}
+          providers={providers}
+          localInference={localInference}
+          readAt={readAt}
+          now={now}
+        />
+
+        {(limits.data || providers.length > 0) && <SeatStrip seats={seats} onShow={showSeat} />}
+
+        <div className="cr-toolbar" role="region" aria-label="Control room rack controls">
+          <div className="cr-presets" role="group" aria-label="Shift presets">
+            {SHIFT_PRESETS.map((p, idx) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`cr-tool-btn${layout.preset === p.id ? " active" : ""}`}
+                aria-pressed={layout.preset === p.id}
+                onClick={() => selectPreset(p.id)}
+                title={`Preset ${idx + 1}: ${p.label}`}
+              >
+                <span className="cr-keycap mono" aria-hidden="true">{idx + 1}</span>
+                {p.label}
+              </button>
+            ))}
           </div>
 
-          <button
-            type="button"
-            className={`cr-tool-btn${layout.highContrast ? " active" : ""}`}
-            aria-pressed={layout.highContrast}
-            onClick={toggleContrast}
-          >
-            High contrast
-          </button>
+          <div className="cr-toolbar-right">
+            <button
+              type="button"
+              className={`cr-tool-btn${arrangeMode ? " active" : ""}`}
+              aria-pressed={arrangeMode}
+              onClick={() => {
+                setArrangeMode((v) => {
+                  const next = !v;
+                  setAnnounce(next ? "Arrange mode enabled" : "Arrange mode disabled");
+                  return next;
+                });
+              }}
+              title="Show rack arrangement controls on every instrument"
+            >
+              Arrange
+            </button>
 
-          <button type="button" className="cr-tool-btn" onClick={refreshAll} title="Refresh telemetry (r)">
-            Refresh
-          </button>
+            <div className="cr-popover-wrap" ref={popoverWrap}>
+              <button
+                ref={modulesBtn}
+                type="button"
+                className="cr-tool-btn"
+                aria-expanded={modulesOpen}
+                aria-haspopup="true"
+                onClick={() => setModulesOpen((o) => !o)}
+              >
+                Modules ({visibleOrder.length}/{MODULES.length})
+              </button>
+              {modulesOpen && (
+                <div className="cr-popover" role="dialog" aria-label="Show or hide modules">
+                  <p className="cr-popover-title mono">RACK MODULES</p>
+                  <ul className="cr-popover-list">
+                    {MODULES.map((m) => {
+                      const shown = !layout.hidden.includes(m.id);
+                      return (
+                        <li key={m.id}>
+                          <label className="cr-popover-check">
+                            <input
+                              type="checkbox"
+                              checked={shown}
+                              onChange={() => toggleHidden(m.id)}
+                            />
+                            <span>{m.title}</span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className={`cr-tool-btn${layout.highContrast ? " active" : ""}`}
+              aria-pressed={layout.highContrast}
+              onClick={toggleContrast}
+            >
+              High contrast
+            </button>
+
+            <button type="button" className="cr-tool-btn" onClick={refreshAll} title="Refresh telemetry (r)">
+              Refresh
+            </button>
+          </div>
         </div>
-      </div>
 
       {visibleOrder.length === 0 ? (
         <div className="cr-empty-rack">
@@ -555,6 +650,7 @@ export function ControlRoom() {
       )}
       <div className="sr-only" role="status" aria-live="polite">
         {announce}
+      </div>
       </div>
     </div>
   );

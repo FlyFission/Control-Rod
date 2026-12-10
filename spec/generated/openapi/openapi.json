@@ -78,12 +78,6 @@
                           },
                           "description": "The hardware attestation formats signing accepts now: the approved policy's, or Control Rod's\ndefaults while no policy has been approved, so a first proposal can start from what is in force."
                         },
-                        "themes": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        },
                         "commands": {
                           "type": "array",
                           "items": {
@@ -133,7 +127,6 @@
                         "policy",
                         "default_signing_policy",
                         "hardware_formats_in_force",
-                        "themes",
                         "commands",
                         "actions",
                         "floors",
@@ -458,7 +451,7 @@
     "/auth/cli/sign-in-link": {
       "post": {
         "operationId": "Auth_cliSignInLink",
-        "description": "A one-time link from the terminal (`controlrod open`). Command-line token only.",
+        "description": "A one-time link from the terminal (`controlrod open`). Before anyone is set up it opens the setup page with the setup code in the address fragment. Command-line token only.",
         "parameters": [],
         "responses": {
           "200": {
@@ -1004,6 +997,106 @@
         }
       }
     },
+    "/auth/setup": {
+      "post": {
+        "operationId": "Auth_setup",
+        "description": "First run while passkeys are off: sets up the first person with a name and the one-time setup code, no passkey, and signs them in.\nRefused while passkeys are on, and once anyone is set up.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Auth.Session"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "setup_code": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/sign-in-link": {
       "post": {
         "operationId": "Auth_signInLink",
@@ -1202,6 +1295,195 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Captures.NewCapture"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/captures/from-issue": {
+      "post": {
+        "operationId": "Captures_fromIssue",
+        "description": "Brings one GitHub issue in as an unclassified card bound to a prepared worktree. The issue as\nwritten goes in an attachment; no agent sees it until a person starts (classifies) the card.",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "The request has succeeded and a new resource has been created as a result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "capture_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "capture_id"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueImport"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/captures/github-issues": {
+      "get": {
+        "operationId": "Captures_githubIssues",
+        "description": "A repository's open issues, newest first, for a person to pick which to bring in. Read only when asked.",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GithubIssue"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
               }
             }
           }
@@ -2525,6 +2807,198 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Packages.DecisionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/packages/{id}/fix-checks": {
+      "post": {
+        "operationId": "Packages_fixChecks",
+        "description": "Starts a follow-up card that fixes an accepted card's failing pull request checks on that pull\nrequest's own branch. One per failing head; the follow-up is checked and accepted like any card.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The request has succeeded and a new resource has been created as a result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "card_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "card_id"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/packages/{id}/fix-review": {
+      "post": {
+        "operationId": "Packages_fixReview",
+        "description": "Starts a follow-up card that answers the review comments on an accepted card's pull request, on\nthat pull request's own branch. Only comments from people with write access, never bots, at most\nthree rounds per pull request.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The request has succeeded and a new resource has been created as a result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "card_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "card_id"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
               }
             }
           }
@@ -4144,6 +4618,105 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Packages.OverrideRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/packages/{id}/remove-folder": {
+      "post": {
+        "operationId": "Packages_removeFolder",
+        "description": "Removes the worktree folder a finished card worked in: a closed card, or an accepted one whose pull\nrequest is merged or closed. Its files are first saved as a private checkpoint ref; the branch stays.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The request has succeeded and a new resource has been created as a result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "removed": {
+                      "type": "string"
+                    },
+                    "saved": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "removed"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
               }
             }
           }
@@ -5825,7 +6398,7 @@
     "/prompt": {
       "post": {
         "operationId": "prompt",
-        "description": "One task in one repository: a card in that repository's most recently used project, in its own\nworktree. A repository with no project answers 409 project-needs-passkey with the project to make\n(repo_name, workspace_root, suggested); the browser makes it with a project.workspace-create press\nand asks again. Clients should fill the create with the owner's saved author and checker defaults,\nnot the suggested ones, which are only the fallback.",
+        "description": "One task in one repository: a card in that repository's most recently used project, in its own\nworktree. A repository with no project gets one in the same request, as a project.workspace-create\npress made with new_project (the owner's saved mode, author and checker) or the factory defaults.\nOnly a caller who may not make projects gets 409 project-needs-passkey with the project to make\n(repo_name, workspace_root, suggested).",
         "parameters": [],
         "responses": {
           "200": {
@@ -8879,6 +9452,88 @@
         }
       }
     },
+    "/workspace/projects/archived": {
+      "get": {
+        "operationId": "WorkspaceProjects_archived",
+        "description": "Archived projects, newest first, so archive is never a dead end.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceProjects.ArchivedProjectEntry"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/workspace/projects/repairs": {
       "get": {
         "operationId": "WorkspaceProjects_repairs",
@@ -9078,6 +9733,104 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WorkspaceProjects.ArchivedProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceProjects.SignedProjectArchive"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspace/projects/{id}/restore": {
+      "post": {
+        "operationId": "WorkspaceProjects_restore",
+        "description": "Brings an archived project back, with its settings and cards. A press, like archive.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProjects.RestoredProject"
                 }
               }
             }
@@ -9729,6 +10482,7 @@
               "release",
               "accept",
               "dispute",
+              "unfinished",
               "permission",
               "lost",
               "scram",
@@ -9865,6 +10619,10 @@
               "off"
             ],
             "description": "\"off\" while passkeys are deferred: a press by the signed-in person stands in for them (CONTROLROD_PASSKEYS)."
+          },
+          "has_passkey": {
+            "type": "boolean",
+            "description": "Present once someone is set up: whether anyone here can sign in with a passkey. False means a terminal link (`controlrod open`) or the desktop app signs in."
           }
         }
       },
@@ -10025,6 +10783,11 @@
           "effective_lane": {
             "$ref": "#/components/schemas/ControlRod.Records.DataLane",
             "description": "The capture's effective lane (specification 11.3 M-3), shown wherever it appears."
+          },
+          "from_issue": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The GitHub issue number this card was brought in from; it waits unclassified until a person starts it."
           }
         }
       },
@@ -11994,6 +12757,37 @@
           "cancelled"
         ],
         "description": "What one checker attempt counts as. A checker may report pass, fail or inconclusive.\nTimeout, error, quota and cancelled are recorded as themselves and count as inconclusive:\nthey are never a pass, and they never erase a fail already recorded for the same deliverable."
+      },
+      "ControlRod.Records.CheckerSwitch": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "reason",
+          "until"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "The checker that was chosen (the project's, the request's or the workflow's pick)."
+          },
+          "to": {
+            "type": "string",
+            "description": "The agent that took the check: never the author's runtime."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "usage-limit"
+            ]
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the chosen checker's limit resets."
+          }
+        },
+        "description": "A check handed to another vendor's agent because the chosen checker could not run it."
       },
       "ControlRod.Records.CheckoutBinding": {
         "type": "object",
@@ -14135,6 +14929,10 @@
           },
           "assertion": {
             "$ref": "#/components/schemas/ControlRod.Records.PasskeyAssertion"
+          },
+          "pressed": {
+            "type": "boolean",
+            "description": "Chosen with a press while passkeys were off (the assertion is empty); it stops counting when passkeys are turned on."
           }
         },
         "description": "The signing policy as stored on its project: the reference plus the owner's passkey assertion."
@@ -14828,6 +15626,36 @@
         },
         "description": "A budget as a figure carries it. `used` is absent when the budget's unit is not reported."
       },
+      "GithubIssue": {
+        "type": "object",
+        "required": [
+          "number",
+          "title",
+          "url",
+          "author",
+          "on_board"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "on_board": {
+            "type": "boolean",
+            "description": "Already brought in as a card."
+          }
+        },
+        "description": "One open issue in a repository, as the issue picker lists it."
+      },
       "Health": {
         "type": "object",
         "required": [
@@ -14845,6 +15673,49 @@
             "type": "string"
           }
         }
+      },
+      "IssueImport": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number",
+          "checkout"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "header": {
+            "type": "string"
+          },
+          "checkout": {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "local_path": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "workspace_root": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "repo",
+              "local_path",
+              "branch"
+            ]
+          }
+        },
+        "description": "One issue to bring in, the card header to give it, and the worktree prepared for it."
       },
       "LocalInferenceNode": {
         "type": "object",
@@ -15040,10 +15911,12 @@
               "release",
               "accept",
               "dispute",
+              "unfinished",
               "permission",
               "lost",
               "question"
-            ]
+            ],
+            "description": "What waits. A dispute is a check that disagrees or could not tell; unfinished is a run that failed or\nwas stopped before it finished, which is not a disagreement about the work."
           },
           "question": {
             "$ref": "#/components/schemas/AgentQuestion",
@@ -15105,6 +15978,10 @@
           "watch": {
             "$ref": "#/components/schemas/PullRequestWatch",
             "description": "What GitHub says about an opened pull request, read live and read-only. Absent when it could not be read."
+          },
+          "summary": {
+            "type": "string",
+            "description": "The description Control Rod opened the pull request with, in Markdown: what changed, why, who checked it. The card's summary before merge."
           }
         },
         "description": "The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout."
@@ -15122,6 +15999,15 @@
           "pull_request": {
             "$ref": "#/components/schemas/PackagePullRequest",
             "description": "Set once accepted work bound to a repository checkout goes out as a pull request."
+          },
+          "worktree_removed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When a person removed the worktree folder this card worked in, after its files were saved as a checkpoint."
+          },
+          "checker_switch": {
+            "$ref": "#/components/schemas/ControlRod.Records.CheckerSwitch",
+            "description": "The latest check of this revision went to another vendor's agent because the chosen checker's\nusage limit was used up (the owner's choice, Dec 2026, amending ADR 0024). Shown on the card."
           },
           "question": {
             "$ref": "#/components/schemas/AgentQuestion",
@@ -15401,6 +16287,21 @@
           }
         }
       },
+      "PromptNewProject": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "author": {
+            "$ref": "#/components/schemas/WorkspaceProjects.RuntimeSelection"
+          },
+          "checker": {
+            "$ref": "#/components/schemas/WorkspaceProjects.RuntimeSelection"
+          }
+        },
+        "description": "The project the first prompt in a repository makes, when it has none: the owner's saved choices."
+      },
       "PromptRequest": {
         "type": "object",
         "required": [
@@ -15414,6 +16315,10 @@
           },
           "text": {
             "type": "string"
+          },
+          "new_project": {
+            "$ref": "#/components/schemas/PromptNewProject",
+            "description": "Used only when the repository has no project yet."
           }
         }
       },
@@ -15430,6 +16335,10 @@
           },
           "project_id": {
             "type": "string"
+          },
+          "project_created": {
+            "type": "boolean",
+            "description": "True when this prompt also made the repository's project."
           },
           "expected_to_start": {
             "type": "boolean",
@@ -15528,12 +16437,23 @@
             "type": "boolean",
             "description": "true when GitHub reports the branch conflicts with its base. Control Rod merges nothing: a person resolves the branch."
           },
+          "failing_checks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the checks that failed, at most five, as GitHub lists them. Shown to the person only; never given to an agent."
+          },
+          "changes_requested": {
+            "type": "boolean",
+            "description": "true when a reviewer asked for changes on the open pull request (GitHub's review decision). No review text is read for this."
+          },
           "read_at": {
             "type": "string",
             "format": "date-time"
           }
         },
-        "description": "An opened pull request as GitHub last reported it. Only these fixed words are read, never any text\nfrom GitHub. A draft counts as open: Control Rod always opens drafts."
+        "description": "An opened pull request as GitHub last reported it. Only these fixed words are read, and the names of\nfailing checks; never a title, body or comment from GitHub. A draft counts as open: Control Rod always opens drafts."
       },
       "RegistryCredential": {
         "type": "object",
@@ -17207,6 +18127,36 @@
           }
         }
       },
+      "WorkspaceProjects.ArchivedProjectEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "mode",
+          "restorable"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "software",
+              "capital-projects",
+              "nuclear-grade"
+            ]
+          },
+          "restorable": {
+            "type": "boolean",
+            "description": "False for a project archived before archives could be undone: it stays archived."
+          }
+        },
+        "description": "An archived project, listed so it can be found and restored."
+      },
       "WorkspaceProjects.CreateProject": {
         "type": "object",
         "required": [
@@ -17301,8 +18251,10 @@
             "enum": [
               "own",
               "default",
+              "factory",
               "none"
-            ]
+            ],
+            "description": "factory: no policy is signed and passkeys are off, so the project follows the Light default adopted when it was created."
           },
           "preset": {
             "type": "string",
@@ -17354,6 +18306,24 @@
           }
         },
         "description": "A project whose local repository folder cannot be found, and where a repository of the same name was found under a Repo folder."
+      },
+      "WorkspaceProjects.RestoredProject": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active"
+            ]
+          }
+        }
       },
       "WorkspaceProjects.RuntimeSelection": {
         "type": "object",
@@ -17409,6 +18379,12 @@
       "WorkspaceProjects.UpdateProject": {
         "type": "object",
         "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Renames the project. Its cards keep their place: they name the project by its ID."
+          },
           "repo": {
             "type": "string"
           },

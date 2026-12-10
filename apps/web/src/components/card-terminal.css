@@ -44,7 +44,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
+  /* The same height in Run and in Shell, so the screen does not jump when the view changes. */
+  min-height: 38px;
   padding: 2px 6px 2px 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
   background: color-mix(in srgb, var(--surface) 88%, var(--text) 4%);
@@ -167,23 +168,19 @@
   overflow: hidden;
 }
 
+/* Search sits in the top row, where the pinned line was, so the screen under it stays whole. */
 .ct-search {
-  position: absolute;
-  top: 6px;
-  right: 14px;
-  z-index: 10;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
-  border-radius: 8px;
-  background: var(--panel);
-  border: 1px solid color-mix(in srgb, var(--text-2) 25%, transparent);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 30%);
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .ct-search input {
-  width: 180px;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 320px;
   padding: 4px 8px;
   border: 0;
   border-radius: 6px;
@@ -207,6 +204,26 @@
 }
 
 .ct-seg {
+  flex: none;
+}
+
+/* When even the pieces barPieces can drop are gone, the branch name is cut with an ellipsis (its changes
+   marker stays whole, and the full name is on hover). The state and the agent never shrink. */
+.ct-branch {
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: 0.35em;
+  min-width: 0;
+}
+
+.ct-bname {
+  /* Never squeezed to nothing: about this much of the name always shows. */
+  min-width: 9ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ct-branch > :not(.ct-bname) {
   flex: none;
 }
 
@@ -263,8 +280,418 @@
 }
 
 @media (max-width: 640px) {
-  .ct-size,
-  .ct-seg[data-level] {
-    display: none;
+  /* The panel's header takes more of a phone screen: keep the status bar above the fold. */
+  .card-terminal {
+    height: max(360px, calc(100dvh - 290px));
+  }
+}
+
+/* View switch (Run | Shell, and Condensed | Full): one quiet segmented row in the machined style of
+   the rest of the chrome. The chosen segment is lifted, not coloured; colour stays for state. */
+.ct-switch {
+  display: inline-flex;
+  flex: none;
+  padding: 1px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--text-2) 22%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.ct-switch > button {
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ct-switch > button:hover {
+  color: var(--text);
+}
+
+.ct-switch > button[data-on] {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  color: var(--text);
+}
+
+.ct-switch > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ct-top-fill {
+  flex: 1 1 auto;
+}
+
+.card-terminal-screen[hidden] {
+  display: none;
+}
+
+/* The Run view fills the screen's place. */
+.ct-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 240px;
+  display: flex;
+}
+
+.ct-run {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ct-run-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
+}
+
+.ct-run-head .ct-switch {
+  margin-left: auto;
+}
+
+.ct-run-empty {
+  margin: 0;
+  padding: 10px 12px;
+}
+
+.ct-run-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.ct-run-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 6px 8px 8px 10px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.ct-run-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.ct-jump {
+  position: absolute;
+  right: 18px;
+  bottom: 10px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 30%);
+}
+
+.ct-earlier {
+  margin-bottom: 6px;
+}
+
+/* Condensed: the story's own lines, set in the terminal's type. */
+.ct-story {
+  margin: 0;
+}
+
+.ct-story .story-step .story-text {
+  font-family: var(--mono);
+  font-size: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Full: the agent's own output, entry by entry. */
+.ct-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ct-e {
+  padding: 2px 0 2px 10px;
+  border-left: 1px solid color-mix(in srgb, var(--text-2) 25%, transparent);
+  margin-bottom: 6px;
+}
+
+.ct-e-head {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.ct-e-call .ct-e-head {
+  color: var(--text);
+}
+
+.ct-block {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.ct-e-call .ct-block,
+.ct-e-result .ct-block,
+.ct-e-thinking .ct-block {
+  color: var(--text-2);
+}
+
+.ct-e-thinking .ct-block {
+  font-style: italic;
+}
+
+.ct-e-muted,
+.ct-e-none {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.ct-e-result[data-ok="no"],
+.ct-e-error {
+  border-left-color: var(--stuck);
+}
+
+.ct-e-result[data-ok="no"] .ct-e-head,
+.ct-e-error .ct-e-head,
+.ct-e-error .ct-block {
+  color: var(--stuck);
+}
+
+.ct-e-raw .ct-block {
+  color: var(--text-2);
+}
+
+.ct-more {
+  margin-top: 2px;
+}
+
+/* A diff body: added lines in the success colour, removed in the danger colour, headers muted. Colour is
+   never the only signal: every changed line also starts with its + or - . */
+.ct-d-add {
+  color: var(--done);
+}
+
+.ct-d-del {
+  color: var(--stuck);
+}
+
+.ct-d-head {
+  color: var(--text-2);
+  opacity: 0.8;
+}
+
+/* Condensed, told as a story: the agent's sentences lead, each with one row for the steps after it. */
+.rs-strip {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 2px;
+  padding: 6px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
+  background: var(--surface);
+}
+
+.rs-strip-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.rs-strip-line strong[data-state="failed"] {
+  color: var(--stuck);
+}
+
+.rs-every {
+  margin-left: auto;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.rs-every input {
+  width: auto;
+  height: auto;
+  margin: 0;
+}
+
+.rs-now {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rs-skipnote {
+  color: var(--needs);
+  font-size: 12px;
+}
+
+.rs-skipnote .btn {
+  padding: 0 6px;
+  min-height: 0;
+}
+
+.rs-list {
+  border-left: 0;
+  margin: 0;
+}
+
+.rs-group {
+  padding: 8px 0 8px 0;
+  border-top: 1px solid color-mix(in srgb, var(--text-2) 10%, transparent);
+}
+
+.rs-group:first-child {
+  border-top: 0;
+}
+
+.rs-said {
+  display: grid;
+  grid-template-columns: 3.4em minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+}
+
+.rs-time {
+  font-size: 11px;
+  text-align: right;
+}
+
+.rs-said-text {
+  margin: 0;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rs-start {
+  padding-left: calc(3.4em + 6px);
+  font-weight: 600;
+}
+
+.rs-activity,
+.rs-note {
+  margin-left: calc(3.4em + 6px);
+}
+
+.rs-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  margin-top: 3px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.rs-toggle:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-2) 12%, transparent);
+}
+
+.rs-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.rs-toggle:disabled {
+  cursor: default;
+}
+
+.rs-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rs-live {
+  padding: 0 4px 0 calc(4px + 1.4em);
+  color: var(--accent);
+}
+
+.rs-ticks {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0 0 0 4px;
+  color: var(--text-2);
+}
+
+.rs-ticks[hidden] {
+  display: none;
+}
+
+.rs-tick {
+  padding: 1px 0;
+}
+
+.rs-tick[data-status="failed"] {
+  color: var(--stuck);
+}
+
+.rs-tick[data-status="skipped"] {
+  color: var(--needs);
+}
+
+.rs-count {
+  color: var(--text-2);
+}
+
+.rs-error {
+  margin-left: 1.4em;
+  font-size: 11.5px;
+  opacity: 0.85;
+  overflow-wrap: anywhere;
+}
+
+.rs-note {
+  margin-top: 3px;
+  color: var(--needs);
+}
+
+.rs-note[data-kind="problem"] {
+  color: var(--stuck);
+}
+
+.rs-end {
+  margin: 6px 0 2px calc(3.4em + 6px);
+}
+
+@media (max-width: 560px) {
+  .rs-every {
+    margin-left: 0;
+  }
+  .rs-skipnote {
+    font-size: 11px;
+  }
+  .rs-said {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rs-time {
+    text-align: left;
+  }
+  .rs-activity,
+  .rs-note,
+  .rs-end {
+    margin-left: 0;
+  }
+  .rs-start {
+    padding-left: 0;
   }
 }

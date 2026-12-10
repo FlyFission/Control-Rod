@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { CardTerminals, INPUT_MAX, type SpawnFn, type TerminalSink, shellEnv, terminalSize } from "../src/card-terminals.js";
+import { CardTerminals, INPUT_MAX, PROMPT_DIR_ENV, type SpawnFn, type TerminalSink, cardPromptDir, cardPromptEnabled, shellEnv, terminalSize } from "../src/card-terminals.js";
 import { Refusal } from "../src/refusal.js";
 
 /** A stand-in for `controlrod pty`: records stdin lines, lets the test print and exit. */
@@ -44,7 +44,7 @@ class FakeHelper extends EventEmitter {
   }
 }
 
-function hub(opts: { max?: number; scrollback?: number; binary?: string | null; killAfterMs?: number } = {}) {
+function hub(opts: { max?: number; scrollback?: number; binary?: string | null; killAfterMs?: number; promptDir?: string | null } = {}) {
   const helpers: FakeHelper[] = [];
   const spawn: SpawnFn = (_cmd, args, options) => {
     const f = new FakeHelper(args, options as { cwd?: string; env?: NodeJS.ProcessEnv });
@@ -55,6 +55,7 @@ function hub(opts: { max?: number; scrollback?: number; binary?: string | null; 
     spawn,
     binary: () => (opts.binary === undefined ? "/opt/cr/controlrod" : opts.binary),
     env: () => ({ PATH: "/usr/bin" }),
+    ...(opts.promptDir !== undefined ? { promptDir: () => opts.promptDir! } : {}),
     ...(opts.max !== undefined ? { max: opts.max } : {}),
     ...(opts.scrollback !== undefined ? { scrollback: opts.scrollback } : {}),
     ...(opts.killAfterMs !== undefined ? { killAfterMs: opts.killAfterMs } : {}),
@@ -256,4 +257,32 @@ describe.skipIf(process.platform === "win32")("card terminals", () => {
     helpers[0]!.emit("exit", 0);
     expect(helpers[0]!.stdout.isPaused()).toBe(false);
   });
+
+  it("hands the pty helper the card prompt's folder, as an environment name the shell filter would drop", () => {
+    const { t, helpers } = hub({ promptDir: "/data/terminal-shell" });
+    t.open("ben", "a", "/f", size);
+    expect(helpers[0]!.options.env).toEqual({ PATH: "/usr/bin", [PROMPT_DIR_ENV]: "/data/terminal-shell" });
+    // The filter that builds the shell's environment never lets it (or the server's own switch) through.
+    expect(shellEnv({ PATH: "/bin", [PROMPT_DIR_ENV]: "/data/terminal-shell", CONTROLROD_TERMINAL_PROMPT: "off" })).toEqual({ PATH: "/bin" });
+  });
+
+  it("starts no card prompt when the person chose off or the server has it off", () => {
+    const off = hub({ promptDir: "/data/terminal-shell" });
+    off.t.open("ben", "a", "/f", size, false);
+    expect(off.helpers[0]!.options.env).toEqual({ PATH: "/usr/bin" });
+    const server = hub({ promptDir: null });
+    server.t.open("ben", "a", "/f", size, true);
+    expect(server.helpers[0]!.options.env).toEqual({ PATH: "/usr/bin" });
+  });
+
+  it("reads the server's switch: off in a few spellings, on for anything else", () => {
+    for (const v of ["off", "OFF", " off ", "0", "false", "No", "disabled"]) expect(cardPromptEnabled({ CONTROLROD_TERMINAL_PROMPT: v }), v).toBe(false);
+    for (const v of [undefined, "", "on", "1", "yes", "banana"]) expect(cardPromptEnabled(v === undefined ? {} : { CONTROLROD_TERMINAL_PROMPT: v }), String(v)).toBe(true);
+  });
+
+  it("keeps the card prompt's files in Control Rod's own data folder, wherever that is", () => {
+    expect(cardPromptDir({ CONTROLROD_HOME: "/srv/cr" })).toBe("/srv/cr/terminal-shell");
+    expect(cardPromptDir({})).toMatch(/\.controlrod\/terminal-shell$/);
+  });
 });
+

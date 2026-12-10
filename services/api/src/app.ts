@@ -1,6 +1,9 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { environmentSecrets, maskLines } from "./secret-mask.js";
 import { passkeysOn } from "./passkeys.js";
 import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { type MapTileSource, indexSender, parseMapTileUrl } from "./mapTile.js";
 import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -20,6 +23,11 @@ import {
   PASSKEY_CODE_SECONDS,
   cliUser,
   isRegistered,
+  anyUsablePasskey,
+  holdsNoPasskey,
+  NO_PASSKEY,
+  setupFirstPerson,
+  startSessionWithoutPasskey,
   registrationOptions,
   passkeyRefused,
   registrationVerify,
@@ -34,6 +42,7 @@ import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
 import { CardTerminals, INPUT_MAX, TERMINAL_HIGH_WATER, cardFolder, shellEnv, terminalSize, type TerminalSink } from "./card-terminals.js";
 import { terminalStatus } from "./terminal-status.js";
+import { readFolderFile } from "./folder-files.js";
 import { extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
 import { command } from "./commands/executor.js";
 import { RUN_ACTIVITY_EVENT, type RunActivityNotice, STREAM_MAX, bus, eventPosition, listEvents, listEventsBefore, verifyOrganizationEvents } from "./events.js";
@@ -58,17 +67,21 @@ import { sweepNeeded } from "./sweep-check.js";
 import { PRACTICE_RUNTIMES, practiceCardText, startPracticeProject, activePracticeProject, defaultPracticeDir } from "./practice.js";
 import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
-import { listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
+import { firstPromptProject, listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
+import { startCheckFix, startReviewFix } from "./fixup.js";
+import { removeCardWorktree } from "./tidy.js";
+import { importIssue, listIssues } from "./issues.js";
+import { pullRequestWatcher } from "./pr-watch.js";
 import { loadRepoFolders, repoFolders, syncRepoFoldersFile } from "./repo-folders.js";
-import { listWorkspaceProjects, projectRepairs } from "./workspace-projects.js";
+import { listArchivedProjects, listWorkspaceProjects, projectRepairs } from "./workspace-projects.js";
 import { defaultPolicyOf, policySummary } from "./signing-policy.js";
 import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
-import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, bundledThemes, callerFor, needsBootstrap, runAdmin } from "./admin.js";
+import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, callerFor, needsBootstrap, runAdmin } from "./admin.js";
 import { DEFAULT_HARDWARE_FORMATS, currentPolicySet, currentQualification } from "./tenancy.js";
+import { Refusal } from "./refusal.js";
+import type { WorkConfig } from "./work-types.js";
 import {
-  Refusal,
-  type WorkConfig,
   applyDecision,
   claim,
   complete,
@@ -76,17 +89,14 @@ import {
   captureRequest,
   createCapture,
   dismissCapture,
-  decisionChallenge,
   decisionSubject,
   listCaptures,
   listPackages,
   metrics,
   office,
-  overrideChallenge,
   overrideIndependence,
   overrideSubject,
   checkerAttempts,
-  recheckChallenge,
   recheckSubject,
   recordRecheckOverride,
   requestCheck,
@@ -112,8 +122,9 @@ import {
   publishAccepted,
   resumePublishing,
 } from "./work.js";
+import { decisionChallenge, overrideChallenge, recheckChallenge } from "./work-contracts.js";
 import { notifySignOff } from "./sign-off-status.js";
-import { activeRuns, activeRunSummaries, requireOwnedRun, runDetail, runEvents, runLogLines, type RunEventQuery } from "./run-reads.js";
+import { activeRuns, activeRunSummaries, ifNoneMatchTags, requireOwnedRun, runDetail, runEvents, runLogRead, type RunEventQuery } from "./run-reads.js";
 import { runOutputPreview, runOutputs } from "./run-outputs.js";
 import type { updateNoticeFor } from "./update-notice.js";
 
@@ -160,6 +171,8 @@ export interface AppOptions {
   practiceDir?: string;
   /** The card terminals (tests pass one with a stand-in for the daemon's pty helper). */
   cardTerminals?: CardTerminals;
+  /** The map tile URL template (the installation setting CONTROLROD_MAP_TILE_URL). Unset or empty: no tiles, no outside host. */
+  mapTileUrl?: string;
 }
 
 /** Whether a typed setup code matches, ignoring case, spaces and dashes, compared in constant time. */
@@ -178,16 +191,20 @@ const OUTPUT_PATH = /^\/packages\/[^/?#]+\/(?:outputs\/|verification-evidence\/[
  * for a document's styles and the code viewer writes style attributes, so style-src allows
  * 'unsafe-inline'. That only styles; script-src stays 'self', which is what stops injected code.
  * Fonts may be data: URLs: a DOCX with embedded fonts is drawn with useBase64URL, so docx-preview
- * writes them into @font-face rules as data: URLs. Map tiles come from OpenStreetMap (the one
- * outside host, images only).
+ * writes them into @font-face rules as data: URLs. Map tiles load from the installation's
+ * configured tile source only (images only); with none set, no outside host is allowed. Frames may
+ * show web pages: the side panel's browser (BrowserPanel.tsx) puts a page the person opened in a
+ * sandboxed frame. A framed page runs in its own origin, never this one (the browser refuses this
+ * app's own address), and cannot navigate the app.
  */
-export const APP_CSP = [
+export const appCsp = (tileSource?: MapTileSource) => [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://*.tile.openstreetmap.org",
+  `img-src 'self' data: blob:${tileSource ? ` ${tileSource.cspSource}` : ""}`,
   "font-src 'self' data:",
   "connect-src 'self'",
+  "frame-src 'self' http: https:",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",
@@ -257,6 +274,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   if (resumePullRequests) cfg.publish = (id, revision) => void publishAccepted(db, id, revision).catch((e) => console.error("[control-rod] pull request:", e));
   cfg.signOff = (id, revision, reason, sha) => void notifySignOff(db, id, revision, reason, sha).catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
   const { db } = opts;
+  const tiles = parseMapTileUrl(opts.mapTileUrl ?? process.env.CONTROLROD_MAP_TILE_URL);
+  if (tiles.invalid) console.warn("[control-rod] CONTROLROD_MAP_TILE_URL is not a usable tile URL (https, or http on localhost, with {z}, {x} and {y}); map tiles stay off.");
+  const appPolicy = appCsp(tiles.source);
   // The Vite dev origin is dropped outside development here, so the write check and WebAuthn agree.
   const auth: AuthConfig = { ...opts.auth, origins: permittedOrigins(opts.auth.origins, process.env) };
   // A small body limit everywhere, so a request nobody signed in for is never read past 1 MB. The
@@ -342,7 +362,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (!reply.hasHeader("referrer-policy")) reply.header("referrer-policy", "no-referrer");
     // The app's pages. Output files set their own, stricter policy before this runs.
     if (!reply.hasHeader("content-security-policy") && String(reply.getHeader("content-type") ?? "").startsWith("text/html")) {
-      reply.header("content-security-policy", APP_CSP);
+      reply.header("content-security-policy", appPolicy);
     }
   });
   app.addHook("onRequest", async (req) => {
@@ -422,7 +442,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get("/auth/session", async (req) => {
     const user = await sessionUser(db, req);
     const registered = await isRegistered(db);
-    return { registered, signed_in: user !== null, ...(user ? { user } : {}), ...(!registered && opts.setupCode ? { setup_code_required: true } : {}), passkeys: passkeysOn() ? "on" : "off" };
+    return { registered, signed_in: user !== null, ...(user ? { user } : {}), ...(!registered && opts.setupCode ? { setup_code_required: true } : {}), passkeys: passkeysOn() ? "on" : "off",
+      // Whether anyone here can sign in with a passkey: the page chooses its sign-in screen from it.
+      ...(registered ? { has_passkey: await anyUsablePasskey(db) } : {}) };
   });
   /** Proves a signed-in person holds one of their passkeys right now, before they add another. */
   app.post("/auth/step-up/options", async (req) => {
@@ -435,10 +457,27 @@ export function buildApp(opts: AppOptions): FastifyInstance {
    * administrator's invitation; or a signed-in Member adding one to their own account, signed with
    * a passkey they already hold. Nothing else registers.
    */
+  /**
+   * First run with passkeys off: a name and the setup code, nothing else. The first person is set up
+   * with the founding authorities a first passkey brings, and signed in. Refused while passkeys are on
+   * (the first person then registers a passkey) and once anyone is set up. The code is checked exactly
+   * as strictly as for the first passkey.
+   */
+  app.post<{ Body: { name?: string; setup_code?: string } }>("/auth/setup", async (req, reply) => {
+    if (passkeysOn()) throw new Refusal(409, "passkey-required", "Passkeys are on, so the first person registers a passkey");
+    if (await isRegistered(db)) throw new Refusal(409, "already-set-up", "Control Rod is already set up");
+    if (opts.setupCode && !setupCodeMatches(opts.setupCode, req.body?.setup_code))
+      throw new Refusal(403, "setup-code", "That setup code doesn't match");
+    const name = String(req.body?.name ?? "owner").slice(0, 60) || "owner";
+    await setupFirstPerson(db, name);
+    opts.onSetupDone?.();
+    await startSessionWithoutPasskey(db, reply, name, secureSessionCookie).catch(() => { throw new Refusal(403, "member-inactive", "This membership is not active"); });
+    return { registered: true, signed_in: true, user: name };
+  });
   app.post<{ Body: { name?: string; invitation?: string; step_up?: Record<string, unknown>; setup_code?: string } }>("/auth/register/options", async (req) => {
     if (!(await isRegistered(db))) {
       if (opts.setupCode && !setupCodeMatches(opts.setupCode, req.body?.setup_code))
-        throw new Refusal(403, "setup-code", "Type the setup code Control Rod printed when it started. It is also in the file setup-code in Control Rod's folder.");
+        throw new Refusal(403, "setup-code", "That setup code doesn't match");
       const name = String(req.body?.name ?? "owner").slice(0, 60) || "owner";
       return { options: await registrationOptions(db, auth, name, { kind: "first" }) };
     }
@@ -498,10 +537,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
    */
   const terminalLink = async (req: FastifyRequest, purpose: "sign-in" | "passkey") => {
     if (!isCli(auth, req)) throw new Refusal(401, "unauthorized", "Only the controlrod command on this Mac can ask for this");
+    const base = (auth.origins[0] ?? "http://localhost:7300").replace(/\/+$/, "");
+    // Nobody is set up yet: the sign-in link lands on the setup page with the setup code filled in. Only
+    // the holder of the command-line token gets here, and the code travels in the fragment (never sent to a server).
+    if (purpose === "sign-in" && opts.setupCode && !(await isRegistered(db)))
+      return { url: `${base}/#setup=${opts.setupCode}`, expires_in_seconds: SIGN_IN_LINK_SECONDS };
     const user = await terminalOwner(db);
     if (!user) throw new Refusal(409, "not-registered", "Set up Control Rod in the browser first, as its owner");
     const code = issueTerminalCode(user, purpose);
-    const base = (auth.origins[0] ?? "http://localhost:7300").replace(/\/+$/, "");
     return { url: `${base}/#${purpose === "sign-in" ? "signin" : "invitation"}=${code}`, expires_in_seconds: purpose === "sign-in" ? SIGN_IN_LINK_SECONDS : PASSKEY_CODE_SECONDS };
   };
   app.post("/auth/cli/sign-in-link", async (req) => terminalLink(req, "sign-in"));
@@ -511,8 +554,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const user = takeTerminalCode(req.body?.code, "sign-in");
     if (!user) throw new Refusal(401, "sign-in-link-expired", "This sign-in link has expired or was already used. Run controlrod open again.");
     const credentialId = await usableCredentialOf(db, user);
-    if (!credentialId) throw new Refusal(409, "no-passkey", "Your account has no usable passkey. Run controlrod passkey add to register one.");
-    await startSession(db, reply, user, credentialId, secureSessionCookie).catch(() => { throw new Refusal(403, "member-inactive", "This membership is not active"); });
+    // The owner holds no passkey and passkeys are off: the link signs them in without one.
+    const bare = !credentialId && !passkeysOn() && (await holdsNoPasskey(db, user));
+    if (!credentialId && !bare) throw new Refusal(409, "no-passkey", NO_PASSKEY);
+    await (credentialId ? startSession(db, reply, user, credentialId, secureSessionCookie) : startSessionWithoutPasskey(db, reply, user, secureSessionCookie))
+      .catch(() => { throw new Refusal(403, "member-inactive", "This membership is not active"); });
     return { registered: true, signed_in: true, user };
   });
   app.post("/auth/logout", async (req, reply) => {
@@ -537,7 +583,6 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       // The owner's signed default for what needs a passkey: the choice, never the assertion.
       default_signing_policy: defaultSigning,
       hardware_formats_in_force: [...((await currentPolicySet(db, caller.orgId))?.record.hardware_attestation_formats ?? DEFAULT_HARDWARE_FORMATS)],
-      themes: [...bundledThemes(cfg.root).keys()].sort(),
       commands: adminCatalog(),
       actions: await adminActions(db, caller),
       // The floors (specification 11.2): no person, decision or setting lifts them.
@@ -601,6 +646,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     executeAdminCommand(req, "project.workspace-update", req.params.id));
   app.post<{ Params: { id: string }; Body: AdminCommandBody }>("/workspace/projects/:id/archive", async (req) =>
     executeAdminCommand(req, "project.workspace-archive", req.params.id));
+  app.get("/workspace/projects/archived", async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return listArchivedProjects(db, caller.orgId);
+  });
+  app.post<{ Params: { id: string }; Body: AdminCommandBody }>("/workspace/projects/:id/restore", async (req) =>
+    executeAdminCommand(req, "project.workspace-restore", req.params.id));
 
   /* ---- practice (change record practice-agent) ---- */
   // A new practice card on the practice project: the fixed request, with the sample's files attached.
@@ -620,13 +671,27 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const caller = await callerFor(db, await person(req));
     return listLocalRepos(db, caller.orgId);
   });
-  /** One task in one repository: its project's card in its own worktree. A repo with no project answers 409 so the browser can make it with a passkey and ask again. */
+  /** One task in one repository: its project's card in its own worktree. A repo with no project gets one in the same request (a press); 409 only when the caller may not make projects. */
   app.post<{ Body: Record<string, unknown> }>("/prompt", { ...asPerson, bodyLimit: CAPTURE_BODY_LIMIT }, async (req, reply) => {
     const user = await person(req);
     const caller = await callerFor(db, user);
     try {
-      const done = await submitPrompt({ db, cfg, user, orgId: caller.orgId, source: isCli(auth, req) ? "cli" : "web", held: () => checkoutsHeld(db) }, req.body);
-      return reply.code(201).send(done);
+      const deps = { db, cfg, user, orgId: caller.orgId, source: isCli(auth, req) ? "cli" as const : "web" as const, held: () => checkoutsHeld(db) };
+      try {
+        return reply.code(201).send(await submitPrompt(deps, req.body));
+      } catch (first) {
+        // A repo in the owner's Repo folders with no project yet: make it here, as the press would, and
+        // add the card in the same request. Someone who may not make projects still gets the 409.
+        if (!(first instanceof ProjectNeedsPasskey)) throw first;
+        const payload = firstPromptProject(first.detail, req.body);
+        try {
+          await runAdmin(db, { root: cfg.root, work: cfg, ...(cfg.preparationLanes ? { preparationLanes: cfg.preparationLanes } : {}) }, "project.workspace-create", caller, payload, null);
+        } catch (e) {
+          if (e instanceof Refusal && e.status === 403) throw first;
+          throw e;
+        }
+        return reply.code(201).send({ ...(await submitPrompt(deps, req.body)), project_created: true });
+      }
     } catch (e) {
       if (e instanceof ProjectNeedsPasskey) {
         return reply.code(409).send({ code: e.code, message: e.message, change: teach(e.code).change, ...e.detail });
@@ -645,6 +710,22 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const request = captureRequest(cfg, req.body, isCli(auth, req));
     const capture = await createCapture(db, cfg, user, request.text, request.source, request.lane, request.checkout);
     return reply.code(201).send(capture);
+  });
+  /** A repository's open issues, for a person to pick which to bring in (issues.ts). Read on the press only. */
+  app.get<{ Querystring: { repo?: string } }>("/captures/github-issues", async (req) => {
+    await person(req);
+    return listIssues({ db }, req.query.repo);
+  });
+  /** One issue in as one card, bound to the worktree the page prepared; it waits unclassified for Start. */
+  app.post<{ Body: { repo?: unknown; number?: unknown; header?: unknown; checkout?: unknown } }>("/captures/from-issue", async (req, reply) => {
+    const user = await person(req);
+    const header = typeof req.body?.header === "string" ? req.body.header.trim() : "";
+    if (header.length > 600 || !/^(\[[a-z-]+:[^\]\n]*\]\s*)*$/.test(header)) throw new Refusal(400, "invalid", "The card header is not valid.");
+    const done = await importIssue({
+      db, actor: { kind: "human", id: user },
+      create: (text) => createCapture(db, cfg, user, text, "web", undefined, req.body?.checkout),
+    }, req.body?.repo, req.body?.number, header ? `${header}\n\n` : "");
+    return reply.code(201).send(done);
   });
   app.post<{ Params: { id: string }; Body: { lane?: string } }>("/captures/:id/classify", async (req) => {
     const caller = await callerFor(db, await person(req));
@@ -723,9 +804,18 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     reply.header("cache-control", "private, no-store");
     return runOutputPreview(db, caller.orgId, req.params.id, req.params.runId, req.query.path);
   });
-  app.get<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/log", async (req) => {
+  app.get<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/log", async (req, reply) => {
     const caller = await callerFor(db, await person(req));
-    return { lines: await runLogLines(db, caller.orgId, req.params.id, req.params.runId) };
+    // A log can hold secrets from a repository, so, like every private route, it is never stored by
+    // the browser. The tag still lets a client that holds the last answer in memory ask "changed?".
+    reply.header("cache-control", "private, no-store");
+    const asked = ifNoneMatchTags(req.headers["if-none-match"]);
+    const { etag, lines } = await runLogRead(db, caller.orgId, req.params.id, req.params.runId, asked.tags);
+    reply.header("etag", etag);
+    if (lines === null || asked.any) return reply.code(304).send();
+    // Logs are masked as they arrive; masking again on the way out covers logs stored before that.
+    const known = environmentSecrets();
+    return { lines: maskLines(lines, { known }) };
   });
 
   interface DecisionBody {
@@ -908,6 +998,27 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return reply.code(201).send(await answerQuestion(db, cfg, user, req.params.id, req.params.runId, req.body));
   });
 
+  /** One press on an accepted card with failing checks or review comments: a follow-up card fixes them on that branch (fixup.ts). */
+  for (const [path, start] of [["fix-checks", startCheckFix], ["fix-review", startReviewFix]] as const) {
+    app.post<{ Params: { id: string } }>(`/packages/:id/${path}`, async (req, reply) => {
+      const user = await packageUser(req, req.params.id);
+      const done = await start({
+        db, user, actor: { kind: "human", id: user }, held: () => checkoutsHeld(db),
+        createCapture: (text, lane, checkout) => createCapture(db, cfg, user, text, "web", lane, checkout),
+      }, req.params.id);
+      return reply.code(201).send(done);
+    });
+  }
+
+  /** One press on a finished card: its worktree folder is saved as a checkpoint, then removed (tidy.ts). */
+  app.post<{ Params: { id: string } }>("/packages/:id/remove-folder", async (req, reply) => {
+    const user = await packageUser(req, req.params.id);
+    const done = await removeCardWorktree({
+      db, actor: { kind: "human", id: user }, held: () => checkoutsHeld(db), watch: (url) => pullRequestWatcher.watch(url),
+    }, req.params.id);
+    return reply.code(201).send(done);
+  });
+
   app.post<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/requeue", async (req, reply) => {
     const user = await runUser(req, req.params.id, req.params.runId);
     return reply.code(201).send(await requeueRun(db, cfg, user, req.params.id, req.params.runId));
@@ -1073,12 +1184,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // daemon's token is refused by person(). Every terminal belongs to the person who opened it.
   const terminals = opts.cardTerminals ?? new CardTerminals();
   app.addHook("onClose", async () => terminals.closeAll());
-  app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown } | undefined }>("/packages/:id/terminal", async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown; prompt?: unknown } | undefined }>("/packages/:id/terminal", async (req, reply) => {
     const user = await person(req);
     const caller = await callerFor(db, user);
     const folder = await cardFolder(db, caller.orgId, req.params.id);
     const size = terminalSize(req.body?.cols, req.body?.rows, { cols: 80, rows: 24 });
-    return reply.code(201).send(terminals.open(user, req.params.id, folder, size));
+    // The person's choice of the card prompt, from the terminal's menu: "off" turns it off for this terminal.
+    // Anything else (or nothing) leaves it as the server has it. (These terminal routes are not in spec/.)
+    return reply.code(201).send(terminals.open(user, req.params.id, folder, size, req.body?.prompt !== "off"));
   });
   /** Whether the card has a folder a terminal can open in, and the person's terminal there if one runs. */
   app.get<{ Params: { id: string } }>("/packages/:id/terminal", async (req) => {
@@ -1091,6 +1204,17 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       if (e instanceof Refusal && e.status === 409) return { folder: null, terminal: null, reason: e.message };
       throw e;
     }
+  });
+  /**
+   * One text file in the card's folder, for a file:line link in its run log (folder-files.ts). The
+   * same people and the same folder as the terminal; not a command-line route, and not in spec/.
+   */
+  app.get<{ Params: { id: string }; Querystring: { path?: unknown } }>("/packages/:id/folder-file", async (req, reply) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    const folder = await cardFolder(db, caller.orgId, req.params.id);
+    reply.header("cache-control", "no-store");
+    return readFolderFile(folder, req.query.path);
   });
   app.get<{ Params: { id: string } }>("/terminals/:id", async (req) => terminals.view(await person(req), req.params.id));
   /** The status bar: branch and changes, the card's agent and model, and the one-press actions for this folder. */
@@ -1353,16 +1477,23 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   if (opts.webDir && existsSync(opts.webDir)) {
     // The app's pages share paths with the API (/office, /packages/:id). A browser navigation asks
     // for HTML first; it gets the app, and the app's own fetches get JSON.
+    // With a tile source set, the shell goes out with the tile meta tag; with none, it is the file as built.
+    const sendIndex = tiles.source ? indexSender(join(opts.webDir, "index.html"), tiles.source) : undefined;
     app.addHook("onRequest", async (req, reply) => {
       const accept = req.headers.accept ?? "";
       // Output links open the file itself, never the app.
       if (req.method === "GET" && accept.startsWith("text/html") && req.url !== "/health" && !OUTPUT_PATH.test(req.url)) {
-        return reply.type("text/html").sendFile("index.html");
+        return sendIndex ? sendIndex(reply, req) : reply.type("text/html").sendFile("index.html");
       }
     });
+    if (sendIndex) {
+      app.addHook("onRequest", async (req, reply) => {
+        if (req.method === "GET" && req.url.split("?")[0] === "/index.html") return sendIndex(reply, req);
+      });
+    }
     app.register(fastifyStatic, { root: opts.webDir, prefix: "/", wildcard: false });
     app.setNotFoundHandler((req, reply) => {
-      if (req.method === "GET" && req.headers.accept?.includes("text/html")) return reply.sendFile("index.html");
+      if (req.method === "GET" && req.headers.accept?.includes("text/html")) return sendIndex ? sendIndex(reply, req) : reply.sendFile("index.html");
       return reply.code(404).send({ code: "not-found", message: "Not found" });
     });
   }

@@ -296,9 +296,9 @@ describe("decision flow", () => {
     const signed: unknown[] = [];
     offer(["release", "reject"]);
     await renderPage(<DecisionBar view={view({}, { status: "draft", revision: 0 })} passkeys={passkeys(signed)} />);
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Reject" }));
-    expect(screen.getByRole("textbox", { name: "Why reject this work?" })).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Sign: Reject" }) as HTMLButtonElement).disabled).toBe(false);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Close card" }));
+    expect(screen.getByRole("textbox", { name: "Why close this card?" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Sign: Close card" }) as HTMLButtonElement).disabled).toBe(false);
     expect(signed).toEqual([]);
   });
 
@@ -518,7 +518,7 @@ describe("inbox", () => {
             { topic: "changes", text: "2 packages changed: 2 drafted.", count: 2 },
             { topic: "signatures", text: "No decisions were signed.", count: 0 },
             { topic: "lateness", text: "Nothing has waited on you more than a day.", count: 0 },
-            { topic: "disputes", text: "No disputes are open.", count: 0 },
+            { topic: "disputes", text: "No checks that disagreed are open.", count: 0 },
             { topic: "gates", text: "No gate criteria are open.", count: 0 },
             { topic: "spend", text: "No spend recorded.", count: 0 },
           ] },

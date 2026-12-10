@@ -139,7 +139,7 @@ export const NEEDS_REASON: ReadonlySet<DecisionKind> = new Set(["accept-with-fin
 export const NOTE_FALLBACK = {
   "accept-with-findings": "Accepted with the findings as listed; no note typed.",
   return: "Sent back with no note typed; take another pass at the work.",
-  reject: "Rejected with no note typed.",
+  reject: "Closed with no note typed.",
   reconcile: "Marked as never reporting; no note typed.",
   override: "Allowed to check on the author's runtime; no note typed.",
   "scram-pull": "SCRAM pulled; no note typed.",
@@ -159,7 +159,7 @@ export const DECISION_LABEL: Record<DecisionKind, string> = {
   accept: "Accept",
   "accept-with-findings": "Accept with findings",
   return: "Return with direction",
-  reject: "Reject",
+  reject: "Close card",
 };
 
 /**

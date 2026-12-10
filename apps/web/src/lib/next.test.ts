@@ -177,7 +177,7 @@ describe("hasOtherQualified", () => {
 });
 
 describe("an accepted card's pull request (change record pr-watch)", () => {
-  const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none" }) => ({
+  const opened = (watch?: { state: "open" | "merged" | "closed"; checks: "passing" | "failing" | "pending" | "none"; conflicts?: boolean; failing_checks?: string[]; changes_requested?: boolean }) => ({
     state: "opened" as const, url: "https://github.com/o/r/pull/1", at: "2026-11-28T01:00:00Z",
     ...(watch ? { watch: { ...watch, read_at: "2026-11-28T02:00:00Z" } } : {}),
   });
@@ -194,8 +194,16 @@ describe("an accepted card's pull request (change record pr-watch)", () => {
     expect(line(opened({ state: "open", checks: "none" })).tone).toBe("needs");
     expect(line(opened({ state: "open", checks: "failing" }))).toEqual({ tone: "needs", text: "Checks failing on the pull request" });
     expect(line(opened({ state: "open", checks: "pending" }))).toEqual({ tone: "wait", text: "Checks running on the pull request" });
+    expect(line(opened({ state: "open", checks: "passing", changes_requested: true }))).toEqual({ tone: "needs", text: "A reviewer asked for changes" });
+    expect(line(opened({ state: "open", checks: "pending", changes_requested: true })).text).toBe("A reviewer asked for changes");
     expect(line(opened({ state: "merged", checks: "passing" }))).toEqual({ tone: "ok", text: "Merged" });
     expect(line(opened({ state: "closed", checks: "failing" }))).toEqual({ tone: "ok", text: "Pull request closed" });
+  });
+
+  it("names the failing check, and says a conflict instead of ready to merge", () => {
+    expect(line(opened({ state: "open", checks: "failing", failing_checks: ["api tests"] }))).toEqual({ tone: "needs", text: "Check failing: api tests" });
+    expect(line(opened({ state: "open", checks: "failing", failing_checks: ["api tests", "lint", "web"] })).text).toBe("Checks failing: api tests and 2 more");
+    expect(line(opened({ state: "open", checks: "passing", conflicts: true }))).toEqual({ tone: "needs", text: "Pull request conflicts with its base" });
   });
 });
 
@@ -206,5 +214,25 @@ describe("a card whose agent asked a question", () => {
     expect(nextLine({ ...base, office: [q] })).toEqual({ tone: "needs", text: "An agent asked you a question" });
     expect(nextLine({ ...base, office: [q], runActive: true }).text).not.toBe("An agent asked you a question");
     expect(nextLine({ ...base, office: [{ ...q, package_revision: base.pkg.revision + 1 }] }).text).not.toBe("An agent asked you a question");
+  });
+});
+
+describe("a card whose checker could not tell", () => {
+  const acts = [allowed("accept-with-findings", "Accept with findings"), allowed("return", "Return for revision")];
+  it("says it needs the person, with the reason, not Being checked", () => {
+    const line = nextLine({ ...input({ status: "in-verification", actions: acts }), preOutcome: "inconclusive", runs: [run({ role: "pre-check", status: "succeeded" })] });
+    expect(line).toEqual({ tone: "needs", text: "Needs your decision", detail: "The checker could not confirm this work" });
+  });
+  it("does not say it while a check is queued or running", () => {
+    for (const status of ["queued", "running"] as const) {
+      const line = nextLine({ ...input({ status: "in-verification", actions: acts, runActive: status === "running" }), preOutcome: "inconclusive", runs: [run({ role: "pre-check", status })] });
+      expect(line.text).not.toBe("Needs your decision");
+    }
+  });
+  it("does not say it for a failed or passed check, or outside verification", () => {
+    for (const preOutcome of ["fail", "pass"]) {
+      expect(nextLine({ ...input({ status: "in-verification", actions: acts }), preOutcome, runs: [] }).text).not.toBe("Needs your decision");
+    }
+    expect(nextLine({ ...input({ status: "in-work", actions: acts }), preOutcome: "inconclusive", runs: [] }).text).not.toBe("Needs your decision");
   });
 });

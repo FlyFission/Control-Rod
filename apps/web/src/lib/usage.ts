@@ -12,7 +12,7 @@ import type { NormalizedEvent, Run } from "../api/types.js";
 
 /** Events the API returns per page (`runEvents` in services/api/src/work.ts). */
 export const EVENTS_PAGE = 2000;
-/** The most events one run keeps (`MAX_RUN_EVENTS` in services/api/src/work.ts). */
+/** The most events one run keeps (`MAX_RUN_EVENTS` in services/api/src/run-limits.ts). */
 export const MAX_RUN_EVENTS = 20000;
 
 export const USAGE_INCOMPLETE = "usage incomplete: events were not kept";

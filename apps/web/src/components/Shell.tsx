@@ -1,3 +1,4 @@
+import { BrowserPanel, BrowserPanelContext } from "./BrowserPanel.js";
 import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CloseX } from "./CloseX.js";
 import { AgentUpdates } from "./AgentUpdates.js";
@@ -24,6 +25,9 @@ import {
 } from "../lib/projects.js";
 import { PLACES, type PlaceGroup } from "../places/places.js";
 import { ActiveRuns } from "./ActiveRuns.js";
+import { ControlRoomToggle } from "./ControlRoomToggle.js";
+import { RailProjects } from "./RailProjects.js";
+import { closeAllPopovers, usePopover } from "../lib/popover.js";
 import { ScramSwitch } from "./ScramSwitch.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { NewWorkModal } from "./NewWorkModal.js";
@@ -51,18 +55,19 @@ import {
 import "./shell.css";
 
 const COLLAPSED_GROUPS_KEY = "cr.nav-collapsed";
-const COLLAPSIBLE_GROUPS = new Set<PlaceGroup>(["Audit", "Control / Setup"]);
+const COLLAPSIBLE_GROUPS = new Set<PlaceGroup>(["More"]);
 
 function loadCollapsedGroups(): Record<string, boolean> {
   const raw = readString(COLLAPSED_GROUPS_KEY);
-  if (!raw) return { Audit: true };
+  if (!raw) return { More: true };
   try {
     const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, boolean>)
-      : { Audit: true };
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { More: true };
+    // More starts folded; only a saved choice for More opens it (older saves named other groups).
+    const more = (parsed as Record<string, unknown>).More;
+    return { More: typeof more === "boolean" ? more : true };
   } catch {
-    return { Audit: true };
+    return { More: true };
   }
 }
 
@@ -84,7 +89,7 @@ function scramStopping(scrams: readonly { scram: { scope: string; drill?: boolea
   return described.some((x) => !x.stopped);
 }
 
-const PLACE_GROUPS: readonly PlaceGroup[] = ["Work", "Audit", "Control / Setup"];
+const PLACE_GROUPS: readonly PlaceGroup[] = ["Work", "Setup", "More"];
 
 const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -547,11 +552,22 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   const path = useRouterState({ select: (st) => st.location.pathname });
   const onBoard = path === "/";
   useEffect(() => setMoreOpen(false), [path]);
+  useEffect(() => closeAllPopovers(), [path]);
   // A card opened from anywhere (CardPanel.tsx) shows in the side panel; moving to another page
   // closes it, as the page's own selection would.
-  const [panelCard, setPanelCard] = useState<CardOpen | undefined>(undefined);
+  // Each open is its own request, so asking again for the same run's log (after Back to the card)
+  // opens it again instead of matching the last request and doing nothing.
+  const [panelCard, setPanelCard] = useState<(CardOpen & { request: number }) | undefined>(undefined);
+  const panelRequests = useRef(0);
+  const openPanelCard = useCallback((o: CardOpen) => setPanelCard({ ...o, request: ++panelRequests.current }), []);
   useEffect(() => setPanelCard(undefined), [path]);
   const closePanelCard = useCallback(() => setPanelCard(undefined), []);
+  // A web page opened from a link (BrowserPanel.tsx) sits over whatever the panel showed; closing it
+  // shows that again. It stays open across pages: it is reading, not a selection on one page.
+  const [web, setWeb] = useState<{ url: string | undefined; request: number } | undefined>(undefined);
+  const webRequests = useRef(0);
+  const openWeb = useCallback((url?: string) => setWeb({ url, request: ++webRequests.current }), []);
+  const closeWeb = useCallback(() => setWeb(undefined), []);
   // The phone's sticky stage headers sit under the top bar: publish its height.
   const shellRef = useRef<HTMLDivElement>(null);
   // Restart, beside SCRAM while one holds: open the review and restart of the SCRAM the lamp shows (a real
@@ -582,6 +598,14 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
     return () => ro?.disconnect();
   }, [phone]);
   const activePlace = PLACES.find((p) => (p.to === "/" ? path === "/" : path.startsWith(p.to)));
+  const onControlRoom = path === "/control-room" || path.startsWith("/control-room/");
+  const lastWorkPath = useRef<string>("/");
+  if (!onControlRoom) lastWorkPath.current = path || "/";
+  const toggleControlRoom = useCallback(() => {
+    void navigate({ to: onControlRoom ? (lastWorkPath.current as "/") : "/control-room" });
+  }, [navigate, onControlRoom]);
+  const toggleControlRoomRef = useRef(toggleControlRoom);
+  toggleControlRoomRef.current = toggleControlRoom;
   useFirstRunSetup(path);
 
   // On a phone the places are one scrolling row: keep the current one in view.
@@ -617,6 +641,11 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
         setHelpOpen(true);
         return;
       }
+      if (!inField && !hasOpenOverlay && e.key === "`" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        toggleControlRoomRef.current();
+        return;
+      }
       if (!inField && !hasOpenOverlay && !phoneRef.current && e.key === "[" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         toggleRailRef.current();
@@ -631,6 +660,8 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const workspaceOptions = useRef<HTMLDetailsElement>(null);
+  usePopover(workspaceOptions);
   const [pendingSignOut, setPendingSignOut] = useState(false);
   async function logout(everywhere = false) {
     setPendingSignOut(true);
@@ -671,48 +702,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           {!onBoard && <kbd>C</kbd>}
         </button>
 
-        <div className="rail-projects" aria-label="Projects">
-          <div className="rail-projects-head">
-            <span className="places-group-label" style={{ padding: 0 }}>
-              Projects
-            </span>
-            <button
-              type="button"
-              className="rail-proj-add"
-              title="New project"
-              aria-label="New project"
-              onClick={() => setNewProjectOpen(true)}
-            >
-              +
-            </button>
-          </div>
-          <ul className="rail-projects-list">
-            <li>
-              <button
-                type="button"
-                className={activeProject === null ? "rail-proj-btn active" : "rail-proj-btn"}
-                aria-pressed={activeProject === null}
-                onClick={() => selectProject(projectUser, null)}
-              >
-                <span className="rail-proj-name">All {modeCopy.label}</span>
-              </button>
-            </li>
-            {modeProjects.map((proj) => (
-              <li key={proj.id}>
-                <button
-                  type="button"
-                  className={activeProject?.id === proj.id ? "rail-proj-btn active" : "rail-proj-btn"}
-                  aria-pressed={activeProject?.id === proj.id}
-                  title={proj.repo ? `${proj.name} (${proj.repo})` : proj.name}
-                  onClick={() => selectProject(projectUser, proj.id)}
-                >
-                  <span className="rail-proj-name">{proj.name}</span>
-                  {proj.repo && <span className="rail-proj-repo mono">{proj.repo.split("/").pop()}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <RailProjects projects={modeProjects} active={activeProject} allLabel={modeCopy.label} onNew={() => setNewProjectOpen(true)} />
 
         <nav aria-label="Places" className="places nav-scroll">
           {PLACE_GROUPS.map((group) => {
@@ -835,20 +825,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
             )}
             <span className="console-live-dot" aria-hidden="true" />
             <span className="crumb">{activePlace?.label ?? "Control Rod"}</span>
-            <details
-              className="workspace-options"
-              onBlur={(event) => {
-                if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
-                  event.currentTarget.open = false;
-                }
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || !event.currentTarget.open) return;
-                event.preventDefault();
-                event.currentTarget.open = false;
-                event.currentTarget.querySelector("summary")?.focus();
-              }}
-            >
+            <details className="workspace-options" ref={workspaceOptions}>
               <summary className="stream-pill" aria-label={`${modeCopy.label} workspace options`}>
                 {modeCopy.label}
               </summary>
@@ -877,6 +854,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
                 Not live
               </span>
             )}
+            {!phone && <ControlRoomToggle active={onControlRoom} keysOn={keysOn} onToggle={toggleControlRoom} />}
             {!phone && <ActiveRuns />}
             {!phone && (
               <button
@@ -963,7 +941,8 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   return (
     <ScramLockContext.Provider value={lock}>
     <SidePanelProvider host={side.host}>
-    <CardPanelContext.Provider value={setPanelCard}>
+    <CardPanelContext.Provider value={openPanelCard}>
+    <BrowserPanelContext.Provider value={openWeb}>
     <NewWorkContext.Provider value={openNewWork}>
     <div className="shell" ref={shellRef} data-phone={phone ? "" : undefined} data-look={look} data-mode={mode} data-scram={scramKind} data-tab-hidden={tabHidden ? "" : undefined}>
       <a className="skip" href="#main">
@@ -1010,12 +989,14 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           key={panelCard.id}
           packageId={panelCard.id}
           mode={mode}
-          {...(panelCard.runLog ? { openRunLog: panelCard.runLog } : {})}
+          {...(panelCard.runLog ? { openRunLog: panelCard.runLog, openRunLogRequest: panelCard.request } : {})}
           onClose={closePanelCard}
         />
       )}
+      {web && <BrowserPanel url={web.url} request={web.request} onClose={closeWeb} />}
     </div>
     </NewWorkContext.Provider>
+    </BrowserPanelContext.Provider>
     </CardPanelContext.Provider>
     </SidePanelProvider>
     </ScramLockContext.Provider>

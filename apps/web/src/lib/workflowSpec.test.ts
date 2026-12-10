@@ -26,6 +26,7 @@ import {
   reorderStage,
   resetLaneToUpstream,
   resolveLaneConflict,
+  runAgentConflicts,
   rollbackLane,
   serializeWorkflowSpec,
   setContextDepth,
@@ -313,6 +314,41 @@ describe("skill conflicts", () => {
     spec.stages.find((s) => s.id === "check")!.skills.push({ id: "audit", packId: "cloudflare-security-audit-skill", skill: "security-audit", agent: null });
     const result = validateWorkflowSpec(spec, council);
     expect(result.errors.filter((e) => e.code === "SKILL_JOB_CONFLICT")).toEqual([]);
-    expect(result.warnings.filter((w) => w.code === "SKILL_NEED_UNMET").map((w) => w.blockId)).toEqual(["audit"]);
+    // The preset's own diagnosing-bugs also warns about its helper script; only the added blocks are checked here.
+    const added = result.warnings.filter((w) => w.code === "SKILL_NEED_UNMET" && ["harden", "audit"].includes(w.blockId ?? ""));
+    expect(added.map((w) => w.blockId)).toEqual(["audit"]);
+  });
+
+  it("warns that skills in the stock presets name helper scripts the pack does not ship", () => {
+    const warned = (preset: "superpowers" | "pocock") =>
+      validateWorkflowSpec(buildPresetSpec(preset, "light"), council)
+        .warnings.filter((w) => w.code === "SKILL_NEED_UNMET")
+        .map((w) => w.message);
+    expect(warned("superpowers").some((m) => /find-polluter\.sh/.test(m))).toBe(true);
+    expect(warned("pocock").some((m) => /hitl-loop\.template\.sh/.test(m))).toBe(true);
+  });
+
+  it("warns when skills in one run ask for different agents, since a run is one agent", () => {
+    const spec = buildPresetSpec("pocock-superpowers", "light");
+    const byRun = (role: string) => spec.stages.filter((st) => st.role === role).flatMap((st) => st.skills);
+    const author = byRun("author");
+    const intake = byRun("intake");
+    expect(author.length).toBeGreaterThanOrEqual(2);
+    expect(intake.length).toBeGreaterThanOrEqual(2);
+    expect(runAgentConflicts(spec)).toEqual([]);
+    // The same agent on every skill of a run, or one skill choosing and the rest left to the seat: fine.
+    author[0]!.agent = "codex";
+    author[1]!.agent = "codex";
+    expect(runAgentConflicts(spec)).toEqual([]);
+    // A second agent in the same run: the later skill is flagged, by name, with who it will run on.
+    author[1]!.agent = "claude";
+    intake[0]!.agent = "grok";
+    intake[intake.length - 1]!.agent = "codex";
+    const issues = runAgentConflicts(spec);
+    expect(issues.map((i) => i.blockId)).toEqual([intake[intake.length - 1]!.id, author[1]!.id]);
+    expect(issues[1]!.message).toMatch(/asks for Claude Code, but the Author run is one agent and an earlier skill chose Codex/);
+    const result = validateWorkflowSpec(spec, council);
+    expect(result.warnings.filter((w) => w.code === "RUN_AGENT_CONFLICT")).toHaveLength(2);
+    expect(result.blockViolations[author[1]!.id]?.some((i) => i.code === "RUN_AGENT_CONFLICT")).toBe(true);
   });
 });

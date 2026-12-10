@@ -7,7 +7,8 @@ import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Db } from "./db/index.js";
-import { findVerifiedPullRequest, parseGithubOwnerRepoFromUrl, readPullRequestHead } from "./repos.js";
+import { findVerifiedPullRequest, readPullRequestHead } from "./repo-publish.js";
+import { parseGithubOwnerRepoFromUrl } from "./repo-paths.js";
 
 export const SIGN_OFF_CONTEXT = "control-rod/sign-off";
 export const STATUS_TOKEN_FILE = "github-status.token";

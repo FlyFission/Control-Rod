@@ -1,13 +1,13 @@
-import { type CSSProperties, Fragment, useLayoutEffect, useMemo, useState } from "react";
+import { type CSSProperties, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { STATE_INFO, StateMark } from "../../../components/StateMark.js";
 import { useInstrumentMotion } from "../../../design/instruments/useInstrumentMotion.js";
 import type { FigureState, PlantInstruments, StageFigure } from "../OfficeStage.js";
-import { type OccupancyMap, flowSegments, ringPath } from "./flow.js";
+import { type OccupancyMap, flowSegments, nextStageOf, projectedRoutes, ringPath, ringPathD } from "./flow.js";
 import { POSE, type Rect, type RoomPlan, leaderBetween, planScene, roomBox } from "./figure-layout.js";
-import { CANVAS, CORE_BBOX, CORE_CROP, ROOMS } from "./geometry.js";
+import { CANVAS, CORE_BBOX, CORE_CROP, type PlaceId, ROOMS } from "./geometry.js";
 import { CHIP_WORD, PlantFigure } from "./PlantFigure.js";
 import { PlantRoster } from "./PlantRoster.js";
-import { bayOf, useBayNames } from "../lanes.js";
+import { useBayNames } from "../lanes.js";
 import { SCENE_LAYOUT } from "./scene-layout.js";
 import "../office.css";
 import "./plant-scene.css";
@@ -58,9 +58,16 @@ export function Halo({ x, y, w, h }: { x: number; y: number; w: number; h: numbe
   return <span className="plant-halo" data-overlay="halo" style={{ left: pct(x, CANVAS.width), top: pct(y, CANVAS.height), width: pct(w, CANVAS.width), height: pct(h, CANVAS.height) }} />;
 }
 
-/** Overlay: a lit pipe stripe, steady, never moving. */
+/** Overlay: a lit pipe stripe along the site ring. */
 export function FlowStripe({ from, to, tone }: { from: Parameters<typeof ringPath>[0]; to: Parameters<typeof ringPath>[1]; tone: "screen" | "needs-you" }) {
   return <polyline className="plant-flow-stripe" data-overlay="flow" data-tone={tone} data-from={from} data-to={to} points={ringPath(from, to)} />;
+}
+
+interface TransitPulse {
+  key: string;
+  from: PlaceId;
+  to: PlaceId;
+  state: FigureState;
 }
 
 /** The scene's width in px, so layout follows the scale the picture is actually drawn at. */
@@ -86,6 +93,11 @@ export interface PlantSceneProps {
   figures: readonly StageFigure[];
   selected?: string | undefined;
   onSelect?: ((id: string) => void) | undefined;
+  /** Optional external hover/focus sync (e.g. from the live shift console sidebar). */
+  hot?: string | undefined;
+  onHot?: ((id: string | undefined) => void) | undefined;
+  /** Optional state filter from the interactive legend; non-matching figures dim cleanly. */
+  stateFilter?: FigureState | undefined;
   instruments: PlantInstruments;
   /** Per place: every figure on the floor (also those folded or over capacity), so a room is lit iff it holds one. */
   occupancy: OccupancyMap;
@@ -121,15 +133,73 @@ export function titles(figs: readonly StageFigure[]): Map<string, string> {
 
 const plural = (n: number) => `${n} ${n === 1 ? "agent" : "agents"}`;
 
-export function PlantScene({ figures, selected, onSelect, instruments, occupancy, labels, overflow, onOpenRoom, openRoom }: PlantSceneProps) {
+export function PlantScene({
+  figures,
+  selected,
+  onSelect,
+  hot: externalHot,
+  onHot: externalOnHot,
+  stateFilter,
+  instruments,
+  occupancy,
+  labels,
+  overflow,
+  onOpenRoom,
+  openRoom,
+}: PlantSceneProps) {
   const motion = useInstrumentMotion();
   const [measure, width] = useSceneWidth();
-  const [hot, setHot] = useState<string | undefined>();
+  const [localHot, setLocalHot] = useState<string | undefined>();
+  const hot = externalHot ?? localHot;
+  const setHot = (id: string | undefined) => {
+    setLocalHot(id);
+    externalOnHot?.(id);
+  };
   // The room whose plate is hovered or focused (its roster, its tile), so the plate opens.
   const [peek, setPeek] = useState<string | undefined>();
+  // Double-clicking a room smoothly zooms in on that bay; Esc or the reset chip returns to full ring.
+  const [focusedRoom, setFocusedRoom] = useState<PlaceId | undefined>();
+  useEffect(() => {
+    if (!focusedRoom) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFocusedRoom(undefined);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focusedRoom]);
+
   const scram = instruments.rods.position === "inserted" || instruments.rods.position === "bank";
   const cold = instruments.core.lit !== true && !scram;
+
+  // Detect agents moving between rooms across updates and animate a transit pulse along the ring road.
+  const prevPlacesRef = useRef<Map<string, PlaceId>>(new Map());
+  const [transits, setTransits] = useState<TransitPulse[]>([]);
+  useEffect(() => {
+    const prev = prevPlacesRef.current;
+    const next = new Map<string, PlaceId>();
+    const newlyMoved: TransitPulse[] = [];
+    for (const f of figures) {
+      if (f.region in ROOMS) {
+        const curPlace = f.region as PlaceId;
+        next.set(f.id, curPlace);
+        const oldPlace = prev.get(f.id);
+        if (oldPlace && oldPlace !== curPlace && !scram && motion !== "still") {
+          newlyMoved.push({ key: `${f.id}-${oldPlace}-${curPlace}-${Date.now()}`, from: oldPlace, to: curPlace, state: f.state });
+        }
+      }
+    }
+    prevPlacesRef.current = next;
+    if (newlyMoved.length === 0) return;
+    setTransits((cur) => [...cur.slice(-8), ...newlyMoved]);
+    const timer = window.setTimeout(() => {
+      const keys = new Set(newlyMoved.map((t) => t.key));
+      setTransits((cur) => cur.filter((t) => !keys.has(t.key)));
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [figures, scram, motion]);
+
   const segments = flowSegments(occupancy, instruments.waiting, scram);
+  const guides = useMemo(() => projectedRoutes(occupancy, segments, scram), [occupancy, segments, scram]);
   const u = width / CANVAS.width;
   const bays = useBayNames();
   const nameOf = (room: string) => (bays.names[room as keyof typeof bays.names] ? bays.name(room) : SCENE_LAYOUT.region[room as keyof typeof SCENE_LAYOUT.region]?.name ?? room);
@@ -155,9 +225,51 @@ export function PlantScene({ figures, selected, onSelect, instruments, occupancy
   const office = ROOMS["your-office" as keyof typeof ROOMS];
   // Back to front, so a room in front covers the one behind it, as the picture's depth says.
   const depth = [...plan.rooms].sort((a, b) => a.box.y + a.box.h - (b.box.y + b.box.h));
+
+  // Spotlight route for whichever agent is currently hovered or selected.
+  const focusFig = (hot ? byId.get(hot) : undefined) ?? (selected ? byId.get(selected) : undefined);
+  const spotlightTo = focusFig && focusFig.region in ROOMS && !scram ? nextStageOf(focusFig.region as PlaceId) : undefined;
+
+  // Compute smooth zoom transform when a specific bay is focused.
+  const zoomStyle = useMemo<CSSProperties>(() => {
+    if (!focusedRoom || !(focusedRoom in ROOMS)) {
+      return { aspectRatio: `${CANVAS.width} / ${CANVAS.height}` };
+    }
+    const [x0, y0, x1, y1] = ROOMS[focusedRoom].bbox;
+    const cx = ((x0 + x1) / 2 / CANVAS.width) * 100;
+    const cy = ((y0 + y1) / 2 / CANVAS.height) * 100;
+    return {
+      aspectRatio: `${CANVAS.width} / ${CANVAS.height}`,
+      transformOrigin: `${cx.toFixed(2)}% ${cy.toFixed(2)}%`,
+      transform: "scale(1.85)",
+    };
+  }, [focusedRoom]);
+
+  const activeTotal = useMemo(() => {
+    let total = 0;
+    for (const o of occupancy.values()) total += o.working;
+    return total;
+  }, [occupancy]);
+
   return (
-    <div className="plant-scene" data-layout="plant" data-motion={motion} data-mode={plan.mode} data-scram={scram ? "" : undefined}>
-      <div className="plant-scene-canvas" ref={measure} style={{ aspectRatio: `${CANVAS.width} / ${CANVAS.height}` }}>
+    <div
+      className="plant-scene"
+      data-layout="plant"
+      data-motion={motion}
+      data-mode={plan.mode}
+      data-scram={scram ? "" : undefined}
+      data-active={activeTotal > 0 ? "" : undefined}
+      data-zoomed={focusedRoom ? "" : undefined}
+    >
+      {focusedRoom && (
+        <div className="plant-zoom-bar">
+          <span>Focused: {nameOf(focusedRoom)}</span>
+          <button type="button" className="btn small" onClick={() => setFocusedRoom(undefined)}>
+            Reset view (Esc)
+          </button>
+        </div>
+      )}
+      <div className="plant-scene-canvas" ref={measure} style={zoomStyle}>
         <div className="plant-scene-art" aria-hidden="true" data-layer="scene">
           <img
             className="plant-art"
@@ -184,9 +296,31 @@ export function PlantScene({ figures, selected, onSelect, instruments, occupancy
             />
           ))}
           <svg className="plant-scene-flow" viewBox={`0 0 ${CANVAS.width} ${CANVAS.height}`} preserveAspectRatio="none" focusable="false">
+            {guides.map((g) => (
+              <polyline key={`guide-${g.id}`} className="plant-flow-guide" data-tone={g.tone} points={ringPath(g.from, g.to)} />
+            ))}
             {segments.map((s) => (
               <FlowStripe key={s.id} from={s.from} to={s.to} tone={s.tone} />
             ))}
+            {focusFig && spotlightTo && (
+              <polyline
+                className="plant-flow-spotlight"
+                data-state={focusFig.state}
+                points={ringPath(focusFig.region as PlaceId, spotlightTo)}
+              />
+            )}
+            {transits.map((t) => {
+              const d = ringPathD(t.from, t.to);
+              if (!d) return null;
+              return (
+                <g key={t.key} className="plant-transit-group" data-state={t.state}>
+                  <path className="plant-transit-trail" d={d} />
+                  <circle className="plant-transit-puck" r="18">
+                    <animateMotion dur="1.8s" repeatCount="1" fill="freeze" path={d} />
+                  </circle>
+                </g>
+              );
+            })}
           </svg>
           {depth.map((r) => {
             const room = ROOMS[r.id as keyof typeof ROOMS];
@@ -198,7 +332,14 @@ export function PlantScene({ figures, selected, onSelect, instruments, occupancy
                 {[...r.placed]
                   .sort((a, b) => a.seat.y - b.seat.y)
                   .map((p) => (
-                    <div key={p.id} className="plant-figure-art" data-figure-art={p.id} data-state={p.state} data-hot={hot === p.id ? "" : undefined}>
+                    <div
+                      key={p.id}
+                      className="plant-figure-art"
+                      data-figure-art={p.id}
+                      data-state={p.state}
+                      data-hot={hot === p.id ? "" : undefined}
+                      data-dimmed={stateFilter && p.state !== stateFilter ? "" : undefined}
+                    >
                       {p.state === "needs" && <Halo x={p.seat.x / u} y={p.seat.y / u} w={(plan.frame * 0.8) / u} h={(plan.frame * 0.3) / u} />}
                       <img
                         className="plant-crew"
@@ -216,6 +357,12 @@ export function PlantScene({ figures, selected, onSelect, instruments, occupancy
             );
           })}
           {instruments.waiting && office && <Lamp x={(office.bbox[0] + office.bbox[2]) / 2} y={office.bbox[1] + 8} tone="needs-you" pulse />}
+          {plan.rooms
+            .filter((r) => r.byState.some(([st]) => st === "stuck"))
+            .map((r) => {
+              const room = ROOMS[r.id as keyof typeof ROOMS];
+              return <Lamp key={`stuck-${r.id}`} x={(room.bbox[0] + room.bbox[2]) / 2} y={room.bbox[1] + 8} tone="trip" pulse />;
+            })}
         </div>
         <div className="office-semantic" data-layer="semantic">
           {plan.rooms.map((r) => {
@@ -224,8 +371,21 @@ export function PlantScene({ figures, selected, onSelect, instruments, occupancy
             const name = lane?.name ?? region?.name ?? r.name;
             const purpose = (lane?.purpose ?? region?.purpose) ? `: ${lane?.purpose ?? region?.purpose}` : "";
             const theme = labels?.[r.id]?.label;
+            const occupied = (occupancy.get(r.id)?.count ?? 0) > 0;
+            const alert = r.byState.some(([st]) => st === "needs") ? "needs" : r.byState.some(([st]) => st === "stuck") ? "stuck" : undefined;
             return (
-              <section key={r.id} className="office-region plant-room" onMouseEnter={() => setPeek(r.id)} onMouseLeave={() => setPeek((p) => (p === r.id ? undefined : p))} style={boxOf(ROOMS[r.id as keyof typeof ROOMS].bbox)} aria-label={theme ? `${name}, ${theme}${purpose}` : `${name}${purpose}`} data-region={r.id}>
+              <section
+                key={r.id}
+                className="office-region plant-room"
+                onMouseEnter={() => setPeek(r.id)}
+                onMouseLeave={() => setPeek((p) => (p === r.id ? undefined : p))}
+                onDoubleClick={() => setFocusedRoom((cur) => (cur === r.id ? undefined : (r.id as PlaceId)))}
+                style={boxOf(ROOMS[r.id as keyof typeof ROOMS].bbox)}
+                aria-label={theme ? `${name}, ${theme}${purpose}` : `${name}${purpose}`}
+                data-region={r.id}
+                data-occupied={occupied ? "" : undefined}
+                data-alert={alert}
+              >
                 <span className="sr-only">{name}</span>
               </section>
             );
@@ -251,7 +411,21 @@ export function PlantScene({ figures, selected, onSelect, instruments, occupancy
             })}
           </svg>
           {plan.rooms.map((r) => (
-            <RoomControls key={r.id} room={r} figures={byId} titles={title} selected={selected} hot={hot} onHot={setHot} onSelect={onSelect} onOpenRoom={onOpenRoom} open={openRoom === r.id} peeked={peek === r.id || (hot !== undefined && byId.get(hot)?.region === r.id)} onPeek={setPeek} />
+            <RoomControls
+              key={r.id}
+              room={r}
+              figures={byId}
+              titles={title}
+              selected={selected}
+              hot={hot}
+              stateFilter={stateFilter}
+              onHot={setHot}
+              onSelect={onSelect}
+              onOpenRoom={onOpenRoom}
+              open={openRoom === r.id}
+              peeked={peek === r.id || (hot !== undefined && byId.get(hot)?.region === r.id)}
+              onPeek={setPeek}
+            />
           ))}
         </div>
       </div>
@@ -260,7 +434,33 @@ export function PlantScene({ figures, selected, onSelect, instruments, occupancy
 }
 
 /** One room's focusable parts: its figures, then its roster plate, or its count plate when figures are not drawn. */
-function RoomControls({ room: r, figures, titles: names, selected, hot, onHot, onSelect, onOpenRoom, open, peeked, onPeek }: { room: RoomPlan; figures: ReadonlyMap<string, StageFigure>; titles: ReadonlyMap<string, string>; selected: string | undefined; hot: string | undefined; onHot: (id: string | undefined) => void; onSelect: ((id: string) => void) | undefined; onOpenRoom: ((room: string) => void) | undefined; open: boolean; peeked: boolean; onPeek: (room: string | undefined) => void }) {
+function RoomControls({
+  room: r,
+  figures,
+  titles: names,
+  selected,
+  hot,
+  stateFilter,
+  onHot,
+  onSelect,
+  onOpenRoom,
+  open,
+  peeked,
+  onPeek,
+}: {
+  room: RoomPlan;
+  figures: ReadonlyMap<string, StageFigure>;
+  titles: ReadonlyMap<string, string>;
+  selected: string | undefined;
+  hot: string | undefined;
+  stateFilter: FigureState | undefined;
+  onHot: (id: string | undefined) => void;
+  onSelect: ((id: string) => void) | undefined;
+  onOpenRoom: ((room: string) => void) | undefined;
+  open: boolean;
+  peeked: boolean;
+  onPeek: (room: string | undefined) => void;
+}) {
   const words = r.byState.map(([s, n]) => `${n} ${CHIP_WORD[s]}`).join(", ");
   return (
     <>
@@ -268,7 +468,18 @@ function RoomControls({ room: r, figures, titles: names, selected, hot, onHot, o
         .sort((a, b) => a.seat.y - b.seat.y)
         .map((p) => {
           const f = figures.get(p.id);
-          return f ? <PlantFigure key={p.id} figure={f} placed={p} selected={selected === p.id} hot={hot === p.id} onSelect={onSelect} onHot={onHot} /> : null;
+          return f ? (
+            <PlantFigure
+              key={p.id}
+              figure={f}
+              placed={p}
+              selected={selected === p.id}
+              hot={hot === p.id}
+              dimmed={stateFilter !== undefined && f.state !== stateFilter}
+              onSelect={onSelect}
+              onHot={onHot}
+            />
+          ) : null;
         })}
       <PlantRoster room={r} figures={figures} titles={names} hot={hot} onHot={onHot} onSelect={onSelect} onOpenRoom={onOpenRoom} open={open} peeked={peeked} onPeek={onPeek} />
       {r.tag && (

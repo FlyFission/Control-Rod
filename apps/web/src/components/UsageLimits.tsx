@@ -14,7 +14,6 @@ import {
   ago,
   allReservesDepleted,
   burnRateRatio,
-  lowestReserve,
   orderProviders,
   ownAge,
   providerName,
@@ -28,6 +27,8 @@ import {
   windowObservedAt,
   type Reading,
 } from "../lib/usage-limits.js";
+import { countSeats, deriveSeats, roomHeadline } from "../lib/seats.js";
+import { seatCardId } from "./control-room/SeatStrip.js";
 import { BurndownChart } from "./control-room/BurndownChart.js";
 import { VendorBadge } from "./VendorBadge.js";
 
@@ -51,7 +52,6 @@ function useNow(ms: number): number {
   return now;
 }
 
-const lowerFirst = (s: string) => (/^\d/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1));
 const TICKS = Array.from({ length: 11 }, (_, i) => i);
 
 function readoutWords(r: Reading): string {
@@ -89,6 +89,16 @@ function ExpandableBurndown({
 
   const label = windowLabel(w);
   const name = providerName(provider.id);
+  const r = readWindow(w, now, observedAt);
+
+  // Compact inline Tide-Guide trajectory preview computed strictly from the current measured window.
+  const elapsedFrac = r.timeLeft !== null ? Math.min(1, Math.max(0.06, 1 - r.timeLeft)) : 0.65;
+  const nowX = 2 + elapsedFrac * 44;
+  const curY = 2 + (1 - Math.min(100, Math.max(0, r.left)) / 100) * 12;
+  const early = runsOutBefore(w, r);
+  const projX = early !== null && r.timeLeft !== null && w.window_minutes
+    ? Math.min(46, Math.max(nowX + 2, 2 + (1 - early / (w.window_minutes * 60_000)) * 44))
+    : null;
 
   return (
     <div className="cr-bd-wrap">
@@ -98,7 +108,15 @@ function ExpandableBurndown({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        {open ? "Hide burndown curve" : `Burndown curve (${name} ${label})`}
+        <svg className="cr-bd-spark" viewBox="0 0 48 16" width="48" height="16" aria-hidden="true" focusable="false">
+          <line x1="2" y1="2" x2="46" y2="14" className="cr-bd-spark-guide" />
+          <path d={`M 2 2 L ${nowX.toFixed(1)} ${curY.toFixed(1)}`} fill="none" className={`cr-bd-spark-line tone-${r.tone}`} />
+          {projX !== null && (
+            <line x1={nowX} y1={curY} x2={projX} y2="14" className="cr-bd-spark-proj" />
+          )}
+          <circle cx={nowX} cy={curY} r="2" className={`cr-bd-spark-dot tone-${r.tone}`} />
+        </svg>
+        <span>{open ? "Hide burndown curve" : `Burndown curve (${name} ${label})`}</span>
       </button>
       {open && (
         <div className="cr-bd-panel">
@@ -220,7 +238,7 @@ function ProviderGroup({
   const showPaceControls = isPaused || burningAhead || needsAttention;
 
   return (
-    <section className={`cr-provider${isPaused ? " is-paused" : ""}`} aria-label={`${name} limits`}>
+    <section id={seatCardId(p.id)} tabIndex={-1} className={`cr-provider${isPaused ? " is-paused" : ""}`} aria-label={`${name} limits`}>
       <header className="cr-provider-head">
         <h3>{name}</h3>
         <VendorBadge provider={p.id} />
@@ -290,7 +308,7 @@ function WaitingGroup({ id, probe }: { id: NativeId; probe: SubscriptionProbe | 
   const name = providerName(id);
   const { state, detail } = waitingText(id, probe);
   return (
-    <section className="cr-provider cr-waiting" aria-label={`${name} limits`}>
+    <section id={seatCardId(id)} tabIndex={-1} className="cr-provider cr-waiting" aria-label={`${name} limits`}>
       <header className="cr-provider-head">
         <h3>{name}</h3>
         <VendorBadge provider={id} />
@@ -407,10 +425,12 @@ export function UsageLimits() {
   const silent = q.data.providers.filter((p) => p.source === "none" && !isNative(p.id));
   const probeOf = (id: string) => subs.data?.probes.find((p) => p.id === id);
   const hasReadings = q.data.reported && reporting.some((p) => p.windows.length > 0);
-  const lowest = hasReadings ? lowestReserve(reporting, now) : null;
   const depletedAll = hasReadings && allReservesDepleted(reporting, now);
-  const warm = lowest !== null && lowest.reading.tone !== "ok";
   const pausesByProvider = new Map((q.data.paused_providers ?? []).map((p) => [p.provider_id, p]));
+  // What is true of the whole room: one state per seat, the same as the seat strip and the top-bar chip.
+  const seats = deriveSeats({ providers: q.data.providers, now, readAt: q.data.read_at, pausedIds: new Set(pausesByProvider.keys()) });
+  const room = countSeats(seats);
+  const warm = room.out > 0 || room.low > 0;
 
   const onTogglePause = (p: UsageProvider, currentlyPaused: boolean, nextResetIso?: string) => {
     pauseMutation.mutate({
@@ -424,14 +444,10 @@ export function UsageLimits() {
     <div className="cr-usage">
       <div className="cr-usage-head">
         {hasReadings ? (
-          <p className={`cr-summary${warm ? " warm" : ""}${lowest === null ? " muted" : ""}`}>
-            {lowest === null
+          <p className={`cr-summary${warm ? " warm" : ""}${room.allOut ? " all-out" : ""}${room.withReading === 0 ? " muted" : ""}`}>
+            {room.withReading === 0
               ? "No current readings: every window has reset since it was read."
-              : warm
-                ? `Lowest reserve: ${providerName(lowest.provider.id)} ${lowerFirst(windowLabel(lowest.window))}, ${readoutWords(lowest.reading)}${
-                    lowest.reading.resetsInMs === null ? "" : `, resets in ${shortDuration(lowest.reading.resetsInMs)}`
-                  }`
-                : "All reserves above 20%"}
+              : roomHeadline(seats)}
           </p>
         ) : (
           <p className="cr-summary">No readings yet.</p>

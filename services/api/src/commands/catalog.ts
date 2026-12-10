@@ -29,6 +29,7 @@ export const COMMANDS = {
   "auth.challenge-consume": entry("member-or-system", "none", "operational"),
   "auth.register-credential": entry("member", "none", "Register authenticator credential"),
   "auth.record-assertion": entry("member", "none", "operational"),
+  "auth.setup-owner": entry("member", "none", "operational"),
   "auth.session-start": entry("member", "none", "operational"),
   "auth.session-end": entry("member", "none", "operational"),
   "auth.session-end-all": entry("member", "none", "operational"),
@@ -62,6 +63,9 @@ export const COMMANDS = {
   "setup.record": entry("member", "none", "Record agent setup (seats and check-in)"),
   "decision.apply": entry("member", "direct", "Release; Verdict", "write"),
   "package.open-pr": entry("system", "none", "Record a draft pull request attempt for accepted work", "read"),
+  "capture.from-issue": entry("member", "none", "Bring in a GitHub issue as an unclassified card"),
+  "package.tidy": entry("member", "none", "Remove a finished card's worktree folder after saving its files as a checkpoint"),
+  "package.fixup": entry("member", "none", "Start a follow-up card that fixes an accepted card's failing pull request checks or answers its review comments"),
   "verification.record-person": entry("member", "direct", "Record person verification"),
 
   // Preparation.
@@ -111,7 +115,6 @@ export const COMMANDS = {
   "admin.marking-propose": entry("member", "none", "Lower or declassify lane (change request)", "write"),
   "admin.marking-approve": entry("member", "direct", "Lower or declassify lane (approval)", "write"),
   "admin.budget-set": entry("member", "none", "Set budget"),
-  "admin.theme-select": entry("member", "none", "Select office theme"),
   "admin.chain-seal": entry("member", "direct", "Seal chain"),
 
   // Grants.

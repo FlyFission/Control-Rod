@@ -1,6 +1,6 @@
 // Typed calls to the control plane. Paths match spec/generated/openapi/openapi.json exactly;
 // the API serves this app at the same origin, so every path is relative to it.
-import type { LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
+import type { GithubIssue, IssueImport, LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
   RequirementsConfirmation,
   PreparationView,
   PreparationContent,
@@ -33,6 +33,8 @@ import type { LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair,
   WorkspaceProject,
   PracticeCard,
   WorkspaceProjectArchive,
+  WorkspaceProjectRestored,
+  ArchivedProjectEntry,
   WorkspaceProjectArchivePayload,
   WorkspaceProjectCreatePayload,
   WorkspaceProjectUpdatePayload,
@@ -73,7 +75,16 @@ export interface CardTerminalAction {
 }
 export interface CardTerminalStatus {
   git: { branch: string | null; changed: number; ahead: number; behind: number; upstream: string | null } | null;
-  agent: { runtime: string; model: string | null; role: string; status: string } | null;
+  agent: {
+    runtime: string;
+    /** The model the agent reported (else the one asked for); null when neither is known. Never "default". */
+    model: string | null;
+    model_source?: "reported" | "log" | "configured" | null;
+    role: string;
+    status: string;
+    /** What the run's agent reported using so far: only given when it can be added up honestly. */
+    tokens?: { input: number | null; output: number | null; cached: number | null; cumulative: boolean } | null;
+  } | null;
   live: {
     runtime: string;
     model: string | null;
@@ -140,14 +151,18 @@ export function setUnauthorizedHandler(fn?: () => void): void {
   onUnauthorized = fn;
 }
 
-async function send<T>(method: string, path: string, body?: unknown, headers: Record<string,string> = {}): Promise<{ data: T; etag: string | null }> {
-  const init: RequestInit = { method, credentials: "same-origin", headers: { ...headers } };
+async function send<T>(method: string, path: string, body?: unknown, headers: Record<string,string> = {}, extra: RequestInit = {}): Promise<{ data: T; etag: string | null; notModified?: true }> {
+  const init: RequestInit = { method, credentials: "same-origin", headers: { ...headers }, ...extra };
   if (body !== undefined) {
     init.headers = { ...headers, "content-type": "application/json" };
     init.body = JSON.stringify(body);
   }
   const res = await fetch(url(path), init);
-  if (res.status === 401 && !path.startsWith("/auth/")) onUnauthorized?.();
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    forgetRunLogs();
+    onUnauthorized?.();
+  }
+  if (res.status === 304) return { data: undefined as T, etag: res.headers.get("etag"), notModified: true };
   if (res.status === 204) return { data: undefined as T, etag: res.headers.get("etag") };
   const text = await res.text();
   let data: unknown;
@@ -170,12 +185,60 @@ async function send<T>(method: string, path: string, body?: unknown, headers: Re
 
 const enc = encodeURIComponent;
 
+/**
+ * The last log of a few runs, in memory only. The API sends the log as `private, no-store`, because
+ * a run's log can hold secrets from a repository and must not reach the browser's disk cache; so the
+ * browser cannot revalidate it. This does it by hand: the tag and the parsed body of the last answer
+ * are kept here, If-None-Match is sent, and a 304 returns the very object returned before, so nothing
+ * downstream sees a change or parses again.
+ */
+const LOG_MEMO_MAX = 6;
+const logMemo = new Map<string, { etag: string; data: { lines: string[] } }>();
+
+/** Forget every remembered log (sign-out, or a refusal that says the session ended). */
+export function forgetRunLogs(): void {
+  logMemo.clear();
+}
+
+async function runLogRevalidated(id: string, runId: string): Promise<{ lines: string[] }> {
+  const path = `/packages/${enc(id)}/runs/${enc(runId)}/log`;
+  const key = `${id}\u0000${runId}`;
+  const held = logMemo.get(key);
+  // cache: "no-store" keeps the browser's HTTP cache out of it, so the header below is the only validator.
+  const res = await send<{ lines: string[] }>("GET", path, undefined, held ? { "if-none-match": held.etag } : {}, { cache: "no-store" });
+  if (res.notModified) {
+    if (held) {
+      // Most recently used last, so the oldest is the one dropped.
+      logMemo.delete(key);
+      logMemo.set(key, held);
+      return held.data;
+    }
+    // A 304 for a request that sent no tag should not happen; ask again, plainly.
+    const again = await send<{ lines: string[] }>("GET", path, undefined, {}, { cache: "no-store" });
+    if (again.notModified) throw new ApiError(304, "invalid_response", "The server answered Not Modified to a request with no tag");
+    return remember(key, again);
+  }
+  return remember(key, res);
+}
+
+function remember(key: string, res: { data: { lines: string[] }; etag: string | null }): { lines: string[] } {
+  logMemo.delete(key);
+  if (res.etag) {
+    logMemo.set(key, { etag: res.etag, data: res.data });
+    while (logMemo.size > LOG_MEMO_MAX) logMemo.delete(logMemo.keys().next().value!);
+  }
+  return res.data;
+}
+
 type UpdateNoticeStatus = { running_commit: string; checked_at?: string; checkout_commit?: string; latest_commit?: string; behind?: number; error?: string };
 
 export const api = {
   session: () => call<Session>("GET", "/auth/session"),
   registerOptions: (name: string, setupCode?: string) =>
     call<{ options: Record<string, unknown> }>("POST", "/auth/register/options", { name, ...(setupCode ? { setup_code: setupCode } : {}) }),
+  /** First run while passkeys are off: the first person is set up with a name and the setup code, and signed in. */
+  setUpOwner: (name: string, setupCode?: string) =>
+    call<Session>("POST", "/auth/setup", { name, ...(setupCode ? { setup_code: setupCode } : {}) }),
   registerVerify: (body: unknown) => call<Session>("POST", "/auth/register/verify", body),
   /** Registration options for an invited Member, from the invitation an administrator gave them. */
   registerInvitedOptions: (invitation: string) =>
@@ -185,15 +248,19 @@ export const api = {
     call<T>("POST", `/admin/commands/${enc(name)}`, { payload }),
   loginOptions: () => call<{ options: Record<string, unknown> }>("POST", "/auth/login/options"),
   loginVerify: (body: unknown) => call<Session>("POST", "/auth/login/verify", body),
-  logout: () => call<Session>("POST", "/auth/logout"),
+  logout: () => call<Session>("POST", "/auth/logout").finally(forgetRunLogs),
   /** Ends every session of this person, on every browser. */
-  logoutAll: () => call<Session>("POST", "/auth/logout-all"),
+  logoutAll: () => call<Session>("POST", "/auth/logout-all").finally(forgetRunLogs),
   /** Turns a one-time code from `controlrod open` into a session. */
   signInLink: (code: string) => call<Session>("POST", "/auth/sign-in-link", { code }),
 
   captures: () => call<CaptureView[]>("GET", "/captures"),
   capture: (body: NewCapture) => call<Capture>("POST", "/captures", body),
   /** Classifies a capture's data lane; until then no AI runtime sees it. */
+  /** A repository's open issues, for the issue picker. Read only when the person opens it. */
+  githubIssues: (repo: string) => call<GithubIssue[]>("GET", `/captures/github-issues?repo=${enc(repo)}`),
+  /** One issue in as an unclassified card bound to a prepared worktree; it waits for Start. */
+  fromIssue: (body: IssueImport) => call<{ capture_id: string }>("POST", "/captures/from-issue", body),
   classifyCapture: (id: string, lane: DataLane) => call<Capture>("POST", `/captures/${enc(id)}/classify`, { lane }),
   /** Dismisses a pending capture from the board (audited). */
   dismissCapture: (id: string) => call<Capture>("POST", `/captures/${enc(id)}/dismiss`),
@@ -246,8 +313,11 @@ export const api = {
   },
   runEvents: (id: string, runId: string, after = 0) =>
     call<{ events: { seq: number; event: NormalizedEvent }[] }>("GET", `/packages/${enc(id)}/runs/${enc(runId)}/events${after > 0 ? `?after=${after}` : ""}`),
+  /** One text file in the card's folder, for a file:line link in its run log (not in spec/, like the terminal routes). */
+  folderFile: (id: string, path: string) =>
+    call<{ path: string; content: string; size: number; truncated: boolean }>("GET", `/packages/${enc(id)}/folder-file?path=${encodeURIComponent(path)}`),
   runLog: (id: string, runId: string) =>
-    call<{ lines: string[] }>("GET", `/packages/${enc(id)}/runs/${enc(runId)}/log`),
+    runLogRevalidated(id, runId),
   stopRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/stop`),
   overrideOptions: (id: string, runId: string, reason: string) =>
     call<{ subject_digest: Digest; options: Record<string, unknown> }>(
@@ -261,6 +331,12 @@ export const api = {
     call<{ subject_digest: Digest; options: Record<string, unknown> }>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/reconcile/options`, { reason }),
   reconcileRun: (id: string, runId: string, body: { reason: string; assertion?: Record<string, unknown> }) =>
     call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/reconcile`, body),
+  /** Starts a follow-up card that fixes an accepted card's failing pull request checks on that pull request's branch. */
+  fixChecks: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/fix-checks`),
+  /** Starts a follow-up card that answers the review comments on an accepted card's pull request. */
+  /** Removes a finished card's worktree folder after saving its files as a checkpoint. */
+  removeFolder: (id: string) => call<{ removed: string; saved?: string }>("POST", `/packages/${enc(id)}/remove-folder`),
+  fixReview: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/fix-review`),
   requeueRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/requeue`),
   /** Answers the question an author run stopped on; the next author run starts with the answer. */
   answerQuestion: (id: string, runId: string, answer: { choice?: number; text?: string }) =>
@@ -303,6 +379,11 @@ export const api = {
     call<WorkspaceProject>("PATCH", `/workspace/projects/${enc(payload.project_id)}`, assertion ? { payload, assertion } : { payload }),
   archiveWorkspaceProject: (payload: WorkspaceProjectArchivePayload, assertion?: Record<string, unknown>) =>
     call<WorkspaceProjectArchive>("POST", `/workspace/projects/${enc(payload.project_id)}/archive`, assertion ? { payload, assertion } : { payload }),
+  /** Archived projects, newest first, so archive is never a dead end. */
+  archivedWorkspaceProjects: () => call<ArchivedProjectEntry[]>("GET", "/workspace/projects/archived"),
+  /** A press, like archive: the project comes back with its settings and cards. */
+  restoreWorkspaceProject: (projectId: string) =>
+    call<WorkspaceProjectRestored>("POST", `/workspace/projects/${enc(projectId)}/restore`, { payload: { project_id: projectId } }),
   roster: () => call<RosterView>("GET", "/roster"),
   usage: () => call<UsageView>("GET", "/usage"),
   usageLimits: () => call<UsageLimitsView>("GET", "/usage/limits"),
@@ -356,7 +437,7 @@ export const api = {
   /** The card terminal (a live shell in the card's own folder): opens it, or returns the one already running. */
   /** Whether the card has a folder a terminal can open in, and the person's terminal there. */
   terminalFor: (packageId: string) => call<{ folder: string | null; terminal: CardTerminalView | null; reason?: string }>("GET", `/packages/${enc(packageId)}/terminal`),
-  openTerminal: (packageId: string, size: { cols: number; rows: number }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
+  openTerminal: (packageId: string, size: { cols: number; rows: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
   terminalInput: (id: string, data: string) => call<void>("POST", `/terminals/${enc(id)}/input`, { data }),
   terminalResize: (id: string, size: { cols: number; rows: number }) => call<void>("POST", `/terminals/${enc(id)}/resize`, size),
   closeTerminal: (id: string) => call<void>("DELETE", `/terminals/${enc(id)}`),

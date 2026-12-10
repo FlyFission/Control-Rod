@@ -101,8 +101,13 @@ export function RefuelTimeline({ providers, activeRuns, now, readAt }: RefuelTim
       </div>
 
       <div className="cr-tl-track-wrap">
-        <div className="cr-tl-track" aria-hidden="true">
-          <span className="cr-tl-now" style={{ left: "0%" }} />
+        <div
+          className="cr-tl-track"
+          data-has-events={inHorizon.length > 0 ? "true" : undefined}
+          data-has-held={inHorizon.some((m) => m.kind === "held-resume") ? "true" : undefined}
+          aria-hidden="true"
+        >
+          <span className={`cr-tl-now${inHorizon.length > 0 ? " is-live" : ""}`} style={{ left: "0%" }} />
           {inHorizon.map((m) => {
             const pct = Math.min(98, Math.max(2, ((m.atMs - now) / spanMs) * 100));
             return (

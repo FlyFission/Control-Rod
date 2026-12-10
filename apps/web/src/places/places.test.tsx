@@ -38,7 +38,6 @@ function adminView(over: Partial<AdminView> = {}): AdminView {
     members: [{ id: "mem_1", org_id: "org_local", user_name: "ben", display_name: "Ben", status: "active" }],
     projects: [],
     policy: null,
-    themes: [],
     commands: [
       { name: "runtime.pin", label: "Pin a runtime version", signature: "direct", need: "administrator" },
       { name: "scram.pull", label: "Pull SCRAM", signature: "direct", need: "member" },
@@ -112,10 +111,8 @@ describe("shell and palette", () => {
     await renderShell("/registers");
     const nav = screen.getByRole("navigation", { name: "Places" });
     const user = userEvent.setup();
-    for (const group of ["Audit", "Control / Setup"]) {
-      const toggle = within(nav).getByRole("button", { name: group });
-      if (toggle.getAttribute("aria-expanded") === "false") await user.click(toggle);
-    }
+    const more = within(nav).getByRole("button", { name: "More" });
+    if (more.getAttribute("aria-expanded") === "false") await user.click(more);
     for (const p of PLACES) expect(nav.textContent).toContain(p.label);
     expect(screen.getByRole("link", { name: "Registers" }).getAttribute("aria-current")).toBe("page");
   });
@@ -124,11 +121,39 @@ describe("shell and palette", () => {
     apiFor();
     await renderShell("/registers");
     const nav = screen.getByRole("navigation", { name: "Places" });
-    const audit = within(nav).getByRole("button", { name: "Audit" });
+    const audit = within(nav).getByRole("button", { name: "More" });
     if (audit.getAttribute("aria-expanded") === "true") await userEvent.setup().click(audit);
     expect(audit.getAttribute("aria-expanded")).toBe("false");
     expect(within(nav).getByRole("link", { name: "Registers" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).queryByRole("link", { name: "Records" })).toBeNull();
+  });
+
+  it("keeps the menu short: Work and Setup open, everything else folded under More", async () => {
+    localStorage.setItem("cr.nav-collapsed", JSON.stringify({ Audit: false, "Control / Setup": false }));
+    apiFor();
+    await renderShell("/today");
+    const nav = screen.getByRole("navigation", { name: "Places" });
+    const shown = within(nav).getAllByRole("link").map((a) => a.textContent?.trim());
+    expect(shown).toEqual(["Today", "Board", "Inbox", "Plant", "Control room", "Setup", "Workflow", "Agents roster"]);
+    const more = within(nav).getByRole("button", { name: "More" });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.setup().click(more);
+    expect(within(nav).getAllByRole("link")).toHaveLength(PLACES.length);
+    localStorage.removeItem("cr.nav-collapsed");
+  });
+
+  it("toggles between the current work page and Control room from the top bar", async () => {
+    apiFor();
+    const router = await renderShell("/today");
+    const user = userEvent.setup();
+    const toggle = screen.getByRole("button", { name: /Control room/i });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    await user.click(toggle);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/control-room"));
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    await user.click(toggle);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/today"));
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("offers no look picker: the control room look is the only look, and the app stays off the root", async () => {
@@ -236,8 +261,6 @@ describe("shell and palette", () => {
     apiFor();
     await renderShell();
     const user = userEvent.setup();
-    const control = screen.getByRole("button", { name: "Control / Setup" });
-    if (control.getAttribute("aria-expanded") === "false") await user.click(control);
     await user.keyboard("{Control>}k{/Control}");
     const input = await screen.findByRole("combobox");
     await user.type(input, "pin a runtime");

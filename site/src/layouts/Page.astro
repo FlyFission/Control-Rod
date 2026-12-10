@@ -1,0 +1,95 @@
+---
+import "../styles/fonts.css";
+import "../styles/site.css";
+import { download, facts, href, starLabel } from "../lib/site";
+const star = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6L2.5 9.4l6.6-.8z"/></svg>`;
+
+interface Props {
+  title: string;
+  description: string;
+  current?: "home" | "method";
+}
+const { title, description, current = "home" } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const ogImage = new URL(href("og.jpg"), Astro.site);
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" href={href("shared/favicon.svg")} type="image/svg+xml" />
+    <meta name="theme-color" content="#05080d" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="nav">
+      <div class="wrap">
+        <a class="brand" href={href()} aria-label="Control Rod home">
+          <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="12" y="2" width="4" height="24" rx="2" fill="#00f2ff"/><rect x="4" y="8" width="4" height="12" rx="2" fill="#0a8b99"/><rect x="20" y="8" width="4" height="12" rx="2" fill="#0a8b99"/></svg>
+          Control Rod
+        </a>
+        <nav class="nav-links" aria-label="Main">
+          <a class="method-link" href={href("method/")} aria-current={current === "method" ? "page" : undefined}>The method</a>
+          <a class="hide-xs" href={href("docs/install/")}>Docs</a>
+          <a class="gh hide-sm" href={facts.repo} aria-label={starLabel ? `GitHub, ${starLabel} stars` : "Star on GitHub"}><Fragment set:html={star} />{starLabel ?? "Star"}</a>
+          <a class="btn btn-primary" href={download.primary}>Download</a>
+        </nav>
+      </div>
+    </header>
+    <main id="main">
+      <slot />
+    </main>
+    <footer class="footer">
+      <div class="wrap">
+        <div class="foot-brand">
+          <a class="brand" href={href()}>
+            <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="12" y="2" width="4" height="24" rx="2" fill="#00f2ff"/><rect x="4" y="8" width="4" height="12" rx="2" fill="#0a8b99"/><rect x="20" y="8" width="4" height="12" rx="2" fill="#0a8b99"/></svg>
+            Control Rod
+          </a>
+          <p>Your coding agents, at one table. Free and open source under Apache 2.0.</p>
+        </div>
+        <nav aria-label="Product">
+          <h2>Product</h2>
+          <a href={download.primary}>Download for Mac</a>
+          <a href={download.page}>Releases</a>
+          <a href={href("method/")}>The method</a>
+          <a href={`${facts.repo}/blob/main/docs/status.md`}>What works today</a>
+        </nav>
+        <nav aria-label="Docs">
+          <h2>Docs</h2>
+          <a href={href("docs/install/")}>Install</a>
+          <a href={href("docs/first-card/")}>Your first card</a>
+          <a href={href("docs/faq/")}>Common questions</a>
+          <a href={href("docs/deeper/")}>Going deeper</a>
+        </nav>
+        <nav aria-label="Open source">
+          <h2>Open source</h2>
+          <a href={facts.repo}>GitHub</a>
+          <a href={`${facts.repo}/blob/main/CONTRIBUTING.md`}>Contributing</a>
+          <a href={`${facts.repo}/issues`}>Report a problem</a>
+          <a href={`${facts.repo}/blob/main/SECURITY.md`}>Security</a>
+        </nav>
+        <p class="legal">
+          Pre-alpha, built in the open. Control Rod is not affiliated with Anthropic, OpenAI, Google, xAI or the makers of OpenCode.
+          Agent logos are from{" "}<a href={href("shared/agent-marks/LICENSE")}>Lobe Icons (MIT)</a>{" "}and belong to their owners.
+        </p>
+      </div>
+    </footer>
+    <script>
+      // Motion stops in a hidden tab, as it does in the app.
+      document.addEventListener("visibilitychange", () => {
+        document.documentElement.classList.toggle("paused", document.hidden);
+      });
+    </script>
+  </body>
+</html>

@@ -108,7 +108,7 @@ function CardHeader({ view, onAct }: { view: PackageView; onAct: (tab: CardTab) 
         {pkg.id} · rev {pkg.revision} · {projectDisplayName(pkg.project, projects)}
       </p>
       <h1>{pkg.title}</h1>
-      <PullRequestLine pr={view.pull_request} />
+      <PullRequestLine pr={view.pull_request} packageId={pkg.id} />
       <div className="pkg-tags">
         <span className="tag">{STATUS_LABEL[pkg.status] ?? pkg.status}</span>
         <span className="tag">{GRADE_LABEL[grade] ?? grade} grade</span>

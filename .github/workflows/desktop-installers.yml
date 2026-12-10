@@ -1,0 +1,158 @@
+name: desktop-installers
+
+# Builds the Control Rod desktop installers, each on its own OS and architecture because the staged
+# daemon and embedded PostgreSQL binaries are the runner's (change records
+# .nuclear/changes/desktop-dmg-release/ and .nuclear/changes/desktop-windows-linux/, docs/desktop.md):
+#
+# - macOS .dmg on an Apple Silicon and an Intel Mac
+# - Windows .exe (NSIS, per-user, x64), unsigned
+# - Linux AppImage and .deb on x64 and arm64
+#
+# - Pull request touching the desktop build: installers kept as run artifacts (.dmg ad-hoc signed). No secret.
+# - Published release (or a run by hand with a tag): built from the tag, the .dmg Developer ID signed
+#   and notarized when the secrets are set (ad-hoc otherwise), and every installer attached to the release.
+# No schedule: it runs only on these events.
+on:
+  pull_request:
+    paths:
+      - apps/desktop/**
+      - scripts/build-desktop.mjs
+      - .github/workflows/desktop-installers.yml
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and attach the installers to (for example v0.2.0)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-installers-${{ github.event.pull_request.number || github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-15 is Apple Silicon, macos-15-intel an Intel Mac; ubuntu-24.04-arm is arm64 Linux.
+        # Each builds its own arch only: the staged daemon and PostgreSQL binaries are the runner's.
+        include:
+          - { os: macos-15, installers: "Control-Rod-*.dmg" }
+          - { os: macos-15-intel, installers: "Control-Rod-*.dmg" }
+          - { os: windows-2025, installers: "Control-Rod-*.exe" }
+          - { os: ubuntu-24.04, installers: "Control-Rod-*.AppImage Control-Rod-*.deb" }
+          - { os: ubuntu-24.04-arm, installers: "Control-Rod-*.AppImage Control-Rod-*.deb" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        # Git Bash on Windows, so every step reads the same on every runner.
+        shell: bash
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      # Git on Windows turns LF into CRLF on checkout; the web build compares generated files byte for byte.
+      - name: Keep line endings as committed
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.release.tag_name || inputs.tag || '' }}
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: go node pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: App version from the release tag
+        if: env.RELEASE_TAG != ''
+        working-directory: apps/desktop
+        run: |
+          version="${RELEASE_TAG#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Release tag $RELEASE_TAG is not vX.Y.Z" >&2
+            exit 1
+          fi
+          npm pkg set version="$version"
+
+      - name: Build the installers (pull request; the .dmg ad-hoc signed)
+        if: env.RELEASE_TAG == ''
+        env:
+          # electron-builder skips all signing on pull requests unless told otherwise, and an
+          # unsigned Electron app is "damaged" on Apple Silicon. No secret is in this step.
+          CSC_FOR_PULL_REQUEST: "true"
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: node scripts/build-desktop.mjs
+
+      - name: Build the installers (release; the .dmg signed and notarized when the secrets are set)
+        if: env.RELEASE_TAG != ''
+        env:
+          CSC_LINK: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          # An unset secret arrives as an empty string; drop it so the build falls back to ad-hoc.
+          for v in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!v}" ] || unset "$v"
+          done
+          node scripts/build-desktop.mjs
+
+      - name: Check the signature
+        if: runner.os == 'macOS'
+        run: |
+          app="$(find apps/desktop/release -maxdepth 2 -name 'Control Rod.app' -type d | head -1)"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          if spctl --assess --type execute --verbose "$app" 2>&1; then
+            echo "Gatekeeper accepts the app: signed and notarized."
+          else
+            echo "Ad-hoc signed: a downloaded copy needs Open Anyway once."
+          fi
+
+      - name: Prove each installer installs and starts
+        working-directory: apps/desktop/release
+        env:
+          INSTALLERS: ${{ matrix.installers }}
+        # Unquoted on purpose: INSTALLERS holds fixed glob patterns from the matrix above.
+        run: node ../verify-installer.mjs $INSTALLERS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: control-rod-installers-${{ matrix.os }}
+          path: |
+            apps/desktop/release/Control-Rod-*.dmg
+            apps/desktop/release/Control-Rod-*.exe
+            apps/desktop/release/Control-Rod-*.AppImage
+            apps/desktop/release/Control-Rod-*.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  attach:
+    # A separate job so only this one can write to the release, and it never runs on a pull request.
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: control-rod-installers-*
+          merge-multiple: true
+          path: installers
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd installers
+          files=(*.dmg *.exe *.AppImage *.deb)
+          sha256sum "${files[@]}" > SHA256SUMS
+          gh release upload "$RELEASE_TAG" "${files[@]}" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"

@@ -64,13 +64,15 @@ describe("the project form's local repositories", () => {
     expect((await screen.findByRole("alert")).textContent).toMatch(/hidden dot-folder/);
   });
 
-  it("offers Antigravity and Grok as macOS only on Linux (RUN-3)", async () => {
+  it("offers Antigravity as macOS only on Linux, and Grok there too (RUN-3)", async () => {
     repos();
     await renderPage(<ProjectModal open defaultMode="software" onClose={() => {}} />);
-    const author = (await screen.findAllByRole("combobox")).find((s) => Array.from((s as HTMLSelectElement).options).some((o) => o.value === "grok")) as HTMLSelectElement;
-    const grok = Array.from(author.options).find((o) => o.value === "grok")!;
-    await waitFor(() => expect(grok.disabled).toBe(true));
-    expect(grok.textContent).toContain("macOS only");
+    const author = (await screen.findAllByRole("combobox")).find((s) => Array.from((s as HTMLSelectElement).options).some((o) => o.value === "agy")) as HTMLSelectElement;
+    const agy = Array.from(author.options).find((o) => o.value === "agy")!;
+    await waitFor(() => expect(agy.disabled).toBe(true));
+    expect(agy.textContent).toContain("macOS only");
+    const grok = Array.from(author.options).find((o) => o.value === "grok");
+    if (grok) expect(grok.textContent).not.toContain("macOS only");
     expect(Array.from(author.options).find((o) => o.value === "claude")!.disabled).toBe(false);
   });
 });

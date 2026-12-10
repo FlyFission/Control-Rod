@@ -414,11 +414,15 @@ func TestNoRuntimeNameSwitch(t *testing.T) {
 // preflight (so they show as not ready, with the gap as the reason) and by Command itself.
 func TestAwaitingConfinementIsRefused(t *testing.T) {
 	look := func(string) (string, error) { return "/usr/bin/x", nil }
-	awaiting := []string{RuntimeOpenCode, RuntimeOMP}
+	awaiting := []string{RuntimeOMP}
 	if runtime.GOOS != "darwin" {
-		// Antigravity's sandbox and Grok's bridge are measured on macOS only (change records
-		// agy-seat and grok-seat).
-		awaiting = append(awaiting, RuntimeAgy, RuntimeGrok)
+		// Antigravity's sandbox is measured on macOS only (change record agy-seat).
+		awaiting = append(awaiting, RuntimeAgy)
+	}
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		// Grok's and OpenCode's bridges are fenced on macOS and Linux (change records grok-seat,
+		// grok-seat-linux, opencode-seat).
+		awaiting = append(awaiting, RuntimeGrok, RuntimeOpenCode)
 	}
 	for _, id := range awaiting {
 		a, ok := AdapterFor(id)

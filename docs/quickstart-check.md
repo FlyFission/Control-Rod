@@ -105,3 +105,28 @@ If a single character of the verdict, author, accepting person, revision, or `di
 What this proves: the receipt matches the sealed event bundle. The seal is checked against the public key carried in the bundle, so on its own it does not prove who owns that key or re-check each passkey assertion; the receipt says so with an **UNVERIFIED SEAL KEY** line. If you already trust the signer's key, add `--trusted-key <that key's SHA-256>` and the check also fails unless the seal was made with that key. See [docs/auditing.md](auditing.md#checking-against-a-key-you-already-trust).
 
 > **Honesty note on standalone vs. governed receipts:** A standalone `controlrod check` run has no Control Rod control plane or passkey ceremony behind it, so its output marks `--author-runtime` as `(caller-declared, unverified)` and never claims verified human passkey acceptance. Full governed receipts come from `pnpm cr receipt <inclusion-proof.json>`.
+
+---
+
+## Option 4: Ask for the check from inside Claude Code or Codex (preview)
+
+If the work was just written in an agent session, you can ask for the check there. The plugin in [`plugins/controlrod`](../plugins/controlrod/README.md) adds two skills: `check` sets up and runs `controlrod check` on the current branch, and `doctor` reports whether this machine can run one. They drive the command you built in Option 1 and ship no program of their own.
+
+```sh
+# Claude Code
+claude plugin marketplace add FlyFission/Control-Rod
+claude plugin install controlrod@control-rod
+
+# Codex (UNTESTED: the command form exists in Codex CLI 0.172.0, but this
+# repository has not been added or installed from in Codex)
+codex plugin marketplace add FlyFission/Control-Rod
+# then install Control Rod from /plugins, or: codex plugin add controlrod@control-rod
+```
+
+Then ask your agent for "a Control Rod check on this branch". It works out the author and the range, settles the criteria with you, shows the plan, and runs once after your yes.
+
+Running a check sends the diff and your criteria to the checker vendor's CLI, and the skill names that vendor in its plan before it runs. The plugin itself ships no program and downloads nothing.
+
+The agent you are asking is usually the author, so the skill is written to keep its hands off the rubric: it never writes the criteria (it asks you for them, or hands you an empty template to fill in), never changes them after a result, and never reruns with another checker to get a pass. Those are instructions to an agent, and an agent can ignore instructions. What `controlrod check` enforces by itself still holds: a checker from a different vendor family, a checker that sees only the diff and the criteria, and criteria read from the base branch when you pass `--criteria-ref`.
+
+Preview status: the Claude Code manifests pass `claude plugin validate --strict` and the plugin installs from a local checkout. Installing from GitHub, the Codex install, and a check started from a skill with live sign-ins are not yet verified.

@@ -74,7 +74,7 @@ describe("notifications", () => {
   it("notifies once, without the record's title, when a new item arrives while the tab is hidden", () => {
     const { rerender, open } = mount("ben", ok([item()]));
     rerender({ u: "ben", read: ok([item(), item({ kind: "dispute", package_id: "WP-7", title: "Pre-check disputes WP-7" })]) });
-    expect(FakeNotification.shown).toEqual([{ title: "Needs you: Dispute", body: "Open Control Rod to see it.", tag: "cr-inbox" }]);
+    expect(FakeNotification.shown).toEqual([{ title: "Needs you: Check that disagreed", body: "Open Control Rod to see it.", tag: "cr-inbox" }]);
     last!.onclick!();
     expect(open).toHaveBeenCalledTimes(1);
   });

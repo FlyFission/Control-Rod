@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, explain } from "../api/client.js";
 import { adoptSession, sessionGeneration } from "../lib/session.js";
@@ -7,6 +7,8 @@ import { browserPasskeys, type Passkeys } from "../lib/decide.js";
 import { passkeyHint } from "../lib/passkeyErrors.js";
 import { TileGlyphIcon } from "../design/instruments/AnnunciatorTile.js";
 import { captureInvitation, forgetInvitation, heldInvitation } from "../lib/invitation.js";
+import { captureSetupLink, forgetSetupLink, heldSetupLink, looksLikeSetupCode, SETUP_CODE_SHAPE_MESSAGE } from "../lib/setup-code.js";
+import { desktopBridge } from "../lib/attention.js";
 import "./screens.css";
 
 /**
@@ -18,26 +20,60 @@ import "./screens.css";
  * browser restored with Back): the machine is already set up, or this browser is already signed in.
  * The page reloads the session and redraws itself instead of showing a refusal meant for other cases.
  */
-const STALE_SESSION = new Set(["own-account-only", "forbidden", "step-up-required", "not-registered"]);
+const STALE_SESSION = new Set(["own-account-only", "forbidden", "step-up-required", "not-registered", "already-set-up"]);
 
 export function SignIn({ session, passkeys = browserPasskeys }: { session: Session; passkeys?: Passkeys }) {
   const qc = useQueryClient();
   // Normally taken at startup (capture-invitation.ts); taking it again here is harmless.
   const [invitation] = useState(() => (captureInvitation(), heldInvitation()));
-  const [name, setName] = useState("");
+  // A setup link (`#setup=<code>&name=<name>`) is taken out of the address at once and kept in memory.
+  // On a machine that is already set up it is only dropped.
+  const [link] = useState(() => {
+    captureSetupLink();
+    const held = heldSetupLink();
+    if (session.registered) forgetSetupLink();
+    return session.registered ? undefined : held;
+  });
+  const [name, setName] = useState(link?.name ?? "");
   const [setupCode, setSetupCode] = useState("");
   const needsCode = session.setup_code_required === true;
+  // The code from the link, until the person chooses to type one instead.
+  const [typeInstead, setTypeInstead] = useState(false);
+  const linkedCode = needsCode && !typeInstead ? link?.code : undefined;
+  const [codeProblem, setCodeProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [waitingInBrowser, setWaitingInBrowser] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
+  const bridge = desktopBridge();
+  // The desktop window cannot create a passkey, so first-run there hands off to the browser.
+  // With passkeys off nothing needs the browser: the person types a name and is in, in this window too.
+  const passkeysOff = session.passkeys === "off";
+  const handOff = !session.registered && invitation === undefined && !passkeysOff ? bridge?.openSetupInBrowser : undefined;
+
+  // Focus goes to the first empty field: the name, or the code when the name came with the link.
+  useEffect(() => {
+    if (session.registered || invitation !== undefined || handOff) return;
+    if (name === "") nameRef.current?.focus();
+    else if (needsCode && linkedCode === undefined) codeRef.current?.focus();
+    // Only on first draw: later changes must not pull focus around while someone types.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (typeInstead) codeRef.current?.focus();
+  }, [typeInstead]);
 
   const adopt = (s: Session) => adoptSession(qc, s);
 
-  async function run(fn: () => Promise<Session>) {
+  async function run(fn: () => Promise<Session>, onRefused?: (e: unknown) => void) {
     setBusy(true);
     setError(null);
     try {
       await adopt(await fn());
+      forgetSetupLink();
     } catch (e) {
+      onRefused?.(e);
       if (e instanceof ApiError && STALE_SESSION.has(e.code)) {
         // This read is outside the query cache, so the cache's cancellation cannot stop it. If a newer
         // session was adopted while it was in flight, its answer is about the earlier one: drop it.
@@ -57,12 +93,47 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
     }
   }
 
-  const register = () =>
-    run(async () => {
-      const { options } = await api.registerOptions(name.trim(), needsCode ? setupCode.trim() : undefined);
-      const credential = await passkeys.create(options);
-      return api.registerVerify(credential);
-    });
+  const register = () => {
+    const code = needsCode ? (linkedCode ?? setupCode).trim() : undefined;
+    // A code that cannot be one is said so beside the field; nothing is sent.
+    if (code !== undefined && !looksLikeSetupCode(code)) {
+      setError(null);
+      setCodeProblem(SETUP_CODE_SHAPE_MESSAGE);
+      setTypeInstead(true);
+      codeRef.current?.focus();
+      return Promise.resolve();
+    }
+    setCodeProblem(null);
+    if (passkeysOff)
+      return run(() => api.setUpOwner(name.trim(), code), (e) => {
+        if (e instanceof ApiError && e.code === "setup-code") setTypeInstead(true);
+      });
+    return run(
+      async () => {
+        const { options } = await api.registerOptions(name.trim(), code);
+        const credential = await passkeys.create(options);
+        return api.registerVerify(credential);
+      },
+      (e) => {
+        // A wrong code from the link: show the field so it can be typed.
+        if (e instanceof ApiError && e.code === "setup-code") setTypeInstead(true);
+      },
+    );
+  };
+
+  const finishInBrowser = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const opened = await handOff!();
+      if (opened) setWaitingInBrowser(true);
+      else setError(`Could not open your browser. Open ${window.location.origin} in it yourself.`);
+    } catch {
+      setError(`Could not open your browser. Open ${window.location.origin} in it yourself.`);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const acceptInvitation = () =>
     run(async () => {
@@ -102,7 +173,7 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
         <span className="signin-corner signin-corner-br" aria-hidden="true" />
         <div className="signin-kicker mono" aria-hidden="true">
           <span className="signin-kicker-dot" />
-          <span>CONTROL ROOM ACCESS // PASSKEY AUTH</span>
+          <span>{mode === "register" ? "FIRST-TIME SETUP" : mode === "invitation" ? "INVITATION" : "SIGN IN"}</span>
         </div>
         <div className="brand">
           <BrandMark />
@@ -111,7 +182,7 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
         {invitation !== undefined ? (
           <>
             <h1>Accept your invitation</h1>
-            <p className="muted">An administrator invited you. Register a passkey on this device; it signs every decision you make.</p>
+            <p className="muted">An administrator invited you. Next you create a passkey: Touch ID or your screen lock on this device. It signs every decision you make.</p>
             <button type="button" className="btn primary" onClick={acceptInvitation} disabled={busy}>
               {busy ? "Waiting for your passkey" : "Register my passkey"}
             </button>
@@ -119,51 +190,106 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
         ) : session.registered ? (
           <>
             <h1>Sign in</h1>
-            <p className="muted">{passkeyHint()}</p>
-            <button type="button" className="btn primary" onClick={signIn} disabled={busy}>
-              {busy ? "Waiting for your passkey" : "Sign in with passkey"}
-            </button>
+            {session.has_passkey === false ? (
+              <p className="muted">
+                {passkeysOff ? (
+                  <>
+                    Open Control Rod from the desktop app, or run <code>controlrod open</code> in a terminal. Either one signs you in.
+                  </>
+                ) : (
+                  <>
+                    Passkeys are on, and none is added yet. Run <code>controlrod passkey add</code> in a terminal on this Mac to add one.
+                  </>
+                )}
+              </p>
+            ) : (
+              <>
+                <p className="muted">{passkeyHint()}</p>
+                <button type="button" className="btn primary" onClick={signIn} disabled={busy}>
+                  {busy ? "Waiting for your passkey" : "Sign in with passkey"}
+                </button>
+              </>
+            )}
           </>
+        ) : handOff ? (
+          <div className="signin-handoff">
+            <h1>Set up Control Rod</h1>
+            <p className="muted">Creating your passkey needs your browser. It takes one Touch ID.</p>
+            <button type="button" className="btn primary" onClick={() => void finishInBrowser()} disabled={busy}>
+              Finish setup in your browser
+            </button>
+            {waitingInBrowser && (
+              <p role="status" className="small muted">
+                Waiting for you to finish in the browser…
+              </p>
+            )}
+          </div>
         ) : (
           <form
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
-              if (!busy && name.trim().length > 0 && (!needsCode || setupCode.trim().length > 0)) void register();
+              if (!busy && name.trim().length > 0 && (!needsCode || linkedCode !== undefined || setupCode.trim().length > 0)) void register();
             }}
           >
-            <h1>Set up this machine</h1>
+            <h1>Set up Control Rod</h1>
             <p className="muted">
-              Control Rod runs here for one person. Register a passkey; it signs every decision you make.
+              {passkeysOff
+                ? "Type your name and you are in. You can add a passkey later for extra protection."
+                : "You need two things: your name and the setup code. Then your Mac asks for Touch ID (or your Mac password) once. That is how you sign in from now on. There is no password to choose or remember."}
             </p>
             <label className="field">
               <span>Your name</span>
-              <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+              <input ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
             </label>
-            {needsCode && (
+            {needsCode && linkedCode !== undefined && !passkeysOff && (
+              <p className="small muted signin-prefilled">
+                Setup code filled in from this Mac.{" "}
+                <button type="button" className="signin-linkbutton" onClick={() => setTypeInstead(true)}>
+                  Type it instead
+                </button>
+              </p>
+            )}
+            {needsCode && linkedCode === undefined && (
               <>
                 <label className="field">
                   <span>Setup code</span>
                   <input
+                    ref={codeRef}
+                    className="signin-code mono"
                     value={setupCode}
-                    onChange={(e) => setSetupCode(e.target.value)}
+                    onChange={(e) => {
+                      setSetupCode(e.target.value);
+                      setCodeProblem(null);
+                    }}
+                    placeholder="XXXX-XXXX-XXXX-XXXX"
                     autoComplete="one-time-code"
+                    autoCapitalize="characters"
+                    inputMode="text"
                     spellCheck={false}
-                    aria-describedby="setup-code-help"
+                    aria-invalid={codeProblem !== null ? true : undefined}
+                    aria-describedby={codeProblem !== null ? "setup-code-problem setup-code-help" : "setup-code-help"}
                   />
                 </label>
+                {codeProblem !== null && (
+                  <p id="setup-code-problem" role="alert" className="signin-fieldmessage">
+                    {codeProblem}
+                  </p>
+                )}
                 <p id="setup-code-help" className="small muted">
-                  Control Rod printed it in the terminal when it started. It is also in the file setup-code in Control Rod's folder
-                  (~/.controlrod unless you moved it). It keeps anyone else who can reach this page from setting it up first.
+                  A one-time code Control Rod made when it started. It is not a password you choose. Find it in the terminal where Control
+                  Rod started, or run <code>cat ~/.controlrod/setup-code</code> (unless you moved Control Rod's folder).
                 </p>
               </>
             )}
             <button
               type="submit"
               className="btn primary"
-              disabled={busy || name.trim().length === 0 || (needsCode && setupCode.trim().length === 0)}
+              disabled={busy || name.trim().length === 0 || (needsCode && linkedCode === undefined && setupCode.trim().length === 0)}
             >
-              {busy ? "Waiting for your passkey" : "Register passkey"}
+              {passkeysOff ? (busy ? "Starting" : "Start") : busy ? "Waiting for Touch ID" : "Continue"}
             </button>
+            {!passkeysOff && <p className="small muted signin-next">Next: your Mac asks for Touch ID to create your passkey.</p>}
           </form>
         )}
         {error !== null && (

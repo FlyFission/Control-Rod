@@ -1,5 +1,5 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { QUESTION_GUIDE } from "../src/questions.js";
+import { CHOICES_GUIDE, QUESTION_GUIDE } from "../src/questions.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -136,6 +136,8 @@ describe("context profiles in the brief", () => {
       `## The work package\n\nSee inputs/PACKAGE.json. Objective: Produce LIGHT1\n`,
       // An author may stop to ask the owner (src/questions.ts).
       QUESTION_GUIDE,
+      // And may list the choices it made that the card did not settle.
+      CHOICES_GUIDE,
       // Focus writing is the install default (setup.ts), so it sits just before the rules.
       FOCUS_WRITING,
       RULES_BEFORE,

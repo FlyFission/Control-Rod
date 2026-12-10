@@ -1,23 +1,37 @@
 # Control Rod
 
-**Seat every coding agent you pay for at one table. Never let one grade its own homework.**
+**Your coding agents, at one table. One builds, a different one checks, and you step in only where you choose.**
 
 [![CI](https://github.com/FlyFission/Control-Rod/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/FlyFission/Control-Rod/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-0a8b99)](LICENSE)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-ffb020)](docs/status.md)
 [![Telemetry: none](https://img.shields.io/badge/telemetry-none-22f59e)](docs/threat-model.md)
 
-[Why Control Rod](#why-builders-use-control-rod) · [30s Standalone Check](#try-the-blind-checker-in-30-seconds) · [Empirical Evidence](#the-evidence-behind-it) · [Council & Workflows](#the-council--dynamic-workflows) · [Workspace Tour](#inside-the-control-room) · [Compare](#how-control-rod-compares) · [Install](#install-the-full-workspace)
+![A 30-second tour of Control Rod with sample data: the board where cards move on their own, a card opened to show what it needs, the workflow view where you pick which agent writes and which checks, the Inbox where you sign off, the Control Room with subscription gauges, and the Plant view with its SCRAM switch.](docs/assets/readme/tour.gif)
 
-**Control Rod** is a free, open-source multi-agent harness that runs on your own machine. Bring the command-line subscriptions you already pay for (**Claude Code** and **Codex** today, with zero API keys and zero cloud account), drop in what you want built, and let one agent work inside an isolated git worktree while a **different vendor's agent** checks only the diff and test evidence behind a blind wall. A deterministic **Rust/WASM kernel** decides every state transition, and by default your passkey signs every acceptance before the work is handed over (you can also sign each release, or choose to let routine work through on its own). Each accepted change exports a tamper-evident **PR receipt** anyone can check offline: on its own, that the record is whole and sealed with the key it carries; with `--trusted-key`, that the seal was made with a key they already trust.
+*A 30-second tour, shown with sample data.*
+
+Control Rod is a free, open-source app that runs on your own machine. It drives the agent command lines you already sign in to, so there are no API keys to add, no account to make, and no telemetry.
+
+**[Download for Mac](https://github.com/FlyFission/Control-Rod/releases/latest)** · [Try the blind check on any branch](#try-the-blind-checker-in-30-seconds) · [Install from source](#install-the-full-workspace) · [What works today](docs/status.md)
+
+- **A council, not one agent.** Seat Claude Code, Codex, Antigravity and Grok (the last two on macOS). Pick who writes and who checks for each project.
+- **No agent grades its own homework.** A different vendor's agent checks only the diff and the test results, without the author's reasoning.
+- **You choose where you step in.** Sign every step, only the final accept, or let routine work through. One SCRAM press stops everything.
+
+> **Pre-alpha, built in the open.** Works end to end on one machine for one person. Public wording is linted by script for unqualified claims, and every research figure is read from recorded inputs. Read [what works today and what is stubbed](docs/status.md), or explore the [200-perspective front-door review](docs/research/outside-perspectives-2026-11/README.md) (a scripted rubric over modeled personas, not real user interviews).
+
+---
+
+## How it works
+
+Drop in what you want built. One agent works inside an isolated git worktree while a **different vendor's agent** checks only the diff and test evidence behind a blind wall. A deterministic **Rust/WASM kernel** decides every state transition, and by default your passkey signs every acceptance before the work is handed over (you can also sign each release, or choose to let routine work through on its own). Each accepted change exports a tamper-evident **PR receipt** anyone can check offline: on its own, that the record is whole and sealed with the key it carries; with `--trusted-key`, that the seal was made with a key they already trust.
 
 ![The Control Rod Board with sample data: cards move from Ready through Agent working, Being checked, Needs a reviewer, and Ready to accept to Accepted, with warm amber reserved only for cards waiting on you.](docs/assets/readme/app/board.png)
 
 *The Board, shown with sample data.*
 
 ![Control Rod multi-agent council loop: your released brief feeds an isolated author worktree, crosses a blind wall that strips author reasoning, enters a cross-vendor blind checker, and seals an offline-verifiable PR receipt under Rust/WASM kernel custody.](docs/assets/readme/council-loop.svg)
-
-> **Pre-alpha, built in the open.** Works end to end on one machine for one person. Public wording is linted by script for unqualified claims, and every research figure is read from recorded inputs. Read [what works today and what is stubbed](docs/status.md), or explore the [200-perspective front-door review](docs/research/outside-perspectives-2026-11/README.md) (a scripted rubric over modeled personas, not real user interviews).
 
 ---
 
@@ -29,6 +43,8 @@
 - **Per-card skill workflows (`Superpowers`, `Matt Pocock`, `Nuclear`).** Run a card on the plain Playbook, Jesse Vincent's **Superpowers**, **Matt Pocock's** skill stages, or their **Pocock Superpowers** hybrid—generated from pinned MIT commits and SHA-256 locked—paired independently with **Light** or **Nuclear** context depth.
 - **You choose where you step in.** Each project's settings say what needs your passkey (Touch ID, Windows Hello, or a hardware security key). *Balanced* is the default for new projects: a card starts on its own once its plan is drafted, and you sign each accept before the work is handed over. *Everything* signs every step. *Light* is there if you choose it: a card starts on its own, a pass from the checker is accepted on its own, and the work opens as a draft pull request, all without your passkey. A project with no saved settings asks at every step. Safety work, restricted lanes and Nuclear-grade projects always ask. **SCRAM** stops everything with one press, and restarting after it is always signed.
 - **A shareable PR receipt anyone can check offline.** Export a provenance receipt (`pnpm cr receipt`) and check it against its sealed inclusion proof anywhere, without a server, via `pnpm cr verify`. On its own, that shows the record is whole and was sealed with the key the file carries. Add `--trusted-key <sha256>` with the signer's key from a source you trust, and it also shows the seal is theirs ([how](docs/auditing.md#checking-against-a-key-you-already-trust)). Or run the standalone blind checker on any git branch in 30 seconds.
+
+**Where it sits ([ADR 0026](docs/adr/0026-gate-over-outside-workspaces.md)).** You can keep launching and watching agents in the workspace you like. Control Rod is the place that work is checked by a different vendor's agent, accepted the way your project's settings require, and recorded. Today `controlrod check` checks a branch from any workspace; bringing outside work in for acceptance is planned (#132).
 
 ---
 
@@ -53,6 +69,8 @@ controlrod check \
 ![Control Rod verifiable PR provenance receipt comparing full governed workspace receipts and standalone CLI checks.](docs/assets/readme/pr-receipt-card.svg)
 
 Full quickstart, exit codes (`0` pass, `1` fail/inconclusive, `2` refused), GitHub Actions YAML, and offline `pnpm cr verify --receipt` walkthrough: **[docs/quickstart-check.md](docs/quickstart-check.md)**.
+
+Already working inside Claude Code or Codex? A preview plugin adds the check as a skill, so you can ask your agent for one and it sets up the command, shows you the plan and reports the verdict unchanged: **[plugins/controlrod](plugins/controlrod/README.md)**.
 
 ---
 
@@ -86,8 +104,8 @@ Seat the CLIs on your machine once on **Setup**; Control Rod shows your exact ro
 | **Claude Code** | Anthropic | **Runnable** — plans, authors in git worktrees, and checks blind |
 | **Codex CLI** | OpenAI | **Runnable** — plans, authors in git worktrees, and checks blind |
 | **Antigravity** | Google | **Runnable on macOS** — checks blind and writes work outside a git checkout, inside its own sandbox |
-| **Grok CLI** | xAI | **Runnable on macOS** — checks blind and writes work outside a git checkout, through Control Rod's fenced bridge |
-| **OpenCode** | Any provider | **Detected & listed** — held switched off until its adapter is qualified to run inside its own sandbox |
+| **Grok CLI** | xAI | **Runnable on macOS and Linux** — checks blind and writes work outside a git checkout, through Control Rod's fenced bridge |
+| **OpenCode** | Open models (OpenCode Zen, Z.ai, DeepSeek, Moonshot, OpenRouter...) | **Runnable on macOS and Linux** — writes work outside a git checkout, through Control Rod's fenced bridge; not yet run live with a real login |
 | **Custom local or hosted endpoints** (such as oMLX) | User-named | **Planned** ([ADR 0024](docs/adr/0024-council-first.md)) |
 
 ![Three orthogonal controls per card: Workflow Pack (Playbook, Superpowers, Matt Pocock, Pocock Superpowers), Context Depth (Light vs Nuclear), and Check-In Points.](docs/assets/readme/workflow-modes.svg)
@@ -129,10 +147,7 @@ Switch between **Software**, **Capital Projects**, and **Nuclear-Grade** modes o
 
 ---
 
-## How Control Rod compares
-
-| Capability | Control Rod | Terminal Multiplexers | Single-Vendor IDE Agents | Cloud Agent Boards |
-| --- | --- | --- | --- | --- |
+| --- | --- | --- | --- |
 | **Cross-vendor blind check** | **On by default** (strips reasoning) | Manual copy-paste | Same vendor & context | Optional human gate |
 | **Uses existing CLI sign-ins** | **Yes** ($0 API key markup) | Yes | Single vendor | Often metered SaaS |
 | **5h / 7d subscription gauges** | **Token-free Control Room meters** | Blind until rate-limited | Single vendor only | Dollar estimates |
@@ -147,11 +162,13 @@ Switch between **Software**, **Capital Projects**, and **Nuclear-Grade** modes o
 
 ## Download the app
 
-Prefer a double-click app over running `controlrod start` from a terminal? The macOS desktop app wraps the same local launcher, embedded PostgreSQL, and web workspace in a standalone **Control Rod** window with a Dock icon and native notifications, while reusing any instance you already started from the command line and keeping your data in `~/.controlrod`.
+Prefer a double-click app over running `controlrod start` from a terminal? The desktop app wraps the same local launcher, embedded PostgreSQL, and web workspace in a standalone **Control Rod** window with a Dock icon and native notifications, while reusing any instance you already started from the command line and keeping your data in `~/.controlrod`.
 
 - **macOS (Apple Silicon or Intel):** download the `.dmg` for your Mac from the [latest release](https://github.com/FlyFission/Control-Rod/releases/latest), open it and drag **Control Rod** to Applications. Or build it from a full workspace with `node scripts/build-desktop.mjs` (output in `apps/desktop/release/`); a build made on your own Mac opens normally. If macOS blocks a downloaded copy, that release was not notarized: open **System Settings -> Privacy & Security** and press **Open Anyway** once.
 - **Sign-ins and passkeys:** Control Rod reads your login shell `PATH` so signed-in agent CLIs (`claude`, `codex`, `agy`, `grok`, `opencode`) work from the app just as they do in a terminal. Use **Control Rod -> Open in Browser** (`Cmd+Shift+O`) anytime if you want to sign with a browser passkey against the same local instance.
-- **Coming next:** Windows and Linux installers, and auto-update (stubbed in `apps/desktop/electron-builder.config.mjs`).
+- **Windows (x64):** download the `.exe` from the [latest release](https://github.com/FlyFission/Control-Rod/releases/latest) and run it; it installs for you only, with no administrator prompt. It is unsigned, so SmartScreen asks once: **More info -> Run anyway**. The workspace runs on Windows itself; agent runs need [WSL2](https://learn.microsoft.com/windows/wsl/install), with Control Rod installed inside it.
+- **Linux (x64 or arm64):** on Debian or Ubuntu, `sudo apt install ./Control-Rod-<version>-<arch>.deb`; anywhere else, make the `.AppImage` executable and run it. Agent runs need bubblewrap and socat ([Linux setup](docs/daemon.md#linux-setup)). More in [docs/desktop.md](docs/desktop.md#installers).
+- **Updates:** the app tells you when a newer release is out and opens the right download for your machine (**Check for Updates…** anytime). Installing updates in place comes with signed installers.
 
 ## Install the full workspace
 
@@ -169,7 +186,7 @@ pnpm cr start -b      # checks your setup, builds, starts in the background and 
 
 A plain `mise install` also fetches the contributor tools (Rust, cargo-deny, go-licenses, uv); you need those only to change Control Rod itself. Add the `mise activate` line to your shell's startup file so new terminals find pnpm too.
 
-Choose **Set up this machine**, type the setup code that `pnpm cr start` printed, register a passkey, confirm your seated agents, and land on the Board. `controlrod stop` stops everything cleanly; your data stays in `~/.controlrod`. To preview the standalone interactive landing page locally, run `node scripts/serve-site.mjs` (`http://localhost:7310`).
+Type your name (the desktop app and `controlrod open` fill in the setup code that `pnpm cr start` printed; passkeys are optional and come later with `controlrod passkey add`), confirm your seated agents, and land on the Board. `controlrod stop` stops everything cleanly; your data stays in `~/.controlrod`. To preview the standalone interactive landing page locally, run `node scripts/serve-site.mjs` (`http://localhost:7310`).
 
 After that:
 
@@ -186,7 +203,7 @@ After that:
 
 | Surface | Windows (WSL2) | Linux | macOS |
 | --- | --- | --- | --- |
-| **Web workspace (`pnpm cr start`)** | Verified live | Unit tests in CI; the app start is not yet run in CI | Expected to work; not yet verified live |
+| **Web workspace (`pnpm cr start`)** | Verified live | Unit tests in CI; the CI `product` job starts the app on Ubuntu and checks that it answers | Expected to work; not yet verified live |
 | **Native CLI sandbox confinement** | Verified with live logins | Scripted CI ([Ubuntu 24.04 AppArmor step](docs/daemon.md#linux-setup)) | Scripted CI (`sandbox-exec`) |
 
 Stuck? See **[docs/getting-started.md](docs/getting-started.md)** for step-by-step troubleshooting.
@@ -199,7 +216,9 @@ Every state change is decided by pure Rust functions in [`kernel/`](kernel/) com
 
 **What Control Rod contacts:** it sends no telemetry. When it starts, the API asks this checkout's git origin (GitHub, for a normal clone) whether main has moved, and the daemon asks the npm registry (or `CONTROLROD_NPM_REGISTRY`) for the newest version of each agent CLI. Set `CONTROLROD_UPDATE_CHECK=0` to turn both off; `controlrod daemon --no-update-check` turns off the daemon's alone. With checks off, **Check again** in Setup and `controlrod agents check` still check when you press or run them. Through `gh`, it contacts GitHub only for what you ask for, such as listing your repositories, opening a pull request for accepted work, and reading that pull request's state. The agent CLIs you sign in to talk to their own vendors as they always do.
 
-**What it is not:** Control Rod is **not** a quality assurance program, a certification, or a substitute for qualified engineering judgment, and the full web app is not yet air-gap ready. Nothing here claims compliance with any standard; if you work under 10 CFR 50 Appendix B, NQA-1, or ISO 9001, **[docs/qa-standards.md](docs/qa-standards.md)** maps how its controls line up with every gap marked plainly.
+**The web app and the network:** in the places checked, the web app made no third-party request. It ships its own fonts and loads map tiles only if `CONTROLROD_MAP_TILE_URL` names a source. A scan of the built files for hard-coded outside URLs (`pnpm --filter @control-rod/web run check:dist`) runs in CI. A browser test with a mocked API is still run by hand. They check the app's own pages, not links inside your data. Details are in [docs/status.md](docs/status.md).
+
+**What it is not:** Control Rod is **not** a quality assurance program, a certification, or a substitute for qualified engineering judgment. Nothing here claims compliance with any standard; if you work under 10 CFR 50 Appendix B, NQA-1, or ISO 9001, **[docs/qa-standards.md](docs/qa-standards.md)** maps how its controls line up with every gap marked plainly.
 
 ---
 
@@ -217,6 +236,7 @@ Every state change is decided by pure Rust functions in [`kernel/`](kernel/) com
 | `kernel/` | Pure Rust state-decision kernel (compiled to WASM; CODEOWNERS protected) |
 | `daemon/` | Go runner daemon, `controlrod check` standalone CLI, worktree & native sandbox confinement |
 | `packages/check-action/` | Reusable composite GitHub Action for cross-vendor blind PR checks |
+| `plugins/controlrod/` | Preview plugin for Claude Code and Codex: ask for a blind check from inside your agent session |
 | `packs/` | Role baselines and digest-locked `Superpowers`, `Matt Pocock`, and `Nuclear-Grade` packs |
 | `bench/cross-check/` | Repeatable $0-API-spend SWE-bench cross-vendor checking benchmark (`pnpm cr bench`); harness ready, first study not yet run |
 | `spec/` | Contract-first TypeSpec definitions generating OpenAPI and JSON Schemas |

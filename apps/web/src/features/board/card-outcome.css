@@ -1,0 +1,81 @@
+/* The review drawer's "where this stands", outcome block, findings and decision help (card-outcome change). */
+.co-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.co-h {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.co-sentence,
+.co-line {
+  margin: 0;
+  font-size: 15px;
+}
+.co-decided {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.co-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.co-stage {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.co-stage.co-done { color: var(--text); }
+.co-stage.co-current { color: var(--text); font-weight: 700; }
+.co-stage.co-current .co-mark { color: var(--accent); }
+.co-stage.co-skipped { text-decoration: line-through; }
+.co-mark { font-family: var(--mono, monospace); }
+.co-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.co-place { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.co-place-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.co-place-val { overflow-wrap: anywhere; }
+.co-place-key { min-width: 52px; }
+.co-pr-problem { color: var(--error, #b3261e); }
+.co-tech { margin-top: 6px; }
+.co-tech > summary { cursor: pointer; font-size: 13px; }
+.co-tech pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; font-size: 12px; }
+.co-findings { display: flex; flex-direction: column; gap: 10px; }
+.co-finding-list { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.co-finding {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+}
+.co-finding p { margin: 0; }
+.co-finding-head { font-size: 15px; font-weight: 500; }
+.co-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.co-chip { padding: 1px 8px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 12px; overflow-wrap: anywhere; }
+.co-saw > summary { cursor: pointer; font-size: 13px; }
+.co-saw > div { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.co-inconclusive { display: flex; flex-direction: column; gap: 6px; }
+.co-inconclusive p { margin: 0; }
+.co-help-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.co-help-list li { font-size: 13px; }
+.co-fact-outcome { display: block; margin-top: 4px; font-weight: 600; }
+
+/* The pull request's summary (what changed, why, who checked it), read before merging. */
+.co-summary { margin-top: 8px; }
+.co-summary > summary { cursor: pointer; font-weight: 600; }
+.co-summary h2 { font-size: 1em; margin: 12px 0 4px; }

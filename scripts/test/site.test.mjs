@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { before } from "node:test";
 import { buildSite } from "../build-site.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -56,66 +56,104 @@ function remoteAssetUrls(text) {
   return hits;
 }
 
-test("buildSite creates complete self-hosted bundle with fonts, agent marks + MIT LICENSE, SVGs, and screenshots", () => {
-  const dist = buildSite();
+const BASE = "/Control-Rod/";
+let dist;
+
+before(() => {
+  dist = buildSite({ base: BASE });
+});
+
+function walk(dir, out = []) {
+  for (const name of readdirSync(dir)) {
+    const p = resolve(dir, name);
+    if (statSync(p).isDirectory()) walk(p, out);
+    else out.push(p);
+  }
+  return out;
+}
+
+const PAGES = ["index.html", "method/index.html", "docs/install/index.html", "docs/first-card/index.html", "docs/council/index.html", "docs/check-ins/index.html"];
+
+function visibleText(html) {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&[a-z#0-9]+;/gi, " ");
+}
+
+test("the build writes every page and the app's own art, fonts and agent marks", () => {
   for (const rel of [
-    "index.html",
-    "styles.css",
-    "app.js",
-    "fonts/InterVariable.woff2",
-    "fonts/JetBrainsMono-Regular.woff2",
-    "agent-marks/claude.svg",
-    "agent-marks/codex.svg",
-    "agent-marks/agy.svg",
-    "agent-marks/LICENSE",
-    "assets/readme/council-loop.svg",
-    "assets/readme/evidence-board.svg",
-    "assets/readme/pr-receipt-card.svg",
-    "assets/readme/workflow-modes.svg",
-    "assets/readme/second-checker.svg",
-    "assets/readme/app/board.png",
-    "assets/readme/app/workflow.png",
-    "assets/readme/app/control-room.png",
-    "assets/readme/app/inbox.png",
-    "assets/readme/app/office.png",
-    "assets/readme/app/packages.png",
+    ...PAGES,
+    "docs/faq/index.html",
+    "og.jpg",
+    "shared/favicon.svg",
+    "shared/agent-marks/LICENSE",
+    "shared/agent-marks/claude.svg",
+    "shared/agent-marks/codex.svg",
+    "shared/agent-marks/agy.svg",
+    "shared/agent-marks/grok.svg",
+    "shared/plant/base.webp",
+    "shared/plant/core-healthy.webp",
+    "shared/plant/core-tripped.webp",
+    "shared/app/board.png",
   ]) {
     assert.equal(existsSync(resolve(dist, rel)), true, `Expected ${rel} in site/dist`);
   }
+  const fonts = walk(dist).filter((f) => f.endsWith(".woff2"));
+  assert.equal(fonts.some((f) => /InterVariable/.test(f)), true, "Inter is bundled with the site");
 });
 
-test("site HTML and CSS load zero third-party fonts, scripts, or images", () => {
-  const dist = buildSite();
-  const html = readFileSync(resolve(dist, "index.html"), "utf8");
-  const css = readFileSync(resolve(dist, "styles.css"), "utf8");
-  assert.deepEqual(remoteAssetUrls(html), []);
-  assert.deepEqual(remoteAssetUrls(css), []);
-
-  // Every relative ./ img src in index.html must exist in site/dist
-  const imgSrcs = [...html.matchAll(/<img[^>]+src="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(imgSrcs.length >= 6, true);
-  for (const src of imgSrcs) {
-    assert.equal(existsSync(resolve(dist, src)), true, `Missing image ${src}`);
+test("no page or stylesheet loads a font, script or image from another host", () => {
+  for (const file of walk(dist).filter((f) => /\.(html|css)$/.test(f))) {
+    assert.deepEqual(remoteAssetUrls(readFileSync(file, "utf8")), [], `Remote asset in ${file}`);
   }
 });
 
-test("site copy and quickstart doc pass Control Rod public-claims honesty rules", () => {
-  for (const rel of ["site/index.html", "site/app.js", "docs/quickstart-check.md", "README.md"]) {
+test("every link and image inside the site resolves to a built file", () => {
+  for (const page of PAGES) {
+    const html = readFileSync(resolve(dist, page), "utf8");
+    for (const m of html.matchAll(/(?:href|src)="([^"#?]+)/g)) {
+      const url = m[1];
+      if (!url.startsWith(BASE)) continue;
+      let rel = url.slice(BASE.length);
+      if (rel === "" || rel.endsWith("/")) rel += "index.html";
+      assert.equal(existsSync(resolve(dist, rel)), true, `${page} points at ${url}, which was not built`);
+    }
+  }
+});
+
+test("site wording and the quickstart doc pass Control Rod's public-claims rules", () => {
+  for (const page of [...PAGES, "docs/faq/index.html", "docs/scram/index.html", "docs/updating/index.html"]) {
+    const text = visibleText(readFileSync(resolve(dist, page), "utf8"));
+    assert.deepEqual(unqualifiedClaims(text), [], `Unqualified public claim in site/dist/${page}`);
+  }
+  for (const rel of ["docs/quickstart-check.md", "README.md"]) {
     const content = readFileSync(resolve(ROOT, rel), "utf8");
     assert.deepEqual(unqualifiedClaims(content), [], `Unqualified public claim in ${rel}`);
   }
 });
 
-test("site HTML meets SEO and interactive accessibility structure (single h1, unique IDs, non-affiliation notice)", () => {
-  const html = readFileSync(resolve(ROOT, "site/index.html"), "utf8");
-  const h1Count = (html.match(/<h1\b/gi) || []).length;
-  assert.equal(h1Count, 1, "Expected exactly one <h1> on the landing page");
-  assert.match(html, /<meta\s+name="description"/i);
-  assert.match(html, /not affiliated with/i);
-  assert.match(html, /agent-marks\/LICENSE/);
+test("pages have one h1, a description, unique ids, and the landing page carries the notices", () => {
+  for (const page of PAGES) {
+    const html = readFileSync(resolve(dist, page), "utf8");
+    assert.equal((html.match(/<h1\b/gi) || []).length, 1, `Expected exactly one <h1> in ${page}`);
+    assert.match(html, /<meta\s+name="description"/i, `No description in ${page}`);
+    const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+    const dupes = ids.filter((id, idx) => ids.indexOf(id) !== idx);
+    assert.deepEqual(dupes, [], `Duplicate ids in ${page}: ${dupes.join(", ")}`);
+  }
+  const home = readFileSync(resolve(dist, "index.html"), "utf8");
+  assert.match(home, /not affiliated with/i);
+  assert.match(home, /agent-marks\/LICENSE/);
+  assert.match(home, /shown with sample data/i);
+});
 
-  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
-  const dupes = ids.filter((id, idx) => ids.indexOf(id) !== idx);
-  assert.deepEqual(dupes, [], `Duplicate DOM IDs found: ${dupes.join(", ")}`);
-  assert.equal(readdirSync(resolve(ROOT, "docs/assets/readme/app")).filter((f) => f.endsWith(".png")).length >= 6, true);
+test("the method page shows token counts read from the measured budgets, not typed numbers", () => {
+  const budgets = JSON.parse(readFileSync(resolve(ROOT, "packs/nuclear-grade/budgets.json"), "utf8"));
+  const fmt = (n) => n.toLocaleString("en-US");
+  const html = readFileSync(resolve(dist, "method/index.html"), "utf8");
+  assert.match(html, new RegExp(fmt(Math.max(...budgets.briefs.map((b) => b.light.tokens)))));
+  assert.match(html, new RegExp(fmt(Math.min(...budgets.briefs.map((b) => b.nuclear.tokens)))));
+  assert.match(html, new RegExp(fmt(Math.max(...budgets.briefs.map((b) => b.nuclear.tokens)))));
 });

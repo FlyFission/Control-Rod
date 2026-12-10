@@ -2,6 +2,7 @@
 
 - R-01: a new recurring outbound read from the API to GitHub, through the same gh sign-in, host and program that already open the pull request. It is read-only, made only when someone views a card with an opened pull request, at most once per pull request per five minutes, and never after it merges or closes.
 - R-02: text from GitHub reaching the owner or an agent. Only `state` and the check rollup's status words are requested. They are mapped through fixed lists, and anything unknown counts as still running, never as passing. Nothing else is kept, and nothing reaches an agent.
+- R-02 amendment (2026-12-09): the names of failing checks are now kept too, so the owner sees which check failed without opening GitHub. At most five, one line each, control and direction-changing characters removed, at most 80 characters. They are shown to the person as plain text and never reach an agent or the event record.
 - R-03: a stale reading mistaken for a fresh one. The pull request line shows when it was checked.
 - R-04: a slow GitHub slows the package view. Only a card's first read waits, for at most two seconds; later refreshes run behind the last reading. The read has its own eight-second timeout.
 - R-06: a reading that can no longer be renewed (gh signed out) would go stale. It is dropped after thirty minutes, and the line goes back to "Accepted".

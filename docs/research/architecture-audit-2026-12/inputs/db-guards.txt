@@ -1,0 +1,23 @@
+$ for t in events packages decisions verifications outputs runs captures chain_seals checker_attempts; do git grep -n -E "create trigger [a-z_]+ (before|after) [a-z ]+ on $t( |$)" -- services/api/src/db; done   (a row or statement trigger that guards each core table; "none" means no such line)
+== events: services/api/src/db/schema.ts:118:create trigger events_no_change before update or delete on events;
+== packages: services/api/src/db/migrations/006-compatibility.ts:15:create trigger preparation_package_writer before insert or update or delete on packages for eac;services/api/src/db/migrations/009-tenancy.ts:267:create trigger packages_owned after insert on packages;services/api/src/db/migrations/013-dependencies.ts:72:create trigger packages_dependencies after insert or update of body on packages;
+== decisions: services/api/src/db/migrations/006-compatibility.ts:19:create trigger preparation_decision_writer before insert or update or delete on decisions for e;services/api/src/db/migrations/009-tenancy.ts:271:create trigger decisions_owned after insert on decisions;
+== verifications: services/api/src/db/migrations/006-compatibility.ts:18:create trigger preparation_verification_writer before insert or update or delete on verificatio;
+== outputs: services/api/src/db/migrations/006-compatibility.ts:17:create trigger preparation_output_writer before insert or update or delete on outputs for each ;
+== runs: services/api/src/db/migrations/006-compatibility.ts:16:create trigger preparation_run_writer before insert or update or delete on runs for each row ex;services/api/src/db/migrations/009-tenancy.ts:269:create trigger runs_owned after insert on runs;
+== captures: services/api/src/db/migrations/009-tenancy.ts:265:create trigger captures_owned after insert on captures;
+== chain_seals: services/api/src/db/migrations/016-chain-seals.ts:16:create trigger chain_seals_frozen before update or delete on chain_seals;
+== checker_attempts: services/api/src/db/migrations/020-checker-attempts.ts:37:create trigger checker_attempts_frozen before update or delete on checker_attempts;services/api/src/db/migrations/022-checker-no-truncate.ts:4:create trigger checker_attempts_no_truncate before truncate on checker_attempts;
+
+$ sed -n 17,21p services/api/src/db/migrations/011-roles.ts   (what the application login may change)
+grant select on all tables in schema public to controlrod_reader;
+grant select on all sequences in schema public to controlrod_reader;
+grant select, insert, update, delete on all tables in schema public to controlrod_writer;
+grant usage, select on all sequences in schema public to controlrod_writer;
+revoke insert, update, delete, truncate on schema_migrations, lifecycle_transitions, lifecycle_mutable from controlrod_writer;
+
+$ git grep -n "chain_seals" -- services/api/src/db | head -5   (how the seals table is created)
+services/api/src/db/migrations/016-chain-seals.ts:5:create table chain_seals (
+services/api/src/db/migrations/016-chain-seals.ts:15:create index chain_seals_head on chain_seals (org_id, head_seq);
+services/api/src/db/migrations/016-chain-seals.ts:16:create trigger chain_seals_frozen before update or delete on chain_seals
+services/api/src/db/migrations/016-chain-seals.ts:22:drop table chain_seals;

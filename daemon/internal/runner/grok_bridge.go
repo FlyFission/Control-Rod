@@ -16,15 +16,18 @@ import (
 const (
 	grokBridgeCommand    = "grok-bridge"
 	grokBridgeConfigFlag = "--bridge-config="
-	grokDebugLog         = "grok-debug.log"
-	grokStderrLog        = "grok-stderr.log"
-	grokTmpDir           = "tmp"
-	grokTermDir          = "t"
-	grokHookID           = "controlrod-gate"
-	grokGateReason       = "blocked by Control Rod seat policy: this tool acts outside the sandbox"
-	grokFenceReason      = "refused by Control Rod's sandbox"
-	grokMaxRead          = 8 << 20
-	grokMaxLine          = 64 << 20
+	// grokRelayCommand is the hidden command that runs inside Grok's Linux sandbox: it joins the
+	// loopback proxy port to the bridge's Unix socket, then starts Grok and waits for it.
+	grokRelayCommand = "grok-bridge-relay"
+	grokDebugLog     = "grok-debug.log"
+	grokStderrLog    = "grok-stderr.log"
+	grokTmpDir       = "tmp"
+	grokTermDir      = "t"
+	grokHookID       = "controlrod-gate"
+	grokGateReason   = "blocked by Control Rod seat policy: this tool acts outside the sandbox"
+	grokFenceReason  = "refused by Control Rod's sandbox"
+	grokMaxRead      = 8 << 20
+	grokMaxLine      = 64 << 20
 )
 
 // grokAllowedTools are the only tools a Grok seat may call: the four Grok hands to the client.
@@ -83,10 +86,11 @@ type grokBridgeConfig struct {
 
 func (c *grokBridgeConfig) termHome() string { return filepath.Join(c.RunHome, grokTermDir) }
 
-// bridgeExeIndex is where launch by digest puts the verified grok path in a bridge command: just
-// after the "--" that ends the bridge's own arguments. It is 0 for any other command.
+// bridgeExeIndex is where launch by digest puts the verified program in a bridge command (Grok's
+// or OpenCode's): just after the "--" that ends the bridge's own arguments. It is 0 for any other
+// command.
 func bridgeExeIndex(args []string) int {
-	if len(args) < 4 || args[1] != grokBridgeCommand {
+	if len(args) < 4 || (args[1] != grokBridgeCommand && args[1] != opencodeBridgeCommand) {
 		return 0
 	}
 	if i := slices.Index(args, "--"); i > 0 && i+1 < len(args) {

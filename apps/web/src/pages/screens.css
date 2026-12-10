@@ -392,6 +392,39 @@ main.signin .signin-card h1 {
 .signin-error p {
   margin: 0;
 }
+/* First-time setup: the code field, its inline message and the small lines around the button */
+.signin-code {
+  letter-spacing: 0.06em;
+}
+.signin-fieldmessage {
+  margin: 6px 0 10px;
+  color: var(--plant-trip);
+  font-size: var(--fs-small);
+}
+.signin-prefilled {
+  margin: 10px 0 14px;
+}
+.signin-next {
+  margin: 10px 0 0;
+}
+#setup-code-help {
+  margin: 0 0 14px;
+}
+.signin-linkbutton {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.signin-handoff .btn {
+  margin-top: 6px;
+}
+.signin-handoff [role="status"] {
+  margin: 10px 0 0;
+}
 
 /* ---- Roster: the organization's remaining budget, once, above the seats ---- */
 .org-budget {

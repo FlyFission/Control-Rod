@@ -75,7 +75,7 @@ export function layoutFloor(views: PackageView[], office: OfficeItem[]): Figure[
       id: `office:${o.kind}:${o.package_id}:${o.package_revision}`,
       room: "office",
       ...p,
-      state: o.kind === "dispute" ? "stuck" : "needs",
+      state: o.kind === "dispute" || o.kind === "unfinished" ? "stuck" : "needs",
       code: o.package_id,
       bubble: o.title,
       packageId: o.package_id,

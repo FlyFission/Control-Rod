@@ -5,11 +5,15 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crashRecoveryAction } from "./crash-recovery.js";
+import { navigationAction, permissionAllowed } from "./navigation-policy.js";
 import { installIpcSenderGuard } from "./ipc-guard.js";
 import { DesktopLifecycle, type LifecycleState } from "./lifecycle.js";
 import { DesktopNotifier, type DesktopNotificationPayload } from "./notifications.js";
+import { isRegistered, readSetupCode, setupUrl, waitForRegistration } from "./first-run.js";
+import { QuitGuard } from "./quit-guard.js";
 import { hasSession, safeRoute as routeInside, signInUrl } from "./sign-in.js";
 import { DesktopTrayController } from "./tray.js";
+import { checkForUpdate, updateCheckEnabled, type UpdateOffer } from "./update-check.js";
 import {
   attachWindowBoundsPersistence,
   loadWindowBounds,
@@ -89,6 +93,35 @@ if (!gotSingleInstanceLock) {
       // Not on a Control Rod page yet: the home page.
     }
     await shell.openExternal((await signInUrl(base, route)) ?? new URL(route, base).toString());
+  };
+
+  /** Each click starts a new wait; an older one sees it was replaced and stops. */
+  let setupWait = 0;
+
+  /**
+   * First run: the window cannot create a passkey, so open the default browser on the setup page with the
+   * setup code filled in, then watch for the registration and sign this window in. Only for this Mac's own address.
+   * Returns whether a browser was opened. The code is never logged.
+   */
+  const openSetupInBrowser = async (): Promise<boolean> => {
+    const base = currentUrl;
+    const target = base ? setupUrl(base, readSetupCode()) : undefined;
+    if (!base || !target) return false;
+    try {
+      await shell.openExternal(target);
+    } catch {
+      return false;
+    }
+    const mine = ++setupWait;
+    const win = mainWindow;
+    void waitForRegistration({
+      check: () => isRegistered(base),
+      stopped: () => mine !== setupWait || currentUrl !== base || !win || win.isDestroyed(),
+      onRegistered: () => {
+        if (win && !win.isDestroyed()) void loadSignedIn(win);
+      },
+    });
+    return true;
   };
 
   const focusWindow = (route?: string): void => {
@@ -237,20 +270,18 @@ if (!gotSingleInstanceLock) {
       }
     });
 
-    win.webContents.on("will-redirect", (details) => {
-      if (isAllowedAppUrl(details.url)) return;
+    // A web page in the side panel's browser frame loads and redirects inside its frame; the whole
+    // window never leaves the app (navigation-policy.ts).
+    const guardFrameNavigation = (details: { url: string; isMainFrame: boolean; preventDefault: () => void }) => {
+      const action = navigationAction(details.url, details.isMainFrame, isAllowedAppUrl);
+      if (action === "allow") return;
       details.preventDefault();
-      if (details.isMainFrame && isExternalHttpUrl(details.url)) {
-        void shell.openExternal(details.url);
-      }
-    });
-
-    win.webContents.on("will-frame-navigate", (details) => {
-      if (isAllowedAppUrl(details.url)) return;
-      details.preventDefault();
-      if (details.isMainFrame && isExternalHttpUrl(details.url)) {
-        void shell.openExternal(details.url);
-      }
+      if (action === "open-external") void shell.openExternal(details.url);
+    };
+    win.webContents.on("will-redirect", guardFrameNavigation);
+    win.webContents.on("will-frame-navigate", guardFrameNavigation);
+    win.webContents.session.setPermissionRequestHandler((_contents, _permission, callback, details) => {
+      callback(permissionAllowed(details.isMainFrame, details.requestingUrl, isAllowedAppUrl));
     });
 
     win.webContents.on("render-process-gone", (_event, details) => {
@@ -299,6 +330,57 @@ if (!gotSingleInstanceLock) {
     return win;
   }
 
+  const machine = { platform: process.platform, arch: process.arch, appImage: Boolean(process.env.APPIMAGE) };
+
+  /** Offers a newer release with one primary action. `manual` also says when there is none or the check failed. */
+  const showUpdateOffer = async (offer: UpdateOffer | null, manual: boolean, failed = false): Promise<void> => {
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    if (!offer) {
+      if (!manual) return;
+      const message = failed ? "Couldn't check for updates" : "You're up to date";
+      const detail = failed ? "Control Rod couldn't reach GitHub. Try again when you're online." : `Control Rod ${app.getVersion()} is the latest version.`;
+      await (parent ? dialog.showMessageBox(parent, { type: "info", message, detail, buttons: ["OK"] }) : dialog.showMessageBox({ type: "info", message, detail, buttons: ["OK"] }));
+      return;
+    }
+    const options = {
+      type: "info" as const,
+      message: `Control Rod ${offer.version} is out`,
+      detail: "Download it and install it over this one. Your work and settings stay as they are.",
+      buttons: ["Download", "Later"],
+      defaultId: 0,
+      cancelId: 1,
+    };
+    const { response } = await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
+    if (response === 0) await shell.openExternal(offer.download);
+  };
+
+  const runUpdateCheck = async (manual: boolean): Promise<void> => {
+    let offer: UpdateOffer | null = null;
+    let failed = false;
+    try {
+      offer = await checkForUpdate(app.getVersion(), machine);
+    } catch {
+      failed = true;
+    }
+    if (!offer && !manual) return;
+    if (offer && !manual && Notification.isSupported()) {
+      // At launch: a quiet notification, never a dialog over the app.
+      const n = new Notification({ title: `Control Rod ${offer.version} is out`, body: "Press to download it.", silent: true });
+      const found = offer;
+      n.on("click", () => void showUpdateOffer(found, true));
+      n.show();
+      return;
+    }
+    await showUpdateOffer(offer, manual, failed);
+  };
+
+  const checkForUpdatesItem: MenuItemConstructorOptions = {
+    label: "Check for Updates…",
+    click: () => {
+      void runUpdateCheck(true);
+    },
+  };
+
   function buildAppMenu(): void {
     const isMac = process.platform === "darwin";
     const template: MenuItemConstructorOptions[] = [
@@ -308,6 +390,7 @@ if (!gotSingleInstanceLock) {
               label: app.name,
               submenu: [
                 { role: "about" as const },
+                checkForUpdatesItem,
                 { type: "separator" as const },
                 {
                   label: "Open in Browser",
@@ -367,6 +450,7 @@ if (!gotSingleInstanceLock) {
                     void openInBrowser();
                   },
                 },
+                checkForUpdatesItem,
               ]
             : []),
           { role: "close" },
@@ -391,6 +475,7 @@ if (!gotSingleInstanceLock) {
     }
     void lifecycle.start();
   });
+  ipcMain.handle("cr:open-setup", () => openSetupInBrowser());
   ipcMain.handle("cr:notify", (_event, payload: DesktopNotificationPayload) => {
     if (!payload || typeof payload.title !== "string" || typeof payload.body !== "string") {
       return false;
@@ -444,12 +529,45 @@ if (!gotSingleInstanceLock) {
       app.exit(0);
     });
   };
+
+  const quitGuard = new QuitGuard({
+    getActiveRunCount: () => trayController.getState().activeRuns,
+    showConfirmDialog: (activeRuns: number) => {
+      const noun = activeRuns === 1 ? "run is" : "runs are";
+      const opts = {
+        type: "warning" as const,
+        title: "Quit Control Rod?",
+        message: `${activeRuns} agent ${noun} still working.`,
+        detail: "Quitting now will not wait for them to finish.",
+        buttons: ["Cancel", "Quit"],
+        defaultId: 0,
+        cancelId: 0,
+      };
+      const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      return win ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts);
+    },
+    doQuit: () => {
+      isQuitting = true;
+      notifier.close();
+      trayController.dispose();
+      if (!lifecycle.ownsServices()) {
+        app.quit();
+        return;
+      }
+      beginStop();
+    },
+  });
+
   app.on("before-quit", (event) => {
     if (stopInProgress) {
       event.preventDefault();
       return;
     }
     if (isQuitting) return;
+    if (quitGuard.handleBeforeQuit()) {
+      event.preventDefault();
+      return;
+    }
     isQuitting = true;
     notifier.close();
     trayController.dispose();
@@ -482,5 +600,7 @@ if (!gotSingleInstanceLock) {
     mainWindow = createMainWindow();
     await mainWindow.loadFile(resolveLoadingHtml());
     void lifecycle.start();
+    // Once per launch, packaged builds only, never on a timer.
+    if (app.isPackaged && updateCheckEnabled()) void runUpdateCheck(false);
   });
 }

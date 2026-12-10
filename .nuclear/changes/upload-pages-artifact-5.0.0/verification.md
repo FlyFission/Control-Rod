@@ -1,12 +1,12 @@
 # Verification: upload-pages-artifact v5.0.0 pin bump
 
-Evidence status: **open** for E-03 until the `pages` run on `main` finishes. **Pass** for E-01 and E-02, with the limits stated.
+Evidence status: **pass** for E-01, E-02 and E-03, with the limits stated.
 
 | Evidence ID | Status | Claim and limit | Artifact |
 |---|---|---|---|
-| E-01 | open | CI jobs on the PR head. The `ci` workflow does not run `pages.yml`, so this shows that nothing else broke, not that Pages works. GitHub-hosted runners only. | CI checks on PR #408 (read at merge) |
+| E-01 | pass | All 11 CI jobs succeeded on the PR head `3342cb47` (the Dependabot head plus this record). The `ci` workflow does not run `pages.yml`, so this shows that nothing else broke, not that Pages works. GitHub-hosted runners only. | CI checks on PR #408 |
 | E-02 | pass | The diff of `.github/` against `main` holds one changed line, the `actions/upload-pages-artifact` pin from `7b1f4a76` (v4.0.0) to `fc324d35` (v5.0.0). | `evidence/workflow-diff.patch` |
-| E-03 | open | The `pages` workflow run that the merge starts on `main`. | Actions run list for `pages.yml` on `main` |
+| E-03 | pass | The `pages` run that the merge started on `main` (merge commit `24b7d7af`, after #407 had merged): `build` and `deploy` both succeeded, so the v5.0.0 artifact step and deploy-pages v5.0.1 work together. | https://github.com/FlyFission/Control-Rod/actions/runs/48567420068 |
 
 ## Evidence custody and coupling
 

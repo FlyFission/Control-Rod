@@ -4,7 +4,7 @@
 |---|---|---|---|
 | T-01 | Every CI job passes with the new pin. | CI on the PR head | checked in CI (E-01) |
 | T-02 | Only the `actions/upload-pages-artifact` pin line changes in `.github/`. | `evidence/workflow-diff.patch` | checked (E-02) |
-| T-03 | The Pages publish works with the new pin. | `pages` run on `main` after the merge | open until that run finishes (E-03) |
+| T-03 | The Pages publish works with the new pin. | `pages` run on `main` after the merge | checked (E-03) |
 
 ## Required links
 

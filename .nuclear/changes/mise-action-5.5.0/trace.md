@@ -2,9 +2,9 @@
 
 | ID | Requirement | Tests | Disposition |
 |---|---|---|---|
-| T-01 | Every CI job passes with the v5.5.0 pin. | CI on the PR head | checked in CI (E-01) |
+| T-01 | Every CI job passes with the v5.5.0 pin. | CI on the PR head | checked on `ad79bee3` (E-01) and `0f641fd7` (E-04); the merged head `f4386f24` had no pre-merge CI and differs from `0f641fd7` only in two screenshots (E-05); `main` was green after the merge (E-06) |
 | T-02 | Only the `mise-action` pin lines change in `.github/`. | `evidence/workflow-diff.patch` | checked (E-02) |
-| T-03 | The Pages publish works with the new pin. | `pages` run on `main` after the merge | open until that run finishes (E-03) |
+| T-03 | The Pages publish works with the new pin. | `pages` run on `main` after the merge | checked (E-03, E-04) |
 
 ## Required links
 

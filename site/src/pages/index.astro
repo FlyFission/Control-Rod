@@ -244,13 +244,26 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
   // SCRAM: the hero switch trips the whole page, as the real one stops every agent.
   const btn = document.querySelector<HTMLButtonElement>(".scram button");
   const text = document.querySelector(".scram-text");
-  btn?.addEventListener("click", () => {
-    const trip = !scrammed();
+  // The demo trip clears itself after a few seconds, so a stray press never leaves the page stopped.
+  const RESET_S = 8;
+  let timer = 0;
+  const setTrip = (trip: boolean) => {
+    clearInterval(timer);
     root.dataset.state = trip ? "scram" : "normal";
-    btn.setAttribute("aria-pressed", String(trip));
-    btn.textContent = trip ? "RESTART" : "SCRAM";
-    text!.textContent = trip ? "Demo: SCRAM. Agents stopped." : "Demo: agents are working.";
-  });
+    btn!.setAttribute("aria-pressed", String(trip));
+    btn!.textContent = trip ? "RESTART" : "SCRAM";
+    text!.textContent = trip ? `Demo: SCRAM. Restarting in ${RESET_S}s.` : "Demo: agents are working.";
+    if (!trip) return;
+    let left = RESET_S;
+    timer = window.setInterval(() => {
+      left -= 1;
+      if (left <= 0) setTrip(false);
+      else text!.textContent = `Demo: SCRAM. Restarting in ${left}s.`;
+    }, 1000);
+  };
+  btn?.addEventListener("click", () => setTrip(!scrammed()));
+  // Choosing Light or Nuclear restarts the demo too, so the switch always answers.
+  document.querySelectorAll(".mode button").forEach((b) => b.addEventListener("click", () => { if (scrammed()) setTrip(false); }));
 
   // The process line down the page fills as you walk the plant.
   const walk = document.getElementById("walk")!;

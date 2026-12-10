@@ -152,6 +152,18 @@ model SandboxPolicyRef {
   digest: Digest;
 }
 
+/** A check handed to another vendor's agent because the chosen checker could not run it. */
+@extension("unevaluatedProperties", false)
+model CheckerSwitch {
+  /** The checker that was chosen (the project's, the request's or the workflow's pick). */
+  from: string;
+  /** The agent that took the check: never the author's runtime. */
+  to: string;
+  reason: "usage-limit";
+  /** When the chosen checker's limit resets. */
+  until: utcDateTime;
+}
+
 /** One agent session working on one package revision in one role. */
 @extension("unevaluatedProperties", false)
 model Run {

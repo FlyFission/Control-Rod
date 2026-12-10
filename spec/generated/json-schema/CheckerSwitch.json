@@ -1,0 +1,32 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "CheckerSwitch.json",
+    "type": "object",
+    "properties": {
+        "from": {
+            "type": "string",
+            "description": "The checker that was chosen (the project's, the request's or the workflow's pick)."
+        },
+        "to": {
+            "type": "string",
+            "description": "The agent that took the check: never the author's runtime."
+        },
+        "reason": {
+            "type": "string",
+            "const": "usage-limit"
+        },
+        "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the chosen checker's limit resets."
+        }
+    },
+    "required": [
+        "from",
+        "to",
+        "reason",
+        "until"
+    ],
+    "description": "A check handed to another vendor's agent because the chosen checker could not run it.",
+    "unevaluatedProperties": false
+}

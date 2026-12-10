@@ -2686,6 +2686,20 @@ export interface components {
          * @enum {string}
          */
         "ControlRod.Records.CheckerAttemptOutcome": "pass" | "fail" | "inconclusive" | "timeout" | "error" | "quota" | "cancelled";
+        /** @description A check handed to another vendor's agent because the chosen checker could not run it. */
+        "ControlRod.Records.CheckerSwitch": {
+            /** @description The checker that was chosen (the project's, the request's or the workflow's pick). */
+            from: string;
+            /** @description The agent that took the check: never the author's runtime. */
+            to: string;
+            /** @enum {string} */
+            reason: "usage-limit";
+            /**
+             * Format: date-time
+             * @description When the chosen checker's limit resets.
+             */
+            until: string;
+        };
         /** @description A host-validated checkout selection. Only author runs may use it as their working directory. */
         "ControlRod.Records.CheckoutBinding": {
             repo: string;
@@ -3859,6 +3873,11 @@ export interface components {
              * @description When a person removed the worktree folder this card worked in, after its files were saved as a checkpoint.
              */
             worktree_removed_at?: string;
+            /**
+             * @description The latest check of this revision went to another vendor's agent because the chosen checker's
+             *     usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024). Shown on the card.
+             */
+            checker_switch?: components["schemas"]["ControlRod.Records.CheckerSwitch"];
             /** @description The question the work waits on: its author stopped to ask the owner. */
             question?: components["schemas"]["AgentQuestion"];
             /** @description Strong ETag of the current draft's content; send it as If-Match to edit the draft. */

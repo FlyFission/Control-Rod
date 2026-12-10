@@ -93,6 +93,14 @@ describe("the drawer while the check is inconclusive", () => {
   });
 });
 
+describe("a check another agent took over", () => {
+  it("says on the card that the chosen checker was used up and who checked instead", async () => {
+    serve({ ...inconclusiveView(), checker_switch: { from: "codex", to: "agy", reason: "usage-limit", until: "2026-12-10T13:43:00Z" } });
+    await open();
+    expect((await screen.findByRole("note")).textContent).toBe("Codex's usage limit was used up, so Antigravity checked this instead.");
+  });
+});
+
 describe("the drawer after accept", () => {
   it("leads with the outcome: who, when, the report, the empty-patch pull request, where the work is", async () => {
     serve(acceptedView());

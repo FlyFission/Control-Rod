@@ -12758,6 +12758,37 @@
         ],
         "description": "What one checker attempt counts as. A checker may report pass, fail or inconclusive.\nTimeout, error, quota and cancelled are recorded as themselves and count as inconclusive:\nthey are never a pass, and they never erase a fail already recorded for the same deliverable."
       },
+      "ControlRod.Records.CheckerSwitch": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "reason",
+          "until"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "The checker that was chosen (the project's, the request's or the workflow's pick)."
+          },
+          "to": {
+            "type": "string",
+            "description": "The agent that took the check: never the author's runtime."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "usage-limit"
+            ]
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the chosen checker's limit resets."
+          }
+        },
+        "description": "A check handed to another vendor's agent because the chosen checker could not run it."
+      },
       "ControlRod.Records.CheckoutBinding": {
         "type": "object",
         "required": [
@@ -15973,6 +16004,10 @@
             "type": "string",
             "format": "date-time",
             "description": "When a person removed the worktree folder this card worked in, after its files were saved as a checkpoint."
+          },
+          "checker_switch": {
+            "$ref": "#/components/schemas/ControlRod.Records.CheckerSwitch",
+            "description": "The latest check of this revision went to another vendor's agent because the chosen checker's\nusage limit was used up (the owner's choice, Dec 2026, amending ADR 0024). Shown on the card."
           },
           "question": {
             "$ref": "#/components/schemas/AgentQuestion",

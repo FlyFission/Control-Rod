@@ -77,6 +77,7 @@ import { listArchivedProjects, listWorkspaceProjects, projectRepairs } from "./w
 import { defaultPolicyOf, policySummary } from "./signing-policy.js";
 import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
+import { governanceMatrixView, governanceOntologyView, governanceOversightView, packageAibomView } from "./governance.js";
 import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, callerFor, needsBootstrap, runAdmin } from "./admin.js";
 import { DEFAULT_HARDWARE_FORMATS, currentPolicySet, currentQualification } from "./tenancy.js";
 import { Refusal } from "./refusal.js";
@@ -1087,6 +1088,26 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get<{ Params: { id: string } }>("/packages/:id/person-verifications", async (req) => {
     const caller = await callerFor(db, await person(req));
     return listPersonVerifications(db, caller.orgId, req.params.id);
+  });
+  /** Deterministic controlrod.aibom.v1 JSON document with SHA-256 digest for a package (read-only). */
+  app.get<{ Params: { id: string } }>("/packages/:id/aibom", async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return packageAibomView(db, caller.orgId, req.params.id);
+  });
+  /** Loaded CRGO governance ontology with SHA-256 digest and deterministic summary (read-only). */
+  app.get("/governance/ontology", async (req) => {
+    await callerFor(db, await person(req));
+    return governanceOntologyView();
+  });
+  /** Live 5-state CRGO governance matrix annotated with observed runtime signals (read-only). */
+  app.get("/governance/matrix", async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return governanceMatrixView(db, caller.orgId);
+  });
+  /** Human oversight health metrics computed from recorded decisions and blind pre-checks (read-only). */
+  app.get("/governance/oversight", async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return governanceOversightView(db, caller.orgId);
   });
   /** Budgets with their use this window, the latest usage records, and which runtimes report tokens (plan task 5.2). */
   app.get("/usage", async (req) => {

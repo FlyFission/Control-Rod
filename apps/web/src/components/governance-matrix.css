@@ -1,0 +1,421 @@
+/*
+ * Governance Control Room panel (CRGO 5-state control matrix + Oversight Health instrument).
+ * ISA-101 control room grammar: healthy reads near-monochrome; amber (--needs) and red (--stuck)
+ * appear only for abnormal conditions, rubber-stamp alerts, or degraded controls.
+ * All text sizes use --fs-* design tokens so reading comfort and contrast stay invariant.
+ */
+
+.gov-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gov-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.gov-panel-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: var(--fs-label);
+  color: var(--muted);
+}
+
+.gov-disclaimer {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--muted);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  line-height: 1.45;
+}
+
+.gov-disclaimer strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Oversight Health Instrument (L1/L4) */
+.gov-oversight-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.gov-oversight-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.gov-oversight-title {
+  margin: 0;
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.gov-freshness {
+  font-family: var(--mono);
+  font-size: var(--fs-chip);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.gov-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.gov-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ground);
+}
+
+.gov-metric-label {
+  font-family: var(--mono);
+  font-size: var(--fs-chip);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.gov-metric-value {
+  font-family: var(--mono);
+  font-size: var(--fs-title);
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.gov-metric-value.is-unknown {
+  font-family: var(--sans);
+  font-size: var(--fs-small);
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.gov-metric-sub {
+  font-size: var(--fs-chip);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.gov-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--needs);
+  border-left: 3px solid var(--needs);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--needs) 10%, var(--surface));
+  color: var(--text);
+  font-size: var(--fs-small);
+}
+
+.gov-alert-glyph {
+  flex: none;
+  margin-top: 2px;
+  color: var(--needs);
+}
+
+.gov-alert-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gov-alert-title {
+  font-weight: 600;
+  color: var(--needs);
+}
+
+/* Honest Degraded / Unavailable State */
+.gov-unavailable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px;
+  border: 1px dashed var(--line-2);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+.gov-unavailable-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gov-unavailable-title {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  color: var(--text);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* 5-State CRGO Summary Strip */
+.gov-status-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.gov-status-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--sans);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.gov-status-tile:hover {
+  border-color: var(--accent-dim);
+}
+
+.gov-status-tile[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.gov-status-tile-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-chip);
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.gov-status-tile-count {
+  font-family: var(--mono);
+  font-size: var(--fs-title);
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+/* Filter Bar */
+.gov-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+}
+
+.gov-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 200px;
+  flex: 1 1 220px;
+}
+
+.gov-filter-field span {
+  font-size: var(--fs-chip);
+  font-family: var(--mono);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.gov-filter-field select {
+  font-size: var(--fs-small);
+  min-height: 36px;
+  padding: 6px 10px;
+}
+
+.gov-filter-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  font-size: var(--fs-label);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Status Badges with Shape Glyphs */
+.gov-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-chip);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.gov-badge-glyph {
+  flex: none;
+}
+
+.gov-badge[data-status="evidenced-runtime"] .gov-badge-glyph {
+  color: var(--done);
+}
+
+.gov-badge[data-status="partial"] {
+  border-color: color-mix(in srgb, var(--changed) 55%, var(--line-2));
+}
+
+.gov-badge[data-status="partial"] .gov-badge-glyph {
+  color: var(--changed);
+}
+
+.gov-badge[data-status="gap"] {
+  border-color: color-mix(in srgb, var(--stuck) 55%, var(--line-2));
+}
+
+.gov-badge[data-status="gap"] .gov-badge-glyph {
+  color: var(--stuck);
+}
+
+.gov-badge[data-status="inherited-provider"] .gov-badge-glyph {
+  color: var(--waiting);
+}
+
+.gov-badge[data-status="yours-organizational"] .gov-badge-glyph {
+  color: var(--idle);
+}
+
+.gov-badge-degraded {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--needs);
+  color: var(--needs);
+  font-family: var(--mono);
+  font-size: var(--fs-chip);
+  font-weight: 600;
+}
+
+.gov-status-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+/* Control Matrix Table Cells */
+.gov-control-id {
+  font-family: var(--mono);
+  font-size: var(--fs-chip);
+  color: var(--muted);
+  display: block;
+}
+
+.gov-control-title {
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  color: var(--text);
+  display: block;
+}
+
+.gov-control-note {
+  margin: 4px 0 0;
+  font-size: var(--fs-label);
+  color: var(--muted);
+  max-width: 52ch;
+}
+
+.gov-mode {
+  font-family: var(--mono);
+  font-size: var(--fs-chip);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.gov-evidence-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-label);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.gov-outside-scope {
+  font-family: var(--mono);
+  font-size: var(--fs-chip);
+  color: var(--muted);
+}
+
+.gov-orientation-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gov-orientation-chip {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--ground);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: var(--fs-chip);
+  white-space: nowrap;
+}
+
+.gov-degraded-count {
+  color: var(--needs);
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .gov-filter-field {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+
+  .gov-filter-meta {
+    margin-left: 0;
+  }
+}

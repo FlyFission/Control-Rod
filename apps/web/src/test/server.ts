@@ -24,4 +24,7 @@ export const server = setupServer(
   http.get("*/workflows/spec", () => HttpResponse.json({ code: "not-found", message: "Not mocked in this test." }, { status: 404 })),
   // Pages that read the administration view (the signing default) see it as unavailable unless a test says otherwise.
   http.get("*/admin", () => HttpResponse.json({ code: "unavailable", message: "Not mocked in this test." }, { status: 503 })),
+  // Governance endpoints render honest Status unavailable unless a test mocks live data.
+  http.get("*/governance/matrix", () => HttpResponse.json({ code: "unavailable", message: "Not mocked in this test." }, { status: 503 })),
+  http.get("*/governance/oversight", () => HttpResponse.json({ code: "unavailable", message: "Not mocked in this test." }, { status: 503 })),
 );

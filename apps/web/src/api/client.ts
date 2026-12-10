@@ -50,6 +50,9 @@ import type { GithubIssue, IssueImport, LocalRepo, PromptRequest, PromptResult, 
   FreezeResult,
   RemoveWorktreeRequest,
   RemoveWorktreeResult,
+  LiveGovernanceMatrix,
+  OversightHealth,
+  PackageAibomDocument,
 } from "./types.js";
 
 export type {
@@ -419,6 +422,9 @@ export const api = {
   recordsHead: () => call<{ head: ChainHead | null }>("GET", "/records/head"),
   personVerifications: (id: string) => call<PersonVerificationEntry[]>("GET", `/packages/${enc(id)}/person-verifications`),
   packageProof: (id: string) => call<PackageProof>("GET", `/packages/${enc(id)}/proof`),
+  packageAibom: (packageId: string) => call<PackageAibomDocument>("GET", `/packages/${enc(packageId)}/aibom`),
+  governanceMatrix: () => call<LiveGovernanceMatrix>("GET", "/governance/matrix"),
+  governanceOversight: () => call<OversightHealth>("GET", "/governance/oversight"),
   recordsExport: (from: string, to: string) => call<WindowExport>("GET", `/records/export?from=${enc(from)}&to=${enc(to)}`),
   repos: (workspaceRoot?: string) =>
     call<ReposResponse>(

@@ -355,6 +355,30 @@ describe("since you last looked", () => {
     for (const l of box.digest.lines) expect(l.text).not.toMatch(/\b[a-z-]+\.[a-z-]+\b/);
   });
 
+  it("says 'checks that disagreed' in the digest disputes line, never 'dispute'", async () => {
+    await h.admin.query("insert into packages (id, revision, status, body) values ('WP-IN-DISPUTE', 0, 'in-verification', $1)",
+      [{ ...example, id: "WP-IN-DISPUTE", revision: 0, status: "in-verification", data_lane: "internal", design_inputs: [] }]);
+    // A dispute is a check that could not confirm the work: an inconclusive pre-check after a finished author run.
+    const run = (id: string, role: string) => ({ schema_version: "0.1.0", id, package_id: "WP-IN-DISPUTE", package_revision: 0, role,
+      agent_baseline: role === "author" ? "author-claude" : "checker", runtime: { kind: "local", provider: "claude", model: "any" }, round: 1,
+      status: "succeeded", queued_at: ago(2), started_at: ago(1.5), finished_at: ago(1), generation: 1 });
+    for (const [id, role] of [["R-in-dispute-author", "author"], ["R-in-dispute-check", "pre-check"]] as const) {
+      await h.admin.query("insert into runs (id, package_id, package_revision, role, round, status, body) values ($1, 'WP-IN-DISPUTE', 0, $2, 1, 'succeeded', $3)", [id, role, run(id, role)]);
+    }
+    await h.admin.query("insert into verifications (run_id, package_id, package_revision, round, body) values ('R-in-dispute-check', 'WP-IN-DISPUTE', 0, 1, $1)",
+      [{ schema_version: "0.1.0", package_id: "WP-IN-DISPUTE", package_revision: 0, output: { path: "report.md", digest: { algorithm: "sha256", value: "0".repeat(64) } },
+        method: "agent-pre-check", verifier: "checker", evidence: [], findings: [], outcome: "inconclusive" }]);
+    const head = (await get("/inbox")).digest.head;
+    const box = await get(`/inbox?since=${head}`);
+    const line = box.digest.lines.find((l: Json) => l.topic === "disputes");
+    expect(line.count).toBeGreaterThan(0);
+    expect(line.text).toMatch(/check(s)? that disagreed/);
+    expect(line.text).not.toMatch(/\bdispute/i);
+    // The inbox item itself also uses the new label.
+    const item = (await get("/inbox")).items.find((i: Json) => i.package_id === "WP-IN-DISPUTE");
+    expect(item?.risk?.label).toBe("Check that disagreed");
+  });
+
   it("counts work waiting on you more than a day as late", async () => {
     await draft("WP-IN-STALE", { rigor_mode: "quick" }, 30);
     const head = (await get("/inbox")).digest.head;

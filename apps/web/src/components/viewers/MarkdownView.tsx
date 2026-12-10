@@ -55,6 +55,34 @@ function WebLink({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
+type HastNode = { type: string; value?: string; children?: HastNode[] };
+
+/** The plain text under a hast node: what the block shows, without the colouring. */
+function hastText(node: HastNode | undefined): string {
+  if (!node) return "";
+  if (node.type === "text") return node.value ?? "";
+  return (node.children ?? []).map(hastText).join("");
+}
+
+/** Copies a code block's text; says "Copied" for a moment so the press is seen to work. */
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(t);
+  }, [copied]);
+  const copy = () => {
+    const done = navigator.clipboard?.writeText(text);
+    if (done) void done.then(() => setCopied(true), () => {});
+  };
+  return (
+    <button type="button" className="btn small md-copy" aria-label={copied ? "Copied" : "Copy code"} onClick={copy}>
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
+
 const components: Components = {
   a: ({ href, children }) => {
     const safe = safeHref(href);
@@ -87,12 +115,21 @@ const components: Components = {
     return <CodeView code={text} lang={lang} numbered={false} />;
   },
   // Blocks drawn by CodeView bring their own <pre>; a block with no language keeps a plain one, so
-  // its newlines and indentation survive.
+  // its newlines and indentation survive. Every code block gets a Copy button: agents put commands,
+  // paths and values to paste in their own block (FOCUS_WRITING rule 11), so taking one is one press.
   pre: ({ node, children }) => {
     const first = node?.children[0];
     const cls = first?.type === "element" ? first.properties?.className : undefined;
-    const coloured = Array.isArray(cls) && cls.some((c) => String(c).startsWith("language-"));
-    return coloured ? <div dir="ltr">{children}</div> : <pre dir="ltr">{children}</pre>;
+    const langs = Array.isArray(cls) ? cls.map(String).filter((c) => c.startsWith("language-")) : [];
+    const block = langs.length > 0 ? <div dir="ltr">{children}</div> : <pre dir="ltr">{children}</pre>;
+    // A diagram or formula is drawn, not copied.
+    if (langs.some((c) => c === "language-mermaid" || c === "language-math")) return block;
+    return (
+      <div className="md-code">
+        {block}
+        <CopyButton text={hastText(first).replace(/\n$/, "")} />
+      </div>
+    );
   },
 };
 

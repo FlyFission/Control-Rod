@@ -1515,6 +1515,19 @@ select {
 .markdown pre {
   line-height: var(--lh-mono);
 }
+/* A code block's Copy button sits in its top right corner, quiet until the block is hovered or focused. */
+.markdown .md-code {
+  position: relative;
+}
+.markdown .md-code > .md-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  opacity: 0.6;
+}
+.markdown .md-code:is(:hover, :focus-within) > .md-copy {
+  opacity: 1;
+}
 .markdown table {
   border-collapse: collapse;
 }

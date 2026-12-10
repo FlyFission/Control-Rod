@@ -67,13 +67,17 @@ describe("repository commands", () => {
     expect(cmds(repo({ "conftest.py": "# fixtures\n" }))).toEqual(["test: python -m pytest"]);
   });
 
+  it("does not invent a pytest command for a pyproject.toml with no pytest signal", () => {
+    expect(cmds(repo({ "pyproject.toml": '[project]\nname = "demo"\n' }))).toEqual([]);
+  });
+
   it("detects make test only when a Makefile defines a test target", () => {
     expect(cmds(repo({ Makefile: "test:\n\t./run-tests.sh\n" }))).toEqual(["test: make test"]);
     // No test target → no make test command (AC4)
     expect(cmds(repo({ Makefile: "build:\n\tgo build\n" }))).toEqual(["build: make build"]);
   });
 
-  it("Makefile parsing ignores comments, assignments and recipe lines, and handles multi-target and .PHONY", () => {
+  it("Makefile parsing ignores comments, assignments, recipe lines and prerequisites, and handles multi-target rules and .PHONY", () => {
     // Commented-out target is not detected (AC5)
     expect(cmds(repo({ Makefile: "# test:\nbuild:\n\tgo build\n" }))).toEqual(["build: make build"]);
     // Variable assignment := is not a target (AC5)
@@ -82,10 +86,10 @@ describe("repository commands", () => {
     expect(cmds(repo({ Makefile: "build:\n\ttest -f bin/app\n" }))).toEqual(["build: make build"]);
     // Multiple targets on one line: both are detected (AC5)
     expect(cmds(repo({ Makefile: "test lint:\n\trun-all\n" }))).toEqual(["test: make test", "lint: make lint"]);
-    // .PHONY listing a target adds it to the detected set (AC5)
+    // A target declared in .PHONY and given a rule is found by its rule (AC5)
     expect(cmds(repo({ Makefile: ".PHONY: test\ntest:\n\tpytest\n" }))).toEqual(["test: make test"]);
-    // .PHONY without an explicit rule still declares the target (AC5)
-    expect(cmds(repo({ Makefile: ".PHONY: test\nall: test\n" }))).toEqual(["test: make test"]);
+    // A name only listed in .PHONY, or only a prerequisite, has no recipe: no make test command (AC5)
+    expect(cmds(repo({ Makefile: ".PHONY: test\nall: test\n" }))).toEqual([]);
   });
 
   it("Makefile test target is preferred over Python pytest when both are present", () => {

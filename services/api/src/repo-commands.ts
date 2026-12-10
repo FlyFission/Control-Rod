@@ -96,16 +96,11 @@ function fromMakefile(folder: string): RepoCommand[] {
     const after = line.slice(ci + 1);
     if (after.startsWith("=") || after.startsWith(":")) continue;
     const lhs = line.slice(0, ci).trim();
-    if (lhs === ".PHONY") {
-      // .PHONY: target1 target2 — the targets listed are phony targets
-      for (const t of after.trim().split(/\s+/).filter(Boolean)) {
-        if (/^[A-Za-z][\w-]*$/.test(t)) targets.add(t);
-      }
-    } else {
-      // A rule may have multiple targets: `test lint: prereqs`
-      for (const tok of lhs.split(/\s+/).filter(Boolean)) {
-        if (/^[A-Za-z][\w-]*$/.test(tok)) targets.add(tok);
-      }
+    // A rule may name several targets: `test lint: prereqs`. A `.PHONY: test` line only says a name is
+    // not a file; it gives no recipe, so it names no target here (".PHONY" fails the name pattern) and
+    // `make test` is offered only when a rule for `test` exists.
+    for (const tok of lhs.split(/\s+/).filter(Boolean)) {
+      if (/^[A-Za-z][\w-]*$/.test(tok)) targets.add(tok);
     }
   }
   const out: RepoCommand[] = [];

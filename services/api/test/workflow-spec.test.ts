@@ -29,9 +29,11 @@ import {
   sha256Hex,
   syncStageSkillsFromLaneUpdate,
   validateWorkflowSpec,
+  withCatalogLanes,
   type RepoFetcher,
   type WorkflowLaneSpec,
 } from "../src/workflow-spec.js";
+import { loadAddonPack } from "../src/workflow.js";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 
@@ -51,7 +53,7 @@ afterEach(() => {
 describe("buildCatalog & buildPresetSpec", () => {
   it("loads built-in workflow and context packs with real commits and SHA-256 digests", () => {
     const catalog = buildCatalog(REPO_ROOT);
-    expect(catalog.workflowLanes.map((l) => l.id)).toEqual(["superpowers", "pocock"]);
+    expect(catalog.workflowLanes.map((l) => l.id)).toEqual(["superpowers", "pocock", "agent-skills", "cloudflare-security"]);
     expect(catalog.contextLanes.map((l) => l.id)).toEqual(["light", "nuclear-grade"]);
 
     const sp = catalog.workflowLanes.find((l) => l.id === "superpowers")!;
@@ -520,6 +522,24 @@ describe("skill conflicts (packs/workflows/skill-jobs.json)", () => {
     expect(needs[0]?.message).toMatch(/sub-agents/);
   });
 
+  it("warns that add-on skills point at helper scripts the pack does not ship", () => {
+    const spec = buildPresetSpec("superpowers", "light", buildCatalog(REPO_ROOT));
+    const author = spec.stages.find((s) => s.id === "author")!;
+    const flagged: [string, string, string][] = [
+      ["addyosmani-agent-skills", "idea-refine", "idea-refine.sh"],
+      ["addyosmani-agent-skills", "accessibility-engineering", "audit-a11y.sh"],
+      ["addyosmani-agent-skills", "constraint-driven-development", "quality-gate.mjs"],
+      ["cloudflare-security-audit-skill", "security-audit", "validate-findings.cjs"],
+    ];
+    flagged.forEach(([packId, skill], i) => author.skills.push({ id: `n${i}`, packId, skill }));
+    const warnings = validateWorkflowSpec(spec, council).warnings.filter((w) => w.code === "skill_need_unmet");
+    flagged.forEach(([, , script], i) => {
+      const w = warnings.find((x) => x.blockId === `n${i}`);
+      expect(w?.message, script).toMatch(/does not ship/);
+      expect(w?.message, script).toContain(script);
+    });
+  });
+
   it("ignores skills parked in Review or Ship, which never run", () => {
     const spec = buildPresetSpec("superpowers", "light", buildCatalog(REPO_ROOT));
     spec.stages.find((s) => s.id === "ship")!.skills.push({ id: "s1", packId: "pocock", skill: "tdd" });
@@ -788,3 +808,107 @@ describe("parseSkillFrontmatter & inspectSkillsFromRepoUrl", () => {
   });
 });
 
+describe("add-on packs (agent-skills, cloudflare-security)", () => {
+  it("offers each as a switched-off lane of verified skills that no preset places", () => {
+    const catalog = buildCatalog(REPO_ROOT);
+    for (const id of ["agent-skills", "cloudflare-security"]) {
+      const lane = catalog.workflowLanes.find((l) => l.id === id)!;
+      expect(lane.packError, id).toBeNull();
+      expect(lane.enabled).toBe(false);
+      expect(lane.source.commit).toMatch(/^[0-9a-f]{40}$/);
+      expect(lane.source.license).toBe("MIT");
+    }
+    const addy = catalog.workflowLanes.find((l) => l.id === "agent-skills")!;
+    expect(addy.skills.find((e) => e.skill === "security-and-hardening")?.defaultStage).toBe("author");
+    const cf = catalog.workflowLanes.find((l) => l.id === "cloudflare-security")!;
+    expect(cf.skills.map((e) => [e.skill, e.defaultStage])).toEqual([["security-audit", "check"]]);
+    for (const preset of ["superpowers", "pocock", "pocock-superpowers"] as const) {
+      const blocks = buildPresetSpec(preset, "light", catalog).stages.flatMap((s) => s.skills);
+      expect(blocks.some((b) => b.packId === "agent-skills" || b.packId === "cloudflare-security"), preset).toBe(false);
+    }
+  });
+
+  it("ships Markdown only, each file checked against its manifest digest", () => {
+    const pack = loadAddonPack(join(REPO_ROOT, "packs", "workflows"), "cloudflare-security")!;
+    const names = pack.skills["security-audit"]!.map((f) => f.name);
+    expect(names).toContain("SKILL.md");
+    expect(names.every((n) => n.endsWith(".md"))).toBe(true);
+
+    const scratch = makeScratchRepo();
+    writeFileSync(join(scratch, "packs/workflows/cloudflare-security/reference/security-audit/SKILL.md"), "tampered\n");
+    expect(() => loadAddonPack(join(scratch, "packs", "workflows"), "cloudflare-security")).toThrow(/manifest digest/);
+    expect(buildCatalog(scratch).workflowLanes.find((l) => l.id === "cloudflare-security")?.packError).toMatch(/manifest digest/);
+  });
+
+  it("offers lanes a saved spec predates without touching its stages", () => {
+    const catalog = buildCatalog(REPO_ROOT);
+    const saved = buildPresetSpec("superpowers", "light", catalog);
+    saved.lanes = saved.lanes.filter((l) => l.id !== "agent-skills" && l.id !== "cloudflare-security");
+    const offered = withCatalogLanes(saved, catalog);
+    expect(offered.lanes.filter((l) => l.id === "agent-skills" || l.id === "cloudflare-security").map((l) => l.enabled)).toEqual([false, false]);
+    expect(offered.stages).toEqual(saved.stages);
+    expect(withCatalogLanes(offered, catalog)).toBe(offered);
+  });
+
+  describe("refreshes built-in add-on lanes already in a saved spec", () => {
+    const CF = "cloudflare-security";
+    const saved = () => {
+      const catalog = buildCatalog(REPO_ROOT);
+      const spec = buildPresetSpec("superpowers", "light", catalog);
+      const lane = spec.lanes.find((l) => l.id === CF)!;
+      lane.enabled = true;
+      // The user dragged the audit onto Check.
+      spec.stages.find((s) => s.id === "check")!.skills.push({ id: "check:cf:security-audit", packId: CF, skill: "security-audit" });
+      return { catalog, spec };
+    };
+
+    it("refreshes a stale digest and skill list, keeping stage placements and the enabled flag", () => {
+      const { catalog, spec } = saved();
+      const fresh = catalog.workflowLanes.find((l) => l.id === CF)!;
+      const lane = spec.lanes.find((l) => l.id === CF)!;
+      lane.source = { ...lane.source, digest: "sha256:" + "0".repeat(64), commit: "old" };
+      lane.nativeSkills = lane.nativeSkills.map((e) => ({ ...e, digest: "sha256:stale" }));
+      lane.skills = lane.skills.map((e) => ({ ...e, digest: "sha256:stale" }));
+      const out = withCatalogLanes(spec, catalog);
+      const got = out.lanes.find((l) => l.id === CF)!;
+      expect(got.source.digest).toBe(fresh.source.digest);
+      expect(got.source.commit).toBe(fresh.source.commit);
+      expect(got.nativeSkills).toEqual(fresh.nativeSkills);
+      expect(got.skills).toEqual(fresh.skills);
+      expect(got.enabled).toBe(true);
+      expect(out.stages).toEqual(spec.stages);
+      expect(out.stages.find((s) => s.id === "check")!.skills.map((b) => b.skill)).toContain("security-audit");
+      expect(withCatalogLanes(out, catalog)).toBe(out);
+    });
+
+    it("shows a pack error that appears after the spec was saved, and clears it when the pack is good again", () => {
+      const { catalog, spec } = saved();
+      const scratch = makeScratchRepo();
+      writeFileSync(join(scratch, `packs/workflows/${CF}/reference/security-audit/SKILL.md`), "tampered\n");
+      const broken = withCatalogLanes(spec, buildCatalog(scratch));
+      const lane = broken.lanes.find((l) => l.id === CF)!;
+      expect(lane.packError).toMatch(/manifest digest/);
+      expect(lane.source.digest).not.toBe(spec.lanes.find((l) => l.id === CF)!.source.digest);
+      expect(lane.skills.map((e) => e.skill)).toContain("security-audit");
+      expect(broken.stages).toEqual(spec.stages);
+      expect(withCatalogLanes(broken, catalog).lanes.find((l) => l.id === CF)!.packError).toBeNull();
+    });
+
+    it("shows a pack error when the pack was removed from the catalog", () => {
+      const { spec } = saved();
+      const scratch = makeScratchRepo();
+      rmSync(join(scratch, "packs/workflows", CF), { recursive: true, force: true });
+      const lane = withCatalogLanes(spec, buildCatalog(scratch)).lanes.find((l) => l.id === CF)!;
+      expect(lane.packError).toMatch(/not installed/);
+      expect(lane.enabled).toBe(true);
+    });
+
+    it("leaves a forked lane alone", () => {
+      const { catalog, spec } = saved();
+      const lane = spec.lanes.find((l) => l.id === CF)!;
+      lane.forked = true;
+      lane.source = { ...lane.source, digest: "sha256:" + "1".repeat(64) };
+      expect(withCatalogLanes(spec, catalog)).toBe(spec);
+    });
+  });
+});

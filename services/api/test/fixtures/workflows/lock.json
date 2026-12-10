@@ -1,6 +1,7 @@
 {
   "note": "fixture lock, written by generate.mjs",
   "files": {
+    "cloudflare-security/manifest.json": "sha256:92a52ef8edc95d2cb5169a5766b52fbf8e04d04d2c815fd562bd369f447626c2",
     "pocock-superpowers/stages/author.md": "sha256:e22fa6295dcec13b965a3505c2cdfb4b9db7f8ed0766b95d773362b51a73b987",
     "pocock-superpowers/stages/intake.md": "sha256:14b8c40c1bdb5c6ee21ae0d80c576e679bae3c3415b9e266ac14c4407df253c0",
     "pocock-superpowers/stages/pre-check.md": "sha256:b2f3b22af1568c18736713a170978b282343c7514d48cf0ea123fb2a26cb1d66",

@@ -1,0 +1,18 @@
+{
+  "workflow": "cloudflare-security",
+  "upstream": "https://example.test/cloudflare-security",
+  "commit": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+  "license": "MIT",
+  "generated_by": "fixture generate.mjs",
+  "skills": {
+    "security-audit": [
+      "reference/security-audit/SKILL.md",
+      "reference/security-audit/HUNTING.md"
+    ]
+  },
+  "files": {
+    "LICENSE": "sha256:92c20703f39f0e4f67a2d9239d52d40cd3eeff1eee3bcef8dd7650d364a7a0d6",
+    "reference/security-audit/SKILL.md": "sha256:1b0c4967914733e74f50c2f08986098c93893ed2e89fdb87cc12bab3298e4a2a",
+    "reference/security-audit/HUNTING.md": "sha256:48dab1e4301016b42d4f36ee9bd6273886cc7ad1cdf82b54c6162e84a7668e94"
+  }
+}

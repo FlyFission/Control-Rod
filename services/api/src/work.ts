@@ -652,6 +652,7 @@ export async function packageView(db: Db, id: string, cfg?: WorkConfig) {
     ...(drift?.outside.length ? { scope_drift: drift } : {}),
     decisions: decisions.rows.map((d) => d.body),
     ...(await openQuestionOf(db, pkg, runs.rows.at(-1)?.body?.id)),
+    ...(await checkerSwitchOf(db, runs.rows.filter((r) => r.body?.role === "pre-check").at(-1)?.body?.id)),
     ...(await pullRequestOf(db, id, pkg.revision)),
     ...(await worktreeRemovedOf(db, id)),
     subject_digest: { algorithm: "sha256", value: s.digest },
@@ -2148,6 +2149,7 @@ async function claimOnce(
           let runtime: string | null;
           let model: string | undefined;
           let effort: string | undefined;
+          let checkerSwitch: { from: string; to: string; reason: "usage-limit"; until: string } | undefined;
           if (row.role === "pre-check") {
             if (pkg.status !== "in-verification") {
               logWhyWaiting(row, `its package is ${pkg.status}, not in verification`);
@@ -2165,6 +2167,18 @@ async function claimOnce(
             // Another independent agent only: a spent one is never swapped for the author's own.
             runtime = spareOf(runtime, Boolean(preferredChecker) && runtimeName(preferredChecker) === runtime,
               (left) => pickChecker(left, authorRuntime, false, preferredChecker, samePicked), offer);
+            // The chosen checker's limit is used up: another vendor's agent that is not used up takes the
+            // check, never the author's runtime, recorded on the run and shown on the card (the owner's
+            // choice, Dec 2026, amending ADR 0024 for this one cause). A check that already failed still
+            // needs its signed override (preCheckClaimGate), so this never shops for a pass.
+            const chosenUntil = runtime ? spent.get(runtime) : undefined;
+            if (runtime && chosenUntil) {
+              const other = pickChecker(offer.filter((r) => !spent.has(r) && r !== authorRuntime), authorRuntime, false);
+              if (other && other !== authorRuntime) {
+                checkerSwitch = { from: runtime, to: other, reason: "usage-limit", until: new Date(chosenUntil).toISOString() };
+                runtime = other;
+              }
+            }
             if (runtime) {
               model = resolveRunModel(runtime, capPrefs.checker, projPrefs?.checker, projPrefs?.checkerModel);
               effort = resolveRunEffort(runtime, capPrefs.checker, projPrefs?.checker, projPrefs?.checkerReasoning);
@@ -2254,6 +2268,9 @@ async function claimOnce(
             );
             await c.query("update packages set status = $3, updated_at = now() where id = $1 and revision = $2", [pkg.id, pkg.revision, next]);
             await appendEvent(c, "package.claimed", pkg.id, { kind: "agent", id: baseline }, { revision: pkg.revision, status: next });
+          }
+          if (checkerSwitch) {
+            await appendEvent(c, "run.checker-switched", row.id, SYSTEM, { package: pkg.id, role: row.role, revision: pkg.revision, ...checkerSwitch });
           }
           const started = await startRun(c, cfg, row, runtime, baseline, net.hosts, budget.reservedSeconds, ceiling ? minutesUp(ceiling.runSeconds + ceiling.marginSeconds) : null, model,
             // Only a daemon that said it reads the field is sent it: an older one refuses a job with a field it does not know.
@@ -3021,6 +3038,14 @@ export async function sweepLost(db: Db, cfg: WorkConfig): Promise<string[]> {
 }
 
 /** The owner queues a new run in place of a lost, failed or stopped one. Repeating is harmless. */
+/** Whether the latest check went to another vendor because the chosen checker was used up (run.checker-switched). */
+async function checkerSwitchOf(db: Db, runId: unknown) {
+  if (typeof runId !== "string") return {};
+  const e = (await db.query<{ body: Json }>(
+    "select body from events where body->>'subject' = $1 and body->>'type' = 'run.checker-switched' order by seq desc limit 1", [runId])).rows[0]?.body;
+  return e ? { checker_switch: { from: String(e.data.from), to: String(e.data.to), reason: "usage-limit" as const, until: String(e.data.until) } } : {};
+}
+
 /** The question the card waits on, for the package view. */
 async function openQuestionOf(db: Db, pkg: PackageRow, latestRunId: string | undefined) {
   if (pkg.status !== "in-work") return {};

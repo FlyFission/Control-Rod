@@ -435,6 +435,12 @@ model PackageView {
   /** When a person removed the worktree folder this card worked in, after its files were saved as a checkpoint. */
   worktree_removed_at?: utcDateTime;
 
+  /**
+   * The latest check of this revision went to another vendor's agent because the chosen checker's
+   * usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024). Shown on the card.
+   */
+  checker_switch?: CheckerSwitch;
+
   /** The question the work waits on: its author stopped to ask the owner. */
   question?: AgentQuestion;
 

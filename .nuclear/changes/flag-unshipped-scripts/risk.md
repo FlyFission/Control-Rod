@@ -47,3 +47,11 @@ Not flagged: writing-plans (only `.py` paths inside a sample plan), diagnosing-s
 ## Exit criteria
 
 Each flagged skill has a note naming files that are absent from its pack folder, and no vendored Markdown changed.
+
+## Required links
+
+[Proof](proof.md), [skill jobs](../../../packs/workflows/skill-jobs.json), [workflow spec test](../../../services/api/test/workflow-spec.test.ts).
+
+## Source-lineage note
+
+Original Nuclear-grade template inspired by public ideas on software test documentation, verification, work records, and keeping the approved version under control, mapped in `docs/00-standards-foundation/source-map.md` and `docs/01-field-guide/source-to-concept-crosswalk.md`. No compliance claim is made.

@@ -28,3 +28,18 @@
 - Actual result: all commands passed (`evidence/checks.txt`). Two existing tests assumed stock presets give no `skill_need_unmet` warning; they now look only at the blocks they add (API `workflow-spec.test.ts`, web `workflowSpec.test.ts`).
 - Evidence link or artifact path: `evidence/checks.txt`.
 - Gaps: web `tsc --noEmit` reports errors in `src/pages/Subscriptions.tsx` that this change does not touch; not run on the base.
+
+## Required links
+
+- Related PR: #329 (stacked on #293); change record in [risk](risk.md).
+- Changed files: see [risk](risk.md#scope).
+- If AI-assisted: written by Claude Code.
+
+## Exit criteria
+
+- The evidence matches the claim in `risk.md` directly.
+- The result status is stated plainly, and each gap has a next action.
+
+## Source-lineage note
+
+Original Nuclear-grade template inspired by public ideas on software test documentation, verification, work records, and keeping the approved version under control, mapped in `docs/00-standards-foundation/source-map.md` and `docs/01-field-guide/source-to-concept-crosswalk.md`. No compliance claim is made.

@@ -84,10 +84,12 @@ describe("control room: usage limits", () => {
     const five = await screen.findByRole("meter", { name: "Codex 5-hour window" });
     expect(five.getAttribute("aria-valuenow")).toBe("89");
     expect(five.getAttribute("aria-valuetext")).toBe("89 percent left, resets in 2 hours 11 minutes");
-    expect(screen.getByText("89% left")).toBeTruthy();
-    expect(screen.getByText("resets in 2h 11m")).toBeTruthy();
-    expect(screen.getByText("12% left")).toBeTruthy();
-    expect(screen.getByText("resets in 4d 23h")).toBeTruthy();
+    // The seat strip repeats a seat's binding window, so read the rows inside the Usage limits card.
+    const codex = within(screen.getByRole("region", { name: "Codex limits" }));
+    expect(codex.getByText("89% left")).toBeTruthy();
+    expect(codex.getByText("resets in 2h 11m")).toBeTruthy();
+    expect(codex.getByText("12% left")).toBeTruthy();
+    expect(codex.getByText("resets in 4d 23h")).toBeTruthy();
     expect(screen.getByText("plus")).toBeTruthy();
     expect(screen.getByText("as of 14 min ago, from Codex's session log")).toBeTruthy();
     expect(screen.getByText("as of 2 min ago, from Claude Code's run output")).toBeTruthy();
@@ -133,17 +135,24 @@ describe("control room: usage limits", () => {
     expect(refused.className).toContain("tone-stuck");
     expect(within(refused).getByText("limit reached")).toBeTruthy();
     expect(within(refused).getByText("resets in 1h 5m")).toBeTruthy();
-    expect(screen.getByText(/Lowest reserve: Codex primary window, limit reached, resets in 1h 5m/).className).toContain("warm");
+    // Codex is out and Claude Code has no reading: the headline says so in words, and turns red because every seat with a reading is out.
+    const head = screen.getByText("Every seat with a reading is out (1 of 2): Codex (primary window, resets in 1h 5m). Claude Code has no reading yet.");
+    expect(head.className).toContain("warm");
+    expect(head.className).toContain("all-out");
   });
 
-  it("names the lowest reserve, and stays calm when all are above 20%", async () => {
+  it("says how many seats are out, not the worst window of the worst seat, and stays calm when all are available", async () => {
     serve(view());
     const { unmount } = await renderPage(<ControlRoom />);
-    expect(await screen.findByText("Lowest reserve: Claude Code 7-day, Opus, 2% left, resets in 3h 0m")).toBeTruthy();
+    const head = await screen.findByText(
+      "1 of 2 seats out: Claude Code (7-day, Opus, resets in 3h 0m). 1 available. Running low: Codex (7-day window, 12% left, resets in 4d 23h).",
+    );
+    expect(head.className).toContain("warm");
+    expect(head.className).not.toContain("all-out");
     unmount();
     serve(view({ providers: [{ id: "codex", source: "cli-log", windows: [{ id: "five_hour", used_percent: 10, resets_at: at(HOUR) }] }] }));
     await renderPage(<ControlRoom />);
-    const calm = await screen.findByText("All reserves above 20%");
+    const calm = await screen.findByText("No seat is out. 1 available. Claude Code has no reading yet.");
     expect(calm.className).not.toContain("warm");
   });
 
@@ -153,7 +162,7 @@ describe("control room: usage limits", () => {
     const head = await screen.findByText("No current readings: every window has reset since it was read.");
     expect(head.className).toContain("muted");
     expect(head.className).not.toContain("warm");
-    expect(screen.queryByText(/All reserves above 20%/)).toBeNull();
+    expect(screen.queryByText(/seats? (are |is )?(out|available)/)).toBeNull();
     expect(container.querySelector(".is-stale")).toBeTruthy();
   });
 
@@ -165,7 +174,7 @@ describe("control room: usage limits", () => {
     expect(screen.getByText("window has reset since this reading")).toBeTruthy();
     expect(screen.getByText("was 10% left")).toBeTruthy();
     expect(container.querySelector(".cr-pace")).toBeNull();
-    expect(screen.queryByText(/^Lowest reserve:/)).toBeNull();
+    expect(screen.queryByText(/seats? out/)).toBeNull();
   });
 
   it("gives providers with no source no bars, and one quiet line", async () => {
@@ -749,3 +758,116 @@ describe("control room v2: rack presets, contrast, burndown, pause, and local in
     await expectClean(active.container);
   });
 });
+
+describe("control room: seats", () => {
+  const DAY = 24 * HOUR;
+  const room = () =>
+    view({
+      providers: [
+        { id: "codex", source: "cli-log", observed_at: at(-11 * HOUR), windows: [{ id: "seven_day", window_minutes: 10080, used_percent: 100, resets_at: at(DAY + 10 * HOUR), status: "rejected" }] },
+        { id: "opencode-go", source: "codexbar", observed_at: at(-MIN), windows: [{ id: "five_hour", used_percent: 0, resets_at: at(HOUR) }, { id: "monthly", used_percent: 100, resets_at: at(11 * DAY + 7 * HOUR) }] },
+        { id: "agy", source: "codexbar", observed_at: at(-MIN), windows: [{ id: "seven_day", window_minutes: 10080, used_percent: 49, resets_at: at(3 * DAY) }] },
+        { id: "grok", source: "codexbar", observed_at: at(-MIN), windows: [{ id: "monthly", used_percent: 32, resets_at: at(9 * DAY) }] },
+        { id: "copilot", source: "codexbar", observed_at: at(-MIN), windows: [{ id: "monthly", used_percent: 3, resets_at: at(20 * DAY) }] },
+        { id: "claude", source: "none", windows: [] },
+      ],
+    });
+
+  it("puts the seat strip above the rack, and says it in the same words in the strip, the FUEL tile, the shift headline and Usage limits", async () => {
+    serve(room());
+    const { container } = await renderPage(<ControlRoom />);
+    const strip = await screen.findByRole("region", { name: "Seats" });
+    // Above the annunciator bank and the rest of the rack.
+    expect(strip.compareDocumentPosition(container.querySelector(".cr-grid")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(await within(strip).findByText("2 of 6 out")).toBeTruthy();
+    const fuel = container.querySelector<HTMLElement>('.cr-alarm-tile[title^="FUEL"]')!;
+    expect(fuel.textContent).toContain("2 out · 3 available");
+    expect(fuel.textContent).not.toMatch(/\d+%/);
+    expect(fuel.className).toContain("is-needs");
+    expect(screen.getByText("2 of 6 seats out: Codex and opencode Go").className).toContain("tone-needs");
+    expect(
+      screen.getByText(
+        "2 of 6 seats out: Codex (7-day window, resets in 1d 10h), opencode Go (monthly, resets in 11d 7h). 3 available. Claude Code has no reading yet.",
+      ),
+    ).toBeTruthy();
+    // The old single-figure wording is gone.
+    expect(screen.queryByText(/Lowest reserve:/)).toBeNull();
+    expect(screen.queryByText(/Codex 7-day window at/)).toBeNull();
+  });
+
+  it("makes the FUEL tile red only when every seat with a reading is out", async () => {
+    const providers = room().providers.map((p) => ({ ...p, windows: p.windows.map((w) => ({ ...w, used_percent: 100 })) }));
+    serve(view({ providers }));
+    const { container } = await renderPage(<ControlRoom />);
+    await screen.findByRole("region", { name: "Seats" });
+    const fuel = container.querySelector<HTMLElement>('.cr-alarm-tile[title^="FUEL"]')!;
+    expect(fuel.textContent).toContain("5 out · 0 available");
+    expect(fuel.className).toContain("is-stuck");
+  });
+
+  it("says all seats are available, with the quiet FUEL tile, when none is out or low", async () => {
+    serve(
+      view({
+        providers: [
+          { id: "codex", source: "cli-log", observed_at: at(-MIN), windows: [{ id: "five_hour", used_percent: 10, resets_at: at(HOUR) }] },
+          { id: "claude", source: "cli-stream", observed_at: at(-MIN), windows: [{ id: "five_hour", used_percent: 20, resets_at: at(HOUR) }] },
+        ],
+      }),
+    );
+    const { container } = await renderPage(<ControlRoom />);
+    const head = await screen.findByText("All 2 seats available.");
+    expect(head.className).not.toContain("warm");
+    const fuel = container.querySelector<HTMLElement>('.cr-alarm-tile[title^="FUEL"]')!;
+    expect(fuel.textContent).toContain("2 available");
+    expect(fuel.className).toContain("is-off");
+  });
+
+  it("gives each Usage limits card an id the seat strip can jump to", async () => {
+    serve(room());
+    const { container } = await renderPage(<ControlRoom />);
+    await screen.findByRole("meter", { name: "Codex 7-day window" });
+    expect(container.querySelector("#seat-codex")?.getAttribute("aria-label")).toBe("Codex limits");
+    expect(container.querySelector("#seat-claude")?.getAttribute("aria-label")).toBe("Claude Code limits");
+  });
+
+  it("shows a seats vital in place of the lowest-reserve figure: how many are available and who is next back", async () => {
+    serve(room());
+    const { container } = await renderPage(<ControlRoom />);
+    await screen.findByRole("region", { name: "Seats" });
+    const vital = await waitFor(() => {
+      const v = [...container.querySelectorAll<HTMLElement>(".cr-vital")].find((el) => el.querySelector("dt")?.textContent === "Seats");
+      if (!v) throw new Error("no seats vital yet");
+      return v;
+    });
+    expect(vital.textContent).toContain("3 of 6 available");
+    expect(vital.textContent).toContain("Next back: Codex in 1d 10h");
+    expect(vital.className).toContain("tone-needs");
+    expect(screen.queryByText("Lowest fuel reserve")).toBeNull();
+    expect(container.textContent).not.toMatch(/Codex 0%/);
+  });
+
+  it("opens the Usage limits module when its seat tile is clicked while it is folded", async () => {
+    serve(room());
+    await renderPage(<ControlRoom />);
+    await screen.findByRole("meter", { name: "Codex 7-day window" });
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Usage limits" }));
+    expect(screen.getByRole("button", { name: "Expand Usage limits" })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("region", { name: "Seats" })).getByRole("button", { name: /Antigravity/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Collapse Usage limits" })).toBeTruthy());
+    await waitFor(() => expect(document.activeElement?.id).toBe("seat-agy"));
+  });
+
+  it("brings the Usage limits module back when it was hidden from the layout", async () => {
+    window.localStorage.setItem(
+      LAYOUT_KEY,
+      JSON.stringify({ order: ["annunciator", "usage-limits"], hidden: ["usage-limits"], collapsed: [], widths: {}, preset: "custom", highContrast: false }),
+    );
+    serve(room());
+    await renderPage(<ControlRoom />);
+    const strip = await screen.findByRole("region", { name: "Seats" });
+    expect(screen.queryByRole("region", { name: "Codex limits" })).toBeNull();
+    fireEvent.click(within(strip).getByRole("button", { name: /Antigravity/ }));
+    await waitFor(() => expect(document.activeElement?.id).toBe("seat-agy"));
+  });
+});
+

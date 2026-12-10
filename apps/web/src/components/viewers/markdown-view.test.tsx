@@ -2,6 +2,126 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { isRemoteImageSrc, MarkdownView, safeHref } from "./MarkdownView.js";
 
+describe("MarkdownView GitHub alerts", () => {
+  it("renders [!NOTE] as a callout with class md-alert-note and title Note", () => {
+    const { container } = render(<MarkdownView text={"> [!NOTE]\n> This is a note."} />);
+    const alert = container.querySelector(".md-alert-note");
+    expect(alert).not.toBeNull();
+    expect(alert?.getAttribute("data-alert")).toBe("note");
+    expect(container.querySelector(".md-alert-title")?.textContent).toBe("Note");
+    expect(container.querySelector(".md-alert")?.tagName).toBe("DIV");
+  });
+
+  it("renders [!TIP] as a callout with class md-alert-tip and title Tip", () => {
+    const { container } = render(<MarkdownView text={"> [!TIP]\n> A helpful tip."} />);
+    const alert = container.querySelector(".md-alert-tip");
+    expect(alert).not.toBeNull();
+    expect(alert?.getAttribute("data-alert")).toBe("tip");
+    expect(container.querySelector(".md-alert-title")?.textContent).toBe("Tip");
+  });
+
+  it("renders [!WARNING] as a callout with class md-alert-warning and title Warning", () => {
+    const { container } = render(<MarkdownView text={"> [!WARNING]\n> Pay attention."} />);
+    const alert = container.querySelector(".md-alert-warning");
+    expect(alert).not.toBeNull();
+    expect(alert?.getAttribute("data-alert")).toBe("warning");
+    expect(container.querySelector(".md-alert-title")?.textContent).toBe("Warning");
+  });
+
+  it("renders [!CAUTION] as a callout with class md-alert-caution and title Caution", () => {
+    const { container } = render(<MarkdownView text={"> [!CAUTION]\n> Be careful."} />);
+    const alert = container.querySelector(".md-alert-caution");
+    expect(alert).not.toBeNull();
+    expect(alert?.getAttribute("data-alert")).toBe("caution");
+    expect(container.querySelector(".md-alert-title")?.textContent).toBe("Caution");
+  });
+
+  it("does not include the marker text [!NOTE] in the callout body", () => {
+    const { container } = render(<MarkdownView text={"> [!NOTE]\n> Visible content only."} />);
+    expect(container.textContent).not.toContain("[!NOTE]");
+    expect(container.textContent).toContain("Visible content only");
+  });
+
+  it("renders multi-paragraph content, inline formatting, lists and code inside a callout", () => {
+    const md = [
+      "> [!NOTE]",
+      "> First paragraph with **bold**.",
+      ">",
+      "> Second paragraph.",
+      ">",
+      "> - item one",
+      "> - item two",
+      ">",
+      "> ```js",
+      "> const x = 1;",
+      "> ```",
+    ].join("\n");
+    const { container } = render(<MarkdownView text={md} />);
+    expect(container.querySelector(".md-alert-note")).not.toBeNull();
+    expect(container.textContent).not.toContain("[!NOTE]");
+    expect(container.querySelector("strong")?.textContent).toBe("bold");
+    expect(container.querySelectorAll("li")).toHaveLength(2);
+  });
+
+  it("matches markers case-insensitively: [!note], [!Note], [!WARNING] all work", () => {
+    const { container: c1 } = render(<MarkdownView text={"> [!note]\n> lowercase"} />);
+    expect(c1.querySelector(".md-alert-note")).not.toBeNull();
+    expect(c1.textContent).not.toContain("[!note]");
+
+    const { container: c2 } = render(<MarkdownView text={"> [!Warning]\n> mixed case"} />);
+    expect(c2.querySelector(".md-alert-warning")).not.toBeNull();
+
+    const { container: c3 } = render(<MarkdownView text={"> [!CAUTION]\n> all caps"} />);
+    expect(c3.querySelector(".md-alert-caution")).not.toBeNull();
+  });
+
+  it("renders a plain blockquote for ordinary text with no marker", () => {
+    const { container } = render(<MarkdownView text={"> Ordinary blockquote."} />);
+    expect(container.querySelector("blockquote")).not.toBeNull();
+    expect(container.querySelector(".md-alert")).toBeNull();
+  });
+
+  it("renders a plain blockquote for an unknown marker [!FOO]", () => {
+    const { container } = render(<MarkdownView text={"> [!FOO]\n> Unknown."} />);
+    expect(container.querySelector("blockquote")).not.toBeNull();
+    expect(container.querySelector(".md-alert")).toBeNull();
+    expect(container.textContent).toContain("[!FOO]");
+  });
+
+  it("renders a plain blockquote when the marker is not on the first line", () => {
+    const { container } = render(<MarkdownView text={"> Some text\n>\n> [!NOTE]\n> after a gap"} />);
+    expect(container.querySelector("blockquote")).not.toBeNull();
+    expect(container.querySelector(".md-alert")).toBeNull();
+  });
+
+  it("sanitizes script content inside an alert the same as in a plain blockquote", () => {
+    const dangerous = '> [!WARNING]\n> <script>alert(1)</script> safe text';
+    const plain = '> <script>alert(1)</script> safe text';
+    const { container: ac } = render(<MarkdownView text={dangerous} />);
+    const { container: pc } = render(<MarkdownView text={plain} />);
+    // Neither renders a script tag
+    expect(ac.querySelector("script")).toBeNull();
+    expect(pc.querySelector("script")).toBeNull();
+    // The safe text is still visible in the alert
+    expect(ac.textContent).toContain("safe text");
+  });
+
+  it("sanitizes event-handler attributes inside alert content the same way as a plain blockquote", () => {
+    // react-markdown does not render raw HTML; it emits the markup as text.
+    // Verify this holds inside an alert (the callout wrapper does not change the behaviour).
+    const alertMd = '> [!NOTE]\n> <img src=x onerror="alert(1)"> injected';
+    const plainMd = '> <img src=x onerror="alert(1)"> injected';
+    const { container: ac } = render(<MarkdownView text={alertMd} />);
+    const { container: pc } = render(<MarkdownView text={plainMd} />);
+    // No <img> element is created in either case — the onerror handler never fires.
+    expect(ac.querySelector("img")).toBeNull();
+    expect(pc.querySelector("img")).toBeNull();
+    // The alert is still present and the safe text is visible.
+    expect(ac.querySelector(".md-alert-note")).not.toBeNull();
+    expect(ac.textContent).toContain("injected");
+  });
+});
+
 describe("MarkdownView hygiene (C-006)", () => {
   it("sets dir=auto on the markdown container and dir=ltr on code and pre elements", () => {
     const { container } = render(

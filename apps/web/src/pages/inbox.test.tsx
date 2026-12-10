@@ -204,7 +204,7 @@ describe("an inbox item, in plain words", () => {
       title: "Fix it",
       detail: "Run failed: verification.json does not match the schema, so the check cannot count",
       since: new Date().toISOString(),
-      risk: { rank: 30, label: "Dispute" },
+      risk: { rank: 30, label: "Check that disagreed" },
     } as unknown as Parameters<typeof plainItem>[0]);
     expect(said.label).toBe("Did not finish");
     expect(said.detail).toMatch(/^The checker's answer came back in a form Control Rod could not read/);

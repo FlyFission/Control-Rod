@@ -1,0 +1,13 @@
+diff --git a/.github/workflows/pages.yml b/.github/workflows/pages.yml
+index 7757abe6..be33a42c 100644
+--- a/.github/workflows/pages.yml
++++ b/.github/workflows/pages.yml
+@@ -55,7 +55,7 @@ jobs:
+           # Read-only, used only to look up the newest release for the Download buttons.
+           GITHUB_TOKEN: ${{ github.token }}
+         run: node scripts/build-site.mjs
+-      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
++      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+         with:
+           path: site/dist
+ 

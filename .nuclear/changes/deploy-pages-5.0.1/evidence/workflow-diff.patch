@@ -1,0 +1,10 @@
+diff --git a/.github/workflows/pages.yml b/.github/workflows/pages.yml
+index 7757abe6..85b2419e 100644
+--- a/.github/workflows/pages.yml
++++ b/.github/workflows/pages.yml
+@@ -68,4 +68,4 @@ jobs:
+       url: ${{ steps.deployment.outputs.page_url }}
+     steps:
+       - id: deployment
+-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
++        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

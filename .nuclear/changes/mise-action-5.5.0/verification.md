@@ -1,12 +1,13 @@
 # Verification: mise-action v5.5.0 pin bump
 
-Evidence status: **open** for E-03 until the `pages` run on `main` finishes. **Pass** for E-01 and E-02, with the limits stated.
+Evidence status: **pass** for E-01, E-02 and E-03, with the limits stated. The Windows installer job failed twice before it passed (see E-01).
 
 | Evidence ID | Status | Claim and limit | Artifact |
 |---|---|---|---|
 | E-01 | pass | All 11 `ci` jobs succeeded on the head `ad79bee3` (run 48566153223, started by hand with `workflow_dispatch` because the head had no CI). GitHub-hosted runners only; the run is on the branch, not on a merge with `main`. | https://github.com/FlyFission/Control-Rod/actions/runs/48566153223 |
 | E-02 | pass | The diff of `.github/` against `main` holds only `mise-action` pin lines, each to `7e2b3c3d` (v5.5.0). | `evidence/workflow-diff.patch` |
-| E-03 | open | The `pages` workflow run that the merge starts on `main`. | Actions run list for `pages.yml` on `main` |
+| E-03 | pass | The `pages` run that the merge started on `main` (merge commit `91340065`) succeeded. | https://github.com/FlyFission/Control-Rod/actions/runs/48573415153 |
+| E-04 | pass | The workflows that `ci` does not cover ran on the pull request: `platforms` and `readme-shots` passed. `desktop-installers` passed on its third attempt: the Windows job failed first on a 5 s test timeout (`contract.test.ts`, the office worlds check), then on a 5 min `ETIMEDOUT` while running the installer silently, and passed on the rerun; the macOS, Linux and Arm jobs passed every time. Both failures are timeouts in steps that do not use the action, and the same pin had passed `desktop-installers` earlier on the original Dependabot head. This is a judgment, not a proof, that they were runner slowness. | https://github.com/FlyFission/Control-Rod/actions/runs/48567736203 |
 
 ## Evidence custody and coupling
 
@@ -15,12 +16,14 @@ Evidence status: **open** for E-03 until the `pages` run on `main` finishes. **P
 | E-01 | T-01 | yes | CI run 48566153223 | Dependabot | GitHub Actions | Recording agent | Not transformed | GitHub-hosted runners | GitHub | Recording agent | Self-check |
 | E-02 | T-02 | yes | evidence/workflow-diff.patch | Dependabot | git diff | Recording agent | Recording agent | Local toolchain | Packet and export | Recording agent | Self-check |
 | E-03 | T-03 | yes | `pages` run on `main` | Dependabot | GitHub Actions | Recording agent | Not transformed | GitHub-hosted runners | GitHub | Recording agent | Self-check |
+| E-04 | T-03 | yes | `desktop-installers` run 48567736203 | Dependabot | GitHub Actions | Recording agent | Not transformed | GitHub-hosted runners | GitHub | Recording agent | Self-check |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
 |---|---|---|---|---|---|---|---|
 | E-01 | separated: Dependabot authored the change | separated: CI runs on hosted runners | separated: deterministic CI jobs | separated: owner signs the merge | separated: GitHub-hosted runners | self-check | Green before merge; branch run, not a merge with main  [Ship limits](ship.md) |
 | E-02 | separated: Dependabot authored the change | coupled: one session | separated: git diff | separated: owner signs the merge | coupled: local machine | self-check | Diff only; does not verify upstream code  [Ship limits](ship.md) |
 | E-03 | separated: Dependabot authored the change | separated: runs on a hosted runner | separated: deterministic workflow | separated: owner signs the merge | separated: GitHub-hosted runners | self-check | Read after the merge; a red run means revert  [Ship limits](ship.md) |
+| E-04 | separated: Dependabot authored the change | separated: runs on hosted runners | separated: deterministic workflow, rerun twice | separated: owner signs the merge | separated: GitHub-hosted runners | self-check | Flaky timeouts judged unrelated to the pin; no independent confirmation  [Ship limits](ship.md) |
 
 No independent human review of the upstream action code was done; the pin is to the upstream release commit.
 

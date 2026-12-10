@@ -48,7 +48,10 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends postgresql-client-17
           /usr/lib/postgresql/17/bin/pg_dump --version
       - run: pnpm -r run typecheck
-      - run: pnpm -r run test
+      # --no-sort: pnpm otherwise runs packages in dependency levels, so the API tests (which depend on
+      # spec, a package with no tests) wait for every other suite, the web app's included, to finish.
+      # The contracts were built in an earlier step, so no test needs another package's test first.
+      - run: pnpm -r --no-sort --workspace-concurrency=5 run test
         env:
           CONTROLROD_TEST_PG_SERVER: bundled
           CONTROLROD_TEST_PG_BIN: /usr/lib/postgresql/17/bin

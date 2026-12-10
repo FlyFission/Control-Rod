@@ -509,9 +509,6 @@ html[data-state="scram"] img[src$="grok.svg"], html[data-state="scram"] img[src$
 .pwr .shimmer { animation: shimmer 2.8s ease-in-out infinite alternate; transform-origin: center; transform-box: fill-box; }
 @keyframes shimmer { from { opacity: .35; transform: scaleY(.96); } to { opacity: .75; transform: scaleY(1.04); } }
 .pwr .rodlet { fill: #9fb3c8; stroke: #e6eef7; stroke-width: .6; }
-.pwr .rcca { transform: translateY(calc(var(--light) * var(--travel))); transition: transform 1.6s cubic-bezier(.45,.05,.3,1); transition-delay: calc(var(--i) * 90ms); }
-.reactor-fig[data-mode="nuclear"] .rcca { transform: translateY(calc(var(--nuclear) * var(--travel))); }
-html[data-state="scram"] .pwr .rcca { transform: translateY(var(--travel)); transition: transform .45s cubic-bezier(.55,0,1,.45); transition-delay: 0s; }
 html[data-state="scram"] .pwr .crdm-lamp { fill: var(--trip); filter: drop-shadow(0 0 3px var(--trip)); }
 .reactor-controls { margin-top: 1.2rem; text-align: center; }
 .reactor-controls .mode { margin-top: 0; }

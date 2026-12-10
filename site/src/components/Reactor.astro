@@ -130,7 +130,7 @@ const nuclear = [0.74, 0.62, 0.8, 0.68, 0.78, 0.58, 0.7];
 
       <!-- Rod cluster control assemblies: drive rod, spider, rodlets -->
       {core7.map((_, i) => (
-        <g class="rcca" style={`--i:${i}; --light:${light[i]}; --nuclear:${nuclear[i]}; --travel:${travel}px`}>
+        <g class="rcca" data-light={light[i]} data-nuclear={nuclear[i]} data-travel={travel} transform={`translate(0 ${light[i] * travel})`}>
           <rect x={cx(i) - 2} y={spiderOut - 420} width="4" height="420" fill={`url(#${id}-steel)`} />
           <rect x={cx(i) - 6} y={spiderOut - 6} width="12" height="8" rx="2" fill="#c3d1e0" />
           <line x1={cx(i) - 15} x2={cx(i) + 15} y1={spiderOut} y2={spiderOut} stroke="#c3d1e0" stroke-width="3" />
@@ -169,18 +169,45 @@ const nuclear = [0.74, 0.62, 0.8, 0.68, 0.78, 0.58, 0.7];
 
 <script>
   // Each reactor on the page: the switch sets the rods, the readout follows, SCRAM drops them all.
-  const avg = (a: number[]) => a.reduce((s, x) => s + x, 0) / a.length;
+  // Rods move through the SVG transform attribute, tweened here, so every browser draws the same
+  // motion (Safari does not animate CSS transforms on these SVG groups reliably).
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
+  const drop = (t: number) => t * t;
   document.querySelectorAll<HTMLElement>(".reactor-fig").forEach((fig) => {
-    const rods = [...fig.querySelectorAll<SVGGElement>(".rcca")];
+    const rods = [...fig.querySelectorAll<SVGGElement>(".rcca")].map((el) => ({
+      el,
+      light: Number(el.dataset.light),
+      nuclear: Number(el.dataset.nuclear),
+      travel: Number(el.dataset.travel),
+      y: Number(el.dataset.light) * Number(el.dataset.travel),
+    }));
     const ins = fig.querySelector(".ins")!;
     const line = fig.querySelector<HTMLElement>(".readout-line")!;
+    let frame = 0;
     const update = () => {
       const scram = document.documentElement.dataset.state === "scram";
-      const mode = fig.dataset.mode as "light" | "nuclear";
-      const levels = rods.map((r) => (scram ? 1 : parseFloat(getComputedStyle(r).getPropertyValue(`--${mode}`))));
-      const a = avg(levels);
+      const mode = fig.dataset.mode === "nuclear" ? "nuclear" : "light";
+      const levels = rods.map((r) => (scram ? 1 : r[mode]));
+      const a = levels.reduce((s, x) => s + x, 0) / levels.length;
       fig.style.setProperty("--glow", String(Math.max(0.06, 1 - a * 1.05)));
       ins.textContent = scram ? "SCRAM: all rods in" : `Rods ${Math.round(a * 100)}% in`;
+      const from = rods.map((r) => r.y);
+      const to = rods.map((r, i) => levels[i] * r.travel);
+      const dur = scram ? 450 : 1400, stagger = scram ? 0 : 90;
+      cancelAnimationFrame(frame);
+      const start = performance.now();
+      const tick = (now: number) => {
+        let running = false;
+        rods.forEach((r, i) => {
+          const t = reduce ? 1 : Math.min(1, Math.max(0, (now - start - i * stagger) / dur));
+          if (t < 1) running = true;
+          r.y = from[i] + (to[i] - from[i]) * (scram ? drop(t) : ease(t));
+          r.el.setAttribute("transform", `translate(0 ${r.y.toFixed(2)})`);
+        });
+        if (running) frame = requestAnimationFrame(tick);
+      };
+      frame = requestAnimationFrame(tick);
     };
     fig.querySelectorAll<HTMLButtonElement>(".mode button").forEach((b) => b.addEventListener("click", () => {
       fig.dataset.mode = b.dataset.mode!;

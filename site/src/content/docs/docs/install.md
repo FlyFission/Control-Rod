@@ -38,13 +38,17 @@ You need at least one, and two from different companies so one can check the oth
 | --- | --- |
 | Claude Code | [claude.com/claude-code](https://claude.com/claude-code), then run `claude` once to sign in |
 | Codex | [OpenAI's Codex CLI](https://github.com/openai/codex), then run `codex` once to sign in |
-| Antigravity, Grok | Optional. Install and sign in, and Control Rod finds them. |
+| Antigravity, Grok, OpenCode | Optional. Install and sign in, and Control Rod finds them. |
 
 **Setup** in the app shows which agents it found and whether each is signed in.
 
-## 4. Make your passkey
+## 4. Type your name and start
 
-The first time you open Control Rod it asks you to make a passkey (Touch ID or a security key). That passkey is how you sign off on work. Nothing is sent anywhere: your data stays in `~/.controlrod` on your Mac.
+The first screen is **Set up Control Rod**. Type your name and press **Start**. There's no password, and passkeys are off by default. Your workspace data stays in `~/.controlrod` on your Mac.
+
+### Add a passkey when you want one
+
+A passkey (Touch ID or a security key) adds proof that it was you who said yes. Add one with `controlrod passkey add`. A few steps, such as sealing the record, refuse until you have one, and they say so.
 
 Passkeys work in your browser, not inside the app window. When a step needs yours, choose **Control Rod → Open in Browser** (`Cmd+Shift+O`) and do it there. It's the same Control Rod, just in Safari or Chrome.
 

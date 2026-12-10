@@ -9,7 +9,11 @@ Yes. Control Rod is open source under the Apache 2.0 license. You use your own a
 
 ## Does my code leave my Mac?
 
-Control Rod itself sends nothing to a cloud and has no telemetry. Your agents talk to their own companies the way they always do when you use them.
+Control Rod keeps its workspace data on your Mac and sends no telemetry. A few things do go out:
+
+- Your agents talk to their own companies, as they always do.
+- Update checks ask GitHub and the package registry whether there's something newer. `CONTROLROD_UPDATE_CHECK=0` turns them off.
+- If you turn on pull requests for accepted work, that work goes to GitHub.
 
 ## Do I need API keys?
 

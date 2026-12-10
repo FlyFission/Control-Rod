@@ -6,8 +6,8 @@ import { core7 } from "../lib/core7";
 const seats = [
   { name: "Claude Code", mark: "claude", status: "Builds · checks", on: true },
   { name: "Codex", mark: "codex", status: "Builds · checks", on: true },
-  { name: "Antigravity", mark: "agy", status: "Builds · checks", on: true },
-  { name: "Grok", mark: "grok", status: "Builds · checks", on: true },
+  { name: "Antigravity", mark: "agy", status: "Checks", on: true },
+  { name: "Grok", mark: "grok", status: "Checks", on: true },
   { name: "OpenCode", mark: "opencode", status: "Open models", on: true },
   { name: "Your model", mark: null, status: "Planned", on: false },
 ];
@@ -26,7 +26,7 @@ const cols = [
   { id: "build", name: "Building", tag: "AUTHOR" },
   { id: "check", name: "Checking, blind", tag: "CHECKER" },
   { id: "you", name: "Needs you", tag: "YOU" },
-  { id: "done", name: "Done", tag: "PR OPEN" },
+  { id: "done", name: "Accepted", tag: "DRAFT PR" },
 ];
 
 const b = facts.method.briefs;
@@ -49,7 +49,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
     <div class="wrap">
       <div class="hero-copy">
         {download.version
-          ? <a class="pill" href={download.page}><b>{download.version}</b>{download.name?.split(": ").slice(1).join(": ") || "Latest release"} is out</a>
+          ? <a class="pill" href={download.page}><b>{download.version}</b>Pre-alpha Mac app</a>
           : <p class="eyebrow">Free · Open source · For Mac</p>}
         <h1>Your coding agents, <span class="dim">at one table.</span></h1>
         <p class="lede">One agent builds. A different one checks. You step in only where you choose.</p>
@@ -63,9 +63,9 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
         </p>
       </div>
     </div>
-    <div class="scram" role="group" aria-label="Try the stop switch">
+    <div class="scram" role="group" aria-label="Try the stop switch (demo)">
       <span class="lamp" aria-hidden="true"></span>
-      <span class="scram-text" aria-live="polite">Normal. Agents are working.</span>
+      <span class="scram-text" aria-live="polite">Demo: agents are working.</span>
       <button type="button" aria-pressed="false">SCRAM</button>
     </div>
   </section>
@@ -81,9 +81,10 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
         <figure class="console">
           <div class="console-bar" aria-hidden="true">
             <span class="leds"><i></i><i></i><i></i></span>
-            <span>Board · live illustration</span>
-            <span class="rec"><span>Running</span></span>
+            <span>Sample board · drawing</span>
+            <span class="rec"><span>Moving</span></span>
           </div>
+          <p class="sr-only">A drawing of a board: cards are built by one agent, checked blind by an agent from another company, wait in amber when they need you, then are accepted and get a draft pull request.</p>
           <div class="board" id="board" aria-hidden="true">
             {cols.map((c) => (
               <div class={`col col-${c.id}`} data-col={c.id}>
@@ -114,7 +115,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
             <li class="you"><span class="bubble"><b>YOU</b><s>01</s></span><h3>Write the task</h3><p>One line is enough.</p></li>
             <li><span class="bubble"><b>AUT</b><s>02</s></span><h3>One agent builds</h3><p>In its own copy of your repo.</p></li>
             <li class="blind"><span class="bubble"><b>CHK</b><s>03</s></span><h3>Another checks, blind</h3><p>Sees the change and tests, not the author's reasoning.</p></li>
-            <li class="you"><span class="bubble"><b>YOU</b><s>04</s></span><h3>You accept, or a PR opens</h3><p>On every card, risky ones only, or none.</p></li>
+            <li class="you"><span class="bubble"><b>YOU</b><s>04</s></span><h3>Accepted, then a draft PR</h3><p>You sign, or your project's setting lets routine work through.</p></li>
           </ol>
           <div class="wall" aria-hidden="true"><span>Blind wall</span></div>
         </div>
@@ -140,34 +141,30 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
             </div>
           ))}
         </div>
-        <p class="small note">If an author is signed out, the next in line takes over and the card says so. Checkers never switch. Antigravity is macOS only today.</p>
+        <p class="small note">Today only Claude Code and Codex build inside your repo. Antigravity (macOS), Grok and OpenCode (macOS, Linux) check, and build outside a repo. If an author is signed out, the next eligible one takes over and the card says so. Checkers never switch.</p>
       </div>
     </section>
 
     <section class="area" aria-labelledby="why-title">
       <div class="wrap">
         <p class="tag"><b>Area 04</b> Annunciator</p>
-        <h2 id="why-title">Why a second agent.</h2>
+        <h2 id="why-title">Why one brief and a separate check.</h2>
+        <p class="plain">Published studies, not ours. Control Rod's own benchmark is built and has no results yet.</p>
         <div class="annun">
           <div class="tile lit">
             <div class="big">39%</div>
-            <p>lower performance, across 15 models, when instructions arrive piece by piece instead of as one brief.</p>
+            <p>average drop across 15 models and six tasks when instructions arrive piece by piece instead of as one brief.</p>
             <cite><a href="https://arxiv.org/abs/2505.06120">Laban et al., 2025</a></cite>
           </div>
           <div class="tile lit">
             <div class="big">2% <small>vs</small> 38%</div>
-            <p>GPT-4 graph coloring when it checked itself, against a sound outside checker.</p>
+            <p>GPT-4 solving graph coloring when it checked itself, against an exact outside checker.</p>
             <cite><a href="https://arxiv.org/abs/2402.08115">Stechly et al., 2024, Table 1</a></cite>
           </div>
           <div class="tile lit">
-            <div class="big">~½</div>
-            <p>of test-passing AI pull requests that maintainers would not have merged.</p>
+            <div class="big">About half</div>
+            <p>of the test-passing AI pull requests METR studied that maintainers would not have merged.</p>
             <cite><a href="https://metr.org/notes/2026-03-10-many-swe-bench-passing-prs-would-not-be-merged-into-main/">METR, 2026</a></cite>
-          </div>
-          <div class="tile dark">
-            <div class="big">—</div>
-            <p>Our own cross-vendor benchmark. Built, not run yet, so no result to show.</p>
-            <cite><a href={`${facts.repo}/blob/main/docs/status.md`}>What works today</a></cite>
           </div>
         </div>
       </div>
@@ -184,9 +181,10 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
             <button type="button" data-mode="nuclear" aria-pressed="false">Nuclear</button>
           </div>
           <p class="readout-line" aria-live="polite">
-            <span data-show="light">Brief: up to <b>{fmt(b.lightMax)}</b> tokens</span>
-            <span data-show="nuclear">Brief: <b>{fmt(b.nuclearMin)}–{fmt(b.nuclearMax)}</b> tokens</span>
+            <span data-show="light">Light brief: up to <b>{fmt(b.lightMax)}</b> tokens</span>
+            <span data-show="nuclear">Nuclear brief: <b>{fmt(b.nuclearMin)}–{fmt(b.nuclearMax)}</b> tokens</span>
           </p>
+          <p class="small">Measured on sample author briefs.</p>
           <div class="actions"><a class="btn btn-quiet" href={href("method/")}>Read the method</a></div>
         </div>
         <div class="reactor" id="reactor" data-mode="light" aria-hidden="true">
@@ -206,7 +204,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
         <p class="tag center"><b>Start-up</b> checklist</p>
         <h2 id="closing-title">Seat your council.</h2>
         <ol class="checklist" aria-label="Get started">
-          <li><span class="lamp" aria-hidden="true"></span><a href={download.primary}>Download the app</a></li>
+          <li><span class="lamp" aria-hidden="true"></span>Download the app</li>
           <li><span class="lamp" aria-hidden="true"></span><a href={href("docs/install/#3-sign-in-your-agents")}>Sign in your agents</a></li>
           <li><span class="lamp" aria-hidden="true"></span><a href={href("docs/first-card/")}>Add your first card</a></li>
         </ol>
@@ -222,6 +220,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
 
 <script>
   const root = document.documentElement;
+  root.classList.add("js");
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const scrammed = () => root.dataset.state === "scram";
 
@@ -233,7 +232,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
     root.dataset.state = trip ? "scram" : "normal";
     btn.setAttribute("aria-pressed", String(trip));
     btn.textContent = trip ? "RESTART" : "SCRAM";
-    text!.textContent = trip ? "SCRAM. Every agent stopped." : "Normal. Agents are working.";
+    text!.textContent = trip ? "Demo: SCRAM. Agents stopped." : "Demo: agents are working.";
   });
 
   // The process line down the page fills as you walk the plant.
@@ -243,9 +242,9 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
     const p = Math.min(1, Math.max(0, (innerHeight * 0.6 - r.top) / r.height));
     walk.style.setProperty("--fill", String(p));
   };
-  addEventListener("scroll", fill, { passive: true });
+  if (!reduce) addEventListener("scroll", fill, { passive: true });
   addEventListener("resize", fill);
-  fill();
+  if (reduce) walk.style.setProperty("--fill", "1"); else fill();
 
   // Areas light up once as they come into view.
   const io = new IntersectionObserver((es) => es.forEach((e) => {
@@ -269,7 +268,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
     const mark = col === "check" ? c.task.c : c.task.a;
     const img = c.el.querySelector("img")!;
     img.src = `${data.marks}${mark}.svg`;
-    c.el.querySelector("s")!.textContent = col === "build" ? "building" : col === "check" ? "checking" : col === "you" ? "needs your sign-off" : "PR opened";
+    c.el.querySelector("s")!.textContent = col === "build" ? "building" : col === "check" ? "checking" : col === "you" ? "needs your sign-off" : "accepted · draft PR";
     c.el.dataset.col = col;
     body(col).appendChild(c.el);
   };

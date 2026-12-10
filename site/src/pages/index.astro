@@ -4,20 +4,40 @@ import { download, facts, href } from "../lib/site";
 import { core7 } from "../lib/core7";
 
 const seats = [
-  { name: "Claude Code", mark: "claude", status: "Builds and checks", on: true },
-  { name: "Codex", mark: "codex", status: "Builds and checks", on: true },
-  { name: "Antigravity", mark: "agy", status: "Builds and checks", on: true },
-  { name: "Grok", mark: "grok", status: "Builds and checks", on: true },
-  { name: "OpenCode", mark: "opencode", status: "Builds on open models", on: true },
-  { name: "Your own model", mark: null, status: "Planned: local or hosted models you name", on: false },
+  { name: "Claude Code", mark: "claude", status: "Builds · checks", on: true },
+  { name: "Codex", mark: "codex", status: "Builds · checks", on: true },
+  { name: "Antigravity", mark: "agy", status: "Builds · checks", on: true },
+  { name: "Grok", mark: "grok", status: "Builds · checks", on: true },
+  { name: "OpenCode", mark: "opencode", status: "Open models", on: true },
+  { name: "Your model", mark: null, status: "Planned", on: false },
 ];
+
+// The drawn board: an illustration of how work moves, not a screenshot, so it never goes stale.
+// Each card has an author and a different checker.
+const tasks = [
+  { t: "Fix login redirect", a: "claude", c: "codex" },
+  { t: "Retry webhook on 429", a: "codex", c: "claude" },
+  { t: "Upgrade worker to Node 22", a: "agy", c: "codex" },
+  { t: "Cache search index", a: "grok", c: "claude" },
+  { t: "Rotate signing keys", a: "codex", c: "agy" },
+  { t: "Flaky checkout test", a: "claude", c: "grok" },
+];
+const cols = [
+  { id: "build", name: "Building", tag: "AUTHOR" },
+  { id: "check", name: "Checking, blind", tag: "CHECKER" },
+  { id: "you", name: "Needs you", tag: "YOU" },
+  { id: "done", name: "Done", tag: "PR OPEN" },
+];
+
+const b = facts.method.briefs;
+const fmt = (n: number) => n.toLocaleString("en-US");
 const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M16.37 12.6c-.02-2.2 1.8-3.27 1.88-3.32-1.03-1.5-2.62-1.7-3.18-1.73-1.35-.14-2.64.8-3.33.8-.69 0-1.74-.78-2.87-.76-1.47.02-2.83.86-3.59 2.18-1.54 2.66-.39 6.6 1.1 8.76.73 1.06 1.6 2.24 2.73 2.2 1.1-.05 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.07 2.65-2.13.84-1.22 1.18-2.41 1.2-2.47-.03-.01-2.3-.88-2.32-3.5zM14.2 6.12c.6-.73 1.01-1.75.9-2.76-.87.04-1.92.58-2.54 1.31-.56.64-1.05 1.67-.92 2.66.97.08 1.96-.49 2.56-1.21z"/></svg>`;
 ---
 <Page
   title="Control Rod: your coding agents, at one table"
   description="A free, open-source Mac app. Claude, Codex and other coding agents build and check each other's work, and you step in only where you choose."
 >
-  <section class="hero" data-state="normal" id="hero">
+  <section class="hero" id="hero">
     <div class="hero-art" aria-hidden="true">
       <div class="plant">
         <img class="base" src={href("shared/plant/base.webp")} alt="" width="2400" height="1500" fetchpriority="high" />
@@ -32,19 +52,14 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
           ? <a class="pill" href={download.page}><b>{download.version}</b>{download.name?.split(": ").slice(1).join(": ") || "Latest release"} is out</a>
           : <p class="eyebrow">Free · Open source · For Mac</p>}
         <h1>Your coding agents, <span class="dim">at one table.</span></h1>
-        <p class="lede">
-          Control Rod is a Mac app where Claude, Codex and other agents build and check each other's work. You step in only where you choose.
-        </p>
+        <p class="lede">One agent builds. A different one checks. You step in only where you choose.</p>
         <div class="actions">
-          <a class="btn btn-primary" href={download.primary}>
-            <Fragment set:html={apple} />
-            Download for Mac
-          </a>
+          <a class="btn btn-primary" href={download.primary}><Fragment set:html={apple} />Download for Mac</a>
           <a class="link" href={facts.repo}>View on GitHub</a>
         </div>
         <p class="under-cta">
-          Apple silicon. Intel Mac? <a href={download.intel}>Get that one</a>.{" "}
-          <a href={href("docs/install/")}>First open takes one extra step</a>.
+          Free, for Apple silicon. <a href={download.intel}>Intel Mac</a> ·{" "}
+          <a href={href("docs/install/")}>First open takes one extra step</a>
         </p>
       </div>
     </div>
@@ -55,148 +70,232 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
     </div>
   </section>
 
-  <section class="peek" aria-labelledby="board-title">
-    <div class="wrap">
-      <figure class="shot">
-        <div class="frame">
-          <img src={href("shared/app/board.png")} width="1440" height="900" fetchpriority="high"
-            alt="The Control Rod board with sample cards moving from Ready through Agent working, Being checked and Ready to accept. Cards waiting on you are amber." />
-        </div>
-        <figcaption class="caption"><span id="board-title">The board, shown with sample data. Cards move on their own; amber means it needs you.</span> <a class="link" href={href("docs/first-card/")}>Run your first card</a></figcaption>
-      </figure>
-    </div>
-  </section>
+  <div class="walk" id="walk">
+    <div class="spine" aria-hidden="true"><i></i></div>
 
-  <section class="section" aria-labelledby="loop-title">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">How a card moves</p>
-        <h2 id="loop-title">No agent grades its own homework.</h2>
-        <p class="plain">One agent builds. A different one checks. You decide where you come in.</p>
-      </div>
-      <div class="loop">
-        <div class="track" aria-hidden="true"></div>
-        <ol>
-          <li class="you">
-            <h3>You write the task</h3>
-            <p>One line on the board is enough. Control Rod turns it into a clear plan first.</p>
-            <span class="who">You</span>
-          </li>
-          <li>
-            <h3>One agent builds it</h3>
-            <p>It works in its own copy of your repo and writes the smallest change that does the whole job.</p>
-            <span class="who">Author seat</span>
-          </li>
-          <li>
-            <h3>Another agent checks it</h3>
-            <p>It sees the change and the test results, not the author's reasoning, so it can't be talked into a pass.</p>
-            <span class="who">Checker seat</span>
-          </li>
-          <li class="you">
-            <h3>You accept, or it opens a PR</h3>
-            <p>Sign off on every card, only on risky ones, or let routine work become a draft pull request on its own.</p>
-            <span class="who">You, if you choose</span>
-          </li>
-        </ol>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" aria-labelledby="seats-title">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">The council</p>
-        <h2 id="seats-title">Bring the agents you already pay for.</h2>
-        <p class="plain">Control Rod drives the signed-in command-line tools on your Mac. No API keys, no cloud account, no markup.</p>
-      </div>
-      <div class="seats">
-        {seats.map((s) => (
-          <div class="seat">
-            {s.mark
-              ? <img src={href(`shared/agent-marks/${s.mark}.svg`)} alt="" width="40" height="40" style="filter: invert(1) brightness(.85)" />
-              : <span class="glyph" aria-hidden="true">+</span>}
-            <b>{s.name}</b>
-            <span class={s.on ? "on" : ""}>{s.status}</span>
+    <section class="area" aria-labelledby="board-title">
+      <div class="wrap">
+        <p class="tag"><b>Area 01</b> Control room</p>
+        <h2 id="board-title">Work moves on its own.</h2>
+        <p class="plain">Amber means it needs you. Everything else keeps going.</p>
+        <figure class="console">
+          <div class="console-bar" aria-hidden="true">
+            <span class="leds"><i></i><i></i><i></i></span>
+            <span>Board · live illustration</span>
+            <span class="rec"><span>Running</span></span>
           </div>
-        ))}
+          <div class="board" id="board" aria-hidden="true">
+            {cols.map((c) => (
+              <div class={`col col-${c.id}`} data-col={c.id}>
+                <div class="col-head"><span>{c.name}</span><em>{c.tag}</em></div>
+                <div class="col-body"></div>
+              </div>
+            ))}
+            <template id="card-tpl">
+              <div class="card"><span class="t"></span><span class="who"><img alt="" width="16" height="16" /><s></s></span></div>
+            </template>
+          </div>
+          <figcaption class="caption">
+            <span>A drawing of how cards move, not a screenshot.</span>
+            <span>Real screens, shown with sample data: <a class="link" href={`${facts.repo}#readme`}>watch the tour</a></span>
+          </figcaption>
+        </figure>
+        <script is:inline type="application/json" id="board-data" set:html={JSON.stringify({ tasks, marks: href("shared/agent-marks/") })}></script>
       </div>
-      <p class="small note">Antigravity runs on macOS only today, Grok and OpenCode on macOS and Linux. If an author agent is signed out, the next one in your lineup takes over and the card says so. Checkers never switch.</p>
-    </div>
-  </section>
+    </section>
 
-  <section class="section" aria-labelledby="why-title">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">Why a second agent</p>
-        <h2 id="why-title">What the research says.</h2>
-        <p class="plain">Each figure below comes straight from a published paper.</p>
-      </div>
-      <div class="readouts">
-        <div class="readout">
-          <div class="big">39%<small>lower</small></div>
-          <p>Average drop in performance across 15 models when the same instructions arrive piece by piece instead of in one complete brief.</p>
-          <cite><a href="https://arxiv.org/abs/2505.06120">Laban et al., 2025</a></cite>
-        </div>
-        <div class="readout">
-          <div class="big">2%<small>vs 38%</small></div>
-          <p>GPT-4 on graph coloring when it checked its own answers, against a sound outside checker. Alone it solved 16%.</p>
-          <cite><a href="https://arxiv.org/abs/2402.08115">Stechly et al., 2024, Table 1</a></cite>
-        </div>
-        <div class="readout">
-          <div class="big">~½</div>
-          <p>Share of test-passing AI pull requests that maintainers of scikit-learn, Sphinx and pytest would not have merged.</p>
-          <cite><a href="https://metr.org/notes/2026-03-10-many-swe-bench-passing-prs-would-not-be-merged-into-main/">METR, 2026</a></cite>
+    <section class="area" aria-labelledby="loop-title">
+      <div class="wrap">
+        <p class="tag"><b>Area 02</b> Process line</p>
+        <h2 id="loop-title">No agent grades its own homework.</h2>
+        <div class="pid">
+          <div class="pipe" aria-hidden="true"><i></i><i></i><i></i></div>
+          <ol>
+            <li class="you"><span class="bubble"><b>YOU</b><s>01</s></span><h3>Write the task</h3><p>One line is enough.</p></li>
+            <li><span class="bubble"><b>AUT</b><s>02</s></span><h3>One agent builds</h3><p>In its own copy of your repo.</p></li>
+            <li class="blind"><span class="bubble"><b>CHK</b><s>03</s></span><h3>Another checks, blind</h3><p>Sees the change and tests, not the author's reasoning.</p></li>
+            <li class="you"><span class="bubble"><b>YOU</b><s>04</s></span><h3>You accept, or a PR opens</h3><p>On every card, risky ones only, or none.</p></li>
+          </ol>
+          <div class="wall" aria-hidden="true"><span>Blind wall</span></div>
         </div>
       </div>
-      <p class="small note">None of these papers measures one vendor's coding agent checking another's. Control Rod ships an open benchmark to measure that; it has not been run yet, so there are no results to report.</p>
-    </div>
-  </section>
+    </section>
 
-  <section class="section" aria-labelledby="method-title">
-    <div class="wrap split">
-      <div>
-        <p class="eyebrow">The method</p>
-        <h2 id="method-title">Built on nuclear-grade context engineering.</h2>
-        <p class="plain">
-          Seven habits borrowed from how nuclear plants handle risk, written for AI agents. Light by default. Turn on Nuclear for work that matters.
-        </p>
-        <div class="actions"><a class="btn btn-quiet" href={href("method/")}>Read the method</a></div>
+    <section class="area" aria-labelledby="seats-title">
+      <div class="wrap">
+        <p class="tag"><b>Area 03</b> The council</p>
+        <h2 id="seats-title">Bring the agents you already pay for.</h2>
+        <p class="plain">It drives the signed-in tools on your Mac. No API keys, no cloud account.</p>
+        <div class="desk">
+          {seats.map((s) => (
+            <div class={`station${s.on ? "" : " off"}`}>
+              <div class="screen">
+                {s.mark
+                  ? <img src={href(`shared/agent-marks/${s.mark}.svg`)} alt="" width="44" height="44" />
+                  : <span class="glyph" aria-hidden="true">+</span>}
+              </div>
+              <span class="lamp" aria-hidden="true"></span>
+              <b class="plate">{s.name}</b>
+              <span class="role">{s.status}</span>
+            </div>
+          ))}
+        </div>
+        <p class="small note">If an author is signed out, the next in line takes over and the card says so. Checkers never switch. Antigravity is macOS only today.</p>
       </div>
-      <div class="rods" aria-hidden="true">
-        {core7.map((c, i) => (
-          <div class="rod"><div class="rod-well"><i style={`height:${[88, 72, 94, 66, 80, 58, 76][i % 7]}%; animation-delay:${i * 90}ms`}></i></div><span>{c.short}</span></div>
-        ))}
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="closing" aria-labelledby="closing-title">
-    <div class="wrap">
-      <h2 id="closing-title">Seat your council.</h2>
-      <p class="lede">Free and open source. Runs on your Mac, with the agents you already have.</p>
-      <div class="actions">
-        <a class="btn btn-primary" href={download.primary}><Fragment set:html={apple} />Download for Mac</a>
-        <a class="btn btn-quiet" href={facts.repo}>Star on GitHub</a>
+    <section class="area" aria-labelledby="why-title">
+      <div class="wrap">
+        <p class="tag"><b>Area 04</b> Annunciator</p>
+        <h2 id="why-title">Why a second agent.</h2>
+        <div class="annun">
+          <div class="tile lit">
+            <div class="big">39%</div>
+            <p>lower performance, across 15 models, when instructions arrive piece by piece instead of as one brief.</p>
+            <cite><a href="https://arxiv.org/abs/2505.06120">Laban et al., 2025</a></cite>
+          </div>
+          <div class="tile lit">
+            <div class="big">2% <small>vs</small> 38%</div>
+            <p>GPT-4 graph coloring when it checked itself, against a sound outside checker.</p>
+            <cite><a href="https://arxiv.org/abs/2402.08115">Stechly et al., 2024, Table 1</a></cite>
+          </div>
+          <div class="tile lit">
+            <div class="big">~½</div>
+            <p>of test-passing AI pull requests that maintainers would not have merged.</p>
+            <cite><a href="https://metr.org/notes/2026-03-10-many-swe-bench-passing-prs-would-not-be-merged-into-main/">METR, 2026</a></cite>
+          </div>
+          <div class="tile dark">
+            <div class="big">—</div>
+            <p>Our own cross-vendor benchmark. Built, not run yet, so no result to show.</p>
+            <cite><a href={`${facts.repo}/blob/main/docs/status.md`}>What works today</a></cite>
+          </div>
+        </div>
       </div>
-      <ol class="steps" aria-label="Get started">
-        <li>Download the app</li>
-        <li><a href={href("docs/install/#3-sign-in-your-agents")}>Sign in your agents</a></li>
-        <li><a href={href("docs/first-card/")}>Add your first card</a></li>
-      </ol>
-      <p class="under-cta">Apache 2.0, no account, no telemetry. Pre-alpha: <a href={`${facts.repo}/blob/main/docs/status.md`}>see what works today</a>.</p>
-    </div>
-  </section>
+    </section>
+
+    <section class="area" aria-labelledby="method-title">
+      <div class="wrap split">
+        <div>
+          <p class="tag"><b>Area 05</b> The core</p>
+          <h2 id="method-title">Nuclear-grade context engineering.</h2>
+          <p class="plain">Seven habits from how nuclear plants handle risk, written for agents. Light by default. Nuclear when it matters.</p>
+          <div class="mode" role="group" aria-label="Context mode">
+            <button type="button" data-mode="light" aria-pressed="true">Light</button>
+            <button type="button" data-mode="nuclear" aria-pressed="false">Nuclear</button>
+          </div>
+          <p class="readout-line" aria-live="polite">
+            <span data-show="light">Brief: up to <b>{fmt(b.lightMax)}</b> tokens</span>
+            <span data-show="nuclear">Brief: <b>{fmt(b.nuclearMin)}–{fmt(b.nuclearMax)}</b> tokens</span>
+          </p>
+          <div class="actions"><a class="btn btn-quiet" href={href("method/")}>Read the method</a></div>
+        </div>
+        <div class="reactor" id="reactor" data-mode="light" aria-hidden="true">
+          <div class="fuel">{Array.from({ length: 48 }).map(() => <i></i>)}</div>
+          <div class="rods">
+            {core7.map((c, i) => (
+              <div class="rod" style={`--i:${i}`}><div class="shaft"><i></i></div><span>{c.short}</span></div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="closing" aria-labelledby="closing-title">
+      <div class="closing-art" aria-hidden="true"><img src={href("shared/plant/base-1440.webp")} alt="" width="1440" height="900" loading="lazy" /></div>
+      <div class="wrap">
+        <p class="tag center"><b>Start-up</b> checklist</p>
+        <h2 id="closing-title">Seat your council.</h2>
+        <ol class="checklist" aria-label="Get started">
+          <li><span class="lamp" aria-hidden="true"></span><a href={download.primary}>Download the app</a></li>
+          <li><span class="lamp" aria-hidden="true"></span><a href={href("docs/install/#3-sign-in-your-agents")}>Sign in your agents</a></li>
+          <li><span class="lamp" aria-hidden="true"></span><a href={href("docs/first-card/")}>Add your first card</a></li>
+        </ol>
+        <div class="actions">
+          <a class="btn btn-primary" href={download.primary}><Fragment set:html={apple} />Download for Mac</a>
+          <a class="btn btn-quiet" href={facts.repo}>Star on GitHub</a>
+        </div>
+        <p class="under-cta">Apache 2.0. No account, no telemetry. Pre-alpha: <a href={`${facts.repo}/blob/main/docs/status.md`}>see what works today</a>.</p>
+      </div>
+    </section>
+  </div>
 </Page>
 
 <script>
-  const hero = document.getElementById("hero");
-  const btn = hero?.querySelector<HTMLButtonElement>(".scram button");
-  const text = hero?.querySelector(".scram-text");
+  const root = document.documentElement;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const scrammed = () => root.dataset.state === "scram";
+
+  // SCRAM: the hero switch trips the whole page, as the real one stops every agent.
+  const btn = document.querySelector<HTMLButtonElement>(".scram button");
+  const text = document.querySelector(".scram-text");
   btn?.addEventListener("click", () => {
-    const tripped = hero!.dataset.state !== "scram";
-    hero!.dataset.state = tripped ? "scram" : "normal";
-    btn.setAttribute("aria-pressed", String(tripped));
-    btn.textContent = tripped ? "RESTART" : "SCRAM";
-    text!.textContent = tripped ? "SCRAM. Every agent stopped." : "Normal. Agents are working.";
+    const trip = !scrammed();
+    root.dataset.state = trip ? "scram" : "normal";
+    btn.setAttribute("aria-pressed", String(trip));
+    btn.textContent = trip ? "RESTART" : "SCRAM";
+    text!.textContent = trip ? "SCRAM. Every agent stopped." : "Normal. Agents are working.";
   });
+
+  // The process line down the page fills as you walk the plant.
+  const walk = document.getElementById("walk")!;
+  const fill = () => {
+    const r = walk.getBoundingClientRect();
+    const p = Math.min(1, Math.max(0, (innerHeight * 0.6 - r.top) / r.height));
+    walk.style.setProperty("--fill", String(p));
+  };
+  addEventListener("scroll", fill, { passive: true });
+  addEventListener("resize", fill);
+  fill();
+
+  // Areas light up once as they come into view.
+  const io = new IntersectionObserver((es) => es.forEach((e) => {
+    if (e.isIntersecting) { e.target.classList.add("on"); io.unobserve(e.target); }
+  }), { threshold: 0.25 });
+  document.querySelectorAll(".area, .closing").forEach((el) => io.observe(el));
+
+  // The drawn board: cards step build → check → (sometimes) you → done.
+  const data = JSON.parse(document.getElementById("board-data")!.textContent!);
+  const tpl = document.getElementById("card-tpl") as HTMLTemplateElement;
+  const body = (c: string) => document.querySelector(`[data-col="${c}"] .col-body`)!;
+  type Card = { el: HTMLElement; stage: number; task: any; needsYou: boolean };
+  const flow = ["build", "check", "you", "done"];
+  const cards: Card[] = data.tasks.map((task: any, i: number) => {
+    const el = (tpl.content.firstElementChild!.cloneNode(true)) as HTMLElement;
+    el.querySelector(".t")!.textContent = task.t;
+    return { el, stage: [0, 0, 1, 1, 2, 3][i], task, needsYou: i % 3 === 1 };
+  });
+  const paint = (c: Card) => {
+    const col = flow[c.stage];
+    const mark = col === "check" ? c.task.c : c.task.a;
+    const img = c.el.querySelector("img")!;
+    img.src = `${data.marks}${mark}.svg`;
+    c.el.querySelector("s")!.textContent = col === "build" ? "building" : col === "check" ? "checking" : col === "you" ? "needs your sign-off" : "PR opened";
+    c.el.dataset.col = col;
+    body(col).appendChild(c.el);
+  };
+  cards.forEach(paint);
+  let k = 0;
+  const step = () => {
+    if (scrammed() || document.hidden) return;
+    const c = cards[k++ % cards.length];
+    c.el.classList.remove("moved");
+    if (c.stage === 3) { c.stage = 0; c.needsYou = !c.needsYou; }
+    else if (c.stage === 1 && !c.needsYou) c.stage = 3;
+    else c.stage += 1;
+    paint(c);
+    void c.el.offsetWidth;
+    c.el.classList.add("moved");
+  };
+  if (!reduce) setInterval(step, 1500);
+
+  // Light / Nuclear: Nuclear drives every rod in and shows the measured brief size.
+  const reactor = document.getElementById("reactor")!;
+  const line = document.querySelector(".readout-line") as HTMLElement;
+  document.querySelectorAll<HTMLButtonElement>(".mode button").forEach((b) => b.addEventListener("click", () => {
+    const m = b.dataset.mode!;
+    reactor.dataset.mode = m;
+    line.dataset.mode = m;
+    document.querySelectorAll(".mode button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  }));
+  line.dataset.mode = "light";
 </script>

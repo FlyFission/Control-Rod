@@ -7,6 +7,7 @@ import type { EngineeringMode } from "../../lib/mode.js";
 import { useOpenNewWork } from "../../lib/newWork.js";
 import { useActiveProject } from "../../lib/projects.js";
 import { CLI_ECOSYSTEMS } from "../../lib/runtimes.js";
+import { useAgentNow } from "../../lib/agentNow.js";
 import { useActionLock } from "../../lib/scramLock.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { OPEN_MODAL, singleKeysOn } from "../../lib/singleKeys.js";
@@ -136,6 +137,8 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
   const saved = loadWorkDefaults(mode);
   const author = repo?.project_id && repo.author ? repo.author : saved.author.ecosystem;
   const checker = repo?.project_id && repo.checker ? repo.checker : saved.checker.ecosystem;
+  // Said beside the pick when the chosen agent can't take new work now, so the line never promises what dispatch won't do.
+  const agentNow = useAgentNow();
 
   function refresh() {
     void qc.invalidateQueries({ queryKey: ["captures"] });
@@ -339,6 +342,12 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
       </form>
       <p className="bd-prompt-line small muted">
         <span>{`${agentName(author)} → checked by ${agentName(checker)}`}</span>
+        {(agentNow(author, "author") ?? agentNow(checker, "checker")) && (
+          <span className="bd-prompt-now" role="status">
+            {" · "}
+            {agentNow(author, "author") ?? agentNow(checker, "checker")}
+          </span>
+        )}
         <WorkflowInForceNote projectId={repo?.project_id} />
         {openNewWork && (
           <>

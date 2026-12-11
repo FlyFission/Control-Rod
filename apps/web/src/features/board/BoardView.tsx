@@ -1,4 +1,5 @@
 import { useOpenNewWork } from "../../lib/newWork.js";
+import { useAgentNow } from "../../lib/agentNow.js";
 import { CLI_ECOSYSTEMS, runnableHere, unavailableNote } from "../../lib/runtimes.js";
 import { selfCheck } from "../../lib/selfCheck.js";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -539,6 +540,8 @@ export function BoardView() {
   const runtimesQuery = useQuery({ queryKey: ["runtimes"], queryFn: api.runtimes, enabled: activeProject !== null });
   const draftingAgent = activeProject ? (activeProject.laneAgents?.drafting ?? activeProject.author.ecosystem) : undefined;
   const checkAgent = activeProject ? (activeProject.laneAgents?.["agent-check"] ?? activeProject.checker.ecosystem) : undefined;
+  // Said under the column pick when that agent can't take new work now (used up or not ready).
+  const agentNow = useAgentNow();
   const ownCheck = selfCheck(
     draftingAgent,
     checkAgent,
@@ -643,6 +646,12 @@ export function BoardView() {
                 </>
               ) : null}
             </p>
+          )}
+          {c.id === "drafting" && draftingAgent && agentNow(draftingAgent, "author") && (
+            <p className="bd-col-note small" role="note">{agentNow(draftingAgent, "author")}</p>
+          )}
+          {c.id === "agent-check" && checkAgent && agentNow(checkAgent, "checker") && (
+            <p className="bd-col-note small" role="note">{agentNow(checkAgent, "checker")}</p>
           )}
           {laneSkills.length > 0 && (
             <details className="bd-col-skills-wrap" aria-label={`Wired PRO skills for ${copy.boardColumns[c.id]}`}>

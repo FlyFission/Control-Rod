@@ -20,5 +20,6 @@ describe("agent swaps in plain words", () => {
     const view = { runs: [], package: { status: "in-work" }, author_switch: { from: "codex", to: "claude", why: "needs an update" } } as unknown as PackageView;
     expect(cardFactsOf(view, 0)?.swap).toEqual({ text: "Claude Code wrote this because Codex needs an update." });
     expect(cardFactsOf({ runs: [], package: { status: "in-work" } } as unknown as PackageView, 0)?.swap).toBeUndefined();
+    expect(cardFactsOf(view, 0)?.standIns).toEqual({ author: { from: "codex", to: "claude" } });
   });
 });

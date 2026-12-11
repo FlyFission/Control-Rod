@@ -50,6 +50,9 @@ import type { GithubIssue, IssueImport, LocalRepo, PromptRequest, PromptResult, 
   FreezeResult,
   RemoveWorktreeRequest,
   RemoveWorktreeResult,
+  LiveGovernanceMatrix,
+  OversightHealth,
+  PackageAibomDocument,
 } from "./types.js";
 
 export type {
@@ -104,6 +107,9 @@ export interface CardTerminalView {
   folder: string;
   running: boolean;
   exit_code: number | null;
+  /** Its size now (servers before the screen snapshot leave these out). */
+  cols?: number;
+  rows?: number;
 }
 
 export class ApiError extends Error {
@@ -419,6 +425,9 @@ export const api = {
   recordsHead: () => call<{ head: ChainHead | null }>("GET", "/records/head"),
   personVerifications: (id: string) => call<PersonVerificationEntry[]>("GET", `/packages/${enc(id)}/person-verifications`),
   packageProof: (id: string) => call<PackageProof>("GET", `/packages/${enc(id)}/proof`),
+  packageAibom: (packageId: string) => call<PackageAibomDocument>("GET", `/packages/${enc(packageId)}/aibom`),
+  governanceMatrix: () => call<LiveGovernanceMatrix>("GET", "/governance/matrix"),
+  governanceOversight: () => call<OversightHealth>("GET", "/governance/oversight"),
   recordsExport: (from: string, to: string) => call<WindowExport>("GET", `/records/export?from=${enc(from)}&to=${enc(to)}`),
   repos: (workspaceRoot?: string) =>
     call<ReposResponse>(
@@ -437,11 +446,8 @@ export const api = {
   /** The card terminal (a live shell in the card's own folder): opens it, or returns the one already running. */
   /** Whether the card has a folder a terminal can open in, and the person's terminal there. */
   terminalFor: (packageId: string) => call<{ folder: string | null; terminal: CardTerminalView | null; reason?: string }>("GET", `/packages/${enc(packageId)}/terminal`),
-  openTerminal: (packageId: string, size: { cols: number; rows: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
-  terminalInput: (id: string, data: string) => call<void>("POST", `/terminals/${enc(id)}/input`, { data }),
-  terminalResize: (id: string, size: { cols: number; rows: number }) => call<void>("POST", `/terminals/${enc(id)}/resize`, size),
+  openTerminal: (packageId: string, size: { cols?: number; rows?: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
   closeTerminal: (id: string) => call<void>("DELETE", `/terminals/${enc(id)}`),
-  terminalStreamUrl: (id: string) => url(`/terminals/${enc(id)}/stream`),
   terminalStatus: (id: string) => call<CardTerminalStatus>("GET", `/terminals/${enc(id)}/status`),
   streamUrl: (after?: string) => url(after ? `/events/stream?after=${encodeURIComponent(after)}` : "/events/stream"),
 };

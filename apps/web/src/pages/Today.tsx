@@ -71,7 +71,8 @@ export function Today() {
               )}
               <dl className="readouts">
                 <Readout label="Waiting on you" value={b.needs} tone={b.needs ? "needs" : undefined} />
-                <Readout label="Agents working" value={b.working} />
+                {!(b.queued && b.working === 0) && <Readout label="Agents working" value={b.working} />}
+                {!!b.queued && <Readout label="Queued" value={b.queued} />}
                 <Readout label="Stuck" value={b.stuck} tone={b.stuck ? "trip" : undefined} />
               </dl>
               {(floorQuery.isError || inboxQuery.isError) && (

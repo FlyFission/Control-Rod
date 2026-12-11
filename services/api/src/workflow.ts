@@ -251,6 +251,50 @@ function readBasePack(dir: string, id: (typeof BASE_PACKS)[number], extra: Set<s
   return { id, name: String(w.name ?? id), commits: { [id]: typeof m.commit === "string" ? m.commit : "unknown" }, stages, skills };
 }
 
+/** Add-on packs: pinned upstream skills with no stage map, placed on any workflow's stages in the editor. */
+export const ADDON_PACKS = ["agent-skills", "cloudflare-security"] as const;
+export type AddonPackId = (typeof ADDON_PACKS)[number];
+
+export interface AddonPack {
+  id: AddonPackId;
+  commit: string;
+  upstream: string | null;
+  license: string | null;
+  skills: Record<string, { name: string; bytes: Buffer }[]>;
+}
+
+/**
+ * Reads one add-on pack the way base packs are read: the manifest against lock.json, every file a
+ * skill lists against the manifest's digest and inside the pack. Null when it is not installed.
+ */
+export function loadAddonPack(dir: string, id: AddonPackId): AddonPack | null {
+  const label = `add-on pack ${id}`;
+  const pdir = join(dir, id);
+  if (!existsSync(join(pdir, "manifest.json"))) return null;
+  const lock = readLock(dir);
+  const root = realpathSync(pdir);
+  const m = readJson(pdir, root, "manifest.json", label, lock);
+  if (!m.files || typeof m.files !== "object" || Array.isArray(m.files)) throw new Error(`${label}: manifest has no file digests`);
+  if (!m.skills || typeof m.skills !== "object" || Array.isArray(m.skills)) throw new Error(`${label}: manifest has no skills`);
+  const skills: AddonPack["skills"] = {};
+  for (const [skill, listed] of Object.entries(m.skills as Json).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (!NAME.test(skill)) throw new Error(`${label}: bad skill name ${skill}`);
+    if (!Array.isArray(listed) || listed.length === 0) throw new Error(`${label}: skill ${skill} lists no files`);
+    const base = `reference/${skill}/`;
+    skills[skill] = [...listed].sort().map((rel) => {
+      if (typeof rel !== "string" || !rel.startsWith(base) || rel.length === base.length) throw new Error(`${label}: ${String(rel)} is not under ${base}`);
+      return { name: rel.slice(base.length), bytes: verified(pdir, root, m.files, rel, label) };
+    });
+  }
+  return {
+    id,
+    commit: typeof m.commit === "string" ? m.commit : "unknown",
+    upstream: typeof m.upstream === "string" ? m.upstream : null,
+    license: typeof m.license === "string" ? m.license : null,
+    skills,
+  };
+}
+
 /**
  * Reads packs/workflows (or another directory laid out the same way). With `only`, reads just what
  * that workflow needs, so a damaged pack stops its own runs and no others. A pack that is not

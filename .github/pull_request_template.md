@@ -1,6 +1,6 @@
 ## Change record
 
-`.nuclear/changes/<slug>/` (or "administrative: the commit message is the record")
+`.nuclear/changes/<slug>/`, or "none: not an approval or trust change (AGENTS.md rule 1)"
 
 ## What changed and why
 

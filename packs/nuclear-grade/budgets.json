@@ -15,7 +15,7 @@
     },
     {
       "path": "services/api/src/brief.ts",
-      "sha256": "70ddbe9bdbcca01e9bffa3a154beb2e6d850d7caebb4859f23eddf0e1064e25e"
+      "sha256": "3547ecc8bdfa7b91d5ee02e27ff8b76214bcc343ee43f16854337c15efba0fc4"
     },
     {
       "path": "services/api/src/context-profile.ts",
@@ -34,7 +34,7 @@
       "sha256": "7a9a1ced17dcb7af5c834dac471db423ac0ee3ceceae82ec507a0e911050e3cf"
     }
   ],
-  "inputs_sha256": "2dc2e73ac2cd87768245fc4d62e08a0d176886eabc8357b08adfc90d9c7e80b6",
+  "inputs_sha256": "6895da57786ec23014b825f4268fb619d9073c3dc6e5b5ac9d7bbbfdbc8b48bd",
   "briefs": [
     {
       "fixture": "general-service-quick",
@@ -48,12 +48,12 @@
       "locked_nuclear": false,
       "clusters": [],
       "light": {
-        "tokens": 784,
-        "budget": 784
+        "tokens": 938,
+        "budget": 938
       },
       "nuclear": {
-        "tokens": 3632,
-        "budget": 3632
+        "tokens": 3786,
+        "budget": 3786
       }
     },
     {
@@ -70,12 +70,12 @@
         "configuration-management"
       ],
       "light": {
-        "tokens": 783,
-        "budget": 783
+        "tokens": 937,
+        "budget": 937
       },
       "nuclear": {
-        "tokens": 6122,
-        "budget": 6122
+        "tokens": 6276,
+        "budget": 6276
       }
     },
     {
@@ -93,12 +93,12 @@
         "review-panel"
       ],
       "light": {
-        "tokens": 784,
-        "budget": 784
+        "tokens": 938,
+        "budget": 938
       },
       "nuclear": {
-        "tokens": 6698,
-        "budget": 6698
+        "tokens": 6852,
+        "budget": 6852
       }
     },
     {
@@ -120,12 +120,12 @@
         "agent-authority"
       ],
       "light": {
-        "tokens": 784,
-        "budget": 784
+        "tokens": 938,
+        "budget": 938
       },
       "nuclear": {
-        "tokens": 6798,
-        "budget": 6798
+        "tokens": 6952,
+        "budget": 6952
       }
     }
   ]

@@ -7,6 +7,10 @@ A package runs one workflow: the plain playbook (no pack), or one of these. A wo
 | `superpowers/` | Jesse Vincent | https://github.com/obra/superpowers | MIT (`superpowers/LICENSE`) |
 | `pocock/` | Matt Pocock | https://github.com/mattpocock/skills | MIT (`pocock/LICENSE`) |
 | `pocock-superpowers/` | the hybrid of the two | references the two packs; holds no copies | as above |
+| `agent-skills/` (add-on) | Addy Osmani | https://github.com/addyosmani/agent-skills | MIT (`agent-skills/LICENSE`) |
+| `cloudflare-security/` (add-on) | Cloudflare | https://github.com/cloudflare/security-audit-skill | MIT (`cloudflare-security/LICENSE`) |
+
+Add-on packs (`"addon": true` in `pins.json`) have no stage map and are not workflows. The editor offers them as lanes beside the workflows; a person drags their skills onto any workflow's stages, and a run ships the files of the skills its stage names, checked against the manifest like any pack.
 
 ## Skill conflicts
 

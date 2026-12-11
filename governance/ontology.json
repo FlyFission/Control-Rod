@@ -1,0 +1,1045 @@
+{
+  "$schema": "./schema.json",
+  "id": "crgo",
+  "name": "Control Rod Governance Ontology (CRGO)",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "as_of": "2026-12-10",
+  "compliance_disclaimer": "Control Rod is not a quality assurance program and is not certified, qualified, or compliant with any standard. This ontology makes no compliance claim and offers no guarantee. Each entry records where an engineering team or assessor looks for evidence, what Control Rod does on main today, and what remains missing, provider-inherited, or owned by your organization.",
+  "status_taxonomy": {
+    "evidenced-runtime": {
+      "label": "Evidenced in runtime",
+      "description": "Implemented on main with runtime enforcement or automated verification producing inspectable records."
+    },
+    "partial": {
+      "label": "Partial",
+      "description": "Part of the control exists on main; status_note names the missing piece explicitly."
+    },
+    "gap": {
+      "label": "Gap",
+      "description": "Not built on main yet; may have a decision record or design note, or nothing yet."
+    },
+    "inherited-provider": {
+      "label": "Inherited from provider",
+      "description": "Depends on an upstream model or infrastructure provider's controls and contractual commitments rather than Control Rod code."
+    },
+    "yours-organizational": {
+      "label": "Yours (organizational)",
+      "description": "Owned by your organization's governance, QA program, legal, or personnel processes; Control Rod does not attempt to replace it."
+    }
+  },
+  "runtime_modes": {
+    "build-fast-sync": {
+      "label": "Build-fast synchronous",
+      "description": "Enforced inline at dispatch, kernel transition, commit, or publish time with low latency."
+    },
+    "build-fast-async": {
+      "label": "Build-fast asynchronous",
+      "description": "Evaluated continuously in CI, background jobs, or post-event pipelines without blocking interactive edits."
+    },
+    "audit-slow": {
+      "label": "Audit-slow periodic",
+      "description": "Reviewed on a scheduled cadence, supplier cycle, or external assessment rather than per run."
+    },
+    "stakes-based": {
+      "label": "Stakes-based graded",
+      "description": "Triggered or tightened according to project data lane, rigor tier, or approval stakes."
+    },
+    "on-demand": {
+      "label": "On-demand operator action",
+      "description": "Invoked explicitly by an operator during incident response, spillage handling, or outside-work checks."
+    }
+  },
+  "orientation_frameworks": {
+    "sp800_53": {
+      "label": "NIST SP 800-53",
+      "tier": "tier-1-public-domain",
+      "edition": "Rev. 5",
+      "note": "U.S. federal public-domain security and privacy control identifiers."
+    },
+    "sp800_171r3": {
+      "label": "NIST SP 800-171",
+      "tier": "tier-1-public-domain",
+      "edition": "Rev. 3",
+      "note": "U.S. federal public-domain CUI protection requirement identifiers."
+    },
+    "ai_rmf": {
+      "label": "NIST AI RMF (AI 100-1)",
+      "tier": "tier-1-public-domain",
+      "edition": "1.0",
+      "note": "U.S. federal public-domain AI risk management subcategory identifiers."
+    },
+    "owasp_agentic_2026": {
+      "label": "OWASP Top 10 for Agentic Applications",
+      "tier": "tier-2-public-mixed-license",
+      "edition": "2026",
+      "note": "Public ID-only orientation pointers; no OWASP prose is copied and no lineage is claimed."
+    },
+    "mitre_atlas": {
+      "label": "MITRE ATLAS",
+      "tier": "tier-2-public-mixed-license",
+      "edition": "Current public IDs",
+      "note": "Public technique ID-only orientation pointers; no external prose is copied."
+    },
+    "iso_42001": {
+      "label": "ISO/IEC 42001",
+      "tier": "tier-3-paywalled",
+      "edition": "2023",
+      "note": "Paywalled standard cited strictly by clause or Annex A number for reader orientation; no lineage claimed."
+    },
+    "soc2": {
+      "label": "AICPA Trust Services Criteria (SOC 2)",
+      "tier": "tier-3-paywalled",
+      "edition": "2017 with 2022 points of focus",
+      "note": "Paywalled criteria cited strictly by short criterion ID for reader orientation; no lineage claimed."
+    },
+    "nqa_1": {
+      "label": "ASME NQA-1",
+      "tier": "tier-3-paywalled",
+      "edition": "Part I Req. 1-18 / Part II Subpart 2.7",
+      "note": "Paywalled standard cited strictly by requirement number for reader orientation; no lineage claimed."
+    }
+  },
+  "families": [
+    {
+      "id": "CR-INV",
+      "name": "Inventory & Attribution",
+      "summary": "Know every active AI use case, agent identity, work package revision, and unmanaged external workspace boundary."
+    },
+    {
+      "id": "CR-CON",
+      "name": "Confinement & Isolation",
+      "summary": "Keep agent execution inside fail-closed runtime boundaries, protect trust surfaces from writes, restrict network egress, and trip on live intent drift."
+    },
+    {
+      "id": "CR-FLW",
+      "name": "Data Lanes & Sovereignty",
+      "summary": "Enforce data-lane boundaries, export-control sovereignty, payload minimization, secret hygiene, and provider retention boundaries."
+    },
+    {
+      "id": "CR-LOG",
+      "name": "Flight Recorder & Integrity",
+      "summary": "Capture verifiable hash-chained records, signed run attestations, external witness anchors, and long-term retention governance."
+    },
+    {
+      "id": "CR-MEM",
+      "name": "Instruction & Memory Hygiene",
+      "summary": "Firewall standing agent instruction files, isolate checker contexts, sanitize untrusted inputs, and bind briefs to controlled revisions."
+    },
+    {
+      "id": "CR-SEP",
+      "name": "Independent Verification & Overlays",
+      "summary": "Separate authoring from checking across providers and baselines, refuse waived evidence, enforce policy floors, and support independent audits."
+    },
+    {
+      "id": "CR-OVR",
+      "name": "Human Oversight & Assurance",
+      "summary": "Bind human approvals cryptographically to reviewed digests, monitor override patterns against rubber-stamping, and track signer authority."
+    },
+    {
+      "id": "CR-SUP",
+      "name": "Supply Chain & Drift",
+      "summary": "Inventory AI and software components, detect runtime and model drift, verify reproducible builds, and qualify upstream suppliers."
+    },
+    {
+      "id": "CR-INC",
+      "name": "Incident, Spillage & Recovery",
+      "summary": "Halt rogue work immediately via SCRAM, contain and cryptographically purge data spills, degrade safely, and close corrective actions."
+    }
+  ],
+  "controls": [
+    {
+      "id": "CR-INV-01",
+      "family": "CR-INV",
+      "title": "Live AI Use-Case & Agent Registry",
+      "objective": "Maintain a live catalog of active projects, agent roles, runtime adapters, model bindings, and operational scopes so no unmanaged automation operates outside visibility.",
+      "runtime_mode": "build-fast-async",
+      "evidence_artifact": "Project roster export, runtime capability manifest, and agent-baseline registration records",
+      "status": "partial",
+      "status_note": "Control Rod tracks projects, roster roles, and typed runtime/model selections per run on main, but an organization-wide AI use-case registry export with risk tiers is not built yet.",
+      "lineage": [
+        "OMB M-25-21",
+        "NIST AI 100-1",
+        "NIST SP 800-53 Rev. 5",
+        "10 CFR 50 App. B"
+      ],
+      "orientation": {
+        "sp800_53": ["CM-8", "PM-5"],
+        "sp800_171r3": ["03.04.10"],
+        "ai_rmf": ["MAP 1.1", "GOVERN 1.6"],
+        "owasp_agentic_2026": ["ASI10"],
+        "iso_42001": ["A.4.2", "A.4.4"],
+        "soc2": ["CC6.1"],
+        "nqa_1": ["Req. 8"]
+      }
+    },
+    {
+      "id": "CR-INV-02",
+      "family": "CR-INV",
+      "title": "Work Package Revision Pinning & Attribution",
+      "objective": "Pin every work package release, claim, and agent execution to an immutable revision digest and explicit actor identifier so work against superseded revisions is refused.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Revision-pinned work package record, linked worktree custody receipt, and kernel transition log",
+      "status": "evidenced-runtime",
+      "status_note": "The Rust/WASM kernel and Fastify API pin work package revisions by digest, refuse claims against stale revisions, and bind daemon runs to linked worktrees on main.",
+      "lineage": [
+        "10 CFR 50 App. B",
+        "DOE-STD-1073",
+        "NIST SP 800-53 Rev. 5",
+        "NIST SP 800-218A"
+      ],
+      "orientation": {
+        "sp800_53": ["CM-3", "AU-3"],
+        "sp800_171r3": ["03.04.03", "03.03.02"],
+        "ai_rmf": ["GOVERN 1.2"],
+        "owasp_agentic_2026": ["ASI03"],
+        "iso_42001": ["7.5", "A.6.2.8"],
+        "soc2": ["CC8.1"],
+        "nqa_1": ["Req. 6", "Req. 8"]
+      }
+    },
+    {
+      "id": "CR-INV-03",
+      "family": "CR-INV",
+      "title": "Non-Human Principal Identity & Least-Privilege Scope",
+      "objective": "Assign each daemon and agent a distinct non-human principal bound to a narrow lease and worktree, never sharing a human browser session or passkey credential.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Signed daemon key enrollment record, lease token scope, and kernel actor-kind rejection log",
+      "status": "evidenced-runtime",
+      "status_note": "Daemon keys enroll and retire by signed command, agents hold no browser session or passkey, and the kernel rejects agent principals on human-only decisions on main.",
+      "lineage": [
+        "NIST SP 800-53 Rev. 5",
+        "NIST SP 800-171 Rev. 3",
+        "CISA/NSA",
+        "21 CFR Part 11"
+      ],
+      "orientation": {
+        "sp800_53": ["IA-2", "AC-6"],
+        "sp800_171r3": ["03.01.05", "03.01.06", "03.01.07", "03.05.01", "03.05.03", "03.05.04"],
+        "ai_rmf": ["GOVERN 2.1"],
+        "owasp_agentic_2026": ["ASI03"],
+        "mitre_atlas": ["AML.T0054"],
+        "iso_42001": ["A.6.2.4"],
+        "soc2": ["CC6.2"],
+        "nqa_1": ["Req. 1"]
+      }
+    },
+    {
+      "id": "CR-INV-04",
+      "family": "CR-INV",
+      "title": "External Workspace Admission & Unmanaged Work Boundary",
+      "objective": "Separate changes created in unmanaged outside agent workspaces from custody-tracked runs so external diffs cannot claim verified acceptance without independent checking and human sign-off.",
+      "runtime_mode": "on-demand",
+      "evidence_artifact": "Standalone check receipt with caller-declared author label and separate acceptance record",
+      "status": "partial",
+      "status_note": "Standalone controlrod check labels outside diffs as caller-declared without passkey acceptance or inclusion proof, while full board admission of external workspaces is not built yet.",
+      "lineage": [
+        "10 CFR 50 App. B",
+        "NIST SP 800-218A",
+        "OMB M-25-21"
+      ],
+      "orientation": {
+        "sp800_53": ["CM-3", "CA-7"],
+        "sp800_171r3": ["03.04.03", "03.12.03"],
+        "ai_rmf": ["MAP 2.2"],
+        "owasp_agentic_2026": ["ASI03", "ASI10"],
+        "iso_42001": ["A.6.2.5"],
+        "soc2": ["CC8.1"],
+        "nqa_1": ["Req. 14"]
+      }
+    },
+    {
+      "id": "CR-CON-01",
+      "family": "CR-CON",
+      "title": "Fail-Closed Execution Confinement & Preflight",
+      "objective": "Require every agent execution to pass a native confinement preflight and launch under a recorded containment profile, refusing to start rather than falling back to unrestricted host execution.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Per-run containment policy record, preflight pass result, and signed daemon spawn receipt",
+      "status": "partial",
+      "status_note": "Fail-closed native CLI confinement launch with preflight is qualified on WSL2 live and scripted Linux/macOS CI for Claude Code and Codex, while in-run attestation probes are not built yet.",
+      "lineage": [
+        "NIST SP 800-53 Rev. 5",
+        "NIST SP 800-171 Rev. 3",
+        "CISA/NSA",
+        "10 CFR 50 App. B"
+      ],
+      "orientation": {
+        "sp800_53": ["SC-39", "CM-7"],
+        "sp800_171r3": ["03.04.06", "03.04.08"],
+        "ai_rmf": ["MANAGE 2.4"],
+        "owasp_agentic_2026": ["ASI05"],
+        "mitre_atlas": ["AML.T0048"],
+        "iso_42001": ["A.6.2.5"],
+        "soc2": ["CC6.6"],
+        "nqa_1": ["Req. 9"]
+      }
+    },
+    {
+      "id": "CR-CON-02",
+      "family": "CR-CON",
+      "title": "Trust-Surface Read-Only Isolation & Kernel Write Guard",
+      "objective": "Block agent processes from altering acceptance criteria, policies, baselines, or control-plane files through read-only mounts and kernel principal enforcement.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Read-only mount record, kernel write-rejection event, and CODEOWNERS trust-surface review gate",
+      "status": "evidenced-runtime",
+      "status_note": "Checker runs mount deliverables and login-folder settings read-only, the kernel refuses agent edits to trust surfaces, and standalone check reads criteria from base git refs with symlink rejection on main.",
+      "lineage": [
+        "NIST SP 800-53 Rev. 5",
+        "10 CFR 50 App. B",
+        "DOE-STD-1073"
+      ],
+      "orientation": {
+        "sp800_53": ["AC-3", "SI-7"],
+        "sp800_171r3": ["03.01.02"],
+        "ai_rmf": ["GOVERN 1.2"],
+        "owasp_agentic_2026": ["ASI02", "ASI05"],
+        "mitre_atlas": ["AML.T0051"],
+        "iso_42001": ["A.6.2.6"],
+        "soc2": ["CC6.1"],
+        "nqa_1": ["Req. 6"]
+      }
+    },
+    {
+      "id": "CR-CON-03",
+      "family": "CR-CON",
+      "title": "Outbound Network Egress Filtering & Endpoint Enforcement",
+      "objective": "Constrain outbound agent network traffic to lane-approved endpoints and record verifiable enforcement state for each run.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Daemon egress-filter configuration record, denied-host log, and run egress attestation",
+      "status": "partial",
+      "status_note": "Author outbound egress filtering (CONTROLROD_EGRESS_FILTER) defaults to on for real runtimes on main, but full lane-bound proxy enforcement and live in-run probes are not complete yet.",
+      "lineage": [
+        "NIST SP 800-53 Rev. 5",
+        "NIST SP 800-171 Rev. 3",
+        "CISA/NSA"
+      ],
+      "orientation": {
+        "sp800_53": ["SC-7"],
+        "sp800_171r3": ["03.13.01", "03.13.06"],
+        "ai_rmf": ["MANAGE 2.4"],
+        "owasp_agentic_2026": ["ASI02", "ASI10"],
+        "mitre_atlas": ["AML.T0024"],
+        "iso_42001": ["A.6.2.5"],
+        "soc2": ["CC6.6"],
+        "nqa_1": ["Req. 13"]
+      }
+    },
+    {
+      "id": "CR-CON-04",
+      "family": "CR-CON",
+      "title": "Real-Time Intent-vs-Action Drift Tripwires",
+      "objective": "Evaluate live tool invocations, file mutations, and command streams against the released work package scope and halt execution immediately when runtime behavior diverges from approved intent.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Live intent-drift tripwire alert, terminated run trace, and out-of-scope action diff",
+      "status": "gap",
+      "status_note": "Control Rod enforces launch-time confinement and post-run checks today, but real-time intent-versus-action drift tripwires during active runs are not built yet.",
+      "lineage": [
+        "NIST AI 100-1",
+        "NIST SP 800-53 Rev. 5",
+        "OMB M-25-21",
+        "CISA/NSA"
+      ],
+      "orientation": {
+        "sp800_53": ["SI-4", "AC-6"],
+        "sp800_171r3": ["03.01.05", "03.01.06", "03.01.07", "03.14.06"],
+        "ai_rmf": ["MEASURE 2.7", "MANAGE 2.4"],
+        "owasp_agentic_2026": ["ASI01", "ASI02", "ASI10"],
+        "mitre_atlas": ["AML.T0051", "AML.T0048"],
+        "iso_42001": ["A.6.2.6", "9.1"],
+        "soc2": ["CC7.2"],
+        "nqa_1": ["Req. 9"]
+      }
+    },
+    {
+      "id": "CR-FLW-01",
+      "family": "CR-FLW",
+      "title": "Export-Control & Deemed-Export Sovereignty Lanes",
+      "objective": "Bind export-controlled technical data (10 CFR 810, EAR) and CUI to sovereignty lanes that restrict model endpoints, compute jurisdictions, and cross-project repository reuse before dispatch.",
+      "runtime_mode": "stakes-based",
+      "evidence_artifact": "Signed lane classification record, jurisdiction-routing decision, and cross-project lane lock check",
+      "status": "partial",
+      "status_note": "Projects hold a data lane and require a passkey to lower it on main, but repository lanes are not tracked across projects and jurisdiction/deemed-export routing enforcement is not built yet.",
+      "lineage": [
+        "10 CFR 810",
+        "15 CFR 734",
+        "32 CFR 2002",
+        "NIST SP 800-171 Rev. 3"
+      ],
+      "orientation": {
+        "sp800_53": ["AC-4", "SC-7"],
+        "sp800_171r3": ["03.01.03", "03.13.01", "03.13.06"],
+        "ai_rmf": ["GOVERN 1.2", "MAP 1.1"],
+        "owasp_agentic_2026": ["ASI03"],
+        "mitre_atlas": ["AML.T0024"],
+        "iso_42001": ["A.7.5", "A.10.3"],
+        "soc2": ["C1.1"],
+        "nqa_1": ["Req. 13"]
+      }
+    },
+    {
+      "id": "CR-FLW-02",
+      "family": "CR-FLW",
+      "title": "Metadata-vs-Content Minimization",
+      "objective": "Separate governance metadata from raw source files, prompts, and regulated payloads so control-plane events, receipts, and external alerts carry only cryptographic digests and minimal identifiers.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Digest-only event payload audit, redaction check output, and minimized telemetry export",
+      "status": "partial",
+      "status_note": "Signed decisions and inclusion proofs bind artifacts by SHA-256 digest and mask secrets on write and read, but strict metadata-versus-content payload minimization budgets across run logs and prompts are not enforced yet.",
+      "lineage": [
+        "NIST SP 800-53 Rev. 5",
+        "32 CFR 2002",
+        "OMB M-25-21",
+        "NIST SP 800-171 Rev. 3"
+      ],
+      "orientation": {
+        "sp800_53": ["SI-12", "AU-3"],
+        "sp800_171r3": ["03.03.02", "03.14.08"],
+        "ai_rmf": ["MAP 3.4", "GOVERN 4.1"],
+        "owasp_agentic_2026": ["ASI06"],
+        "iso_42001": ["A.7.2", "A.7.5"],
+        "soc2": ["C1.1", "P4.2"],
+        "nqa_1": ["Req. 17"]
+      }
+    },
+    {
+      "id": "CR-FLW-03",
+      "family": "CR-FLW",
+      "title": "Secret Hygiene & Publish-Time Exfiltration Guard",
+      "objective": "Strip host credentials from agent environments, mask secrets in persisted logs, and refuse outbound publishes that add secret filenames, known token patterns, private keys, or host secret values.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Minimal run environment allowlist, masked log record, and publish secret-guard refusal event",
+      "status": "evidenced-runtime",
+      "status_note": "Explicit minimal run environments, write/read secret masking (secret-mask.ts), and publish-time secret blocking (repo-publish.ts) run on main today.",
+      "lineage": [
+        "NIST SP 800-53 Rev. 5",
+        "NIST SP 800-171 Rev. 3",
+        "NIST SP 800-218A",
+        "CISA/NSA"
+      ],
+      "orientation": {
+        "sp800_53": ["SC-28", "IA-5", "AC-4"],
+        "sp800_171r3": ["03.01.03", "03.05.07", "03.05.12", "03.13.08"],
+        "ai_rmf": ["MANAGE 2.4"],
+        "owasp_agentic_2026": ["ASI02", "ASI03"],
+        "mitre_atlas": ["AML.T0024"],
+        "iso_42001": ["A.7.5"],
+        "soc2": ["CC6.7", "C1.1"],
+        "nqa_1": ["Req. 13"]
+      }
+    },
+    {
+      "id": "CR-FLW-04",
+      "family": "CR-FLW",
+      "title": "Provider Data Retention & Training-Opt-Out Boundary",
+      "objective": "Verify that upstream model providers enforce zero-data-retention and non-training commitments matching the assigned data lane before any prompts or code leave the local boundary.",
+      "runtime_mode": "audit-slow",
+      "evidence_artifact": "Executed provider data-processing agreement, zero-retention attestation, and lane provider allowlist",
+      "status": "inherited-provider",
+      "status_note": "Zero-retention and training-opt-out enforcement rests with the external model provider and your contractual procurement review rather than Control Rod runtime code.",
+      "lineage": [
+        "OMB M-26-14",
+        "OMB M-25-21",
+        "NIST SP 800-171 Rev. 3",
+        "10 CFR 50 App. B"
+      ],
+      "orientation": {
+        "sp800_53": ["SA-9", "AC-4"],
+        "sp800_171r3": ["03.01.03", "03.16.03"],
+        "ai_rmf": ["GOVERN 6.1", "MAP 4.1"],
+        "owasp_agentic_2026": ["ASI04"],
+        "iso_42001": ["A.10.2", "A.10.3"],
+        "soc2": ["CC9.2", "C1.2"],
+        "nqa_1": ["Req. 4"]
+      }
+    },
+    {
+      "id": "CR-LOG-01",
+      "family": "CR-LOG",
+      "title": "Append-Only Hash-Chained Event Log & Offline Verification",
+      "objective": "Persist every state change, run attestation, and human verdict in an append-only hash chain with seals and inclusion proofs verifiable offline with no live database or login.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Signed seal record, Merkle inclusion proof bundle, and offline pnpm cr verify pass output",
+      "status": "evidenced-runtime",
+      "status_note": "The append-only hash-chained event log, seals, inclusion proofs, time-window audit export (GET /records/export), and offline pnpm cr verify CLI are built and tested on main.",
+      "lineage": [
+        "10 CFR 50 App. B",
+        "21 CFR Part 11",
+        "NIST SP 800-53 Rev. 5",
+        "NIST SP 800-171 Rev. 3"
+      ],
+      "orientation": {
+        "sp800_53": ["AU-9", "AU-10"],
+        "sp800_171r3": ["03.03.08"],
+        "ai_rmf": ["GOVERN 1.2"],
+        "owasp_agentic_2026": ["ASI09"],
+        "iso_42001": ["A.6.2.8", "7.5"],
+        "soc2": ["CC7.2"],
+        "nqa_1": ["Req. 17"]
+      }
+    },
+    {
+      "id": "CR-LOG-02",
+      "family": "CR-LOG",
+      "title": "External Witnessing & Trusted Timestamp Anchoring",
+      "objective": "Cosign log tree heads through an outside transparency witness and trusted timestamp authority so a host or database administrator cannot silently rewrite historical records.",
+      "runtime_mode": "audit-slow",
+      "evidence_artifact": "External witness cosigned checkpoint and trusted timestamp anchor receipt",
+      "status": "gap",
+      "status_note": "Outside witnessing and external timestamping for the transparency log are decided in ADR 0009, but are not built on main yet.",
+      "lineage": [
+        "10 CFR 50 App. B",
+        "NIST SP 800-53 Rev. 5",
+        "21 CFR Part 11"
+      ],
+      "orientation": {
+        "sp800_53": ["AU-8", "AU-9"],
+        "sp800_171r3": ["03.03.07", "03.03.08"],
+        "ai_rmf": ["GOVERN 1.2"],
+        "iso_42001": ["A.6.2.8"],
+        "soc2": ["CC7.2"],
+        "nqa_1": ["Req. 17"]
+      }
+    },
+    {
+      "id": "CR-LOG-03",
+      "family": "CR-LOG",
+      "title": "Run Attestation & Deterministic Check Provenance",
+      "objective": "Sign a per-run daemon attestation capturing runtime executable SHA-256, model ID, permission mode, and containment profile, and tie reported engineering values to deterministic tool inputs and outputs.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Signed daemon run attestation and deterministic checker input/output digest bundle",
+      "status": "partial",
+      "status_note": "Daemons sign per-run attestations recording runtime digest, model, permission mode, and policy on main, while in-run confinement probes remain not-run and tool qualification plans are unbuilt.",
+      "lineage": [
+        "10 CFR 50 App. B",
+        "NIST SP 800-218A",
+        "NIST SP 800-53 Rev. 5"
+      ],
+      "orientation": {
+        "sp800_53": ["AU-3", "SI-7", "SA-11"],
+        "sp800_171r3": ["03.03.02"],
+        "ai_rmf": ["MEASURE 2.5"],
+        "owasp_agentic_2026": ["ASI05"],
+        "iso_42001": ["A.6.2.8"],
+        "soc2": ["CC8.1"],
+        "nqa_1": ["Req. 9", "Req. 12"]
+      }
+    },
+    {
+      "id": "CR-LOG-04",
+      "family": "CR-LOG",
+      "title": "Quality Record Retention & Archival Schedule",
+      "objective": "Govern retention durations, immutable archival storage, retrieval drills, and authorized disposal for exported evidence bundles under an approved records program.",
+      "runtime_mode": "audit-slow",
+      "evidence_artifact": "Approved records retention schedule, archive verification log, and disposition record",
+      "status": "yours-organizational",
+      "status_note": "Control Rod produces offline-verifiable exports, but defining retention periods, long-term archival custody, and quality-record designation belongs to your organization.",
+      "lineage": [
+        "10 CFR 50 App. B",
+        "10 CFR 830 Subpart A",
+        "NIST SP 800-53 Rev. 5"
+      ],
+      "orientation": {
+        "sp800_53": ["AU-11", "MP-6"],
+        "sp800_171r3": ["03.03.03", "03.08.03"],
+        "ai_rmf": ["GOVERN 1.2"],
+        "iso_42001": ["7.5"],
+        "soc2": ["C1.2"],
+        "nqa_1": ["Req. 17"]
+      }
+    },
+    {
+      "id": "CR-MEM-01",
+      "family": "CR-MEM",
+      "title": "Standing Instruction & Memory Firewall (CLAUDE.md / AGENTS.md / Hooks / MCP)",
+      "objective": "Prevent untrusted content, transcripts, or agent runs from injecting persistent instructions into agent-loaded files (CLAUDE.md, AGENTS.md, skills, hooks, CLI settings, or MCP server definitions) without explicit human approval.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Standing-instruction diff gate verdict, withheld-config mount receipt, and human approval signature",
+      "status": "partial",
+      "status_note": "Author runs deny host login folders and checkers withhold reserved instruction, hook, and config files read-only, but workspace instruction files written by an author run are not yet blocked by a dedicated merge or re-entry firewall.",
+      "lineage": [
+        "NIST AI 100-1",
+        "NIST SP 800-53 Rev. 5",
+        "NIST SP 800-218A",
+        "CISA/NSA"
+      ],
+      "orientation": {
+        "sp800_53": ["CM-3", "SI-7", "SI-10"],
+        "sp800_171r3": ["03.04.03"],
+        "ai_rmf": ["MANAGE 2.4", "MEASURE 2.7"],
+        "owasp_agentic_2026": ["ASI01", "ASI06"],
+        "mitre_atlas": ["AML.T0051", "AML.T0054"],
+        "iso_42001": ["A.6.2.6"],
+        "soc2": ["CC8.1"],
+        "nqa_1": ["Req. 5", "Req. 6"]
+      }
+    },
+    {
+      "id": "CR-MEM-02",
+      "family": "CR-MEM",
+      "title": "Cross-Session Memory Isolation & Clean Checker Context",
+      "objective": "Launch every verification run in a clean working directory isolated from author session memory, scratchpads, and mutable local state so poisoned context cannot bias verification.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Clean-directory checker spawn receipt and isolated context manifest",
+      "status": "evidenced-runtime",
+      "status_note": "Pre-check runs launch via PrepareChecker in a clean directory with read-only deliverables and withheld instruction/config names on main.",
+      "lineage": [
+        "NIST SP 800-53 Rev. 5",
+        "NIST AI 100-1",
+        "10 CFR 50 App. B"
+      ],
+      "orientation": {
+        "sp800_53": ["SC-4", "SC-39"],
+        "sp800_171r3": ["03.13.04"],
+        "ai_rmf": ["MEASURE 2.7"],
+        "owasp_agentic_2026": ["ASI06", "ASI07"],
+        "mitre_atlas": ["AML.T0051"],
+        "iso_42001": ["A.6.2.5"],
+        "soc2": ["CC6.6"],
+        "nqa_1": ["Req. 10"]
+      }
+    },
+    {
+      "id": "CR-MEM-03",
+      "family": "CR-MEM",
+      "title": "Untrusted Input & Diff Extraction Hardening",
+      "objective": "Sanitize untrusted repository metadata, git diffs, symlinks, and shell variables before passing inputs to agents or checkers so repository filters or hidden binary hunks cannot subvert execution.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Sanitized HostGitCommand diff receipt and parent-symlink validation log",
+      "status": "evidenced-runtime",
+      "status_note": "Standalone controlrod check pins git diff flags (--no-ext-diff --no-textconv) with parent-symlink rejection on criteria files, and card terminals sanitize branch names and filter host settings on main.",
+      "lineage": [
+        "NIST SP 800-53 Rev. 5",
+        "NIST SP 800-218A",
+        "CISA/NSA"
+      ],
+      "orientation": {
+        "sp800_53": ["SI-10", "SI-7"],
+        "ai_rmf": ["MEASURE 2.7"],
+        "owasp_agentic_2026": ["ASI01", "ASI05"],
+        "mitre_atlas": ["AML.T0051"],
+        "iso_42001": ["A.6.2.6"],
+        "soc2": ["CC6.6"],
+        "nqa_1": ["Req. 11"]
+      }
+    },
+    {
+      "id": "CR-MEM-04",
+      "family": "CR-MEM",
+      "title": "Context Pack Integrity & Scoped Brief Composition",
+      "objective": "Assemble each agent's BRIEF.md deterministically from versioned playbooks and confirmed acceptance criteria rather than unconstrained chat history.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Composed BRIEF.md digest, workflow pack identifier, and criteria hash",
+      "status": "evidenced-runtime",
+      "status_note": "Guided preparation composes versioned BRIEF.md packets with Light or Nuclear context and selected workflow packs tied to the released revision on main.",
+      "lineage": [
+        "10 CFR 50 App. B",
+        "DOE-HDBK-1028",
+        "DOE-STD-1073"
+      ],
+      "orientation": {
+        "sp800_53": ["CM-2", "SI-7"],
+        "sp800_171r3": ["03.04.01", "03.04.12"],
+        "ai_rmf": ["GOVERN 1.2"],
+        "owasp_agentic_2026": ["ASI06"],
+        "iso_42001": ["7.5", "A.6.2.4"],
+        "soc2": ["CC8.1"],
+        "nqa_1": ["Req. 5", "Req. 6"]
+      }
+    },
+    {
+      "id": "CR-SEP-01",
+      "family": "CR-SEP",
+      "title": "Cross-Provider & Distinct-Baseline Independent Pre-Check",
+      "objective": "Require independent verification by a second agent running a distinct baseline and model provider family from the author, blocking self-grading unless a signed owner override is recorded.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Pre-check verdict record with distinct author/checker baselines and provider families, or signed override",
+      "status": "evidenced-runtime",
+      "status_note": "The kernel enforces distinct baselines and provider families (DistinctFamily), rejects contradictory pass verdicts with major/critical findings, and requires a passkey override to waive independence on main.",
+      "lineage": [
+        "10 CFR 50 App. B",
+        "DOE-HDBK-1028",
+        "NIST AI 100-1"
+      ],
+      "orientation": {
+        "sp800_53": ["AC-5", "SA-11"],
+        "sp800_171r3": ["03.01.04"],
+        "ai_rmf": ["MEASURE 2.5", "GOVERN 2.1"],
+        "owasp_agentic_2026": ["ASI07", "ASI08"],
+        "iso_42001": ["A.6.2.6", "9.1"],
+        "soc2": ["CC5.2", "CC8.1"],
+        "nqa_1": ["Req. 3", "Req. 10"]
+      }
+    },
+    {
+      "id": "CR-SEP-02",
+      "family": "CR-SEP",
+      "title": "Mandatory Evidence Non-Waiver & Criterion-by-Criterion Acceptance",
+      "objective": "Require explicit verification against every confirmed acceptance criterion and refuse to waive missing evidence on any acceptance path.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Criterion-by-criterion verification record and kernel acceptance decision",
+      "status": "evidenced-runtime",
+      "status_note": "The kernel enforces criterion-by-criterion evaluation, blocks plain acceptance after a failed pre-check, and never allows waiving missing evidence on main.",
+      "lineage": [
+        "10 CFR 50 App. B",
+        "10 CFR 830 Subpart A",
+        "DOE-HDBK-1028"
+      ],
+      "orientation": {
+        "sp800_53": ["SA-11", "CA-2"],
+        "sp800_171r3": ["03.12.01"],
+        "ai_rmf": ["MEASURE 2.5"],
+        "owasp_agentic_2026": ["ASI09"],
+        "iso_42001": ["8.2", "9.1"],
+        "soc2": ["CC8.1"],
+        "nqa_1": ["Req. 10", "Req. 11", "Req. 15"]
+      }
+    },
+    {
+      "id": "CR-SEP-03",
+      "family": "CR-SEP",
+      "title": "Enforceable Policy Floors & Graded Rigor Overlays",
+      "objective": "Enforce non-overridable organization policy floors (such as Cedar rules) and rigor-tier overlays that add mandatory verification gates for high-consequence work rather than serving only as labels.",
+      "runtime_mode": "stakes-based",
+      "evidence_artifact": "Policy evaluation decision log, active floor digest, and fail-closed floor analysis check",
+      "status": "gap",
+      "status_note": "Rigor tiers currently adjust context loading and inbox ordering, and QA overlays remain free-text labels because the Cedar policy floors in policies/ are placeholders on main.",
+      "lineage": [
+        "10 CFR 830 Subpart A",
+        "10 CFR 50 App. B",
+        "OMB M-25-21",
+        "NIST SP 800-53 Rev. 5"
+      ],
+      "orientation": {
+        "sp800_53": ["AC-3", "PM-9"],
+        "sp800_171r3": ["03.01.02"],
+        "ai_rmf": ["GOVERN 1.2", "MANAGE 1.3"],
+        "owasp_agentic_2026": ["ASI08"],
+        "iso_42001": ["6.1.2", "A.2.2"],
+        "soc2": ["CC3.2", "CC5.2"],
+        "nqa_1": ["Req. 2", "Subpart 2.7"]
+      }
+    },
+    {
+      "id": "CR-SEP-04",
+      "family": "CR-SEP",
+      "title": "Independent Human Peer Review & Organizational QA Audits",
+      "objective": "Require qualified humans independent of the author to review trust-surface changes and conduct planned periodic audits of the governance program.",
+      "runtime_mode": "audit-slow",
+      "evidence_artifact": "Independent maintainer review record and periodic organizational QA audit report",
+      "status": "yours-organizational",
+      "status_note": "Control Rod provides offline-verifiable audit exports and CODEOWNERS paths, but staffing independent human reviewers and scheduling formal audits are organizational responsibilities (one maintainer operates under sole-maintainer sign-off today).",
+      "lineage": [
+        "10 CFR 50 App. B",
+        "10 CFR 830 Subpart A",
+        "OMB M-25-21"
+      ],
+      "orientation": {
+        "sp800_53": ["CA-2", "AC-5"],
+        "sp800_171r3": ["03.12.01", "03.01.04"],
+        "ai_rmf": ["GOVERN 2.1", "GOVERN 4.1"],
+        "iso_42001": ["9.2", "9.3"],
+        "soc2": ["CC1.1", "CC4.1"],
+        "nqa_1": ["Req. 1", "Req. 18"]
+      }
+    },
+    {
+      "id": "CR-OVR-01",
+      "family": "CR-OVR",
+      "title": "Cryptographic Human Approval Bound to Reviewed Digest",
+      "objective": "Require a phishing-resistant passkey assertion from an authorized person bound to the exact record digest, action type, and single-use challenge for every approval, override, or policy change.",
+      "runtime_mode": "stakes-based",
+      "evidence_artifact": "WebAuthn passkey signature bound to record digest, signer identity, action, and challenge nonce",
+      "status": "evidenced-runtime",
+      "status_note": "Digest-bound passkey assertions guard acceptance, overrides, signing policies, declassification, and SCRAM restart in the kernel and API on main (with sign-in passkeys enforced when CONTROLROD_PASSKEYS is enabled).",
+      "lineage": [
+        "21 CFR Part 11",
+        "10 CFR 50 App. B",
+        "NIST SP 800-53 Rev. 5",
+        "OMB M-25-21"
+      ],
+      "orientation": {
+        "sp800_53": ["IA-2", "AU-10"],
+        "sp800_171r3": ["03.05.01", "03.05.03", "03.05.04"],
+        "ai_rmf": ["GOVERN 2.1"],
+        "owasp_agentic_2026": ["ASI09"],
+        "iso_42001": ["5.3", "A.9.3"],
+        "soc2": ["CC6.1", "CC8.1"],
+        "nqa_1": ["Req. 2", "Req. 6"]
+      }
+    },
+    {
+      "id": "CR-OVR-02",
+      "family": "CR-OVR",
+      "title": "Anti-Rubber-Stamp & Override-Rate Monitoring",
+      "objective": "Measure reviewer dwell time, acceptance-with-findings ratios, and independence-override rates, raising governance alerts when rapid or frequent overrides indicate automation bias.",
+      "runtime_mode": "build-fast-async",
+      "evidence_artifact": "Override-rate telemetry report, rapid-approval anomaly alert, and governance review log",
+      "status": "gap",
+      "status_note": "Individual overrides and accept-with-findings reasons are stored in the event log on main, but automated override-rate thresholds, dwell-time checks, and anti-rubber-stamp alerts are not built yet.",
+      "lineage": [
+        "DOE-HDBK-1028",
+        "OMB M-25-21",
+        "NIST AI 100-1"
+      ],
+      "orientation": {
+        "sp800_53": ["AU-6", "CA-7"],
+        "sp800_171r3": ["03.03.05", "03.12.03"],
+        "ai_rmf": ["MEASURE 2.11", "GOVERN 4.1"],
+        "owasp_agentic_2026": ["ASI09"],
+        "iso_42001": ["9.1", "A.9.3"],
+        "soc2": ["CC7.2"],
+        "nqa_1": ["Req. 10", "Req. 18"]
+      }
+    },
+    {
+      "id": "CR-OVR-03",
+      "family": "CR-OVR",
+      "title": "Signer Qualification Versioning & Authority Enforcement",
+      "objective": "Version every signer's licenses, disciplines, and authority grades so the kernel verifies active authority on each decision and revoking a qualification immediately halts future approvals.",
+      "runtime_mode": "stakes-based",
+      "evidence_artifact": "Versioned signer qualification record, kernel authority check log, and revocation event",
+      "status": "partial",
+      "status_note": "Versioned signer qualifications and grade-based authority checks exist on main, while linked training records and external license verification are not built yet.",
+      "lineage": [
+        "10 CFR 50 App. B",
+        "10 CFR 830 Subpart A",
+        "21 CFR Part 11"
+      ],
+      "orientation": {
+        "sp800_53": ["AC-2", "AT-2"],
+        "sp800_171r3": ["03.01.01", "03.02.01"],
+        "ai_rmf": ["GOVERN 2.1"],
+        "iso_42001": ["7.2", "5.3"],
+        "soc2": ["CC1.4", "CC6.2"],
+        "nqa_1": ["Req. 2"]
+      }
+    },
+    {
+      "id": "CR-OVR-04",
+      "family": "CR-OVR",
+      "title": "Human Performance Discipline & Operator Training Program",
+      "objective": "Maintain personnel training, questioning attitude, and licensed professional release authority (such as issued-for-construction transmittals) inside the organization's own engineering program.",
+      "runtime_mode": "audit-slow",
+      "evidence_artifact": "Personnel training completion records, qualification matrix, and external document-control release",
+      "status": "yours-organizational",
+      "status_note": "Staff training, engineering judgment, and issuing deliverables for construction or production release remain organizational duties outside Control Rod.",
+      "lineage": [
+        "DOE-HDBK-1028",
+        "10 CFR 50 App. B",
+        "10 CFR 830 Subpart A",
+        "OMB M-25-21"
+      ],
+      "orientation": {
+        "sp800_53": ["AT-2", "AT-3"],
+        "sp800_171r3": ["03.02.01", "03.02.02"],
+        "ai_rmf": ["GOVERN 2.2"],
+        "owasp_agentic_2026": ["ASI09"],
+        "iso_42001": ["7.2", "A.8.2"],
+        "soc2": ["CC1.4"],
+        "nqa_1": ["Req. 2", "Req. 6"]
+      }
+    },
+    {
+      "id": "CR-SUP-01",
+      "family": "CR-SUP",
+      "title": "Automatic AIBOM & Dependency License Provenance",
+      "objective": "Produce a machine-readable bill of materials covering software dependencies, agent runtimes, model identifiers, prompt packs, and tool plugins while enforcing permissive-only licensing.",
+      "runtime_mode": "build-fast-async",
+      "evidence_artifact": "CI software SBOM, automatic AIBOM manifest (models/runtimes/packs/tools), and license-gate pass",
+      "status": "partial",
+      "status_note": "CI generates a software SBOM and enforces a permissive license gate on main, but an automatic AI Bill of Materials (AIBOM) indexing models, prompt packs, and tool plugins is not built yet.",
+      "lineage": [
+        "NIST SP 800-218A",
+        "OMB M-26-14",
+        "NIST SP 800-53 Rev. 5",
+        "10 CFR 50 App. B"
+      ],
+      "orientation": {
+        "sp800_53": ["SR-4", "CM-8"],
+        "sp800_171r3": ["03.04.10"],
+        "ai_rmf": ["MAP 4.1", "GOVERN 6.1"],
+        "owasp_agentic_2026": ["ASI04"],
+        "mitre_atlas": ["AML.T0010"],
+        "iso_42001": ["A.4.4", "A.10.3"],
+        "soc2": ["CC9.2"],
+        "nqa_1": ["Req. 7", "Req. 8"]
+      }
+    },
+    {
+      "id": "CR-SUP-02",
+      "family": "CR-SUP",
+      "title": "Continuous Model & CLI Drift Detection",
+      "objective": "Detect unexpected changes in local CLI flags, default features, runtime binary hashes, or upstream model behavior before and between runs, disabling unqualified features or halting on unverified drift.",
+      "runtime_mode": "build-fast-sync",
+      "evidence_artifact": "Runtime SHA-256 pin verification, Codex feature-qualification log, and model-drift trial report",
+      "status": "partial",
+      "status_note": "Daemon runs pin runtime executable SHA-256 digests and switch off unqualified Codex CLI features on main, but continuous upstream model-drift detection and role trials (ADR 0023) are not built yet.",
+      "lineage": [
+        "NIST AI 100-1",
+        "NIST SP 800-218A",
+        "10 CFR 50 App. B",
+        "OMB M-26-14"
+      ],
+      "orientation": {
+        "sp800_53": ["CM-3", "SI-7", "CA-7"],
+        "sp800_171r3": ["03.04.03", "03.12.03"],
+        "ai_rmf": ["MEASURE 2.5", "MANAGE 4.1"],
+        "owasp_agentic_2026": ["ASI04", "ASI08"],
+        "mitre_atlas": ["AML.T0010", "AML.T0043"],
+        "iso_42001": ["A.6.2.6", "9.1"],
+        "soc2": ["CC7.1", "CC8.1"],
+        "nqa_1": ["Req. 7", "Req. 12"]
+      }
+    },
+    {
+      "id": "CR-SUP-03",
+      "family": "CR-SUP",
+      "title": "Reproducible Build, Contract Drift & Offline Asset Verification",
+      "objective": "Confirm in CI that generated contracts, committed WebAssembly kernel binaries, and built web assets match their source definitions with zero unapproved drift or hard-coded outside URLs.",
+      "runtime_mode": "build-fast-async",
+      "evidence_artifact": "CI contract-drift diff, WASM rebuild comparison, and check_offline_assets --dist report",
+      "status": "evidenced-runtime",
+      "status_note": "CI runs pnpm spec drift checks, rebuilds and diffs the WASM kernel against Rust sources, and scans source and built web assets for hard-coded outside URLs on main.",
+      "lineage": [
+        "NIST SP 800-218A",
+        "DOE-STD-1073",
+        "NIST SP 800-53 Rev. 5"
+      ],
+      "orientation": {
+        "sp800_53": ["CM-3", "SA-11", "SR-3"],
+        "sp800_171r3": ["03.04.03", "03.17.03"],
+        "ai_rmf": ["GOVERN 1.2"],
+        "owasp_agentic_2026": ["ASI04"],
+        "iso_42001": ["A.6.2.5"],
+        "soc2": ["CC8.1"],
+        "nqa_1": ["Req. 6", "Req. 11", "Subpart 2.7"]
+      }
+    },
+    {
+      "id": "CR-SUP-04",
+      "family": "CR-SUP",
+      "title": "Model Provider Security & Supplier Qualification",
+      "objective": "Assess upstream model providers for hosting security, vulnerability notification, and defect reporting before authorizing them for regulated engineering lanes.",
+      "runtime_mode": "audit-slow",
+      "evidence_artifact": "Supplier qualification dossier, provider security assessment, and defect-notification review",
+      "status": "inherited-provider",
+      "status_note": "Upstream model hosting security and formal supplier qualification depend on the external model provider's controls and your organization's procurement review.",
+      "lineage": [
+        "10 CFR Part 21",
+        "10 CFR 50 App. B",
+        "OMB M-26-14",
+        "NIST SP 800-53 Rev. 5"
+      ],
+      "orientation": {
+        "sp800_53": ["SR-6", "SA-9"],
+        "sp800_171r3": ["03.11.01", "03.16.03"],
+        "ai_rmf": ["GOVERN 6.1", "MANAGE 3.1"],
+        "owasp_agentic_2026": ["ASI04"],
+        "iso_42001": ["A.10.2", "A.10.3"],
+        "soc2": ["CC9.2"],
+        "nqa_1": ["Req. 4", "Req. 7"]
+      }
+    },
+    {
+      "id": "CR-INC-01",
+      "family": "CR-INC",
+      "title": "Emergency Stop (SCRAM) & Quarantined Output Custody",
+      "objective": "Provide an immediate emergency stop that halts active agent execution, preserves quarantined artifacts with content digests, and requires a passkey-signed review before resuming work.",
+      "runtime_mode": "on-demand",
+      "evidence_artifact": "Signed SCRAM record, quarantined output digest manifest, and passkey-signed restart clearance",
+      "status": "evidenced-runtime",
+      "status_note": "SCRAM halts work, preserves quarantined output with digests, and enforces passkey-signed review and restart in the kernel and API on main.",
+      "lineage": [
+        "10 CFR 50 App. B",
+        "DOE-HDBK-1028",
+        "NIST SP 800-53 Rev. 5",
+        "OMB M-25-21"
+      ],
+      "orientation": {
+        "sp800_53": ["IR-4", "SC-24"],
+        "sp800_171r3": ["03.06.01"],
+        "ai_rmf": ["MANAGE 2.4"],
+        "owasp_agentic_2026": ["ASI08", "ASI10"],
+        "iso_42001": ["A.8.4", "10.1"],
+        "soc2": ["CC7.4"],
+        "nqa_1": ["Req. 15", "Req. 16"]
+      }
+    },
+    {
+      "id": "CR-INC-02",
+      "family": "CR-INC",
+      "title": "Data Spillage Containment & Cryptographic Purge",
+      "objective": "Contain cross-lane data spills rapidly, sanitize affected local worktrees, caches, and logs through verifiable cryptographic purge or media sanitization, and record a tombstone entry without breaking hash-chain verification.",
+      "runtime_mode": "on-demand",
+      "evidence_artifact": "Spillage containment report, cryptographic purge verification record, and hash-chain tombstone receipt",
+      "status": "gap",
+      "status_note": "Control Rod does not yet include an automated spillage containment workflow or cryptographic purge mechanism that scrubs spilled payloads while preserving log verification.",
+      "lineage": [
+        "NIST SP 800-88 Rev. 2",
+        "32 CFR 2002",
+        "NIST SP 800-53 Rev. 5",
+        "10 CFR 810"
+      ],
+      "orientation": {
+        "sp800_53": ["IR-9", "MP-6"],
+        "sp800_171r3": ["03.08.03"],
+        "ai_rmf": ["MANAGE 4.1"],
+        "owasp_agentic_2026": ["ASI06"],
+        "mitre_atlas": ["AML.T0024"],
+        "iso_42001": ["A.7.5", "10.1"],
+        "soc2": ["CC7.4", "C1.2"],
+        "nqa_1": ["Req. 13", "Req. 15"]
+      }
+    },
+    {
+      "id": "CR-INC-03",
+      "family": "CR-INC",
+      "title": "Safe Degradation & Attested Reintegration",
+      "objective": "Drop cleanly into human-only or read-only mode when a daemon, confinement probe, or provider fails, and require a signed health and custody re-attestation before re-admitting paused workers or restored backups.",
+      "runtime_mode": "stakes-based",
+      "evidence_artifact": "Degraded-mode transition log, backup/restore rehearsal record, and signed reintegration attestation",
+      "status": "partial",
+      "status_note": "Backup/restore rehearsal and graceful daemon shutdown draining exist on main, but automatic safe-degradation state transitions and attested reintegration checks after a fault are not built yet.",
+      "lineage": [
+        "NIST SP 800-53 Rev. 5",
+        "OMB M-25-21",
+        "10 CFR 50 App. B",
+        "CISA/NSA"
+      ],
+      "orientation": {
+        "sp800_53": ["SC-24", "CP-10", "IR-4"],
+        "sp800_171r3": ["03.06.01"],
+        "ai_rmf": ["MANAGE 2.4", "MANAGE 4.1"],
+        "owasp_agentic_2026": ["ASI08"],
+        "iso_42001": ["A.6.2.6", "10.1"],
+        "soc2": ["CC7.4", "A1.3"],
+        "nqa_1": ["Req. 14", "Req. 16"]
+      }
+    },
+    {
+      "id": "CR-INC-04",
+      "family": "CR-INC",
+      "title": "Corrective Action Register, Root Cause & Shared Defect Reporting",
+      "objective": "Track recurring failures, red-team findings, and safety defects from root-cause analysis through corrective action and verified closure, escalating shared defects when external tools or models pose systemic risk.",
+      "runtime_mode": "audit-slow",
+      "evidence_artifact": "Corrective-action register record with root cause, owner, closure verification, and shared defect notice",
+      "status": "partial",
+      "status_note": "Failed checks, returns, rejections, security advisories, and red-team catalog entries exist on main, but a unified corrective-action register linking root cause, owner, and verified closure is not built yet.",
+      "lineage": [
+        "10 CFR 50 App. B",
+        "10 CFR Part 21",
+        "10 CFR 830 Subpart A",
+        "NIST SP 800-53 Rev. 5"
+      ],
+      "orientation": {
+        "sp800_53": ["CA-5", "IR-4", "RA-5"],
+        "sp800_171r3": ["03.06.01", "03.11.02", "03.12.02"],
+        "ai_rmf": ["MANAGE 4.1", "GOVERN 4.1"],
+        "owasp_agentic_2026": ["ASI08"],
+        "iso_42001": ["10.1", "10.2"],
+        "soc2": ["CC7.3", "CC7.4"],
+        "nqa_1": ["Req. 16"]
+      }
+    }
+  ]
+}

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client.js";
 import type { PackageProof, RecordsVerification, SealCheck, WindowExport } from "../api/types.js";
+import { GovernanceMatrixPanel } from "../components/GovernanceMatrixPanel.js";
 import { NOTE_FALLBACK, type Passkeys, browserPasskeys, noteOr, signAdmin } from "../lib/decide.js";
 import { shortDigest, time } from "../lib/format.js";
 
@@ -50,6 +51,7 @@ export function Records({ passkeys = browserPasskeys }: { passkeys?: Passkeys } 
           {NOT_WITNESSED}
         </p>
       </header>
+      <GovernanceMatrixPanel />
       <Verification />
       <Seal passkeys={passkeys} />
       <Proof />

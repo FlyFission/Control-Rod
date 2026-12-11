@@ -7,6 +7,10 @@ import { AgentMark } from "./AgentMark.js";
 import { RunPane, Switch, readDetail, writeDetail, type RunDetail } from "./CardTerminalRun.js";
 import { isLive, pickRun } from "./run-tail.js";
 import { AGENT_NAMES, BAR_STEPS, InputTracker, ago, barPieces, contextWords, echoed, liveUsage, modelName, runTokenWords, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
+import { type TerminalSocket, connectTerminal } from "./terminal-socket.js";
+import { allowProgramCopy, drawFast, fileLinks, nextFontSize, readFontSize, viewKey, writeFontSize } from "./terminal-keys.js";
+import { folderFileScreen } from "./FolderFileView.js";
+import { usePanelScreen } from "./PanelScreen.js";
 import "./card-terminal.css";
 
 /**
@@ -14,7 +18,9 @@ import "./card-terminal.css";
  *
  * Laid out as a cockpit that looks the same whichever agent the card uses:
  * - a pinned line at the top with the last thing typed (it is often lost in scrollback), hideable;
- * - the terminal itself, with search (Cmd+F) and clickable links;
+ * - the terminal itself, drawn with WebGL where it can, with search (Cmd+F), Cmd+K clear, text size
+ *   (Cmd+= and Cmd+-), copy on Ctrl+C with a selection, and pressable links (a file:line opens in the
+ *   side panel; terminal-keys.ts);
  * - a status bar at the bottom: state, folder, branch and changes, the card's agent and model and
  *   how its run stands, that agent's usage window, and the terminal size.
  * One-press actions type a command into the shell, visibly: the repository's own checks (Checks) and
@@ -25,8 +31,9 @@ import "./card-terminal.css";
  * or Shell, the person's own terminal. The shell stays open and keeps its screen while Run is shown; the
  * pinned line, Checks and Resume menus and search belong to the shell and are hidden in Run.
  *
- * The shell keeps running when this view closes; opening it again replays what it printed (the last
- * 1 MB). Escape stays with the shell (vim, less and agents need it).
+ * The shell keeps running when this view closes; opening it again shows its screen exactly as it stands
+ * (the server keeps a copy of the screen and sends a snapshot at this view's size, full-screen programs
+ * included). Escape stays with the shell (vim, less and agents need it).
  */
 export function CardTerminal({ packageId }: { packageId: string }) {
   const host = useRef<HTMLDivElement>(null);
@@ -56,6 +63,10 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   const focusRef = useRef<() => void>(() => undefined);
   const fitRef = useRef<() => void>(() => undefined);
   const focusOnShow = useRef(false);
+  // Opens a file:line the shell printed in the side panel, over the terminal (when there is a panel).
+  const openScreen = usePanelScreen();
+  const openRef = useRef(openScreen);
+  openRef.current = openScreen;
   const panels = useId();
   const [detail, setDetail] = useState<RunDetail>(readDetail);
   // What the person chose, if they did; else Run while the card's agent is working, else Shell. The
@@ -110,7 +121,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
     const el = host.current;
     if (!el) return;
     let disposed = false;
-    let source: EventSource | undefined;
+    let socket: TerminalSocket | undefined;
     let observer: ResizeObserver | undefined;
     let cleanupTerm: (() => void) | undefined;
     let stopTimers: () => void = () => undefined;
@@ -134,7 +145,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         allowProposedApi: true,
         cursorBlink: true,
         fontFamily: token("--mono", "ui-monospace, Menlo, monospace"),
-        fontSize: 13,
+        fontSize: readFontSize(),
         lineHeight: 1.15,
         scrollback: 10000,
         // Option acts as Meta, as in macOS Terminal with that setting: Alt-based shortcuts work on a
@@ -174,21 +185,43 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         prev: (q) => void search.findPrevious(q, opts),
         clear: () => search.clearDecorations(),
       };
-      // Cmd+F searches (the browser's own find cannot see inside the terminal). Everything else,
-      // Escape and Ctrl keys included, goes to the shell.
+      // Drawn with WebGL where the browser can; xterm's own drawing otherwise (terminal-keys.ts).
+      void drawFast(xterm, () => fitRef.current());
+      void allowProgramCopy(xterm);
+      xterm.registerLinkProvider(
+        fileLinks(xterm, (path, line) => openRef.current?.(folderFileScreen(packageId, path, line))),
+      );
+      // The view's own keys (terminal-keys.ts): search, clear, copy and paste, text size. Each is kept
+      // from the shell and from the app's own shortcuts. Everything else, Escape and Ctrl keys
+      // included, goes to the shell.
       xterm.attachCustomKeyEventHandler((e) => {
-        if (e.type === "keydown" && e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f") {
-          e.preventDefault();
-          setSearching(true);
-          return false;
+        const key = viewKey(e, xterm.hasSelection());
+        if (!key) return true;
+        e.preventDefault();
+        e.stopPropagation();
+        if (key === "search") setSearching(true);
+        else if (key === "clear") xterm.clear();
+        else if (key === "copy") {
+          void navigator.clipboard?.writeText(xterm.getSelection()).catch(() => undefined);
+          xterm.clearSelection();
+        } else if (key === "paste") {
+          void navigator.clipboard?.readText().then((t) => t && xterm.paste(t), () => undefined);
+        } else {
+          const n = nextFontSize(xterm.options.fontSize ?? 13, key);
+          xterm.options.fontSize = n;
+          writeFontSize(n);
+          fitRef.current();
         }
-        return true;
+        return false;
       });
 
       let opened: CardTerminalView;
       try {
         // The person's choice of the card prompt is read now, so it applies to the terminal that starts.
-        opened = await api.openTerminal(packageId, { cols: Math.max(xterm.cols, 2), rows: Math.max(xterm.rows, 2), prompt: readPrompt() ? "on" : "off" });
+        // Sent only when measured: a running terminal reopened takes the view's size (the server then
+        // sends a snapshot of its screen at that size), and a guess would reflow the shell for nothing.
+        const sized = measurable() ? { cols: Math.max(xterm.cols, 2), rows: Math.max(xterm.rows, 2) } : {};
+        opened = await api.openTerminal(packageId, { ...sized, prompt: readPrompt() ? "on" : "off" });
       } catch (e) {
         if (disposed) return;
         setState("failed");
@@ -196,6 +229,8 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         return;
       }
       if (disposed) return;
+      // Not measured yet (hidden): start at the terminal's own size, so its snapshot lands as drawn.
+      if (!measurable() && opened.cols && opened.rows) xterm.resize(opened.cols, opened.rows);
       setTerm(opened);
       setState("live");
       setSize({ cols: xterm.cols, rows: xterm.rows });
@@ -204,17 +239,22 @@ export function CardTerminal({ packageId }: { packageId: string }) {
       setLast(stored);
       xterm.focus();
 
-      // Typing goes out in order, a few keystrokes at a time.
-      let pending = "";
-      let sending: Promise<void> = Promise.resolve();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const flush = () => {
-        timer = undefined;
-        const data = pending;
-        pending = "";
-        if (!data) return;
-        sending = sending.then(() => api.terminalInput(opened.id, data)).catch((e) => setNote(explain(e, "What you typed did not reach the terminal.")));
-      };
+      // One live connection carries the output here and the typing and size back (terminal-socket.ts).
+      // Each connection starts with a snapshot of the whole screen, so a reconnection starts from a clean screen.
+      socket = connectTerminal(opened.id, {
+        open: (again) => {
+          if (again) xterm.reset();
+          setState((s) => (s === "failed" ? "live" : s));
+        },
+        output: (bytes) => xterm.write(bytes),
+        exit: (code) => {
+          setState("ended");
+          setNote(endedByYou.current ? ENDED_BY_YOU : code === null ? "The shell ended." : `The shell ended (exit code ${code}).`);
+        },
+        note: (text) => setNote(text),
+        // The terminal was closed elsewhere, or the server stopped and did not come back.
+        lost: () => setState((s) => (s === "live" ? "failed" : s)),
+      });
       // The whole logical line through a row: a long command wraps over several rows, above and below.
       const lineAt = (row: number) => {
         const b = xterm.buffer.active;
@@ -247,8 +287,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
             writeLast(opened.id, v);
           }, 250);
         }
-        pending += d;
-        timer ??= setTimeout(flush, 8);
+        socket?.type(d);
       };
       xterm.onData(send);
       typeRef.current = (text: string, run = true) => {
@@ -271,43 +310,18 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         current = { cols: xterm.cols, rows: xterm.rows };
         setSize(current);
         clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => void api.terminalResize(opened.id, current).catch(() => undefined), 100);
+        resizeTimer = setTimeout(() => socket?.resize(current.cols, current.rows), 100);
       };
       fitRef.current = refit;
       observer = new ResizeObserver(refit);
       observer.observe(el);
-      stopTimers = () => {
-        clearTimeout(timer);
-        clearTimeout(resizeTimer);
-      };
+      stopTimers = () => clearTimeout(resizeTimer);
 
-      // Each connection starts with the whole scrollback, so a reconnect starts from a clean screen.
-      let connections = 0;
-      source = new EventSource(api.terminalStreamUrl(opened.id));
-      source.onopen = () => {
-        if (connections++ > 0) xterm.reset();
-      };
-      source.addEventListener("out", (ev) => {
-        const bin = atob((ev as MessageEvent<string>).data);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        xterm.write(bytes);
-      });
-      source.addEventListener("exit", (ev) => {
-        const { code } = JSON.parse((ev as MessageEvent<string>).data) as { code: number | null };
-        source?.close();
-        setState("ended");
-        setNote(endedByYou.current ? ENDED_BY_YOU : code === null ? "The shell ended." : `The shell ended (exit code ${code}).`);
-      });
-      source.onerror = () => {
-        // The terminal was closed elsewhere, or the server stopped: stop asking.
-        if (source?.readyState === EventSource.CLOSED) setState((s) => (s === "live" ? "failed" : s));
-      };
     })();
     return () => {
       disposed = true;
       stopTimers();
-      source?.close();
+      socket?.close();
       observer?.disconnect();
       cleanupTerm?.();
       searchRef.current = null;

@@ -155,3 +155,9 @@ test("project rows skip unsafe repo names, expand ~, and still show when the def
   const env = { CONTROLROD_WORKSPACE_ROOT: "/srv/code" };
   assert.match((await projectRepoWarningRows(call, { isDir: () => false, env, home: "/home/me" }))[1], /\/srv\/code\/svc/);
 });
+
+test("OpenCode is listed with the other agents when it is on PATH", () => {
+  const rows = agentCliRows(fake({ path: { ...linuxReady, opencode: "1.19.6" } }));
+  assert.ok(rows.includes("ok    opencode (OpenCode, open models): 1.19.6"));
+  assert.ok(!agentCliRows(fake({ path: linuxReady })).some((l) => l.includes("opencode")));
+});

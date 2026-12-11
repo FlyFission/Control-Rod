@@ -257,7 +257,7 @@ function doctor({ agents = false, fix = false } = {}) {
   if (!which("codex")) {
     console.log(
       "\nWithout Codex, a pre-check waits for an independent runtime, unless a signed policy picks the author's own agent to check." +
-        "\nTo go ahead with Claude alone, open each held pre-check, write why, and sign the override with your passkey." +
+        "\nTo go ahead with Claude alone, open each held pre-check, write why, and sign the override (with your passkey when passkeys are on, otherwise with your signed-in session)." +
         "\nA different Claude model does not count as independent. The signed override is recorded, and the pre-check" +
         "\nrecord shows a shared runtime with your override.",
     );

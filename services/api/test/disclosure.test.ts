@@ -112,6 +112,17 @@ describe("captures", () => {
     await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
   });
 
+  it("holds intake with the no-agent reason when the daemon offers nothing a card could use (#443)", async () => {
+    await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
+    const c = (await post("/captures", { text: "Nobody can take this", lane: "internal" })).json();
+    // Only the practice agents are on offer: a real card cannot use them.
+    expect((await claim(["practice", "practice-check"])).statusCode).toBe(204);
+    const [held] = await queuedFor(c.id);
+    expect(held!.body.waiting_reason).toMatch(/^No agent is ready, so intake can't start\. Open Setup/);
+    expect(held!.body.waiting_reason).not.toMatch(/lane admits none/);
+    await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
+  });
+
   it("holds a proprietary capture from the subscription CLIs, with the reason recorded, and gives it to a local runtime", async () => {
     await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
     const c = (await post("/captures", { text: "Client drawings attached", lane: "proprietary" })).json();

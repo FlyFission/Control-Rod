@@ -39,6 +39,10 @@ vi.mock("@xterm/xterm", () => ({
     registerLinkProvider() {
       return { dispose() {} };
     }
+    parser = { registerOscHandler: () => ({ dispose() {} }) };
+    registerMarker() {
+      return undefined;
+    }
     dispose() {
       made.disposed++;
     }
@@ -161,6 +165,37 @@ describe("which view opens first", () => {
     expect((await screen.findAllByText("Condensed story line")).length).toBe(2);
     expect(screen.getByText(/Author/)).toBeTruthy();
     expect(screen.getAllByText("Running").length).toBeGreaterThan(0);
+  });
+
+  it("takes focus into Run when it opens there, so typing never reaches the page's shortcuts", async () => {
+    serve([done, live]);
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await waitFor(() => {
+      const panel = document.querySelector(".ct-panel");
+      expect(panel?.contains(document.activeElement)).toBe(true);
+    });
+  });
+
+  it("is Shell only for a repository's shell with no card, opened in that repository", async () => {
+    serve([live]);
+    let body: unknown = null;
+    let cardRead = false;
+    server.use(
+      http.get("*/packages/:id", () => {
+        cardRead = true;
+        return HttpResponse.json(view({ runs: [live] }));
+      }),
+      http.post("*/repos/terminal", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ id: "t9", package_id: "repo:/work/repos/app", folder: "/work/repos/app", running: true, exit_code: null, kind: "repo" });
+      }),
+    );
+    await renderPage(<CardTerminal packageId="repo:/work/repos/app" repo="/work/repos/app" />);
+    await waitFor(() => expect(made.opened).toBe(1));
+    expect(body).toMatchObject({ path: "/work/repos/app" });
+    expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
+    expect(document.querySelector(".ct-who-name")?.textContent).toBe("app");
+    expect(cardRead).toBe(false);
   });
 
   it("is Shell when the card's agent is not working", async () => {

@@ -1,3 +1,4 @@
+import { PRACTICE_NAMES, usePracticeProjectIds } from "../../lib/practice.js";
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, explain } from "../../api/client.js";
@@ -7,6 +8,7 @@ import type { EngineeringMode } from "../../lib/mode.js";
 import { useOpenNewWork } from "../../lib/newWork.js";
 import { useActiveProject } from "../../lib/projects.js";
 import { CLI_ECOSYSTEMS } from "../../lib/runtimes.js";
+import { pairNowNote, useAgentNow } from "../../lib/agentNow.js";
 import { useActionLock } from "../../lib/scramLock.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { OPEN_MODAL, singleKeysOn } from "../../lib/singleKeys.js";
@@ -55,6 +57,7 @@ interface NeedsProject {
 
 /** "Claude Code", "Codex": the agent's name without the "CLI" tail some carry. */
 function agentName(id: string): string {
+  if (PRACTICE_NAMES[id]) return PRACTICE_NAMES[id]!;
   const eco = CLI_ECOSYSTEMS.find((c) => c.id === id);
   return eco ? eco.label.replace(/\s+CLI\b.*$/, "") : id;
 }
@@ -99,6 +102,11 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
   const [sentId, setSentId] = useState<string | null>(null);
 
   const repos = useQuery({ queryKey: ["local-repos"], queryFn: () => api.localRepos() });
+  // GitHub repositories not on this computer yet. Asked once the chip is in use; a slow or failed
+  // answer never holds the local list back.
+  const github = useQuery({ queryKey: ["github-repos"], queryFn: () => api.githubRepos(), staleTime: 5 * 60_000, retry: false });
+  // The GitHub repository being copied onto this computer, while it is.
+  const [cloning, setCloning] = useState<string | null>(null);
   const list: LocalRepo[] = repos.data ?? [];
   // A remembered pick wins, but never one that is not listed (an unplugged drive): it is not swapped
   // for another, the owner picks again. With nothing picked, a selected project offers its own
@@ -129,8 +137,12 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
   }, []);
 
   const saved = loadWorkDefaults(mode);
-  const author = repo?.project_id && repo.author ? repo.author : saved.author.ecosystem;
-  const checker = repo?.project_id && repo.checker ? repo.checker : saved.checker.ecosystem;
+  // A practice project is worked by the practice agents, whatever the saved defaults say.
+  const onPractice = usePracticeProjectIds().has(repo?.project_id ?? "");
+  const author = onPractice ? "practice" : repo?.project_id && repo.author ? repo.author : saved.author.ecosystem;
+  const checker = onPractice ? "practice-check" : repo?.project_id && repo.checker ? repo.checker : saved.checker.ecosystem;
+  // Said beside the pick when the chosen agent can't take new work now, so the line never promises what dispatch won't do.
+  const agentNow = useAgentNow();
 
   function refresh() {
     void qc.invalidateQueries({ queryKey: ["captures"] });
@@ -189,8 +201,35 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
     if (!at || at === document.body || bar.current?.contains(at)) box.current?.focus();
   }, [busy]);
 
+  function pickRepo(r: LocalRepo) {
+    setPicks((p) => ({ ...p, [pickKey]: r.path }));
+    writeString(pickKey, r.path);
+    setNeeds(null);
+    setError(null);
+    box.current?.focus();
+  }
+
+  /** Copies a GitHub repository onto this computer, then picks it like any other. */
+  async function pickGithub(name: string) {
+    if (cloning || scramLock.locked) return;
+    setCloning(name);
+    setError(null);
+    setNote(null);
+    try {
+      const r = await api.cloneRepo(name);
+      await qc.invalidateQueries({ queryKey: ["local-repos"] });
+      void qc.invalidateQueries({ queryKey: ["github-repos"] });
+      pickRepo(r);
+      setNote(`${r.name} is on this computer now. Type a task.`);
+    } catch (e) {
+      setError(explain(e, `Could not get ${name} onto this computer.`));
+    } finally {
+      setCloning(null);
+    }
+  }
+
   function submit() {
-    if (scramLock.locked || sending.current || !repo) return;
+    if (scramLock.locked || sending.current || cloning || !repo) return;
     const texts = many ?? (text.trim() ? [text.trim()] : []);
     void run(texts, repo);
   }
@@ -260,7 +299,7 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
   const locked = scramLock.locked;
   const noRepo = !repo;
   const rows = Math.min(6, Math.max(1, text.split("\n").length));
-  const canSend = !locked && !busy && !noRepo && (many !== null || text.trim().length > 0);
+  const canSend = !locked && !busy && !cloning && !noRepo && (many !== null || text.trim().length > 0);
 
   return (
     <div ref={bar} className="bd-prompt" role="group" aria-label="Start a task">
@@ -274,15 +313,11 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
         <RepoChip
           repos={list}
           value={repo?.path ?? null}
-          disabled={locked}
+          disabled={locked || cloning !== null}
           title={scramLock.why}
-          onChange={(r) => {
-            setPicks((p) => ({ ...p, [pickKey]: r.path }));
-            writeString(pickKey, r.path);
-            setNeeds(null);
-            setError(null);
-            box.current?.focus();
-          }}
+          github={github.data}
+          onPickGithub={(name) => void pickGithub(name)}
+          onChange={pickRepo}
         />
         <label className="sr-only" htmlFor="bd-prompt-input">
           What should it do?
@@ -293,7 +328,7 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
           className="bd-prompt-input"
           rows={rows}
           value={text}
-          placeholder={noRepo ? "Choose a repository first" : "What should it do? Enter adds it, Shift+Enter is a new line"}
+          placeholder={cloning ? `Getting ${cloning} onto this computer…` : noRepo ? "Choose a repository first" : "What should it do? Enter adds it, Shift+Enter is a new line"}
           title={scramLock.why}
           disabled={locked || busy}
           onChange={(e) => {
@@ -311,6 +346,12 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
       </form>
       <p className="bd-prompt-line small muted">
         <span>{`${agentName(author)} → checked by ${agentName(checker)}`}</span>
+        {pairNowNote(agentNow, author, checker) && (
+          <span className="bd-prompt-now" role="status">
+            {" · "}
+            {pairNowNote(agentNow, author, checker)}
+          </span>
+        )}
         <WorkflowInForceNote projectId={repo?.project_id} />
         {openNewWork && (
           <>

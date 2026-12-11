@@ -1,6 +1,6 @@
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -63,6 +63,7 @@ let scratch: string;
 let cardPackage: string;
 let cardFolder: string;
 let plainPackage: string;
+let repoPath: string;
 const saved = new Map<string, string | undefined>();
 
 beforeAll(async () => {
@@ -78,6 +79,7 @@ beforeAll(async () => {
   clearRepoFolders();
   const drive = join(scratch, "repos");
   const repo = join(drive, "app");
+  repoPath = repo;
   mkdirSync(repo, { recursive: true });
   const g = (...a: string[]) => execFileSync("git", ["-C", repo, ...a], { stdio: "pipe" });
   g("init", "-q", "-b", "main");
@@ -200,6 +202,47 @@ describe("card terminal routes", () => {
     expect(mine.find((t) => t.id === opened.id)).toMatchObject({ package_id: cardPackage, title: "Health check", running: true });
     expect(Number.isNaN(Date.parse(mine[0]!.started_at))).toBe(false);
     expect((await h.app.inject({ method: "GET", url: "/terminals" })).statusCode).toBe(401);
+  });
+
+  it("opens a shell with no card in a repository of the Repo folders, lists it by the repository's name, and refuses any other folder", async () => {
+    const r = await post("/repos/terminal", { path: repoPath, cols: 100, rows: 30 });
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json()).toMatchObject({ folder: repoPath, kind: "repo", running: true });
+    expect(spawned.at(-1)!.args).toEqual(["pty", "--cwd", repoPath, "--cols", "100", "--rows", "30"]);
+    expect((await post("/repos/terminal", { path: repoPath })).json().id).toBe(r.json().id);
+    const found = await h.app.inject({ method: "GET", url: `/repos/terminal?path=${encodeURIComponent(repoPath)}`, headers: { cookie: ben } });
+    expect(found.json()).toMatchObject({ folder: repoPath, terminal: { id: r.json().id } });
+    const list = (await h.app.inject({ method: "GET", url: "/terminals", headers: { cookie: ben } })).json() as { id: string; title: string; kind: string }[];
+    expect(list.find((t) => t.id === r.json().id)).toMatchObject({ title: "app", kind: "repo" });
+    const status = await h.app.inject({ method: "GET", url: `/terminals/${r.json().id}/status`, headers: { cookie: ben } });
+    expect(status.statusCode, status.body).toBe(200);
+    expect(status.json().git).toMatchObject({ branch: "main" });
+    expect(status.json().agent).toBeNull();
+    // A folder that is not a listed repository: its Repo folder itself, a card's worktree, anywhere else.
+    for (const path of [join(repoPath, ".."), cardFolder, scratch, "", 7]) {
+      expect((await post("/repos/terminal", { path })).statusCode).toBe(404);
+    }
+    expect((await post("/repos/terminal", { path: repoPath }, { origin: ORIGIN })).statusCode).toBe(401);
+    await h.app.inject({ method: "DELETE", url: `/terminals/${r.json().id}`, headers: { cookie: ben } });
+  });
+
+  it("refuses to open, and shows no Git status, once the folder's .git leads somewhere else", async () => {
+    const gitFile = join(cardFolder, ".git");
+    const real = readFileSync(gitFile, "utf8");
+    const { id } = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    const before = await h.app.inject({ method: "GET", url: `/terminals/${id}/status`, headers: { cookie: ben } });
+    expect(before.json().git, before.body).not.toBeNull();
+    try {
+      writeFileSync(gitFile, "gitdir: evil.git\n");
+      const status = await h.app.inject({ method: "GET", url: `/terminals/${id}/status`, headers: { cookie: ben } });
+      expect(status.json().git).toBeNull();
+      await h.app.inject({ method: "DELETE", url: `/terminals/${id}`, headers: { cookie: ben, origin: ORIGIN } });
+      const r = await post(`/packages/${cardPackage}/terminal`, {});
+      expect(r.statusCode, r.body).toBe(409);
+      expect(r.json().code).toBe("card-git-changed");
+    } finally {
+      writeFileSync(gitFile, real);
+    }
   });
 
   it("refuses a card that has no folder of its own", async () => {

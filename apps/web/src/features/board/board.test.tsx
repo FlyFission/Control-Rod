@@ -845,6 +845,18 @@ describe("BoardView", () => {
     expect(document.activeElement).toBe(firstBtn);
     await user.keyboard("k");
     expect(document.activeElement).toBe(captureBtn);
+
+    // Keys typed in the side panel (a card's terminal, its Run view) stay there.
+    const panel = document.createElement("div");
+    panel.className = "side-panel";
+    const inside = document.createElement("div");
+    inside.tabIndex = -1;
+    panel.append(inside);
+    document.body.append(panel);
+    inside.focus();
+    await user.keyboard("j");
+    expect(document.activeElement).toBe(inside);
+    panel.remove();
   });
 
   it("N skips a capture whose latest read failed, though the stream stays live", async () => {
@@ -1568,7 +1580,7 @@ describe("card quiet facts", () => {
     setup({ pre_check: preCheck("pass", 0), runs: [preRun("running")] });
     await renderPage(<Page />);
     const card = (await screen.findByText("Facts card")).closest("article")!;
-    await waitFor(() => expect(within(card).getByLabelText("Checks").textContent).toBe("Checks still checking"));
+    await waitFor(() => expect(within(card).getByLabelText("Checks").textContent).toBe("Check under way"));
   });
 
   it("does not show an older version's pass as passed", async () => {

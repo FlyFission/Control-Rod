@@ -234,7 +234,8 @@ test("a started card is edited and run again: stop, send back with the words, sa
   await expect(d.getByRole("heading", { level: 2, name: "Lighting layout, level 2" })).toBeVisible();
   await expect(d.getByRole("textbox", { name: "Title" })).toBeHidden();
   expect(w.stops).toEqual(["R-2"]);
-  expect(w.decisions.map((x) => x.kind)).toEqual(["return", "release"]);
+  // The release goes out after the saved title shows: wait for it rather than read too early.
+  await expect.poll(() => w.decisions.map((x) => x.kind)).toEqual(["return", "release"]);
   expect(w.decisions[0]!.reason).toContain("Title: Lighting layout, level 2");
   expect(w.puts).toEqual([{ id: "WP-2", ifMatch: '"e1"', title: "Lighting layout, level 2" }]);
   await expect(d.getByText(/cannot send this card back/)).toHaveCount(0);

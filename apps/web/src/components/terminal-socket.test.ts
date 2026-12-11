@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RECONNECT_MS, connectTerminal, terminalSocketUrl, type TerminalSocketEvents } from "./terminal-socket.js";
+import { RECONNECT_MS, TOO_LARGE, TYPE_MAX, connectTerminal, terminalSocketUrl, type TerminalSocketEvents } from "./terminal-socket.js";
 
 /** A stand-in WebSocket the test opens, feeds and closes by hand. */
 class Sock {
@@ -36,13 +36,14 @@ class Sock {
 }
 
 function events() {
-  const got = { opens: [] as boolean[], out: [] as string[], exit: [] as (number | null)[], notes: [] as string[], lost: 0 };
+  const got = { opens: [] as boolean[], out: [] as string[], exit: [] as (number | null)[], notes: [] as string[], lost: 0, stopped: 0 };
   const on: TerminalSocketEvents = {
     open: (again) => void got.opens.push(again),
     output: (b) => void got.out.push(new TextDecoder().decode(b)),
     exit: (c) => void got.exit.push(c),
     note: (t) => void got.notes.push(t),
     lost: () => void got.lost++,
+    stopped: () => void got.stopped++,
   };
   return { on, got };
 }
@@ -77,6 +78,21 @@ describe("the card terminal's connection", () => {
     expect(Sock.all[0]!.sent.at(-1)).toEqual({ i: "x" });
   });
 
+  it("says a paste is too large instead of sending a frame the server would close the socket over", () => {
+    const { on, got } = events();
+    const t = connectTerminal("t1", on, make);
+    const s = Sock.all[0]!;
+    s.open();
+    t.type("a".repeat(TYPE_MAX));
+    expect(s.sent).toEqual([{ i: "a".repeat(TYPE_MAX) }]);
+    t.type("a".repeat(TYPE_MAX + 1));
+    t.type("é".repeat(TYPE_MAX / 2 + 1)); // two bytes each
+    t.type("\u0001".repeat(TYPE_MAX / 2)); // under the limit, but six bytes each once escaped
+    expect(s.sent).toHaveLength(1);
+    expect(got.notes).toEqual([TOO_LARGE, TOO_LARGE, TOO_LARGE]);
+    expect(s.readyState).toBe(1);
+  });
+
   it("hands binary frames to the screen, and reads the ending and the server's notes", () => {
     const { on, got } = events();
     connectTerminal("t1", on, make);
@@ -90,6 +106,19 @@ describe("the card terminal's connection", () => {
     vi.runAllTimers();
     expect(Sock.all).toHaveLength(1);
     expect(got.lost).toBe(0);
+  });
+
+  it("hears that Control Rod is stopping, then neither reports the shell's exit nor tries again", () => {
+    const { on, got } = events();
+    connectTerminal("t1", on, make);
+    const s = Sock.all[0]!;
+    s.open();
+    s.receive(JSON.stringify({ stopping: true }));
+    s.receive(JSON.stringify({ exit: 143 }));
+    s.drop(1001);
+    vi.runAllTimers();
+    expect(got).toMatchObject({ stopped: 1, exit: [], lost: 0 });
+    expect(Sock.all).toHaveLength(1);
   });
 
   it("connects again after a drop, says so (the screen resets for the new snapshot), and gives up after the last try", () => {

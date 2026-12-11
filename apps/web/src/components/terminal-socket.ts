@@ -22,6 +22,8 @@ export interface TerminalSocketEvents {
   note(text: string): void;
   /** The connection could not be made again. */
   lost(): void;
+  /** Control Rod is stopping (a restart, an update) and ends the shell. No reconnection follows. */
+  stopped(): void;
 }
 
 export interface TerminalSocket {
@@ -31,6 +33,14 @@ export interface TerminalSocket {
   resize(cols: number, rows: number): void;
   close(): void;
 }
+
+/** The most one paste may carry, as the server takes it (card-terminals.ts INPUT_MAX). */
+export const TYPE_MAX = 256 * 1024;
+
+/** Said when a paste is over TYPE_MAX: in the server's own words for the same refusal. */
+export const TOO_LARGE = "That paste is too large for the terminal. Paste it in parts.";
+
+const bytes = (s: string) => new TextEncoder().encode(s).length;
 
 /** Delays before each reconnection attempt. */
 export const RECONNECT_MS = [250, 500, 1000, 2000, 4000] as const;
@@ -69,13 +79,18 @@ export function connectTerminal(id: string, on: TerminalSocketEvents, make: (url
     socket.onmessage = (ev: MessageEvent) => {
       // Binary frames are the shell's output (binaryType is arraybuffer); text frames are messages.
       if (typeof ev.data !== "string") return on.output(new Uint8Array(ev.data as ArrayBuffer));
-      let msg: { exit?: number | null; note?: string };
+      let msg: { exit?: number | null; note?: string; stopping?: boolean };
       try {
         msg = JSON.parse(String(ev.data)) as typeof msg;
       } catch {
         return;
       }
-      if ("exit" in msg) {
+      if (msg.stopping === true) {
+        // The server's own end of this shell follows; the restart is the news, not the exit code.
+        if (!ended) on.stopped();
+        ended = true;
+      } else if ("exit" in msg) {
+        if (ended) return;
         ended = true;
         on.exit(msg.exit ?? null);
       } else if (typeof msg.note === "string") on.note(msg.note);
@@ -91,6 +106,11 @@ export function connectTerminal(id: string, on: TerminalSocketEvents, make: (url
 
   return {
     type(data) {
+      // A frame over the server's limit closes the socket with nothing said, so a paste that large
+      // is refused here, in words, and never sent. (The frame may hold twice TYPE_MAX: escaping.)
+      if (data.length > TYPE_MAX / 4 && (bytes(data) > TYPE_MAX || bytes(JSON.stringify({ i: data })) > TYPE_MAX * 2)) {
+        return on.note(TOO_LARGE);
+      }
       if (ws?.readyState === WebSocket.OPEN) send({ i: data });
       else typed.push(data);
     },

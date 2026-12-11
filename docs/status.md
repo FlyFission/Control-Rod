@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-07. Control Rod is pre-alpha and runs owner-local: one machine, one person. Nothing here is a compliance claim or an engineering-acceptance claim.
+As of 2026-12-07. Control Rod is pre-alpha and runs on one machine. One person uses it out of the box, and a team can share it over an HTTPS address ([team.md](team.md)). Nothing here is a compliance claim or an engineering-acceptance claim.
 
 This page is a map, not a ledger. The evidence for each item is in its change record under `.nuclear/changes/`, and the plan that orders the work is the owner-held Control Rod Platform Plan (see [docs/README.md](README.md)).
 

@@ -25,6 +25,9 @@ export interface GuideState {
   signing?: SigningSteps;
 }
 
+/** A card was released when its plan was approved: a draft is not released yet, and a closed card never ran. */
+export const wasReleased = (status: string): boolean => status !== "draft" && status !== "closed";
+
 export type StepId = "agents" | "project" | "card" | "release" | "accept";
 
 export interface GuideStep {
@@ -38,7 +41,7 @@ export interface GuideStep {
 /** The five steps from install to a first change landing, in order. */
 export function guideSteps(s: GuideState): GuideStep[] {
   return [
-    { id: "agents", title: "Choose your agents", why: "Pick which installed agents do the work and which one checks it.", done: s.agentReady },
+    { id: "agents", title: "Set up your agents", why: "Open Setup, install or sign in to an agent, then pick who does the work and who checks it.", done: s.agentReady },
     { id: "project", title: "Connect a repository", why: "Make a project and point it at the repository the changes should land in.", done: s.hasRepoProject },
     { id: "card", title: "Describe your first change", why: "One or two sentences is enough. An agent turns it into a plan you can read.", done: s.hasCard },
     { id: "release", ...releaseStep(s.signing?.release), done: s.released },

@@ -36,18 +36,24 @@ test.describe("@functional card lifecycle", () => {
     await page.keyboard.press("Escape");
 
     await openCase(page, stack, survey);
-    await waitForText(page, "Held: waiting for an independent runtime");
+    // The hold is said in plain words since #430 (2ab768ce): the author cannot check its own card and no other agent is ready.
+    await waitForText(page, /so it can't also check it, and no other agent is ready/);
     await journal.step("precheck-held");
-    // The board's next step for a held pre-check is the hold, not "Return for revision".
+    // The board's next step for a held pre-check is the hold, not "Return for revision" (the card reads "Check waiting: ..." since #250, 063d08b7).
     await page.goto(stack.url + "/board");
-    await expect(card(page, survey), "the board says the pre-check is held").toContainText(/Pre-check held/, { timeout: 30000 });
+    await expect(card(page, survey), "the board says the pre-check is held").toContainText(/Check waiting/, { timeout: 30000 });
     await openCase(page, stack, survey);
     await signOverride(page);
     await waitForText(page, /Pre-check[\s\S]*pass/i);
     await journal.step("precheck-passed");
 
-    const accept = page.getByRole("button", { name: "Accept", exact: true });
-    await expect(accept).toBeVisible({ timeout: 30000 });
+    // The "Accept" in the card's head only takes the person to the signing bar on the Review tab, where the evidence is
+    // (cd7bb994, "Open now" group); the decision is signed there, in "Your decision".
+    const headAccept = page.getByRole("group", { name: "Open now" }).getByRole("button", { name: "Accept", exact: true });
+    await expect(headAccept).toBeVisible({ timeout: 30000 });
+    await headAccept.click();
+    const accept = page.getByRole("region", { name: "Your decision" }).getByRole("button", { name: "Accept", exact: true });
+    await expect(accept).toBeVisible();
     await accept.click();
     await expect.poll(async () => (await decisionsOf(page, stack, survey)).map((d) => d.kind)).toEqual(["release", "accept"]);
     await expect(page.getByText(/Accept rev 0 by/)).toBeVisible({ timeout: 30000 });

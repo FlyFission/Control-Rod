@@ -42,6 +42,18 @@ describe("a sign-in page drawn from an out-of-date session", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("does not name a passkey to sign in with when passkeys are off", async () => {
+    server.use(
+      http.post("*/auth/register/options", () => HttpResponse.json({ code: "forbidden", message: "A passkey exists; sign in to add another, or use an invitation" }, { status: 403 })),
+      http.get("*/auth/session", () => HttpResponse.json({ registered: true, signed_in: false, passkeys: "off" })),
+    );
+    const user = userEvent.setup();
+    await renderPage(<SignIn session={firstRun} passkeys={passkeys} />);
+    await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("This machine is already set up. Run controlrod open in a terminal to sign in."));
+  });
+
   it("asks a browser that is not signed in to sign in once the machine is already set up", async () => {
     server.use(
       http.post("*/auth/register/options", () =>
@@ -230,10 +242,11 @@ describe("the first passkey on a machine that asks for a setup code", () => {
     expect(screen.getByRole("textbox", { name: "Setup code" }).getAttribute("aria-describedby")).toBe("setup-code-help");
     const help = document.getElementById("setup-code-help")!;
     expect(help.textContent).toContain("It is not a password you choose.");
-    expect(help.querySelector("code")!.textContent).toBe("cat ~/.controlrod/setup-code");
+    expect(help.querySelector("code")!.textContent).toBe("setup-code");
+    expect(help.textContent).not.toContain("~/.controlrod");
     expect(screen.getByText("FIRST-TIME SETUP")).toBeTruthy();
     expect(screen.queryByText(/PASSKEY AUTH/)).toBeNull();
-    expect(screen.getByText("Next: your Mac asks for Touch ID to create your passkey.")).toBeTruthy();
+    expect(screen.getByText("Next: your computer asks for your security key, phone or screen lock to create your passkey.")).toBeTruthy();
   });
 
   it("puts focus on the first empty field", async () => {
@@ -270,7 +283,7 @@ describe("the first passkey on a machine that asks for a setup code", () => {
         HttpResponse.json({
           code: "setup-code",
           message: "That setup code doesn't match",
-          change: "Use the code Control Rod printed when it started, or run cat ~/.controlrod/setup-code.",
+          change: "Use the code Control Rod printed when it started, or open the setup-code file in Control Rod's folder.",
         }, { status: 403 })),
     );
     const user = userEvent.setup();
@@ -280,7 +293,7 @@ describe("the first passkey on a machine that asks for a setup code", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() =>
       expect(screen.getByRole("alert").textContent).toBe(
-        "That setup code doesn't match. Use the code Control Rod printed when it started, or run cat ~/.controlrod/setup-code.",
+        "That setup code doesn't match. Use the code Control Rod printed when it started, or open the setup-code file in Control Rod's folder.",
       ));
   });
 });
@@ -305,7 +318,7 @@ describe("a setup link (#setup=...)", () => {
       await renderPage(<SignIn session={needsCode} passkeys={passkeys} />);
       expect(window.location.hash).toBe("");
       expect(window.location.href).not.toContain(CODE);
-      expect(screen.getByText(/Setup code filled in from this Mac\./)).toBeTruthy();
+      expect(screen.getByText(/Setup code filled in from this computer\./)).toBeTruthy();
       expect(screen.queryByRole("textbox", { name: "Setup code" })).toBeNull();
       expect((screen.getByRole("textbox", { name: "Your name" }) as HTMLInputElement).value).toBe("Ben Huffer");
       await user.click(screen.getByRole("button", { name: "Continue" }));
@@ -322,7 +335,7 @@ describe("a setup link (#setup=...)", () => {
       const field = screen.getByRole("textbox", { name: "Setup code" }) as HTMLInputElement;
       expect(field.value).toBe("");
       expect(document.activeElement).toBe(field);
-      expect(screen.queryByText(/filled in from this Mac/)).toBeNull();
+      expect(screen.queryByText(/filled in from this computer/)).toBeNull();
     });
   });
 
@@ -348,7 +361,7 @@ describe("first run inside the desktop window", () => {
     const user = userEvent.setup();
     await renderPage(<SignIn session={needsCode} passkeys={passkeys} />);
     expect(screen.getByRole("heading", { name: "Set up Control Rod" })).toBeTruthy();
-    expect(screen.getByText("Creating your passkey needs your browser. It takes one Touch ID.")).toBeTruthy();
+    expect(screen.getByText("Creating your passkey needs your browser. It asks for your security key, phone or screen lock once.")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Finish setup in your browser" }));
@@ -456,7 +469,7 @@ describe("first run with passkeys off (name only)", () => {
   });
 
   it("says a refused code once, and shows the field to type it instead", async () => {
-    server.use(http.post("*/auth/setup", () => HttpResponse.json({ code: "setup-code", message: "That setup code doesn't match", change: "Use the code Control Rod printed when it started, or run cat ~/.controlrod/setup-code." }, { status: 403 })));
+    server.use(http.post("*/auth/setup", () => HttpResponse.json({ code: "setup-code", message: "That setup code doesn't match", change: "Use the code Control Rod printed when it started, or open the setup-code file in Control Rod's folder." }, { status: 403 })));
     window.history.replaceState(null, "", `/#setup=${CODE}`);
     try {
       const user = userEvent.setup();

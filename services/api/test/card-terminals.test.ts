@@ -3,8 +3,14 @@ import { PassThrough } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { CardTerminals, INPUT_MAX, PROMPT_DIR_ENV, type SpawnFn, type TerminalSink, cardPromptDir, cardPromptEnabled, shellEnv, terminalSize } from "../src/card-terminals.js";
+import { CardTerminals, INPUT_MAX, PROMPT_DIR_ENV, type SpawnFn, type TerminalSink, cardPromptDir, cardPromptEnabled, gitLinkIntact, shellEnv, terminalSize, worktreeGitDir } from "../src/card-terminals.js";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Refusal } from "../src/refusal.js";
+import Fastify from "fastify";
+import websocket from "@fastify/websocket";
+import { serveTerminalSocket, socketOptions } from "../src/terminal-socket.js";
 
 /** A stand-in for `controlrod pty`: records stdin lines, lets the test print and exit. */
 class FakeHelper extends EventEmitter {
@@ -255,6 +261,33 @@ describe.skipIf(process.platform === "win32")("card terminals", () => {
     expect(helpers.every((h) => h.stdin.writableEnded)).toBe(true);
   });
 
+  it("says so over each open socket when the server closes, before the socket closes", async () => {
+    const { t } = hub();
+    const { id } = t.open("ben", "a", "/f", size);
+    const app = Fastify();
+    await app.register(websocket, socketOptions(t));
+    app.get("/s", { websocket: true }, (socket) => serveTerminalSocket(t, "ben", id, socket));
+    app.addHook("onClose", async () => t.closeAll());
+    await app.ready();
+    const ws = await app.injectWS("/s");
+    const texts: string[] = [];
+    ws.on("message", (d: Buffer, binary: boolean) => void (binary || texts.push(d.toString())));
+    const closed = new Promise<void>((r) => ws.on("close", () => r()));
+    await app.close();
+    await closed;
+    expect(texts[0]).toBe(JSON.stringify({ stopping: true }));
+  });
+
+  it("tells each open view that Control Rod is stopping before it ends the shells", () => {
+    const { t } = hub();
+    const { id } = t.open("ben", "a", "/f", size);
+    let told = 0;
+    const { sink } = recorder();
+    t.attach("ben", id, { ...sink, stopping: () => void told++ });
+    t.closeAll();
+    expect(told).toBe(1);
+  });
+
   it("caps how many terminals run at once, counting only running ones", () => {
     const { t, helpers } = hub({ max: 2 });
     t.open("ben", "a", "/f", size);
@@ -396,3 +429,28 @@ describe.skipIf(process.platform === "win32")("card terminals", () => {
   });
 });
 
+
+describe("card folder's link to its Git history", () => {
+  it("holds only while .git still leads to the Git folder bound at capture", () => {
+    const base = mkdtempSync(join(tmpdir(), "cr-link-"));
+    const bound = join(base, "repo", ".git", "worktrees", "card");
+    mkdirSync(bound, { recursive: true });
+    const card = join(base, "card");
+    mkdirSync(card);
+    writeFileSync(join(card, ".git"), `gitdir: ${bound}\n`);
+    expect(worktreeGitDir(card)).toBe(bound);
+    expect(gitLinkIntact(card, bound)).toBe(true);
+
+    // Re-pointed at a Git folder inside the card's own folder.
+    writeFileSync(join(card, ".git"), "gitdir: evil.git\n");
+    expect(gitLinkIntact(card, bound)).toBe(false);
+    // Two lines, a link, or nothing at all.
+    writeFileSync(join(card, ".git"), `gitdir: ${bound}\ngitdir: evil.git\n`);
+    expect(gitLinkIntact(card, bound)).toBe(false);
+    const linked = join(base, "linked");
+    mkdirSync(linked);
+    symlinkSync(join(card, ".git"), join(linked, ".git"));
+    expect(gitLinkIntact(linked, bound)).toBe(false);
+    expect(gitLinkIntact(join(base, "none"), bound)).toBe(false);
+  });
+});

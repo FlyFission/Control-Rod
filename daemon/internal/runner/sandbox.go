@@ -643,9 +643,9 @@ func bubblewrapWorks(lookPath func(string) (string, error)) error {
 	return refuse("bubblewrap is installed but cannot create a sandbox here (%s). This usually means unprivileged user namespaces are turned off, which Ubuntu 24.04 and later do by default. %s.", why, bubblewrapFix)
 }
 
-// bubblewrapFix is the narrow fix: an AppArmor profile that lets bubblewrap alone create user
-// namespaces (docs/daemon.md, "Linux setup").
-const bubblewrapFix = "Allow it for bubblewrap only: see \"Linux setup\" in docs/daemon.md"
+// bubblewrapFix leads with the app: installed from the .deb, it runs under its own AppArmor profile,
+// which can start these sandboxes. "Linux setup" in docs/daemon.md covers starting them from a terminal.
+const bubblewrapFix = "Run Control Rod from the app installed from the .deb, which can start these sandboxes. To start them from a terminal too, see \"Linux setup\" in docs/daemon.md"
 
 // HostNeed is one program a sandbox needs, with the fix when it is missing.
 type HostNeed struct {

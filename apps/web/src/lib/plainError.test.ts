@@ -28,7 +28,7 @@ describe("plainError", () => {
 describe("plainItem tags", () => {
   it("says what an item asks of the person, not the server's gate name", () => {
     expect(plainItem({ kind: "accept", risk: { label: "Standard gate" } }).label).toBe("Ready to accept");
-    expect(plainItem({ kind: "release", risk: { label: "Quick gate" } }).label).toBe("Ready to start");
+    expect(plainItem({ kind: "release", risk: { label: "Quick gate" } }).label).toBe("Ready to release");
     expect(plainItem({ kind: "accept", risk: { label: "High consequence gate" } }).label).toBe("High risk: ready to accept");
     expect(plainItem({ kind: "scram", risk: { label: "Security hold" } }).label).toBe("Stopped for safety");
     expect(plainItem({ kind: "lost", risk: { label: "Outcome unknown" } }).label).toBe("Not sure the run stopped");

@@ -9,7 +9,8 @@ import { RunPane, Switch, readDetail, writeDetail, type RunDetail } from "./Card
 import { isLive, pickRun } from "./run-tail.js";
 import { AGENT_NAMES, BAR_STEPS, InputTracker, ago, barPieces, contextWords, echoed, liveUsage, modelName, runTokenWords, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
 import { type TerminalSocket, connectTerminal } from "./terminal-socket.js";
-import { allowProgramCopy, drawFast, fileLinks, nextFontSize, readFontSize, viewKey, writeFontSize } from "./terminal-keys.js";
+import { CommandMarks, type Finished, finishedWords } from "./terminal-marks.js";
+import { allowProgramCopy, drawFast, fileLinks, fontReady, keyHint, nextFontSize, readFontSize, viewKey, writeFontSize } from "./terminal-keys.js";
 import { folderFileScreen } from "./FolderFileView.js";
 import { usePanelBack, usePanelScreen } from "./PanelScreen.js";
 import { AnswerQuestion } from "./AnswerQuestion.js";
@@ -39,7 +40,11 @@ import "./card-terminal.css";
  * (the server keeps a copy of the screen and sends a snapshot at this view's size, full-screen programs
  * included). Escape stays with the shell (vim, less and agents need it).
  */
-export function CardTerminal({ packageId, page = false }: { packageId: string; page?: boolean }) {
+/**
+ * `repo` makes it a repository's shell with no card (opened from the Terminals page): Shell only, no Run
+ * view, no card alarms; `packageId` is then its key (repoKey).
+ */
+export function CardTerminal({ packageId, page = false, repo }: { packageId: string; page?: boolean; repo?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const [term, setTerm] = useState<CardTerminalView | null>(null);
   const [state, setState] = useState<"opening" | "live" | "ended" | "failed">("opening");
@@ -57,6 +62,23 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
   const [promptOn, setPromptOn] = useState(readPrompt);
   const [barWidth, setBarWidth] = useState(0);
   const [fit, setFit] = useState({ key: "", dropped: 0 });
+  // Text measured before the bundled fonts arrive is measured in a fallback font; when they load,
+  // the bar measures again from everything, so pieces given up for the fallback come back.
+  const [fontsLoaded, setFontsLoaded] = useState(0);
+  useEffect(() => {
+    const fonts = typeof document === "undefined" ? undefined : document.fonts;
+    if (!fonts) return;
+    let gone = false;
+    const bump = () => {
+      if (!gone) setFontsLoaded((n) => n + 1);
+    };
+    void fonts.ready.then(bump);
+    fonts.addEventListener?.("loadingdone", bump);
+    return () => {
+      gone = true;
+      fonts.removeEventListener?.("loadingdone", bump);
+    };
+  }, []);
   const barRef = useRef<HTMLDivElement>(null);
   const [searching, setSearching] = useState(false);
   const [menu, setMenu] = useState<"run" | "resume" | "more" | null>(null);
@@ -76,6 +98,8 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
   const [acked, setAcked] = useState<ReadonlySet<string>>(() => new Set());
   const [shelved, setShelved] = useState<Record<string, number>>(() => readShelved());
   const [answering, setAnswering] = useState(false);
+  const [lastCmd, setLastCmd] = useState<Finished | null>(null);
+  const marksRef = useRef<CommandMarks | null>(null);
   // When a condition was first seen, for those with no time of their own: it keeps its place and its
   // acknowledgement from one look to the next.
   const firstSeen = useRef<Record<string, number>>({});
@@ -94,12 +118,14 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
   const pkg = useQuery({
     queryKey: ["package", packageId],
     queryFn: () => api.packageView(packageId),
+    enabled: repo === undefined,
     refetchInterval: (q) => (q.state.data?.runs.some(isLive) && isVisible() ? 5000 : false),
   });
   const run = pkg.data ? pickRun(pkg.data.runs) : undefined;
   const settled = pkg.isSuccess || pkg.isError;
   useEffect(() => {
     if (auto !== null) return;
+    if (repo !== undefined) return setAuto("shell");
     if (settled) setAuto(pkg.data?.runs.some(isLive) ? "run" : "shell");
     // A slow answer must not hold the shell back for long.
     const t = setTimeout(() => setAuto((a) => a ?? "shell"), 2000);
@@ -107,6 +133,26 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
   }, [auto, settled, pkg.data]);
   const pane = choice ?? auto;
   const inShell = pane === "shell";
+  // When the terminal opens, focus goes into the view it opened on, so typing lands there and not on
+  // the page's shortcuts behind it. The shell takes it once it is live; the Run view as soon as it shows.
+  const runPanel = useRef<HTMLDivElement | null>(null);
+  const openedFocus = useRef(false);
+  useEffect(() => {
+    if (openedFocus.current || auto === null || choice !== null) return;
+    if (auto === "shell") {
+      openedFocus.current = true;
+      focusOnShow.current = true;
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      openedFocus.current = true;
+      const el = runPanel.current;
+      // Someone who already put focus inside the terminal (a tab, a button) keeps it.
+      if (el?.closest(".card-terminal")?.contains(document.activeElement)) return;
+      (el?.querySelector<HTMLElement>(".ct-run-scroll") ?? el)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [auto, choice]);
 
   const live = state === "live" && term !== null;
   const status = useQuery({
@@ -123,9 +169,18 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
     if (!el) return;
     const measure = () => setBarWidth(el.clientWidth);
     measure();
-    const o = new ResizeObserver(measure);
+    // Measured on the next frame, not inside the observer's callback: what it changes would otherwise
+    // be laid out within the same round of observations (Safari reports that as a resize loop).
+    let frame = 0;
+    const o = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
     o.observe(el);
-    return () => o.disconnect();
+    return () => {
+      cancelAnimationFrame(frame);
+      o.disconnect();
+    };
   }, []);
 
   // "4m ago" stays true.
@@ -158,6 +213,10 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
       if (disposed) return;
       const css = getComputedStyle(document.documentElement);
       const token = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+      // Measured once the terminal's font has loaded: measured with a stand-in font first, the screen
+      // opened at one width and then resized the shell to another a moment later.
+      await fontReady(token("--mono", "ui-monospace, Menlo, monospace"), readFontSize());
+      if (disposed) return;
       const xterm = new Terminal({
         allowProposedApi: true,
         cursorBlink: true,
@@ -165,6 +224,8 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
         fontSize: readFontSize(),
         lineHeight: 1.15,
         scrollback: 10000,
+        // A thin ruler at the right edge: failed commands and search matches, where they are in the scrollback.
+        overviewRuler: { width: 8 },
         // Option acts as Meta, as in macOS Terminal with that setting: Alt-based shortcuts work on a
         // Windows-layout keyboard.
         macOptionIsMeta: true,
@@ -175,6 +236,7 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
           foreground: token("--text", "#edf4fc"),
           cursor: token("--accent", "#00f2ff"),
           selectionBackground: "#2a4a6a",
+          overviewRulerBorder: token("--line", "#1a2739"),
         },
       });
       const fit = new FitAddon();
@@ -194,7 +256,11 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
       } catch {
         /* not laid out yet */
       }
-      cleanupTerm = () => xterm.dispose();
+      cleanupTerm = () => {
+        marks.dispose();
+        marksRef.current = null;
+        xterm.dispose();
+      };
       focusRef.current = () => xterm.focus();
       const opts = { decorations: { matchOverviewRuler: "#888", activeMatchColorOverviewRuler: "#00f2ff", matchBackground: "#2a4a6a", activeMatchBackground: "#00727a" } };
       searchRef.current = {
@@ -205,9 +271,16 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
       // Drawn with WebGL where the browser can; xterm's own drawing otherwise (terminal-keys.ts).
       void drawFast(xterm, () => fitRef.current());
       void allowProgramCopy(xterm);
-      xterm.registerLinkProvider(
-        fileLinks(xterm, (path, line) => openRef.current?.(folderFileScreen(packageId, path, line))),
-      );
+      // Each command's exit code and time, jumps between commands, the last output (terminal-marks.ts).
+      setLastCmd(null);
+      const marks = new CommandMarks(xterm, setLastCmd, Date.now, token("--stuck", "#ff6b6b"));
+      marksRef.current = marks;
+      // A file:line link opens in the side panel through the card's folder; a repository shell has no card.
+      if (repo === undefined) {
+        xterm.registerLinkProvider(
+          fileLinks(xterm, (path, line) => openRef.current?.(folderFileScreen(packageId, path, line))),
+        );
+      }
       // The view's own keys (terminal-keys.ts): search, clear, copy and paste, text size. Each is kept
       // from the shell and from the app's own shortcuts. Everything else, Escape and Ctrl keys
       // included, goes to the shell.
@@ -218,6 +291,8 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
         e.stopPropagation();
         if (key === "search") setSearching(true);
         else if (key === "clear") xterm.clear();
+        else if (key === "prev-command") marks.previous();
+        else if (key === "next-command") marks.next();
         else if (key === "copy") {
           void navigator.clipboard?.writeText(xterm.getSelection()).catch(() => undefined);
           xterm.clearSelection();
@@ -238,7 +313,8 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
         // Sent only when measured: a running terminal reopened takes the view's size (the server then
         // sends a snapshot of its screen at that size), and a guess would reflow the shell for nothing.
         const sized = measurable() ? { cols: Math.max(xterm.cols, 2), rows: Math.max(xterm.rows, 2) } : {};
-        opened = await api.openTerminal(packageId, { ...sized, prompt: readPrompt() ? "on" : "off" });
+        const how = { ...sized, prompt: readPrompt() ? ("on" as const) : ("off" as const) };
+        opened = repo === undefined ? await api.openTerminal(packageId, how) : await api.openRepoTerminal(repo, how);
       } catch (e) {
         if (disposed) return;
         setState("failed");
@@ -260,7 +336,10 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
       // Each connection starts with a snapshot of the whole screen, so a reconnection starts from a clean screen.
       socket = connectTerminal(opened.id, {
         open: (again) => {
-          if (again) xterm.reset();
+          if (again) {
+            xterm.reset();
+            marksRef.current?.reset();
+          }
           setState((s) => (s === "failed" ? "live" : s));
         },
         output: (bytes) => xterm.write(bytes),
@@ -271,6 +350,10 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
         note: (text) => setNote(text),
         // The terminal was closed elsewhere, or the server stopped and did not come back.
         lost: () => setState((s) => (s === "live" ? "failed" : s)),
+        stopped: () => {
+          setState("ended");
+          setNote(STOPPED);
+        },
       });
       // The whole logical line through a row: a long command wraps over several rows, above and below.
       const lineAt = (row: number) => {
@@ -330,9 +413,17 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
         resizeTimer = setTimeout(() => socket?.resize(current.cols, current.rows), 100);
       };
       fitRef.current = refit;
-      observer = new ResizeObserver(refit);
+      // Fitted on the next frame, as the status bar is measured (above).
+      let refitFrame = 0;
+      observer = new ResizeObserver(() => {
+        cancelAnimationFrame(refitFrame);
+        refitFrame = requestAnimationFrame(refit);
+      });
       observer.observe(el);
-      stopTimers = () => clearTimeout(resizeTimer);
+      stopTimers = () => {
+        clearTimeout(resizeTimer);
+        cancelAnimationFrame(refitFrame);
+      };
 
     })();
     return () => {
@@ -408,6 +499,15 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
     }
   };
 
+  const copyLastOutput = () => {
+    const text = marksRef.current?.lastOutput();
+    if (text === null || text === undefined) return;
+    void navigator.clipboard?.writeText(text).then(
+      () => setNote("Copied the last command's output."),
+      () => setNote("The output could not be copied."),
+    );
+  };
+
   const runAction = (a: CardTerminalAction) => {
     setMenu(null);
     typeRef.current(a.command);
@@ -425,7 +525,7 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
   const owner = liveAgent?.runtime ?? s?.agent?.runtime ?? null;
   // The status bar sheds pieces, one more at a time in a fixed order (BAR_STEPS), until the rest fits.
   // The check runs after every change to what it shows or to its width, and starts from everything.
-  const fitKey = JSON.stringify([barWidth, state, size, s?.git, s?.agent, s?.live?.model, use?.text, term?.folder]);
+  const fitKey = JSON.stringify([barWidth, fontsLoaded, state, size, s?.git, s?.agent, s?.live?.model, use?.text, term?.folder]);
   const dropped = fit.key === fitKey ? fit.dropped : 0;
   const bar = barPieces(dropped);
   useLayoutEffect(() => {
@@ -444,7 +544,7 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
   // The control strip: who this terminal belongs to, how the card stands, and one primary action.
   const view = pkg.data;
   const lamp = cardLamp(view);
-  const who = owner ? name(owner) : "Terminal";
+  const who = owner ? name(owner) : repo !== undefined ? (repo.split(/[\\/]/).filter(Boolean).pop() ?? "Terminal") : "Terminal";
   const role = s?.agent && (!liveAgent || liveAgent.runtime === s.agent.runtime) ? (s.agent.role === "pre-check" ? "checker" : s.agent.role === "intake" ? "planner" : "author") : null;
   const raised = activeAlarms({
     view,
@@ -515,7 +615,7 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
             <span className="ct-top-fill" />
           </>
         )}
-        <Switch label="View" kind="tabs" panelId={panels} value={pane} options={PANES} onChange={choose} />
+        {repo === undefined && <Switch label="View" kind="tabs" panelId={panels} value={pane} options={PANES} onChange={choose} />}
         {inShell && (
         <span className="ct-actions">
           {primary && (
@@ -540,10 +640,19 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
                 </button>
               ))}
               <button type="button" role="menuitem" onClick={() => { setMenu(null); setSearching(true); }}>
-                Search <kbd>⌘F</kbd>
+                Search <kbd>{keyHint("F")}</kbd>
               </button>
+              {lastCmd && (
+                <button type="button" role="menuitem" onClick={() => { setMenu(null); copyLastOutput(); }}>
+                  Copy last output
+                </button>
+              )}
               {!page && (
-                <button type="button" role="menuitem" onClick={() => { setMenu(null); void navigate({ to: "/packages/$id/terminal", params: { id: packageId } }); }}>
+                <button type="button" role="menuitem" onClick={() => {
+                  setMenu(null);
+                  if (repo === undefined) void navigate({ to: "/packages/$id/terminal", params: { id: packageId } });
+                  else void navigate({ to: "/terminals/repo", search: { path: repo } });
+                }}>
                   Open full window
                 </button>
               )}
@@ -609,7 +718,7 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
           data-own-escape=""
         />
         {!inShell && (
-          <div className="ct-panel" id={`${panels}-run`} role="tabpanel" aria-labelledby={`${panels}-tab-run`}>
+          <div ref={runPanel} className="ct-panel" id={`${panels}-run`} role="tabpanel" aria-labelledby={`${panels}-tab-run`} tabIndex={-1}>
             {pane === null ? (
               <p className="ct-run-empty small muted">Loading…</p>
             ) : (
@@ -636,6 +745,14 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
             {s.git.behind > 0 && <span> ↓{s.git.behind}</span>}
           </span>
         )}
+        {lastCmd && inShell && (() => {
+          const w = finishedWords(lastCmd);
+          return (
+            <span className="ct-seg ct-last" data-level={w.failed ? "full" : undefined} title={`The last command: how it ended and how long it ran. ${keyHint("Up")} and ${keyHint("Down")} jump between commands.`}>
+              {w.text}
+            </span>
+          );
+        })()}
         {liveAgent && (
           <span className="ct-seg ct-live" title={`${name(liveAgent.runtime)} is running in this folder (its own session record, updated ${ago(Date.parse(liveAgent.updated_at))})`}>
             <AgentMark id={liveAgent.runtime} name={name(liveAgent.runtime)} size={14} /> {name(liveAgent.runtime)}
@@ -748,6 +865,7 @@ const PANES = [
 ] as const;
 
 const ENDED_BY_YOU = "Terminal ended. Everything it started has stopped.";
+const STOPPED = "Control Rod restarted, so this shell ended.";
 const PIN_KEY = "controlrod.terminal.pin";
 /** The person's choice of the card prompt, kept in this browser; applied when the next terminal starts. */
 const PROMPT_KEY = "controlrod.terminal.prompt";

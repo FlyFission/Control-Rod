@@ -4,18 +4,22 @@ import { logParts } from "../lib/logLinks.js";
 /**
  * The card terminal's own keys, drawing and links: everything here acts on the view, never on the shell.
  *
- * Keys follow the usual terminal habits on a Mac and on a Windows-layout keyboard alike:
+ * Keys follow the usual terminal habits on a Mac, on Linux and on Windows alike:
  * - Cmd+F search, Cmd+K clear the screen and scrollback, Cmd+= / Cmd+- / Cmd+0 text size;
+ * - Cmd+Up / Cmd+Down jump to the previous or next command (terminal-marks.ts);
+ * - the same with Ctrl+Shift (Ctrl+Shift+F, Ctrl+Shift+K, Ctrl+Shift+Up / Down) everywhere, since
+ *   off a Mac the Cmd key is the system's own (Super on Linux, the Windows key);
+ * - off a Mac only, Ctrl+= / Ctrl+- / Ctrl+0 text size (on a Mac, Ctrl+- stays the shell's undo);
  * - Ctrl+C copies when text is selected (as Windows Terminal does) and interrupts otherwise;
  * - Ctrl+Shift+C / Ctrl+Shift+V copy and paste, as Linux terminals do.
  * Every other key, Escape and Ctrl keys included, goes to the shell.
  */
-export type ViewKey = "search" | "clear" | "copy" | "paste" | "bigger" | "smaller" | "reset-size";
+export type ViewKey = "search" | "clear" | "copy" | "paste" | "bigger" | "smaller" | "reset-size" | "prev-command" | "next-command";
 
 type Keyish = Pick<KeyboardEvent, "type" | "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 
 /** What a key press does to the view, or null when it belongs to the shell. */
-export function viewKey(e: Keyish, hasSelection: boolean): ViewKey | null {
+export function viewKey(e: Keyish, hasSelection: boolean, mac = onMac()): ViewKey | null {
   if (e.type !== "keydown" || e.altKey) return null;
   const k = e.key.toLowerCase();
   if (e.metaKey && !e.ctrlKey) {
@@ -25,14 +29,50 @@ export function viewKey(e: Keyish, hasSelection: boolean): ViewKey | null {
     if (k === "=" || k === "+") return "bigger";
     if (k === "-") return "smaller";
     if (k === "0") return "reset-size";
+    if (e.key === "ArrowUp") return "prev-command";
+    if (e.key === "ArrowDown") return "next-command";
     return null;
   }
   if (e.ctrlKey && !e.metaKey) {
-    if (e.shiftKey && k === "c") return "copy";
-    if (e.shiftKey && k === "v") return "paste";
-    if (!e.shiftKey && k === "c" && hasSelection) return "copy";
+    if (e.shiftKey) {
+      if (k === "c") return "copy";
+      if (k === "v") return "paste";
+      if (k === "f") return "search";
+      if (k === "k") return "clear";
+      if (e.key === "ArrowUp") return "prev-command";
+      if (e.key === "ArrowDown") return "next-command";
+      return null;
+    }
+    if (k === "c" && hasSelection) return "copy";
+    if (!mac) {
+      if (k === "=" || k === "+") return "bigger";
+      if (k === "-") return "smaller";
+      if (k === "0") return "reset-size";
+    }
   }
   return null;
+}
+
+/** Whether this browser runs on a Mac (where the Cmd key is free for the view's keys). */
+export function onMac(): boolean {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+}
+
+/** How the view's keys are written for the person: ⌘F on a Mac, Ctrl+Shift+F elsewhere. */
+export function keyHint(key: "F" | "K" | "Up" | "Down", mac = onMac()): string {
+  if (mac) return key === "Up" ? "⌘↑" : key === "Down" ? "⌘↓" : `⌘${key}`;
+  return `Ctrl+Shift+${key}`;
+}
+
+/**
+ * Waits for the terminal's font to load (at most `ms`), so the screen's first measure uses it and
+ * not a stand-in font that is wider or narrower. Never fails: a font that cannot load is drawn
+ * with the next in the list.
+ */
+export async function fontReady(family: string, size: number, ms = 1500): Promise<void> {
+  const fonts = typeof document !== "undefined" ? document.fonts : undefined;
+  if (!fonts?.load) return;
+  await Promise.race([fonts.load(`${size}px ${family}`).then(() => fonts.ready).catch(() => undefined), new Promise((r) => setTimeout(r, ms))]);
 }
 
 export const FONT_DEFAULT = 13;

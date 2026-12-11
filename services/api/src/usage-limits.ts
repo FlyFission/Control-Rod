@@ -362,6 +362,8 @@ export async function usageLimitsView(db: Db): Promise<UsageLimitsView> {
     listPausedProviders(db),
   ]);
   const pausedProp = paused.length > 0 ? { paused_providers: paused } : {};
+  // The claim's own rule (exhaustedAgents), so the board says what dispatch will do.
+  const usedUp = [...(await exhaustedAgents(db))].slice(0, 32).map(([agent, until]) => ({ agent, until: new Date(until).toISOString() }));
   const row = rowResult.rows[0];
   if (!row) return { reported: false, providers: [], ...pausedProp };
   let stored: unknown;
@@ -383,6 +385,7 @@ export async function usageLimitsView(db: Db): Promise<UsageLimitsView> {
     ...(costSummary ? { cost_summary: costSummary } : {}),
     ...(localInference ? { local_inference: localInference } : {}),
     ...pausedProp,
+    ...(usedUp.length > 0 ? { used_up: usedUp } : {}),
   };
 }
 

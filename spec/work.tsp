@@ -159,9 +159,23 @@ model CheckerSwitch {
   from: string;
   /** The agent that took the check: never the author's runtime. */
   to: string;
-  reason: "usage-limit";
-  /** When the chosen checker's limit resets. */
-  until: utcDateTime;
+  /** usage-limit: the chosen checker's limit was used up. unavailable: it could not run (see why). */
+  reason: "usage-limit" | "unavailable";
+  /** When the chosen checker's limit resets, for usage-limit. */
+  until?: utcDateTime;
+  /** Why the chosen checker could not run, in plain words ("needs an update"), for unavailable. */
+  why?: string;
+}
+
+/** An author seat that moved to the next ready agent because the chosen author could not run (ADR 0024 decision 6). */
+@extension("unevaluatedProperties", false)
+model AuthorSwitch {
+  /** The author that was chosen (the request's, the workflow's, the column's or the project's pick). */
+  from: string;
+  /** The agent that wrote the card instead. */
+  to: string;
+  /** Why the chosen author could not run, in plain words ("needs an update"). */
+  why: string;
 }
 
 /** One agent session working on one package revision in one role. */

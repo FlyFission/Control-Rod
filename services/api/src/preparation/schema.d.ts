@@ -1255,6 +1255,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/{id}/undo-landing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Takes accepted work that landed on the person's own branch back out, with a new commit on top
+         *     (never by rewriting history). Refused when the branch is not checked out, no longer holds the
+         *     work, or changed in the same places since.
+         */
+        post: operations["Packages_undoLanding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/{id}/verification-evidence/{runId}/{name}": {
         parameters: {
             query?: never;
@@ -1433,6 +1454,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/repos/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Gets a GitHub repository onto this computer: clones it into the first Repo folder that can be read
+         *     (the default folder is made if missing) and returns it as a local repository. A folder of that
+         *     name that already is the repository is returned as it is; any other folder of that name is refused.
+         */
+        post: operations["cloneRepo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repos/github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The person's GitHub repositories that no Repo folder holds a folder of the same name for. */
+        get: operations["githubRepos"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/repos/local": {
         parameters: {
             query?: never;
@@ -1440,7 +1499,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Git repositories one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
+        /** @description Git repositories and plain folders one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
         get: operations["localRepos"];
         put?: never;
         post?: never;
@@ -2000,6 +2059,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspace/projects/{id}/put-on-github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Makes a GitHub repository for the project's folder or local repository and sends its work there,
+         *     keeping the project and its cards. Every commit sent is checked for passwords and keys first.
+         */
+        post: operations["WorkspaceProjects_putOnGithub"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspace/projects/{id}/restore": {
         parameters: {
             query?: never;
@@ -2011,6 +2090,22 @@ export interface paths {
         put?: never;
         /** @description Brings an archived project back, with its settings and cards. A press, like archive. */
         post: operations["WorkspaceProjects_restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspace/projects/{id}/where-work-lands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["WorkspaceProjects_whereWorkLands"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2415,6 +2510,10 @@ export interface components {
          * @enum {string}
          */
         CheckIn: "start" | "start-and-merge" | "every-step";
+        CloneRepoRequest: {
+            /** @description owner/name on github.com. */
+            github: string;
+        };
         /** @enum {string} */
         ControlFreshness: "evidenced" | "partial-observed" | "not-yet-observed" | "degraded" | "not-applicable";
         "ControlRod.Preparation.BasisRef": {
@@ -2793,6 +2892,15 @@ export interface components {
          * @enum {string}
          */
         "ControlRod.Records.AttestationFormat": "none" | "packed" | "tpm" | "fido-u2f" | "android-key" | "android-safetynet" | "apple";
+        /** @description An author seat that moved to the next ready agent because the chosen author could not run (ADR 0024 decision 6). */
+        "ControlRod.Records.AuthorSwitch": {
+            /** @description The author that was chosen (the request's, the workflow's, the column's or the project's pick). */
+            from: string;
+            /** @description The agent that wrote the card instead. */
+            to: string;
+            /** @description Why the chosen author could not run, in plain words ("needs an update"). */
+            why: string;
+        };
         /** @description A spending or usage limit. (L) */
         "ControlRod.Records.Budget": {
             id: components["schemas"]["ControlRod.Records.TenancyId"];
@@ -2948,13 +3056,18 @@ export interface components {
             from: string;
             /** @description The agent that took the check: never the author's runtime. */
             to: string;
-            /** @enum {string} */
-            reason: "usage-limit";
+            /**
+             * @description usage-limit: the chosen checker's limit was used up. unavailable: it could not run (see why).
+             * @enum {string}
+             */
+            reason: "usage-limit" | "unavailable";
             /**
              * Format: date-time
-             * @description When the chosen checker's limit resets.
+             * @description When the chosen checker's limit resets, for usage-limit.
              */
-            until: string;
+            until?: string;
+            /** @description Why the chosen checker could not run, in plain words ("needs an update"), for unavailable. */
+            why?: string;
         };
         /** @description A host-validated checkout selection. Only author runs may use it as their working directory. */
         "ControlRod.Records.CheckoutBinding": {
@@ -3408,7 +3521,8 @@ export interface components {
             covers_batch?: number;
             reviewed_by: components["schemas"]["ControlRod.Records.TenancyId"];
             reason: string;
-            assertion: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
+            /** @description The reviewer's passkey. Absent only while passkeys are deferred, where the owner's press stands in. */
+            assertion?: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
         };
         /** @description One signed override allowing a single re-check of a deliverable that already failed. */
         "ControlRod.Records.RecheckOverride": {
@@ -3690,7 +3804,8 @@ export interface components {
             drill?: boolean;
         };
         /**
-         * @description A staged restart after SCRAM (specification 22a): directly signed, with a reason, for one package,
+         * @description A staged restart after SCRAM (specification 22a): signed (or pressed while passkeys are deferred),
+         *     with a reason, for one package,
          *     one discipline, or everything the SCRAM stopped. Refused while anything in its scope has an
          *     unknown outcome or unreviewed quarantine. (A)
          */
@@ -3705,7 +3820,11 @@ export interface components {
             discipline?: string;
             released_by: components["schemas"]["ControlRod.Records.TenancyId"];
             reason: string;
-            assertion: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
+            /**
+             * @description The restarter's passkey. Absent only while passkeys are deferred (CONTROLROD_PASSKEYS not on),
+             *     where the signed-in owner's press stands in, as it does for every administrative command.
+             */
+            assertion?: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
         };
         /** @enum {string} */
         "ControlRod.Records.ScramRestartScope": "all" | "package" | "discipline";
@@ -4000,6 +4119,20 @@ export interface components {
             /** @description Already brought in as a card. */
             on_board: boolean;
         };
+        /** @description A GitHub repository the person's GitHub CLI can see, not yet in a Repo folder. */
+        GithubRepoChoice: {
+            /** @description owner/name on github.com. */
+            name_with_owner: string;
+            is_private: boolean;
+            updated_at: string;
+        };
+        GithubRepoList: {
+            repos: components["schemas"]["GithubRepoChoice"][];
+            /** @description Why the list is empty when GitHub could not be asked (gh missing, signed out, offline), in plain words. */
+            error?: string;
+            /** @description The Repo folder a picked repository is cloned into, as the owner typed it. */
+            folder?: string;
+        };
         GovernanceControl: {
             id: string;
             family: components["schemas"]["GovernanceFamilyId"];
@@ -4259,6 +4392,11 @@ export interface components {
             author?: string;
             /** @description The runtime that checks it. */
             checker?: string;
+            /**
+             * @description git: a git repository (on GitHub or not); folder: a plain folder, whose history Control Rod keeps beside it.
+             * @enum {string}
+             */
+            kind?: "git" | "folder";
         };
         /** @description Whether Control Rod earns its place: measured per accepted package. */
         Metrics: {
@@ -4396,15 +4534,29 @@ export interface components {
             started_at: string;
             finished_at: string;
         };
-        /** @description The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout. */
+        /**
+         * @description Where accepted work on a repository checkout went: the draft pull request Control Rod opened or
+         *     tried to open, or, for a repository with no GitHub origin, the commit it landed on the branch the
+         *     person has checked out.
+         */
         PackagePullRequest: {
             /**
-             * @description opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it failed, see detail.
+             * @description opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it
+             *     failed, see detail; landed: the work is a commit on the person's own branch (a repository with no
+             *     GitHub origin); held: it could not land (the same lines changed, unsaved edits, a merge under way),
+             *     nothing changed, and branch names where the accepted work is kept.
              * @enum {string}
              */
-            state: "opening" | "opened" | "no-changes" | "not-opened";
+            state: "opening" | "opened" | "no-changes" | "not-opened" | "landed" | "held";
             url?: string;
+            /** @description The pull request's branch; for landed, the person's branch it landed on; for held, the branch keeping the work. */
             branch?: string;
+            /** @description landed: the commit now on the branch. */
+            commit?: string;
+            /** @description landed: true when the branch had moved on since the card started, so the work was merged onto it. */
+            merged?: boolean;
+            /** @description landed: true once the person pressed Undo and the work was taken back out with a new commit. */
+            undone?: boolean;
             detail?: string;
             /** Format: date-time */
             at: string;
@@ -4423,10 +4575,13 @@ export interface components {
              */
             worktree_removed_at?: string;
             /**
-             * @description The latest check of this revision went to another vendor's agent because the chosen checker's
-             *     usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024). Shown on the card.
+             * @description The latest check of this revision went to another vendor's agent than the chosen checker:
+             *     its usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024), or it could not
+             *     run. Shown on the card.
              */
             checker_switch?: components["schemas"]["ControlRod.Records.CheckerSwitch"];
+            /** @description The latest author run went to another agent than the chosen author, because it could not run (ADR 0024 decision 6). Shown on the card. */
+            author_switch?: components["schemas"]["ControlRod.Records.AuthorSwitch"];
             /** @description The question the work waits on: its author stopped to ask the owner. */
             question?: components["schemas"]["AgentQuestion"];
             /** @description Strong ETag of the current draft's content; send it as If-Match to edit the draft. */
@@ -5145,6 +5300,12 @@ export interface components {
         };
         UsageLimitsView: {
             reported: boolean;
+            /**
+             * @description Agents whose whole-subscription limit is used up now, by the same rule a claim uses: new work
+             *     for one goes to another ready agent, or waits until it resets. Lets every screen that names a
+             *     chosen agent say who takes its place.
+             */
+            used_up?: components["schemas"]["UsedUpAgent"][];
             /** Format: date-time */
             read_at?: string;
             engine?: components["schemas"]["UsageEngine"];
@@ -5190,6 +5351,13 @@ export interface components {
             observed_at?: string;
             /** @enum {string} */
             status?: "allowed" | "warning" | "rejected";
+        };
+        /** @description An agent whose usage limit is used up, and when it resets. */
+        UsedUpAgent: {
+            /** @description The runtime, as the board names agents (claude, codex, agy, grok, opencode). */
+            agent: string;
+            /** Format: date-time */
+            until: string;
         };
         "WorkspaceProjects.ArchiveProjectPayload": {
             project_id: string;
@@ -5263,6 +5431,24 @@ export interface components {
             /** @description The same-named repository found directly under an available Repo folder, when there is one. */
             suggested_path?: string;
         };
+        "WorkspaceProjects.PutOnGithubRequest": {
+            /** @description Send one commit of today's files; the older history stays on this computer in controlrod/before-github. */
+            fresh?: boolean;
+            /**
+             * @description private unless public is asked for.
+             * @enum {string}
+             */
+            visibility?: "private" | "public";
+        };
+        "WorkspaceProjects.PutOnGithubResult": {
+            /** @description owner/name. */
+            github: string;
+            branch: string;
+            commit: string;
+            /** @description True when only today's files were sent (always for a plain folder). */
+            fresh: boolean;
+            url: string;
+        };
         "WorkspaceProjects.RestoredProject": {
             id: string;
             /** @enum {string} */
@@ -5309,6 +5495,32 @@ export interface components {
         "WorkspaceProjects.UpdateProjectPayload": {
             project_id: string;
             patch: components["schemas"]["WorkspaceProjects.UpdateProject"];
+        };
+        /** @description Where a project's accepted work lands now, and what Put on GitHub would send. */
+        "WorkspaceProjects.WhereWorkLands": {
+            /**
+             * @description folder: a plain folder; git: a local Git repository with no remote; github: on GitHub; other: sends to another server.
+             * @enum {string}
+             */
+            kind: "folder" | "git" | "github" | "other";
+            name: string;
+            path: string;
+            /** @description The GitHub repository name Put on GitHub would make (folder and git). */
+            github_name?: string;
+            /**
+             * Format: int32
+             * @description Cards still working in their own copies; Put on GitHub waits until there are none.
+             */
+            open_cards?: number;
+            /**
+             * Format: int32
+             * @description Commits on the checked-out branch (git).
+             */
+            commits?: number;
+            /** @description owner/name (github). */
+            github?: string;
+            /** @description Why nothing is offered (other). */
+            detail?: string;
         };
         "WorkspaceProjects.WorkspaceProject": {
             id: string;
@@ -10605,6 +10817,85 @@ export interface operations {
             };
         };
     };
+    Packages_undoLanding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        undone: boolean;
+                        commit: string;
+                    };
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     Packages_verificationEvidence: {
         parameters: {
             query?: never;
@@ -11226,6 +11517,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    cloneRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloneRepoRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRepo"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    githubRepos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubRepoList"];
                 };
             };
         };
@@ -13554,6 +13943,86 @@ export interface operations {
             };
         };
     };
+    WorkspaceProjects_putOnGithub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceProjects.PutOnGithubRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceProjects.PutOnGithubResult"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     WorkspaceProjects_restore: {
         parameters: {
             query?: never;
@@ -13576,6 +14045,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceProjects.RestoredProject"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    WorkspaceProjects_whereWorkLands: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceProjects.WhereWorkLands"];
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */

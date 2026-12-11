@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 import { ensureApiDist, newer } from "./lib/api-dist.mjs";
 import { checkMachine, machine } from "./lib/doctor.mjs";
 import { commandPath, link, ownerOf, refresh, unlink } from "./lib/link.mjs";
+import { stopLeftoverDatabase } from "./lib/leftover-db.mjs";
+import { daemonRestarts } from "./lib/daemon-restarts.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -140,6 +142,9 @@ const { cleanEnv, gitRunner, update, UpdateError } = await import("./lib/update.
 // absolute path, so a relative CONTROLROD_HOME means the same folder everywhere.
 const home = resolve(process.env.INIT_CWD ?? process.cwd(), process.env.CONTROLROD_HOME ?? join(homedir(), ".controlrod"));
 process.env.CONTROLROD_HOME = home;
+// A saved team address (`controlrod team`) is the app's address for every launch, the desktop app's too.
+const { applyTeamAddress, clearTeamAddress, parseTeamAddress, readTeamAddress, saveTeamAddress } = await import("./lib/team-address.mjs");
+applyTeamAddress(home);
 const bin = join(home, "bin");
 const port = Number(process.env.CONTROLROD_PORT ?? 7300);
 const logFile = join(home, "logs", "controlrod.log");
@@ -247,15 +252,15 @@ function doctor({ agents = false, fix = false } = {}) {
   }
   for (const l of m.agentLines) console.log(l);
   for (const n of m.notes) console.log(`\n${n}`);
-  if (agents && which("go")) {
+  if (agents && (existsSync(daemonBinary()) || which("go"))) {
     // The first run compiles the daemon, which can take minutes with nothing else on screen.
-    console.log(`\nChecking each agent the way the run daemon will${existsSync(join(bin, "controlrod")) ? "" : " (this compiles the daemon first, which can take a few minutes)"}...`);
+    console.log(`\nChecking each agent the way the run daemon will${existsSync(daemonBinary()) ? "" : " (this compiles the daemon first, which can take a few minutes)"}...`);
     agentChecks();
   }
   if (!which("codex")) {
     console.log(
       "\nWithout Codex, a pre-check waits for an independent runtime, unless a signed policy picks the author's own agent to check." +
-        "\nTo go ahead with Claude alone, open each held pre-check, write why, and sign the override with your passkey." +
+        "\nTo go ahead with Claude alone, open each held pre-check, write why, and sign the override (with your passkey when passkeys are on, otherwise with your signed-in session)." +
         "\nA different Claude model does not count as independent. The signed override is recorded, and the pre-check" +
         "\nrecord shows a shared runtime with your override.",
     );
@@ -294,8 +299,13 @@ async function projectRepoWarnings() {
  * qualified. So doctor says what the daemon will refuse before anything starts. Uses the built
  * daemon when there is one; otherwise compiles it once with `go run`.
  */
+/** The run daemon's binary: the desktop app's own (CONTROLROD_DAEMON_BIN), or this checkout's build. */
+function daemonBinary() {
+  return process.env.CONTROLROD_DAEMON_BIN || join(bin, "controlrod");
+}
+
 function agentChecks() {
-  const built = join(bin, "controlrod");
+  const built = daemonBinary();
   const r = existsSync(built)
     ? spawnSync(built, ["runtimes"], { encoding: "utf8", timeout: 120000 })
     : spawnSync("go", ["run", "./cmd/controlrod", "runtimes"], { cwd: join(root, "daemon"), encoding: "utf8", timeout: 300000 });
@@ -370,6 +380,22 @@ function freeDeadDatabaseMemory() {
   }
 }
 
+/**
+ * Stops the bundled database when a control plane that was killed outright left it running (see
+ * lib/leftover-db.mjs). Called only when no Control Rod is running on this data folder. Says what it
+ * did, and returns whether it stopped one.
+ */
+async function stopLeftoverDatabaseHere(when) {
+  if (process.env.CONTROLROD_DATABASE_URL) return false;
+  const pid = await stopLeftoverDatabase(join(home, "pg"));
+  if (!pid) return false;
+  const what = `the database (process ${pid})`;
+  if (when === "crash") console.error(`Stopped ${what} too, so the next \`${me} start\` works. Your records are kept.`);
+  else if (when === "stop") console.log(`Control Rod is not running, but ${what} was left running when it last stopped abruptly. Stopped it; your records are kept.`);
+  else console.log(`Stopped ${what} left running when Control Rod last stopped abruptly. Your records are kept.`);
+  return true;
+}
+
 /** Opens the app in the browser when someone is at this terminal to see it. */
 function openWhenInteractive(url, wanted) {
   if (!wanted || !process.stdout.isTTY || process.env.CI) return;
@@ -407,6 +433,7 @@ async function start() {
   setup();
   // On a first run the database package was not installed yet when `doctor` looked; look again now.
   if (!databaseOk()) process.exit(1);
+  await stopLeftoverDatabaseHere("start");
   freeDeadDatabaseMemory();
   const env = { ...process.env, CONTROLROD_HOME: home };
   // In GitHub Codespaces the browser reaches the app at a forwarded https address, not localhost, and a
@@ -418,7 +445,7 @@ async function start() {
     env.CONTROLROD_ORIGIN = `https://${host}`;
     env.CONTROLROD_RP_ID ??= host;
   }
-  const daemonBin = process.env.CONTROLROD_DAEMON_BIN || join(bin, "controlrod");
+  const daemonBin = daemonBinary();
   if (packaged && !existsSync(daemonBin)) {
     console.error(`The run daemon is missing from the desktop app (${daemonBin}). Reinstall Control Rod.`);
     process.exit(1);
@@ -459,7 +486,12 @@ async function start() {
       stopping = true;
       stopAt = performance.now();
       console.error(`\nThe control plane exited unexpectedly (code=${code ?? signal}). Stopping the run daemon first.`);
-      afterDaemon(() => process.exit(apiExitCode || 1));
+      // Killed outright, the control plane leaves its database running; stop that too, or the next
+      // start fails on the database's lock.
+      afterDaemon(async () => {
+        await stopLeftoverDatabaseHere("crash");
+        process.exit(apiExitCode || 1);
+      });
     }
   });
   // A second Ctrl+C (SIGINT) skips the drain. SIGTERM and SIGHUP, which `controlrod stop` and a
@@ -517,20 +549,36 @@ async function start() {
   // (ELECTRON_RUN_AS_NODE=1). The daemon and the agent CLIs it starts must not inherit that: an
   // Electron-based agent CLI would start as plain Node instead of itself.
   delete daemonEnv.ELECTRON_RUN_AS_NODE;
-  daemon = spawn(daemonBin, ["daemon", "--parallel", process.env.CONTROLROD_PARALLEL ?? "3"], {
-    env: daemonEnv,
-    stdio: "inherit",
-  });
-  daemon.on("error", (err) => {
-    daemonExited = true;
-    console.error(`\nThe run daemon could not start (${err.message}); runs will wait until it is restarted.`);
-  });
-  daemon.on("exit", (code, signal) => {
-    daemonExited = true;
-    if (!stopping) {
-      console.error(`\nThe run daemon exited (code=${code ?? signal}); runs will wait until it is restarted.`);
-    }
-  });
+  // A daemon that dies on its own (a crash, kill -9, the OOM killer) is started again, so queued
+  // runs do not wait for a person to notice; on start it reports what its earlier self left (its
+  // spawn receipts). One that keeps dying is left stopped after DAEMON_RESTARTS tries in a row.
+  const restarts = daemonRestarts();
+  const startDaemon = () => {
+    daemonExited = false;
+    daemon = spawn(daemonBin, ["daemon", "--parallel", process.env.CONTROLROD_PARALLEL ?? "3"], {
+      env: daemonEnv,
+      stdio: "inherit",
+    });
+    const startedAt = performance.now();
+    daemon.on("error", (err) => {
+      daemonExited = true;
+      console.error(`\nThe run daemon could not start (${err.message}); runs will wait until it is restarted.`);
+    });
+    daemon.on("exit", (code, signal) => {
+      daemonExited = true;
+      if (stopping || apiExited) return;
+      const wait = restarts.next(performance.now() - startedAt);
+      if (wait === null) {
+        console.error(`\nThe run daemon exited (code=${code ?? signal}) and keeps exiting, so it was not started again; runs wait until \`${me} restart\`.`);
+        return;
+      }
+      console.error(`\nThe run daemon exited (code=${code ?? signal}); starting it again in ${Math.round(wait / 1000)} s.`);
+      setTimeout(() => {
+        if (!stopping && !apiExited) startDaemon();
+      }, wait).unref();
+    });
+  };
+  startDaemon();
   const how = process.env.CONTROLROD_LAUNCH_MODE === "background" ? `\`${me} stop\` stops everything` : "Ctrl+C stops everything";
   console.log(`\nControl Rod: open ${env.CONTROLROD_ORIGIN ?? `http://localhost:${port}`} (${how})\n`);
   if (!cli && ownerOf(commandPath()) === "none") {
@@ -545,7 +593,7 @@ async function start() {
 function verify(files) {
   const built = ensureApiDist(root, "verify-bundle.js");
   if (built !== 0) process.exit(built);
-  const r = spawnSync("node", [join(root, "services", "api", "dist", "verify-bundle.js"), ...files], { stdio: "inherit" });
+  const r = spawnSync("node", [join(root, "services", "api", "dist", "verify-bundle.js"), ...files], { stdio: "inherit", env: { ...process.env, CONTROLROD_CLI_NAME: me } });
   process.exit(r.status ?? 1);
 }
 
@@ -557,7 +605,7 @@ function verify(files) {
 function receipt(args) {
   const built = ensureApiDist(root, "pr-receipt.js");
   if (built !== 0) process.exit(built);
-  const r = spawnSync("node", [join(root, "services", "api", "dist", "pr-receipt.js"), ...args], { stdio: "inherit" });
+  const r = spawnSync("node", [join(root, "services", "api", "dist", "pr-receipt.js"), ...args], { stdio: "inherit", env: { ...process.env, CONTROLROD_CLI_NAME: me } });
   process.exit(r.status ?? 1);
 }
 
@@ -703,7 +751,8 @@ async function startBackground({ open = false } = {}) {
 async function stopCommand({ now = false, quiet = false } = {}) {
   const running = await findRunning(home, port, root);
   if (!running) {
-    if (!quiet) console.log("Control Rod is not running.");
+    const stopped = await stopLeftoverDatabaseHere("stop");
+    if (!quiet && !stopped) console.log("Control Rod is not running.");
     return { code: 0, wasRunning: false };
   }
   if (running.foreign) {
@@ -948,7 +997,12 @@ function linkCommand() {
 
 /** Hands a command Control Rod's launcher does not own to the run daemon's CLI. */
 function daemonCommand(args) {
-  const built = join(bin, "controlrod");
+  // The desktop app and the .deb's `controlrod` command carry their own built daemon.
+  const built = daemonBinary();
+  if (process.env.CONTROLROD_PACKAGED === "1" && !existsSync(built)) {
+    console.error(`The run daemon is missing from the desktop app (${built}). Reinstall Control Rod.`);
+    return 1;
+  }
   if (!existsSync(built)) {
     mkdirSync(bin, { recursive: true });
     run("go", ["build", "-o", built, "./cmd/controlrod"], { cwd: join(root, "daemon") });
@@ -971,6 +1025,32 @@ function bench(rest) {
     cwd: process.env.INIT_CWD ?? process.cwd(),
   });
   return r.status ?? 1;
+}
+
+/** `controlrod team`: show, save or clear the team address. A running Control Rod picks it up on its next start. */
+async function teamCommand(address, { off } = {}) {
+  const found = await findRunning(home, port, root);
+  const running = Boolean(found && !found.foreign);
+  const restart = running ? ` Restart Control Rod for it to take effect: ${me} restart.` : "";
+  if (off) {
+    clearTeamAddress(home);
+    console.log(`Control Rod serves this machine only again, at http://localhost:${port}.${restart}`);
+    return 0;
+  }
+  if (address === undefined) {
+    const saved = readTeamAddress(home);
+    console.log(saved ? `Your team reaches Control Rod at ${saved}. Passkeys are on for everyone.` : `No team address is set. Control Rod serves this machine only, at http://localhost:${port}.`);
+    return 0;
+  }
+  const parsed = parseTeamAddress(address);
+  if (parsed.error) {
+    console.error(parsed.error);
+    return 1;
+  }
+  saveTeamAddress(home, parsed.origin);
+  console.log(`Saved. Everyone, you included, now uses ${parsed.origin}, and passkeys are on for everyone.`);
+  console.log(`Add a passkey for this address with ${me} passkey add.${restart}`);
+  return 0;
 }
 
 /**
@@ -1022,6 +1102,10 @@ program.command("restart").description("stop, then start again the same way")
   });
 program.command("status").description("is it running, where, and which version").action(async () => exit(await status()));
 program.command("open").description("open the app in your browser, signed in (starts it in the background if needed)").action(async () => exit(await openCommand()));
+program.command("team").argument("[address]", "the HTTPS address your team reaches this machine by")
+  .option("--off", "go back to this machine only")
+  .description("serve your team at one HTTPS address; every start, the desktop app's too, uses it (docs/team.md)")
+  .action(async (address, o) => exit(await teamCommand(address, o)));
 const passkey = program.command("passkey").description("your passkeys");
 passkey.command("add").description("add a passkey from this Mac, for example when the old one is lost").action(async () => exit(await passkeyAddCommand()));
 // A FIDO2 security key signs from the terminal wherever a passkey signs (scripts/lib/security-key.mjs).
@@ -1053,12 +1137,11 @@ program.command("update").alias("upgrade").description("update to the latest ver
   .option("--no-restart", "do not start it again afterwards")
   .action(async (o) => exit(await updateCommand(o)));
 const card = program.command("card").description("add a card from this terminal, no browser or passkey needed");
-card.command("add").description("add a card, as the board's quick add does")
+card.command("add").description("add a card, as the board's quick add does; inside a git repository it goes to that repository")
   .argument("<text...>", "what needs doing")
   .option("-p, --project <name>", "the project's name or id (needed when there is more than one)")
   .action(async (words, o) => exit(await cardsCommand(async (call, m) => {
-    const { capture, project } = await m.addCard(call, words.join(" "), { project: o.project });
-    console.log(`Added ${capture.id}${project ? ` to ${project.name}` : ""}. Watch it with \`${me} cards\`.`);
+    console.log(await m.addCardHere(call, words.join(" "), { project: o.project, repoTop: m.gitTop(process.cwd()), me }));
   })));
 program.command("cards").description("list cards and where each one is")
   .option("-p, --project <name>", "only this project (name or id)")
@@ -1066,12 +1149,14 @@ program.command("cards").description("list cards and where each one is")
     const lines = await m.listCards(call, { project: o.project });
     console.log(lines.length ? lines.join("\n") : "No cards yet.");
   })));
+const listFolders = async () => exit(await foldersCommand(async (m) => {
+  const list = m.listFolders(home);
+  if (!list.length) return console.log(`No Repo folders saved yet, so Control Rod uses ${process.env.CONTROLROD_WORKSPACE_ROOT || "~/projects"}. Add one with: ${me} folders add <path>`);
+  for (const f of list) console.log(`${f.typed}${f.typed === f.real ? "" : ` -> ${f.real}`}  ${f.available ? "available" : "not available (is the drive connected?)"}`);
+}));
 const folders = program.command("folders").description("the folders your git repositories live in (Repo folders); lists them")
-  .action(async () => exit(await foldersCommand(async (m) => {
-    const list = m.listFolders(home);
-    if (!list.length) return console.log(`No Repo folders saved yet, so Control Rod uses ${process.env.CONTROLROD_WORKSPACE_ROOT || "~/projects"}. Add one with: ${me} folders add <path>`);
-    for (const f of list) console.log(`${f.typed}${f.typed === f.real ? "" : ` -> ${f.real}`}  ${f.available ? "available" : "not available (is the drive connected?)"}`);
-  })));
+  .action(listFolders);
+folders.command("list").description("list the folders (the same as bare `folders`)").action(listFolders);
 folders.command("add").description("add a folder that holds your repositories").argument("<path>")
   .action(async (path) => exit(await foldersCommand(async (m) => {
     const f = m.addFolder(home, path);
@@ -1126,5 +1211,9 @@ if (args.length === 0 && cli) {
   // A quoted sentence that is not a command: a task for the repository this folder is in.
   exit(await promptCommand(taskFromArgs(args, known)));
 } else {
+  if (args[0] === "help" && args[1] && !args[1].startsWith("-") && !known.has(args[1])) console.error(`${args[1]} is not a command.`);
+  else if (args.length === 1 && !args[0].startsWith("-") && !known.has(args[0])) {
+    console.error(`A task needs more than one word, like ${me} "${args[0]} the login typo". ${args[0]} is not a command.`);
+  }
   await program.parseAsync(args, { from: "user" });
 }

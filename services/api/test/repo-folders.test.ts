@@ -78,6 +78,15 @@ describe("repo folders", () => {
     expect(() => resolveSafeWorkspaceRoot("/etc")).toThrow(Refusal);
   });
 
+  it("refuses a repository as a Repo folder, naming the folder that holds it (issue 445)", async () => {
+    const code = join(scratch, "Code");
+    mkdirSync(join(code, "my-repo", ".git"), { recursive: true });
+    const r = await saveFolders([join(code, "my-repo")]);
+    expect(r.statusCode).toBe(400);
+    expect(r.json()).toMatchObject({ code: "invalid-repo-folder", message: expect.stringContaining(`is itself a repository. Add the folder that holds it, ${code}`) });
+    expect((await saveFolders([code])).statusCode).toBe(200);
+  });
+
   it("a folder saved as ~/dev/repos matches however it is asked for, and materializes", async () => {
     const drive = join(scratch, "dev", "repos");
     mkdirSync(join(drive, "app"), { recursive: true });
@@ -228,7 +237,10 @@ describe("repo folders", () => {
 
   const writeFile = (folders: { typed: string; real: string }[]) => {
     mkdirSync(crHome, { recursive: true });
-    writeFileSync(join(crHome, "repo-folders.json"), JSON.stringify({ version: 1, folders }));
+    // Private, as the app writes it: under a umask of 002 a plain write is group-writable, and the
+    // reader rightly refuses that file whatever it holds, which would hide what each test checks.
+    writeFileSync(join(crHome, "repo-folders.json"), JSON.stringify({ version: 1, folders }), { mode: 0o600 });
+    chmodSync(join(crHome, "repo-folders.json"), 0o600);
   };
 
   it("a folder added to the file is picked up without a restart", async () => {

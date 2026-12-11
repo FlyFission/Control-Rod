@@ -1,7 +1,9 @@
+import { isPracticeRuntime } from "./practice.js";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Db } from "./db/index.js";
 import { Refusal } from "./refusal.js";
+import { isPlainFolder } from "./folder-history.js";
 import { expandTyped, repoFolders } from "./repo-folders.js";
 import { resolveSafeWorkspaceRoot } from "./repo-paths.js";
 import { localRepoName, materializeCheckout, removeWorktreeSafely, type HeldCheckout } from "./repos.js";
@@ -28,6 +30,8 @@ export interface LocalRepoView {
   project_name?: string;
   author?: string;
   checker?: string;
+  /** git: a git repository (GitHub or not); folder: a plain folder, whose history Control Rod keeps beside it. */
+  kind: "git" | "folder";
 }
 
 /** A branch name from what the card asks for: cr/<words>. Same as apps/web/src/lib/branch.ts. */
@@ -73,6 +77,14 @@ function gitRepoKind(dir: string): "repo" | "worktree" | undefined {
   }
 }
 
+/** What a folder one level under a Repo folder can be used as: a git repository, a plain folder, or neither. */
+function usableKind(dir: string): "git" | "folder" | undefined {
+  const k = gitRepoKind(dir);
+  if (k === "repo") return "git";
+  if (k === undefined && isPlainFolder(dir)) return "folder";
+  return undefined;
+}
+
 /** A project with where its repository sits: the folder that holds it, as a real path. */
 interface BoundProject { project: WorkspaceProjectView; folder: string; lastUsed: string }
 
@@ -115,7 +127,7 @@ async function boundProjects(db: Db, orgId: string): Promise<{ exact: Map<string
     let folder: string | undefined;
     try { folder = resolveSafeWorkspaceRoot(project.workspaceRoot || undefined); } catch { folder = undefined; }
     if (folder !== undefined) add(exact, `${folder}\u0000${name}`, { project, folder, lastUsed });
-    if (folder === undefined || gitRepoKind(join(folder, name)) !== "repo") add(loose, name, { project, folder: folder ?? "", lastUsed });
+    if (folder === undefined || usableKind(join(folder, name)) === undefined) add(loose, name, { project, folder: folder ?? "", lastUsed });
   }
   for (const list of [...exact.values(), ...loose.values()]) list.sort(byRecent);
   return { exact, loose };
@@ -128,7 +140,7 @@ function listedNameCounts(): Map<string, number> {
     if (!f.available) continue;
     let names: string[];
     try { names = readdirSync(f.real, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name); } catch { continue; }
-    for (const n of names) if (gitRepoKind(join(f.real, n)) === "repo") counts.set(n, (counts.get(n) ?? 0) + 1);
+    for (const n of names) if (usableKind(join(f.real, n))) counts.set(n, (counts.get(n) ?? 0) + 1);
   }
   return counts;
 }
@@ -155,10 +167,11 @@ export async function listLocalRepos(db: Db, orgId: string): Promise<LocalRepoVi
     } catch { continue; }
     for (const name of names) {
       const path = join(f.real, name);
-      if (gitRepoKind(path) !== "repo") continue;
+      const kind = usableKind(path);
+      if (!kind) continue;
       const top = projectOf(bound, counts, f.real, name);
       out.push({
-        name, path, folder: f.typed, folder_path: f.real, available: true,
+        name, path, folder: f.typed, folder_path: f.real, available: true, kind,
         ...(top ? {
           last_used_at: top.lastUsed, project_id: top.project.id, project_name: top.project.name,
           author: top.project.author.ecosystem, checker: top.project.checker.ecosystem,
@@ -227,8 +240,16 @@ function locate(repoPath: unknown): { name: string; root: string } {
   if (!statSync(asked).isDirectory() || basename(asked).startsWith(".")) throw outside();
   const kind = gitRepoKind(asked);
   if (kind === "worktree") throw new Refusal(404, "repo-not-found", `${basename(asked)} is a git worktree. Choose its main repository: each task gets its own worktree from there.`);
-  if (!kind) throw new Refusal(404, "repo-not-found", `${basename(asked)} is not a git repository. Run git init there, or choose another folder.`);
+  if (!kind && !isPlainFolder(asked)) throw new Refusal(404, "repo-not-found", `${basename(asked)} cannot be used: its .git is not a git repository.`);
   return { name: basename(asked), root };
+}
+
+/** Whether the daemon has reported a ready agent that can work on real cards (the practice agents cannot). */
+async function realAgentReady(db: Db): Promise<boolean> {
+  const r = await db.query<{ value: string }>("select value from settings where key = 'runtime_status'");
+  if (!r.rows[0]) return false;
+  const reported = (JSON.parse(r.rows[0].value) as { runtimes?: { runtime: string; ready: boolean }[] }).runtimes ?? [];
+  return reported.some((x) => x.ready === true && !isPracticeRuntime(x.runtime));
 }
 
 /**
@@ -243,6 +264,8 @@ async function expectedToStart(db: Db, project: WorkspaceProjectView): Promise<b
   const body = r.rows[0]?.body;
   // Pre-screen only (the real check is routinePackage on the drafted card).
   if (resolveWorkspaceMode(body ?? {}) === "nuclear-grade" || !ROUTINE_LANES.has(project.lane)) return false;
+  // Nothing starts without an agent: no promise until the daemon has reported one that is ready.
+  if (!(await realAgentReady(db))) return false;
   return policyReleasesNow(db, await policyForProject(db, body));
 }
 

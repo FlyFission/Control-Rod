@@ -3,7 +3,7 @@ title: Install on a Mac
 description: Download Control Rod, open it the first time, and sign in your agents.
 ---
 
-Control Rod runs on macOS today. Windows and Linux are planned.
+Control Rod runs on Mac, [Ubuntu](../install-ubuntu/) and [Windows](../install-windows/). This page is for Mac.
 
 ## 1. Download
 

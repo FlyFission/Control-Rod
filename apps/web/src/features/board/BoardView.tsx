@@ -1,4 +1,5 @@
 import { useOpenNewWork } from "../../lib/newWork.js";
+import { useAgentNow } from "../../lib/agentNow.js";
 import { CLI_ECOSYSTEMS, runnableHere, unavailableNote } from "../../lib/runtimes.js";
 import { selfCheck } from "../../lib/selfCheck.js";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -39,7 +40,7 @@ import {
 } from "../../lib/projects.js";
 import { useAgentPlatform, useRuntimeHolds, useAgents } from "../../lib/useAgents.js";
 import { PRACTICE_NOTE, usePracticeProjectIds } from "../../lib/practice.js";
-import { FirstRunGuide, type GuideState, guideOpen, useGuideHidden } from "./FirstRunGuide.js";
+import { FirstRunGuide, type GuideState, guideOpen, wasReleased, useGuideHidden } from "./FirstRunGuide.js";
 import { ALL_SIGNED, cardFlowLine, projectSteps } from "../../lib/signing.js";
 import type { SigningSteps } from "../../api/types.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
@@ -288,7 +289,7 @@ export function BoardView() {
     hasRepoProject: projects.some((p) => (p.repo ?? "").trim().length > 0),
     // The change steps read this board's scope, so the button can always reach the card they name.
     hasCard: scopedCards.length > 0 || scopedCaptures.length > 0,
-    released: scopedCards.some((c) => c.pkg.status !== "draft"),
+    released: scopedCards.some((c) => wasReleased(c.pkg.status)),
     // Any accepted change anywhere means the person has done the whole loop once. Practice cards do
     // not count, so the guide stays until the first real change.
     accepted: data.cards.some((c) => c.pkg.status === "accepted" && !practiceIds.has(String(c.pkg.project ?? ""))),
@@ -482,6 +483,8 @@ export function BoardView() {
           target.tagName === "SELECT" ||
           target.isContentEditable);
       if (inField || e.metaKey || e.ctrlKey || e.altKey) return;
+      // Keys typed in the side panel (a card, its terminal) belong to it, not to the board behind.
+      if (target?.closest?.(".side-panel")) return;
       if (document.querySelector(OPEN_MODAL)) return;
       if (!singleKeysOn()) return;
       const key = e.key.toLowerCase();
@@ -540,6 +543,8 @@ export function BoardView() {
   const runtimesQuery = useQuery({ queryKey: ["runtimes"], queryFn: api.runtimes, enabled: activeProject !== null });
   const draftingAgent = activeProject ? (activeProject.laneAgents?.drafting ?? activeProject.author.ecosystem) : undefined;
   const checkAgent = activeProject ? (activeProject.laneAgents?.["agent-check"] ?? activeProject.checker.ecosystem) : undefined;
+  // Said under the column pick when that agent can't take new work now (used up or not ready).
+  const agentNow = useAgentNow();
   const ownCheck = selfCheck(
     draftingAgent,
     checkAgent,
@@ -644,6 +649,12 @@ export function BoardView() {
                 </>
               ) : null}
             </p>
+          )}
+          {c.id === "drafting" && draftingAgent && agentNow(draftingAgent, "author") && (
+            <p className="bd-col-note small" role="note">{agentNow(draftingAgent, "author")}</p>
+          )}
+          {c.id === "agent-check" && checkAgent && agentNow(checkAgent, "checker", draftingAgent) && (
+            <p className="bd-col-note small" role="note">{agentNow(checkAgent, "checker", draftingAgent)}</p>
           )}
           {laneSkills.length > 0 && (
             <details className="bd-col-skills-wrap" aria-label={`Wired PRO skills for ${copy.boardColumns[c.id]}`}>

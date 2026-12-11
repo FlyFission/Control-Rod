@@ -47,7 +47,7 @@ When it starts, Control Rod checks for updates on its own: the API asks this che
 
 ### Adding cards from a terminal
 
-`controlrod card add "Fix the login typo" --project Sandbox` adds a card the way the board's quick add does: the project's lane, and for a project with a repository a worktree and branch of its own. `controlrod cards` lists every card and the column it is in (`--project` narrows it). Neither needs the browser or a passkey, so an agent working in a terminal can use them too. They use a token Control Rod writes to `~/.controlrod/cli.token` each time it starts, which only lists and adds cards; it cannot accept, release, sign or change settings. Runs never see it, because the Control Rod home is hidden from them.
+`controlrod card add "Fix the login typo" --project Sandbox` adds a card the way the board's quick add does: the project's lane, and for a project with a repository a worktree and branch of its own. `controlrod cards` lists every card and the column it is in (`--project` narrows it). Neither needs the browser or a passkey. They use a token Control Rod writes to `~/.controlrod/cli.token` each time it starts. That token is the owner's key for this terminal: `controlrod open` uses it to sign in as you, and with passkeys off (the default) a signed-in owner can accept work with a press. Give it only to programs you trust as much as yourself, and keep agents you run by hand in a terminal away from it. Runs that Control Rod starts never see it, because the Control Rod home is hidden from them (see [threat-model.md](threat-model.md#passkeys-off-the-first-person-and-sign-in)).
 
 ### Starting work from a repo
 

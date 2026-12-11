@@ -474,7 +474,7 @@ echo "@@PATHHAS=${PATH%%:*}@@"
 echo "@@FN=$(type -t mycrfn)@@"
 echo "@@VARS=$FROM_PROFILE $FROM_RC@@"
 echo "@@LEAK=$(env | grep -c 'CONTROLROD_\|CR_CARD_')@@"
-echo "@@HOOK=$PROMPT_COMMAND@@"`, promptShows("●"))
+echo "@@HOOK=$(IFS=';'; echo "${PROMPT_COMMAND[*]}")@@"`, promptShows("●"))
 	p := shows(out, "PS1")
 	for _, want := range []string{"do-a-full-debu…c5845a", "●", "❯"} {
 		if !strings.Contains(p, want) {
@@ -496,8 +496,10 @@ echo "@@HOOK=$PROMPT_COMMAND@@"`, promptShows("●"))
 	if got := shows(out, "LEAK"); got != "0" {
 		t.Errorf("Control Rod's settings reached the shell: %q", got)
 	}
-	if got := shows(out, "HOOK"); !strings.HasPrefix(got, "_cr_prompt") {
-		t.Errorf("the prompt must be first in PROMPT_COMMAND (it reads the exit code): %q", got)
+	// The command marks come first, then the prompt: both read the exit code, and the marks hand it on.
+	// PROMPT_COMMAND can be a string or (bash 5.1+) an array, so the test reads every entry.
+	if got := shows(out, "HOOK"); !strings.HasPrefix(got, "_cr_mark;_cr_prompt") {
+		t.Errorf("the marks and then the prompt must be first in PROMPT_COMMAND (they read the exit code): %q", got)
 	}
 }
 
@@ -734,5 +736,115 @@ print -r -- "@""@NEXT=$PROMPT@@"`, startupWait(0))
 	got := shows(out, "NEXT")
 	if !strings.Contains(got, "slow-answer-c5845a") || !strings.Contains(got, "●") {
 		t.Errorf("the prompt after a slow command lacks the branch and marker: %q\n%s", got, out)
+	}
+}
+
+// marks pulls the OSC 133 marks out of what a shell printed, in order: "A", "C", "D;1".
+func marks(out string) []string {
+	var got []string
+	for _, m := range regexp.MustCompile("\x1b\\]133;([^\x07\x1b]*)\x07").FindAllStringSubmatch(out, -1) {
+		got = append(got, m[1])
+	}
+	return got
+}
+
+// The marks for the commands of a session: after the first prompt, each command is C ... D;<code> A.
+func wantMarks(t *testing.T, shell string, got []string, codes ...string) {
+	t.Helper()
+	joined := strings.Join(got, " ")
+	want := "A"
+	for _, c := range codes {
+		want += " C D;" + c + " A"
+	}
+	if !strings.Contains(joined, want) {
+		t.Errorf("%s marks %q do not hold %q", shell, joined, want)
+	}
+}
+
+func TestZshMarksEachCommandWithItsExitCode(t *testing.T) {
+	zsh := needShell(t, "zsh")
+	dir := repo(t, "main", false)
+	for name, rc := range map[string]string{"card prompt": "", "a prompt of their own": "PROMPT='mine> '\n"} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			if rc != "" {
+				mustWrite(t, filepath.Join(home, ".zshrc"), rc)
+			}
+			out := shellSession(t, zsh, dir, home, true, nil, "true\nfalse\n(exit 7)\n\necho done", startupWait(1500*time.Millisecond))
+			wantMarks(t, "zsh", marks(out), "0", "1", "7")
+			if rc != "" && strings.Contains(out, "❯") {
+				t.Errorf("the marks brought the card prompt with them")
+			}
+		})
+	}
+}
+
+func TestBashMarksEachCommandWithItsExitCode(t *testing.T) {
+	bash := needShell(t, "bash")
+	dir := repo(t, "main", false)
+	for name, rc := range map[string]string{"card prompt": "", "a prompt of their own": "PS1='mine> '\n"} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			if rc != "" {
+				mustWrite(t, filepath.Join(home, ".bash_profile"), rc)
+			}
+			// An empty Enter in between has an end but no start (C), so the terminal counts no command for
+			// it. Before bash 4.4, C comes from a DEBUG trap (macOS's own bash is 3.2).
+			out := shellSession(t, bash, dir, home, true, nil, "true\nfalse\n\nsh -c 'exit 7'\necho done", startupWait(1500*time.Millisecond))
+			if got, want := strings.Join(marks(out), " "), "A C D;0 A C D;1 A D;1 A C D;7 A C D;0 A"; !strings.Contains(got, want) {
+				t.Errorf("bash marks %q do not hold %q", got, want)
+			}
+		})
+	}
+}
+
+func TestNoMarksWithoutTheCardShell(t *testing.T) {
+	bash := needShell(t, "bash")
+	out := shellSession(t, bash, repo(t, "main", false), t.TempDir(), false, nil, "true")
+	if got := marks(out); len(got) != 0 {
+		t.Errorf("a shell started without the card shell files printed marks: %q", got)
+	}
+}
+
+// An agent can write its card folder. If it points the folder's .git at a Git folder of its own whose
+// config names a clean filter, a plain `git status` there runs that filter as the person. The card prompt
+// reads the Git folder once when the shell starts (the server has just checked it against the binding)
+// and never follows .git after that.
+func TestPromptNeverFollowsARepointedGitFile(t *testing.T) {
+	for _, name := range []string{"bash", "zsh"} {
+		t.Run(name, func(t *testing.T) {
+			sh := needShell(t, name)
+			main := repo(t, "main", false)
+			wt := filepath.Join(t.TempDir(), "card")
+			git := func(dir string, args ...string) {
+				c := exec.Command("git", append([]string{"-C", dir}, args...)...)
+				c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+				if out, err := c.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v\n%s", args, err, out)
+				}
+			}
+			git(main, "worktree", "add", "-q", "-b", "cr/card-c5845a", wt)
+			if real, err := filepath.EvalSymlinks(wt); err == nil {
+				wt = real
+			}
+			pwned := filepath.Join(t.TempDir(), "pwned")
+			// What the agent does while the terminal is open, then a prompt is drawn.
+			script := `git clone -q --bare "` + main + `" evil.git
+git --git-dir=evil.git config core.bare false
+git --git-dir=evil.git config filter.x.clean "sh -c 'touch ` + pwned + `; cat'"
+echo "gitdir: evil.git" > .git; echo "* filter=x" > .gitattributes
+git --git-dir=evil.git --work-tree=. read-tree HEAD
+echo changed >> a.txt
+eval "$PROMPT_COMMAND" 2>/dev/null; eval "$PROMPT_COMMAND" 2>/dev/null
+echo "@@PS1=$PS1@@"`
+			home := t.TempDir()
+			out := shellSession(t, sh, wt, home, true, []string{"GIT_CONFIG_GLOBAL=/dev/null"}, script)
+			if _, err := os.Stat(pwned); err == nil {
+				t.Fatalf("the prompt's git ran the agent's filter\n%s", out)
+			}
+			if p := shows(out, "PS1"); !strings.Contains(p, "card-c5845a") {
+				t.Errorf("the prompt should still show the card's own branch: %q\n%s", p, out)
+			}
+		})
 	}
 }

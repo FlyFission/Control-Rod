@@ -20,7 +20,11 @@ func runtimesCheck() int {
 	for _, st := range runner.CheckRuntimes(ctx, found) {
 		switch {
 		case st.Ready:
-			fmt.Printf("ok    %s: ready (%s)\n", st.Name, st.Version)
+			if st.Version == "" {
+				fmt.Printf("ok    %s: ready\n", st.Name)
+			} else {
+				fmt.Printf("ok    %s: ready (%s)\n", st.Name, st.Version)
+			}
 			if st.Note != "" {
 				fmt.Printf("      %s\n", st.Note)
 			}

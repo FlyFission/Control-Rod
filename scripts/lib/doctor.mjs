@@ -86,8 +86,9 @@ export function agentRunProblems(d) {
     if (r.status !== 0) {
       problems.push({
         text:
-          "bubblewrap cannot create a sandbox here, usually because Ubuntu 24.04 and later turn off user" +
-          '\n      namespaces by default. Allow it for bubblewrap only: see "Linux setup" in docs/daemon.md',
+          "bubblewrap cannot create a sandbox from this terminal, because Ubuntu 24.04 and later limit user" +
+          "\n      namespaces. The Control Rod app installed from the .deb can start them; to start them from a" +
+          '\n      terminal too, see "Linux setup" in docs/daemon.md',
         blocking: false,
       });
     }
@@ -120,6 +121,8 @@ export function agentCliRows(d) {
     if (!d.which(cmd)) continue;
     rows.push(os === "darwin" ? `ok    ${cmd} (${name}): ${d.version(cmd) ?? "found"}` : `--    ${cmd} (${name}): found, but Control Rod runs it on macOS only (its sandbox is checked there alone)`);
   }
+  const opencode = d.which("opencode");
+  if (opencode) rows.push(`ok    opencode (OpenCode, open models): ${d.version("opencode") ?? "found"}`);
   return rows;
 }
 

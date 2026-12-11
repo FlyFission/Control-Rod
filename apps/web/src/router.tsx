@@ -34,6 +34,7 @@ const Setup = lazyRouteComponent(() => import("./pages/Setup.js"), "Setup");
 const Workflow = lazyRouteComponent(() => import("./pages/Workflow.js"), "Workflow");
 const Terminals = lazyRouteComponent(() => import("./pages/Terminals.js"), "Terminals");
 const TerminalPage = lazyRouteComponent(() => import("./pages/Terminals.js"), "TerminalPage");
+const RepoTerminalPage = lazyRouteComponent(() => import("./pages/Terminals.js"), "RepoTerminalPage");
 const CasePage = lazyRouteComponent(() => import("./features/case/CasePage.js"), "CasePage");
 const PlantPlace = lazyRouteComponent(() => import("./pages/OfficePlace.js").then((m) => ({ PlantPlace: () => <m.OfficePlace view="office" /> })), "PlantPlace");
 const FloorPlace = lazyRouteComponent(() => import("./pages/OfficePlace.js").then((m) => ({ FloorPlace: () => <m.OfficePlace view="floor" /> })), "FloorPlace");
@@ -64,7 +65,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
     return (
       <main className="signin">
         <p role="alert" className="error">
-          The control plane is not reachable. Start it with pnpm cr start, then reload.
+          Control Rod is not answering. Start it again with controlrod restart, then press Retry.
         </p>
         <button type="button" className="btn" onClick={() => void session.refetch()}>
           Retry
@@ -147,10 +148,32 @@ const terminalRoute = createRoute({
   },
 });
 
-const routeTree = rootRoute.addChildren([...routes, packageRoute, caseRoute, terminalRoute]);
+/** A repository's shell with no card, on a page of its own (opened from the Terminals page). */
+const repoTerminalRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/terminals/repo",
+  validateSearch: (search: Record<string, unknown>) => ({ path: typeof search["path"] === "string" ? search["path"] : "" }),
+  component: function RepoTerminalRoute() {
+    const { path } = repoTerminalRoute.useSearch();
+    return <RepoTerminalPage path={path} />;
+  },
+});
+
+const routeTree = rootRoute.addChildren([...routes, packageRoute, caseRoute, terminalRoute, repoTerminalRoute]);
+
+/**
+ * A place's code arrives the first time it opens (the lazy chunks above). When that fetch fails, the
+ * place is fine: Control Rod stopped answering, or the computer or WSL under it restarted. The
+ * browsers word it differently.
+ */
+export function isChunkLoadError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i.test(message);
+}
 
 /** A place that fails to render says so inside the shell; navigation and the palette keep working. */
 export function PlaceError({ error, reset }: { error: unknown; reset: () => void }) {
+  if (isChunkLoadError(error)) return <StoppedAnswering />;
   return (
     <section className="panel" role="alert" aria-labelledby="place-error-title">
       <h1 id="place-error-title">This place could not be shown</h1>
@@ -158,6 +181,46 @@ export function PlaceError({ error, reset }: { error: unknown; reset: () => void
       <p className="muted small">Other places still work. Try again, or open another place from the navigation.</p>
       <button type="button" className="btn small" onClick={reset}>
         Try again
+      </button>
+    </section>
+  );
+}
+
+/** How often the panel below asks whether Control Rod answers again. */
+export const ANSWER_POLL_MS = 3000;
+
+/**
+ * A place's code could not be fetched. The panel asks Control Rod every few seconds and reloads the
+ * page by itself once it answers, so the place opens without a press.
+ */
+const reloadPage = () => window.location.reload();
+
+export function StoppedAnswering({ reload = reloadPage }: { reload?: () => void }) {
+  useEffect(() => {
+    let stopped = false;
+    const timer = window.setInterval(() => {
+      void fetch("/auth/session", { cache: "no-store", credentials: "same-origin" })
+        .then((r) => {
+          if (!stopped && r.ok) {
+            stopped = true;
+            window.clearInterval(timer);
+            reload();
+          }
+        })
+        .catch(() => {});
+    }, ANSWER_POLL_MS);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [reload]);
+  return (
+    <section className="panel" role="alert" aria-labelledby="place-error-title">
+      <h1 id="place-error-title">Control Rod stopped answering</h1>
+      <p className="muted">This place loads from Control Rod the first time it opens, and Control Rod did not answer. It may have stopped, or the computer it runs on restarted.</p>
+      <p className="muted small">This page reloads by itself once Control Rod answers again. Start it again if it stopped. Your work is saved.</p>
+      <button type="button" className="btn small" onClick={reload}>
+        Reload
       </button>
     </section>
   );

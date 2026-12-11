@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client.js";
 import type { AgentSetupRequest, AgentSetupView, CheckIn, Writing } from "../api/types.js";
+import { extractBracketTag } from "./projects.js";
+import { isPracticeRuntime, usePracticeProjectIds } from "./practice.js";
 import { AGENTS, type AgentId, type AgentRow, agentRows } from "./agents.js";
 
 /** The three reads the roster and setup share, joined into rows, and the one write that saves a setup. */
@@ -64,17 +66,27 @@ export function useAgentPlatform(): string | undefined {
 }
 
 /**
- * True when Control Rod has said which agents it found and none of them can take work: no seated agent
- * is ready, and no other runtime (the test-only fake) is ready either. False while that is loading or
- * could not be read, so a card never claims "no agent is ready" on a guess.
+ * Says, for the text of one capture, whether Control Rod has reported its agents and none of them can
+ * take that work. Practice cards are worked only by the practice agents; every other card, only by
+ * the real ones. False until the daemon has reported at all, or when a read failed, so a card never
+ * claims "no agent is ready" on a guess.
  */
-export function useNoAgentReady(): boolean {
+export function useNoAgentReadyFor(): (captureText: string) => boolean {
   const agents = useAgents();
   const runtimes = useQuery({ queryKey: ["runtimes"], queryFn: api.runtimes });
-  if (agents.loading || agents.error) return false;
-  const known = new Set<string>(AGENTS.map((a) => a.id));
-  const otherReady = (runtimes.data?.runtimes ?? []).some((r) => r.ready && !known.has(r.runtime));
-  return !otherReady && !agents.rows.some((r) => r.seated && r.state === "ready");
+  const practiceIds = usePracticeProjectIds();
+  return (captureText) => {
+    if (agents.loading || agents.error || !runtimes.data?.reported_at) return false;
+    const list = runtimes.data.runtimes;
+    if (practiceIds.has(extractBracketTag(captureText, "project-id") ?? "")) return !list.some((r) => r.ready && isPracticeRuntime(r.runtime));
+    const known = new Set<string>(AGENTS.map((a) => a.id));
+    const otherReady = list.some((r) => r.ready && !known.has(r.runtime) && !isPracticeRuntime(r.runtime));
+    return !otherReady && !agents.rows.some((r) => r.seated && r.state === "ready");
+  };
+}
+
+export function useNoAgentReady(captureText = ""): boolean {
+  return useNoAgentReadyFor()(captureText);
 }
 
 /**

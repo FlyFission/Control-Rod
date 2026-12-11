@@ -1,4 +1,4 @@
-import { agentLabel } from "../../lib/council.js";
+import { seatSwapLines } from "../../lib/seatSwap.js";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { CloseX } from "../../components/CloseX.js";
 import { PanelFullToggle, SidePanel } from "../../components/SidePanel.js";
@@ -491,12 +491,12 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
   return (
     <section className="bd-details" aria-label="Details">
       <h3 className="bd-details-title small muted">Details</h3>
-      {view.checker_switch && (
-        // Flagged, never silent: the chosen checker was used up, so another vendor's agent checked.
-        <p className="small bd-checker-switch" role="note">
-          {agentLabel(view.checker_switch.from)}'s usage limit was used up, so {agentLabel(view.checker_switch.to)} checked this instead.
+      {seatSwapLines(view).map((line) => (
+        // Flagged, never silent: the chosen author or checker could not run, so another agent did.
+        <p key={line} className="small bd-checker-switch" role="note">
+          {line}
         </p>
-      )}
+      ))}
       {row(
         "asked",
         "What was asked",
@@ -612,6 +612,7 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
               <dd>
                 {author && <AgentBadge runtime={author} />}
                 {author ? agentName(author) : "Not started yet"}
+                {author && view.author_switch?.to === author ? ` (in place of ${agentName(view.author_switch.from)})` : ""}
               </dd>
             </div>
             <div>
@@ -619,6 +620,7 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
               <dd>
                 {checker && <AgentBadge runtime={checker} />}
                 {checker ? agentName(checker) : "Not checked yet"}
+                {checker && view.checker_switch?.to === checker ? ` (in place of ${agentName(view.checker_switch.from)})` : ""}
                 {needsIndependentCheck(pkg) ? " (a different agent from the author)" : ""}
               </dd>
             </div>

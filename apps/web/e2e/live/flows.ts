@@ -28,7 +28,7 @@ export const captureCard = (page: Page, text: string) =>
 export async function classify(page: Page, text: string, lane = "internal"): Promise<void> {
   const card = captureCard(page, text);
   await card.getByLabel("Data lane").selectOption(lane);
-  await card.getByRole("button", { name: "Classify" }).click();
+  await card.getByRole("button", { name: "Classify", exact: true }).click();
 }
 
 /** A package card on the board, by package id (titles repeat: every scripted intake drafts the same two). */
@@ -83,6 +83,11 @@ export async function waitForText(page: Page, text: string | RegExp, timeout = 6
 }
 
 export async function signOverride(page: Page, reason = "Live test: only the scripted runtime is installed on this machine."): Promise<void> {
+  // The run's override form is in the Runs panel, under the card's Evidence tab since cd7bb994 ("Card view with an Activity tab");
+  // the Activity tab only says the check is waiting. Each run is a collapsed <details>, so open the held one.
+  await page.getByRole("tab", { name: "Evidence" }).click();
+  const held = page.locator("details", { hasText: "Why may this pre-check run on the author's runtime?" });
+  if (!(await held.first().evaluate((d) => (d as HTMLDetailsElement).open))) await held.first().locator("summary").click();
   await page.getByLabel("Why may this pre-check run on the author's runtime?").fill(reason);
   await page.getByRole("button", { name: "Sign with passkey and proceed" }).click();
 }

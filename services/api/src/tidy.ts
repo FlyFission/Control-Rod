@@ -41,6 +41,8 @@ async function finishedWith(deps: TidyDeps, id: string, revision: number, status
     `select body from events where body->>'subject' = $1 and body->>'type' in ('package.pr-started', 'package.pr-opened', 'package.pr-not-opened')
        and (body->'data'->>'revision')::int = $2 order by seq desc limit 1`, [id, revision])).rows[0]?.body;
   if (e?.type === "package.pr-not-opened" && e.data?.reason === "no-changes") return "no-changes";
+  // Landed in the person's own branch (repo-land.ts): the card's folder has nothing left to give.
+  if (e?.type === "package.pr-not-opened" && e.data?.reason === "landed") return "landed";
   if (e?.type !== "package.pr-opened" || typeof e.data?.url !== "string") return null;
   const w = await deps.watch(e.data.url);
   return w?.state === "merged" || w?.state === "closed" ? `pull-request-${w.state}` : null;

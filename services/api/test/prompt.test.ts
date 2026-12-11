@@ -21,7 +21,7 @@ async function signed(name: string, payload: Record<string, unknown>) {
 const saveFolders = async (folders: string[]) => expect((await signed("settings.repo-folders", { folders })).statusCode).toBe(200);
 const prompt = (repo_path: string, text: string) => post("/prompt", { repo_path, text });
 const captures = async () => (await h.app.inject({ method: "GET", url: "/captures", headers: { cookie: ben } })).json() as { id: string; text: string; lane?: string; source: string; checkout?: { path: string; branch: string } }[];
-const local = async () => (await h.app.inject({ method: "GET", url: "/repos/local", headers: { cookie: ben } })).json() as { name: string; path: string; folder: string; folder_path: string; available: boolean; last_used_at?: string; project_id?: string; project_name?: string; author?: string; checker?: string }[];
+const local = async () => (await h.app.inject({ method: "GET", url: "/repos/local", headers: { cookie: ben } })).json() as { name: string; path: string; folder: string; folder_path: string; available: boolean; last_used_at?: string; project_id?: string; project_name?: string; author?: string; checker?: string; kind?: string }[];
 /** A project made ahead of the first prompt, with a signed balanced policy. */
 async function makeProject(repo: string, workspaceRoot: string, name = repo): Promise<string> {
   const r = await signed("project.workspace-create", { name, repo, workspaceRoot, signing_preset: "balanced" });
@@ -42,6 +42,10 @@ function gitRepo(dir: string, remote?: string) {
   }
 }
 
+/** What the daemon last reported about its agents (the forecast reads it). */
+const reportAgents = (runtimes: unknown[]) =>
+  h.admin.query("insert into settings (key, value) values ('runtime_status', $1) on conflict (key) do update set value = excluded.value", [JSON.stringify({ reported_at: new Date().toISOString(), runtimes })]);
+
 let scratch: string;
 let home: string;
 let drive: string;
@@ -50,6 +54,7 @@ const saved = new Map<string, string | undefined>();
 beforeAll(async () => {
   h = await startHarness();
   ben = await signIn(h.app, key);
+  await reportAgents([{ runtime: "claude", ready: true, login_checked: true }]);
 }, 120_000);
 afterAll(async () => h?.stop());
 
@@ -86,7 +91,9 @@ describe("repos/local", () => {
     await makeProject("beta", drive);
     expect((await prompt(join(drive, "beta"), "Fix the readme")).statusCode).toBe(201);
     const repos = await local();
-    expect(repos.map((r) => r.name)).toEqual(["beta", "alpha", "gamma"]);
+    // A plain folder is listed too: Control Rod keeps its history beside it (folders-or-repos).
+    expect(repos.map((r) => r.name)).toEqual(["beta", "alpha", "gamma", "not-a-repo"]);
+    expect(repos.map((r) => r.kind)).toEqual(["git", "git", "git", "folder"]);
     expect(repos[0]).toMatchObject({ path: join(drive, "beta"), folder: drive, folder_path: drive, available: true, project_name: "beta", author: "claude", checker: "codex" });
     expect(repos[0]!.last_used_at).toBeTruthy();
     expect(repos[1]).toMatchObject({ path: join(drive, "alpha"), folder: drive, available: true });
@@ -260,10 +267,24 @@ describe("POST /prompt", () => {
       expect(r.statusCode, p).toBe(400);
       expect(r.json().code, p).toBe("repo-not-in-folders");
     }
+    // A folder whose .git is not a repository is neither a repository nor a plain folder.
+    mkdirSync(join(drive, "broken"));
+    writeFileSync(join(drive, "broken", ".git"), "not a gitdir\n");
+    const broken = await prompt(join(drive, "broken"), "x");
+    expect(broken.statusCode).toBe(404);
+    expect(broken.json().code).toBe("repo-not-found");
+  });
+
+  it("takes a task in a plain folder: its card works in a copy, and the folder gets no .git (folders-or-repos)", async () => {
     mkdirSync(join(drive, "plain"));
-    const plain = await prompt(join(drive, "plain"), "x");
-    expect(plain.statusCode).toBe(404);
-    expect(plain.json().code).toBe("repo-not-found");
+    writeFileSync(join(drive, "plain", "notes.md"), "hello\n");
+    await saveFolders([drive]);
+    const plain = await prompt(join(drive, "plain"), "Tidy the notes");
+    expect(plain.statusCode, plain.body).toBe(201);
+    expect(plain.json().project_created).toBe(true);
+    const cap = (await captures()).find((c) => c.text.includes("Tidy the notes"));
+    expect(cap?.checkout?.path).toMatch(/\/\.worktrees\/plain\//);
+    expect(existsSync(join(drive, "plain", ".git"))).toBe(false);
   });
 
   it("refuses empty text and text over the capture limit, removing the worktree it made", async () => {
@@ -304,6 +325,20 @@ describe("POST /prompt", () => {
     const r = await prompt(join(drive, "app"), "second");
     expect(r.statusCode, r.body).toBe(201);
     expect(r.json().expected_to_start).toBe(false);
+  });
+
+  it("expected_to_start is false while no real agent is ready, even with the practice agents ready (#443)", async () => {
+    gitRepo(join(drive, "app"));
+    await saveFolders([drive]);
+    await makeProject("app", drive);
+    try {
+      await reportAgents([{ runtime: "claude", ready: false, login_checked: true, reason: "not signed in" }, { runtime: "practice", ready: true, login_checked: true }]);
+      expect((await prompt(join(drive, "app"), "no agent")).json().expected_to_start).toBe(false);
+      await h.admin.query("delete from settings where key = 'runtime_status'");
+      expect((await prompt(join(drive, "app"), "no report yet")).json().expected_to_start).toBe(false);
+    } finally {
+      await reportAgents([{ runtime: "claude", ready: true, login_checked: true }]);
+    }
   });
 
   it("expected_to_start follows the owner's signed default for a project made by a press, and not before it is signed", async () => {

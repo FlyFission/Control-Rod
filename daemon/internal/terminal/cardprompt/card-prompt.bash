@@ -31,7 +31,12 @@ _cr_prompt() {
   if [ -n "$_cr_last" ] && [ "$PS1" != "$_cr_last" ]; then _cr_gone=1; return $rc; fi
   local out line head='' oid='' n=0 a=0 b=0 grc=0 slow=''
   out=$( {
-    command git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null &
+    if [ -n "$_cr_gitdir" ] && { [ "$PWD" = "$_cr_root" ] || [[ $PWD == "$_cr_root"/* ]]; }; then
+      # In the card's folder: the Git folder read when the shell started (see bashrc), not .git now.
+      command git --git-dir="$_cr_gitdir" --work-tree="$_cr_root" --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null &
+    else
+      command git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null &
+    fi
     gp=$!
     ( sleep 0.4; kill $gp ) >/dev/null 2>&1 &
     wp=$!
@@ -95,5 +100,55 @@ _cr_install() {
     PROMPT_COMMAND=(_cr_prompt "${PROMPT_COMMAND[@]}")
   else
     PROMPT_COMMAND="_cr_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+  fi
+}
+
+# Command marks: invisible OSC 133 marks around each command (the shell-integration marks many terminals
+# read): A where a prompt starts, C where the command's output starts (from PS0, or a DEBUG trap before bash 4.4),
+# D;<exit code> where it ended. The card terminal uses them for each command's exit code and time,
+# jumping between commands, and copying the last command's output; it counts a command only once its C
+# arrived, so an empty Enter is not one. They go in whatever the prompt is, the person's own included,
+# and print nothing visible. First in PROMPT_COMMAND, so the exit code it reads is the command's own.
+_cr_mark_started=0
+
+_cr_mark() {
+  local rc=$?
+  _cr_mark_armed=
+  [ "$_cr_mark_started" = 1 ] && printf '\033]133;D;%s\007' "$rc"
+  _cr_mark_started=1
+  printf '\033]133;A\007'
+  return $rc
+}
+
+# bash before 4.4 has no PS0 (macOS's own bash is 3.2): C comes from a DEBUG trap instead, once, before
+# the first command after a prompt. The last entry in PROMPT_COMMAND arms it and _cr_mark (the first)
+# disarms it, so the prompt's own commands never count as one. Used only when no DEBUG trap is set. A
+# command that is only a subshell, `( ... )`, fires no trap, so it is not counted.
+_cr_mark_armed=
+
+_cr_mark_arm() { _cr_mark_armed=1; }
+
+_cr_mark_preexec() {
+  [ -n "$_cr_mark_armed" ] || return 0
+  case $BASH_COMMAND in _cr_mark*) return 0 ;; esac
+  _cr_mark_armed=
+  printf '\033]133;C\007'
+}
+
+_cr_marks_install() {
+  case $- in *i*) ;; *) return ;; esac
+  [ "${TERM-}" = dumb ] && return
+  [ -n "${_cr_marks_on-}" ] && return
+  _cr_marks_on=1
+  if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a"* ]]; then
+    PROMPT_COMMAND=(_cr_mark "${PROMPT_COMMAND[@]}")
+  else
+    PROMPT_COMMAND="_cr_mark${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+  fi
+  if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
+    PS0="${PS0-}"$'\033]133;C\007'
+  elif [ -z "$(trap -p DEBUG)" ]; then
+    PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND;}_cr_mark_arm"
+    trap '_cr_mark_preexec' DEBUG
   fi
 }

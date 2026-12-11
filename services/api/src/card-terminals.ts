@@ -17,10 +17,10 @@
 // - ending: closing a terminal ends everything its shell started (the helper kills the whole session).
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, constants as fsConstants, existsSync, statSync } from "node:fs";
+import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import type { Db } from "./db/index.js";
 import { requireOwnPackage } from "./person-verification.js";
 import { Refusal } from "./refusal.js";
@@ -60,6 +60,32 @@ export interface TerminalView {
   rows: number;
   /** When the shell started (ISO time). */
   started_at: string;
+  /** A card's terminal, or a repository's shell (no card; opened from the Terminals page). */
+  kind: "card" | "repo";
+}
+
+/** The key a repository's shell is kept under, in place of a card's id. */
+export const repoKey = (path: string): string => `repo:${path}`;
+
+/**
+ * The folder a repository shell may open in: a repository directly inside one of the person's Repo
+ * folders (Setup), as `listed` gives them, reached without a link. Anything else is refused.
+ */
+export function repoShellFolder(listed: readonly string[], typed: unknown): string {
+  const path = typeof typed === "string" ? typed : "";
+  if (!path || !listed.includes(path)) {
+    throw new Refusal(404, "not-a-listed-repo", "That folder is not a repository in your Repo folders, so a shell will not open there.");
+  }
+  let real: string;
+  try {
+    real = resolveWithoutSymlinks(path);
+  } catch {
+    throw new Refusal(409, "repo-folder-gone", "That repository's folder is no longer there.");
+  }
+  if (real !== path || !existsSync(path) || !statSync(path).isDirectory()) {
+    throw new Refusal(409, "repo-folder-moved", "That repository's folder now leads somewhere else through a link, so a shell will not open there.");
+  }
+  return path;
 }
 
 /** Where a terminal's output goes: one open view (its WebSocket; terminal-socket.ts). */
@@ -68,6 +94,8 @@ export interface TerminalSink {
   output(chunk: Buffer): boolean;
   /** The shell ended. */
   exit(code: number | null): void;
+  /** Control Rod is stopping (a restart, an update) and is about to end the shell. */
+  stopping?(): void;
   /** Calls back once the view's buffer has drained. */
   onceDrain(cb: () => void): void;
 }
@@ -187,7 +215,60 @@ export async function cardFolder(db: Db, orgId: string, packageId: string): Prom
   return path;
 }
 
+/**
+ * The Git folder a card folder's `.git` entry leads to now: the folder named by a `gitdir:` file, or the
+ * `.git` folder itself. Null for anything else (missing, a link, an unreadable or odd file).
+ */
+export function worktreeGitDir(folder: string): string | null {
+  const entry = join(folder, ".git");
+  try {
+    const st = lstatSync(entry);
+    if (st.isDirectory()) return entry;
+    if (!st.isFile() || st.size > 4096) return null;
+    const m = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readFileSync(entry, "utf8"));
+    return m?.[1] ? resolve(folder, m[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the card folder's `.git` entry still leads to the Git folder bound at capture. An agent that
+ * can write its folder could point `.git` at a Git folder of its own, whose config names commands
+ * (a clean filter, say) that git runs for anyone who runs `git status` there, outside the agent's sandbox.
+ */
+export function gitLinkIntact(folder: string, boundGitDir: string): boolean {
+  const now = worktreeGitDir(folder);
+  if (!now) return false;
+  try {
+    return resolveWithoutSymlinks(now) === resolveWithoutSymlinks(boundGitDir);
+  } catch {
+    return false;
+  }
+}
+
+/** The Git folder bound to the card's capture, or null when the capture names none. */
+export async function boundGitDir(db: Db, packageId: string): Promise<string | null> {
+  const r = await db.query<{ git_dir: string | null }>(
+    `select c.body->'checkout'->>'git_dir' as git_dir
+       from packages p join captures c on c.id = p.capture_id
+      where p.id = $1 order by p.revision desc limit 1`,
+    [packageId],
+  );
+  return r.rows[0]?.git_dir ?? null;
+}
+
+/** Refuses a card folder whose `.git` entry no longer leads to the Git folder bound at capture. */
+export async function requireGitLink(db: Db, packageId: string, folder: string): Promise<void> {
+  const gitDir = await boundGitDir(db, packageId);
+  if (gitDir && !gitLinkIntact(folder, gitDir)) {
+    throw new Refusal(409, "card-git-changed", "This card's folder no longer leads to its own Git history (its .git entry was changed), so the terminal will not open there.");
+  }
+}
+
 export class CardTerminals {
+  /** Views already told that Control Rod is stopping. */
+  private readonly told = new WeakSet<TerminalSink>();
   private sessions = new Map<string, Session>();
   private readonly spawn: SpawnFn;
   private readonly binary: () => string | null;
@@ -376,7 +457,23 @@ export class CardTerminals {
   }
 
   /** Ends every terminal (the server is stopping). */
+  /**
+   * Tells every open view that Control Rod is stopping, so the shell's end reads as the restart it is.
+   * Called before the server closes its WebSockets (app.ts, the socket plugin's preClose), and again by
+   * closeAll for any view that was not told yet.
+   */
+  announceStop(): void {
+    for (const s of this.sessions.values()) {
+      for (const sink of [...s.sinks, ...s.starting.keys()]) {
+        if (this.told.has(sink)) continue;
+        this.told.add(sink);
+        sink.stopping?.();
+      }
+    }
+  }
+
   closeAll(): void {
+    this.announceStop();
     for (const [id, s] of this.sessions) {
       this.end(s);
       this.forget(id, s);
@@ -444,7 +541,8 @@ export function clampedLines(screen: Screen): Screen {
 }
 
 function view(s: Session): TerminalView {
-  return { id: s.id, package_id: s.packageId, folder: s.folder, running: s.running, exit_code: s.exitCode, cols: s.screen.cols, rows: s.screen.rows, started_at: s.startedAt.toISOString() };
+  const kind = s.packageId.startsWith("repo:") ? "repo" : "card";
+  return { id: s.id, package_id: s.packageId, folder: s.folder, running: s.running, exit_code: s.exitCode, cols: s.screen.cols, rows: s.screen.rows, started_at: s.startedAt.toISOString(), kind };
 }
 
 /** Bytes a view may have queued before the shell is paused for it. */

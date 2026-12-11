@@ -1,6 +1,6 @@
 // Typed calls to the control plane. Paths match spec/generated/openapi/openapi.json exactly;
 // the API serves this app at the same origin, so every path is relative to it.
-import type { GithubIssue, IssueImport, LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
+import type { GithubIssue, GithubRepoList, WhereWorkLands, PutOnGithubRequest, PutOnGithubResult, IssueImport, LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
   RequirementsConfirmation,
   PreparationView,
   PreparationContent,
@@ -113,6 +113,8 @@ export interface CardTerminalView {
   rows?: number;
   /** When the shell started (servers before the Terminals page leave it out). */
   started_at?: string;
+  /** A card's terminal, or a repository's shell with no card (servers before repository shells leave it out). */
+  kind?: "card" | "repo";
 }
 
 /** One of the person's terminals, with its card's title, for the Terminals page. */
@@ -352,6 +354,7 @@ export const api = {
   fixChecks: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/fix-checks`),
   /** Starts a follow-up card that answers the review comments on an accepted card's pull request. */
   /** Removes a finished card's worktree folder after saving its files as a checkpoint. */
+  undoLanding: (id: string) => call<{ undone: boolean; commit: string }>("POST", `/packages/${enc(id)}/undo-landing`),
   removeFolder: (id: string) => call<{ removed: string; saved?: string }>("POST", `/packages/${enc(id)}/remove-folder`),
   fixReview: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/fix-review`),
   requeueRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/requeue`),
@@ -387,6 +390,10 @@ export const api = {
   workspaceProjects: () => call<WorkspaceProject[]>("GET", "/workspace/projects"),
   /** Git repositories under the Repo folders, most recently used first. */
   localRepos: () => call<LocalRepo[]>("GET", "/repos/local"),
+  githubRepos: () => call<GithubRepoList>("GET", "/repos/github"),
+  cloneRepo: (github: string) => call<LocalRepo>("POST", "/repos/clone", { github }),
+  whereWorkLands: (projectId: string) => call<WhereWorkLands>("GET", `/workspace/projects/${enc(projectId)}/where-work-lands`),
+  putOnGithub: (projectId: string, body: PutOnGithubRequest) => call<PutOnGithubResult>("POST", `/workspace/projects/${enc(projectId)}/put-on-github`, body),
   /** One task in one repository. A repo with no project answers 409 project-needs-passkey (see ApiError.detail). */
   prompt: (body: PromptRequest) => call<PromptResult>("POST", "/prompt", body),
   repoFolders: () => call<RepoFolder[]>("GET", "/repo-folders"),
@@ -462,6 +469,7 @@ export const api = {
   terminalFor: (packageId: string) => call<{ folder: string | null; terminal: CardTerminalView | null; reason?: string }>("GET", `/packages/${enc(packageId)}/terminal`),
   openTerminal: (packageId: string, size: { cols?: number; rows?: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
   terminals: () => call<TerminalListItem[]>("GET", "/terminals"),
+  openRepoTerminal: (path: string, size: { cols?: number; rows?: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", "/repos/terminal", { path, ...size }),
   closeTerminal: (id: string) => call<void>("DELETE", `/terminals/${enc(id)}`),
   terminalStatus: (id: string) => call<CardTerminalStatus>("GET", `/terminals/${enc(id)}/status`),
   streamUrl: (after?: string) => url(after ? `/events/stream?after=${encodeURIComponent(after)}` : "/events/stream"),

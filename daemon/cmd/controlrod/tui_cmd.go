@@ -36,7 +36,7 @@ func runTUICLIWithEnv(args []string, getenv func(string) string, in io.Reader, o
 	once := fs.Bool("once", false, "render a single non-interactive frame and exit")
 	levelNum := fs.Int("level", int(tui.Level2Fleet), "initial ISA-101 view level (1=Overview, 2=Fleet, 3=Decision, 4=Governance)")
 	noColor := fs.Bool("no-color", false, "disable ANSI colors")
-	width := fs.Int("width", 0, "terminal width in columns (0 uses default 120)")
+	width := fs.Int("width", 0, "terminal width in columns (0 fits the terminal, else 120)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -73,6 +73,7 @@ func runTUICLIWithEnv(args []string, getenv func(string) string, in io.Reader, o
 		NoColor:      *noColor,
 		Width:        *width,
 		DefaultRepo:  defaultRepo,
+		AppURL:       appURL(apiURL, getenv),
 	}
 
 	if err := tui.Run(ctx, cfg, in, out); err != nil {
@@ -93,6 +94,15 @@ func resolveTUIAPIURL(flagVal string, getenv func(string) string) string {
 		return v
 	}
 	return defaultTUIAPIURL
+}
+
+// appURL is the web app's address for the [o] key: CONTROLROD_APP_URL, else the API's own address
+// with 127.0.0.1 written as localhost (a passkey is bound to the name localhost).
+func appURL(apiURL string, getenv func(string) string) string {
+	if v := strings.TrimSpace(getenv("CONTROLROD_APP_URL")); v != "" {
+		return v
+	}
+	return strings.Replace(apiURL, "://127.0.0.1", "://localhost", 1)
 }
 
 func readCLIToken(getenv func(string) string) string {

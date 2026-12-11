@@ -1,0 +1,98 @@
+//go:build !windows
+
+package tui
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
+	"syscall"
+
+	"github.com/creack/pty"
+)
+
+// terminalSize is the terminal's columns and rows.
+func terminalSize(f *os.File) (int, int, bool) {
+	rows, cols, err := pty.Getsize(f)
+	if err != nil || cols <= 0 {
+		return 0, 0, false
+	}
+	return cols, rows, true
+}
+
+func notifyResize(ch chan os.Signal) { signal.Notify(ch, syscall.SIGWINCH) }
+func stopResize(ch chan os.Signal)   { signal.Stop(ch) }
+
+// runShell opens the person's own shell ($SHELL, else /bin/sh) in dir on a terminal of its own and
+// passes the keyboard through to it untouched, Ctrl+C included, until it exits. The control room's
+// keyboard reader keeps reading (it cannot be paused mid-read), so its bytes arrive on keys.
+func runShell(ctx context.Context, dir string, in, out *os.File, keys <-chan []byte, winch <-chan os.Signal) error {
+	sh := os.Getenv("SHELL")
+	if sh == "" {
+		sh = "/bin/sh"
+	}
+	cmd := exec.CommandContext(ctx, sh)
+	if dir != "" {
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			cmd.Dir = dir
+		}
+	}
+	cmd.Env = append(os.Environ(), "CONTROLROD_SESSION=1")
+	size := &pty.Winsize{Cols: 80, Rows: 24}
+	if rows, cols, err := pty.Getsize(out); err == nil && cols > 0 {
+		size = &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)}
+	}
+	// Every key goes to the shell as typed: no echo, no line editing, no signals of our own.
+	raw := exec.Command("stty", "raw", "-echo")
+	raw.Stdin = in
+	_ = raw.Run()
+	where := cmd.Dir
+	if where == "" {
+		where, _ = os.Getwd()
+	}
+	fmt.Fprintf(out, "\r\nShell in %s. Type exit to come back to Control Rod.\r\n\r\n", where)
+	f, err := pty.StartWithSize(cmd, size)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	go func() { _, _ = io.Copy(out, f) }()
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	for {
+		select {
+		case <-done:
+			return nil
+		case b, ok := <-keys:
+			if !ok {
+				_ = cmd.Process.Signal(syscall.SIGHUP)
+				<-done
+				return nil
+			}
+			_, _ = f.Write(b)
+		case <-winch:
+			if rows, cols, err := pty.Getsize(out); err == nil && cols > 0 {
+				_ = pty.Setsize(f, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+			}
+		}
+	}
+}
+
+// openBrowser opens url with the system's own opener.
+func openBrowser(url string) error {
+	if url == "" {
+		return fmt.Errorf("no address")
+	}
+	name := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		name = "open"
+	}
+	return exec.Command(name, url).Start()
+}

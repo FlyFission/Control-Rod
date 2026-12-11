@@ -286,6 +286,11 @@ const (
 	ActionTriggerScram
 	ActionExportAuditBundle
 	ActionVerifyChain
+	// ActionShell opens the person's own shell in the folder the session started in; the control
+	// room comes back when it exits.
+	ActionShell
+	// ActionOpenApp opens the Control Rod app in the browser.
+	ActionOpenApp
 )
 
 // Action is returned by Update when a key triggers an external side-effect.
@@ -537,6 +542,11 @@ func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
 		state.PromptBuffer = ""
 		state.Level = Level2Fleet
 		state.StatusToast = "Inline quick-dispatch: type task and press Enter (Esc cancels)"
+	case key.Kind == KeyRune && key.Rune == 's':
+		return state, Action{Kind: ActionShell, RepoPath: state.PromptRepo}
+	case key.Kind == KeyRune && key.Rune == 'o':
+		state.StatusToast = "Opening the app in your browser…"
+		return state, Action{Kind: ActionOpenApp}
 	case key.Kind == KeyRune && key.Rune == 'f':
 		state.ShowAllHealthy = !state.ShowAllHealthy
 		if state.ShowAllHealthy {

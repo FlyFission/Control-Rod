@@ -830,6 +830,26 @@ async function openCommand() {
   return link ? openSecretUrl(link.url, "Signed you in and opened Control Rod in your browser.") : openUrl(readRecord(home)?.url ?? appUrl());
 }
 
+/**
+ * Bare `controlrod` in a terminal, as with other agent tools: Control Rod is started in the background
+ * if it is not running, then the session opens in this terminal (the control room, `controlrod tui`):
+ * your cards, a line for a new task, your shell one key away. Help is `controlrod help`.
+ */
+async function sessionCommand() {
+  const running = await findRunning(home, port, root);
+  if (running?.foreign) {
+    console.error(`Port ${port} is in use by something else${running.command ? `: ${running.command}` : ""}.`);
+    return 1;
+  }
+  if (!running) {
+    const code = await startBackground({ open: false });
+    if (code !== 0) return code;
+  }
+  const url = readRecord(home)?.url ?? appUrl();
+  process.env.CONTROLROD_APP_URL ??= url;
+  return daemonCommand(["tui", "--api", url]);
+}
+
 /** Asks the running app for a one-time link; null when there is none to be had. */
 async function terminalLink(path) {
   try {
@@ -1062,7 +1082,7 @@ const { Command } = await import("commander");
 const exit = (code) => process.exit(typeof code === "number" ? code : 0);
 const program = new Command()
   .name(me)
-  .description("Control Rod: your coding agents at one table, checked by a different one, on your own machine.\nInside a git repository, `controlrod \"fix the login typo\"` adds that task as a card. A task needs more than one word, so a mistyped command never adds a card.")
+  .description("Control Rod: your coding agents at one table, checked by a different one, on your own machine.\nIn a terminal, `controlrod` on its own starts Control Rod if needed and opens your session there: your cards, a line for a new task, and your shell one key away.\nInside a git repository, `controlrod \"fix the login typo\"` adds that task as a card. A task needs more than one word, so a mistyped command never adds a card.")
   .version(versionLine(), "-v, --version", "show which version this is")
   .helpCommand("help [command]", "show help for a command")
   .showSuggestionAfterError(true)
@@ -1198,7 +1218,10 @@ const { taskFromArgs } = await import("./lib/cards.mjs");
 const known = new Set(program.commands.flatMap((c) => [c.name(), ...c.aliases()]));
 // These pass their own flags through untouched, so they skip the parser.
 const raw = { bench: (rest) => exit(bench(rest)), verify: (rest) => verify(resolveCliArgs(rest)), receipt: (rest) => receipt(resolveCliArgs(rest)) };
-if (args.length === 0 && cli) {
+if (args.length === 0 && cli && process.stdin.isTTY && process.stdout.isTTY && !process.env.CI) {
+  exit(await sessionCommand());
+} else if (args.length === 0 && cli) {
+  // Not a terminal (a script, a pipe): the help, as before.
   program.outputHelp();
 } else if (raw[args[0]] && (args[0] === "bench" || !args.slice(1).some((a) => a === "--help" || a === "-h"))) {
   // bench has its own help (bench.py), so its --help goes there.

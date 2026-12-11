@@ -171,7 +171,7 @@ func renderL1Detail(state AppState, w int) string {
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
 	lines = append(lines, frameRow("│", p.Linework, " "+renderOversightLine(snap, p), inner))
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[2] Fleet Table  [3] Decision Instrument  [4] CRGO & Vault  [/] Dispatch  [!] SCRAM  [q] Quit"), inner))
+	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] New task  [s] Shell here  [o] Open the app  [2] Fleet  [3] Decision  [4] Governance  [!] SCRAM  [q] Quit"), inner))
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
 
 	return strings.Join(lines, "\n")
@@ -690,7 +690,7 @@ func renderL2Fleet(state AppState, w int) string {
 		)
 		lines = append(lines, frameRow("│", p.Linework, promptLine, inner))
 	} else {
-		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] Dispatch task to worktree  [Enter] Open L3 Decision  [4] CRGO Matrix  [!] SCRAM  [q] Quit"), inner))
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] New task  [Enter] Open  [s] Shell here  [o] Open the app  [4] Governance  [!] SCRAM  [q] Quit"), inner))
 	}
 
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))

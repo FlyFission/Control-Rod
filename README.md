@@ -17,7 +17,7 @@ One agent builds. An agent from another company checks the work blind. You step 
 
 Control Rod is a free, open-source app for your own computer. It drives the coding agents you already sign in to, on the subscriptions you already pay for. Your work and your records stay on your machine.
 
-- **A council of agents.** Claude Code, Codex, Antigravity, Grok and OpenCode, each at its own seat.
+- **A council of agents.** Seat the agents you already use, from Anthropic, OpenAI, Google, xAI and open models, and mix them freely.
 - **A second opinion from another company.** The checker sees only the change and the test results.
 - **You choose where you step in.** Sign every step, only the final accept, or let routine work through. One SCRAM press stops everything.
 - **Proof that builds itself.** Every accepted change carries a receipt anyone can check offline.
@@ -27,7 +27,7 @@ Control Rod is a free, open-source app for your own computer. It drives the codi
 ## Start in three steps
 
 1. **Download** the app for your computer: [Mac](https://flyfission.github.io/Control-Rod/docs/install/), [Ubuntu 24.04 or 26.04](https://flyfission.github.io/Control-Rod/docs/install-ubuntu/), or [Windows 11 through Ubuntu on WSL](https://flyfission.github.io/Control-Rod/docs/install-windows/).
-2. **Sign in two agents** from different companies, for example `claude` and `codex`. Setup shows which ones it found.
+2. **Sign in two or more agents** from different companies: Claude Code, Codex, Antigravity, Grok or OpenCode. Setup shows which ones it found.
 3. **Type a task** on the Board, such as "fix the login redirect loop". The card goes from plan to build to blind check to your accept.
 
 More: [your first card](https://flyfission.github.io/Control-Rod/docs/first-card/) · [install from source](#install-from-source)
@@ -132,9 +132,9 @@ The **Control Room** shows each agent's 5-hour and 7-day usage windows, read fro
 Run the blind check on its own, on any git branch or pull request, with [`controlrod check`](docs/quickstart-check.md) or the [GitHub Action](packages/check-action/README.md):
 
 ```sh
+# names the agent that wrote the branch; Control Rod picks a checker from another company
 controlrod check \
   --author-runtime claude \
-  --checker codex \
   --base main --head HEAD \
   --criteria-text "1. Callback rejects missing or mismatched PKCE state.
 2. No test assertions were weakened or skipped." \
@@ -186,7 +186,7 @@ Type your name, confirm your agents, and you land on the Board. Your data stays 
 | `controlrod "fix the login typo"` | adds a card for the repo you are in |
 | `controlrod cards` | lists your cards |
 | `controlrod update` | gets the latest version, rebuilds and restarts; goes back if anything fails |
-| `controlrod agents update` | updates Claude Code, Codex and the other agent command lines |
+| `controlrod agents update` | updates every agent command line you have |
 | `controlrod doctor` | lists anything missing on this machine |
 | `controlrod help` | everything else |
 

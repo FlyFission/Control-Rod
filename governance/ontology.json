@@ -331,8 +331,8 @@
       "objective": "Evaluate live tool invocations, file mutations, and command streams against the released work package scope and halt execution immediately when runtime behavior diverges from approved intent.",
       "runtime_mode": "build-fast-sync",
       "evidence_artifact": "Live intent-drift tripwire alert, terminated run trace, and out-of-scope action diff",
-      "status": "gap",
-      "status_note": "Control Rod enforces launch-time confinement and post-run checks today, but real-time intent-versus-action drift tripwires during active runs are not built yet.",
+      "status": "partial",
+      "status_note": "A runaway breaker watches every run's events and stops the run on a flood of tool calls, the same call repeated, or a long stretch with no progress; checking each action against the card's approved scope is not built yet.",
       "lineage": [
         "NIST AI 100-1",
         "NIST SP 800-53 Rev. 5",
@@ -774,8 +774,8 @@
       "objective": "Measure reviewer dwell time, acceptance-with-findings ratios, and independence-override rates, raising governance alerts when rapid or frequent overrides indicate automation bias.",
       "runtime_mode": "build-fast-async",
       "evidence_artifact": "Override-rate telemetry report, rapid-approval anomaly alert, and governance review log",
-      "status": "gap",
-      "status_note": "Individual overrides and accept-with-findings reasons are stored in the event log on main, but automated override-rate thresholds, dwell-time checks, and anti-rubber-stamp alerts are not built yet.",
+      "status": "partial",
+      "status_note": "The API's oversight view computes override rate, dwell time, blind-check catch rate and a rubber-stamp warning from recorded decisions; the controlrod audit command does not read decisions yet.",
       "lineage": [
         "DOE-HDBK-1028",
         "OMB M-25-21",
@@ -847,7 +847,7 @@
       "runtime_mode": "build-fast-async",
       "evidence_artifact": "CI software SBOM, automatic AIBOM manifest (models/runtimes/packs/tools), and license-gate pass",
       "status": "partial",
-      "status_note": "CI generates a software SBOM and enforces a permissive license gate on main, but an automatic AI Bill of Materials (AIBOM) indexing models, prompt packs, and tool plugins is not built yet.",
+      "status_note": "CI generates a software SBOM and enforces a permissive license gate, and controlrod aibom writes an AI Bill of Materials of agent runtimes (model, binary digest, permission mode), pinned packs, overlays and MCP servers; it runs on request, not yet on every run or release.",
       "lineage": [
         "NIST SP 800-218A",
         "OMB M-26-14",
@@ -972,8 +972,8 @@
       "objective": "Contain cross-lane data spills rapidly, sanitize affected local worktrees, caches, and logs through verifiable cryptographic purge or media sanitization, and record a tombstone entry without breaking hash-chain verification.",
       "runtime_mode": "on-demand",
       "evidence_artifact": "Spillage containment report, cryptographic purge verification record, and hash-chain tombstone receipt",
-      "status": "gap",
-      "status_note": "Control Rod does not yet include an automated spillage containment workflow or cryptographic purge mechanism that scrubs spilled payloads while preserving log verification.",
+      "status": "partial",
+      "status_note": "The flight recorder can purge a spilled local file by overwrite and removal and append a spillage tombstone that keeps the hash chain verifiable, and a purge always needs a signature; no command or screen runs the purge yet.",
       "lineage": [
         "NIST SP 800-88 Rev. 2",
         "32 CFR 2002",

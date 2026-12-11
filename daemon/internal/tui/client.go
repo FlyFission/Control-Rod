@@ -643,12 +643,12 @@ func CanonicalCRGOFamilies(liveDemo bool) []GovernanceFamilyRow {
 		},
 		{
 			ID: "CR-CON", Name: "Confinement & Isolation",
-			EvidencedRuntime: 1, Partial: 2, Gap: 1, InheritedProvider: 0, YoursOrganizational: 0,
+			EvidencedRuntime: 1, Partial: 3, Gap: 0, InheritedProvider: 0, YoursOrganizational: 0,
 			Controls: []GovernanceControl{
 				{ID: "CR-CON-01", Family: "CR-CON", Title: "Fail-Closed Execution Confinement", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "preflight active; in-run probe not-run"},
 				{ID: "CR-CON-02", Family: "CR-CON", Title: "Trust-Surface Read-Only Isolation", Status: CRGOEvidencedRuntime, LiveStatus: rtLive("PASSING"), Evidence: "RO checker mounts + kernel write guard"},
 				{ID: "CR-CON-03", Family: "CR-CON", Title: "Outbound Network Egress Filtering", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "egress filter on; lane proxy probe pending"},
-				{ID: "CR-CON-04", Family: "CR-CON", Title: "Real-Time Intent-vs-Action Tripwires", Status: CRGOGap, LiveStatus: "NOT ENFORCED", Evidence: "not built on main"},
+				{ID: "CR-CON-04", Family: "CR-CON", Title: "Real-Time Intent-vs-Action Tripwires", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "runaway breaker on; scope check pending"},
 			},
 		},
 		{
@@ -693,10 +693,10 @@ func CanonicalCRGOFamilies(liveDemo bool) []GovernanceFamilyRow {
 		},
 		{
 			ID: "CR-OVR", Name: "Human Oversight & Assurance",
-			EvidencedRuntime: 1, Partial: 1, Gap: 1, InheritedProvider: 0, YoursOrganizational: 1,
+			EvidencedRuntime: 1, Partial: 2, Gap: 0, InheritedProvider: 0, YoursOrganizational: 1,
 			Controls: []GovernanceControl{
 				{ID: "CR-OVR-01", Family: "CR-OVR", Title: "Cryptographic Human Digest Approval", Status: CRGOEvidencedRuntime, LiveStatus: rtLive("PASSING"), Evidence: "WebAuthn passkey bound to digest"},
-				{ID: "CR-OVR-02", Family: "CR-OVR", Title: "Anti-Rubber-Stamp & Override Monitor", Status: CRGOGap, LiveStatus: "NOT ENFORCED", Evidence: "dwell & override-rate alerts in progress"},
+				{ID: "CR-OVR-02", Family: "CR-OVR", Title: "Anti-Rubber-Stamp & Override Monitor", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "API oversight view; CLI audit pending"},
 				{ID: "CR-OVR-03", Family: "CR-OVR", Title: "Signer Qualification & Authority", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "versioned grades; external license check pending"},
 				{ID: "CR-OVR-04", Family: "CR-OVR", Title: "Human Performance & Training Program", Status: CRGOYoursOrganizational, LiveStatus: "YOURS", Evidence: "customer engineering training"},
 			},
@@ -705,7 +705,7 @@ func CanonicalCRGOFamilies(liveDemo bool) []GovernanceFamilyRow {
 			ID: "CR-SUP", Name: "Supply Chain & Drift",
 			EvidencedRuntime: 1, Partial: 2, Gap: 0, InheritedProvider: 1, YoursOrganizational: 0,
 			Controls: []GovernanceControl{
-				{ID: "CR-SUP-01", Family: "CR-SUP", Title: "Automatic AIBOM & License Provenance", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "SBOM + license gate; AIBOM pending"},
+				{ID: "CR-SUP-01", Family: "CR-SUP", Title: "Automatic AIBOM & License Provenance", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "SBOM + license gate; AIBOM on request"},
 				{ID: "CR-SUP-02", Family: "CR-SUP", Title: "Continuous Model & CLI Drift Detect", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "SHA-256 CLI pin; model drift trials pending"},
 				{ID: "CR-SUP-03", Family: "CR-SUP", Title: "Reproducible Build & Contract Drift", Status: CRGOEvidencedRuntime, LiveStatus: rtLive("PASSING"), Evidence: "CI WASM diff + offline asset check"},
 				{ID: "CR-SUP-04", Family: "CR-SUP", Title: "Provider Security & Supplier Qual", Status: CRGOInheritedProvider, LiveStatus: "PROVIDER", Evidence: "provider SOC2/ISO + supplier dossier"},
@@ -713,10 +713,10 @@ func CanonicalCRGOFamilies(liveDemo bool) []GovernanceFamilyRow {
 		},
 		{
 			ID: "CR-INC", Name: "Incident, Spillage & Recovery",
-			EvidencedRuntime: 1, Partial: 2, Gap: 1, InheritedProvider: 0, YoursOrganizational: 0,
+			EvidencedRuntime: 1, Partial: 3, Gap: 0, InheritedProvider: 0, YoursOrganizational: 0,
 			Controls: []GovernanceControl{
 				{ID: "CR-INC-01", Family: "CR-INC", Title: "Emergency Stop (SCRAM) & Quarantine", Status: CRGOEvidencedRuntime, LiveStatus: rtLive("PASSING"), Evidence: "SCRAM halt + digest quarantine + passkey restart"},
-				{ID: "CR-INC-02", Family: "CR-INC", Title: "Data Spillage Containment & Purge", Status: CRGOGap, LiveStatus: "NOT ENFORCED", Evidence: "cryptographic purge workflow not built"},
+				{ID: "CR-INC-02", Family: "CR-INC", Title: "Data Spillage Containment & Purge", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "purge + tombstone built; no command yet"},
 				{ID: "CR-INC-03", Family: "CR-INC", Title: "Safe Degradation & Reintegration", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "daemon drain; attested reintegration pending"},
 				{ID: "CR-INC-04", Family: "CR-INC", Title: "Corrective Action & Defect Register", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "returns & red-team logs; unified CAPA pending"},
 			},

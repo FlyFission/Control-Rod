@@ -268,6 +268,36 @@ describe("audit export for a time window", () => {
     expect((await verifyBundleText(JSON.stringify(moved))).code).toBe(1);
   });
 
+  it("carries an egress record in the export, and the offline check prints its line and refuses a record outside the contract", async () => {
+    const data = { package: "WP-EGRESS-EXPORT", role: "author", coverage: "only-proxy-honouring-programs", lane: "internal", package_lane: "restricted", not_itemised: 2,
+      connections: [
+        { host: "api.example.com", port: 443, decision: "allowed", bytes_sent: 120, bytes_received: 4096, started_at: new Date().toISOString(), end: "completed" },
+        { host: "blocked.example.net", port: 443, decision: "refused", bytes_sent: 0, bytes_received: 0, started_at: new Date().toISOString(), end: "refused" },
+      ] };
+    const c = await h.admin.connect();
+    try {
+      await c.query("begin");
+      await appendEvent(c, "run.egress", "R-EGRESS-EXPORT", { kind: "agent", id: "unassigned" }, data);
+      await c.query("commit");
+    } finally {
+      c.release();
+    }
+    // The window is the millisecond the event recorded itself in, so no sleep is needed.
+    const at = (await h.db.query<{ at: string }>("select body->>'at' as at from events where body->>'type' = 'run.egress' and body->>'subject' = 'R-EGRESS-EXPORT'")).rows[0]!.at;
+    const from = at;
+    const to = new Date(Date.parse(at) + 1).toISOString();
+    expect((await seal("Covers the egress export")).statusCode).toBe(200);
+    const r = await exportOf(from, to);
+    expect(r.statusCode, r.body).toBe(200);
+    const p = r.json();
+    const inBundle = p.bundle.segment.find((e: Json) => e.type === "run.egress" && e.subject === "R-EGRESS-EXPORT");
+    expect(inBundle.data).toEqual(data);
+    const { verifyBundleText } = await import("../src/verify-bundle.js");
+    const offline = await verifyBundleText(JSON.stringify(p.bundle));
+    expect(offline.code).toBe(0);
+    expect(offline.lines.join("\n")).toContain("Egress of run \"R-EGRESS-EXPORT\": 1 allowed, 1 refused, 2 not itemised; lane internal (daemon), package lane restricted;");
+  });
+
   it("refuses a window that is not two ordered date-times, and says when nothing was recorded in it", async () => {
     expect((await get("/records/export?from=yesterday&to=today")).statusCode).toBe(400);
     expect((await exportOf("2026-11-02T00:00:00Z", "2026-11-01T00:00:00Z")).statusCode).toBe(400);

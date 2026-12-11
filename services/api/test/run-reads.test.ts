@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { tx } from "../src/db/index.js";
+import { appendEvent } from "../src/events.js";
 import { createOrganization, LOCAL_ORG } from "../src/tenancy.js";
 import { type Harness, signIn, startHarness, VirtualAuthenticator } from "./harness.js";
 
@@ -41,6 +42,7 @@ beforeAll(async () => {
     [captureId, { id: captureId, text: "Capture fixture" }]);
   await addRun("r-intake", captureId, 0, "intake", "queued");
   await addRun("r-failed", packageId, 1, "author", "failed");
+  await addRun("r-history-extra", packageId, 0, "author", "succeeded");
   await addRun("r-check", packageId, 1, "pre-check", "succeeded");
   for (const [run, subject, revision, path, bytes, mismatched] of [
     ["r-history", packageId, 0, "src/summary.txt", Buffer.from("recorded <b>as text</b>"), false],
@@ -99,7 +101,7 @@ it("reads the exact run by current or historical revision and preserves intake a
 });
 
 it("returns the same refusal for runs absent from the caller's package and organization scope", async () => {
-  for (const suffix of ["", "/events", "/log"]) {
+  for (const suffix of ["", "/events", "/log", "/egress"]) {
     const absent = await get(`${runUrl(packageId, "r-absent")}${suffix}`);
     expect(absent.statusCode).toBe(404);
     for (const [subject, id] of [
@@ -180,6 +182,26 @@ it("refuses ineligible, mismatched, oversized and binary previews, and records i
     "select body->'data' as data from events where body->>'type' = 'output.mismatch'",
   );
   expect(mismatches.rows).toEqual([{ data: expect.objectContaining({ run: "r-history", revision: 0, name: "broken.txt" }) }]);
+});
+
+it("reads a run's egress record, or says there is none, in the run's own scope", async () => {
+  const data = { package: packageId, role: "author", coverage: "only-proxy-honouring-programs", lane: "internal", package_lane: "restricted", not_itemised: 0,
+    connections: [{ host: "api.example.com", port: 443, decision: "allowed", bytes_sent: 5, bytes_received: 9, started_at: new Date().toISOString(), end: "completed" }] };
+  await tx(harness.admin, (c) => appendEvent(c, "run.egress", "r-history", { kind: "agent", id: "fake" }, data));
+  const url = `${runUrl(packageId, "r-history")}/egress`;
+  const recorded = await get(url);
+  expect(recorded.statusCode).toBe(200);
+  expect(recorded.json()).toEqual({ recorded: true, egress: data });
+  // A stored connection with a field the contract does not define comes back without it.
+  await tx(harness.admin, (c) => appendEvent(c, "run.egress", "r-history-extra", { kind: "agent", id: "fake" },
+    { ...data, connections: [{ ...data.connections[0]!, path: "/secret" }] }));
+  const trimmed = await get(`${runUrl(packageId, "r-history-extra")}/egress`);
+  expect(trimmed.json().egress.connections[0]).toEqual(data.connections[0]);
+  const none = await get(`${runUrl(packageId, "r-current")}/egress`);
+  expect(none.statusCode).toBe(200);
+  expect(none.json()).toEqual({ recorded: false });
+  expect((await get(`${runUrl(otherLocalPackageId, "r-history")}/egress`)).statusCode).toBe(404);
+  expect((await get(url, false)).statusCode).toBe(401);
 });
 
 it("keeps run output indexes and previews in the same ownership scope", async () => {

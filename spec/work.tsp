@@ -391,6 +391,100 @@ model NormalizedEvent {
   @minValue(1) dropped?: int32;
 }
 
+/**
+ * What one connection of a run's agent was allowed or refused, and how much moved. The destination
+ * only: there is no field for a path, query, header or body, and none can be added without a
+ * contract change.
+ */
+@extension("unevaluatedProperties", false)
+model EgressConnection {
+  /**
+   * The destination host as the daemon's filter read it: lowercase letters, digits and . _ - only,
+   * or an IPv6 address (colons, written without brackets, with an optional %25 zone). A host cut to
+   * fit ends in "...[truncated]". Nothing else is accepted, so no control character, escape
+   * sequence or space reaches the record.
+   */
+  @pattern("^[a-z0-9._:%-]+(\\.\\.\\.\\[truncated\\])?$")
+  @minLength(1)
+  @maxLength(253)
+  host: string;
+
+  /** 0 when the destination's port could not be read. */
+  @minValue(0)
+  @maxValue(65535)
+  port: int32;
+
+  /** allowed: the filter let the connection through. refused: the filter blocked it. */
+  decision: "allowed" | "refused";
+
+  /** Bytes sent from the run to the destination. Plain HTTP counts bodies only. */
+  @minValue(0)
+  @maxValue(9007199254740991)
+  bytes_sent: safeint;
+
+  /** Bytes received from the destination. Plain HTTP counts bodies only. */
+  @minValue(0)
+  @maxValue(9007199254740991)
+  bytes_received: safeint;
+
+  started_at: utcDateTime;
+
+  /**
+   * How the connection ended: completed (both sides finished), refused (the filter blocked it),
+   * upstream_failed (the filter allowed it but the destination could not be reached), idle_timeout
+   * (it sat idle too long and was cut), filter_stopped (the run ended and the filter cut it) or
+   * error (it broke for another reason).
+   */
+  end: "completed" | "refused" | "upstream_failed" | "idle_timeout" | "filter_stopped" | "error";
+}
+
+/**
+ * What an author run's agent connected to, as its daemon's egress filter saw it. Kept once on the
+ * run's event chain, beside the run's other events. The filter sees only programs that honour the
+ * proxy, so this is a record of what it saw, never proof of what left the machine.
+ */
+@extension("unevaluatedProperties", false)
+model RunEgress {
+  /**
+   * What the record covers. only-proxy-honouring-programs: it lists the connections of programs
+   * of the author run that use the filter; a program that ignores the proxy is not seen.
+   * filter-off: the agent's process ran with the filter switched off, so nothing is listed and
+   * nothing was watched.
+   */
+  coverage: "only-proxy-honouring-programs" | "filter-off";
+
+  /** The data lane the daemon says was in force for the run. */
+  lane: DataLane;
+
+  /** The connections in the order they ended; the first 1000 to end are listed, at most 1000. */
+  @maxItems(1000)
+  connections: EgressConnection[];
+
+  /** How many more connections there were than fit in the list; they are counted, not listed. */
+  @minValue(0)
+  @maxValue(9007199254740991)
+  not_itemised: safeint;
+}
+
+/**
+ * The egress record as it sits on the run's event chain (run.egress): what the daemon sent, plus
+ * what the control plane adds itself. The daemon cannot set package_lane; a record that carries it
+ * is refused.
+ */
+@extension("unevaluatedProperties", false)
+model RunEgressEvent {
+  ...RunEgress;
+  package: string;
+  role: "author";
+
+  /**
+   * The data lane the control plane held for the package when the record arrived. It can differ
+   * from lane, which is the daemon's word: a lane can be edited while a run is going. Both are kept
+   * and readers compare them. Absent when the package had no lane on record.
+   */
+  package_lane?: DataLane;
+}
+
 /** How an unknown outcome was settled. */
 @extension("unevaluatedProperties", false)
 model Reconciliation {

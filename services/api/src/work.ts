@@ -29,6 +29,7 @@ import { ADDON_PACKS, type AddonPack, type AddonPackId, type PackWorkflow, type 
 import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, customStageRunRole, diffLaneFromUpstream, mergeLaneUpdate, syncStageSkillsFromLaneUpdate, validateWorkflowSpec } from "./workflow-spec.js";
 import { loadSavedWorkflowSpec } from "./workflow-routes.js";
 import { Refusal } from "./refusal.js";
+import { recordEgress } from "./egress-record.js";
 import { strictBase64 } from "./base64.js";
 import { captureLimits } from "./schemas.js";
 import { bindCheckout } from "./repos.js";
@@ -2879,7 +2880,7 @@ const LABEL_MAX = 120;
  * A log batch from the daemon, which is also its heartbeat: it renews the lease. The reply tells
  * the daemon whether the owner asked to stop the run.
  */
-export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unknown, lines: string[], label?: string, receipt?: unknown, events?: unknown, eventsFrom?: unknown) {
+export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unknown, lines: string[], label?: string, receipt?: unknown, events?: unknown, eventsFrom?: unknown, egress?: unknown) {
   return command(db, "run.log", async (c) => {
     const row = await lockRun(c, runId);
     requireLegacyRun(row);
@@ -2910,6 +2911,7 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
         await appendEvent(c, "run.receipt", runId, { kind: "agent", id: row.body.agent_baseline }, { pid: r.pid, boot_id: r.boot_id, generation: r.generation });
       }
     }
+    if (egress !== undefined) await recordEgress(c, cfg.ajv, row, egress);
     validate(cfg, "Run.json", body);
     // Secrets an agent printed are hidden before anything is stored, so no screen, export or
     // pull request body built from the log can show them (change record secret-guard).

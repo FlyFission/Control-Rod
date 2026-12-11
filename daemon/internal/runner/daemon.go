@@ -1186,20 +1186,117 @@ func egressFilterEnabled(runtime string) bool {
 	return v != "0" && !strings.EqualFold(v, "false")
 }
 
+// laneLocalOnly is the data lane whose work stays on this computer: the control plane admits it
+// only to runtimes that make no outbound connection (disclosure.ts, LANE_RUNTIMES).
+//
+// By decision this is the restricted lane only. services/api/src/disclosure.ts admits the
+// proprietary and client-confidential lanes to local runtimes too; they are not refused outright
+// here. A package with no readable lane is read as restricted.
+const laneLocalOnly = "restricted"
+
+// packageLane reads the data lane the claim carried for the package. A package with no readable
+// lane is treated as the local-only lane, as the control plane's own figures treat one: the
+// contract has no "not stated" lane, so the daemon takes the safe reading and refuses everything.
+func packageLane(pkg json.RawMessage) string {
+	var body struct {
+		DataLane string `json:"data_lane"`
+	}
+	_ = json.Unmarshal(pkg, &body)
+	switch body.DataLane {
+	case "public", "internal", "proprietary", "client-confidential", "restricted":
+		return body.DataLane
+	}
+	return laneLocalOnly
+}
+
+// runEgressLane is the lane the egress rules read for a run. Only an author run has one: the
+// control plane gives an intake run no package, so reading one from it would take every intake run
+// for restricted work and empty its allowlist. Every other role gets "", which keeps the filter's
+// behaviour as it was before lanes were read: the sandbox and provider hosts.
+func runEgressLane(role string, pkg json.RawMessage) string {
+	if role != "author" {
+		return ""
+	}
+	return packageLane(pkg)
+}
+
 // wireAuthorEgressFilter starts the local HTTP/CONNECT egress proxy and injects
 // proxy env vars into cmd.Env for author runs. Real runtimes enable it by default
 // (unless CONTROLROD_EGRESS_FILTER=0/false); fake runtime stays opt-in (=1).
 // Checker runs and nil commands are skipped.
-func wireAuthorEgressFilter(runtime string, cmd *exec.Cmd, ws *Workspace, sandbox *SandboxPolicy) (*EgressFilter, error) {
-	if cmd == nil || ws == nil || ws.Checker || !egressFilterEnabled(runtime) {
+//
+// A run on the local-only lane gets a filter with an empty allowlist: every connection is
+// refused and recorded. If that filter cannot start, or is switched off for a runtime that
+// reaches the network, the run does not start.
+func wireAuthorEgressFilter(runtime, lane string, cmd *exec.Cmd, ws *Workspace, sandbox *SandboxPolicy) (*EgressFilter, error) {
+	if cmd == nil || ws == nil || ws.Checker {
 		return nil, nil
 	}
-	ef, err := startEgressFilter(authorEgressHosts(runtime, sandbox))
+	if !egressFilterEnabled(runtime) {
+		if a, ok := AdapterFor(runtime); ok && a.SandboxRequired() && lane == laneLocalOnly {
+			return nil, errors.New("this run's data lane keeps its work on this computer, and the egress filter that would refuse every outbound connection is switched off, so the run does not start")
+		}
+		return nil, nil
+	}
+	hosts := authorEgressHosts(runtime, sandbox)
+	if lane == laneLocalOnly {
+		hosts = nil
+	}
+	ef, err := startEgressFilter(hosts)
 	if err != nil {
 		return nil, fmt.Errorf("start author egress filter: %w", err)
 	}
 	cmd.Env = setProxyEnv(cmd.Env, "http://"+ef.Addr())
 	return ef, nil
+}
+
+// egressSendWaits are the pauses between the tries of sending the egress record: three tries.
+// A variable so tests can shorten it.
+var egressSendWaits = []time.Duration{time.Second, 3 * time.Second}
+
+// sendEgress puts the run's egress record on the control plane's event chain, once, before the
+// run is completed. Only a refusal for good (the run is gone, the record was refused or differs
+// from one already kept) or the end of the tries stops it. There is no outbox: a record that is
+// not delivered is lost, so the caller fails the run.
+func (d *Daemon) sendEgress(ctx context.Context, job *Job, rec RunEgressWire) error {
+	body := struct {
+		LogBatch
+		Egress RunEgressWire `json:"egress"`
+	}{LogBatch: LogBatch{ClaimToken: job.Claim.Token, Lines: []string{}}, Egress: rec}
+	path := "/runner/runs/" + job.Run.ID + "/log"
+	var err error
+	for try := 0; ; try++ {
+		var permanent bool
+		if permanent, err = d.postEgress(ctx, path, body); err == nil || permanent || try >= len(egressSendWaits) {
+			break
+		}
+		d.log.Warn("could not send the run's egress record; trying again", "run", job.Run.ID, "attempt", try+1, "err", err)
+		sleepCtx(ctx, egressSendWaits[try])
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if err != nil {
+		d.log.Error("the run's egress record was not delivered and is lost", "run", job.Run.ID, "err", err)
+	}
+	return err
+}
+
+// postEgress makes one try. permanent is true when trying again cannot help.
+func (d *Daemon) postEgress(ctx context.Context, path string, body any) (permanent bool, err error) {
+	resp, err := d.client.post(ctx, path, body, 30*time.Second)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 == 2 {
+		return false, nil
+	}
+	err = statusError(path, resp)
+	// A server error, a timeout or a rate limit may pass; every other answer is the control
+	// plane's final word.
+	retryable := resp.StatusCode >= 500 || resp.StatusCode == 408 || resp.StatusCode == 429
+	return !retryable, err
 }
 
 func (b *logBuffer) normalize(line string, now time.Time) []Event {
@@ -1990,9 +2087,12 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 			launched = &verified.Digest
 		}
 	}
+	var (
+		ef         *EgressFilter
+		egressLane = runEgressLane(job.Run.Role, job.Package)
+	)
 	if err == nil {
-		var ef *EgressFilter
-		ef, err = wireAuthorEgressFilter(runtime, cmd, ws, sandbox)
+		ef, err = wireAuthorEgressFilter(runtime, egressLane, cmd, ws, sandbox)
 		if ef != nil {
 			defer ef.Close()
 		}
@@ -2171,6 +2271,27 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	if errors.Is(err, ErrUncontained) {
 		return Completion{}, err
 	}
+	// The agent's process is gone. Stop the filter, then put what it saw on the run's chain, ahead
+	// of the completion. This runs for a run that succeeded, failed or was stopped.
+	//
+	// The rule: a record describes the connections of a process, so an author run sends one if and
+	// only if its agent process was started. A run refused or failed before the launch (runtime
+	// unavailable, policy, preflight or checkout refusal, a filter that could not start, a lane
+	// that refused to run) sends none: its completion error says why it did not start. A run with
+	// no command (a routine inside the daemon) has no process and sends none. The record says
+	// filter-off when the process ran with the filter switched off by configuration.
+	var egressErr error
+	if job.Run.Role == "author" && ws != nil && !ws.Checker && cmd != nil && cmd.Process != nil {
+		rec := EgressLedger{}.WireRecord(EgressCoverageFilterOff, egressLane)
+		if ef != nil {
+			rec = ef.Stop().WireRecord(EgressCoverageProxyHonouring, egressLane)
+		}
+		// Bounded like the final log upload: an unresponsive control plane must not hold the
+		// completion back, tries and pauses together.
+		sendCtx, cancelSend := context.WithTimeout(context.Background(), finalFlushWait)
+		egressErr = d.sendEgress(sendCtx, job, rec)
+		cancelSend()
+	}
 
 	comp := Completion{Status: "succeeded", Outputs: []NamedFile{}}
 	var finalEvents []Event
@@ -2188,6 +2309,16 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		comp.Status, comp.Error, comp.FailureKind = "failed", runErr, failKind(err)
 		if errors.Is(err, errStopped) {
 			comp.Status = "stopped"
+		}
+	}
+	// A record that could not be put on the chain means the run cannot be shown to have stayed
+	// inside what it was allowed, so a run that would have succeeded fails with the reason.
+	if egressErr != nil {
+		msg := "the record of what the run connected to could not be delivered to the control plane: " + egressErr.Error()
+		if comp.Status == "succeeded" {
+			comp.Status, comp.Error = "failed", msg
+		} else {
+			comp.Error = strings.TrimSpace(comp.Error + "; " + msg)
 		}
 	}
 	// A bound checkout is read again now that the run's processes are gone. The trace carries what

@@ -2,13 +2,17 @@ package runner
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -362,5 +366,528 @@ func TestEgressFilterKeepsABusyTunnelOpen(t *testing.T) {
 	for time.Now().Before(deadline) {
 		echoOnce(t, conn)
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// startSink starts a TCP target that reads until the client half-closes, then replies with
+// reply and closes. It returns the target's address.
+func startSink(t *testing.T, reply string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				_, _ = io.Copy(io.Discard, conn)
+				_, _ = io.WriteString(conn, reply)
+			}()
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// tunnelOnce opens a CONNECT tunnel through ef to target, sends payload, half-closes, reads
+// the reply to the end and returns it.
+func tunnelOnce(t *testing.T, ef *EgressFilter, target, payload string) string {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", ef.Addr(), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target); err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT: %v %v", resp, err)
+	}
+	if _, err := io.WriteString(conn, payload); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.(*net.TCPConn).CloseWrite()
+	out, err := io.ReadAll(br)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func splitAddr(t *testing.T, addr string) (string, int) {
+	t.Helper()
+	h, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := strconv.Atoi(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, n
+}
+
+func TestEgressLedgerCountsBytesBothWaysForAnAllowedConnect(t *testing.T) {
+	target := startSink(t, "0123456789")
+	ef, err := StartEgressFilter([]string{target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tunnelOnce(t, ef, target, "hello"); got != "0123456789" {
+		t.Fatalf("reply = %q", got)
+	}
+	ledger := ef.Stop()
+	if len(ledger.Records) != 1 || ledger.NotItemised != 0 {
+		t.Fatalf("ledger = %+v", ledger)
+	}
+	r := ledger.Records[0]
+	host, port := splitAddr(t, target)
+	if r.Host != host || r.Port != port || r.Decision != EgressAllowed {
+		t.Fatalf("record = %+v, want %s:%d allowed", r, host, port)
+	}
+	if r.BytesSent != 5 || r.BytesReceived != 10 {
+		t.Fatalf("bytes = sent %d received %d, want 5 and 10", r.BytesSent, r.BytesReceived)
+	}
+	if r.End != EgressEndCompleted {
+		t.Fatalf("end = %q, want %q", r.End, EgressEndCompleted)
+	}
+	if r.StartedAt.IsZero() || time.Since(r.StartedAt) > time.Minute {
+		t.Fatalf("started at = %v", r.StartedAt)
+	}
+}
+
+func TestEgressLedgerRecordsARefusedHostWithZeroBytes(t *testing.T) {
+	ef, err := StartEgressFilter([]string{"127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.Dial("tcp", ef.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fmt.Fprintf(conn, "CONNECT Evil.Example.com:443 HTTP/1.1\r\nHost: Evil.Example.com:443\r\n\r\n")
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil || resp.StatusCode != http.StatusForbidden || resp.Header.Get("X-ControlRod-Egress") != "blocked" {
+		t.Fatalf("block response changed: %v %v", resp, err)
+	}
+	_ = conn.Close()
+	ledger := ef.Stop()
+	if len(ledger.Records) != 1 {
+		t.Fatalf("ledger = %+v", ledger)
+	}
+	r := ledger.Records[0]
+	if r.Host != "evil.example.com" || r.Port != 443 || r.Decision != EgressRefused || r.End != EgressEndRefused {
+		t.Fatalf("record = %+v", r)
+	}
+	if r.BytesSent != 0 || r.BytesReceived != 0 {
+		t.Fatalf("refused record has bytes: %+v", r)
+	}
+}
+
+func TestEgressLedgerRecordsAPlainHTTPRequest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, "twelve bytes")
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	ef, err := StartEgressFilter([]string{u.Host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyURL, _ := url.Parse("http://" + ef.Addr())
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}, Timeout: 3 * time.Second}
+	resp, err := client.Post(srv.URL+"/x", "text/plain", strings.NewReader("abcdefg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if string(body) != "twelve bytes" {
+		t.Fatalf("body = %q", body)
+	}
+	ledger := ef.Stop()
+	if len(ledger.Records) != 1 {
+		t.Fatalf("ledger = %+v", ledger)
+	}
+	r := ledger.Records[0]
+	host, port := splitAddr(t, u.Host)
+	if r.Host != host || r.Port != port || r.Decision != EgressAllowed || r.End != EgressEndCompleted {
+		t.Fatalf("record = %+v", r)
+	}
+	if r.BytesSent != 7 || r.BytesReceived != 12 {
+		t.Fatalf("bytes = sent %d received %d, want 7 and 12", r.BytesSent, r.BytesReceived)
+	}
+}
+
+func TestEgressLedgerRecordsRefusedPlainHTTPWithoutThePath(t *testing.T) {
+	ef, err := StartEgressFilter([]string{"127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyURL, _ := url.Parse("http://" + ef.Addr())
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}, Timeout: 3 * time.Second}
+	resp, err := client.Get("http://blocked.example.com:8080/secret?token=abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	ledger := ef.Stop()
+	if len(ledger.Records) != 1 {
+		t.Fatalf("ledger = %+v", ledger)
+	}
+	r := ledger.Records[0]
+	if r.Host != "blocked.example.com" || r.Port != 8080 || r.Decision != EgressRefused || r.BytesSent != 0 || r.BytesReceived != 0 {
+		t.Fatalf("record = %+v", r)
+	}
+}
+
+func TestEgressLedgerKeepsEveryConcurrentConnection(t *testing.T) {
+	target := startSink(t, "ok")
+	ef, err := StartEgressFilter([]string{target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 20
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tunnelOnce(t, ef, target, "abc")
+		}()
+	}
+	wg.Wait()
+	ledger := ef.Stop()
+	if len(ledger.Records) != n || ledger.NotItemised != 0 {
+		t.Fatalf("got %d records, %d not itemised; want %d and 0", len(ledger.Records), ledger.NotItemised, n)
+	}
+	for _, r := range ledger.Records {
+		if r.BytesSent != 3 || r.BytesReceived != 2 || r.Decision != EgressAllowed {
+			t.Fatalf("record = %+v", r)
+		}
+	}
+}
+
+func TestEgressLedgerCountsConnectionsPastTheLimitWithoutItemisingThem(t *testing.T) {
+	target := startSink(t, "ok")
+	ef, err := StartEgressFilter([]string{target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ef.maxRecords = 3
+	for i := 0; i < 5; i++ {
+		if got := tunnelOnce(t, ef, target, "a"); got != "ok" {
+			t.Fatalf("connection %d was not allowed through: %q", i, got)
+		}
+	}
+	ledger := ef.Stop()
+	if len(ledger.Records) != 3 || ledger.NotItemised != 2 {
+		t.Fatalf("got %d records, %d not itemised; want 3 and 2", len(ledger.Records), ledger.NotItemised)
+	}
+}
+
+func TestEgressLedgerHoldsNoRequestContent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "RESPONSE-BODY-MARKER")
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	sink := startSink(t, "TUNNEL-REPLY-MARKER")
+	ef, err := StartEgressFilter([]string{u.Host, sink})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyURL, _ := url.Parse("http://" + ef.Addr())
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}, Timeout: 3 * time.Second}
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/PATH-MARKER/deep?query=QUERY-MARKER", strings.NewReader("REQUEST-BODY-MARKER"))
+	req.Header.Set("X-Probe", "HEADER-MARKER")
+	req.Header.Set("Authorization", "Bearer TOKEN-MARKER")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	// A refused plain request and a tunnel carrying a marker too.
+	resp, err = client.Get("http://refused.example.com/REFUSED-PATH-MARKER?q=REFUSED-QUERY-MARKER")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	tunnelOnce(t, ef, sink, "TUNNEL-BODY-MARKER")
+
+	ledger := ef.Stop()
+	if len(ledger.Records) != 3 {
+		t.Fatalf("ledger = %+v", ledger)
+	}
+	raw, err := json.Marshal(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{"PATH-MARKER", "QUERY-MARKER", "HEADER-MARKER", "TOKEN-MARKER", "REQUEST-BODY-MARKER", "RESPONSE-BODY-MARKER", "TUNNEL-BODY-MARKER", "TUNNEL-REPLY-MARKER", "/deep"} {
+		if strings.Contains(string(raw), marker) {
+			t.Fatalf("ledger holds request content %q: %s", marker, raw)
+		}
+	}
+}
+
+func TestEgressLedgerRecordsHowATunnelEnded(t *testing.T) {
+	// Idle timeout.
+	old := tunnelIdleTimeout
+	tunnelIdleTimeout = 150 * time.Millisecond
+	defer func() { tunnelIdleTimeout = old }()
+	idleTarget := startSink(t, "")
+	ef, err := StartEgressFilter([]string{idleTarget})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.DialTimeout("tcp", ef.Addr(), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	_, _ = fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", idleTarget, idleTarget)
+	br := bufio.NewReader(conn)
+	if _, err := http.ReadResponse(br, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(br) // returns when the idle limit closes the tunnel
+	ledger := ef.Stop()
+	if len(ledger.Records) != 1 || ledger.Records[0].End != EgressEndIdleTimeout {
+		t.Fatalf("idle ledger = %+v", ledger)
+	}
+
+	// Stopped while open, and a target that is not listening.
+	tunnelIdleTimeout = old
+	openTarget := startSink(t, "")
+	deadTarget := func() string {
+		ln, _ := net.Listen("tcp", "127.0.0.1:0")
+		a := ln.Addr().String()
+		_ = ln.Close()
+		return a
+	}()
+	ef2, err := StartEgressFilter([]string{openTarget, deadTarget})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn2, err := net.DialTimeout("tcp", ef2.Addr(), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn2.Close()
+	_, _ = fmt.Fprintf(conn2, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", openTarget, openTarget)
+	if _, err := http.ReadResponse(bufio.NewReader(conn2), nil); err != nil {
+		t.Fatal(err)
+	}
+	conn3, err := net.DialTimeout("tcp", ef2.Addr(), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn3.Close()
+	_, _ = fmt.Fprintf(conn3, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", deadTarget, deadTarget)
+	if resp, err := http.ReadResponse(bufio.NewReader(conn3), nil); err != nil || resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("dead target: %v %v", resp, err)
+	}
+	ledger2 := ef2.Stop()
+	ends := map[string]int{}
+	for _, r := range ledger2.Records {
+		ends[r.End]++
+	}
+	if len(ledger2.Records) != 2 || ends[EgressEndFilterStopped] != 1 || ends[EgressEndUpstreamFailed] != 1 {
+		t.Fatalf("stop ledger = %+v", ledger2)
+	}
+}
+
+func TestEgressLedgerBoundsAnOverLongHost(t *testing.T) {
+	long := strings.Repeat("a", 3000) + ".example.com"
+	ef, err := StartEgressFilter([]string{"127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.Dial("tcp", ef.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_, _ = fmt.Fprintf(conn, "CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n", long, long)
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil || resp.StatusCode != http.StatusForbidden || resp.Header.Get("X-ControlRod-Egress") != "blocked" {
+		t.Fatalf("decision changed: %v %v", resp, err)
+	}
+	proxyURL, _ := url.Parse("http://" + ef.Addr())
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}, Timeout: 3 * time.Second}
+	hresp, err := client.Get("http://" + long + ":8080/p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = hresp.Body.Close()
+	if hresp.StatusCode != http.StatusForbidden {
+		t.Fatalf("plain HTTP decision changed: %d", hresp.StatusCode)
+	}
+	ledger := ef.Stop()
+	if len(ledger.Records) != 2 {
+		t.Fatalf("ledger = %d records", len(ledger.Records))
+	}
+	for _, r := range ledger.Records {
+		if len(r.Host) > maxEgressHostLen || !strings.HasSuffix(r.Host, egressHostTruncated) || r.Decision != EgressRefused {
+			t.Fatalf("record = %q (len %d) %+v", r.Host, len(r.Host), r)
+		}
+	}
+	if ledger.Records[0].Port != 443 || ledger.Records[1].Port != 8080 {
+		t.Fatalf("ports = %d, %d", ledger.Records[0].Port, ledger.Records[1].Port)
+	}
+}
+
+func TestEgressLedgerKeepsAShortHostWhole(t *testing.T) {
+	host, port := splitDestination("Api.Example.com:443")
+	if host != "api.example.com" || port != 443 {
+		t.Fatalf("got %q %d", host, port)
+	}
+}
+
+func TestEgressLedgerSaysFilterStoppedWhenCloseCutsAPlainHTTPTransfer(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// More than the proxy's write buffer, so the proxy has to pass part of it on at once.
+		_, _ = io.WriteString(w, strings.Repeat("x", 64<<10))
+		w.(http.Flusher).Flush()
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+	u, _ := url.Parse(srv.URL)
+	ef, err := StartEgressFilter([]string{u.Host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyURL, _ := url.Parse("http://" + ef.Addr())
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+	resp, err := client.Get(srv.URL + "/slow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	// Bytes of the body reached this client, so the proxy is past its request and inside its
+	// copy of the reply. No sleep: the read returns when the proxy has written them.
+	if _, err := io.ReadFull(resp.Body, make([]byte, 1024)); err != nil {
+		t.Fatal(err)
+	}
+	ledger := ef.Stop()
+	if len(ledger.Records) != 1 || ledger.Records[0].End != EgressEndFilterStopped {
+		t.Fatalf("ledger = %+v", ledger)
+	}
+}
+
+func TestEgressLedgerSaysUpstreamFailedWhenCloseCutsAPlainHTTPRequestBeforeTheReply(t *testing.T) {
+	release := make(chan struct{})
+	arrived := make(chan struct{})
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(arrived) })
+		<-release // never answers: the proxy waits in RoundTrip
+	}))
+	defer srv.Close()
+	defer close(release)
+	u, _ := url.Parse(srv.URL)
+	ef, err := StartEgressFilter([]string{u.Host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyURL, _ := url.Parse("http://" + ef.Addr())
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+	go func() {
+		if resp, err := client.Get(srv.URL + "/never"); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	select {
+	case <-arrived: // the upstream has the request, so the proxy is inside RoundTrip
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request never reached the upstream")
+	}
+	ledger := ef.Stop()
+	if len(ledger.Records) != 1 || ledger.Records[0].End != EgressEndUpstreamFailed || ledger.Records[0].Decision != EgressAllowed {
+		t.Fatalf("ledger = %+v", ledger)
+	}
+}
+
+// hijackClosesFilter is a response writer whose Hijack closes the filter first, so the
+// handler's tracking of the tunnel fails the way it does when Close races a new tunnel.
+type hijackClosesFilter struct {
+	http.ResponseWriter
+	ef *EgressFilter
+}
+
+func (h hijackClosesFilter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	_ = h.ef.Close()
+	a, _ := net.Pipe()
+	return a, bufio.NewReadWriter(bufio.NewReader(strings.NewReader("")), bufio.NewWriter(io.Discard)), nil
+}
+
+func TestEgressLedgerSaysFilterStoppedWhenTrackingFailsAfterClose(t *testing.T) {
+	target := startSink(t, "")
+	ef, err := StartEgressFilter([]string{target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodConnect, "http://"+target, nil)
+	req.Host = target
+	ef.ServeHTTP(hijackClosesFilter{httptest.NewRecorder(), ef}, req)
+	ledger := ef.Stop()
+	if len(ledger.Records) != 1 || ledger.Records[0].End != EgressEndFilterStopped || ledger.Records[0].Decision != EgressAllowed {
+		t.Fatalf("ledger = %+v", ledger)
+	}
+}
+
+func TestEgressStopTwiceAndAlongsideCloseIsSafe(t *testing.T) {
+	target := startSink(t, "ok")
+	ef, err := StartEgressFilter([]string{target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tunnelOnce(t, ef, target, "a")
+	first := ef.Stop()
+	second := ef.Stop()
+	if len(first.Records) != 1 || !reflect.DeepEqual(first, second) {
+		t.Fatalf("first = %+v, second = %+v", first, second)
+	}
+
+	ef2, err := StartEgressFilter([]string{target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tunnelOnce(t, ef2, target, "a")
+	var wg sync.WaitGroup
+	results := make([]EgressLedger, 3)
+	for i := 0; i < 3; i++ {
+		wg.Add(2)
+		go func() { defer wg.Done(); _ = ef2.Close() }()
+		go func() { defer wg.Done(); results[i] = ef2.Stop() }()
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Stop and Close deadlocked")
+	}
+	for _, r := range results {
+		if len(r.Records) != 1 {
+			t.Fatalf("ledger = %+v", r)
+		}
 	}
 }

@@ -552,6 +552,17 @@ namespace Packages {
   @get
   op runOutputPreview(@path id: string, @path runId: string, @query path: string): RunOutputPreview | Refused;
 
+  /**
+   * What the run's agent connected to, from the run.egress event on its chain. recorded is false,
+   * with no egress, for a run that has no record: that is a normal state, not an error.
+   */
+  @route("/{id}/runs/{runId}/egress")
+  @get
+  op runEgress(@path id: string, @path runId: string): {
+    recorded: boolean;
+    egress?: RunEgressEvent;
+  } | Refused;
+
   @route("/{id}/runs/{runId}/log")
   @get
   op runLog(@path id: string, @path runId: string): {
@@ -2211,6 +2222,13 @@ namespace Runner {
      * is not recorded twice.
      */
     @minValue(0) events_from?: int32;
+
+    /**
+     * What the run's agent connected to, sent once after the run's agent has stopped and the daemon's
+     * egress filter has stopped. Author runs only. An identical resend is accepted; a different one
+     * is refused. The control plane puts it on the run's event chain as run.egress.
+     */
+    egress?: RunEgress;
   }): LogReply | Refused;
 
   /**

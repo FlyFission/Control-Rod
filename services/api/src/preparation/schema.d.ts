@@ -914,6 +914,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/{id}/runs/{runId}/egress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description What the run's agent connected to, from the run.egress event on its chain. recorded is false,
+         *     with no egress, for a run that has no record: that is a normal state, not an error.
+         */
+        get: operations["Packages_runEgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/{id}/runs/{runId}/events": {
         parameters: {
             query?: never;
@@ -2791,6 +2811,50 @@ export interface components {
             algorithm: "sha256" | "sha384";
             value: string;
         };
+        /**
+         * @description What one connection of a run's agent was allowed or refused, and how much moved. The destination
+         *     only: there is no field for a path, query, header or body, and none can be added without a
+         *     contract change.
+         */
+        "ControlRod.Records.EgressConnection": {
+            /**
+             * @description The destination host as the daemon's filter read it: lowercase letters, digits and . _ - only,
+             *     or an IPv6 address (colons, written without brackets, with an optional %25 zone). A host cut to
+             *     fit ends in "...[truncated]". Nothing else is accepted, so no control character, escape
+             *     sequence or space reaches the record.
+             */
+            host: string;
+            /**
+             * Format: int32
+             * @description 0 when the destination's port could not be read.
+             */
+            port: number;
+            /**
+             * @description allowed: the filter let the connection through. refused: the filter blocked it.
+             * @enum {string}
+             */
+            decision: "allowed" | "refused";
+            /**
+             * Format: int64
+             * @description Bytes sent from the run to the destination. Plain HTTP counts bodies only.
+             */
+            bytes_sent: number;
+            /**
+             * Format: int64
+             * @description Bytes received from the destination. Plain HTTP counts bodies only.
+             */
+            bytes_received: number;
+            /** Format: date-time */
+            started_at: string;
+            /**
+             * @description How the connection ended: completed (both sides finished), refused (the filter blocked it),
+             *     upstream_failed (the filter allowed it but the destination could not be reached), idle_timeout
+             *     (it sat idle too long and was cut), filter_stopped (the run ended and the filter cut it) or
+             *     error (it broke for another reason).
+             * @enum {string}
+             */
+            end: "completed" | "refused" | "upstream_failed" | "idle_timeout" | "filter_stopped" | "error";
+        };
         /** @description One entry in the append-only event log. Each entry carries the digest of the one before. */
         "ControlRod.Records.Event": {
             /** Format: int32 */
@@ -3360,6 +3424,63 @@ export interface components {
             key_id: string;
             /** @description Standard base64 of the 64-byte Ed25519 signature. */
             signature: string;
+        };
+        /**
+         * @description What an author run's agent connected to, as its daemon's egress filter saw it. Kept once on the
+         *     run's event chain, beside the run's other events. The filter sees only programs that honour the
+         *     proxy, so this is a record of what it saw, never proof of what left the machine.
+         */
+        "ControlRod.Records.RunEgress": {
+            /**
+             * @description What the record covers. only-proxy-honouring-programs: it lists the connections of programs
+             *     of the author run that use the filter; a program that ignores the proxy is not seen.
+             *     filter-off: the agent's process ran with the filter switched off, so nothing is listed and
+             *     nothing was watched.
+             * @enum {string}
+             */
+            coverage: "only-proxy-honouring-programs" | "filter-off";
+            /** @description The data lane the daemon says was in force for the run. */
+            lane: components["schemas"]["ControlRod.Records.DataLane"];
+            /** @description The connections in the order they ended; the first 1000 to end are listed, at most 1000. */
+            connections: components["schemas"]["ControlRod.Records.EgressConnection"][];
+            /**
+             * Format: int64
+             * @description How many more connections there were than fit in the list; they are counted, not listed.
+             */
+            not_itemised: number;
+        };
+        /**
+         * @description The egress record as it sits on the run's event chain (run.egress): what the daemon sent, plus
+         *     what the control plane adds itself. The daemon cannot set package_lane; a record that carries it
+         *     is refused.
+         */
+        "ControlRod.Records.RunEgressEvent": {
+            /**
+             * @description What the record covers. only-proxy-honouring-programs: it lists the connections of programs
+             *     of the author run that use the filter; a program that ignores the proxy is not seen.
+             *     filter-off: the agent's process ran with the filter switched off, so nothing is listed and
+             *     nothing was watched.
+             * @enum {string}
+             */
+            coverage: "only-proxy-honouring-programs" | "filter-off";
+            /** @description The data lane the daemon says was in force for the run. */
+            lane: components["schemas"]["ControlRod.Records.DataLane"];
+            /** @description The connections in the order they ended; the first 1000 to end are listed, at most 1000. */
+            connections: components["schemas"]["ControlRod.Records.EgressConnection"][];
+            /**
+             * Format: int64
+             * @description How many more connections there were than fit in the list; they are counted, not listed.
+             */
+            not_itemised: number;
+            package: string;
+            /** @enum {string} */
+            role: "author";
+            /**
+             * @description The data lane the control plane held for the package when the record arrived. It can differ
+             *     from lane, which is the daemon's word: a lane can be edited while a run is going. Both are kept
+             *     and readers compare them. Absent when the package had no lane on record.
+             */
+            package_lane?: components["schemas"]["ControlRod.Records.DataLane"];
         };
         /** @enum {string} */
         "ControlRod.Records.RunRole": "intake" | "author" | "pre-check" | "requirements-preparer" | "technical-preparer";
@@ -8602,6 +8723,86 @@ export interface operations {
             };
         };
     };
+    Packages_runEgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        recorded: boolean;
+                        egress?: components["schemas"]["ControlRod.Records.RunEgressEvent"];
+                    };
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     Packages_runEvents: {
         parameters: {
             query?: {
@@ -10765,6 +10966,12 @@ export interface operations {
                      *     is not recorded twice.
                      */
                     events_from?: number;
+                    /**
+                     * @description What the run's agent connected to, sent once after the run's agent has stopped and the daemon's
+                     *     egress filter has stopped. Author runs only. An identical resend is accepted; a different one
+                     *     is refused. The control plane puts it on the run's event chain as run.egress.
+                     */
+                    egress?: components["schemas"]["ControlRod.Records.RunEgress"];
                 };
             };
         };

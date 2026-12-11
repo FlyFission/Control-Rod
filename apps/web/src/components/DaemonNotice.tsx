@@ -19,6 +19,11 @@ export function daemonNoticeText(p: DaemonPresence): { title: string; detail: st
         title: `The run daemon has not answered since ${clock(p.since)}.`,
         detail: "Runs cannot start or report until it is back. Restart Control Rod with pnpm cr start; a run that was going is marked lost and can be run again.",
       };
+    case "practice-only":
+      return {
+        title: "Only the practice agents are ready.",
+        detail: "They run the practice project. For your own work, open Setup to install or sign in to Claude Code or Codex.",
+      };
     case "no-agent":
       // Native Windows opens the workspace; agents run inside Ubuntu on WSL (QualifiedPlatform in the daemon).
       if (p.reasons.some((r) => /not on windows/i.test(r)))
@@ -28,8 +33,8 @@ export function daemonNoticeText(p: DaemonPresence): { title: string; detail: st
           guide: WINDOWS_GUIDE,
         };
       return {
-        title: "The run daemon found no agent it can run.",
-        detail: `Install and sign in to Claude Code or Codex on this machine, then restart Control Rod.${p.reasons.length ? ` (${p.reasons.join("; ")})` : ""}`,
+        title: "No agent is ready, so cards can't run.",
+        detail: `Open Setup to install or sign in to Claude Code or Codex.${p.reasons.length ? ` (${p.reasons.join("; ")})` : ""}`,
       };
     default:
       return null;
@@ -47,7 +52,7 @@ export function DaemonNotice({ running }: { running: number }) {
           Windows guide
         </a>
       ) : (
-        <Link to="/agents">Agents roster</Link>
+        <Link to="/setup">Open Setup</Link>
       )}
     </div>
   );

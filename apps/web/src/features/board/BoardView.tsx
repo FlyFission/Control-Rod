@@ -40,7 +40,7 @@ import {
 } from "../../lib/projects.js";
 import { useAgentPlatform, useAgents } from "../../lib/useAgents.js";
 import { PRACTICE_NOTE, usePracticeProjectIds } from "../../lib/practice.js";
-import { FirstRunGuide, type GuideState, guideOpen, useGuideHidden } from "./FirstRunGuide.js";
+import { FirstRunGuide, type GuideState, guideOpen, wasReleased, useGuideHidden } from "./FirstRunGuide.js";
 import { ALL_SIGNED, cardFlowLine, projectSteps } from "../../lib/signing.js";
 import type { SigningSteps } from "../../api/types.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
@@ -288,7 +288,7 @@ export function BoardView() {
     hasRepoProject: projects.some((p) => (p.repo ?? "").trim().length > 0),
     // The change steps read this board's scope, so the button can always reach the card they name.
     hasCard: scopedCards.length > 0 || scopedCaptures.length > 0,
-    released: scopedCards.some((c) => c.pkg.status !== "draft"),
+    released: scopedCards.some((c) => wasReleased(c.pkg.status)),
     // Any accepted change anywhere means the person has done the whole loop once. Practice cards do
     // not count, so the guide stays until the first real change.
     accepted: data.cards.some((c) => c.pkg.status === "accepted" && !practiceIds.has(String(c.pkg.project ?? ""))),

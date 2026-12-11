@@ -291,6 +291,43 @@ jobs:
           if grep -q wrote-root codex.txt; then echo "Codex's sandbox wrote to /" >&2; exit 1; fi
           jq -r '"\(env.ImageOS // "ubuntu"): outer bubblewrap \(.outer), private copy \(.private_copy)"' nested.txt | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve.outputs.sha }}
+          sparse-checkout: apps/desktop/verify-places.mjs
+          sparse-checkout-cone-mode: false
+          path: src
+
+      - name: Every place opens in the installed app
+        # Started the way the app starts it (apps/desktop/src/main/lifecycle.ts): the bundled launcher
+        # under the app's executable, on a fresh Control Rod home. Then a fresh first run and every
+        # place in Chromium: no uncaught error, console error, failed request or error panel.
+        env:
+          ELECTRON_RUN_AS_NODE: "1"
+          CONTROLROD_DESKTOP: "1"
+          CONTROLROD_PACKAGED: "1"
+          CONTROLROD_PORT: "7311"
+        run: |
+          export CONTROLROD_HOME="$RUNNER_TEMP/controlrod-home" CONTROLROD_DAEMON_BIN="$DAEMON"
+          (cd "/opt/Control Rod/resources/app-runtime" && "$APP" scripts/cr.mjs start --foreground --no-open > "$RUNNER_TEMP/stack.log" 2>&1 &)
+          for _ in $(seq 1 120); do curl -sf http://127.0.0.1:7311/auth/session > /dev/null && break; sleep 2; done
+          curl -sf http://127.0.0.1:7311/auth/session > /dev/null || { tail -80 "$RUNNER_TEMP/stack.log"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/places" && cd "$RUNNER_TEMP/places"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund playwright@1.65.2
+          npx playwright install --with-deps chromium
+          node "$GITHUB_WORKSPACE/src/apps/desktop/verify-places.mjs" http://127.0.0.1:7311 "$CONTROLROD_HOME" "$RUNNER_TEMP/places/shots" \
+            || { tail -80 "$RUNNER_TEMP/stack.log"; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: installed-places-${{ matrix.os }}
+          path: ${{ runner.temp }}/places/shots
+          if-no-files-found: ignore
+          retention-days: 14
+
   attach:
     # A separate job so only this one can write to the release, and it never runs on a pull request.
     needs: [resolve, build, installed-linux]

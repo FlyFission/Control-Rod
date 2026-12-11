@@ -136,8 +136,30 @@ const caseRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([...routes, packageRoute, caseRoute]);
 
+/**
+ * A place's code arrives the first time it opens (the lazy chunks above). When that fetch fails, the
+ * place is fine: Control Rod stopped answering, or the computer or WSL under it restarted. The
+ * browsers word it differently.
+ */
+export function isChunkLoadError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i.test(message);
+}
+
 /** A place that fails to render says so inside the shell; navigation and the palette keep working. */
 export function PlaceError({ error, reset }: { error: unknown; reset: () => void }) {
+  if (isChunkLoadError(error)) {
+    return (
+      <section className="panel" role="alert" aria-labelledby="place-error-title">
+        <h1 id="place-error-title">Control Rod stopped answering</h1>
+        <p className="muted">This place loads from Control Rod the first time it opens, and Control Rod did not answer. It may have stopped, or the computer it runs on restarted.</p>
+        <p className="muted small">Start Control Rod again if it stopped, then reload. Your work is saved.</p>
+        <button type="button" className="btn small" onClick={() => window.location.reload()}>
+          Reload
+        </button>
+      </section>
+    );
+  }
   return (
     <section className="panel" role="alert" aria-labelledby="place-error-title">
       <h1 id="place-error-title">This place could not be shown</h1>

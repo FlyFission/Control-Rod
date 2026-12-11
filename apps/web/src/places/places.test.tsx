@@ -361,6 +361,18 @@ describe("places", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
     expect(reset).toBe(1);
   });
+
+  it.each([
+    "Failed to fetch dynamically imported module: http://localhost:7300/assets/Today-abc.js",
+    "Importing a module script failed.",
+    "error loading dynamically imported module: http://localhost:7300/assets/OfficePlace-abc.js",
+  ])("says Control Rod stopped answering when a place's code can't load (%s)", async (message) => {
+    await renderPage(<PlaceError error={new TypeError(message)} reset={() => {}} />);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Control Rod stopped answering");
+    expect(alert.textContent).not.toContain("could not be shown");
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+  });
 });
 
 describe("the Plant's old address", () => {

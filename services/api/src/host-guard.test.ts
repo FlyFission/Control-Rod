@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { buildApp } from "./app.js";
 import type { Db } from "./db/index.js";
-import { appOrigins, extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
+import { appOrigins, extractAllowedHosts, isAllowedHostHeader, permittedOrigins, relyingPartyId } from "./host-guard.js";
 
 describe("appOrigins", () => {
   it("allows the Vite dev origin only when the server runs with CONTROLROD_DEV=1", () => {
@@ -17,6 +17,20 @@ describe("appOrigins", () => {
     expect(permittedOrigins(["http://localhost:5173/"], {})).toEqual([]);
     expect(permittedOrigins(["http://localhost:7300", "http://localhost:5173"], {})).toEqual(["http://localhost:7300"]);
     expect(permittedOrigins(["http://localhost:5173"], { CONTROLROD_DEV: "1" })).toEqual(["http://localhost:5173"]);
+  });
+});
+
+describe("relyingPartyId", () => {
+  it("follows the address the app is served from, so a team address needs no second setting", () => {
+    expect(relyingPartyId("http://localhost:7300", {})).toBe("localhost");
+    expect(relyingPartyId("https://studio.example.ts.net", {})).toBe("studio.example.ts.net");
+    expect(relyingPartyId("https://studio.example.ts.net:8443/", {})).toBe("studio.example.ts.net");
+  });
+
+  it("keeps an explicit CONTROLROD_RP_ID, and falls back to localhost for an address it cannot read", () => {
+    expect(relyingPartyId("https://studio.example.ts.net", { CONTROLROD_RP_ID: "example.ts.net" })).toBe("example.ts.net");
+    expect(relyingPartyId("https://studio.example.ts.net", { CONTROLROD_RP_ID: "  " })).toBe("studio.example.ts.net");
+    expect(relyingPartyId("not a url", {})).toBe("localhost");
   });
 });
 

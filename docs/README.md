@@ -4,6 +4,7 @@
 
 - [quickstart-check.md](quickstart-check.md): run `controlrod check` on any git branch or GitHub PR in 30 seconds, and verify PR receipts offline
 - [getting-started.md](getting-started.md): run it, test it, change it
+- [team.md](team.md): serve a team from one machine: an HTTPS address, invitations, roles and the audit export
 - [status.md](status.md): what works, what is stubbed, what is next, and the known failures
 - [collaboration.md](collaboration.md): issues, branches, reviews, merges, labels, the project board and Dependabot policy
 

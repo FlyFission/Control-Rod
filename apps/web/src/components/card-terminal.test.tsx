@@ -730,7 +730,7 @@ describe("the status bar for the card's own run", () => {
 });
 
 describe("a shell that ended", () => {
-  const RESTARTED = "Control Rod restarted, so this shell ended.";
+  const RESTARTED = "Control Rod stopped, so this shell ended. Start again once it is back.";
   let opens = 0;
   /** Renders the terminal and waits for its shell to be live on its first connection. */
   const open = async (runs: Run[]) => {

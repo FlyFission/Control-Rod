@@ -13,6 +13,8 @@ export type EgressSummary =
       connected: EgressHost[];
       connectedShown: EgressHost[];
       connectedMore: number;
+      /** Allowed by the filter, but the destination could not be reached, so no connection was made. */
+      unreachedCount: number;
       refusedCount: number;
       refused: EgressHost[];
       refusedShown: EgressHost[];
@@ -23,9 +25,11 @@ export type EgressSummary =
 
 const byHost = (a: EgressHost, b: EgressHost) => (a.host < b.host ? -1 : a.host > b.host ? 1 : 0);
 
-function tally(rec: RunEgressEvent, decision: "allowed" | "refused"): EgressHost[] {
+type Connection = RunEgressEvent["connections"][number];
+
+function tally(rec: RunEgressEvent, keep: (c: Connection) => boolean): EgressHost[] {
   const counts = new Map<string, number>();
-  for (const c of rec.connections) if (c.decision === decision) counts.set(c.host, (counts.get(c.host) ?? 0) + 1);
+  for (const c of rec.connections) if (keep(c)) counts.set(c.host, (counts.get(c.host) ?? 0) + 1);
   return [...counts].map(([host, connections]) => ({ host, connections })).sort(byHost);
 }
 
@@ -33,13 +37,15 @@ function tally(rec: RunEgressEvent, decision: "allowed" | "refused"): EgressHost
 export function summarizeEgress(rec: RunEgressEvent | null | undefined): EgressSummary {
   if (!rec) return { state: "none" };
   if (rec.coverage === "filter-off") return { state: "filter-off" };
-  const connected = tally(rec, "allowed");
-  const refused = tally(rec, "refused");
+  // `upstream_failed` was allowed but nothing was dialled through, so it is not "connected".
+  const connected = tally(rec, (c) => c.decision === "allowed" && c.end !== "upstream_failed");
+  const refused = tally(rec, (c) => c.decision === "refused");
   return {
     state: "watched",
     connected,
     connectedShown: connected.slice(0, EGRESS_HOSTS_SHOWN),
     connectedMore: Math.max(0, connected.length - EGRESS_HOSTS_SHOWN),
+    unreachedCount: rec.connections.filter((c) => c.decision === "allowed" && c.end === "upstream_failed").length,
     refusedCount: refused.reduce((n, h) => n + h.connections, 0),
     refused,
     refusedShown: refused.slice(0, EGRESS_HOSTS_SHOWN),
@@ -65,6 +71,7 @@ export function egressSentences(s: EgressSummary, full = false, finished = true)
   const out: string[] = [];
   const more = (n: number) => (n > 0 ? ` and ${n} more ${n === 1 ? "host" : "hosts"}` : "");
   out.push(s.connected.length === 0 ? "Connected to: no host." : `Connected to: ${hostList(s.connectedShown)}${more(s.connectedMore)}.`);
+  if (s.unreachedCount > 0) out.push(`Allowed but not reached: ${count(s.unreachedCount, "connection", "connections")}.`);
   out.push(`Refused: ${count(s.refusedCount, "connection", "connections")}.`);
   if (full && s.refused.length > 0) out.push(`Refused hosts: ${hostList(s.refusedShown)}${more(s.refusedMore)}.`);
   if (s.notItemised > 0) out.push(`And ${count(s.notItemised, "connection", "connections")} not itemised.`);

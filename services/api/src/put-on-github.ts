@@ -205,6 +205,9 @@ async function putLocked(at0: ProjectFolder, body: Record<string, unknown>, deps
         commit = head;
       }
     }
+    // Large files kept with Git LFS need their own upload, which this push does not do.
+    const lfs = await git(["grep", "-q", "-e", "filter=lfs", commit, "--", ":(glob)**/.gitattributes"], at).then(() => true, () => false);
+    if (lfs) throw new Refusal(409, "not-movable", `${name} keeps large files with Git LFS, which Control Rod does not send. Make the GitHub repository and push it yourself (git lfs push), then its next cards open pull requests there.`);
     const github = await (deps.create ?? createRepo)(githubNameFor(name), visibility, root);
     await (deps.push ?? pushTo)({ path, root, github, commit, branch, url: deps.pushUrl?.(github) ?? `https://github.com/${github}.git` });
     // The branch moves to what was sent before origin is set: a folder that reads as GitHub never

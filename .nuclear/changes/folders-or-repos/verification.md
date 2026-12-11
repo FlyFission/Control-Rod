@@ -4,7 +4,7 @@
 - Status: pass. PR #428 merged on green CI (5675169).
 - Status: pass. Landing and folders: API suite 1766 run, all pass after naming two refusal codes; `repo-land.test.ts` 11 (adds: any remote or a non-card checkout keeps its branch; two accepts into one repo both land), `folder-projects.test.ts` 8, `signing-policy.test.ts` 39, `prompt.test.ts` 19; daemon `TestCheckoutBindsAPlainFoldersHistoryWorktree` passes; web board tests pass; type checks clean.
 - Status: pass. Folders PR #431 merged on green CI (6f4a532) after an independent Claude review (Codex PR review was out of credits); its five findings were fixed with tests.
-- Status: pass. Put on GitHub: `put-on-github.test.ts` 10 (adds after reviews: real history under a replace graft, commit messages, one press at a time, fresh start from unsaved files), `rail-projects.test.tsx` 7; full API suite 1792 passed; web components 660 passed; type checks clean.
+- Status: pass. Put on GitHub: `put-on-github.test.ts` 11 (adds after reviews: real history under a replace graft, commit messages, one press at a time, fresh start from unsaved files, Git LFS left to the person), `rail-projects.test.tsx` 7; full API suite 1792 passed; web components 660 passed; type checks clean.
 - Status: pass. Put on GitHub PR #434: CI green; independent Claude review findings fixed with tests.
 
 ## Evidence custody and coupling

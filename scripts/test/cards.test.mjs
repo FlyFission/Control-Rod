@@ -70,6 +70,30 @@ test("lists new captures and cards by column", async () => {
   assert.deepEqual(await listCards(call, { project: "Sandbox" }), ["New              C-9  Fix it", "Being checked    P-1  README hello", "something-new-and-long  P-3  Odd"]);
 });
 
+// #444: a card whose pre-check passed is ready to accept on the board, but the command line said
+// "Being checked". It reads the same office items the board does; an older app without them stays as before.
+test("says ready to accept or needs you for a card in checking, from its pre-check", async () => {
+  const { call } = app({
+    "GET /workspace/projects": [200, projects],
+    "GET /packages": [200, [
+      { id: "P-1", title: "Passed", status: "in-verification", revision: 2, project: "PRJ-1" },
+      { id: "P-2", title: "Disputed", status: "in-verification", revision: 1, project: "PRJ-1" },
+      { id: "P-3", title: "Still checking", status: "in-verification", revision: 3, project: "PRJ-1" },
+    ]],
+    "GET /captures": [200, []],
+    "GET /office": [200, [
+      { package_id: "P-1", package_revision: 2, kind: "accept" },
+      { package_id: "P-2", package_revision: 1, kind: "dispute" },
+      { package_id: "P-3", package_revision: 2, kind: "accept" },
+    ]],
+  });
+  assert.deepEqual(await listCards(call, { project: "Sandbox" }), [
+    "Ready to accept  P-1  Passed",
+    "Needs you        P-2  Disputed",
+    "Being checked    P-3  Still checking",
+  ]);
+});
+
 test("says to start Control Rod when there is no token, and to restart when it is refused", async () => {
   assert.throws(() => client({ home: mkdtempSync(join(tmpdir(), "cr-none-")), port: 1 }), /controlrod start/);
   const { call } = app({ "GET /packages": [403, { message: "Refused: this request did not come from the Control Rod app" }] });

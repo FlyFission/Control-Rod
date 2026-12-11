@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Db } from "./db/index.js";
+import { touchedFiles } from "./change-files.js";
 import { requireOwnPackage } from "./person-verification.js";
 import { Refusal } from "./refusal.js";
 
@@ -1076,6 +1077,11 @@ export interface AibomPackageInput {
   createdAt?: string | null;
   updatedAt?: string | null;
   outputs?: readonly { path: string; sha256: string }[];
+  /**
+   * The repository paths the card's change touches (the files in its change patch, or the output names
+   * when it has none): what the standing instruction check reads. Output names alone when not given.
+   */
+  touchedPaths?: readonly string[];
 }
 
 export interface AibomRunInput {
@@ -1307,7 +1313,7 @@ export function buildPackageAibom(
     models,
     runs: sortedRuns,
     outputs: sortedOutputs,
-    standing_instruction_check: checkInstructionPaths(sortedOutputs.map((o) => o.path)),
+    standing_instruction_check: checkInstructionPaths([...(pkg.touchedPaths ?? sortedOutputs.map((o) => o.path))].sort()),
   };
 
   const digestValue = createHash("sha256").update(canonicalJson(payload)).digest("hex");
@@ -1599,8 +1605,9 @@ export async function packageAibomView(db: Db, orgId: string, packageId: string)
         order by round asc, created_at asc, id asc`,
       [pkgRow.id, pkgRow.revision],
     ),
-    db.query<{ name: string; sha256: string }>(
-      `select name, sha256
+    // A patch's bytes too, so the instruction check reads the files the change touches, not the name of its patch.
+    db.query<{ name: string; sha256: string; bytes: Buffer | null }>(
+      `select name, sha256, case when name ~* '\\.(patch|diff)$' then bytes end as bytes
          from outputs
         where package_id = $1 and package_revision = $2
         order by name asc`,
@@ -1693,6 +1700,7 @@ export async function packageAibomView(db: Db, orgId: string, packageId: string)
       createdAt: toIso(pkgRow.created_at),
       updatedAt: toIso(pkgRow.updated_at),
       outputs: outputsRes.rows.map((o) => ({ path: o.name, sha256: o.sha256 })),
+      touchedPaths: touchedFiles(outputsRes.rows),
     },
     aibomRuns,
     {

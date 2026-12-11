@@ -207,7 +207,7 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
       };
       // Drawn with WebGL where the browser can; xterm's own drawing otherwise (terminal-keys.ts).
       void drawFast(xterm, () => fitRef.current());
-      void allowProgramCopy(xterm);
+      void allowProgramCopy(xterm, (n) => setNote(`A program in this terminal copied ${n} character${n === 1 ? "" : "s"} to your clipboard.`));
       xterm.registerLinkProvider(
         fileLinks(xterm, (path, line) => openRef.current?.(folderFileScreen(packageId, path, line))),
       );

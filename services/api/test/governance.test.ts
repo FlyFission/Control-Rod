@@ -407,6 +407,14 @@ describe("checkInstructionPaths", () => {
 });
 
 describe("buildPackageAibom", () => {
+  it("checks the paths the change patch touches, not the patch's own name", () => {
+    const pkg = { id: "WP-P", revision: 1, status: "accepted", outputs: [{ path: "changes.patch", sha256: "a".repeat(64) }] };
+    expect(buildPackageAibom(pkg, []).standing_instruction_check.held).toBe(false);
+    const touched = buildPackageAibom({ ...pkg, touchedPaths: ["src/app.ts", ".claude/settings.json"] }, []);
+    expect(touched.standing_instruction_check).toMatchObject({ held: true, checkedCount: 2 });
+    expect(touched.standing_instruction_check.holdings.map((h) => h.path)).toEqual([".claude/settings.json"]);
+  });
+
   it("builds a deterministic controlrod.aibom.v1 document whose SHA-256 is invariant to run/output ordering", () => {
     const pkgBase = {
       id: "WP-0042",

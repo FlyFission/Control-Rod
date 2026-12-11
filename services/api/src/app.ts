@@ -1187,12 +1187,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return usageLimitsHistory(db, req.query);
   });
   app.post<{ Params: { id: string }; Body: { auto_resume_at_reset?: boolean; resets_at?: string } }>("/usage/limits/providers/:id/pause", async (req) => {
-    await callerFor(db, await person(req));
-    return pauseUsageProvider(db, req.params.id, req.body);
+    return pauseUsageProvider(db, req.params.id, req.body, await callerFor(db, await person(req)));
   });
   app.delete<{ Params: { id: string } }>("/usage/limits/providers/:id/pause", async (req) => {
-    await callerFor(db, await person(req));
-    return unpauseUsageProvider(db, req.params.id);
+    return unpauseUsageProvider(db, req.params.id, await callerFor(db, await person(req)));
   });
   app.get("/control-room/summary", async (req) => {
     const user = await person(req);
@@ -1319,7 +1317,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
           socketUsers.set(req, user);
         },
       },
-      (socket, req) => serveTerminalSocket(terminals, socketUsers.get(req)!, req.params.id, socket),
+      (socket, req) => {
+        const user = socketUsers.get(req)!;
+        // The same test as every request: the session still exists, the member is active, the passkey is not revoked.
+        const stillSignedIn = async () => (await sessionUser(db, req)) === user;
+        serveTerminalSocket(terminals, user, req.params.id, socket, stillSignedIn);
+      },
     );
   });
 

@@ -77,6 +77,19 @@ describe("bootstrap", () => {
     expect(r.statusCode).toBe(403);
     expect(r.json().code).toBe("authority-missing");
   });
+
+  it("lets only an administrator pause or resume a provider for the whole installation", async () => {
+    const url = "/usage/limits/providers/claude/pause";
+    const asAlice = { cookie: alice, origin: ORIGIN };
+    const asBen = { cookie: ben, origin: ORIGIN };
+    const refused = await h.app.inject({ method: "POST", url, headers: asAlice, payload: {} });
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(refused.json().code).toBe("authority-missing");
+    expect((await h.app.inject({ method: "POST", url, headers: asBen, payload: {} })).statusCode).toBe(200);
+    const kept = await h.app.inject({ method: "DELETE", url, headers: asAlice });
+    expect(kept.statusCode).toBe(403);
+    expect((await h.app.inject({ method: "DELETE", url, headers: asBen })).statusCode).toBe(200);
+  });
 });
 
 describe("signatures", () => {

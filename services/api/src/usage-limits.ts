@@ -1,4 +1,5 @@
 import type { Db } from "./db/index.js";
+import { type Caller, authorizeInstallSetting } from "./admin.js";
 import { command } from "./commands/executor.js";
 import { Refusal } from "./refusal.js";
 
@@ -454,10 +455,15 @@ export async function usageLimitsHistory(
   };
 }
 
+/**
+ * A pause stops new runs on a provider for the whole installation, so only an administrator sets or
+ * clears one (the same test as other install-wide settings).
+ */
 export async function pauseUsageProvider(
   db: Db,
   providerId: string,
   rawBody: unknown,
+  caller: Caller,
 ): Promise<ProviderPause> {
   const provider = oneOf(PROVIDERS, providerId);
   if (!provider) throw new Refusal(400, "invalid", `Unknown provider: ${providerId}`);
@@ -476,6 +482,7 @@ export async function pauseUsageProvider(
   }
 
   return command(db, "usage.pause-provider", async (c) => {
+    await authorizeInstallSetting(c, caller);
     const row = (
       await c.query<{
         provider_id: string;
@@ -506,11 +513,13 @@ export async function pauseUsageProvider(
 export async function unpauseUsageProvider(
   db: Db,
   providerId: string,
+  caller: Caller,
 ): Promise<{ provider_id: string; paused: false }> {
   const provider = oneOf(PROVIDERS, providerId);
   if (!provider) throw new Refusal(400, "invalid", `Unknown provider: ${providerId}`);
 
   await command(db, "usage.unpause-provider", async (c) => {
+    await authorizeInstallSetting(c, caller);
     await c.query("delete from provider_pauses where provider_id = $1", [provider]);
   });
   return { provider_id: provider, paused: false };

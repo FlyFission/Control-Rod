@@ -85,11 +85,26 @@ export async function drawFast(xterm: Terminal, onFallback: () => void = () => u
   }
 }
 
+/** The most a program in the shell may put on the clipboard at once. */
+export const PROGRAM_COPY_MAX = 100_000;
+
+/**
+ * What a program's copy puts on the clipboard: control characters other than tab and line breaks
+ * dropped (no escape sequences land in what the person pastes), and at most PROGRAM_COPY_MAX characters.
+ * Null when nothing is left.
+ */
+export function programCopyText(text: string): string | null {
+  // eslint-disable-next-line no-control-regex
+  const clean = text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").slice(0, PROGRAM_COPY_MAX);
+  return clean ? clean : null;
+}
+
 /**
  * Copies from programs that ask for it (OSC 52: tmux, vim, ssh sessions). Reading the clipboard is
- * refused: a program in the shell never sees what the person copied elsewhere.
+ * refused: a program in the shell never sees what the person copied elsewhere. A copy is never
+ * silent: `onCopy` tells the person, so text a file printed cannot replace what they copied unseen.
  */
-export async function allowProgramCopy(xterm: Terminal): Promise<void> {
+export async function allowProgramCopy(xterm: Terminal, onCopy: (chars: number) => void = () => undefined): Promise<void> {
   try {
     const { Base64, ClipboardAddon } = await import("@xterm/addon-clipboard");
     xterm.loadAddon(
@@ -97,7 +112,9 @@ export async function allowProgramCopy(xterm: Terminal): Promise<void> {
         readText: () => "",
         writeText: (selection, text) => {
           if (selection !== "c") return; // the system clipboard only
-          void navigator.clipboard?.writeText(text).catch(() => undefined);
+          const clean = programCopyText(text);
+          if (clean === null) return;
+          void navigator.clipboard?.writeText(clean).then(() => onCopy(clean.length), () => undefined);
         },
       }),
     );

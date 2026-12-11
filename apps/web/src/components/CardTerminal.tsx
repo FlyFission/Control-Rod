@@ -141,6 +141,8 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
     const frame = requestAnimationFrame(() => {
       openedFocus.current = true;
       const el = runPanel.current;
+      // Someone who already put focus inside the terminal (a tab, a button) keeps it.
+      if (el?.closest(".card-terminal")?.contains(document.activeElement)) return;
       (el?.querySelector<HTMLElement>(".ct-run-scroll") ?? el)?.focus();
     });
     return () => cancelAnimationFrame(frame);

@@ -116,6 +116,15 @@ describe("landing in a folder", () => {
     expect(read("scope.md")).toBe("# Scope\n\nPhase one.\n");
   });
 
+  it("is a no-op when a retry with trailers finds the same work landed without them", async () => {
+    const c = await card("cr/scope-retry", (d) => writeFileSync(join(d, "scope.md"), "# Scope\n\nPhase one, retried.\n"));
+    const first = await land(c);
+    expect(first).toMatchObject({ landed: true });
+    const again = await landCheckout({ root, path: c.made.local_path, boundHead: c.bound.head, finalHead: c.bound.head, patch: c.patch, title: "Tighten the scope", acceptedAt: "2026-12-11T03:00:00Z", keepBranch: "controlrod/WP-7-r0", trailers: "Control-Rod-Card: WP-7 r0" });
+    expect(again).toMatchObject({ landed: true, already: true });
+    if (first.landed && again.landed) expect(again.commit).toBe(first.commit);
+  });
+
   it("keeps the person's edits made since the card started", async () => {
     const c = await card("cr/scope-3", (d) => writeFileSync(join(d, "scope.md"), "# Scope\n\nPhase one, tightened.\n"));
     writeFileSync(join(folder, "drafts", "notes.txt"), "first\nsecond\nthird\n");

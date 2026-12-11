@@ -29,7 +29,7 @@ describe("Terminals", () => {
     expect(first!.textContent).toContain("Controller patch");
     expect(first!.textContent).toContain("cr-controller-patch");
     expect(first!.textContent).toMatch(/Running, started 4m ago/);
-    expect(within(first!).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/packages/WP-1/terminal");
+    expect(within(first!).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/terminals/work?a=WP-1");
     expect(second!.textContent).toContain("Ended, exit 1");
     expect(within(second!).queryByRole("button", { name: "End" })).toBeNull();
   });
@@ -67,7 +67,7 @@ describe("Terminals", () => {
     await renderPage(<Terminals />);
     const item = within(await screen.findByRole("list", { name: "Your terminals" })).getByRole("listitem");
     expect(item.textContent).toContain("app");
-    expect(within(item).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/terminals/repo?path=%2Fwork%2Frepos%2Fapp");
+    expect(within(item).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/terminals/work?a=repo%3A%2Fwork%2Frepos%2Fapp");
     await userEvent.click(screen.getByRole("button", { name: "Open a shell" }));
     const pick = screen.getByRole("group", { name: "Open a shell in a repository" });
     expect((await within(pick).findByRole("button", { name: /site/ })).getAttribute("title")).toBe("/work/repos/site");

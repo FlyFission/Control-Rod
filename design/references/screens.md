@@ -87,3 +87,4 @@ Each row is a pass or fail test that a reviewer applies to a screenshot. The num
 | Alarm | An unacknowledged alarm's shape flashes until Acknowledge; acknowledged, it stays steady until its condition clears; the first of several alarms is marked 1ST | Real control rooms |
 | Off-normal in the status bar | Only an off-normal segment takes colour, with a shape (◆ near a limit, ■ at it), so it never rests on colour alone | Real control rooms, 8 |
 | Phone | The agent's mark, the state word, the view switch and every action fit in the strip; tiles wrap their text above their buttons; no button leaves the panel | 2 |
+| Full window, tabs and split | One quiet tab per running terminal (lamp, name; the ones on screen underlined, numbered 1 and 2 when split); two terminals side by side or stacked fill the window above any bottom bar; only the pane with the keyboard gets a thin ring; under 900 px a split stacks | 1, 9 |

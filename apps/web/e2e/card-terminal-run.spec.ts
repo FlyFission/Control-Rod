@@ -889,11 +889,13 @@ test("a full-window terminal fits the window, above the bar at the bottom, at na
   await page.route("**/repos/terminal", (r) =>
     r.fulfill({ json: { id: "t-repo", package_id: "repo:/work/repos/app", folder: "/work/repos/app", running: true, exit_code: null, kind: "repo" } }),
   );
+  // One page, resized in place: the person drags the window; a reload per size would also cancel
+  // the page's open requests, which WebKit reports as errors.
+  await page.goto(`/terminals/repo?path=${encodeURIComponent("/work/repos/app")}`);
+  await expect(page.locator(".xterm-rows")).toContainText("README.md");
   for (const [width, height] of [[1440, 900], [1024, 768], [800, 600], [600, 900]] as const) {
     await page.setViewportSize({ width, height });
-    await page.goto(`/terminals/repo?path=${encodeURIComponent("/work/repos/app")}`);
-    await expect(page.locator(".xterm-rows")).toContainText("README.md");
-    await page.waitForTimeout(150);
+    await page.waitForTimeout(200);
     const fit = await page.evaluate(() => {
       const term = document.querySelector(".card-terminal")!.getBoundingClientRect();
       const bar = document.querySelector<HTMLElement>(".bottom-bar");

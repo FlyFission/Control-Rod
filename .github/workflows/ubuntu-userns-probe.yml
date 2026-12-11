@@ -60,6 +60,21 @@ jobs:
           "/opt/Probe App/probe-app" -c '/tmp/bwrap-copy --unshare-user --unshare-net --ro-bind / / --dev /dev true; echo "B copy exit=$?"'
           # Nested bwrap inside bwrap (CLI sandbox inside the daemon mount)
           "/opt/Probe App/probe-app" -c 'bwrap --unshare-user --unshare-net --ro-bind / / --dev /dev --proc /proc bwrap --unshare-user --ro-bind / / --dev /dev true; echo "B nested-bwrap exit=$?"'
+      - name: D. nesting variants (outer and inner bwrap at /usr/bin or at an unprofiled copy)
+        run: |
+          set +e
+          sudo cp "$(command -v bwrap)" /tmp/bwrap-copy
+          B='--unshare-user --unshare-net --ro-bind / / --dev /dev --proc /proc'
+          I='--unshare-user --ro-bind / / --dev /dev true'
+          echo "-- from the plain shell"
+          bwrap $B bwrap $I; echo "D shell usr>usr exit=$?"
+          /tmp/bwrap-copy $B /tmp/bwrap-copy $I; echo "D shell copy>copy exit=$?"
+          echo "-- under the app profile"
+          "/opt/Probe App/probe-app" -c "/tmp/bwrap-copy $B /tmp/bwrap-copy $I; echo D app copy>copy exit=\$?"
+          "/opt/Probe App/probe-app" -c "/tmp/bwrap-copy $B bwrap $I; echo D app copy>usr exit=\$?"
+          "/opt/Probe App/probe-app" -c "bwrap $B /tmp/bwrap-copy $I; echo D app usr>copy exit=\$?"
+          "/opt/Probe App/probe-app" -c "/tmp/bwrap-copy --unshare-user --ro-bind / / --dev /dev cat /proc/self/attr/current"
+          "/opt/Probe App/probe-app" -c "bwrap --unshare-user --ro-bind / / --dev /dev cat /proc/self/attr/current"
       - name: C. after setsid / systemd-run --user (does the profile survive a detached start?)
         run: |
           set +e

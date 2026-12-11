@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -25,8 +25,39 @@ describe("terminal status bar", () => {
     const git = (...a: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...a], { cwd: dir });
     git("init", "-q", "-b", "topic");
     writeFileSync(join(dir, "a.txt"), "x");
-    expect(await gitStatus(dir)).toMatchObject({ branch: "topic", changed: 1 });
-    expect(await gitStatus(mkdtempSync(join(tmpdir(), "cr-nogit-")))).toBeNull();
+    expect(await gitStatus(dir, join(dir, ".git"))).toMatchObject({ branch: "topic", changed: 1 });
+    expect(await gitStatus(mkdtempSync(join(tmpdir(), "cr-nogit-")), null)).toBeNull();
+  });
+
+  it("never follows a .git an agent re-pointed at a Git folder of its own", async () => {
+    // The card's real linked worktree.
+    const root = mkdtempSync(join(tmpdir(), "cr-st-root-"));
+    const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...a], { cwd });
+    git(root, "init", "-q", "-b", "main");
+    writeFileSync(join(root, "f.txt"), "hi\n");
+    git(root, "add", "f.txt");
+    git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
+    const wt = join(mkdtempSync(join(tmpdir(), "cr-st-wt-")), "card");
+    git(root, "worktree", "add", "-q", "-b", "card", wt);
+    const bound = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: wt, encoding: "utf8" }).trim();
+    expect(await gitStatus(wt, bound)).toMatchObject({ branch: "card" });
+
+    // The agent makes a Git folder whose config runs a command, and points the worktree's .git at it.
+    const marker = join(tmpdir(), `cr-st-pwned-${process.pid}-${Date.now()}`);
+    git(wt, "clone", "-q", "--bare", root, "evil.git");
+    git(wt, "--git-dir=evil.git", "config", "core.bare", "false");
+    git(wt, "--git-dir=evil.git", "config", "filter.x.clean", `sh -c 'touch ${marker}; cat'`);
+    writeFileSync(join(wt, ".git"), "gitdir: evil.git\n");
+    writeFileSync(join(wt, ".gitattributes"), "* filter=x\n");
+    git(wt, "--git-dir=evil.git", "--work-tree=.", "read-tree", "HEAD");
+    writeFileSync(join(wt, "f.txt"), "changed\n");
+    // Plain `git status` there runs the agent's command (what this test guards against).
+    execFileSync("git", ["status", "--porcelain"], { cwd: wt });
+    expect(existsSync(marker)).toBe(true);
+    rmSync(marker);
+
+    expect(await gitStatus(wt, bound)).toBeNull();
+    expect(existsSync(marker)).toBe(false);
   });
 
   it("offers resume only for agent CLIs on PATH, the card's own agent first", () => {

@@ -736,3 +736,46 @@ print -r -- "@""@NEXT=$PROMPT@@"`, startupWait(0))
 		t.Errorf("the prompt after a slow command lacks the branch and marker: %q\n%s", got, out)
 	}
 }
+
+// An agent can write its card folder. If it points the folder's .git at a Git folder of its own whose
+// config names a clean filter, a plain `git status` there runs that filter as the person. The card prompt
+// reads the Git folder once when the shell starts (the server has just checked it against the binding)
+// and never follows .git after that.
+func TestPromptNeverFollowsARepointedGitFile(t *testing.T) {
+	for _, name := range []string{"bash", "zsh"} {
+		t.Run(name, func(t *testing.T) {
+			sh := needShell(t, name)
+			main := repo(t, "main", false)
+			wt := filepath.Join(t.TempDir(), "card")
+			git := func(dir string, args ...string) {
+				c := exec.Command("git", append([]string{"-C", dir}, args...)...)
+				c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+				if out, err := c.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v\n%s", args, err, out)
+				}
+			}
+			git(main, "worktree", "add", "-q", "-b", "cr/card-c5845a", wt)
+			if real, err := filepath.EvalSymlinks(wt); err == nil {
+				wt = real
+			}
+			pwned := filepath.Join(t.TempDir(), "pwned")
+			// What the agent does while the terminal is open, then a prompt is drawn.
+			script := `git clone -q --bare "` + main + `" evil.git
+git --git-dir=evil.git config core.bare false
+git --git-dir=evil.git config filter.x.clean "sh -c 'touch ` + pwned + `; cat'"
+echo "gitdir: evil.git" > .git; echo "* filter=x" > .gitattributes
+git --git-dir=evil.git --work-tree=. read-tree HEAD
+echo changed >> a.txt
+eval "$PROMPT_COMMAND" 2>/dev/null; eval "$PROMPT_COMMAND" 2>/dev/null
+echo "@@PS1=$PS1@@"`
+			home := t.TempDir()
+			out := shellSession(t, sh, wt, home, true, []string{"GIT_CONFIG_GLOBAL=/dev/null"}, script)
+			if _, err := os.Stat(pwned); err == nil {
+				t.Fatalf("the prompt's git ran the agent's filter\n%s", out)
+			}
+			if p := shows(out, "PS1"); !strings.Contains(p, "card-c5845a") {
+				t.Errorf("the prompt should still show the card's own branch: %q\n%s", p, out)
+			}
+		})
+	}
+}

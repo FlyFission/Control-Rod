@@ -46,6 +46,7 @@ export const REASONS: Record<string, Reason> = {
   "not-text": r("This is not a text file, so it cannot be shown here.", "Open it from the card's terminal or download it from the card's outputs."),
   "secret-file": r("This file usually holds passwords or keys, so it is not shown here.", "Open it from the card's terminal if you need it."),
   "card-folder-moved": r("This card's folder now leads somewhere else through a link.", "Open a terminal of your own in the folder you mean; Control Rod opens only the card's real folder."),
+  "card-git-changed": r("This card's folder no longer leads to its own Git history: its .git entry was changed.", "Look at the folder's .git file before you work there; Control Rod opens a terminal only where .git still leads to the card's own history."),
   "no-question": r("This card is not waiting on that question any more.", "Open the card to see where it stands now."),
   "terminal-busy": r("The terminal is not taking input yet.", "Wait for the running command to finish or stop it with Ctrl+C, then type again."),
   "terminal-ended": r("This terminal has ended.", "Press Start again to open a new one in the card's folder."),

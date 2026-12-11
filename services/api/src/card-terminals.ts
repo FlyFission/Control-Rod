@@ -17,10 +17,10 @@
 // - ending: closing a terminal ends everything its shell started (the helper kills the whole session).
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, constants as fsConstants, existsSync, statSync } from "node:fs";
+import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import type { Db } from "./db/index.js";
 import { requireOwnPackage } from "./person-verification.js";
 import { Refusal } from "./refusal.js";
@@ -185,6 +185,57 @@ export async function cardFolder(db: Db, orgId: string, packageId: string): Prom
   // The folder is there, but reached through a link: the terminal would open somewhere else.
   if (real !== path) throw new Refusal(409, "card-folder-moved", "This card's folder now leads somewhere else through a link, so the terminal will not open there.");
   return path;
+}
+
+/**
+ * The Git folder a card folder's `.git` entry leads to now: the folder named by a `gitdir:` file, or the
+ * `.git` folder itself. Null for anything else (missing, a link, an unreadable or odd file).
+ */
+export function worktreeGitDir(folder: string): string | null {
+  const entry = join(folder, ".git");
+  try {
+    const st = lstatSync(entry);
+    if (st.isDirectory()) return entry;
+    if (!st.isFile() || st.size > 4096) return null;
+    const m = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readFileSync(entry, "utf8"));
+    return m?.[1] ? resolve(folder, m[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the card folder's `.git` entry still leads to the Git folder bound at capture. An agent that
+ * can write its folder could point `.git` at a Git folder of its own, whose config names commands
+ * (a clean filter, say) that git runs for anyone who runs `git status` there, outside the agent's sandbox.
+ */
+export function gitLinkIntact(folder: string, boundGitDir: string): boolean {
+  const now = worktreeGitDir(folder);
+  if (!now) return false;
+  try {
+    return resolveWithoutSymlinks(now) === resolveWithoutSymlinks(boundGitDir);
+  } catch {
+    return false;
+  }
+}
+
+/** The Git folder bound to the card's capture, or null when the capture names none. */
+export async function boundGitDir(db: Db, packageId: string): Promise<string | null> {
+  const r = await db.query<{ git_dir: string | null }>(
+    `select c.body->'checkout'->>'git_dir' as git_dir
+       from packages p join captures c on c.id = p.capture_id
+      where p.id = $1 order by p.revision desc limit 1`,
+    [packageId],
+  );
+  return r.rows[0]?.git_dir ?? null;
+}
+
+/** Refuses a card folder whose `.git` entry no longer leads to the Git folder bound at capture. */
+export async function requireGitLink(db: Db, packageId: string, folder: string): Promise<void> {
+  const gitDir = await boundGitDir(db, packageId);
+  if (gitDir && !gitLinkIntact(folder, gitDir)) {
+    throw new Refusal(409, "card-git-changed", "This card's folder no longer leads to its own Git history (its .git entry was changed), so the terminal will not open there.");
+  }
 }
 
 export class CardTerminals {

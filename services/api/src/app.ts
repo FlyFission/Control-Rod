@@ -304,6 +304,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       done(Object.assign(new Error("The request body is not valid UTF-8 text"), { statusCode: 400, refusalCode: "not-json" }));
       return;
     }
+    // A POST that says JSON but sends nothing is a request with no body, not a malformed one.
+    if (raw.trim() === "") {
+      done(null, undefined);
+      return;
+    }
     // Telemetry reports on /runner/claim carry non-integer measurements (float64 percentages, USD,
     // tok/s, ratios) from external tools like CodexBar and oMLX.
     if (req.url !== "/runner/claim") {
@@ -404,7 +409,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       return owner;
     }
     const user = await sessionUser(db, req);
-    if (!user) throw new Refusal(401, "signed-out", "Sign in with your passkey");
+    if (!user) throw new Refusal(401, "signed-out", passkeysOn() ? "Sign in with your passkey" : "Sign in to Control Rod: run controlrod open in a terminal");
     return user;
   };
   const packageUser = async (req: FastifyRequest, id: string) => {

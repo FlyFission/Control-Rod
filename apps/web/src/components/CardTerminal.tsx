@@ -58,6 +58,23 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
   const [promptOn, setPromptOn] = useState(readPrompt);
   const [barWidth, setBarWidth] = useState(0);
   const [fit, setFit] = useState({ key: "", dropped: 0 });
+  // Text measured before the bundled fonts arrive is measured in a fallback font; when they load,
+  // the bar measures again from everything, so pieces given up for the fallback come back.
+  const [fontsLoaded, setFontsLoaded] = useState(0);
+  useEffect(() => {
+    const fonts = typeof document === "undefined" ? undefined : document.fonts;
+    if (!fonts) return;
+    let gone = false;
+    const bump = () => {
+      if (!gone) setFontsLoaded((n) => n + 1);
+    };
+    void fonts.ready.then(bump);
+    fonts.addEventListener?.("loadingdone", bump);
+    return () => {
+      gone = true;
+      fonts.removeEventListener?.("loadingdone", bump);
+    };
+  }, []);
   const barRef = useRef<HTMLDivElement>(null);
   const [searching, setSearching] = useState(false);
   const [menu, setMenu] = useState<"run" | "resume" | "more" | null>(null);
@@ -475,7 +492,7 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
   const owner = liveAgent?.runtime ?? s?.agent?.runtime ?? null;
   // The status bar sheds pieces, one more at a time in a fixed order (BAR_STEPS), until the rest fits.
   // The check runs after every change to what it shows or to its width, and starts from everything.
-  const fitKey = JSON.stringify([barWidth, state, size, s?.git, s?.agent, s?.live?.model, use?.text, term?.folder]);
+  const fitKey = JSON.stringify([barWidth, fontsLoaded, state, size, s?.git, s?.agent, s?.live?.model, use?.text, term?.folder]);
   const dropped = fit.key === fitKey ? fit.dropped : 0;
   const bar = barPieces(dropped);
   useLayoutEffect(() => {

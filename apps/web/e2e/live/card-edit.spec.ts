@@ -21,7 +21,8 @@ test.describe("@functional fixing the words on a card", () => {
   let stack: Stack;
   test.beforeAll(async ({}, info) => {
     info.setTimeout(120000);
-    stack = await startStack({ name: `cardedit-${info.project.name}` });
+    // The default stack runs with passkeys on (e2e/live/stack.ts); this suite is the one with them off, the shipped default.
+    stack = await startStack({ name: `cardedit-${info.project.name}`, env: { CONTROLROD_PASSKEYS: "off" } });
   });
   test.afterAll(async () => stack?.stop());
 
@@ -39,6 +40,13 @@ test.describe("@functional fixing the words on a card", () => {
     await dlg.getByRole("textbox").first().fill("Card edit project");
     await dlg.getByRole("button", { name: /create|new project/i }).last().click();
     await expect(dlg).toBeHidden();
+
+    // A project made by a press, with passkeys off, follows the factory Light default (#390, 4d60b4df), so cards cross Ready on their
+    // own. This test is about a draft that waits to be edited and released, so the person turns "Stop for me" on above Ready first.
+    const stopForMe = column(page, "Ready").getByRole("checkbox", { name: "Stop for me" });
+    await stopForMe.click();
+    await expect(stopForMe).toBeChecked();
+    await expect(stopForMe).toBeEnabled();
 
     const before = new Set((await packages(page, stack)).map((p) => p.id));
     await addCard(page, `${SCOPE_REQUEST} (card edit)`);

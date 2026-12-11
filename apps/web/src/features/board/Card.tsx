@@ -1,6 +1,6 @@
 import { AGENTS } from "../../lib/agents.js";
 import { PRACTICE_NAMES } from "../../lib/practice.js";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { WorkPackage } from "../../api/types.js";
 import type { ColumnId } from "../../lib/board.js";
 import { needsIndependentCheck } from "../../lib/board.js";
@@ -100,6 +100,15 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
   const titleId = `bd-card-${pkg.id}`;
   const check = needsIndependentCheck(pkg);
   const spin = showsRunSpinner({ runRunning, lastKnown }, stream);
+  // Opening a card narrows the board beside the side panel; a card in a right-hand column would end
+  // up scrolled out of sight, leaving a blank board beside its own panel (#442). Keep it in view,
+  // moving the board only as far as needed.
+  const self = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!selected) return;
+    const frame = requestAnimationFrame(() => self.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
+    return () => cancelAnimationFrame(frame);
+  }, [selected]);
   if (compact) {
     // Compact is one line: a status mark and the name. The next line stays for screen readers and
     // as the hover text; everything else is one click away in the drawer.
@@ -107,6 +116,7 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
     const said = stream === "unknown" ? `Status unknown since ${sinceText(unknownSince)}` : lastKnown ? `Last known: ${next.text}` : `${tone.word ? `${tone.word}: ` : ""}${next.text}`;
     return (
       <article
+        ref={self}
         aria-labelledby={titleId}
         className={selected ? "bd-card bd-card-compact selected" : "bd-card bd-card-compact"}
         data-kind={kinds[0]}
@@ -127,6 +137,7 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
   }
   return (
     <article
+      ref={self}
       aria-labelledby={titleId}
       className={selected ? "bd-card selected" : "bd-card"}
       data-kind={kinds[0]}
@@ -157,7 +168,7 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
                 {tone.word ? <span className="bd-word">{tone.word}: </span> : null}
               </span>
             )}
-            <span>{next.text}</span>
+            <span>{next.since && spin ? next.text.trimEnd() : next.text}</span>
             {next.since && spin && (
               <>
                 <span aria-hidden="true">, </span>

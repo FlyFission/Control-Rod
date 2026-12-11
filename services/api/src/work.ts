@@ -2369,6 +2369,11 @@ async function claimOnce(
         if (row.body.waiting_key === PRACTICE_HOLD_KEY) await releaseHold(c, cfg, row, "runtime-pin");
         const capLane = await laneOf(c, "capture", row.package_id, capture.lane);
         const admittedIntake = admitted(capLane, intakeOffer);
+        if (capLane && intakeOffer.length === 0) {
+          // Nothing is on offer at all: no agent is installed and signed in, whatever the lane.
+          await holdRun(c, cfg, row, row.package_id, NO_AGENT_HOLD, "lane", `no-agent:${capLane}`);
+          continue;
+        }
         if (admittedIntake.length === 0) {
           // An unclassified capture has no lane to be admitted to: its hold is its own.
           await holdRun(c, cfg, row, row.package_id, laneHoldReason(capLane), "lane", capLane ? `lane-admission:${capLane}` : undefined);
@@ -4756,7 +4761,11 @@ export async function listCaptures(db: Db, orgId: string) {
 
 /* ---------- runtime readiness ---------- */
 
-const KNOWN_RUNTIMES = [...RUNNABLE, "fake"];
+/** Why intake waits when the daemon offers no agent for this work: one cause, one next step. */
+export const NO_AGENT_HOLD = "No agent is ready, so intake can't start. Open Setup to install or sign in to one.";
+
+// The practice runtimes are reported too: without them the board could not tell that practice cards can run.
+const KNOWN_RUNTIMES = [...RUNNABLE, "fake", PRACTICE_AUTHOR, PRACTICE_CHECKER];
 
 export interface RuntimeStatus {
   runtime: string;

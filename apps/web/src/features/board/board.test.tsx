@@ -1580,7 +1580,7 @@ describe("card quiet facts", () => {
     setup({ pre_check: preCheck("pass", 0), runs: [preRun("running")] });
     await renderPage(<Page />);
     const card = (await screen.findByText("Facts card")).closest("article")!;
-    await waitFor(() => expect(within(card).getByLabelText("Checks").textContent).toBe("Checks still checking"));
+    await waitFor(() => expect(within(card).getByLabelText("Checks").textContent).toBe("Check under way"));
   });
 
   it("does not show an older version's pass as passed", async () => {

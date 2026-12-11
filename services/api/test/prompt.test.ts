@@ -42,6 +42,10 @@ function gitRepo(dir: string, remote?: string) {
   }
 }
 
+/** What the daemon last reported about its agents (the forecast reads it). */
+const reportAgents = (runtimes: unknown[]) =>
+  h.admin.query("insert into settings (key, value) values ('runtime_status', $1) on conflict (key) do update set value = excluded.value", [JSON.stringify({ reported_at: new Date().toISOString(), runtimes })]);
+
 let scratch: string;
 let home: string;
 let drive: string;
@@ -50,6 +54,7 @@ const saved = new Map<string, string | undefined>();
 beforeAll(async () => {
   h = await startHarness();
   ben = await signIn(h.app, key);
+  await reportAgents([{ runtime: "claude", ready: true, login_checked: true }]);
 }, 120_000);
 afterAll(async () => h?.stop());
 
@@ -320,6 +325,20 @@ describe("POST /prompt", () => {
     const r = await prompt(join(drive, "app"), "second");
     expect(r.statusCode, r.body).toBe(201);
     expect(r.json().expected_to_start).toBe(false);
+  });
+
+  it("expected_to_start is false while no real agent is ready, even with the practice agents ready (#443)", async () => {
+    gitRepo(join(drive, "app"));
+    await saveFolders([drive]);
+    await makeProject("app", drive);
+    try {
+      await reportAgents([{ runtime: "claude", ready: false, login_checked: true, reason: "not signed in" }, { runtime: "practice", ready: true, login_checked: true }]);
+      expect((await prompt(join(drive, "app"), "no agent")).json().expected_to_start).toBe(false);
+      await h.admin.query("delete from settings where key = 'runtime_status'");
+      expect((await prompt(join(drive, "app"), "no report yet")).json().expected_to_start).toBe(false);
+    } finally {
+      await reportAgents([{ runtime: "claude", ready: true, login_checked: true }]);
+    }
   });
 
   it("expected_to_start follows the owner's signed default for a project made by a press, and not before it is signed", async () => {

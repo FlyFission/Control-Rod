@@ -260,7 +260,7 @@ function doctor({ agents = false, fix = false } = {}) {
   if (!which("codex")) {
     console.log(
       "\nWithout Codex, a pre-check waits for an independent runtime, unless a signed policy picks the author's own agent to check." +
-        "\nTo go ahead with Claude alone, open each held pre-check, write why, and sign the override with your passkey." +
+        "\nTo go ahead with Claude alone, open each held pre-check, write why, and sign the override (with your passkey when passkeys are on, otherwise with your signed-in session)." +
         "\nA different Claude model does not count as independent. The signed override is recorded, and the pre-check" +
         "\nrecord shows a shared runtime with your override.",
     );
@@ -593,7 +593,7 @@ async function start() {
 function verify(files) {
   const built = ensureApiDist(root, "verify-bundle.js");
   if (built !== 0) process.exit(built);
-  const r = spawnSync("node", [join(root, "services", "api", "dist", "verify-bundle.js"), ...files], { stdio: "inherit" });
+  const r = spawnSync("node", [join(root, "services", "api", "dist", "verify-bundle.js"), ...files], { stdio: "inherit", env: { ...process.env, CONTROLROD_CLI_NAME: me } });
   process.exit(r.status ?? 1);
 }
 
@@ -605,7 +605,7 @@ function verify(files) {
 function receipt(args) {
   const built = ensureApiDist(root, "pr-receipt.js");
   if (built !== 0) process.exit(built);
-  const r = spawnSync("node", [join(root, "services", "api", "dist", "pr-receipt.js"), ...args], { stdio: "inherit" });
+  const r = spawnSync("node", [join(root, "services", "api", "dist", "pr-receipt.js"), ...args], { stdio: "inherit", env: { ...process.env, CONTROLROD_CLI_NAME: me } });
   process.exit(r.status ?? 1);
 }
 
@@ -1149,12 +1149,14 @@ program.command("cards").description("list cards and where each one is")
     const lines = await m.listCards(call, { project: o.project });
     console.log(lines.length ? lines.join("\n") : "No cards yet.");
   })));
+const listFolders = async () => exit(await foldersCommand(async (m) => {
+  const list = m.listFolders(home);
+  if (!list.length) return console.log(`No Repo folders saved yet, so Control Rod uses ${process.env.CONTROLROD_WORKSPACE_ROOT || "~/projects"}. Add one with: ${me} folders add <path>`);
+  for (const f of list) console.log(`${f.typed}${f.typed === f.real ? "" : ` -> ${f.real}`}  ${f.available ? "available" : "not available (is the drive connected?)"}`);
+}));
 const folders = program.command("folders").description("the folders your git repositories live in (Repo folders); lists them")
-  .action(async () => exit(await foldersCommand(async (m) => {
-    const list = m.listFolders(home);
-    if (!list.length) return console.log(`No Repo folders saved yet, so Control Rod uses ${process.env.CONTROLROD_WORKSPACE_ROOT || "~/projects"}. Add one with: ${me} folders add <path>`);
-    for (const f of list) console.log(`${f.typed}${f.typed === f.real ? "" : ` -> ${f.real}`}  ${f.available ? "available" : "not available (is the drive connected?)"}`);
-  })));
+  .action(listFolders);
+folders.command("list").description("list the folders (the same as bare `folders`)").action(listFolders);
 folders.command("add").description("add a folder that holds your repositories").argument("<path>")
   .action(async (path) => exit(await foldersCommand(async (m) => {
     const f = m.addFolder(home, path);
@@ -1209,5 +1211,9 @@ if (args.length === 0 && cli) {
   // A quoted sentence that is not a command: a task for the repository this folder is in.
   exit(await promptCommand(taskFromArgs(args, known)));
 } else {
+  if (args[0] === "help" && args[1] && !args[1].startsWith("-") && !known.has(args[1])) console.error(`${args[1]} is not a command.`);
+  else if (args.length === 1 && !args[0].startsWith("-") && !known.has(args[0])) {
+    console.error(`A task needs more than one word, like ${me} "${args[0]} the login typo". ${args[0]} is not a command.`);
+  }
   await program.parseAsync(args, { from: "user" });
 }

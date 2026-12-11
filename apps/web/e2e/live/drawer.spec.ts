@@ -36,14 +36,15 @@ test.describe("@functional review drawer", () => {
     await d.getByRole("button", { name: "Stop this run" }).first().click();
     await expect.poll(async () => (await runs()).find((r) => r.id === held!.id)?.status, { timeout: 30000 }).toBe("stopped");
 
-    // The run log opens at full size, readable, and Esc closes it without closing the drawer.
+    // The run log opens at full size, readable, and Esc closes it without closing the drawer. Since #215 (41bcd456) the log is
+    // a screen of the side panel (heading "<Role> log, round N", Back to the card), not a dialog.
     await d.getByRole("button", { name: "Open full log" }).first().click();
-    const full = page.getByRole("dialog", { name: /log, round/ });
+    await expect(d.getByRole("heading", { name: /log, round/ })).toBeVisible();
+    const full = d.getByRole("log", { name: /log, round \d+, full log/ });
     await expect(full).toBeVisible();
-    const fb = (await full.boundingBox())!;
+    const fb = (await d.boundingBox())!;
     const vp = page.viewportSize()!;
     expect(fb.height).toBeGreaterThan(vp.height * 0.85);
-    await expect(full.getByRole("log")).toBeVisible();
     await journal.step("drawer-full-log");
     await page.keyboard.press("Escape");
     await expect(full).toBeHidden();
@@ -51,7 +52,8 @@ test.describe("@functional review drawer", () => {
     await d.getByRole("button", { name: /Agent runs/ }).click();
     await expect(d.getByText("The check was stopped. Run it again.")).toBeVisible({ timeout: 30000 });
     await journal.step("drawer-stopped");
-    await d.getByRole("button", { name: "Run again" }).click();
+    // exact: since #351 (7d88afd8) the drawer also has an "Edit and run again" button, whose name contains these words.
+    await d.getByRole("button", { name: "Run again", exact: true }).click();
     await expect.poll(async () => (await runs()).filter((r) => r.role === "pre-check").length, { timeout: 20000 }).toBe(2);
     await expect(d.getByText(/The check is waiting for a second agent/)).toBeVisible({ timeout: 30000 });
 

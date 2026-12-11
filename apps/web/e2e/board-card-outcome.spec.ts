@@ -29,7 +29,8 @@ const views: Record<string, ReturnType<typeof inconclusiveView>> = {
   "UX-PR-FAILED": withId(acceptedView({ state: "not-opened", detail: "The checkout is not inside its workspace root.", at: "2026-12-08T19:32:00Z" }), "UX-PR-FAILED", "Pull request failed"),
 };
 
-async function mockApp(page: Page) {
+async function mockApp(page: Page, extra: Record<string, ReturnType<typeof inconclusiveView>> = {}) {
+  const all = { ...views, ...extra };
   const errors: string[] = [];
   page.on("console", (m) => {
     if (m.type() === "error") errors.push(m.text());
@@ -58,10 +59,10 @@ async function mockApp(page: Page) {
   await page.route("**/office", (r) => r.fulfill(ok([])));
   await page.route("**/admin", (r) => r.fulfill(ok({ bootstrap: false, actions: [], members: [{ id: "mem_ben", org_id: "o", user_name: "ben", display_name: "Ben", status: "active" }], registry: { qualifications: [] } })));
   await page.route("**/captures", (r) => r.fulfill(ok([])));
-  await page.route("**/packages", (r) => r.fulfill(ok(Object.values(views).map((v) => v.package))));
+  await page.route("**/packages", (r) => r.fulfill(ok(Object.values(all).map((v) => v.package))));
   await page.route("**/packages/*", (r) => {
     const id = new URL(r.request().url()).pathname.split("/")[2]!;
-    return r.fulfill(ok(views[id]));
+    return r.fulfill(ok(all[id]));
   });
   await page.route("**/packages/*/actions", (r) => {
     const id = new URL(r.request().url()).pathname.split("/")[2]!;
@@ -147,5 +148,29 @@ test("the pull request opened and failed variants", async ({ page }) => {
   await expect(drawer.getByText("The pull request could not be opened.")).toBeVisible();
   await expect(drawer.getByText(/Push the branch yourself and open the pull request on GitHub/)).toBeVisible();
   await shot(page, "drawer-accepted-pr-failed");
+  expect(errors).toEqual([]);
+});
+
+// #442: opening a low card in the right-hand column left a blank board beside the panel: the board
+// narrowed and the card's column scrolled out of sight.
+test("opening a card in the right-hand column keeps it in sight beside the panel", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 760 });
+  const extra = Object.fromEntries(
+    Array.from({ length: 8 }, (_, i) => [`DONE-${i}`, withId(acceptedView(), `DONE-${i}`, `Accepted card ${i}`)]),
+  );
+  const errors = await mockApp(page, extra);
+  await page.goto("/");
+  const low = page.getByRole("button", { name: "Accepted card 1", exact: true });
+  await low.scrollIntoViewIfNeeded();
+  await low.click();
+  await expect(page.getByRole("complementary", { name: "Review DONE-1" })).toBeVisible();
+  // The card stays in sight beside its panel, not scrolled out of the narrowed board.
+  const panel = (await page.getByRole("complementary", { name: "Review DONE-1" }).boundingBox())!;
+  await expect(low).toBeInViewport();
+  const card = (await low.boundingBox())!;
+  expect(card.x + card.width).toBeLessThanOrEqual(panel.x + 1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("complementary", { name: "Review DONE-1" })).toHaveCount(0);
+  await expect(low).toBeInViewport();
   expect(errors).toEqual([]);
 });

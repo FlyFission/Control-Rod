@@ -55,7 +55,7 @@ export const REASONS: Record<string, Reason> = {
   "daemon-missing": r("The run daemon's program was not found, so a terminal cannot start.", "Run controlrod doctor, or reinstall Control Rod."),
 
   // Sessions, passkeys and requests.
-  "signed-out": r("You are not signed in.", "Sign in with your passkey."),
+  "signed-out": r("You are not signed in.", "Sign in with your passkey, or run controlrod open in a terminal when passkeys are off."),
   unauthorized: r("This route is for the runner daemon and needs its token.", "Call it from the daemon, which holds the token."),
   "cross-origin": r("The request did not come from the Control Rod app, so it was refused to protect your session.", "Make the change from the Control Rod app itself."),
   "invalid-host": r("The request Host header is not an allowed local or configured Control Rod host, so it was refused to guard against DNS rebinding.", "Open Control Rod on localhost or add your host to CONTROLROD_ALLOWED_HOSTS."),
@@ -66,7 +66,7 @@ export const REASONS: Record<string, Reason> = {
   "own-account-only": r("You can add a passkey only to your own account.", "Ask an administrator to invite the other person; they register their own passkey."),
   "passkey-required": r("Passkeys are on, so the first person must register a passkey.", "Open Control Rod's first screen and continue with Touch ID."),
   "already-set-up": r("Control Rod is already set up.", "Sign in instead."),
-  "setup-code": r("That setup code doesn't match.", "Use the code Control Rod printed when it started, or run cat ~/.controlrod/setup-code."),
+  "setup-code": r("That setup code doesn't match.", "Use the code Control Rod printed when it started, or open the setup-code file in Control Rod's folder."),
   "sign-in-link-expired": r("This sign-in link has expired or was already used.", "Run controlrod open again in a terminal on this computer."),
   "no-passkey": r("Your account has no usable passkey, so a session cannot start.", "Run controlrod passkey add in a terminal on this computer to add one."),
   "step-up-required": r("Adding a passkey needs a signature from a passkey you already hold.", "Sign with your existing passkey first."),

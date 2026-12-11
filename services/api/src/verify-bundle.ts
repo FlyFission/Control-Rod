@@ -192,7 +192,7 @@ async function main(argv: string[]) {
   }
   if (!files.length) {
     console.error(
-      "Usage: pnpm cr verify [--trusted-key [<signer>=]<sha256>] [--receipt <receipt-or-verdict>] [--diff-sha256 <sha256>] [--head-sha <sha>] [--revision <n>] <inclusion-proof-or-audit-export.json | change-record-dir> [more ...]",
+      `Usage: ${process.env.CONTROLROD_CLI_NAME || "pnpm cr"} verify [--trusted-key [<signer>=]<sha256>] [--receipt <receipt-or-verdict>] [--diff-sha256 <sha256>] [--head-sha <sha>] [--revision <n>] <inclusion-proof-or-audit-export.json | change-record-dir> [more ...]`,
     );
     return 2;
   }

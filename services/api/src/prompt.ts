@@ -1,3 +1,4 @@
+import { isPracticeRuntime } from "./practice.js";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Db } from "./db/index.js";
@@ -243,6 +244,14 @@ function locate(repoPath: unknown): { name: string; root: string } {
   return { name: basename(asked), root };
 }
 
+/** Whether the daemon has reported a ready agent that can work on real cards (the practice agents cannot). */
+async function realAgentReady(db: Db): Promise<boolean> {
+  const r = await db.query<{ value: string }>("select value from settings where key = 'runtime_status'");
+  if (!r.rows[0]) return false;
+  const reported = (JSON.parse(r.rows[0].value) as { runtimes?: { runtime: string; ready: boolean }[] }).runtimes ?? [];
+  return reported.some((x) => x.ready === true && !isPracticeRuntime(x.runtime));
+}
+
 /**
  * A forecast, not a promise: the project's signed policy starts cards on its own with a current
  * signing passkey (the shared rule the release path uses), and the project and lane pass a pre-screen
@@ -255,6 +264,8 @@ async function expectedToStart(db: Db, project: WorkspaceProjectView): Promise<b
   const body = r.rows[0]?.body;
   // Pre-screen only (the real check is routinePackage on the drafted card).
   if (resolveWorkspaceMode(body ?? {}) === "nuclear-grade" || !ROUTINE_LANES.has(project.lane)) return false;
+  // Nothing starts without an agent: no promise until the daemon has reported one that is ready.
+  if (!(await realAgentReady(db))) return false;
   return policyReleasesNow(db, await policyForProject(db, body));
 }
 

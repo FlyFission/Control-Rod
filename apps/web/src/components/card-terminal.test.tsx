@@ -36,6 +36,9 @@ vi.mock("@xterm/xterm", () => ({
     write() {}
     reset() {}
     attachCustomKeyEventHandler() {}
+    registerLinkProvider() {
+      return { dispose() {} };
+    }
     dispose() {
       made.disposed++;
     }
@@ -52,6 +55,8 @@ vi.mock("@xterm/addon-fit", () => ({
 vi.mock("@xterm/addon-search", () => ({ SearchAddon: class { findNext() {} findPrevious() {} clearDecorations() {} } }));
 vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
 vi.mock("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
+vi.mock("@xterm/addon-clipboard", () => ({ Base64: class {}, ClipboardAddon: class {} }));
+vi.mock("@xterm/addon-webgl", () => ({ WebglAddon: class { onContextLoss() {} } }));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 
 const observers: (() => void)[] = [];

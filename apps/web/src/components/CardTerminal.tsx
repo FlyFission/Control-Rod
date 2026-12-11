@@ -8,6 +8,9 @@ import { RunPane, Switch, readDetail, writeDetail, type RunDetail } from "./Card
 import { isLive, pickRun } from "./run-tail.js";
 import { AGENT_NAMES, BAR_STEPS, InputTracker, ago, barPieces, contextWords, echoed, liveUsage, modelName, runTokenWords, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
 import { type TerminalSocket, connectTerminal } from "./terminal-socket.js";
+import { allowProgramCopy, drawFast, fileLinks, nextFontSize, readFontSize, viewKey, writeFontSize } from "./terminal-keys.js";
+import { folderFileScreen } from "./FolderFileView.js";
+import { usePanelScreen } from "./PanelScreen.js";
 import "./card-terminal.css";
 
 /**
@@ -15,7 +18,9 @@ import "./card-terminal.css";
  *
  * Laid out as a cockpit that looks the same whichever agent the card uses:
  * - a pinned line at the top with the last thing typed (it is often lost in scrollback), hideable;
- * - the terminal itself, with search (Cmd+F) and clickable links;
+ * - the terminal itself, drawn with WebGL where it can, with search (Cmd+F), Cmd+K clear, text size
+ *   (Cmd+= and Cmd+-), copy on Ctrl+C with a selection, and pressable links (a file:line opens in the
+ *   side panel; terminal-keys.ts);
  * - a status bar at the bottom: state, folder, branch and changes, the card's agent and model and
  *   how its run stands, that agent's usage window, and the terminal size.
  * One-press actions type a command into the shell, visibly: the repository's own checks (Checks) and
@@ -58,6 +63,10 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   const focusRef = useRef<() => void>(() => undefined);
   const fitRef = useRef<() => void>(() => undefined);
   const focusOnShow = useRef(false);
+  // Opens a file:line the shell printed in the side panel, over the terminal (when there is a panel).
+  const openScreen = usePanelScreen();
+  const openRef = useRef(openScreen);
+  openRef.current = openScreen;
   const panels = useId();
   const [detail, setDetail] = useState<RunDetail>(readDetail);
   // What the person chose, if they did; else Run while the card's agent is working, else Shell. The
@@ -136,7 +145,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         allowProposedApi: true,
         cursorBlink: true,
         fontFamily: token("--mono", "ui-monospace, Menlo, monospace"),
-        fontSize: 13,
+        fontSize: readFontSize(),
         lineHeight: 1.15,
         scrollback: 10000,
         // Option acts as Meta, as in macOS Terminal with that setting: Alt-based shortcuts work on a
@@ -176,15 +185,34 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         prev: (q) => void search.findPrevious(q, opts),
         clear: () => search.clearDecorations(),
       };
-      // Cmd+F searches (the browser's own find cannot see inside the terminal). Everything else,
-      // Escape and Ctrl keys included, goes to the shell.
+      // Drawn with WebGL where the browser can; xterm's own drawing otherwise (terminal-keys.ts).
+      void drawFast(xterm, () => fitRef.current());
+      void allowProgramCopy(xterm);
+      xterm.registerLinkProvider(
+        fileLinks(xterm, (path, line) => openRef.current?.(folderFileScreen(packageId, path, line))),
+      );
+      // The view's own keys (terminal-keys.ts): search, clear, copy and paste, text size. Each is kept
+      // from the shell and from the app's own shortcuts. Everything else, Escape and Ctrl keys
+      // included, goes to the shell.
       xterm.attachCustomKeyEventHandler((e) => {
-        if (e.type === "keydown" && e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f") {
-          e.preventDefault();
-          setSearching(true);
-          return false;
+        const key = viewKey(e, xterm.hasSelection());
+        if (!key) return true;
+        e.preventDefault();
+        e.stopPropagation();
+        if (key === "search") setSearching(true);
+        else if (key === "clear") xterm.clear();
+        else if (key === "copy") {
+          void navigator.clipboard?.writeText(xterm.getSelection()).catch(() => undefined);
+          xterm.clearSelection();
+        } else if (key === "paste") {
+          void navigator.clipboard?.readText().then((t) => t && xterm.paste(t), () => undefined);
+        } else {
+          const n = nextFontSize(xterm.options.fontSize ?? 13, key);
+          xterm.options.fontSize = n;
+          writeFontSize(n);
+          fitRef.current();
         }
-        return true;
+        return false;
       });
 
       let opened: CardTerminalView;

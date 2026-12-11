@@ -1985,6 +1985,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspace/projects/{id}/put-on-github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Makes a GitHub repository for the project's folder or local repository and sends its work there,
+         *     keeping the project and its cards. Every commit sent is checked for passwords and keys first.
+         */
+        post: operations["WorkspaceProjects_putOnGithub"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspace/projects/{id}/restore": {
         parameters: {
             query?: never;
@@ -1996,6 +2016,22 @@ export interface paths {
         put?: never;
         /** @description Brings an archived project back, with its settings and cards. A press, like archive. */
         post: operations["WorkspaceProjects_restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspace/projects/{id}/where-work-lands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["WorkspaceProjects_whereWorkLands"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5262,6 +5298,24 @@ export interface components {
             /** @description The same-named repository found directly under an available Repo folder, when there is one. */
             suggested_path?: string;
         };
+        "WorkspaceProjects.PutOnGithubRequest": {
+            /** @description Send one commit of today's files; the older history stays on this computer in controlrod/before-github. */
+            fresh?: boolean;
+            /**
+             * @description private unless public is asked for.
+             * @enum {string}
+             */
+            visibility?: "private" | "public";
+        };
+        "WorkspaceProjects.PutOnGithubResult": {
+            /** @description owner/name. */
+            github: string;
+            branch: string;
+            commit: string;
+            /** @description True when only today's files were sent (always for a plain folder). */
+            fresh: boolean;
+            url: string;
+        };
         "WorkspaceProjects.RestoredProject": {
             id: string;
             /** @enum {string} */
@@ -5308,6 +5362,32 @@ export interface components {
         "WorkspaceProjects.UpdateProjectPayload": {
             project_id: string;
             patch: components["schemas"]["WorkspaceProjects.UpdateProject"];
+        };
+        /** @description Where a project's accepted work lands now, and what Put on GitHub would send. */
+        "WorkspaceProjects.WhereWorkLands": {
+            /**
+             * @description folder: a plain folder; git: a local Git repository with no remote; github: on GitHub; other: sends to another server.
+             * @enum {string}
+             */
+            kind: "folder" | "git" | "github" | "other";
+            name: string;
+            path: string;
+            /** @description The GitHub repository name Put on GitHub would make (folder and git). */
+            github_name?: string;
+            /**
+             * Format: int32
+             * @description Cards still working in their own copies; Put on GitHub waits until there are none.
+             */
+            open_cards?: number;
+            /**
+             * Format: int32
+             * @description Commits on the checked-out branch (git).
+             */
+            commits?: number;
+            /** @description owner/name (github). */
+            github?: string;
+            /** @description Why nothing is offered (other). */
+            detail?: string;
         };
         "WorkspaceProjects.WorkspaceProject": {
             id: string;
@@ -13402,6 +13482,86 @@ export interface operations {
             };
         };
     };
+    WorkspaceProjects_putOnGithub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceProjects.PutOnGithubRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceProjects.PutOnGithubResult"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     WorkspaceProjects_restore: {
         parameters: {
             query?: never;
@@ -13424,6 +13584,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceProjects.RestoredProject"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    WorkspaceProjects_whereWorkLands: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceProjects.WhereWorkLands"];
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */

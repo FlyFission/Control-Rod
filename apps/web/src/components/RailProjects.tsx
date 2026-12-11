@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
 import type { WorkspaceProject } from "../api/types.js";
 import { usePopover } from "../lib/popover.js";
+import { PutOnGithubDialog } from "./PutOnGithub.js";
 import { sessionGeneration, stillCurrent } from "../lib/session.js";
 import { WorkspaceProjectUser, deleteProject, hydrateServerProjects, loadProjects, replaceProject, selectProject } from "../lib/projects.js";
 
@@ -16,6 +17,7 @@ export function RailProjects({ projects, active, allLabel, onNew }: { projects: 
   const user = useContext(WorkspaceProjectUser);
   const qc = useQueryClient();
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [toGithub, setToGithub] = useState<WorkspaceProject | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [justArchived, setJustArchived] = useState<{ id: string; name: string } | null>(null);
@@ -127,10 +129,11 @@ export function RailProjects({ projects, active, allLabel, onNew }: { projects: 
                 {proj.repo && <span className="rail-proj-repo mono">{proj.repo.split("/").pop()}</span>}
               </button>
             )}
-            <ProjectMenu project={proj} busy={busy} onRename={() => setRenaming(proj.id)} onArchive={() => void archive(proj)} />
+            <ProjectMenu project={proj} busy={busy} onRename={() => setRenaming(proj.id)} onArchive={() => void archive(proj)} onGithub={() => setToGithub(proj)} />
           </li>
         ))}
       </ul>
+      {toGithub && <PutOnGithubDialog project={toGithub} onClose={() => setToGithub(null)} />}
       {justArchived && (
         <p className="rail-proj-note small" role="status">
           <span>Archived {justArchived.name}.</span>
@@ -171,7 +174,7 @@ export function RailProjects({ projects, active, allLabel, onNew }: { projects: 
 }
 
 /** The "⋯" beside a project: the same three choices on every project. */
-function ProjectMenu({ project, busy, onRename, onArchive }: { project: WorkspaceProject; busy: boolean; onRename: () => void; onArchive: () => void }) {
+function ProjectMenu({ project, busy, onRename, onArchive, onGithub }: { project: WorkspaceProject; busy: boolean; onRename: () => void; onArchive: () => void; onGithub: () => void }) {
   const ref = useRef<HTMLDetailsElement>(null);
   usePopover(ref);
   const user = useContext(WorkspaceProjectUser);
@@ -206,6 +209,12 @@ function ProjectMenu({ project, busy, onRename, onArchive }: { project: Workspac
         >
           Project settings
         </button>
+        {/* A project in a folder or a local repository can move to GitHub; one already there says so. */}
+        {project.repo && !project.repo.includes("/") && project.practice !== true && (
+          <button type="button" onClick={pick(onGithub)} disabled={busy}>
+            Put on GitHub…
+          </button>
+        )}
         <button type="button" className="bd-danger-text" onClick={pick(onArchive)} disabled={busy}>
           Archive project
         </button>

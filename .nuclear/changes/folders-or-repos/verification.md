@@ -3,7 +3,9 @@
 - Status: pass. API `github-clone.test.ts` 8 passed; web `prompt-bar.test.tsx` 36 passed. Type checks clean.
 - Status: pass. PR #428 merged on green CI (5675169).
 - Status: pass. Landing and folders: API suite 1766 run, all pass after naming two refusal codes; `repo-land.test.ts` 11 (adds: any remote or a non-card checkout keeps its branch; two accepts into one repo both land), `folder-projects.test.ts` 8, `signing-policy.test.ts` 39, `prompt.test.ts` 19; daemon `TestCheckoutBindsAPlainFoldersHistoryWorktree` passes; web board tests pass; type checks clean.
-- Status: pending. CI and Codex review on the folders PR.
+- Status: pass. Folders PR #431 merged on green CI (6f4a532) after an independent Claude review (Codex PR review was out of credits); its five findings were fixed with tests.
+- Status: pass. Put on GitHub: `put-on-github.test.ts` 7, `rail-projects.test.tsx` 7; full API suite 1792 passed; web components 660 passed; type checks clean.
+- Status: pending. CI and review on the Put on GitHub PR.
 
 ## Evidence custody and coupling
 
@@ -11,12 +13,14 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | E-01 | PR-428 | yes | vitest output for API and web | Implementing agent | vitest | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
 | E-03 | SP-02 | yes | vitest and go test output for landing and plain folders | Implementing agent | vitest, go test | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
+| E-04 | SP-03 | yes | vitest output for Put on GitHub (API with a local bare repository standing in for GitHub, web) | Implementing agent | vitest | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
 | E-02 | SP-01 | no | Blind spec reviews (independent Claude, Codex on PR #428) | Implementing agent | Reviewer models | Implementing agent | Implementing agent | Review sessions | PR comments, project files | Implementing agent | Independent reviewers |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
 |---|---|---|---|---|---|---|---|
 | E-01 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner reviews and merges | coupled: local Linux VM | self-check | CI reruns on Ubuntu [Ship](ship.md) |
 | E-03 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner reviews and merges | coupled: local Linux VM | self-check | CI reruns on Ubuntu; Codex PR review [Ship](ship.md) |
+| E-04 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner reviews and merges | coupled: local Linux VM | self-check | CI reruns on Ubuntu; real GitHub not exercised in tests [Ship](ship.md) |
 | E-02 | separated: other model sessions | separated: fresh context, spec and code only | separated: independent review | separated: owner reviews and merges | separated: reviewer environments | diverse verification | findings folded into the spec; residual risk in [Risk](risk.md) |
 
 ## Required links
@@ -25,7 +29,7 @@
 
 ## Exit criteria
 
-A GitHub repository that is not on this computer can be picked on the board and is copied into the first Repo folder (`services/api/test/github-clone.test.ts`, `apps/web/src/features/board/prompt-bar.test.tsx`). Accepted work in a repository with no GitHub origin is committed onto its checked-out branch (merged onto a moved head, held on a conflict, unsaved edits never touched) and can be undone with a new commit (`services/api/test/repo-land.test.ts`). A plain folder with no `.git` can be picked, each card works in a copy from its history, and accepted work is written back and can be undone (`services/api/test/folder-projects.test.ts`, daemon `TestCheckoutBindsAPlainFoldersHistoryWorktree`). Cards accepted before this change are never landed (`signing-policy.test.ts`). Existing workspace tests and repo gates stay green.
+A GitHub repository that is not on this computer can be picked on the board and is copied into the first Repo folder (`services/api/test/github-clone.test.ts`, `apps/web/src/features/board/prompt-bar.test.tsx`). Accepted work in a repository with no GitHub origin is committed onto its checked-out branch (merged onto a moved head, held on a conflict, unsaved edits never touched) and can be undone with a new commit (`services/api/test/repo-land.test.ts`). A plain folder with no `.git` can be picked, each card works in a copy from its history, and accepted work is written back and can be undone (`services/api/test/folder-projects.test.ts`, daemon `TestCheckoutBindsAPlainFoldersHistoryWorktree`). Cards accepted before this change are never landed (`signing-policy.test.ts`). Put on GitHub sends only what passed the secret check over every commit it sends, offers one commit of today's files when an old commit held a key (old history kept on `controlrod/before-github`), waits while cards are open, and leaves a plain folder plain when nothing reached GitHub (`services/api/test/put-on-github.test.ts`). Existing workspace tests and repo gates stay green.
 
 ## Source-lineage note
 

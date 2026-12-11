@@ -474,7 +474,7 @@ echo "@@PATHHAS=${PATH%%:*}@@"
 echo "@@FN=$(type -t mycrfn)@@"
 echo "@@VARS=$FROM_PROFILE $FROM_RC@@"
 echo "@@LEAK=$(env | grep -c 'CONTROLROD_\|CR_CARD_')@@"
-echo "@@HOOK=$PROMPT_COMMAND@@"`, promptShows("●"))
+echo "@@HOOK=$(IFS=';'; echo "${PROMPT_COMMAND[*]}")@@"`, promptShows("●"))
 	p := shows(out, "PS1")
 	for _, want := range []string{"do-a-full-debu…c5845a", "●", "❯"} {
 		if !strings.Contains(p, want) {
@@ -497,6 +497,7 @@ echo "@@HOOK=$PROMPT_COMMAND@@"`, promptShows("●"))
 		t.Errorf("Control Rod's settings reached the shell: %q", got)
 	}
 	// The command marks come first, then the prompt: both read the exit code, and the marks hand it on.
+	// PROMPT_COMMAND can be a string or (bash 5.1+) an array, so the test reads every entry.
 	if got := shows(out, "HOOK"); !strings.HasPrefix(got, "_cr_mark;_cr_prompt") {
 		t.Errorf("the marks and then the prompt must be first in PROMPT_COMMAND (they read the exit code): %q", got)
 	}

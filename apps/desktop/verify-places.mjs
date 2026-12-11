@@ -29,7 +29,11 @@ async function main([base, home, shots]) {
   page.on("pageerror", (e) => problems.push(`${where}: uncaught ${e.message}`));
   page.on("console", (m) => { if (m.type() === "error") problems.push(`${where}: console ${m.text()}`); });
   page.on("response", (r) => { if (r.status() >= 400) problems.push(`${where}: ${r.status()} ${r.request().method()} ${r.url()}`); });
-  page.on("requestfailed", (r) => problems.push(`${where}: failed ${r.method()} ${r.url()} ${r.failure()?.errorText ?? ""}`));
+  // A request cut short by leaving the page (net::ERR_ABORTED) is not a failure.
+  page.on("requestfailed", (r) => {
+    const why = r.failure()?.errorText ?? "";
+    if (!why.includes("ERR_ABORTED")) problems.push(`${where}: failed ${r.method()} ${r.url()} ${why}`);
+  });
   if (shots) mkdirSync(shots, { recursive: true });
 
   try {

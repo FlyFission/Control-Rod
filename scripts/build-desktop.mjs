@@ -125,6 +125,8 @@ copyRequired(
   join(runtimeDir, "spec", "generated", "json-schema"),
 );
 copyRequired(join(root, "spec", "mappings"), join(runtimeDir, "spec", "mappings"));
+// The governance ontology behind Records' governance matrix (services/api/src/governance.ts).
+copyRequired(join(root, "governance", "ontology.json"), join(runtimeDir, "governance", "ontology.json"));
 if (existsSync(join(root, "packs"))) {
   copyRequired(join(root, "packs"), join(runtimeDir, "packs"));
 }

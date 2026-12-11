@@ -24,6 +24,7 @@ on:
       - apps/web/**
       - services/api/**
       - daemon/**
+      - governance/**
       - scripts/**
       - package.json
       - pnpm-lock.yaml

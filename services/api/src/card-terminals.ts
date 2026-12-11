@@ -400,6 +400,12 @@ export class CardTerminals {
     return view(this.own(owner, id));
   }
 
+  /** The pty helper's process id while the terminal runs (the shell and all it starts are below it). */
+  helperPid(owner: string, id: string): number | null {
+    const s = this.own(owner, id);
+    return s.running ? (s.child.pid ?? null) : null;
+  }
+
   input(owner: string, id: string, data: unknown): void {
     const s = this.own(owner, id);
     if (typeof data !== "string") throw new Refusal(400, "invalid", "Send the typed text as a string.");

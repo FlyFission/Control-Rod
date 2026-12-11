@@ -1330,7 +1330,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get<{ Params: { id: string } }>("/terminals/:id/status", async (req) => {
     const v = terminals.view(await person(req), req.params.id);
     const repo = v.kind === "repo" ? { gitDir: worktreeGitDir(v.folder) } : undefined;
-    return terminalStatus(db, v.package_id, v.folder, shellEnv(process.env), repo);
+    return terminalStatus(db, v.package_id, v.folder, shellEnv(process.env), repo, terminals.helperPid(await person(req), req.params.id));
   });
   app.delete<{ Params: { id: string } }>("/terminals/:id", async (req, reply) => {
     terminals.close(await person(req), req.params.id);

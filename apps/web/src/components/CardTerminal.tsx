@@ -378,14 +378,21 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
         const prompt = before;
         for (const text of tracker.feed(d, () => withoutPrompt(lineAt(row)))) {
           // Kept only once the line it was typed on shows it, and did not before: a password at a
-          // prompt that does not echo never reaches the pinned line.
+          // prompt that does not echo never reaches the pinned line. Looked at as Enter is pressed,
+          // while the typing still shows there (an agent's input box, or a command that opens vim
+          // or less, redraws that line at once), and again a moment later for text sent in one go
+          // (Run, a pinned line typed again), whose echo comes after.
           const at = Date.now();
-          setTimeout(() => {
-            if (disposed || !echoed(prompt, lineAt(row), text)) return;
+          const pin = () => {
             const v = { text, at };
             setLast(v);
             writeLast(opened.id, v);
-          }, 250);
+          };
+          if (echoed(prompt, lineAt(row), text)) pin();
+          else
+            setTimeout(() => {
+              if (!disposed && echoed(prompt, lineAt(row), text)) pin();
+            }, 250);
         }
         socket?.type(d);
       };
@@ -865,7 +872,7 @@ const PANES = [
 ] as const;
 
 const ENDED_BY_YOU = "Terminal ended. Everything it started has stopped.";
-const STOPPED = "Control Rod restarted, so this shell ended.";
+const STOPPED = "Control Rod stopped, so this shell ended. Start again once it is back.";
 const PIN_KEY = "controlrod.terminal.pin";
 /** The person's choice of the card prompt, kept in this browser; applied when the next terminal starts. */
 const PROMPT_KEY = "controlrod.terminal.prompt";

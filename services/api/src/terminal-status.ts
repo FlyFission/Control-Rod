@@ -289,11 +289,59 @@ export function runActions(folder: string): TerminalAction[] {
   return detectRepoCommands(folder).map((c) => ({ id: `run-${c.kind}`, label: `${RUN_LABEL[c.kind]} (${c.command})`, command: c.command }));
 }
 
+/**
+ * Whether a program of this agent runs below `pid` (the terminal's pty helper) now. Its session record
+ * stays fresh for a while after it quits, so the record alone kept naming an agent that had exited.
+ * A process is the agent's when its program, or the script a runtime such as node runs, is named
+ * after the agent (`claude`, `codex-aarch64-apple-darwin`, `node …/bin/codex.js`). Unknown (the
+ * listing failed) reads as running: the bar only ever loses a name it cannot confirm is gone.
+ */
+export async function agentRunsUnder(pid: number, runtime: string): Promise<boolean> {
+  let listing: string;
+  try {
+    listing = (await run("ps", ["-A", "-o", "pid=,ppid=,args="], { timeout: 2000, maxBuffer: 8 * 1024 * 1024 })).stdout;
+  } catch {
+    return true;
+  }
+  return agentInListing(listing, pid, runtime);
+}
+
+export function agentInListing(listing: string, pid: number, runtime: string): boolean {
+  const children = new Map<number, number[]>();
+  const args = new Map<number, string>();
+  for (const line of listing.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (!m) continue;
+    const [p, pp] = [Number(m[1]), Number(m[2])];
+    args.set(p, m[3]!);
+    children.set(pp, [...(children.get(pp) ?? []), p]);
+  }
+  const named = (a: string) =>
+    a
+      .split(/\s+/)
+      .slice(0, 2)
+      .some((t) => (t.split("/").pop() ?? "").startsWith(runtime));
+  const seen = new Set<number>();
+  const stack = [...(children.get(pid) ?? [])];
+  while (stack.length) {
+    const p = stack.pop()!;
+    if (seen.has(p)) continue;
+    seen.add(p);
+    if (named(args.get(p) ?? "")) return true;
+    stack.push(...(children.get(p) ?? []));
+  }
+  return false;
+}
+
 /** `repo` is a repository shell's own Git folder; a card's comes from its binding, and it has the card's agent. */
-export async function terminalStatus(db: Db, packageId: string, folder: string, env: NodeJS.ProcessEnv, repo?: { gitDir: string | null }): Promise<TerminalStatus> {
+export async function terminalStatus(db: Db, packageId: string, folder: string, env: NodeJS.ProcessEnv, repo?: { gitDir: string | null }, helperPid?: number | null): Promise<TerminalStatus> {
   const [git, agent] = await Promise.all([
     (repo ? Promise.resolve(repo.gitDir) : boundGitDir(db, packageId)).then((d) => gitStatus(folder, d, env)),
     repo ? Promise.resolve(null) : cardAgent(db, packageId),
   ]);
-  return { git, agent, live: liveAgentSession(folder, env), run: runActions(folder), resume: resumeActions(agent, env) };
+  let live = liveAgentSession(folder, env);
+  // Named only while that agent still runs in this terminal; a session record written moments ago
+  // by an agent that has quit, or by one in another window, is not this terminal's.
+  if (live && helperPid && !(await agentRunsUnder(helperPid, live.runtime))) live = null;
+  return { git, agent, live, run: runActions(folder), resume: resumeActions(agent, env) };
 }

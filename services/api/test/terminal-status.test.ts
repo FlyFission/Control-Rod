@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { gitStatus, parseGitStatus, resumeActions, runActions } from "../src/terminal-status.js";
+import { agentInListing, agentRunsUnder, gitStatus, parseGitStatus, resumeActions, runActions } from "../src/terminal-status.js";
 
 describe("terminal status bar", () => {
   it("reads branch, changes and ahead/behind from git status", () => {
@@ -89,5 +89,27 @@ describe("terminal status bar", () => {
     writeFileSync(join(dir, "go.mod"), "module x\n");
     expect(runActions(dir).map((a) => a.command)).toEqual(["go test ./...", "go vet ./...", "go build ./..."]);
     expect(runActions(join(dir, "missing"))).toEqual([]);
+  });
+
+  it("names an agent only while its program runs below the terminal's helper", () => {
+    const ps = [
+      "  100     1 controlrod pty --cwd /w",
+      "  101   100 -zsh",
+      "  102   101 node /usr/local/bin/claude",
+      "  200     1 codex-aarch64-apple-darwin",
+      "  300   100 -bash",
+      "  301   300 /opt/homebrew/bin/codex-aarch64-apple-darwin --yolo",
+    ].join("\n");
+    expect(agentInListing(ps, 100, "claude")).toBe(true);
+    expect(agentInListing(ps, 100, "codex")).toBe(true);
+    expect(agentInListing(ps, 100, "grok")).toBe(false);
+    // Another window's agent, not below this terminal.
+    expect(agentInListing(ps.replace("  301   300", "  301     1"), 100, "codex")).toBe(false);
+    // After /exit: the shell alone.
+    expect(agentInListing("  100 1 controlrod pty\n  101 100 -zsh", 100, "claude")).toBe(false);
+  });
+
+  it("reads this machine's own process listing", async () => {
+    expect(await agentRunsUnder(process.pid, "claude")).toBe(false);
   });
 });

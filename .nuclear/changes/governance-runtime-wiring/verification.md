@@ -1,6 +1,6 @@
 # Verification: Record real card runs in the governance flight recorder
 
-- E-01: `go test ./...` in daemon/ (all packages pass), `go vet`; services/api governance.test.ts (20 passed) and `tsc --noEmit`; `pnpm spec` regenerated with only additions (4 paths, 24 schemas; no existing path or schema changed); check_governance_ontology.py, check_redteam.py (29 cases, 5 active), generate_command_inventory.py --check.
+- E-01: `go test ./...` in daemon/ (all packages pass), `go vet`; services/api governance.test.ts (20 passed) and `tsc --noEmit`; `pnpm spec` regenerated with only additions (4 paths, 24 schemas; no existing path or schema changed); check_governance_ontology.py, check_redteam.py (29 cases, 5 active), tools tests (11 ontology tests), governance Go tests including the matrix export, generate_command_inventory.py --check.
 - E-02: `node scripts/cr.mjs audit status` from /tmp built the daemon and printed the rollup.
 - E-03: live proof is the next card on the owner's Mac showing in `controlrod audit status`.
 
@@ -20,7 +20,7 @@
 
 ## Exit criteria
 
-Every card run the daemon executes appends a start, touched-files, firewall (when an author patch edits agent-loaded files) and end event to `~/.controlrod/flight-recorder/flight.jsonl`, metadata only; a recorder failure never fails a run; `controlrod tui|audit|aibom|firewall-check|overlay` work from any folder and `audit` reads that log by default; the four governance routes are in the TypeSpec contract and real responses validate against it; CI runs `check_governance_ontology.py`; RT-027 to RT-029 are active with tests; tests pass.
+Every card run the daemon executes appends a start, touched-files, firewall (when an author patch edits agent-loaded files) and end event to `~/.controlrod/flight-recorder/flight.jsonl`, metadata only; a recorder failure never fails a run; `controlrod tui|audit|aibom|firewall-check|overlay` work from any folder and `audit` reads that log by default; the four governance routes are in the TypeSpec contract and real responses validate against it; CI runs `check_governance_ontology.py`; RT-027 to RT-029 are active with tests; ontology framework IDs are checked against pinned NIST lists and SP 800-171 Rev. 3 IDs are derived from the official mapping; `audit export` writes `matrix-evidence.csv`; tests pass.
 
 ## Source-lineage note
 

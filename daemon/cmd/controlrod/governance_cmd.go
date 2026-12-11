@@ -96,7 +96,7 @@ func runAuditExportCLI(args []string, out, errOut io.Writer) int {
 		return 2
 	}
 
-	_, rollup, cv, err := evaluateAuditCLI(*ontologyPath, *logPath)
+	ont, rollup, cv, err := evaluateAuditCLI(*ontologyPath, *logPath)
 	if err != nil {
 		fmt.Fprintln(errOut, err.Error())
 		return 1
@@ -107,9 +107,17 @@ func runAuditExportCLI(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, err.Error())
 		return 1
 	}
+	matrixPath, err := governance.WriteMatrixEvidence(ont, rollup, *outDir)
+	if err != nil {
+		fmt.Fprintln(errOut, err.Error())
+		return 1
+	}
 
 	if *asJSON {
-		if err := writeIndentedJSON(out, bundle); err != nil {
+		if err := writeIndentedJSON(out, struct {
+			*governance.ExportedAuditBundle
+			MatrixCSVPath string `json:"matrix_csv_path"`
+		}{bundle, matrixPath}); err != nil {
 			fmt.Fprintln(errOut, err.Error())
 			return 1
 		}
@@ -117,6 +125,7 @@ func runAuditExportCLI(args []string, out, errOut io.Writer) int {
 		fmt.Fprintf(out, "Exported CRGO audit bundle:\n")
 		fmt.Fprintf(out, "  JSON:     %s\n", bundle.JSONPath)
 		fmt.Fprintf(out, "  Markdown: %s\n", bundle.MarkdownPath)
+		fmt.Fprintf(out, "  Matrix:   %s (one row per SP 800-53 control)\n", matrixPath)
 		fmt.Fprintf(out, "  Digest:   %s\n", bundle.BundleDigestSHA256)
 	}
 

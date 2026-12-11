@@ -7,6 +7,8 @@
 5. .github/workflows/ci.yml: run check_governance_ontology.py in the gates job.
 6. tests/redteam/catalog.yaml: RT-027 to RT-029, active with tests.
 7. docs/adr/0027: the decision.
+8. governance/frameworks/: pinned NIST ID lists (active SP 800-53 Rev. 5, AI RMF 1.0, official SP 800-171 Rev. 3 mapping); the ontology check rejects IDs not in them and derives SP 800-171 IDs (`--write-derived`). Fixes found: DM-2 (Rev. 4, not in Rev. 5) dropped from CR-FLW-02; 25 controls' SP 800-171 IDs rewritten from the mapping, including 2 withdrawn IDs (03.13.02, 03.05.10).
+9. `controlrod audit export` adds `matrix-evidence.csv`, one row per SP 800-53 control, for joining to a client control matrix.
 
 ## Required links
 
@@ -14,7 +16,7 @@
 
 ## Exit criteria
 
-Every card run the daemon executes appends a start, touched-files, firewall (when an author patch edits agent-loaded files) and end event to `~/.controlrod/flight-recorder/flight.jsonl`, metadata only; a recorder failure never fails a run; `controlrod tui|audit|aibom|firewall-check|overlay` work from any folder and `audit` reads that log by default; the four governance routes are in the TypeSpec contract and real responses validate against it; CI runs `check_governance_ontology.py`; RT-027 to RT-029 are active with tests; tests pass.
+Every card run the daemon executes appends a start, touched-files, firewall (when an author patch edits agent-loaded files) and end event to `~/.controlrod/flight-recorder/flight.jsonl`, metadata only; a recorder failure never fails a run; `controlrod tui|audit|aibom|firewall-check|overlay` work from any folder and `audit` reads that log by default; the four governance routes are in the TypeSpec contract and real responses validate against it; CI runs `check_governance_ontology.py`; RT-027 to RT-029 are active with tests; ontology framework IDs are checked against pinned NIST lists and SP 800-171 Rev. 3 IDs are derived from the official mapping; `audit export` writes `matrix-evidence.csv`; tests pass.
 
 ## Source-lineage note
 

@@ -87,6 +87,7 @@ Every card has a live terminal beside it. Switch between the agent's **Run** (to
 - A control strip with the agent, its state and one main action.
 - Alarms only when something needs you, each with its one fix: the agent asked a question, a run ended without a result, usage is nearly used up.
 - Command marks show the last command's exit code and let you copy its output.
+- **Resume** picks up an agent's last session in one press, for each agent you have installed.
 - The **Terminals** page lists every open shell. Open one full window, or start a shell in any of your repos.
 
 ![A card's terminal with sample data: Claude Code paused with an alarm asking which PostgreSQL version to pin, with Answer and Acknowledge buttons, an alert that usage is nearly used up, and a shell below.](docs/assets/readme/app/terminal.png)

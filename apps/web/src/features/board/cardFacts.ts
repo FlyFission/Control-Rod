@@ -1,6 +1,7 @@
 import type { PackageView } from "../../api/types.js";
 import { baseName } from "../../lib/format.js";
 import { boardOutcomeLine } from "../../lib/cardOutcome.js";
+import { seatSwapLines } from "../../lib/seatSwap.js";
 
 /** The quiet facts a full card can show, each present only when the board's reads carry it. */
 export type CardFacts = {
@@ -10,6 +11,8 @@ export type CardFacts = {
   checks?: { text: string };
   /** For an accepted card: the result in a few words ("Report ready", "Pull request #12"). */
   outcome?: { text: string };
+  /** Another agent took the chosen author's or checker's seat, and why ("Claude wrote this because Codex needs an update."). */
+  swap?: { text: string };
 };
 
 /** Shortens a long name in the middle, so both the start and the end still read. */
@@ -53,5 +56,7 @@ export function cardFactsOf(view: PackageView | undefined, revision: number): Ca
   }
   const outcome = boardOutcomeLine(view);
   if (outcome) out.outcome = { text: outcome };
-  return out.where || out.checks || out.outcome ? out : undefined;
+  const swaps = seatSwapLines(view);
+  if (swaps.length) out.swap = { text: swaps.join(" ") };
+  return out.where || out.checks || out.outcome || out.swap ? out : undefined;
 }

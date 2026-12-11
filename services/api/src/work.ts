@@ -53,6 +53,7 @@ import { type SigningPolicy, governingPolicy, modeFor, policyReleasesNow, policy
 import { PRACTICE_AUTHOR, PRACTICE_CHECKER, PRACTICE_RUNTIME_HOLD, captureProjectId, guardPracticeCapture, isPracticeProject, isPracticeRuntime, practiceOffer } from "./practice.js";
 import { checkerModelAdmitted, countedProvider, defaultCheckerModel, verifyCountedAttestation } from "./run-attestation.js";
 import { mayBeSameRuntime, vendorFamilies } from "./vendor-families.js";
+import { type SeatFacts, independentCheckHold, readyNotes, unavailablePhrase, whyUnavailable } from "./seat-swaps.js";
 import { type Action, type KernelOutcome, type RuntimeIdentity, type Status, decide, digest } from "./kernel.js";
 import { passkeysOn } from "./passkeys.js";
 import {
@@ -658,6 +659,7 @@ export async function packageView(db: Db, id: string, cfg?: WorkConfig) {
     decisions: decisions.rows.map((d) => d.body),
     ...(await openQuestionOf(db, pkg, runs.rows.at(-1)?.body?.id)),
     ...(await checkerSwitchOf(db, runs.rows.filter((r) => r.body?.role === "pre-check").at(-1)?.body?.id)),
+    ...(await authorSwitchOf(db, runs.rows.filter((r) => r.body?.role === "author").at(-1)?.body?.id)),
     ...(await pullRequestOf(db, id, pkg.revision)),
     ...(await worktreeRemovedOf(db, id)),
     subject_digest: { algorithm: "sha256", value: s.digest },
@@ -905,12 +907,18 @@ function runtimeName(provider: unknown): string {
   return p;
 }
 
-/** Picks the runtime an author or intake run should use from what the daemon has, honoring a project preference when offered. */
-function pickRuntime(have: string[], preferred?: string): string | null {
+/**
+ * Picks the runtime an author or intake run should use from what the daemon has, honoring a project
+ * preference when offered. When the pick is not the person's, it avoids the card's chosen checker
+ * (`keepFree`) while another agent can write it, so the author never takes the checker's seat.
+ */
+function pickRuntime(have: string[], preferred?: string, keepFree?: string): string | null {
   const pref = preferred ? runtimeName(preferred) : "";
   if (pref && have.includes(pref)) return pref;
   // The practice author is last: the claim offers it only on the practice project, and only it there.
-  return [...withFake(RUNNABLE), PRACTICE_AUTHOR].find((r) => have.includes(r)) ?? null;
+  const order = [...withFake(RUNNABLE), PRACTICE_AUTHOR].filter((r) => have.includes(r));
+  const free = keepFree ? runtimeName(keepFree) : "";
+  return (free ? order.find((r) => !mayBeSameRuntime(r, free)) : undefined) ?? order[0] ?? null;
 }
 
 /**
@@ -927,9 +935,6 @@ function pickChecker(have: string[], authorRuntime: string, override: boolean, p
   if (other) return other;
   return override && have.includes(authorRuntime) ? authorRuntime : null;
 }
-
-export const WAITING_FOR_INDEPENDENT_RUNTIME =
-  "Waiting for an independent runtime: install Codex, or proceed with a recorded owner override.";
 
 /** Provider and model that ran a run: the model the runtime reported, else the one asked for. */
 function identityOf(run: Json, trace?: Json): RuntimeIdentity {
@@ -2182,7 +2187,22 @@ async function claimOnce(
           let runtime: string | null;
           let model: string | undefined;
           let effort: string | undefined;
-          let checkerSwitch: { from: string; to: string; reason: "usage-limit"; until: string } | undefined;
+          let checkerSwitch: { from: string; to: string; reason: "usage-limit" | "unavailable"; until?: string; why?: string } | undefined;
+          let authorSwitch: { from: string; to: string; why: string } | undefined;
+          // The card's chosen checker: the request's, the workflow's, the column's or the project's pick.
+          const preferredChecker =
+            capPrefs.checker?.ecosystem ??
+            specStageAgent(pkgSpec, "pre-check") ??
+            projPrefs?.laneAgents?.["agent-check"] ??
+            projPrefs?.checker;
+          // What the daemon last said about each agent, read only when a seat changes or a check waits.
+          const seatFacts = async (extra: Partial<SeatFacts>): Promise<SeatFacts> => ({
+            status: readyNotes((await c.query<{ value: string }>("select value from settings where key = 'runtime_status'")).rows[0]?.value),
+            benched,
+            offered: offer,
+            daemonOffered: runtimes,
+            ...extra,
+          });
           if (row.role === "pre-check") {
             if (pkg.status !== "in-verification") {
               logWhyWaiting(row, `its package is ${pkg.status}, not in verification`);
@@ -2190,11 +2210,6 @@ async function claimOnce(
             }
             const a = await latestAuthorRun(c, pkg.id, pkg.revision);
             const authorRuntime = runtimeName(a?.body.runtime?.provider);
-            const preferredChecker =
-              capPrefs.checker?.ecosystem ??
-              specStageAgent(pkgSpec, "pre-check") ??
-              projPrefs?.laneAgents?.["agent-check"] ??
-              projPrefs?.checker;
             const samePicked = Boolean(preferredChecker) && runtimeName(preferredChecker) === authorRuntime && (await policySameAgentCheck(c, pkg)) !== null;
             runtime = pickChecker(offer, authorRuntime, verifiedOverride(row.body), preferredChecker, samePicked);
             // Another independent agent only: a spent one is never swapped for the author's own.
@@ -2212,6 +2227,13 @@ async function claimOnce(
                 runtime = other;
               }
             }
+            // The chosen checker could not take the check and another independent agent did: said on the card.
+            const chosenChecker = preferredChecker ? runtimeName(preferredChecker) : "";
+            // An owner-override check on the author's own runtime is not a swap to another agent.
+            if (runtime && !checkerSwitch && chosenChecker && runtime !== chosenChecker && runtime !== authorRuntime) {
+              const why = whyUnavailable(chosenChecker, await seatFacts({ author: authorRuntime }));
+              checkerSwitch = { from: chosenChecker, to: runtime, reason: "unavailable", why: unavailablePhrase(why) };
+            }
             if (runtime) {
               model = resolveRunModel(runtime, capPrefs.checker, projPrefs?.checker, projPrefs?.checkerModel);
               effort = resolveRunEffort(runtime, capPrefs.checker, projPrefs?.checker, projPrefs?.checkerReasoning);
@@ -2219,7 +2241,8 @@ async function claimOnce(
             if (!runtime && offer.length > 0) {
               // Held, not skipped silently: say why on the run and in the office, replacing any older hold.
               // This covers an offer of only the author's runtime, and one of runtimes that cannot check.
-              await holdRun(c, cfg, row, pkg.id, WAITING_FOR_INDEPENDENT_RUNTIME, "independent-runtime");
+              const hold = independentCheckHold(chosenChecker || undefined, await seatFacts({ author: authorRuntime }), CHECKER_ORDER, samePicked);
+              await holdRun(c, cfg, row, pkg.id, hold.slice(0, 300), "independent-runtime");
             } else if (!runtime) {
               logWhyWaiting(row, `no agent was ready to check it (offered: none; the author ran on ${authorRuntime || "an unknown runtime"})`);
             }
@@ -2237,8 +2260,15 @@ async function claimOnce(
               continue;
             }
             if (row.body.waiting_key === CHECKOUT_RUNTIME_KEY) await releaseHold(c, cfg, row, "sandbox");
-            runtime = pickRuntime(authors, preferredAuthor);
-            runtime = spareOf(runtime, Boolean(preferredAuthor) && runtimeName(preferredAuthor) === runtime, (left) => pickRuntime(left), authors);
+            runtime = pickRuntime(authors, preferredAuthor, preferredChecker);
+            runtime = spareOf(runtime, Boolean(preferredAuthor) && runtimeName(preferredAuthor) === runtime, (left) => pickRuntime(left, undefined, preferredChecker), authors);
+            // The chosen author could not take the card and the next ready agent did (ADR 0024 decision 6):
+            // recorded on the run and said on the card, never silent.
+            const chosenAuthor = preferredAuthor ? runtimeName(preferredAuthor) : "";
+            if (row.role === "author" && runtime && chosenAuthor && runtime !== chosenAuthor) {
+              const why = whyUnavailable(chosenAuthor, await seatFacts(row.body.checkout ? { checkoutAuthors: CHECKOUT_AUTHORS } : {}));
+              authorSwitch = { from: chosenAuthor, to: runtime, why: unavailablePhrase(why) };
+            }
             if (runtime) {
               model = resolveRunModel(runtime, capPrefs.author, projPrefs?.author, projPrefs?.authorModel);
               effort = resolveRunEffort(runtime, capPrefs.author, projPrefs?.author, projPrefs?.authorReasoning);
@@ -2304,6 +2334,9 @@ async function claimOnce(
           }
           if (checkerSwitch) {
             await appendEvent(c, "run.checker-switched", row.id, SYSTEM, { package: pkg.id, role: row.role, revision: pkg.revision, ...checkerSwitch });
+          }
+          if (authorSwitch) {
+            await appendEvent(c, "run.author-switched", row.id, SYSTEM, { package: pkg.id, role: row.role, revision: pkg.revision, ...authorSwitch });
           }
           const started = await startRun(c, cfg, row, runtime, baseline, net.hosts, budget.reservedSeconds, ceiling ? minutesUp(ceiling.runSeconds + ceiling.marginSeconds) : null, model,
             // Only a daemon that said it reads the field is sent it: an older one refuses a job with a field it does not know.
@@ -3071,12 +3104,30 @@ export async function sweepLost(db: Db, cfg: WorkConfig): Promise<string[]> {
 }
 
 /** The owner queues a new run in place of a lost, failed or stopped one. Repeating is harmless. */
-/** Whether the latest check went to another vendor because the chosen checker was used up (run.checker-switched). */
+/** Whether the latest check went to another agent than the chosen checker, and why (run.checker-switched). */
 async function checkerSwitchOf(db: Db, runId: unknown) {
   if (typeof runId !== "string") return {};
   const e = (await db.query<{ body: Json }>(
     "select body from events where body->>'subject' = $1 and body->>'type' = 'run.checker-switched' order by seq desc limit 1", [runId])).rows[0]?.body;
-  return e ? { checker_switch: { from: String(e.data.from), to: String(e.data.to), reason: "usage-limit" as const, until: String(e.data.until) } } : {};
+  if (!e) return {};
+  const d = e.data ?? {};
+  return {
+    checker_switch: {
+      from: String(d.from),
+      to: String(d.to),
+      reason: d.reason === "unavailable" ? ("unavailable" as const) : ("usage-limit" as const),
+      ...(d.until ? { until: String(d.until) } : {}),
+      ...(d.why ? { why: String(d.why) } : {}),
+    },
+  };
+}
+
+/** Whether the latest author run went to another agent than the chosen author, and why (run.author-switched). */
+async function authorSwitchOf(db: Db, runId: unknown) {
+  if (typeof runId !== "string") return {};
+  const e = (await db.query<{ body: Json }>(
+    "select body from events where body->>'subject' = $1 and body->>'type' = 'run.author-switched' order by seq desc limit 1", [runId])).rows[0]?.body;
+  return e ? { author_switch: { from: String(e.data.from), to: String(e.data.to), why: String(e.data.why) } } : {};
 }
 
 /** The question the card waits on, for the package view. */

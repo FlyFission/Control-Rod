@@ -13046,6 +13046,29 @@
         ],
         "description": "The attestation statement format a registration returned. \"none\" means no attestation."
       },
+      "ControlRod.Records.AuthorSwitch": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "why"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "The author that was chosen (the request's, the workflow's, the column's or the project's pick)."
+          },
+          "to": {
+            "type": "string",
+            "description": "The agent that wrote the card instead."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why the chosen author could not run, in plain words (\"needs an update\")."
+          }
+        },
+        "description": "An author seat that moved to the next ready agent because the chosen author could not run (ADR 0024 decision 6)."
+      },
       "ControlRod.Records.Budget": {
         "type": "object",
         "required": [
@@ -13427,8 +13450,7 @@
         "required": [
           "from",
           "to",
-          "reason",
-          "until"
+          "reason"
         ],
         "properties": {
           "from": {
@@ -13442,13 +13464,19 @@
           "reason": {
             "type": "string",
             "enum": [
-              "usage-limit"
-            ]
+              "usage-limit",
+              "unavailable"
+            ],
+            "description": "usage-limit: the chosen checker's limit was used up. unavailable: it could not run (see why)."
           },
           "until": {
             "type": "string",
             "format": "date-time",
-            "description": "When the chosen checker's limit resets."
+            "description": "When the chosen checker's limit resets, for usage-limit."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why the chosen checker could not run, in plain words (\"needs an update\"), for unavailable."
           }
         },
         "description": "A check handed to another vendor's agent because the chosen checker could not run it."
@@ -17794,7 +17822,11 @@
           },
           "checker_switch": {
             "$ref": "#/components/schemas/ControlRod.Records.CheckerSwitch",
-            "description": "The latest check of this revision went to another vendor's agent because the chosen checker's\nusage limit was used up (the owner's choice, Dec 2026, amending ADR 0024). Shown on the card."
+            "description": "The latest check of this revision went to another vendor's agent than the chosen checker:\nits usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024), or it could not\nrun. Shown on the card."
+          },
+          "author_switch": {
+            "$ref": "#/components/schemas/ControlRod.Records.AuthorSwitch",
+            "description": "The latest author run went to another agent than the chosen author, because it could not run (ADR 0024 decision 6). Shown on the card."
           },
           "question": {
             "$ref": "#/components/schemas/AgentQuestion",

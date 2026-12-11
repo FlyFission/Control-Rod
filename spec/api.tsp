@@ -507,10 +507,14 @@ model PackageView {
   worktree_removed_at?: utcDateTime;
 
   /**
-   * The latest check of this revision went to another vendor's agent because the chosen checker's
-   * usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024). Shown on the card.
+   * The latest check of this revision went to another vendor's agent than the chosen checker:
+   * its usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024), or it could not
+   * run. Shown on the card.
    */
   checker_switch?: CheckerSwitch;
+
+  /** The latest author run went to another agent than the chosen author, because it could not run (ADR 0024 decision 6). Shown on the card. */
+  author_switch?: AuthorSwitch;
 
   /** The question the work waits on: its author stopped to ask the owner. */
   question?: AgentQuestion;

@@ -64,7 +64,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
     return (
       <main className="signin">
         <p role="alert" className="error">
-          The control plane is not reachable. Start it with pnpm cr start, then reload.
+          Control Rod is not answering. Start it again with controlrod restart, then press Retry.
         </p>
         <button type="button" className="btn" onClick={() => void session.refetch()}>
           Retry

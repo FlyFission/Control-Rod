@@ -1,5 +1,4 @@
-import type { Db } from "./db/index.js";
-import { type Caller, authorizeInstallSetting } from "./admin.js";
+import type { Db, Tx } from "./db/index.js";
 import { command } from "./commands/executor.js";
 import { Refusal } from "./refusal.js";
 
@@ -457,13 +456,15 @@ export async function usageLimitsHistory(
 
 /**
  * A pause stops new runs on a provider for the whole installation, so only an administrator sets or
- * clears one (the same test as other install-wide settings).
+ * clears one (the same test as other install-wide settings). app.ts passes that test in, so this
+ * module does not import admin.ts, which imports work.ts, which imports this module.
  */
 export async function pauseUsageProvider(
   db: Db,
   providerId: string,
   rawBody: unknown,
-  caller: Caller,
+  /** Checks, inside the command, that the caller may change an install-wide setting (admin.ts authorizeInstallSetting). */
+  authorize: (c: Tx) => Promise<void>,
 ): Promise<ProviderPause> {
   const provider = oneOf(PROVIDERS, providerId);
   if (!provider) throw new Refusal(400, "invalid", `Unknown provider: ${providerId}`);
@@ -482,7 +483,7 @@ export async function pauseUsageProvider(
   }
 
   return command(db, "usage.pause-provider", async (c) => {
-    await authorizeInstallSetting(c, caller);
+    await authorize(c);
     const row = (
       await c.query<{
         provider_id: string;
@@ -513,13 +514,14 @@ export async function pauseUsageProvider(
 export async function unpauseUsageProvider(
   db: Db,
   providerId: string,
-  caller: Caller,
+  /** Checks, inside the command, that the caller may change an install-wide setting (admin.ts authorizeInstallSetting). */
+  authorize: (c: Tx) => Promise<void>,
 ): Promise<{ provider_id: string; paused: false }> {
   const provider = oneOf(PROVIDERS, providerId);
   if (!provider) throw new Refusal(400, "invalid", `Unknown provider: ${providerId}`);
 
   await command(db, "usage.unpause-provider", async (c) => {
-    await authorizeInstallSetting(c, caller);
+    await authorize(c);
     await c.query("delete from provider_pauses where provider_id = $1", [provider]);
   });
   return { provider_id: provider, paused: false };

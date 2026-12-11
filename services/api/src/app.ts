@@ -81,7 +81,7 @@ import { defaultPolicyOf, policySummary } from "./signing-policy.js";
 import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
 import { governanceMatrixView, governanceOntologyView, governanceOversightView, packageAibomView } from "./governance.js";
-import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, callerFor, needsBootstrap, runAdmin } from "./admin.js";
+import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, authorizeInstallSetting, callerFor, needsBootstrap, runAdmin } from "./admin.js";
 import { DEFAULT_HARDWARE_FORMATS, currentPolicySet, currentQualification } from "./tenancy.js";
 import { registerTerminalSigning } from "./terminal-signing.js";
 import { Refusal } from "./refusal.js";
@@ -1187,10 +1187,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return usageLimitsHistory(db, req.query);
   });
   app.post<{ Params: { id: string }; Body: { auto_resume_at_reset?: boolean; resets_at?: string } }>("/usage/limits/providers/:id/pause", async (req) => {
-    return pauseUsageProvider(db, req.params.id, req.body, await callerFor(db, await person(req)));
+    const caller = await callerFor(db, await person(req));
+    return pauseUsageProvider(db, req.params.id, req.body, (c) => authorizeInstallSetting(c, caller));
   });
   app.delete<{ Params: { id: string } }>("/usage/limits/providers/:id/pause", async (req) => {
-    return unpauseUsageProvider(db, req.params.id, await callerFor(db, await person(req)));
+    const caller = await callerFor(db, await person(req));
+    return unpauseUsageProvider(db, req.params.id, (c) => authorizeInstallSetting(c, caller));
   });
   app.get("/control-room/summary", async (req) => {
     const user = await person(req);

@@ -39,7 +39,7 @@ import { leftoverPaths, stoppedAttemptBefore, stoppedAttemptSection } from "./st
 import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
 import { CHANGE_PATCH, changePatches, changedRepoFiles, joinPatches, patchFiles, patchStats, touchedFiles } from "./change-files.js";
-import { checkInstructionPaths } from "./governance.js";
+import { checkInstructionPaths } from "./instruction-firewall.js";
 import { pullRequestWatcher } from "./pr-watch.js";
 import { fixupTarget } from "./fixup.js";
 import { worktreeRemovedAt } from "./tidy.js";

@@ -23,7 +23,7 @@ import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { Db } from "./db/index.js";
-import { checkInstructionPaths } from "./governance.js";
+import { checkInstructionPaths } from "./instruction-firewall.js";
 import { requireOwnPackage } from "./person-verification.js";
 import { Refusal } from "./refusal.js";
 import { resolveWithoutSymlinks } from "./repo-paths.js";

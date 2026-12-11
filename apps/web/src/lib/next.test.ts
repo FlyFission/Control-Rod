@@ -107,6 +107,9 @@ describe("a run that ended without a result", () => {
     const ok = run({ id: "R-new", status: "succeeded", queued_at: "2026-11-24T18:20:00Z" });
     expect(stalledRun([old, ok])).toBeUndefined();
     expect(stalledRun([run({ requeued_as: "R-2" })])).toBeUndefined();
+    // A failure from an earlier revision is history, not this attempt's.
+    expect(stalledRun([run({ package_revision: 1 })], 2)).toBeUndefined();
+    expect(stalledRun([run({ package_revision: 2 })], 2)?.id).toBe("R-1");
     expect(nextLine(input({ runActive: true, runs: [run({})] })).command).not.toBe("requeue");
   });
   it("sends a run whose outcome is unknown to its run log first, without offering Run again", () => {

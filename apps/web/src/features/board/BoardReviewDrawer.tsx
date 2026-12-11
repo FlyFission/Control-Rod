@@ -119,7 +119,7 @@ export function drawerStep(view: PackageView, allowed: readonly DecisionKind[], 
   }
   // The author stopped to ask the owner: their answer is the step, and the question is the text.
   if (!active && view.question) return { tone: "needs", text: `An agent asked you: ${view.question.question}`, action: { kind: "answer", runId: view.question.run_id } };
-  const stalled = active ? undefined : stalledRun(runs);
+  const stalled = active ? undefined : stalledRun(runs, view.package.revision);
   if (stalled) {
     const line = stalledLine(stalled, view.check_blocked);
     const raw = stalled.error?.trim() || undefined;

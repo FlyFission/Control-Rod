@@ -18,9 +18,11 @@ export type NextLine = {
  * The run that ended without a result and is the card's to fix: the newest author or pre-check run,
  * when it failed, was stopped or was lost and has not been queued again. A failed check is not the author's fault, so the next step is to run it again, not to return the work.
  */
-export function stalledRun(runs: readonly Run[] | undefined): Run | undefined {
+export function stalledRun(runs: readonly Run[] | undefined, revision?: number): Run | undefined {
+  // A run of an earlier revision is history: after a return the card is back in Agent working and its
+  // new attempt has not been queued yet, so an old failure must not read as this attempt's.
   const newest = [...(runs ?? [])]
-    .filter((r) => r.role === "author" || r.role === "pre-check")
+    .filter((r) => (r.role === "author" || r.role === "pre-check") && (revision === undefined || r.package_revision === undefined || r.package_revision === revision))
     .sort((a, b) => (Date.parse(b.queued_at) || 0) - (Date.parse(a.queued_at) || 0))[0];
   if (!newest) return undefined;
   if (newest.status !== "failed" && newest.status !== "stopped" && newest.status !== "lost") return undefined;
@@ -175,7 +177,7 @@ export function nextLine(i: NextInput): NextLine {
   // A run that ended without a result needs the person, and the step is to run it again. Returning
   // the work would send a finished author back over a check that never ran. It comes before the
   // verification lines: an earlier pass must not hide a later run that needs recovering.
-  const stalled = i.runActive ? undefined : stalledRun(i.runs);
+  const stalled = i.runActive ? undefined : stalledRun(i.runs, pkg.revision);
   if (stalled) return stalledLine(stalled, i.checkBlocked);
 
   // The author stopped to ask: the card waits on the person's answer.

@@ -100,7 +100,7 @@ export function activeAlarms(f: AlarmFacts): Omit<Annunciation, "firstOut" | "ac
   if (view?.question && !active) {
     raise("question", `${f.agentName} is asking: ${view.question.question}`, at(view.question.asked_at, 0), "the run waits for your answer");
   }
-  const stalled = stalledRun(runs);
+  const stalled = stalledRun(runs, view?.package.revision);
   if (stalled && !active) {
     const who = stalled.role === "pre-check" ? "The check" : f.agentName;
     const what = stalled.status === "lost" ? "stopped answering" : stalled.status === "stopped" ? "was stopped" : "could not finish";
@@ -181,7 +181,7 @@ export function cardLamp(view: PackageView | undefined): { word: string; since?:
   }
   if (runs.some((r) => r.status === "queued")) return { word: "Queued" };
   if (view.question) return { word: "Paused for you" };
-  if (stalledRun(runs)) return { word: "Stopped" };
+  if (stalledRun(runs, view.package.revision)) return { word: "Stopped" };
   if (view.pre_check) return { word: view.pre_check.outcome === "pass" ? "Checked" : "Checked: problems" };
   return { word: runs.length === 0 ? "Not started" : "Ready" };
 }

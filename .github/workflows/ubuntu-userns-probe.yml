@@ -1,0 +1,66 @@
+name: ubuntu-userns-probe
+
+# Temporary measurement for the Ubuntu plan (not to be merged): with Ubuntu's user-namespace
+# restriction on, can bubblewrap started by a program under an Electron-style AppArmor profile
+# (flags=(unconfined) { userns, }) create its sandbox? Read only; no secrets.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ubuntu-userns-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Facts
+        run: |
+          set -x
+          lsb_release -a || true
+          uname -r
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns || true
+          cat /proc/sys/kernel/unprivileged_userns_clone || true
+          sudo aa-status --enabled && echo apparmor-enabled || true
+          ls /etc/apparmor.d | head -200
+          grep -l -r "bwrap" /etc/apparmor.d 2>/dev/null || true
+          for f in $(grep -l -r "bwrap" /etc/apparmor.d 2>/dev/null); do echo "== $f"; cat "$f"; done
+      - name: Install bubblewrap and turn the restriction on
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends bubblewrap socat
+          bwrap --version
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+      - name: A. plain bwrap from the shell (expect refused)
+        run: |
+          set +e
+          bwrap --unshare-user --unshare-net --ro-bind / / --dev /dev true; echo "A exit=$?"
+      - name: B. bwrap started by a program under an unconfined userns profile (Electron style)
+        run: |
+          set +e
+          sudo mkdir -p "/opt/Probe App"
+          sudo cp /bin/bash "/opt/Probe App/probe-app"
+          printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
+            'profile probe-app "/opt/Probe App/probe-app" flags=(unconfined) {' '  userns,' '' '  include if exists <local/probe-app>' '}' \
+            | sudo tee /etc/apparmor.d/probe-app
+          sudo apparmor_parser -r /etc/apparmor.d/probe-app
+          "/opt/Probe App/probe-app" -c 'cat /proc/self/attr/current; bwrap --unshare-user --unshare-net --ro-bind / / --dev /dev true; echo "B direct exit=$?"'
+          # Two levels down, through a Go-like separate binary (env) and a node-like interpreter (python3)
+          "/opt/Probe App/probe-app" -c 'env sh -c "cat /proc/self/attr/current; bwrap --unshare-user --unshare-net --ro-bind / / --dev /dev true; echo B nested exit=\$?"'
+          "/opt/Probe App/probe-app" -c 'python3 -c "import subprocess;print(open(\"/proc/self/attr/current\").read());print(\"B python exit\",subprocess.call([\"bwrap\",\"--unshare-user\",\"--unshare-net\",\"--ro-bind\",\"/\",\"/\",\"--dev\",\"/dev\",\"true\"]))"'
+          # A bwrap at another path (like the copy some CLIs ship)
+          sudo cp "$(command -v bwrap)" /tmp/bwrap-copy
+          "/opt/Probe App/probe-app" -c '/tmp/bwrap-copy --unshare-user --unshare-net --ro-bind / / --dev /dev true; echo "B copy exit=$?"'
+          # Nested bwrap inside bwrap (CLI sandbox inside the daemon mount)
+          "/opt/Probe App/probe-app" -c 'bwrap --unshare-user --unshare-net --ro-bind / / --dev /dev --proc /proc bwrap --unshare-user --ro-bind / / --dev /dev true; echo "B nested-bwrap exit=$?"'
+      - name: C. after setsid / systemd-run --user (does the profile survive a detached start?)
+        run: |
+          set +e
+          "/opt/Probe App/probe-app" -c 'setsid sh -c "bwrap --unshare-user --unshare-net --ro-bind / / --dev /dev true; echo C setsid exit=\$?"'

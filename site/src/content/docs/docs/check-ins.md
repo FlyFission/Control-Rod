@@ -3,7 +3,7 @@ title: Check-in points
 description: Choose where Control Rod stops and asks you.
 ---
 
-You decide where you step in. Each project has a setting for what needs your sign-off.
+You decide where you step in. Each project has a setting for what needs your sign-off. It is separate from a card's Light or Nuclear context, which sets how much guidance the agent gets.
 
 | Setting | What happens |
 | --- | --- |

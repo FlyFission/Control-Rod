@@ -136,7 +136,8 @@ describe.each(["with a passkey", "with no passkey at all"] as const)("passkeys d
           and version = (select max(version) from signer_qualifications where id = q.id)`,
     );
     const release = (await actions(id)).find((a) => a.command === "release")!;
-    expect(release).toMatchObject({ allowed: false, reason_code: "hardware-key-required" });
+    // Every button on it asks for a signature, so a person who holds a key is never offered a press.
+    expect(release).toMatchObject({ allowed: false, reason_code: "hardware-key-required", signature: "direct" });
     const v = await view(id);
     const r = await asOwner("POST", `/packages/${id}/decisions`, { kind: "release", package_revision: 0, expected_subject_digest: v.subject_digest });
     expect(r.statusCode, r.body).toBe(403);

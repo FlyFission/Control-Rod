@@ -98,7 +98,7 @@ func grokVersionReason(v string) string {
 	if agyVersionRE.FindStringSubmatch(v) == nil {
 		return fmt.Sprintf("Control Rod could not read a version from %s (%q), so it is not seated.", "Grok CLI", v)
 	}
-	return fmt.Sprintf("Grok CLI %q is installed, but it is older than %s, the first version Control Rod can fence. Update Grok CLI.", v, grokTestedVersion)
+	return fmt.Sprintf("Grok CLI %q is installed, but it is older than %s, the first version Control Rod can fence. Press Update in Agent updates (top right of the app), or run `grok update`.", v, grokTestedVersion)
 }
 
 // grokSignedIn reads `grok models`, which exits 0 whether or not a login is present: its first

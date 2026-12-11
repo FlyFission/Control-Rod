@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { type CardTerminalAction, type CardTerminalView, api, explain } from "../api/client.js";
+import { ApiError, type CardTerminalAction, type CardTerminalView, api, explain } from "../api/client.js";
 import { markOf } from "../lib/agentMarks.js";
 import { isVisible } from "../lib/live.js";
 import { AgentMark } from "./AgentMark.js";
@@ -49,7 +49,12 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
   const [term, setTerm] = useState<CardTerminalView | null>(null);
   const [state, setState] = useState<"opening" | "live" | "ended" | "failed">("opening");
   const [note, setNote] = useState<string>("");
+  // Control Rod's restart ended this shell (the socket's `stopped`, never its `exit`): the restart notice shows.
+  const [restarted, setRestarted] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // The server named agent settings git hides in the folder: the person may open it anyway, once.
+  const [hiddenAsk, setHiddenAsk] = useState(false);
+  const openAnyway = useRef(false);
   const [size, setSize] = useState<{ cols: number; rows: number } | null>(null);
   const [last, setLast] = useState<{ text: string; at: number } | null>(null);
   const [pinShown, setPinShown] = useState(() => {
@@ -199,6 +204,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
     let stopTimers: () => void = () => undefined;
     setState("opening");
     setNote("");
+    setRestarted(false);
     setSearching(false);
     endedByYou.current = false;
     void (async () => {
@@ -270,7 +276,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
       };
       // Drawn with WebGL where the browser can; xterm's own drawing otherwise (terminal-keys.ts).
       void drawFast(xterm, () => fitRef.current());
-      void allowProgramCopy(xterm);
+      void allowProgramCopy(xterm, (n) => setNote(`A program in this terminal copied ${n} character${n === 1 ? "" : "s"} to your clipboard.`));
       // Each command's exit code and time, jumps between commands, the last output (terminal-marks.ts).
       setLastCmd(null);
       const marks = new CommandMarks(xterm, setLastCmd, Date.now, token("--stuck", "#ff6b6b"));
@@ -313,10 +319,16 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
         // Sent only when measured: a running terminal reopened takes the view's size (the server then
         // sends a snapshot of its screen at that size), and a guess would reflow the shell for nothing.
         const sized = measurable() ? { cols: Math.max(xterm.cols, 2), rows: Math.max(xterm.rows, 2) } : {};
+        const anyway = openAnyway.current;
+        openAnyway.current = false;
         const how = { ...sized, prompt: readPrompt() ? ("on" as const) : ("off" as const) };
-        opened = repo === undefined ? await api.openTerminal(packageId, how) : await api.openRepoTerminal(repo, how);
+        opened = repo === undefined
+          ? await api.openTerminal(packageId, { ...how, ...(anyway ? { hidden: "open" as const } : {}) })
+          : await api.openRepoTerminal(repo, how);
+        setHiddenAsk(false);
       } catch (e) {
         if (disposed) return;
+        setHiddenAsk(e instanceof ApiError && e.code === "card-hidden-agent-config");
         setState("failed");
         setNote(explain(e, "The terminal could not open."));
         return;
@@ -352,7 +364,8 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
         lost: () => setState((s) => (s === "live" ? "failed" : s)),
         stopped: () => {
           setState("ended");
-          setNote(STOPPED);
+          setNote("");
+          setRestarted(true);
         },
       });
       // The whole logical line through a row: a long command wraps over several rows, above and below.
@@ -378,14 +391,21 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
         const prompt = before;
         for (const text of tracker.feed(d, () => withoutPrompt(lineAt(row)))) {
           // Kept only once the line it was typed on shows it, and did not before: a password at a
-          // prompt that does not echo never reaches the pinned line.
+          // prompt that does not echo never reaches the pinned line. Looked at as Enter is pressed,
+          // while the typing still shows there (an agent's input box, or a command that opens vim
+          // or less, redraws that line at once), and again a moment later for text sent in one go
+          // (Run, a pinned line typed again), whose echo comes after.
           const at = Date.now();
-          setTimeout(() => {
-            if (disposed || !echoed(prompt, lineAt(row), text)) return;
+          const pin = () => {
             const v = { text, at };
             setLast(v);
             writeLast(opened.id, v);
-          }, 250);
+          };
+          if (echoed(prompt, lineAt(row), text)) pin();
+          else
+            setTimeout(() => {
+              if (!disposed && echoed(prompt, lineAt(row), text)) pin();
+            }, 250);
         }
         socket?.type(d);
       };
@@ -510,6 +530,14 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
 
   const runAction = (a: CardTerminalAction) => {
     setMenu(null);
+    // A command whose files the card changed is typed but not run: it runs the agent's version of it
+    // in your own shell, outside the sandbox, so you read what it does first and press Enter yourself.
+    if (a.changed) {
+      typeRef.current(a.command, false);
+      const runs = a.changed.runs ? ` It now runs: ${a.changed.runs}` : "";
+      setNote(`This card changed ${a.changed.files.join(", ")}, which decides what ${a.command} runs.${runs} Read it, then press Enter to run it here.`);
+      return;
+    }
     typeRef.current(a.command);
   };
 
@@ -619,7 +647,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
         {inShell && (
         <span className="ct-actions">
           {primary && (
-            <button type="button" className="btn primary small ct-primary" title={primary.command} onClick={() => runAction(primary)}>
+            <button type="button" className="btn primary small ct-primary" title={primary.changed ? `${primary.command}: this card changed ${primary.changed.files.join(", ")}, so it is typed for you to read, not run` : primary.command} onClick={() => runAction(primary)}>
               {checks.length > 1 ? primary.label : "Run checks"}
             </button>
           )}
@@ -666,9 +694,13 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
                 End terminal
               </button>
             </Menu>
-          ) : state === "ended" ? (
+          ) : state === "ended" && !restarted ? (
             <button type="button" className="btn small" onClick={() => setAttempt((n) => n + 1)}>
               Start again
+            </button>
+          ) : state === "failed" && hiddenAsk ? (
+            <button type="button" className="btn small" title="Start the terminal with those files left as they are." onClick={() => { openAnyway.current = true; setAttempt((n) => n + 1); }}>
+              Open anyway
             </button>
           ) : null}
         </span>
@@ -704,6 +736,15 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
       {note && inShell && (
         <p className="small muted card-terminal-note" role="status">
           {note}
+        </p>
+      )}
+      {restarted && (
+        // In Run as well as Shell: the restart ended the shell whichever view was showing.
+        <p className="small muted card-terminal-note ct-restarted" role="status">
+          {STOPPED}
+          <button type="button" className="btn small" onClick={() => setAttempt((n) => n + 1)}>
+            Start again
+          </button>
         </p>
       )}
       <div className="ct-screen-wrap">
@@ -865,7 +906,7 @@ const PANES = [
 ] as const;
 
 const ENDED_BY_YOU = "Terminal ended. Everything it started has stopped.";
-const STOPPED = "Control Rod restarted, so this shell ended.";
+const STOPPED = "Control Rod stopped, so this shell ended. Start again once it is back.";
 const PIN_KEY = "controlrod.terminal.pin";
 /** The person's choice of the card prompt, kept in this browser; applied when the next terminal starts. */
 const PROMPT_KEY = "controlrod.terminal.prompt";
@@ -878,22 +919,29 @@ function readPrompt(): boolean {
   }
 }
 
-/** The last line sent in a terminal, kept for this browser tab so reopening the drawer keeps it. */
+/**
+ * The last line sent in a terminal, kept in this page's memory so reopening the drawer keeps it. Never
+ * written to browser storage: a command line can hold a password or token typed as an argument.
+ */
+const lastSent = new Map<string, { text: string; at: number }>();
+
 function readLast(id: string): { text: string; at: number } | null {
-  try {
-    const v = JSON.parse(sessionStorage.getItem(`controlrod.terminal.last.${id}`) ?? "null") as { text?: unknown; at?: unknown } | null;
-    return v && typeof v.text === "string" && typeof v.at === "number" ? { text: v.text, at: v.at } : null;
-  } catch {
-    return null;
-  }
+  return lastSent.get(id) ?? null;
 }
 
 function writeLast(id: string, v: { text: string; at: number } | null) {
-  try {
-    if (v) sessionStorage.setItem(`controlrod.terminal.last.${id}`, JSON.stringify(v));
-  } catch {
-    /* storage full or off */
+  if (v) lastSent.set(id, v);
+  else lastSent.delete(id);
+}
+
+/** Clears what earlier versions kept in browser storage. */
+try {
+  for (let i = sessionStorage.length - 1; i >= 0; i--) {
+    const k = sessionStorage.key(i);
+    if (k?.startsWith("controlrod.terminal.last.")) sessionStorage.removeItem(k);
   }
+} catch {
+  /* storage off */
 }
 
 /** The last three parts of a folder path, so the card's own folder name stays readable in a narrow bar. */

@@ -54,9 +54,7 @@ describe("Agent updates", () => {
     expect(within(c).getByRole("button", { name: "Copy command" })).toBeTruthy();
   });
 
-  const DOCTOR = "After updating, run controlrod doctor. A newer Codex can turn on features Control Rod has not qualified, and Codex is not offered for work until it has.";
-
-  it("offers the agent's own updater when it was not installed with npm, and says what to check after Codex", async () => {
+  it("offers the agent's own updater when it was not installed with npm, with no doctor step after Codex", async () => {
     const user = userEvent.setup();
     updates = [
       { agent: "codex", name: "Codex CLI", installed: "0.172.0", latest: "0.175.0", npm_global: false, note: "installed outside npm (/Users/u/.codex/bin/codex)" },
@@ -68,9 +66,10 @@ describe("Agent updates", () => {
     const panel = await screen.findByRole("region", { name: "4 agent updates" });
     const c = within(panel).getByText("Codex CLI").closest("li")!;
     await waitFor(() => expect(c.textContent).toContain("codex update"));
-    expect(c.textContent).toContain(DOCTOR);
+    // Newer agents are trusted (new Codex features are switched off per run), so no doctor step.
+    expect(c.textContent).not.toContain("doctor");
+    expect(c.textContent).not.toContain("not offered for work");
     expect(c.textContent).toContain("Found: installed outside npm (/Users/u/.codex/bin/codex). If codex in your terminal is a different copy, this updates that one.");
-    expect([...c.querySelectorAll("code")].map((n) => n.textContent)).toContain("controlrod doctor");
     await user.click(within(c).getByRole("button", { name: "Copy command" }));
     expect(await navigator.clipboard.readText()).toBe("codex update");
     const cl = within(panel).getByText("Claude Code").closest("li")!;
@@ -81,13 +80,13 @@ describe("Agent updates", () => {
     expect(g.textContent).toContain("installed outside npm (/opt/homebrew/bin/grok)");
     expect(within(g).queryByRole("button", { name: "Copy command" })).toBeNull();
     expect(g.querySelector("code")).toBeNull();
-    // An npm copy of Codex keeps the npm command and also gets the doctor line.
+    // An npm copy of Codex keeps the npm command.
     updates = [{ agent: "codex", name: "Codex CLI", installed: "0.172.0", latest: "0.175.0", npm_global: true }];
     window.dispatchEvent(new FocusEvent("focus"));
     const n = await screen.findByRole("region", { name: "1 agent update" });
     await waitFor(() => expect(n.textContent).toContain("npm install --global @openai/codex@0.175.0"));
     expect(n.textContent).not.toContain("codex update");
-    expect(n.textContent).toContain(DOCTOR);
+    expect(n.textContent).not.toContain("doctor");
   });
 
   it("builds the update command from a fixed table: npm's first, then the agent's own updater", () => {
@@ -130,7 +129,7 @@ describe("Agent updates", () => {
     await waitFor(() => expect(screen.getByRole("region").textContent).toContain("codex update"));
   });
 
-  it("offers no install button: copying the command sends nothing", async () => {
+  it("offers no Update button for an agent the daemon cannot update: copying the command sends nothing", async () => {
     const user = userEvent.setup(); // provides a clipboard to read back
     await renderPage(<AgentUpdates />);
     const panel = await screen.findByRole("region", { name: "3 agent updates" });
@@ -314,5 +313,110 @@ describe("Agent updates", () => {
     await qc.refetchQueries({ queryKey: ["runtimes"] });
     expect(served).toBeGreaterThan(before);
     await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+  });
+});
+
+/** One-button updates (change record one-button-agent-updates). */
+describe("Agent updates: Update button", () => {
+  const codex = { agent: "codex", name: "Codex CLI", installed: "0.175.0", latest: "0.177.0", npm_global: true, can_update: true };
+  const grokSelf = { agent: "grok", name: "Grok CLI", installed: "1.0.77", latest: "1.0.106", can_update: true, note: "installed outside npm (/home/u/.grok/downloads/grok-1.0.77-linux-x86_64)" };
+  let request: object | undefined;
+  let runtimes: object[] = [];
+  let reportedAt: string | undefined;
+  let updates: object[] = [];
+  const sent: { method: string; path: string; body?: unknown }[] = [];
+  beforeEach(() => {
+    request = undefined;
+    runtimes = [];
+    reportedAt = undefined;
+    updates = [codex, grokSelf];
+    sent.length = 0;
+    try {
+      localStorage.clear();
+    } catch {
+      /* none */
+    }
+    server.use(
+      http.get("*/runtimes", () => HttpResponse.json({ runtimes, reported_at: reportedAt, pins: [], agent_updates: updates, ...(request ? { agent_update_request: request } : {}) })),
+      http.post("*/runtimes/agent-updates", async ({ request: r }) => {
+        const body = (await r.json()) as { agents: string[] };
+        sent.push({ method: "POST", path: new URL(r.url).pathname, body });
+        request = { id: "aur_1", agents: body.agents, state: "waiting", requested_at: "2026-12-11T03:00:00Z" };
+        return HttpResponse.json(request);
+      }),
+      http.delete("*/runtimes/agent-updates/:id", ({ request: r }) => {
+        sent.push({ method: "DELETE", path: new URL(r.url).pathname });
+        request = undefined;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+  });
+
+  it("shows one Update per agent and Update all, with no command to copy and no terminal step", async () => {
+    await renderPage(<AgentUpdates />);
+    const panel = await screen.findByRole("region", { name: "2 agent updates" });
+    expect(within(panel).getAllByRole("button", { name: "Update" })).toHaveLength(2);
+    expect(within(panel).getByRole("button", { name: "Update all" })).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: "Copy command" })).toBeNull();
+    expect(panel.textContent).not.toContain("terminal");
+    expect(panel.textContent).not.toContain("controlrod");
+  });
+
+  it("Update sends the agent's ID only, then says it waits for running cards, and Cancel withdraws it", async () => {
+    const user = userEvent.setup();
+    await renderPage(<AgentUpdates />);
+    const panel = await screen.findByRole("region", { name: "2 agent updates" });
+    const c = within(panel).getByText("Codex CLI").closest("li")!;
+    await user.click(within(c).getByRole("button", { name: "Update" }));
+    expect(sent[0]).toEqual({ method: "POST", path: "/runtimes/agent-updates", body: { agents: ["codex"] } });
+    const busy = await screen.findByRole("region", { name: "Updating agents" });
+    await waitFor(() => expect(within(busy).getByRole("status").textContent).toBe("Starts as soon as running cards finish. New cards wait until it is done."));
+    // Another update cannot start while one is open.
+    for (const b of within(busy).getAllByRole("button", { name: /^Update/ })) expect((b as HTMLButtonElement).disabled).toBe(true);
+    await user.click(within(busy).getByRole("button", { name: "Cancel" }));
+    expect(sent[1]).toEqual({ method: "DELETE", path: "/runtimes/agent-updates/aur_1" });
+    expect(await screen.findByRole("region", { name: "2 agent updates" })).toBeTruthy();
+  });
+
+  it("Update all names every agent the daemon can update", async () => {
+    const user = userEvent.setup();
+    updates = [codex, grokSelf, { agent: "claude", name: "Claude Code", installed: "2.1.0", latest: "2.2.0", note: "installed outside npm (/x/claude)" }];
+    await renderPage(<AgentUpdates />);
+    const panel = await screen.findByRole("region", { name: "3 agent updates" });
+    await user.click(within(panel).getByRole("button", { name: "Update all" }));
+    expect(sent[0]?.body).toEqual({ agents: ["codex", "grok"] });
+  });
+
+  it("while running says which agents, then shows each result in plain words and hides what is done", async () => {
+    request = { id: "aur_2", agents: ["codex", "grok"], state: "running", requested_at: "2026-12-11T03:00:00Z", started_at: "2026-12-11T03:00:05Z" };
+    const view = await renderPage(<AgentUpdates />);
+    const busy = await screen.findByRole("region", { name: "Updating agents" });
+    await waitFor(() => expect(within(busy).getByRole("status").textContent).toBe("Updating Codex CLI and Grok CLI. This takes a minute or two."));
+    request = {
+      id: "aur_2", agents: ["codex", "grok"], state: "done", requested_at: "2026-12-11T03:00:00Z", finished_at: "2026-12-11T03:01:00Z",
+      results: [
+        { agent: "codex", outcome: "updated", installed: "0.177.0", message: "Codex CLI updated to 0.177.0." },
+        { agent: "grok", outcome: "failed", installed: "1.0.77", message: "Grok CLI's update failed: network unreachable" },
+      ],
+    };
+    // The report from before the update finished speaks for the old build: no "Ready for work" yet.
+    runtimes = [{ runtime: "codex", ready: true }];
+    reportedAt = "2026-12-11T03:00:59Z";
+    window.dispatchEvent(new FocusEvent("focus"));
+    const done = await screen.findByRole("region", { name: "1 agent update" }, { timeout: 4000 });
+    const results = within(done).getByRole("list", { name: "Update results" });
+    expect(results.textContent).toContain("Codex CLI updated to 0.177.0.");
+    expect(results.textContent).not.toContain("Ready for work.");
+    reportedAt = "2026-12-11T03:01:02Z";
+    window.dispatchEvent(new FocusEvent("focus"));
+    await waitFor(() => expect(results.textContent).toContain("Codex CLI updated to 0.177.0. Ready for work."), { timeout: 4000 });
+    expect(results.textContent).toContain("Grok CLI's update failed: network unreachable");
+    // Codex is at its latest version now, so only Grok is offered again.
+    expect(within(done).getAllByRole("button", { name: "Update" })).toHaveLength(1);
+    // Closing the results keeps them closed.
+    const user = userEvent.setup();
+    await user.click(within(done).getByRole("button", { name: "Dismiss agent updates" }));
+    await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+    view.unmount?.();
   });
 });

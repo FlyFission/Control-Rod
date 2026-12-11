@@ -40,7 +40,7 @@ const osLinks = {
 ---
 <Page
   title="Control Rod: your coding agents, at one table"
-  description="A free, open-source app for Mac, Ubuntu and Windows. Claude, Codex and other coding agents build and check each other's work, and you step in only where you choose."
+  description="A free, open-source app for Mac, Ubuntu and Windows. Coding agents from different companies build and check each other's work, and you step in only where you choose."
 >
   <section class="hero" id="hero">
     <div class="hero-art" aria-hidden="true">
@@ -86,25 +86,25 @@ const osLinks = {
           <div class="v">
             <span class="v-n">01</span>
             <h3>A second opinion from another company</h3>
-            <p>Claude's change is checked by Codex, or the other way round. The checker judges the diff and the tests alone, so one model's blind spot meets a different model.</p>
+            <p>Whichever agent builds a change, an agent from a different company checks it. The checker judges the diff and the tests alone, so one model's blind spot meets another model's eye.</p>
           </div>
           <div class="v">
             <span class="v-n">02</span>
-            <h3>Idea in, draft pull request out</h3>
-            <p>Type one line. It becomes a plan, a build, a blind check and a draft PR, and it stops for you only where your project says.</p>
+            <h3>Idea in, finished change out</h3>
+            <p>Type one line or bring in a GitHub issue. It becomes a plan, a build and a blind check, then a draft PR, or the change written back to your folder. It stops for you only where your project says.</p>
           </div>
           <div class="v">
             <span class="v-n">03</span>
             <h3>A receipt for every accepted change</h3>
-            <p>Who built it, who checked it, which tests ran and who signed, sealed in a receipt. Anyone with the repo can verify it offline with <code>pnpm cr verify</code>.</p>
+            <p>Every commit Control Rod makes names the agent that wrote it and the check it passed. Each accepted change also gets a sealed receipt you can verify offline with <code>pnpm cr verify</code>.</p>
           </div>
           <div class="v">
             <span class="v-n">04</span>
             <h3>Any vendor, one control room</h3>
-            <p>Claude, OpenAI, Google and xAI agents under one set of rules, on your own machine, with the subscriptions you already pay for.</p>
+            <p>Agents from Anthropic, OpenAI, Google and xAI, and open models, under one set of rules, on your own machine, with the subscriptions you already pay for.</p>
           </div>
         </div>
-        <p class="small note"><b class="coming">Next release</b> A flight recorder that logs every card run, an AI bill of materials for each change, and a control matrix on the Records screen and in <code>controlrod tui</code>. On main now.</p>
+        <p class="small note"><b class="coming">Next release</b> Governance built in: a flight recorder for every card run, an AI bill of materials for each change, a control matrix on the Records screen, audit export views, and signing with a hardware security key from the terminal. On main now.</p>
       </div>
     </section>
 
@@ -150,7 +150,7 @@ const osLinks = {
             <li class="you"><span class="bubble"><b>YOU</b><s>01</s></span><h3>Write the task</h3><p>One line is enough.</p></li>
             <li><span class="bubble"><b>AUT</b><s>02</s></span><h3>One agent builds</h3><p>In its own copy of your repo.</p></li>
             <li class="blind"><span class="bubble"><b>CHK</b><s>03</s></span><h3>Another checks, blind</h3><p>Sees only the change and the test results.</p></li>
-            <li class="you"><span class="bubble"><b>YOU</b><s>04</s></span><h3>Accepted, then a draft PR</h3><p>You sign, or your project's setting lets routine work through.</p></li>
+            <li class="you"><span class="bubble"><b>YOU</b><s>04</s></span><h3>Accepted, then it lands</h3><p>As a draft PR, on your branch or in your folder. You sign, or your project's setting lets routine work through.</p></li>
           </ol>
           <div class="wall" aria-hidden="true"><span>Blind wall</span></div>
         </div>
@@ -161,7 +161,7 @@ const osLinks = {
       <div class="wrap">
         <p class="tag"><b>Area 04</b> The council</p>
         <h2 id="seats-title">Bring the agents you already pay for.</h2>
-        <p class="plain">It drives the agents already signed in on your Mac, on the subscriptions you already have.</p>
+        <p class="plain">It drives the agents already signed in on your computer, on the subscriptions you already have. Setup shows when one needs an update, and how to update it.</p>
         <div class="desk">
           {seats.map((s) => (
             <div class={`station${s.on ? "" : " off"}`}>
@@ -176,13 +176,43 @@ const osLinks = {
             </div>
           ))}
         </div>
-        <p class="small note">Claude Code and Codex build in your repo today. Antigravity (macOS) and Grok (macOS, Linux) check, and can build in a scratch folder, as OpenCode does. If an author is signed out, the next agent in your lineup takes over. If a checker runs out of usage before its verdict, another ready agent that isn't the author steps in. Either way, the card says so.</p>
+        <p class="small note">Each agent takes the seats it can fill today: Claude Code and Codex build inside your repo and check; Antigravity (macOS) and Grok (macOS, Linux) check; OpenCode, Antigravity and Grok build in a scratch folder. If an author is signed out, the next agent in your lineup takes over. If a checker runs out of usage before its verdict, another ready agent that isn't the author steps in. Either way, the card says so.</p>
+      </div>
+    </section>
+
+    <section class="area" aria-labelledby="bench-title">
+      <div class="wrap">
+        <p class="tag"><b>Area 05</b> Workbench</p>
+        <h2 id="bench-title">Your folders, your terminal, your team.</h2>
+        <p class="plain">The everyday parts, on Mac, Ubuntu and Windows through WSL.</p>
+        <div class="value">
+          <div class="v">
+            <span class="v-n">01</span>
+            <h3>Any folder is a project</h3>
+            <p>A GitHub repo, a local Git repo or a plain folder. Accepted work lands as a pull request, on your branch, or back in the folder, with Undo. Move a project to GitHub later with one press.</p>
+          </div>
+          <div class="v">
+            <span class="v-n">02</span>
+            <h3>A terminal on every card</h3>
+            <p>Each card has its own shell, with a status line for the branch, the agent and its model. <b>Resume</b> picks up an agent's last session. One page lists every open terminal. macOS and Linux.</p>
+          </div>
+          <div class="v">
+            <span class="v-n">03</span>
+            <h3>Room for a team</h3>
+            <p>Serve Control Rod from one machine at a team address. Give people Contributor, Reviewer or Administrator, and export the record when someone asks for an audit.</p>
+          </div>
+          <div class="v">
+            <span class="v-n">04</span>
+            <h3>Plain words when plans change</h3>
+            <p>If one agent stands in for another, the card says who and why: "Claude Code wrote this because Codex needs an update." A check that waits names the one fix.</p>
+          </div>
+        </div>
       </div>
     </section>
 
     <section class="area" aria-labelledby="why-title">
       <div class="wrap">
-        <p class="tag"><b>Area 05</b> Annunciator</p>
+        <p class="tag"><b>Area 06</b> Annunciator</p>
         <h2 id="why-title">Why one brief and a separate check.</h2>
         <p class="plain">From published studies. Control Rod's own benchmark is built, and its first results are next.</p>
         <div class="annun">
@@ -208,7 +238,7 @@ const osLinks = {
     <section class="area" aria-labelledby="method-title">
       <div class="wrap">
         <div class="core-head">
-          <p class="tag"><b>Area 06</b> The core</p>
+          <p class="tag"><b>Area 07</b> The core</p>
           <h2 id="method-title">Rigor you can dial in.</h2>
           <p class="plain">Seven habits from how nuclear plants handle risk, written for agents. Light keeps a card fast for routine changes. Nuclear drives every habit into the work, so you get a change you can defend.</p>
         </div>

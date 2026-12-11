@@ -5,12 +5,23 @@
 // when the shell ends, then the socket closes (1000); `{"stopping": true}` first when Control Rod is
 // stopping (a restart, an update) and ends every shell. Page to server: `{"i": text}` for typing and
 // `{"r": [cols, rows]}` for the screen's size. A refusal (a paste too large, a busy shell) comes back as
-// `{"note": words}` and the socket stays open. A terminal that is gone closes the socket with 4404.
+// `{"note": words}` and the socket stays open. A terminal that is gone closes the socket with 4404, and a
+// person who is no longer signed in (signed out, suspended, passkey revoked) closes it with 4401.
 import type { WebSocket, WebsocketPluginOptions } from "@fastify/websocket";
 import { type CardTerminals, INPUT_MAX, TERMINAL_HIGH_WATER, type TerminalSink, terminalSize } from "./card-terminals.js";
 import { Refusal } from "./refusal.js";
 
-export function serveTerminalSocket(terminals: CardTerminals, user: string, id: string, socket: WebSocket): void {
+/** How often an open socket checks that its person is still signed in. */
+export const SIGNED_IN_CHECK_MS = 5000;
+
+export function serveTerminalSocket(
+  terminals: CardTerminals,
+  user: string,
+  id: string,
+  socket: WebSocket,
+  stillSignedIn: () => Promise<boolean> = async () => true,
+  checkEveryMs = SIGNED_IN_CHECK_MS,
+): void {
   // Bytes handed to the socket and not yet written out: past the high-water mark the shell is paused
   // (card-terminals.ts) until they drain, so a view that cannot keep up never grows memory without end.
   let queued = 0;
@@ -51,7 +62,23 @@ export function serveTerminalSocket(terminals: CardTerminals, user: string, id: 
     socket.close(4404, "gone");
     return;
   }
+  // The session was checked when the socket opened; signing out (here or everywhere), a suspension or a
+  // revoked passkey ends it later, and the shell must stop taking this socket's typing then too.
+  let signedOut = false;
+  const check = setInterval(() => {
+    void stillSignedIn().then(
+      (ok) => {
+        if (!ok && !signedOut) {
+          signedOut = true;
+          if (open()) socket.close(4401, "signed-out");
+        }
+      },
+      () => undefined,
+    );
+  }, checkEveryMs);
+  check.unref?.();
   socket.on("message", (data: Buffer, binary: boolean) => {
+    if (signedOut) return;
     try {
       if (binary) throw new Refusal(400, "invalid", "The terminal takes typing as text.");
       const msg = JSON.parse(data.toString()) as { i?: unknown; r?: unknown };
@@ -62,6 +89,7 @@ export function serveTerminalSocket(terminals: CardTerminals, user: string, id: 
     }
   });
   socket.on("close", () => {
+    clearInterval(check);
     detach();
     release();
   });

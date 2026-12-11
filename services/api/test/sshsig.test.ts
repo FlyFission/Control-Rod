@@ -59,6 +59,19 @@ describe("security key signatures (SSHSIG)", () => {
     expect(verifySkSignature("garbage", msg, parseSkPublicKeyLine(fakeSecurityKey().line)!)).toEqual({ ok: false, reason: "malformed" });
   });
 
+  test("only keys made for SSH (application ssh:) are taken", () => {
+    expect(parseSkPublicKeyLine(fakeSecurityKey("ed25519", "web:example.com").line)).toBeNull();
+    expect(parseSkPublicKeyLine(fakeSecurityKey("ecdsa", "https://example.com").line)).toBeNull();
+    expect(parseSkPublicKeyLine(fakeSecurityKey("ecdsa", "ssh:work").line)).not.toBeNull();
+  });
+
+  test("an ECDSA signature spelled with a longer mpint than needed is refused", () => {
+    const key = fakeSecurityKey("ecdsa");
+    const pub = parseSkPublicKeyLine(key.line)!;
+    expect(verifySkSignature(key.sign(msg), msg, pub).ok).toBe(true);
+    expect(verifySkSignature(key.sign(msg, { paddedMpint: true }), msg, pub).ok).toBe(false);
+  });
+
   test("signerBlobOf names the key inside the signature", () => {
     const key = fakeSecurityKey("ecdsa");
     expect(signerBlobOf(key.sign(msg))!.equals(key.blob)).toBe(true);

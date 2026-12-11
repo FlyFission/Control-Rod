@@ -172,6 +172,7 @@ export type UsageLimitsView = Omit<S["UsageLimitsView"], "providers"> & {
 export type ApiErrorBody = S["ApiError"];
 export type RuntimeStatus = S["Runner.RuntimeStatus"];
 export type AgentUpdate = S["Runner.AgentUpdate"];
+export type AgentUpdateRequest = S["AgentUpdateRequest"];
 export type WorkspaceProject = S["WorkspaceProjects.WorkspaceProject"];
 export type RepoFolder = S["RepoFolder"];
 export type LocalRepo = S["LocalRepo"];

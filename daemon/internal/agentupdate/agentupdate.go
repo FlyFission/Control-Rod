@@ -32,6 +32,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,15 +48,21 @@ type Agent struct {
 	// SelfUpdate is the arguments of the agent's own update subcommand, run on the resolved
 	// executable. Nil when the agent has none.
 	SelfUpdate []string
+	// Brew is the Homebrew formula or cask names this agent is published as. A copy found inside
+	// Homebrew's Cellar or Caskroom under one of these names is updated with `brew upgrade`.
+	Brew []string
 }
 
 // Catalog lists the built-in agents, in the order Control Rod shows them.
 var Catalog = []Agent{
-	{ID: "claude", Name: "Claude Code", Binary: "claude", Package: "@anthropic-ai/claude-code", SelfUpdate: []string{"update"}},
-	{ID: "codex", Name: "Codex CLI", Binary: "codex", Package: "@openai/codex", SelfUpdate: []string{"update"}},
+	{ID: "claude", Name: "Claude Code", Binary: "claude", Package: "@anthropic-ai/claude-code", SelfUpdate: []string{"update"}, Brew: []string{"claude-code"}},
+	{ID: "codex", Name: "Codex CLI", Binary: "codex", Package: "@openai/codex", SelfUpdate: []string{"update"}, Brew: []string{"codex"}},
 	{ID: "agy", Name: "Antigravity CLI", Binary: "agy"},
-	{ID: "opencode", Name: "OpenCode", Binary: "opencode", Package: "opencode-ai"},
-	{ID: "grok", Name: "Grok CLI", Binary: "grok", Package: "@xai-official/grok"},
+	// `opencode upgrade` finds how OpenCode was installed (script, npm, bun, Homebrew) and uses it.
+	{ID: "opencode", Name: "OpenCode", Binary: "opencode", Package: "opencode-ai", SelfUpdate: []string{"upgrade"}, Brew: []string{"opencode"}},
+	// Grok's installer (and its npm package's postinstall) keeps the binary under ~/.grok, never
+	// in npm's folder, so `grok update` is the one updater that fits every Grok install.
+	{ID: "grok", Name: "Grok CLI", Binary: "grok", Package: "@xai-official/grok", SelfUpdate: []string{"update"}},
 }
 
 // OutsideNpmNote begins every note that says an agent was found outside npm's global folder. The
@@ -74,8 +81,24 @@ type Status struct {
 	// SelfUpdate arguments. Set only with a Latest, for a copy that is not npm's global one, of an
 	// agent that has one. Command is nil then.
 	SelfUpdate []string
-	Note       string // why there is no command, or why the check is incomplete
-	Stamp      string // what the executable on PATH was when the version was read; see Stamp
+	// Brew is `brew upgrade [--cask] <name>`, run with the brew of the Homebrew that holds the
+	// copy, when the copy lies in its Cellar or Caskroom under a name the catalog lists. Command
+	// is nil then, and SelfUpdate too.
+	Brew  []string
+	Note  string // why there is no command, or why the check is incomplete
+	Stamp string // what the executable on PATH was when the version was read; see Stamp
+}
+
+// Updater is the one command an update of this copy runs: npm's for npm's global copy, Homebrew's
+// for a Homebrew copy, else the agent's own updater; nil when Control Rod has none to run.
+func (s Status) Updater() []string {
+	switch {
+	case s.Command != nil:
+		return s.Command
+	case s.Brew != nil:
+		return s.Brew
+	}
+	return s.SelfUpdate
 }
 
 // Outdated reports whether a newer version is published than the one installed.
@@ -279,6 +302,9 @@ func Check(ctx context.Context, env Env, agents []Agent) []Status {
 		}
 		if st.Latest != "" && npmGlobal(p, npmRoot, a.Package) {
 			st.Command = []string{"npm", "install", "--global", a.Package + "@" + st.Latest}
+		} else if brew := brewUpgrade(env, p, a.Brew); st.Latest != "" && brew != nil {
+			st.Brew = brew
+			st.Note = OutsideNpmNote + p + ")"
 		} else if st.Latest != "" && a.SelfUpdate != nil {
 			st.SelfUpdate = append([]string{p}, a.SelfUpdate...)
 			st.Note = OutsideNpmNote + p + ")"
@@ -334,6 +360,37 @@ func Recheck(ctx context.Context, env Env, s Status) (installed, why string) {
 		return installed, fmt.Sprintf("%s is now installed, which is not older than %s", installed, s.Latest)
 	}
 	return installed, ""
+}
+
+// brewUpgrade is the `brew upgrade` that updates path, when path lies in a Homebrew Cellar
+// (formula) or Caskroom (cask) folder named for one of names, and that Homebrew's own brew exists
+// beside it. nil otherwise. The brew run is the one of the prefix holding the copy, never another
+// on PATH, and the name is the catalog's, never one read from the path alone.
+func brewUpgrade(env Env, path string, names []string) []string {
+	if len(names) == 0 || env.Stat == nil {
+		return nil
+	}
+	clean := filepath.ToSlash(filepath.Clean(path))
+	for _, kind := range []string{"Cellar", "Caskroom"} {
+		i := strings.Index(clean, "/"+kind+"/")
+		if i <= 0 {
+			continue
+		}
+		rest := clean[i+len(kind)+2:]
+		name, _, ok := strings.Cut(rest, "/")
+		if !ok || !slices.Contains(names, name) {
+			continue
+		}
+		brew := filepath.FromSlash(clean[:i] + "/bin/brew")
+		if fi, err := env.Stat(brew); err != nil || fi.IsDir() {
+			continue
+		}
+		if kind == "Caskroom" {
+			return []string{brew, "upgrade", "--cask", name}
+		}
+		return []string{brew, "upgrade", name}
+	}
+	return nil
 }
 
 // npmGlobal reports whether the resolved executable lies inside npm's global node_modules, in the
@@ -411,5 +468,5 @@ func Summary(sts []Status) string {
 	if len(out) == 1 {
 		noun = "update"
 	}
-	return fmt.Sprintf("%d agent %s: %s. Run `controlrod agents update` to review and install.", len(out), noun, strings.Join(parts, ", "))
+	return fmt.Sprintf("%d agent %s: %s. Update from the app, or run `controlrod agents update`.", len(out), noun, strings.Join(parts, ", "))
 }

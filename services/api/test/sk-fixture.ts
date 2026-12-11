@@ -11,7 +11,7 @@ export interface FakeSecurityKey {
   blob: Buffer;
   /** The public key line `ssh-keygen` writes to the .pub file. */
   line: string;
-  sign(message: Buffer | string, opts?: { flags?: number; counter?: number; namespace?: string; hash?: "sha512" | "sha256" }): string;
+  sign(message: Buffer | string, opts?: { flags?: number; counter?: number; namespace?: string; hash?: "sha512" | "sha256"; paddedMpint?: boolean }): string;
 }
 
 const s = wire.sshString;
@@ -55,6 +55,8 @@ export function fakeSecurityKey(kind: "ed25519" | "ecdsa" = "ed25519", applicati
           let v = b;
           while (v.length > 1 && v[0] === 0 && !(v[1]! & 0x80)) v = v.subarray(1);
           if (v[0]! & 0x80) v = Buffer.concat([Buffer.from([0]), v]);
+          // A longer spelling of the same number (a leading zero it does not need), for the parser's test.
+          if (opts.paddedMpint) v = Buffer.concat([Buffer.from([0, 0]), v]);
           return s(v);
         };
         inner = Buffer.concat([mp(der.subarray(0, 32)), mp(der.subarray(32))]);

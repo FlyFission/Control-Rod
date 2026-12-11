@@ -15,6 +15,28 @@ export interface RepoCommand {
   command: string;
   /** The file that names it. */
   source: string;
+  /** For a package.json script, what the script runs. */
+  script?: string;
+}
+
+/**
+ * The files that decide what a command runs, beyond the code it tests: the file that names it, and the
+ * tool's own settings and lockfiles (a `.yarnrc.yml` can name the program yarn runs, an `.npmrc` the
+ * shell npm runs scripts with). A card that changed one of these runs something else than it says.
+ */
+const INPUTS: Record<string, readonly string[]> = {
+  "package.json": ["package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", ".pnpmfile.cjs", "pnpm-workspace.yaml", "bunfig.toml", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"],
+  "go.mod": ["go.mod", "go.work"],
+  "Cargo.toml": ["Cargo.toml", ".cargo", "rust-toolchain", "rust-toolchain.toml"],
+  "pyproject.toml": ["pyproject.toml", "setup.cfg", "tox.ini", "pytest.ini", "mypy.ini", "ruff.toml", ".ruff.toml"],
+};
+INPUTS["setup.cfg"] = INPUTS["pyproject.toml"]!;
+INPUTS["pytest.ini"] = INPUTS["pyproject.toml"]!;
+INPUTS["mypy.ini"] = INPUTS["pyproject.toml"]!;
+INPUTS["ruff.toml"] = INPUTS["pyproject.toml"]!;
+
+export function commandInputs(c: RepoCommand): readonly string[] {
+  return INPUTS[c.source] ?? [c.source];
 }
 
 /** The largest file read while looking. */
@@ -69,7 +91,7 @@ function fromPackageJson(folder: string): RepoCommand[] {
     // npm's own placeholder test script only fails.
     if (name === "test" && /no test specified/.test(scripts[name] as string)) continue;
     const command = name === "test" && runner !== "bun" ? `${runner} test` : runner === "npm" ? `npm run ${name}` : `${runner} ${name}`;
-    out.push({ kind, command, source: "package.json" });
+    out.push({ kind, command, source: "package.json", script: (scripts[name] as string).trim() });
   }
   return out;
 }

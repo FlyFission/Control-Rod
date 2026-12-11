@@ -25,6 +25,7 @@ import type { GithubIssue, GithubRepoList, WhereWorkLands, PutOnGithubRequest, P
   RunOutputPreview,
   RuntimeStatus,
   AgentUpdate,
+  AgentUpdateRequest,
   SubscriptionView,
   AgentSetupView,
   AgentSetupRequest,
@@ -75,6 +76,8 @@ export interface CardTerminalAction {
   id: string;
   label: string;
   command: string;
+  /** The card changed a file that decides what the command runs: it is typed, not run. */
+  changed?: { files: string[]; runs?: string };
 }
 export interface CardTerminalStatus {
   git: { branch: string | null; changed: number; ahead: number; behind: number; upstream: string | null } | null;
@@ -375,7 +378,10 @@ export const api = {
   officeFigures: (presenting: boolean) => call<OfficeFloor>("GET", presenting ? "/office/figures?presenting=true" : "/office/figures"),
   inbox: (since?: number) => call<InboxView>("GET", since === undefined ? "/inbox" : `/inbox?since=${since}`),
   runtimes: () =>
-    call<{ reported_at?: string; runtimes: RuntimeStatus[]; pins: RuntimePin[]; agent_updates?: AgentUpdate[] }>("GET", "/runtimes"),
+    call<{ reported_at?: string; runtimes: RuntimeStatus[]; pins: RuntimePin[]; agent_updates?: AgentUpdate[]; agent_update_request?: AgentUpdateRequest }>("GET", "/runtimes"),
+  /** Update agents now: names agents only; the daemon picks each command and runs it between runs. */
+  requestAgentUpdate: (agents: string[]) => call<AgentUpdateRequest>("POST", "/runtimes/agent-updates", { agents }),
+  cancelAgentUpdate: (id: string) => call<void>("DELETE", `/runtimes/agent-updates/${enc(id)}`),
   updateNotice: () => call<UpdateNoticeStatus | null>("GET", "/update-notice"),
   checkUpdateNotice: () => call<UpdateNoticeStatus | null>("POST", "/update-notice/check"),
   subscriptions: () => call<SubscriptionView>("GET", "/subscriptions"),
@@ -463,7 +469,7 @@ export const api = {
   /** The card terminal (a live shell in the card's own folder): opens it, or returns the one already running. */
   /** Whether the card has a folder a terminal can open in, and the person's terminal there. */
   terminalFor: (packageId: string) => call<{ folder: string | null; terminal: CardTerminalView | null; reason?: string }>("GET", `/packages/${enc(packageId)}/terminal`),
-  openTerminal: (packageId: string, size: { cols?: number; rows?: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
+  openTerminal: (packageId: string, size: { cols?: number; rows?: number; prompt?: "on" | "off"; hidden?: "open" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
   terminals: () => call<TerminalListItem[]>("GET", "/terminals"),
   openRepoTerminal: (path: string, size: { cols?: number; rows?: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", "/repos/terminal", { path, ...size }),
   closeTerminal: (id: string) => call<void>("DELETE", `/terminals/${enc(id)}`),

@@ -53,6 +53,15 @@ const config = {
   productName: "Control Rod",
   copyright: "Copyright © FlyFission Consulting Group",
   asar: true,
+  // Electron fuses (security audit 2026-12-11), flipped in the binary at package time. Kept on: runAsNode
+  // (the launcher runs scripts/cr.mjs as Node) and NODE_OPTIONS, which also carries NODE_EXTRA_CA_CERTS
+  // for people behind a company proxy. ASAR integrity waits for a run on a real Mac and Windows build.
+  electronFuses: {
+    runAsNode: true,
+    enableNodeOptionsEnvironmentVariable: true,
+    enableNodeCliInspectArguments: false,
+    onlyLoadAppFromAsar: true,
+  },
   directories: {
     output: "release",
     buildResources: "assets",

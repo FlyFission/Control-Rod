@@ -4,8 +4,12 @@ import { createHash, createPublicKey, verify as verifySignature, type KeyObject 
  * OpenSSH security key signatures (wave 5): a person can sign a step with a FIDO2 security key
  * through `ssh-keygen -Y sign`, on macOS, Windows or Linux, instead of a browser passkey. Only the
  * two hardware key types are accepted (sk-ssh-ed25519 and sk-ecdsa-sha2-nistp256), and every
- * signature must carry the key's touch (user presence) and PIN (user verification) flags, the same
- * bar a passkey meets. Formats: OpenSSH PROTOCOL.sshsig and PROTOCOL.u2f.
+ * signature must carry the key's touch (user presence) and PIN (user verification) flags. The key
+ * type and the flags are what the key says about itself: SSH keys carry no attestation, so a program
+ * that makes sk-type keys in software can set them too. They hold the person's key to the same
+ * touch-and-PIN rule as a passkey, and are not proof of hardware; the hardware key floor for Safety
+ * and Material work therefore takes only an attested passkey. Formats: OpenSSH PROTOCOL.sshsig and
+ * PROTOCOL.u2f.
  */
 
 /** Domain separation for Control Rod signatures; `ssh-keygen -Y sign -n` must name it. */
@@ -77,7 +81,7 @@ export function parseSkBlob(blob: Buffer): SkPublicKey | null {
     if (type === SK_ED25519) {
       const raw = r.string();
       const application = r.string().toString("utf8");
-      if (!r.done() || raw.length !== 32) return null;
+      if (!r.done() || raw.length !== 32 || !application.startsWith("ssh:")) return null;
       const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: raw.toString("base64url") }, format: "jwk" });
       return { type, blob, fingerprint: fingerprintOf(blob), application, key };
     }
@@ -85,7 +89,7 @@ export function parseSkBlob(blob: Buffer): SkPublicKey | null {
       const curve = r.string().toString("utf8");
       const point = r.string();
       const application = r.string().toString("utf8");
-      if (!r.done() || curve !== "nistp256" || point.length !== 65 || point[0] !== 0x04) return null;
+      if (!r.done() || curve !== "nistp256" || point.length !== 65 || point[0] !== 0x04 || !application.startsWith("ssh:")) return null;
       const key = createPublicKey({
         key: { kty: "EC", crv: "P-256", x: point.subarray(1, 33).toString("base64url"), y: point.subarray(33).toString("base64url") },
         format: "jwk",
@@ -132,12 +136,17 @@ export function signerBlobOf(armored: string): Buffer | null {
   }
 }
 
-/** ECDSA r and s as SSH mpints, turned into the IEEE P1363 form Node verifies. */
+/**
+ * ECDSA r and s as SSH mpints, turned into the IEEE P1363 form Node verifies. Each must be a positive
+ * mpint in its one shortest form (RFC 4251 section 5), as OpenSSH writes it: no other spelling of the
+ * same number is taken.
+ */
 function p1363(sig: Buffer): Buffer | null {
   const r = new Reader(sig);
   const fixed = (n: Buffer) => {
-    let v = n;
-    while (v.length > 32 && v[0] === 0) v = v.subarray(1);
+    if (n.length === 0 || n[0]! & 0x80) throw new Error("not positive");
+    if (n[0] === 0 && (n.length === 1 || !(n[1]! & 0x80))) throw new Error("not minimal");
+    const v = n[0] === 0 ? n.subarray(1) : n;
     if (v.length > 32) throw new Error("long");
     return Buffer.concat([Buffer.alloc(32 - v.length), v]);
   };

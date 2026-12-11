@@ -205,6 +205,9 @@ func setupPath(v, dir string) string {
 type CommitView struct {
 	Entries map[string]CommitEntry
 	Blob    func(oid string) ([]byte, error)
+	// More adds the commit's entries for these paths (files found below the top level), so a
+	// nested manifest is compared with its committed bytes. Nil when the view has everything.
+	More func(paths []string) error
 }
 
 // CommitEntry is one path in the commit.
@@ -378,6 +381,19 @@ func setupInputChanges(dir string, cv *CommitView, names []string) []string {
 	if tooMany {
 		return []string{"the checkout (too many files to compare)"}
 	}
+	if cv.More != nil {
+		var missing []string
+		for rel := range paths {
+			if _, ok := cv.Entries[rel]; !ok && strings.Contains(rel, "/") {
+				missing = append(missing, rel)
+			}
+		}
+		if len(missing) > 0 {
+			sort.Strings(missing)
+			// A failed lookup leaves them missing, so they count as changed.
+			_ = cv.More(missing)
+		}
+	}
 	var changed []string
 	for rel := range paths {
 		if !fileMatchesCommit(dir, rel, cv) {
@@ -544,6 +560,13 @@ func gitBaseline(dir, head string) SetupBaseline {
 			return nil, err
 		}
 		cv.Blob = func(oid string) ([]byte, error) { return checkoutGitRaw(dir, "cat-file", "blob", oid) }
+		cv.More = func(paths []string) error {
+			args := []string{"ls-tree", "-z", "--full-tree", head, "--"}
+			for _, p := range paths {
+				args = append(args, p)
+			}
+			return list(args...)
+		}
 		return cv, nil
 	}
 }

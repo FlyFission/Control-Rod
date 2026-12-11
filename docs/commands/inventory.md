@@ -30,8 +30,12 @@ checks the static rules and that this catalog matches the commands executed.
 | `check.recheck-override` | member | direct | Override a sticky checker fail | `work.ts` recordRecheckOverride | `POST /packages/:id/recheck-overrides` |
 | `runtime.report-status` | agent-via-daemon | none | Probe runtime | `subscriptions.ts` recordSubscriptionReport<br>`usage-limits.ts` recordUsageLimits<br>`work.ts` recordRuntimeStatus | `POST /runner/claim` |
 | `runtime.report-agent-updates` | agent-via-daemon | none | Probe runtime (agent updates) | `agent-updates.ts` recordAgentUpdates | `POST /runner/claim` |
-| `usage.pause-provider` | member | none | Pause new runs on a provider | `usage-limits.ts` pauseUsageProvider | `POST /usage/limits/providers/:id/pause` |
-| `usage.unpause-provider` | member | none | Resume a paused provider | `usage-limits.ts` unpauseUsageProvider | `DELETE /usage/limits/providers/:id/pause` |
+| `runtime.request-agent-update` | member | none | Request an agent CLI update (an administrator; runs between runs) | `agent-updates.ts` requestAgentUpdate | `POST /runtimes/agent-updates` |
+| `runtime.cancel-agent-update` | member | none | Withdraw a waiting agent CLI update | `agent-updates.ts` cancelAgentUpdate | `DELETE /runtimes/agent-updates/:id` |
+| `runtime.take-agent-update` | agent-via-daemon | none | Take a requested agent CLI update | `agent-updates.ts` takeAgentUpdate | `POST /runner/agent-updates/take` |
+| `runtime.report-agent-update-result` | agent-via-daemon | none | Report an agent CLI update's result | `agent-updates.ts` recordAgentUpdateResult | `POST /runner/agent-updates/:id/result` |
+| `usage.pause-provider` | member | none | Pause new runs on a provider (administrator) | `usage-limits.ts` pauseUsageProvider | `POST /usage/limits/providers/:id/pause` |
+| `usage.unpause-provider` | member | none | Resume a paused provider (administrator) | `usage-limits.ts` unpauseUsageProvider | `DELETE /usage/limits/providers/:id/pause` |
 | `setup.record` | member | none | Record agent setup (seats and check-in) | `setup.ts` recordSeat<br>`setup.ts` recordSetup | `PUT /setup/seats/:runtime`, `PUT /setup` |
 | `capture.from-issue` | member | none | Bring in a GitHub issue as an unclassified card | `issues.ts` importIssue | `POST /captures/from-issue` |
 | `package.land-undo` | member | none | Take accepted work that landed in a local repository back out with a new commit | `work.ts` undoLanded | `POST /packages/:id/undo-landing` |

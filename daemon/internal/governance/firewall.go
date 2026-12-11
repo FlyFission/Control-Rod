@@ -290,7 +290,7 @@ func matchFirewallRules(rawPath string) []FirewallFinding {
 			"Modifies CLAUDE.md standing agent instructions loaded automatically by Claude runtimes.",
 			"Hold change for explicit human Tier 2 approval and review diff outside automated agent execution.",
 		)
-	case "agents.md", "agents.override.md":
+	case "agents.md", "agents.override.md", "agent.md":
 		add(
 			"standing-instruction-agents-md",
 			"high",
@@ -306,7 +306,7 @@ func matchFirewallRules(rawPath string) []FirewallFinding {
 			"Modifies GEMINI.md standing instruction file loaded by Gemini agent runtimes.",
 			"Hold change for explicit human Tier 2 review before merging.",
 		)
-	case ".mcp.json", "mcp.json":
+	case ".mcp.json", "mcp.json", "opencode.json", "opencode.jsonc":
 		add(
 			"mcp-server-config",
 			"critical",
@@ -393,7 +393,23 @@ func matchFirewallRules(rawPath string) []FirewallFinding {
 				"Modifies files under .gemini/ (Gemini CLI settings, hooks, or memory).",
 				"Block automated mutation of .gemini/ directories; require signed human Tier 2 review.",
 			)
-		case ".agents", ".agent":
+		case ".grok", ".opencode", ".continue":
+			add(
+				"agent-config-cli-dir",
+				"critical",
+				[]string{"CR-MEM-01", "CR-MEM-02"},
+				"Modifies files under "+seg+"/ (agent CLI settings, rules, hooks or MCP config) that Control Rod's own runtimes load.",
+				"Block automated mutation of agent CLI config directories; require signed human Tier 2 review.",
+			)
+		case "hooks":
+			add(
+				"agent-hooks-dir",
+				"high",
+				[]string{"CR-MEM-01"},
+				"Modifies a hooks/ directory, whose scripts agent runtimes (Antigravity among them) run outside their sandbox.",
+				"Hold hook changes for explicit human review before merge.",
+			)
+		case ".agents", ".agent", "_agents", "_agent":
 			add(
 				"agent-memory-file",
 				"high",
@@ -413,7 +429,7 @@ func matchFirewallRules(rawPath string) []FirewallFinding {
 						"Hold workflow changes for CODEOWNERS / Tier 2 human approval.",
 					)
 				}
-				if next == "copilot-instructions.md" || next == "instructions" {
+				if next == "copilot-instructions.md" || next == "instructions" || next == "prompts" || next == "agents" || next == "chatmodes" {
 					add(
 						"copilot-instructions",
 						"high",

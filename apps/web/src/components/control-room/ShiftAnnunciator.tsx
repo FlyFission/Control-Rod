@@ -6,6 +6,7 @@ import {
   allReservesDepleted,
   councilReadiness,
 } from "../../lib/usage-limits.js";
+import { useLiveStatus } from "../../lib/live.js";
 import { countSeats, deriveSeats, fuelTileWords, seatsVital, shiftWords } from "../../lib/seats.js";
 
 export interface ShiftAnnunciatorProps {
@@ -42,6 +43,8 @@ export function ShiftAnnunciator({
   const seatWords = shiftWords(seats);
   const readiness = councilReadiness(reporting, now, { pausedIds, localInference: localInf });
 
+  // With the live stream or the API down, counts are what was last read, never the present.
+  const down = useLiveStatus().status === "unknown" || summaryError;
   const waiting = summary?.waiting_on_you;
   const activeRuns = summary?.active_runs;
   const heldCards = summary?.held_cards ?? 0;
@@ -52,6 +55,9 @@ export function ShiftAnnunciator({
   if (scramActive) {
     headline = summary?.scram.drill ? "SCRAM drill in force — runs held" : "SCRAM in force — plant stopped";
     tone = summary?.scram.drill ? "needs" : "stuck";
+  } else if (down) {
+    headline = "Not live. These are the last numbers read.";
+    tone = "needs";
   } else if (depleted) {
     headline = "All reserves depleted";
     tone = "stuck";
@@ -99,8 +105,8 @@ export function ShiftAnnunciator({
     {
       id: "hold",
       label: "HOLD",
-      state: heldCards > 0 ? "needs" : "off",
-      detail: heldCards > 0 ? `${heldCards} held` : "Clear",
+      state: down ? "off" : heldCards > 0 ? "needs" : "off",
+      detail: down ? "Unknown" : heldCards > 0 ? `${heldCards} held` : "Clear",
     },
     {
       id: "gen",
@@ -111,8 +117,8 @@ export function ShiftAnnunciator({
     {
       id: "runs",
       label: "RUNS",
-      state: activeRuns !== undefined && activeRuns > 0 ? "live" : "off",
-      detail: activeRuns !== undefined && activeRuns > 0 ? `${activeRuns} active` : "Idle",
+      state: !down && activeRuns !== undefined && activeRuns > 0 ? "live" : "off",
+      detail: down ? "Unknown" : activeRuns !== undefined && activeRuns > 0 ? `${activeRuns} active` : "Idle",
     },
   ];
 
@@ -136,9 +142,11 @@ export function ShiftAnnunciator({
         <dl className="cr-vitals">
           <div className="cr-vital">
             <dt>Active runs</dt>
-            <dd className="mono">{activeRuns === undefined ? "—" : activeRuns}</dd>
+            <dd className="mono">{activeRuns === undefined || down ? "—" : activeRuns}</dd>
             <dd className="cr-vital-sub muted small">
-              {heldCards > 0 ? `${heldCards} held on queue` : "Queue clear"}
+              {down
+                ? activeRuns === undefined ? "Not live" : `Not live. Last known: ${activeRuns}`
+                : heldCards > 0 ? `${heldCards} held on queue` : "Queue clear"}
             </dd>
           </div>
 

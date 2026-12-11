@@ -51,6 +51,19 @@ describe("the command-line token", () => {
     }
   });
 
+  it("stops when the owner is suspended, and never acts as the next member in their place", async () => {
+    await h.admin.query("insert into members (body, created_at) select body || '{\"id\": \"M-NEXT\", \"user_name\": \"next\", \"status\": \"active\"}'::jsonb, now() from members order by created_at limit 1");
+    await h.admin.query("update members set body = jsonb_set(body, '{status}', '\"suspended\"') where user_name <> 'next' and created_at = (select min(created_at) from members)");
+    try {
+      const r = await h.app.inject({ method: "GET", url: "/captures", headers: cli });
+      expect(r.statusCode, r.body).toBe(401);
+    } finally {
+      await h.admin.query("update members set body = jsonb_set(body, '{status}', '\"active\"') where created_at = (select min(created_at) from members)");
+      await h.admin.query("update members set body = jsonb_set(body, '{status}', '\"suspended\"') where user_name = 'next'");
+    }
+    expect((await h.app.inject({ method: "GET", url: "/captures", headers: cli })).statusCode).toBe(200);
+  });
+
   it("is refused when wrong, and the daemon's token never acts for a person", async () => {
     const wrong = await h.app.inject({ method: "POST", url: "/captures", headers: { authorization: "Bearer nope" }, payload: { text: "x" } });
     expect(wrong.statusCode).toBe(403);

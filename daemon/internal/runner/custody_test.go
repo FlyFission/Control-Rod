@@ -213,7 +213,13 @@ func TestARunTheControlPlaneNoLongerHoldsIsEnded(t *testing.T) {
 	api.gone["run-gone"] = true
 	var logs bytes.Buffer
 	start := time.Now()
-	runUntil(t, custodyDaemon(t, srv, t.TempDir(), &logs), api, 1)
+	d := custodyDaemon(t, srv, t.TempDir(), &logs)
+	// The run must end because the first log answer says the run is gone, not because its own
+	// lease ran out first. The shared 60 ms heartbeat gives a lease of 180 ms from the claim, which
+	// a slow -race runner can spend before that first answer arrives (CI, PR 429). A one-second
+	// heartbeat keeps the log cadence (LogInterval, 20 ms) and leaves the lease out of the race.
+	d.cfg.Heartbeat = time.Second
+	runUntil(t, d, api, 1)
 	if time.Since(start) > 10*time.Second {
 		t.Fatal("the agent kept running after the control plane let go of the run")
 	}

@@ -27,17 +27,54 @@ func hostEnv() agentupdate.Env {
 		Version: func(ctx context.Context, path string) (string, error) {
 			c, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			out, err := exec.CommandContext(c, path, "--version").Output()
+			cmd := exec.CommandContext(c, path, "--version")
+			// A child that keeps the output pipe open cannot hold the caller past the timeout.
+			cmd.WaitDelay = 2 * time.Second
+			out, err := cmd.Output()
 			return string(out), err
 		},
 		Latest: agentupdate.RegistryLatest(&http.Client{Timeout: 5 * time.Second}, os.Getenv("CONTROLROD_NPM_REGISTRY")),
 		NpmRoot: func(ctx context.Context) (string, error) {
 			c, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			out, err := exec.CommandContext(c, "npm", "root", "--global").Output()
+			cmd := exec.CommandContext(c, "npm", "root", "--global")
+			cmd.WaitDelay = 2 * time.Second
+			out, err := cmd.Output()
 			return strings.TrimSpace(string(out)), err
 		},
 	}
+}
+
+// execUpdater runs an updater with no input (one that asks a question reads end of file and
+// stops) and keeps the last 16 KiB of what it printed. The updater runs in its own process group:
+// when it is stopped, every process it started is stopped too and confirmed gone before claims
+// resume.
+func execUpdater(ctx context.Context, argv []string) (string, error) {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdin = nil
+	out := &tailBuffer{max: 16 << 10}
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.WaitDelay = 5 * time.Second
+	ownGroup(cmd)
+	err := cmd.Run()
+	if ctx.Err() != nil && !endGroup(cmd) {
+		return string(out.b), fmt.Errorf("processes the updater started would not stop: %w", err)
+	}
+	return string(out.b), err
+}
+
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	b   []byte
+	max int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if len(t.b) > t.max {
+		t.b = append([]byte(nil), t.b[len(t.b)-t.max:]...)
+	}
+	return len(p), nil
 }
 
 // updateCheckOff reports whether the person turned the startup check off.
@@ -180,12 +217,10 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 		if s.Agent.ID == "claude" || s.Agent.ID == "codex" {
 			fmt.Fprintln(w, "  If this runtime is pinned, runs keep refusing the new build until an administrator pins it.")
 		}
-		if s.Command == nil && s.SelfUpdate != nil {
-			fmt.Fprintln(w, "  the agent's own updater chose the version; run controlrod agents to see what is installed now.")
+		if s.Command == nil {
+			fmt.Fprintln(w, "  the updater chose the version; run controlrod agents to see what is installed now.")
 		}
-		if s.Agent.ID == "codex" {
-			fmt.Fprintln(w, "  Then run controlrod doctor: a newer Codex can turn on features Control Rod has not qualified, and Codex is not offered for work until it has.")
-		}
+		fmt.Fprintln(w, "  Control Rod notices the new build and checks it again before its next run.")
 	}
 	if failed > 0 {
 		return 1
@@ -193,13 +228,8 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 	return 0
 }
 
-// commandOf is the command an update would run: npm's, or the agent's own updater; nil for neither.
-func commandOf(s agentupdate.Status) []string {
-	if s.Command != nil {
-		return s.Command
-	}
-	return s.SelfUpdate
-}
+// commandOf is the command an update would run: npm's, Homebrew's or the agent's own updater; nil for none.
+func commandOf(s agentupdate.Status) []string { return s.Updater() }
 
 func confirm(w io.Writer, r *bufio.Reader, prompt string) bool {
 	fmt.Fprint(w, prompt)

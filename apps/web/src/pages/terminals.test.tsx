@@ -29,7 +29,7 @@ describe("Terminals", () => {
     expect(first!.textContent).toContain("Controller patch");
     expect(first!.textContent).toContain("cr-controller-patch");
     expect(first!.textContent).toMatch(/Running, started 4m ago/);
-    expect(within(first!).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/packages/WP-1/terminal");
+    expect(within(first!).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/terminals/work?a=WP-1");
     expect(second!.textContent).toContain("Ended, exit 1");
     expect(within(second!).queryByRole("button", { name: "End" })).toBeNull();
   });
@@ -52,6 +52,17 @@ describe("Terminals", () => {
     expect(screen.getByRole("listitem").textContent).toContain("Ended");
   });
 
+  it("offers Try again when the list cannot be read, and shows the list once it can", async () => {
+    let up = false;
+    server.use(http.get("*/terminals", () => (up ? HttpResponse.json([row({})]) : new HttpResponse(null, { status: 500 }))));
+    await renderPage(<Terminals />);
+    expect(await screen.findByText(/could not be read\. Control Rod may not be running/)).toBeTruthy();
+    up = true;
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("1 running.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("says when nothing is open", async () => {
     server.use(http.get("*/terminals", () => HttpResponse.json([])));
     await renderPage(<Terminals />);
@@ -67,7 +78,7 @@ describe("Terminals", () => {
     await renderPage(<Terminals />);
     const item = within(await screen.findByRole("list", { name: "Your terminals" })).getByRole("listitem");
     expect(item.textContent).toContain("app");
-    expect(within(item).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/terminals/repo?path=%2Fwork%2Frepos%2Fapp");
+    expect(within(item).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/terminals/work?a=repo%3A%2Fwork%2Frepos%2Fapp");
     await userEvent.click(screen.getByRole("button", { name: "Open a shell" }));
     const pick = screen.getByRole("group", { name: "Open a shell in a repository" });
     expect((await within(pick).findByRole("button", { name: /site/ })).getAttribute("title")).toBe("/work/repos/site");

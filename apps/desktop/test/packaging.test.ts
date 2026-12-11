@@ -21,6 +21,8 @@ describe("desktop packaging config", () => {
     // One arch per build: the staged daemon and PostgreSQL binaries are the host's.
     expect(macTargets).toEqual([{ target: "dmg", arch: [process.arch === "x64" ? "x64" : "arm64"] }]);
     expect(config.publish).toBeNull();
+    // Fuses: no inspector on the shipped binary and app code only from app.asar; runAsNode stays for the launcher.
+    expect(config.electronFuses).toMatchObject({ runAsNode: true, enableNodeCliInspectArguments: false, onlyLoadAppFromAsar: true });
     // Windows: a per-user NSIS installer for x64, no administrator prompt, work kept on uninstall.
     expect(config.win?.target).toEqual([{ target: "nsis", arch: ["x64"] }]);
     expect(config.nsis).toMatchObject({ oneClick: false, perMachine: false, deleteAppDataOnUninstall: false });

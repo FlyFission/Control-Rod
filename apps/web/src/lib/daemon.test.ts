@@ -17,6 +17,11 @@ describe("daemonPresence", () => {
   it("says the daemon went silent when it stops reporting with a free slot", () => {
     expect(daemonPresence({ reported_at: at(SILENT_AFTER_MS + 1000), runtimes: ready }, 1, now).state).toBe("silent");
   });
+  it("does not call a daemon silent while it runs an agent update", () => {
+    const report = { reported_at: at(SILENT_AFTER_MS + 60_000), runtimes: ready, agent_update_request: { state: "running" } };
+    expect(daemonPresence(report, 0, now).state).toBe("ok");
+    expect(daemonPresence({ ...report, agent_update_request: { state: "done" } }, 0, now).state).toBe("silent");
+  });
   it("does not cry wolf while every slot is busy", () => {
     expect(daemonPresence({ reported_at: at(SILENT_AFTER_MS + 1000), runtimes: ready }, 3, now).state).toBe("ok");
   });

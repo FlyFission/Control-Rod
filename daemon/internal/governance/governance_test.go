@@ -356,6 +356,33 @@ func TestFlightRecorderTamperAndTruncationDetection(t *testing.T) {
 		t.Fatal("VerifyChain should fail when seq does not start at 1")
 	}
 
+	// Case E: the log's head file catches lines cut from the end, an emptied log and a deleted log.
+	if ver, err := VerifyChain(logPath); err != nil || !ver.Anchored {
+		t.Fatalf("the intact log should verify against its head file: %+v %v", ver, err)
+	}
+	cut := strings.Join(lines[:2], "\n") + "\n"
+	if err := os.WriteFile(logPath, []byte(cut), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ver, err := VerifyChain(logPath); err == nil || ver.Valid {
+		t.Fatal("VerifyChain should fail when the last line was cut")
+	}
+	if err := os.WriteFile(logPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ver, err := VerifyChain(logPath); err == nil || ver.Valid {
+		t.Fatal("VerifyChain should fail on an emptied log")
+	}
+	if _, err := OpenFlightRecorder(FlightRecorderConfig{Path: logPath}); err == nil {
+		t.Fatal("OpenFlightRecorder should refuse to restart an emptied log")
+	}
+	if err := os.Remove(logPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenFlightRecorder(FlightRecorderConfig{Path: logPath}); err == nil {
+		t.Fatal("OpenFlightRecorder should refuse a deleted log whose head file records entries")
+	}
+
 	// Reopening a tampered chain must fail closed.
 	if _, err := OpenFlightRecorder(FlightRecorderConfig{Path: tamperedPath}); err == nil {
 		t.Fatal("OpenFlightRecorder should refuse to resume a tampered chain")
@@ -522,6 +549,18 @@ func TestInstructionFirewallPathsAndDiffs(t *testing.T) {
 		".gemini/settings.json",
 		"memory/session-notes.md",
 		"../CLAUDE.md",
+		// Paths Control Rod's own runtimes and common agents load (security audit AI-004).
+		".grok/settings.json",
+		".continue/rules/r.md",
+		".opencode/plugin/x.ts",
+		"opencode.json",
+		"_agents/rules.md",
+		"_agent/hooks.json",
+		"tools/hooks/pre.sh",
+		"AGENT.md",
+		".github/prompts/review.prompt.md",
+		".github/agents/reviewer.md",
+		".github/chatmodes/fast.chatmode.md",
 	}
 	rep := CheckInstructionFirewall(protectedPaths)
 	if !rep.Held {
@@ -1322,5 +1361,43 @@ func TestAuditRollupFailureStaleAndHeldStates(t *testing.T) {
 	}
 	if byID["CR-SEP-03"].LiveBadge != BadgeFailed {
 		t.Fatalf("expected grounded high blocker to fail CR-SEP-03, got %s", byID["CR-SEP-03"].LiveBadge)
+	}
+}
+
+// A verify that runs while another writer appends must not report a healthy log as cut.
+func TestFlightRecorderVerifyDuringAppends(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "flight.jsonl")
+	fr, err := OpenFlightRecorder(FlightRecorderConfig{Path: logPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fr.Append(FlightEvent{SessionID: "s", Actor: "a", Runtime: "claude", Kind: EventSessionStart, Detail: map[string]any{"n": 0}}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		for i := 1; i < 200; i++ {
+			if _, err := fr.Append(FlightEvent{SessionID: "s", Actor: "a", Runtime: "claude", Kind: EventSessionStart, Detail: map[string]any{"n": i}}); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ver, err := VerifyChain(logPath); err != nil || !ver.Anchored {
+				t.Fatalf("final verify: %+v %v", ver, err)
+			}
+			return
+		default:
+		}
+		if ver, err := VerifyChain(logPath); err != nil {
+			t.Fatalf("verify during appends reported %q", ver.FailureReason)
+		}
 	}
 }

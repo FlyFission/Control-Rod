@@ -297,7 +297,7 @@
 }
 .sign-readout {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-columns: auto auto minmax(14ch, 1fr);
   gap: 4px 28px;
   margin: 0;
 }
@@ -312,6 +312,14 @@
   font-weight: 500;
   color: var(--plant-core-glow);
   overflow-wrap: anywhere;
+}
+/* The short digest stays on one line (the full one is printed below); it must never wrap per character. */
+.sign-readout-cell.sign-readout-digest dd {
+  min-width: 14ch;
+  overflow: hidden;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sign-readout-full {
   margin: 8px 0 0;

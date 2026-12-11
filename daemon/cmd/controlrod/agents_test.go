@@ -184,15 +184,15 @@ func TestUpdateRunsTheAgentsOwnUpdaterAfterYes(t *testing.T) {
 		if code != 0 || len(r.ran) != 1 || r.ran[0] != want || rechecked != 1 || !strings.Contains(s, "will run: "+want) {
 			t.Fatalf("%s: code %d, ran %v, rechecked %d:\n%s", id, code, r.ran, rechecked, s)
 		}
-		if !strings.Contains(s, "the agent's own updater chose the version; run controlrod agents to see what is installed now.") {
+		if !strings.Contains(s, "the updater chose the version; run controlrod agents to see what is installed now.") {
 			t.Errorf("%s: version line missing:\n%s", id, s)
 		}
 		if !strings.Contains(s, "pinned") {
 			t.Errorf("%s: pinned-runtime line missing:\n%s", id, s)
 		}
-		doctor := strings.Contains(s, "Then run controlrod doctor: a newer Codex can turn on features Control Rod has not qualified, and Codex is not offered for work until it has.")
-		if doctor != (id == "codex") {
-			t.Errorf("%s: doctor line = %v:\n%s", id, doctor, s)
+		// Newer agents are trusted (switches, not refusal): no doctor step and no "not offered" line.
+		if strings.Contains(s, "doctor") || strings.Contains(s, "not offered") || !strings.Contains(s, "checks it again before its next run") {
+			t.Errorf("%s: after-update line:\n%s", id, s)
 		}
 	}
 }

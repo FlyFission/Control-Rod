@@ -1,4 +1,6 @@
-# Folders or repos: spec v1
+# Folders or repos: spec v2
+
+v2 folds in the first blind review (independent Claude, 6/10): bare-repo binding, tidy, upgrade replay, kind switches with open cards, history leak on push, nested repos, symlinks, locks, merge-tree, PR order.
 
 Goal: a person can point a project at a plain folder on their computer or at a GitHub repository, and every card (plan, build, blind check, accept) works for both. Moving later from folder to GitHub is one press and keeps the project and its cards.
 
@@ -33,63 +35,69 @@ Read against main 6a06e51.
 
 | Kind | Detected when | Accept lands as | Card line after accept |
 |---|---|---|---|
-| Folder | no `.git` | changes applied in the folder, recorded in Control Rod's history for that folder | "Applied to your folder · Undo" |
+| Folder | no `.git` | changed files written into the folder, recorded in Control Rod's history for that folder | "Applied to your folder · Undo" |
 | Git repo (local) | `.git`, no GitHub `origin` | one commit on the branch the folder has checked out | "Committed to `main` · Undo" |
 | GitHub | `origin` on github.com, cloned or not | draft pull request (unchanged) | unchanged |
 
-The kind is read from the folder each time (no stored flag to drift). A project's `repo` stays the folder name, so the project and its cards follow the folder when its kind changes.
+The kind is read from the folder when a card starts and stored on the card's checkout (`checkout.kind`), so an open card always lands the way it started. The project keeps its id, `repo` name and root whatever the kind, so it and its cards follow the folder.
+
+### Landing in place (local git repos first, folders reuse it)
+
+New `landAccepted` beside `publishAccepted`, chosen by the card's `checkout.kind`. Same claim, lane barrier and digest check.
+
+1. **Build the reviewed commit exactly as the PR path does**: bound commit plus accepted patch in a scratch index, fixed identity, accept time (shared helper pulled out of `publishCheckout`). Call it C. C is exactly what the checker saw.
+2. Read where the target is now: H = the folder's branch head (git) or a fresh snapshot S (folder). Refuse with a plain line if the repo is detached or mid-merge/rebase.
+3. If H is the bound commit, the result is C itself. Otherwise `git merge-tree --write-tree H C` (git 2.38+, checked at start with a plain line if older). Clean → a merge commit M (parents H, C, message "Land <card title>"); the card line says "Merged with changes made since the card started". Conflict → nothing changes; line: "The same lines changed in your folder since this card started. Nothing was applied." The one button, **Save as a copy**, writes the card's changed files to `<folder>/.controlrod-conflicts/<card>/` (excluded from snapshots).
+4. Move the target:
+   - git repo: `git merge --ff-only <C or M>` in the person's repo, with their own config and filters (it is their merge, like Vibe Kanban's local merge). Git refuses when a touched file has unsaved edits; that refusal becomes the conflict line.
+   - folder: temp index from S, `update-index --refresh` against the folder, then `read-tree -m -u S <new>` with that temp index, so only touched files are written and any touched file edited since S is refused. Then `update-ref <branch> <new> S` (compare-and-swap).
+5. Every landing and snapshot for one folder holds a per-folder lock file under the history repo (or `.git/controlrod-land.lock`), created with O_EXCL, so two API processes cannot interleave. No shared index anywhere: each operation uses its own temp index.
+6. Record `package.landed` (final outcome, with commit, branch or "folder", files, and whether it merged). `PR_FINAL` gains `landed`. `resumePublishing` only lands cards whose checkout has `kind` set, so cards accepted before this ships are never landed after an upgrade.
+7. **Undo**: `git merge-tree --write-tree --merge-base <landed> <current> <landed^1>` (a revert), same move step, recorded as `package.land-undone`. Conflict → same plain line, nothing changes.
+8. Lanes above internal: not landed on their own (as today for PRs); the card offers **Apply to folder** as the owner's press.
+9. Tidy: `finishedWith` treats landed (and undone) as finished, so the card's copy can be removed.
 
 ### Plain folders: Control Rod keeps the history beside the folder
 
-- History repo: a bare repo at `<root>/.worktrees/.history/<name>.git` (inside the Repo folder, next to the card worktrees that already live in `<root>/.worktrees`). `.history` cannot clash with a repo name: names starting with `.` are never listed.
-- **Snapshot** (before each card, and before each apply): `git add -A` and `commit` with `GIT_DIR=<history>`, `GIT_WORK_TREE=<folder>`, a private index inside the history repo, fixed identity "Control Rod", our scratch-repo config hygiene (no user/system config, no hooks). Never set `core.worktree` in the history repo's config: linked worktrees share that config, so the card copy would resolve to the person's folder.
-- Default excludes written to `<history>/info/exclude`: `.DS_Store`, `Thumbs.db`, `desktop.ini`, `~$*`, `*.tmp`, `.~lock.*`, `node_modules/`, any nested `.git`. The folder's own `.gitignore` is honored if present.
-- **Size guard**: refuse before the first snapshot above 20,000 files or 2 GB tracked, with a plain line ("This folder is too big for a card copy: 34,000 files. Pick a smaller folder inside it."). Each card gets a full copy, so this protects disk.
-- **Card copy**: `git worktree add` from the history repo at the snapshot commit, same place and naming as repos (`<root>/.worktrees/<name>/<slug>`). `bindCheckout` accepts a common dir of either `<root>/<name>/.git` or `<root>/.worktrees/.history/<name>.git`, nothing else. Daemon checks are unchanged and already hold (admin dirs inside root, outside the checkout).
-- Tidy: repo path comes from the common dir as given (bare history repo), not `dirname`.
-
-### Landing in place (folders and local git repos)
-
-New `landAccepted` beside `publishAccepted`; same claim, lane gate, digest check and "exactly what was accepted" rule. Chosen by kind: GitHub → existing publisher; otherwise → land.
-
-1. Take a fresh snapshot (folder) or read `HEAD` and branch (git repo). Refuse if the git repo is detached or mid-merge/rebase.
-2. In a private index, `git apply --3way --cached` the accepted patch onto that commit. Conflict → nothing changes; card says "Your folder changed in the same places since this card started. Nothing was applied." with **Apply anyway as a copy** (writes the changed files to `<folder>/.controlrod-conflicts/<card>/`) as the only button.
-3. `commit-tree` on top (fixed identity, card title as message, "Accepted in Control Rod.").
-4. Move the folder to it:
-   - git repo: `git merge --ff-only <commit>` in the folder. Git itself refuses if a touched file has local edits; that refusal becomes the conflict line above.
-   - folder: `git read-tree -m -u <old> <new>` with the history index and `GIT_WORK_TREE=<folder>`, which writes only touched files and refuses if any of them changed since the snapshot.
-5. Record `package.landed` (commit, branch or "folder", files). Card shows the line from the table.
-6. **Undo**: same steps with the reverse patch (`git revert --no-commit` equivalent via `diff <new> <old>`), recorded as `package.land-undone`. Offered while no later landing touches the same files; otherwise the line explains.
-
-Autonomy: on routine lanes this runs on accept with no press, exactly like the PR today. Lanes above internal stay held for a press ("Apply to folder"), matching the PR lane rule.
+- History repo: bare repo at `<root>/.worktrees/.history/<name>.git`, next to the card copies that already live in `<root>/.worktrees`. `.history` cannot clash with a project name (names starting with `.` are never listed). Never set `core.worktree` in it (linked worktrees share the config).
+- `isDangerousLocalGitConfig` keeps refusing `core.bare=true` everywhere except a common dir that is exactly the history path for that root and name. `removeWorktreeSafely` and `bindCheckout` take that same exact path as the only other allowed common dir; `materializeCheckout` returns `repo_path` = history path for folders so cleanup works.
+- **Snapshot** (card start, and each landing): temp index, `GIT_DIR=<history>`, `GIT_WORK_TREE=<folder>`, scratch-repo config hygiene (no user/system config, no hooks), `add -A`, commit with fixed identity, compare-and-swap ref update, 120 s timeout.
+- **Refused, with the first offending path in plain words** (checked every snapshot, not only the first): a symbolic link anywhere in the folder; a nested git repo (`.git` below the top); more than 10,000 files or 1 GB tracked ("Each card gets its own copy of the folder, so pick a smaller folder inside it."). Default excludes in `<history>/info/exclude`: `.DS_Store`, `Thumbs.db`, `desktop.ini`, `~$*`, `*.tmp`, `.~lock.*#`, `node_modules/`, `.controlrod-conflicts/`. The folder's own `.gitignore` is honored.
+- Landing into a folder refuses a patch that adds a symbolic link or a nested `.git`.
+- `git gc --auto` on the history repo after each landing.
+- **Card copy**: `git worktree add` from the history repo at the snapshot commit, same place and naming as repos. Daemon checks are unchanged and hold (verified: a worktree from a bare repo has `is-bare-repository=false`, the right toplevel, commondir inside root). A daemon test for this lives under `daemon/internal/runner/` and so needs Ben's signature.
 
 ### GitHub without a clone
 
-- Quick add chip gets a third group, **On GitHub**, from `gh repo list` (already in `listGithubRepos`), hiding ones already cloned in a Repo folder. If gh is missing or signed out: one muted line with the existing plain reason and a Setup link.
-- Picking one: first task makes the project (same one press) and `ensureBaseClone` clones into the first available Repo folder. Chip line while cloning: "Getting owner/name onto this computer…".
+- Quick add chip gets a group **On GitHub** from `listGithubRepos`, minus ones already cloned in a Repo folder. If gh is missing or signed out: one muted line with the existing plain reason and a Setup link.
+- New submit path: `POST /prompt` accepts `github: "owner/name"` instead of `repo_path`. The first task makes the project (same one press), then the server starts the clone into the first available Repo folder in the background and returns the card at once; the card's line reads "Getting owner/name onto this computer" until the clone lands, then the card starts as usual. A failed clone puts the plain reason on the card with **Try again**.
 
 ### Switching without losing cards
 
-Project ⋯ menu, under one item **Where work lands**:
-- Folder → **Track with Git**: `git init` in the folder, fetch the history repo's branch, set `main` to it, `read-tree` so status is clean. Folder history carries over. Refused while a card is running in it.
-- Folder or local git → **Put on GitHub**: (does Track with Git first if needed) `gh repo create <name> --private --source <folder> --remote origin --push`. Private by default; public only behind Advanced.
-- The project keeps its id, `repo` name and root, so `boundProjects` still finds it and every card stays. From the next accept on, the kind decides the landing.
+Project ⋯ menu, one item **Where work lands**, offered only while no card in the project is open (every card accepted and landed, or closed); otherwise the item says which card to finish first. That removes every open-card mismatch.
+- Folder or local git → **Put on GitHub**: secret gate (`secretInChange`) over the current files, then if needed `git init` with **one** commit of the current files (folder history is never pushed; it stays in the history repo for Undo of older cards), then `gh repo create <name> --private --source <folder> --remote origin --push`. Private by default; public behind Advanced.
+- "Track with Git" alone is left out of v1 (a person who wants git without GitHub runs `git init`; the next card starts as a local git repo).
 
 ### Words (calm, one status line)
 
-- First-run step 2: "Pick where work lands" / "A folder on this computer or a GitHub repository. You can move a folder to GitHub later."
-- Chip heading stays "Where new tasks run"; groups: Set up · Folders and repos · On GitHub. Each row shows a small kind word (Folder, Git, GitHub).
-- "Add a folder…" row at the bottom: typed or chosen path; if its parent is not a Repo folder, the same one press adds the parent.
+- First-run step 2: "Pick where work lands" / "A folder on this computer or a GitHub repository. A folder can move to GitHub later."
+- Chip heading "Where new tasks run"; groups Set up · On this computer · On GitHub; each row has a small kind word (Folder, Git, GitHub).
+- "Add a folder…" row: typed path; if its parent is not a Repo folder, the press is the existing Repo-folder press and says so plainly: "This lets Control Rod set up any folder inside Documents."
+
+## Guarantee, stated plainly
+
+A pull request still holds exactly the checked commit. A landing holds the checked commit too; when the folder moved on since the card started it is merged on top, the card says so, and a conflict changes nothing.
 
 ## PRs (smallest set, in order)
 
-1. **Words + GitHub without a clone** (no protected code): chip groups, On GitHub list, clone on first task, "Add a folder…" row (git repos only until PR 2), first-run wording. Tests: chip groups, clone path with a fake gh.
-2. **Plain folders** (checkout binding: needs Ben's recorded yes): history repo, snapshot, size guard, excludes, card copy from history, `bindCheckout` second allowed common dir, tidy fix, chip lists folders. Tests: snapshot/exclude/size guard, binding refuses any other common dir, daemon `validateCheckout` test with a history-repo worktree (test only, no daemon code change).
-3. **Land in place + Undo** for folders and local git repos: `landAccepted`, conflict line and copy, card lines, events, lane hold. Tests: ff path, dirty-file refusal, folder read-tree refusal, undo, lane hold, exact-accepted-digest rule.
-4. **Switching**: Track with Git, Put on GitHub, ⋯ menu item. Tests: history carried over, cards still in project, refused while running.
+1. **Words**: first-run step, chip groups and kind words. No behavior change.
+2. **GitHub without a clone**: On GitHub group, `github` submit path, background clone with card line and Try again.
+3. **Land local git repos + Undo** (changes what happens on its own after accept: needs Ben's recorded yes): shared commit builder, `landAccepted`, merge-tree, ff-only, lock, `landed` final, upgrade cutoff via `checkout.kind`, Save as a copy, Apply to folder press for higher lanes, tidy finished case.
+4. **Plain folders** (checkout binding: needs Ben's recorded yes): history repo, snapshot rules, exact bare exception, bind/remove/materialize, daemon test, folder landing via read-tree, chip lists folders, Add a folder row.
+5. **Put on GitHub**: ⋯ menu item, secret gate, one-commit init, gh repo create.
 
 Each PR: self-review, class-level tests, at most two Codex rounds.
 
-## Out of scope
+## Out of scope for now
 
-Windows-native paths; syncing a folder from cloud drives; non-GitHub hosts (GitLab etc. land as "Git repo (local)" plus a normal `git push` by the person).
+Windows-native paths; warning when a Repo folder sits in a cloud-synced folder (later, small); non-GitHub hosts (they land as local git; the person pushes); "Track with Git" as its own step.

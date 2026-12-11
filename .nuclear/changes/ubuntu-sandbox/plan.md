@@ -1,6 +1,6 @@
-# Ship Control Rod on Ubuntu: spec and plan v2
+# Ship Control Rod on Ubuntu: spec and plan v3 (final after two review rounds)
 
-2026-12-11. Main at 7e14fcf. v1 was reviewed blind by Codex (4/10) and an independent Claude (6/10); triage in the PR thread. The reviewers' central question was then measured on stock Ubuntu 24.04 and 26.04 (draft PR #421). This version is built on those measurements.
+2026-12-11. Main at 7e14fcf. Reviews: v1 Codex 4/10, independent Claude 6/10; v2 Codex 6/10, independent Claude 6/10 (two rounds each, the cap). v3 takes every round-2 finding below; section 8 lists them. Measurements: draft PR #421.
 
 ## 1. Goal and promise
 
@@ -23,7 +23,7 @@ Restriction forced on (`kernel.apparmor_restrict_unprivileged_userns=1`), progra
 
 What this means:
 - **24.04:** no machine-wide change is needed. Anything the app starts can sandbox. The manual AppArmor step is needed only when someone runs the engine from a terminal outside the app.
-- **26.04:** single sandboxes work everywhere. The one break is a sandbox inside a sandbox, which Control Rod does in one place today: a Codex checker runs inside the daemon's checker mount, and Codex starts its own bwrap inside it (`docs/daemon.md`, checker mount paragraph). No test covered this. It would fail every Codex check on 26.04.
+- **26.04:** single sandboxes work everywhere. The one break is a sandbox inside a sandbox, which Control Rod does in one place today: every checker (Codex and Claude Code alike) runs inside the daemon's checker mount, and each CLI starts its own bwrap inside it for the commands it runs (`checker.go:1548`, `sandbox.go:351`). No test covered this. On 26.04 every check that runs a command would fail.
 - WSL2 has no such restriction, so WSL alone would have hidden both facts.
 
 ## 3. Design
@@ -32,10 +32,13 @@ What this means:
 
 1. **The .deb keeps electron-builder's stock install and remove scripts unchanged.** No custom postinst, no AppArmor file of ours, no probe as root.
 2. **Dependencies:** add `bubblewrap` and `socat` to the stock `Depends` list (append, never replace; electron-builder replaces the default list when `depends` is set, so the config spreads the default list and a test asserts the built package's fields with `dpkg-deb -f`).
-3. **26.04 nesting fix, in the daemon:** when the daemon builds the checker mount (`checker_mount_linux.go:34`) and the Grok/OpenCode process fence (`grok_fence_linux.go:51`), it uses a private copy of the system's bwrap instead of `/usr/bin/bwrap`: copied once into its existing per-user stage folder (`/tmp/controlrod-runtimes-<uid>`, mode 0700, already read-only inside every sandbox), hashed and run by descriptor the same way staged agent CLIs are. The copy is the same program; only the path differs, so Ubuntu's `bwrap` profile does not attach and the run stays in the app's own profile, which already grants user namespaces. Used only when the system bwrap has an AppArmor profile attached (`/sys/kernel/security/apparmor` lists `bwrap`), so 24.04, other distros and WSL are unchanged.
-   - Why this is acceptable: the app's profile is the standard one Ubuntu documents for Electron apps; it already lets the app and everything it starts create user namespaces. The copy does not widen anything for other programs on the machine.
-   - Alternative if the owner prefers: run Codex's checker with its own sandbox off inside the daemon's mount (no nesting). Rejected as default because Codex's sandbox is what blocks network for the commands it runs.
-4. **Terminal and AppImage users:** the daemon's preflight message and `controlrod doctor` say, in plain words, "Agent runs need the Control Rod app from the .deb, or this one-time step", followed by the existing narrow profile commands, copyable. The preflight probe also tries a nested sandbox, so the 26.04 break is reported before a run, not during it.
+3. **26.04 nesting fix, checker mount only, chosen by a live probe:**
+   - At preflight the daemon tries, as the user and from its own process (so under whatever profile it really runs in): (a) a nested sandbox with the system bwrap as outer and inner. If that works (24.04 under the app, other distros, WSL), nothing changes. (b) If (a) fails, the same nested sandbox with a private copy of the system bwrap as the outer. If (b) works, the checker mount uses the copy. (c) If neither works, checks are refused before any run with the message in 3.1.4. No profile list is read (only root can read it); the decision is what actually works.
+   - The copy: bytes taken from the package-managed `/usr/bin/bwrap` (not `PATH`), re-hashed at every daemon start and re-staged when the system binary changes (so a bubblewrap security update is picked up), stored in the daemon's own home (`~/.controlrod/`, mode 0700, not `/tmp`, which may be `noexec`), outside the stage folder the checker sees, run by a dedicated descriptor appended after the existing ones so the current descriptor numbering (`seccompFD`, verified program at fd 3) is unchanged, and closed for the payload.
+   - Scope: the checker mount only. Grok and OpenCode fences stay on the system bwrap (they don't nest, and the copy would only remove Ubuntu's capability stripping from model-chosen commands). Authors are unchanged.
+   - What it costs, stated plainly for the owner: on 26.04, the checker CLI process runs in the app's own profile instead of Ubuntu's `unpriv_bwrap`, so Ubuntu's extra capability stripping no longer applies to that one process. The checker mount (read-only host, seccomp that blocks Unix sockets and io_uring, new PID/IPC namespaces, before-and-after hashes) and the CLI's own sandbox for every command it runs still apply. The commands the model chooses still run under the CLI's inner sandbox.
+   - Alternatives considered: no nesting (run the CLI's own sandbox off inside the mount) loses the network block for checker commands, rejected. A dedicated AppArmor profile for Control Rod's checker installed by the package needs root and owning policy files, kept as the follow-up if Ubuntu changes inheritance. Shipping no fix means no checks on 26.04, the current LTS.
+4. **Terminal and AppImage users:** the preflight message and `controlrod doctor` name the failure they saw (single sandbox refused, or only nesting refused) and say "Agent runs work from the Control Rod app installed from the .deb". The blanket `/usr/bin/bwrap` profile recipe is removed from the message and from `docs/daemon.md`; nothing we print competes with Ubuntu's or an administrator's own profile.
 5. Change record `.nuclear/changes/ubuntu-sandbox/` with the probe evidence from PR #421.
 
 ### 3.2 Proof in CI (trust surface: `.github/`, owner yes needed before editing)
@@ -44,9 +47,9 @@ New job `installed-linux` in `desktop-installers.yml`, after the build, on a sep
 
 1. Assert the sysctl reads 1 (set it if the image has it off) and AppArmor is enabled. Fail if not, so the proof can't pass by testing nothing.
 2. `sudo apt install ./Control-Rod-*.deb` on the stock image. Assert the package's `Depends` with `dpkg-deb -f`. No manual AppArmor step.
-3. Run the existing launch qualification (`spikes/runtime-confinement/launch_qualification.py`: pinned Claude Code and Codex, scripted provider on loopback, decoy secrets, positive and weakened controls, no login, no cost) against the **installed** daemon, started under the app's profile the way the app starts it. This is the real-sandbox proof; it covers author launches and, with a new case, a Codex checker inside the checker mount (the 26.04 nesting case).
+3. Real-sandbox proof through the installed daemon, started the way the app starts it (`"/opt/Control Rod/control-rod"` with `ELECTRON_RUN_AS_NODE=1`, `lifecycle.ts:242`), with the daemon's AppArmor label asserted (`control-rod (unconfined)`). Extend the launch qualification (pinned Claude Code and Codex, scripted provider on loopback, decoy secrets, positive and weakened controls, no login, no cost) with a hidden `controlrod checker-mount-args` entry so it runs a real **checker** for both Claude Code and Codex inside the real checker mount, and asserts: the tool ran, writes outside scratch were denied, network was denied to commands, the inner process label, and the systemd scope. Negative control: the same nested case from a plain shell on 26.04 must be refused, so the job can see the failure it guards against.
 4. Launch the installed app as a non-root user under `xvfb-run` with Playwright `_electron`, a throwaway home, the `tests/e2e/fake` fixture project, `CONTROLROD_ALLOW_FAKE=1` and a `BROWSER` stub. Wait for the daemon to report ready (not just API health), sign in with a name, run Setup's practice card, accept it, and assert the receipt in the ledger. Screenshot kept as an artifact.
-5. Matrix: ubuntu-24.04 x64 on pull requests; ubuntu-24.04 and ubuntu-26.04 on x64 and arm64 on releases and manual runs.
+5. Matrix: ubuntu-24.04 and ubuntu-26.04 x64 on pull requests (26.04 is where the changed boundary lives); arm64 on releases and manual runs (`ubuntu-24.04-arm`, and 26.04 arm64 if GitHub offers the label, otherwise stated as unproven).
 6. The `attach` job depends on this job, so a release can't get installers that failed it.
 7. Pull request path filter widened to what ships inside the app (web, API, daemon, launcher scripts, lockfile), not only `apps/desktop/**`.
 8. AppImage: tested in its own clean job (no .deb installed), launched directly with FUSE, reported but not gating. It stays off the website's main button until it passes.
@@ -66,11 +69,11 @@ New job `installed-linux` in `desktop-installers.yml`, after the build, on a sep
 
 ### 3.5 Website (no trust surface)
 
-- `prepare-assets.mjs` reads all installers from the latest release using the same file-name patterns as `apps/desktop/src/main/update-check.ts` (`arm64.dmg`, `x64.dmg`, `amd64.deb`, `arm64.deb`, `x86_64.AppImage`, `x64.exe`), shared in one module with a test against real built names.
+- `prepare-assets.mjs` reads all installers from the latest release using the same file-name patterns as `apps/desktop/src/main/update-check.ts` (`arm64.dmg`, `x64.dmg`, `amd64.deb`, `arm64.deb`, `x86_64.AppImage`, `arm64.AppImage`, `x64.exe`), shared in one module with a test against real built names.
 - One plain, server-rendered download list with explicit labels: Mac (Apple silicon, Intel), Ubuntu (.deb x64, .deb arm64), Windows (guide). The main button picks the visitor's OS when the browser says so and falls back to the list; the list is always visible. AppImage under "Other Linux" only once it passes 3.2.8.
 - Install pages: Mac (existing), Ubuntu (one `apt` line, which file for which machine, what the package adds and how to remove it), Windows (below).
 - Hero wording drops "Mac app"; says what it is, names no other tool.
-- Publishing order (fixes the race the reviewers found): the installers attach after all builds pass, then the attach job dispatches the Pages workflow, so the site rebuilds with the real links. Changing `.github/` is covered by the owner yes in 3.2.
+- Publishing order: the owner creates the release as a **draft**; the workflow builds the tag, runs the proof job, attaches every installer and `SHA256SUMS` to the draft (no `--clobber` on a published release) and checks the asset list. The owner then presses Publish, and publishing rebuilds the site with the real links. People never see a half-filled release. Changing `.github/` is covered by the owner yes in 3.2.
 
 ### 3.6 Windows (one guide)
 
@@ -82,15 +85,15 @@ New job `installed-linux` in `desktop-installers.yml`, after the build, on a sep
 
 | # | PR | Needs owner yes before editing | Size |
 |---|---|---|---|
-| A | Words in the app + Setup fix message (3.4), site download list and install pages (3.5 without the workflow change) | No (`scripts/lib/doctor.mjs` part: yes) | S |
-| B | Sandbox: deps, private bwrap copy for nesting on 26.04, nested preflight, change record (3.1) | Yes (`daemon/internal/runner/`) | M |
+| A | Words in the app (3.4), site download list and install pages (3.5 without the workflow change) | No | S |
+| B | Sandbox: deps, probe-chosen bwrap copy for the checker mount on 26.04, failure-specific messages in the daemon and `scripts/lib/doctor.mjs`, docs, change record (3.1) | Yes (`daemon/internal/runner/`, `scripts/`) | M |
 | C | CI proof job, attach gating, Pages dispatch, path filter (3.2, 3.5 publish order) | Yes (`.github/`) | M |
 | D | Windows guide + .exe first-run guide (3.6) | No | S |
 | — | Live WSL proof (3.3) on B's artifacts; fixes as found | per fix | — |
 
 Draft PR #421 (the probe) is closed once B carries its evidence.
 
-Each PR: tests first, self-review, at most two Codex review rounds. One ask to the owner now (the trust-surface edits in B and C, so work can start), and one at the end (merge A-D and publish v0.3.0).
+Each PR: tests first, self-review, at most two Codex review rounds. One ask to the owner now (the 26.04 checker fix in 3.1.3, and permission to edit the trust surfaces in B and C), and one at the end (merge A-D, recorded per PR in `ship.md` on the reviewed state, then create the v0.3.0 draft release and publish it once its assets check out).
 
 ## 5. Release and the one-month read
 
@@ -99,17 +102,35 @@ Each PR: tests first, self-review, at most two Codex review rounds. One ask to t
 
 ## 6. Risks
 
-- The private bwrap copy is a new path the daemon executes; it is staged, hashed and run by descriptor like the agent CLIs, and only used where Ubuntu attaches its own profile. Owner decision.
+- 3.1.3 removes Ubuntu's extra capability stripping from the checker CLI process on 26.04 (only there, only that process). Owner decision.
+
 - A future Ubuntu or Electron change could alter profile inheritance; the CI proof on both LTS images catches it on the next release.
 - Packages built on 24.04 run on 26.04 only if the bundled PostgreSQL and daemon resolve their libraries there; the 26.04 job proves it.
 - WSLg look and feel (fonts, scaling, clipboard) is outside our control.
 
 ## 7. Done means
 
-- CI on stock 24.04 and 26.04 (x64 and arm64), restriction on: `apt install` of the .deb with no other step, launch qualification passes against the installed daemon including a Codex checker, and a practice card is accepted through the installed app. Release attach waits on it.
+- CI on stock 24.04 and 26.04, restriction on: `apt install` of the .deb with no other step; a real Claude Code checker and a real Codex checker run inside the checker mount through the installed daemon with the expected labels and denials; the negative control is refused; a practice card is accepted through the installed app. Release attach waits on it.
 - WSL2 with real logins: each advertised agent pairing has an accepted card with no workaround, or a named root cause and fix.
 - Website lists all three with correct links, and rebuilds after the installers attach. No Mac-only words on the first screen elsewhere.
 - One message to the owner: what to merge, the release to publish, and what stays unproven (desktop-only items in 3.3.3).
+
+
+## 8. Round-2 findings taken in v3
+
+Codex round 2 (6/10) and independent Claude round 2 (6/10) agreed on the same core issues; all are in v3:
+- Profile-name detection can't work (root-only) and is the wrong signal: replaced by a live probe of what actually runs (3.1.3).
+- Claude Code checkers nest too, not only Codex: section 2 corrected, CI covers both.
+- The copy must not touch the Grok/OpenCode fences: scoped to the checker mount.
+- Copy goes stale after security updates and `/tmp` may be `noexec`: re-hashed every start, stored in `~/.controlrod`.
+- Descriptor numbering and leakage: dedicated descriptor appended last, closed for the payload, tested.
+- The qualification script never built the checker mount and never ran under the app profile: new `checker-mount-args` entry, launched through the app binary, labels asserted, negative control.
+- Blanket `/usr/bin/bwrap` recipe still in messages and docs: removed.
+- 26.04 belongs in pull request CI: moved.
+- Publish from a draft release, no `--clobber`: adopted.
+- The `doctor` edit is a protected path: listed under B's owner ask.
+- AppImage listed only after Electron and agent readiness pass separately; `arm64.AppImage` added to the shared name list.
+- Default and passkey first-run paths both tested.
 
 ## Required links
 

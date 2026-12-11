@@ -3,7 +3,7 @@ title: Check-in points
 description: Choose where Control Rod stops and asks you.
 ---
 
-You decide where you step in. Each project has a setting for what needs your passkey.
+You decide where you step in. Each project has a setting for what needs your sign-off.
 
 | Setting | What happens |
 | --- | --- |
@@ -21,6 +21,8 @@ Some work always stops for you, whatever the setting:
 - Projects set to Nuclear context
 - Restarting after a SCRAM
 
-## Why a passkey
+## How you sign
 
-A passkey (Touch ID or a security key) proves it was you, not an agent, that said yes. Agents running on your Mac hold no session, so they can't press the button for you.
+By default you sign with a press while you're signed in. Control Rod checks it's you and what version you saw. Only a signed-in person can press it; agents running on your Mac hold no session.
+
+For stronger proof, add a passkey (Touch ID or a security key) with `controlrod passkey add`. Set `CONTROLROD_PASSKEYS=on` to ask for one at every step.

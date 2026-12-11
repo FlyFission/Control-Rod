@@ -1,6 +1,6 @@
 # ADR 0009: in-toto evidence, Tessera transparency log
 
-- Status: Accepted; Gate R spike passed with conditions
+- Status: Accepted; Gate R spike passed with conditions. Not built: as of 2026-12-08 nothing in this repository uses in-toto, DSSE, Tessera or sigstore, so this records an intended design and does not describe today's system.
 - Date: 2026-10-22
 
 ## Decision

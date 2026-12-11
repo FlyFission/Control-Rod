@@ -1,6 +1,6 @@
 # ADR 0007: DBOS for durable workflows; approvals are kernel state
 
-- Status: Accepted; Gate R spike partial, conditions tightened
+- Status: Accepted; Gate R spike partial, conditions tightened. Not built: as of 2026-12-08 nothing in this repository uses DBOS, so this records an intended design and does not describe today's system.
 - Date: 2026-10-22
 
 ## Decision

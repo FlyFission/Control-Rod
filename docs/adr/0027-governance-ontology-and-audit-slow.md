@@ -1,6 +1,6 @@
 # ADR 0027: Governance is recorded while work runs and read when someone asks
 
-- Status: Proposed. Accepted by the owner's recorded yes in the `Signature` table of `.nuclear/changes/governance-runtime-wiring/ship.md` (`0025-sole-maintainer-sign-off`, `docs/collaboration.md`).
+- Status: Accepted 2026-12-10 by the owner's recorded yes in the `Signature` table of `.nuclear/changes/governance-runtime-wiring/ship.md` (`0025-sole-maintainer-sign-off`, `docs/collaboration.md`).
 - Date: 2026-12-11
 - Relates to: ADR 0021 (sandbox), ADR 0024 (council first), ADR 0026 (gate and record layer). PR #414 (the ontology, flight recorder, firewall, AIBOM and terminal control room).
 

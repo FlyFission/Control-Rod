@@ -1,12 +1,12 @@
 # Ship: Record real card runs in the governance flight recorder
 
-Release decision: **pending the owner's yes; do not merge before it is recorded below.**
+Release decision: **approved by the owner; merge on green.**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
-| Merge this PR (runner, scripts, spec, CI, red-team catalog, ADR 0027) | pending | pending | pending | pending | pending |
+| Merge this PR (runner, scripts, spec, CI, red-team catalog, ADR 0027) after #414 (sole-maintainer sign-off) | Thread reply: "PR #419 is green: all 15 CI checks pass and it has no conflicts. It's ready whenever you want to merge it, after #414 and with your yes." | "Yes, continue." | 2026-12-10 19:53 America/New_York (2026-12-11 00:53 UTC) | Ben's reply in the project thread "Continue the Gemini governance work" | Recorded by the agent; not the maintainer's signature or initials |
 
 - Rollback: revert; runs stop being recorded and the routes leave the contract. The log file stays and remains verifiable.
 - Monitoring: `controlrod audit status` after the first card run shows a valid chain.

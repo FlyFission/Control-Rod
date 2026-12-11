@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Harness, ORIGIN, VirtualAuthenticator, signIn, startHarness } from "./harness.js";
 import {
@@ -643,6 +644,29 @@ describe("governance read-only HTTP routes", () => {
     const second = await authedGet("/packages/WP-AIBOM-1/aibom");
     expect(second.statusCode).toBe(200);
     expect(second.json().digest.value).toBe(doc1.digest.value);
+  });
+
+  it("answers every governance route in the shape spec/governance.tsp declares", async () => {
+    // The generated OpenAPI contract is the source of truth (AGENTS.md rule 3); this keeps the routes to it.
+    const openapi = JSON.parse(readFileSync(new URL("../../../spec/generated/openapi/openapi.json", import.meta.url), "utf8"));
+    const ajv = new Ajv2020({ strict: false, allErrors: true });
+    ajv.addSchema({ $id: "openapi.json", components: openapi.components });
+    const rewrite = (schema: unknown): unknown =>
+      JSON.parse(JSON.stringify(schema).replaceAll('"#/components/', '"openapi.json#/components/'));
+    for (const [path, url] of [
+      ["/governance/ontology", "/governance/ontology"],
+      ["/governance/matrix", "/governance/matrix"],
+      ["/governance/oversight", "/governance/oversight"],
+      ["/packages/{id}/aibom", "/packages/WP-AIBOM-1/aibom"],
+    ] as const) {
+      const declared = openapi.paths[path]?.get?.responses?.["200"]?.content?.["application/json"]?.schema;
+      expect(declared, `${path} is in the contract`).toBeDefined();
+      const res = await authedGet(url);
+      expect(res.statusCode, url).toBe(200);
+      const validate = ajv.compile(rewrite(declared) as object);
+      expect(validate(res.json()), `${url}: ${ajv.errorsText(validate.errors)}`).toBe(true);
+      expect(validate({}), `${url}: an empty body must not pass`).toBe(false);
+    }
   });
 });
 

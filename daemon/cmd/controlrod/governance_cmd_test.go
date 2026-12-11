@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/flyfission/control-rod/daemon/internal/governance"
+	"github.com/flyfission/control-rod/daemon/internal/runner"
 )
 
 func TestTUICLI(t *testing.T) {
@@ -644,5 +645,23 @@ func writeFileMust(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("write %q: %v", path, err)
+	}
+}
+
+func TestAuditStatusReadsTheDaemonFlightLogByDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CONTROLROD_HOME", home)
+	if got := defaultFlightLog(); got != "" {
+		t.Fatalf("no log yet, got %q", got)
+	}
+	fr, err := governance.OpenFlightRecorder(governance.FlightRecorderConfig{Path: runner.FlightLogPath(home)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fr.Append(governance.FlightEvent{SessionID: "run-1", Actor: "test", Kind: governance.EventSessionStart}); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultFlightLog(); got != runner.FlightLogPath(home) {
+		t.Fatalf("default log = %q", got)
 	}
 }

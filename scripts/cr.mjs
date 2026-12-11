@@ -953,7 +953,9 @@ function daemonCommand(args) {
     mkdirSync(bin, { recursive: true });
     run("go", ["build", "-o", built, "./cmd/controlrod"], { cwd: join(root, "daemon") });
   }
-  const r = spawnSync(built, args, { stdio: "inherit", env: { ...process.env, CONTROLROD_HOME: home } });
+  // The governance commands read Control Rod's own ontology from any folder.
+  const ontology = join(root, "governance", "ontology.json");
+  const r = spawnSync(built, args, { stdio: "inherit", env: { CONTROLROD_ONTOLOGY: ontology, ...process.env, CONTROLROD_HOME: home } });
   return r.status ?? 1;
 }
 
@@ -1082,7 +1084,8 @@ program.command("bench").description(`Control Rod's own cross-vendor checking be
   .allowUnknownOption()
   .action(() => undefined);
 
-const DAEMON_COMMANDS = new Set(["agents", "check", "runtimes", "sandbox-args", "attestation-public", "daemon"]);
+// tui, audit, aibom, firewall-check and overlay are the governance commands (governance/README.md).
+const DAEMON_COMMANDS = new Set(["agents", "check", "runtimes", "sandbox-args", "attestation-public", "daemon", "tui", "audit", "aibom", "firewall-check", "overlay"]);
 const args = process.argv.slice(2);
 const { taskFromArgs } = await import("./lib/cards.mjs");
 const known = new Set(program.commands.flatMap((c) => [c.name(), ...c.aliases()]));

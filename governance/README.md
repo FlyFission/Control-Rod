@@ -55,6 +55,8 @@ CRGO keeps **lineage** and **orientation** strictly separate:
 - `lineage` names only Tier-1 U.S. federal public-domain sources that shaped the engineering control (such as NIST SP 800-53 Rev. 5, NIST SP 800-171 Rev. 3, NIST SP 800-218A, NIST AI 100-1, OMB M-25-21, OMB M-26-14, 10 CFR 50 App. B, 10 CFR 810, 15 CFR 734, 32 CFR 2002, DOE-HDBK-1028, NIST SP 800-88 Rev. 2, and CISA/NSA guidance).
 - `orientation` maps external frameworks (`sp800_53`, `sp800_171r3`, `ai_rmf`, `owasp_agentic_2026`, `mitre_atlas`, `iso_42001`, `soc2`, `nqa_1`) strictly to **short public IDs or clause numbers**. No prose or requirement text from external standards is copied.
 
+SP 800-53 and AI RMF IDs are checked against the NIST identifier lists in [frameworks/](frameworks/README.md). Each control's `sp800_171r3` IDs are derived from its `sp800_53` IDs through NIST's official mapping, never typed: `python3 tools/check_governance_ontology.py --write-derived` rewrites them.
+
 See [docs/governance/copyright-and-honesty.md](../docs/governance/copyright-and-honesty.md) for the full three-tier policy.
 
 ## Validating and extending CRGO
@@ -71,5 +73,16 @@ When adding or updating a control:
 1. Write `objective`, `evidence_artifact`, and `status_note` in plain, original engineering language.
 2. Verify `status` against actual code and tests on `main` (see [docs/status.md](../docs/status.md)) rather than design intent.
 3. Put only Tier-1 U.S. federal public-domain citations in `lineage`.
-4. Put only short public IDs or clause pointers (40 characters or fewer, no sentences) in `orientation`.
+4. Put only short public IDs or clause pointers (40 characters or fewer, no sentences) in `orientation`. After changing `sp800_53`, run `--write-derived`.
 5. Run `python3 tools/check_governance_ontology.py --summary` to confirm schema validity, lineage hygiene, orientation ID hygiene, and public-claims honesty.
+
+## Audit records
+
+The daemon records every card run in `~/.controlrod/flight-recorder/flight.jsonl`: a hash-chained, metadata-only log in the daemon's home, where agents cannot write ([ADR 0027](../docs/adr/0027-governance-ontology-and-audit-slow.md)).
+
+```bash
+controlrod audit status              # the rollup, with the flight log's chain checked
+controlrod audit export --out DIR    # audit-rollup.json, audit-report.md, matrix-evidence.csv
+```
+
+`matrix-evidence.csv` has one row per SP 800-53 control that CRGO points to: the CRGO controls behind it, their status and live badge, and the sealed bundle digest. Its `control_id` column joins to any control matrix keyed by SP 800-53 ID. It carries evidence only; the compliance status in that matrix stays a person's call.

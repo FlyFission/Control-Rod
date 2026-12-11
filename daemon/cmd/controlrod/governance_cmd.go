@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/flyfission/control-rod/daemon/internal/governance"
+	"github.com/flyfission/control-rod/daemon/internal/runner"
 )
 
 const (
@@ -45,7 +46,7 @@ func runAuditStatusCLI(args []string, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("audit status", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	ontologyPath := fs.String("ontology", "", "path to governance/ontology.json (auto-discovered from cwd/parent dirs if omitted)")
-	logPath := fs.String("log", "", "optional Flight Recorder JSONL log path to verify and include")
+	logPath := fs.String("log", "", "Flight Recorder JSONL log to verify and include (default: the daemon's own log, when it exists)")
 	asJSON := fs.Bool("json", false, "output sealed AuditRollup as JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -80,7 +81,7 @@ func runAuditExportCLI(args []string, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("audit export", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	ontologyPath := fs.String("ontology", "", "path to governance/ontology.json (auto-discovered from cwd/parent dirs if omitted)")
-	logPath := fs.String("log", "", "optional Flight Recorder JSONL log path to verify and include")
+	logPath := fs.String("log", "", "Flight Recorder JSONL log to verify and include (default: the daemon's own log, when it exists)")
 	outDir := fs.String("out", "audit-export", "output directory for audit-rollup.json and audit-report.md")
 	asJSON := fs.Bool("json", false, "output exported bundle paths and digest as JSON")
 	if err := fs.Parse(args); err != nil {
@@ -95,7 +96,7 @@ func runAuditExportCLI(args []string, out, errOut io.Writer) int {
 		return 2
 	}
 
-	_, rollup, cv, err := evaluateAuditCLI(*ontologyPath, *logPath)
+	ont, rollup, cv, err := evaluateAuditCLI(*ontologyPath, *logPath)
 	if err != nil {
 		fmt.Fprintln(errOut, err.Error())
 		return 1
@@ -106,9 +107,17 @@ func runAuditExportCLI(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, err.Error())
 		return 1
 	}
+	matrixPath, err := governance.WriteMatrixEvidence(ont, rollup, *outDir)
+	if err != nil {
+		fmt.Fprintln(errOut, err.Error())
+		return 1
+	}
 
 	if *asJSON {
-		if err := writeIndentedJSON(out, bundle); err != nil {
+		if err := writeIndentedJSON(out, struct {
+			*governance.ExportedAuditBundle
+			MatrixCSVPath string `json:"matrix_csv_path"`
+		}{bundle, matrixPath}); err != nil {
 			fmt.Fprintln(errOut, err.Error())
 			return 1
 		}
@@ -116,6 +125,7 @@ func runAuditExportCLI(args []string, out, errOut io.Writer) int {
 		fmt.Fprintf(out, "Exported CRGO audit bundle:\n")
 		fmt.Fprintf(out, "  JSON:     %s\n", bundle.JSONPath)
 		fmt.Fprintf(out, "  Markdown: %s\n", bundle.MarkdownPath)
+		fmt.Fprintf(out, "  Matrix:   %s (one row per SP 800-53 control)\n", matrixPath)
 		fmt.Fprintf(out, "  Digest:   %s\n", bundle.BundleDigestSHA256)
 	}
 
@@ -136,6 +146,9 @@ func evaluateAuditCLI(ontologyPath, logPath string) (*governance.Ontology, *gove
 	}
 
 	var cv *governance.ChainVerification
+	if strings.TrimSpace(logPath) == "" {
+		logPath = defaultFlightLog()
+	}
 	if trimmedLog := strings.TrimSpace(logPath); trimmedLog != "" {
 		if _, statErr := os.Lstat(trimmedLog); statErr != nil {
 			return nil, nil, nil, fmt.Errorf("flight recorder log %q: %w", trimmedLog, statErr)
@@ -541,6 +554,10 @@ func resolveOntologyPath(explicitPath string, startDirs ...string) (string, erro
 	if trimmed := strings.TrimSpace(explicitPath); trimmed != "" {
 		return trimmed, nil
 	}
+	// The controlrod launcher names Control Rod's own ontology, so the commands work in any folder.
+	if env := strings.TrimSpace(os.Getenv("CONTROLROD_ONTOLOGY")); env != "" {
+		return env, nil
+	}
 	if len(startDirs) == 0 {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -780,4 +797,18 @@ func reorderFlagsBeforePositional(args []string, valueFlags, boolFlags map[strin
 		posPart = append(posPart, arg)
 	}
 	return append(flagsPart, posPart...)
+}
+
+// defaultFlightLog is the daemon's flight recorder log when one exists, so `controlrod audit`
+// reports real runs with no flags. An empty string means there is none yet.
+func defaultFlightLog() string {
+	home, err := runner.Home(os.Getenv)
+	if err != nil {
+		return ""
+	}
+	p := runner.FlightLogPath(home)
+	if _, err := os.Lstat(p); err != nil {
+		return ""
+	}
+	return p
 }

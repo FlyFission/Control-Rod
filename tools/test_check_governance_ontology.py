@@ -159,6 +159,38 @@ class GovernanceOntologyTests(unittest.TestCase):
         self.assertEqual(len(payload["by_family"]), 9)
         self.assertEqual(set(payload["by_status"].keys()), set(cgo.STATUS_ORDER))
 
+    def test_framework_ids_reject_withdrawn_and_hand_typed_pointers(self) -> None:
+        frameworks = cgo.load_frameworks()
+        self.assertEqual(cgo.check_framework_ids(self.ontology, frameworks), [])
+        bad = copy.deepcopy(self.ontology)
+        first = bad["controls"][0]["orientation"]
+        first["sp800_53"] = ["DM-2"] + first["sp800_53"]  # Rev. 4 privacy control, gone in Rev. 5
+        first["ai_rmf"] = ["GOVERN 9.9"]
+        bad["controls"][1]["orientation"]["sp800_171r3"] = ["03.13.02"]  # withdrawn in Rev. 3
+        errors = "\n".join(cgo.check_framework_ids(bad, frameworks))
+        self.assertIn("'DM-2' is not an active SP 800-53 Rev. 5 control", errors)
+        self.assertIn("'GOVERN 9.9' is not an AI RMF 1.0 subcategory", errors)
+        self.assertIn(f"{bad['controls'][1]['id']}: sp800_171r3", errors)
+
+    def test_derived_171_follows_the_official_mapping(self) -> None:
+        frameworks = cgo.load_frameworks()
+        # 03.03.08 (Protection of Audit Information) maps to AU-9 and its enhancements.
+        self.assertIn("03.03.08", cgo.derive_sp800_171r3(["AU-9"], frameworks))
+        self.assertEqual(cgo.derive_sp800_171r3([], frameworks), [])
+
+    def test_write_derived_fixes_pointers_and_keeps_layout(self) -> None:
+        text = cgo.DEFAULT_ONTOLOGY.read_text(encoding="utf-8")
+        cid = self.ontology["controls"][0]["id"]
+        derived = self.ontology["controls"][0]["orientation"]["sp800_171r3"]
+        broken = text.replace(f'"sp800_171r3": {json.dumps(derived)}', '"sp800_171r3": ["03.13.02"]', 1)
+        self.assertNotEqual(broken, text)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ontology.json"
+            path.write_text(broken, encoding="utf-8")
+            self.assertEqual(cgo.write_derived(path, cgo.load_frameworks()), 1)
+            self.assertEqual(path.read_text(encoding="utf-8"), text, f"{cid} rewritten in place, nothing else moved")
+            self.assertEqual(cgo.write_derived(path, cgo.load_frameworks()), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

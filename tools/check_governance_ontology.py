@@ -14,13 +14,18 @@ Checks performed:
 5. Reuses tools/check_public_claims.py sentence_findings to reject unqualified
    compliance, certification, or assurance claims across governance/ontology.json,
    governance/README.md, and docs/governance/copyright-and-honesty.md.
-6. Prints deterministic computed counts by family and by 5-state status with
+6. Checks orientation IDs against governance/frameworks/: every SP 800-53 ID is an active
+   Rev. 5 control, every AI RMF ID is a real subcategory, and every control's SP 800-171 Rev. 3
+   IDs are exactly those derived from its SP 800-53 IDs through the official mapping
+   (--write-derived rewrites them).
+7. Prints deterministic computed counts by family and by 5-state status with
    --summary so counts are never hand-typed.
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import re
@@ -428,11 +433,92 @@ def format_summary(summary: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+FRAMEWORKS = ROOT / "governance" / "frameworks"
+
+
+def _id_lines(path: Path) -> set[str]:
+    return {line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()}
+
+
+def _base_id(control_id: str) -> str:
+    return control_id.split("(", 1)[0]
+
+
+def load_frameworks(root: Path = FRAMEWORKS) -> dict[str, Any]:
+    """The pinned identifier lists in governance/frameworks/."""
+    mapping: list[tuple[str, str]] = []
+    with (root / "sp800-171r3-to-sp800-53r5.csv").open(encoding="utf-8", newline="") as fh:
+        for row in csv.DictReader(fh):
+            mapping.append((row["sp800_171r3"], row["sp800_53r5"]))
+    return {
+        "sp800_53": _id_lines(root / "sp800-53r5-active-ids.txt"),
+        "ai_rmf": _id_lines(root / "ai-rmf-1.0-subcategory-ids.txt"),
+        "sp800_171r3_map": mapping,
+    }
+
+
+def derive_sp800_171r3(sp800_53: list[str], frameworks: dict[str, Any]) -> list[str]:
+    """SP 800-171 Rev. 3 IDs that map to one of these SP 800-53 IDs or to an enhancement of one."""
+    wanted = set(sp800_53)
+    return sorted({item for item, control in frameworks["sp800_171r3_map"] if control in wanted or _base_id(control) in wanted})
+
+
+def check_framework_ids(ontology: dict[str, Any], frameworks: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    for control in ontology.get("controls", []):
+        cid = control.get("id", "?")
+        orientation = control.get("orientation", {})
+        for value in orientation.get("sp800_53", []):
+            if value not in frameworks["sp800_53"]:
+                errors.append(f"{cid}: sp800_53 '{value}' is not an active SP 800-53 Rev. 5 control")
+        for value in orientation.get("ai_rmf", []):
+            if value not in frameworks["ai_rmf"]:
+                errors.append(f"{cid}: ai_rmf '{value}' is not an AI RMF 1.0 subcategory")
+        derived = derive_sp800_171r3(orientation.get("sp800_53", []), frameworks)
+        if sorted(orientation.get("sp800_171r3", [])) != derived:
+            errors.append(
+                f"{cid}: sp800_171r3 {sorted(orientation.get('sp800_171r3', []))} differs from the official mapping "
+                f"of its sp800_53 IDs {derived}; run with --write-derived"
+            )
+    return errors
+
+
+def write_derived(ontology_path: Path, frameworks: dict[str, Any]) -> int:
+    """Rewrites every control's sp800_171r3 line from its sp800_53, keeping the file's layout.
+    Returns how many controls changed."""
+    text = ontology_path.read_text(encoding="utf-8")
+    ontology = json.loads(text)
+    changed = 0
+    for control in ontology.get("controls", []):
+        orientation = control.get("orientation", {})
+        derived = derive_sp800_171r3(orientation.get("sp800_53", []), frameworks)
+        if sorted(orientation.get("sp800_171r3", [])) == derived and (derived or "sp800_171r3" not in orientation):
+            continue
+        at = text.index(f'"id": "{control["id"]}"')
+        o_start = text.index('"orientation": {', at)
+        o_end = text.index("}", o_start)
+        block = text[o_start:o_end]
+        line = f'"sp800_171r3": {json.dumps(derived)}' if derived else ""
+        if re.search(r'"sp800_171r3": \[[^\]]*\]', block):
+            if derived:
+                block = re.sub(r'"sp800_171r3": \[[^\]]*\]', line, block)
+            else:
+                block = re.sub(r'\n\s*"sp800_171r3": \[[^\]]*\],?', "", block)
+        elif derived:
+            block = re.sub(r'("sp800_53": \[[^\]]*\],)(\n(\s*))', lambda m: f"{m.group(1)}{m.group(2)}{line},{m.group(2)}", block, count=1)
+        text = text[:o_start] + block + text[o_end:]
+        changed += 1
+    json.loads(text)
+    ontology_path.write_text(text, encoding="utf-8")
+    return changed
+
+
 def validate_all(
     ontology_path: Path = DEFAULT_ONTOLOGY,
     schema_path: Path = DEFAULT_SCHEMA,
     doc_paths: list[Path] | None = None,
     root: Path = ROOT,
+    frameworks_root: Path | None = FRAMEWORKS,
 ) -> tuple[list[str], dict[str, Any] | None]:
     """Run all ontology, schema, hygiene, and doc checks. Returns (errors, summary)."""
     errors: list[str] = []
@@ -453,6 +539,11 @@ def validate_all(
     if isinstance(ontology, dict):
         errors.extend(check_ontology_semantics(ontology))
     errors.extend(check_markdown_claims(doc_paths, root=root))
+    if isinstance(ontology, dict) and frameworks_root is not None:
+        try:
+            errors.extend(check_framework_ids(ontology, load_frameworks(frameworks_root)))
+        except (OSError, KeyError, csv.Error) as exc:
+            errors.append(f"failed to load framework identifier lists {frameworks_root}: {exc}")
 
     summary = compute_summary(ontology, ontology_path=ontology_path, schema_path=schema_path) if isinstance(ontology, dict) else None
     return errors, summary
@@ -471,7 +562,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--summary", action="store_true", help="Print computed counts by family and status")
     parser.add_argument("--json", action="store_true", help="Emit --summary as JSON")
+    parser.add_argument("--write-derived", action="store_true", help="Rewrite sp800_171r3 pointers from sp800_53 through the official mapping")
     args = parser.parse_args(argv)
+
+    if args.write_derived:
+        changed = write_derived(args.ontology, load_frameworks())
+        print(f"rewrote sp800_171r3 on {changed} control(s)")
 
     doc_paths = DEFAULT_DOCS if args.docs is None else args.docs
     errors, summary = validate_all(

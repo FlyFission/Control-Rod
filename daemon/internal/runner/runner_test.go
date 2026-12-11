@@ -435,6 +435,16 @@ func TestDaemonRunsAFakeJobEndToEnd(t *testing.T) {
 	if comp.Verification == nil || comp.Package != nil {
 		t.Errorf("pre-check must attach verification only")
 	}
+	// A run claimed by the daemon loop (Handle) is in the flight recorder, start and end.
+	var kinds []string
+	for _, ev := range readFlight(t, home) {
+		if ev.SessionID == "run-e2e" {
+			kinds = append(kinds, string(ev.Kind))
+		}
+	}
+	if got := strings.Join(kinds, ","); got != "session_start,session_end" {
+		t.Errorf("flight recorder kinds for the claimed run = %q", got)
+	}
 	validate(t, compileSchema(t, "VerificationRecord.json"), json.RawMessage(comp.Verification))
 
 	tr := comp.Trace

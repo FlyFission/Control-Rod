@@ -22,6 +22,8 @@ export interface TerminalSocketEvents {
   note(text: string): void;
   /** The connection could not be made again. */
   lost(): void;
+  /** Control Rod is stopping (a restart, an update) and ends the shell. No reconnection follows. */
+  stopped(): void;
 }
 
 export interface TerminalSocket {
@@ -69,13 +71,18 @@ export function connectTerminal(id: string, on: TerminalSocketEvents, make: (url
     socket.onmessage = (ev: MessageEvent) => {
       // Binary frames are the shell's output (binaryType is arraybuffer); text frames are messages.
       if (typeof ev.data !== "string") return on.output(new Uint8Array(ev.data as ArrayBuffer));
-      let msg: { exit?: number | null; note?: string };
+      let msg: { exit?: number | null; note?: string; stopping?: boolean };
       try {
         msg = JSON.parse(String(ev.data)) as typeof msg;
       } catch {
         return;
       }
-      if ("exit" in msg) {
+      if (msg.stopping === true) {
+        // The server's own end of this shell follows; the restart is the news, not the exit code.
+        if (!ended) on.stopped();
+        ended = true;
+      } else if ("exit" in msg) {
+        if (ended) return;
         ended = true;
         on.exit(msg.exit ?? null);
       } else if (typeof msg.note === "string") on.note(msg.note);

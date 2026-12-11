@@ -8,6 +8,9 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Refusal } from "../src/refusal.js";
+import Fastify from "fastify";
+import websocket from "@fastify/websocket";
+import { serveTerminalSocket, socketOptions } from "../src/terminal-socket.js";
 
 /** A stand-in for `controlrod pty`: records stdin lines, lets the test print and exit. */
 class FakeHelper extends EventEmitter {
@@ -256,6 +259,33 @@ describe.skipIf(process.platform === "win32")("card terminals", () => {
     t.open("ben", "b", "/g", size);
     t.closeAll();
     expect(helpers.every((h) => h.stdin.writableEnded)).toBe(true);
+  });
+
+  it("says so over each open socket when the server closes, before the socket closes", async () => {
+    const { t } = hub();
+    const { id } = t.open("ben", "a", "/f", size);
+    const app = Fastify();
+    await app.register(websocket, socketOptions(t));
+    app.get("/s", { websocket: true }, (socket) => serveTerminalSocket(t, "ben", id, socket));
+    app.addHook("onClose", async () => t.closeAll());
+    await app.ready();
+    const ws = await app.injectWS("/s");
+    const texts: string[] = [];
+    ws.on("message", (d: Buffer, binary: boolean) => void (binary || texts.push(d.toString())));
+    const closed = new Promise<void>((r) => ws.on("close", () => r()));
+    await app.close();
+    await closed;
+    expect(texts[0]).toBe(JSON.stringify({ stopping: true }));
+  });
+
+  it("tells each open view that Control Rod is stopping before it ends the shells", () => {
+    const { t } = hub();
+    const { id } = t.open("ben", "a", "/f", size);
+    let told = 0;
+    const { sink } = recorder();
+    t.attach("ben", id, { ...sink, stopping: () => void told++ });
+    t.closeAll();
+    expect(told).toBe(1);
   });
 
   it("caps how many terminals run at once, counting only running ones", () => {

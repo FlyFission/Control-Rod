@@ -2,12 +2,13 @@
 // apps/web/src/components/terminal-socket.ts).
 //
 // Server to page: a snapshot of the screen, then what the shell prints, as binary frames; `{"exit": code}`
-// when the shell ends, then the socket closes (1000). Page to server: `{"i": text}` for typing and
+// when the shell ends, then the socket closes (1000); `{"stopping": true}` first when Control Rod is
+// stopping (a restart, an update) and ends every shell. Page to server: `{"i": text}` for typing and
 // `{"r": [cols, rows]}` for the screen's size. A refusal (a paste too large, a busy shell) comes back as
 // `{"note": words}` and the socket stays open. A terminal that is gone closes the socket with 4404, and a
 // person who is no longer signed in (signed out, suspended, passkey revoked) closes it with 4401.
-import type { WebSocket } from "@fastify/websocket";
-import { type CardTerminals, TERMINAL_HIGH_WATER, type TerminalSink, terminalSize } from "./card-terminals.js";
+import type { WebSocket, WebsocketPluginOptions } from "@fastify/websocket";
+import { type CardTerminals, INPUT_MAX, TERMINAL_HIGH_WATER, type TerminalSink, terminalSize } from "./card-terminals.js";
 import { Refusal } from "./refusal.js";
 
 /** How often an open socket checks that its person is still signed in. */
@@ -45,6 +46,9 @@ export function serveTerminalSocket(
       if (!open()) return;
       socket.send(JSON.stringify({ exit: code }));
       socket.close(1000, "ended");
+    },
+    stopping: () => {
+      if (open()) socket.send(JSON.stringify({ stopping: true }));
     },
     onceDrain: (cb) => {
       if (!open() || queued < TERMINAL_HIGH_WATER) return cb();
@@ -89,4 +93,21 @@ export function serveTerminalSocket(
     detach();
     release();
   });
+}
+
+/**
+ * The socket plugin's options: room for the largest paste as JSON, and a close that, like the plugin's
+ * own, closes every socket and then the socket server, after the card terminals have told their views
+ * that Control Rod is stopping, while the sockets are still open to carry it.
+ */
+export function socketOptions(terminals: CardTerminals): WebsocketPluginOptions {
+  return {
+    options: { maxPayload: INPUT_MAX * 2 },
+    preClose(done) {
+      terminals.announceStop();
+      for (const client of this.websocketServer.clients) client.close();
+      this.websocketServer.close();
+      done();
+    },
+  };
 }

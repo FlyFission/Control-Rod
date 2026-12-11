@@ -7,7 +7,7 @@ import EmbeddedPostgres from "embedded-postgres";
 import { preparationConfig } from "./preparation/config.js";
 import { buildApp } from "./app.js";
 import { hashToken, isRegistered } from "./auth.js";
-import { appOrigins } from "./host-guard.js";
+import { appOrigins, relyingPartyId } from "./host-guard.js";
 import { closeDb, openDb } from "./db/index.js";
 import { localRoleSecrets, privateDir, privateFile } from "./db/roles.js";
 import { loadTrustAnchors } from "./attestation.js";
@@ -152,7 +152,7 @@ const app = buildApp({
   guidedPreparation: process.env.CONTROLROD_GUIDED_PREPARATION === "1",
   preparedRelease: process.env.CONTROLROD_PREPARED_RELEASE === "1",
   auth: {
-    rpID: process.env.CONTROLROD_RP_ID ?? "localhost",
+    rpID: relyingPartyId(origin, process.env),
     rpName: "Control Rod",
     origins: appOrigins(origin, process.env),
     daemonTokenHash: hashToken(token),

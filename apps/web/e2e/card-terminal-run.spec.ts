@@ -809,3 +809,19 @@ test("Terminals lists every shell, and Open shows one full window", async ({ pag
   await shot(page, "terminal-full-window");
   expect(mock.errors).toEqual([]);
 });
+
+test("shows the last command's exit code from the shell's marks, and offers its output", async ({ page }) => {
+  const A = "\u001b]133;A\u0007";
+  const C = "\u001b]133;C\u0007";
+  const D = (n: number) => `\u001b]133;D;${n}\u0007`;
+  const mock = await mockApp(page, `${A}% pnpm test\r\n${C}1 passed\r\n${D(0)}${A}% pnpm lint\r\n${C}src/app.ts:4:1 error\r\n${D(1)}${A}% `);
+  await openTerminal(page, "Lighting layout");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  const bar = page.getByLabel("Terminal status");
+  await expect(bar.locator(".ct-last")).toHaveText(/^exit 1 · /);
+  await expect(bar.locator(".ct-last")).toHaveAttribute("data-level", "full");
+  await page.locator(".ct-top").getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Copy last output" })).toBeVisible();
+  await shot(page, "command-marks");
+  expect(mock.errors).toEqual([]);
+});

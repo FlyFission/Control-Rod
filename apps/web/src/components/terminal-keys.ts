@@ -6,11 +6,12 @@ import { logParts } from "../lib/logLinks.js";
  *
  * Keys follow the usual terminal habits on a Mac and on a Windows-layout keyboard alike:
  * - Cmd+F search, Cmd+K clear the screen and scrollback, Cmd+= / Cmd+- / Cmd+0 text size;
+ * - Cmd+Up / Cmd+Down jump to the previous or next command (terminal-marks.ts);
  * - Ctrl+C copies when text is selected (as Windows Terminal does) and interrupts otherwise;
  * - Ctrl+Shift+C / Ctrl+Shift+V copy and paste, as Linux terminals do.
  * Every other key, Escape and Ctrl keys included, goes to the shell.
  */
-export type ViewKey = "search" | "clear" | "copy" | "paste" | "bigger" | "smaller" | "reset-size";
+export type ViewKey = "search" | "clear" | "copy" | "paste" | "bigger" | "smaller" | "reset-size" | "prev-command" | "next-command";
 
 type Keyish = Pick<KeyboardEvent, "type" | "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 
@@ -25,6 +26,8 @@ export function viewKey(e: Keyish, hasSelection: boolean): ViewKey | null {
     if (k === "=" || k === "+") return "bigger";
     if (k === "-") return "smaller";
     if (k === "0") return "reset-size";
+    if (e.key === "ArrowUp") return "prev-command";
+    if (e.key === "ArrowDown") return "next-command";
     return null;
   }
   if (e.ctrlKey && !e.metaKey) {

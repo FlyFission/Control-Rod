@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Harness, ORIGIN, VirtualAuthenticator, daemonHeaders, signIn, startHarness } from "./harness.js";
 
 /** Agent updates (change record agent-update-prompt, AU-05). */
@@ -107,6 +107,15 @@ describe("agent updates the person asks for", () => {
   const take = () => h.app.inject({ method: "POST", url: "/runner/agent-updates/take", headers: daemonHeaders, payload: {} });
   const report = (id: string, results: unknown) =>
     h.app.inject({ method: "POST", url: `/runner/agent-updates/${id}/result`, headers: daemonHeaders, payload: { results } });
+  // The daemon last reported these agents with an updater it can run.
+  const offered = [
+    { ...grok, can_update: true },
+    { ...brew, can_update: true },
+    { agent: "claude", name: "Claude Code", installed: "2.0.0", latest: "2.1.0", npm_global: true, can_update: true },
+  ];
+  beforeEach(async () => {
+    await claim(offered);
+  });
 
   it("names agents only, waits for the daemon between runs, and stores its result", async () => {
     for (const bad of [[], ["rm -rf /"], "codex", [{ agent: "codex", command: "sh" }]]) {
@@ -159,6 +168,31 @@ describe("agent updates the person asks for", () => {
     expect((await view()).agent_update_request).toBeUndefined();
     expect((await updClaim()).headers["x-controlrod-agent-update"]).toBeUndefined();
     expect((await take()).statusCode).toBe(204);
+  });
+
+  it("refuses an agent the runner has no update for, so nothing waits forever", async () => {
+    await claim([grok, { ...brew, can_update: true }]);
+    const r = await ask(["codex", "grok"]);
+    expect(r.statusCode).toBe(409);
+    expect(r.json().code).toBe("no-updater");
+    expect((await view()).agent_update_request).toBeUndefined();
+  });
+
+  it("a result that arrives after the update was given up changes nothing", async () => {
+    const req = (await ask(["codex"])).json();
+    expect((await take()).statusCode).toBe(200);
+    // Past the running limit (12 minutes for one agent) with no answer from the runner.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 13 * 60_000);
+    try {
+      const gaveUp = (await view()).agent_update_request;
+      expect(gaveUp.state).toBe("done");
+      expect(gaveUp.results[0].outcome).toBe("failed");
+      expect((await report(req.id, [{ agent: "codex", outcome: "updated", installed: "0.171.0", message: "Codex CLI updated to 0.171.0." }])).statusCode).toBe(409);
+      expect((await view()).agent_update_request.results[0].outcome).toBe("failed");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("asking needs a signed-in person and the daemon routes need the daemon token", async () => {

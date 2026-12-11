@@ -322,11 +322,13 @@ describe("Agent updates: Update button", () => {
   const grokSelf = { agent: "grok", name: "Grok CLI", installed: "1.0.77", latest: "1.0.106", can_update: true, note: "installed outside npm (/home/u/.grok/downloads/grok-1.0.77-linux-x86_64)" };
   let request: object | undefined;
   let runtimes: object[] = [];
+  let reportedAt: string | undefined;
   let updates: object[] = [];
   const sent: { method: string; path: string; body?: unknown }[] = [];
   beforeEach(() => {
     request = undefined;
     runtimes = [];
+    reportedAt = undefined;
     updates = [codex, grokSelf];
     sent.length = 0;
     try {
@@ -335,7 +337,7 @@ describe("Agent updates: Update button", () => {
       /* none */
     }
     server.use(
-      http.get("*/runtimes", () => HttpResponse.json({ runtimes, pins: [], agent_updates: updates, ...(request ? { agent_update_request: request } : {}) })),
+      http.get("*/runtimes", () => HttpResponse.json({ runtimes, reported_at: reportedAt, pins: [], agent_updates: updates, ...(request ? { agent_update_request: request } : {}) })),
       http.post("*/runtimes/agent-updates", async ({ request: r }) => {
         const body = (await r.json()) as { agents: string[] };
         sent.push({ method: "POST", path: new URL(r.url).pathname, body });
@@ -397,11 +399,17 @@ describe("Agent updates: Update button", () => {
         { agent: "grok", outcome: "failed", installed: "1.0.77", message: "Grok CLI's update failed: network unreachable" },
       ],
     };
+    // The report from before the update finished speaks for the old build: no "Ready for work" yet.
     runtimes = [{ runtime: "codex", ready: true }];
+    reportedAt = "2026-12-11T03:00:59Z";
     window.dispatchEvent(new FocusEvent("focus"));
     const done = await screen.findByRole("region", { name: "1 agent update" }, { timeout: 4000 });
     const results = within(done).getByRole("list", { name: "Update results" });
-    expect(results.textContent).toContain("Codex CLI updated to 0.177.0. Ready for work.");
+    expect(results.textContent).toContain("Codex CLI updated to 0.177.0.");
+    expect(results.textContent).not.toContain("Ready for work.");
+    reportedAt = "2026-12-11T03:01:02Z";
+    window.dispatchEvent(new FocusEvent("focus"));
+    await waitFor(() => expect(results.textContent).toContain("Codex CLI updated to 0.177.0. Ready for work."), { timeout: 4000 });
     expect(results.textContent).toContain("Grok CLI's update failed: network unreachable");
     // Codex is at its latest version now, so only Grok is offered again.
     expect(within(done).getAllByRole("button", { name: "Update" })).toHaveLength(1);

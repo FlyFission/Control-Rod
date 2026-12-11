@@ -27,28 +27,39 @@ func hostEnv() agentupdate.Env {
 		Version: func(ctx context.Context, path string) (string, error) {
 			c, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			out, err := exec.CommandContext(c, path, "--version").Output()
+			cmd := exec.CommandContext(c, path, "--version")
+			// A child that keeps the output pipe open cannot hold the caller past the timeout.
+			cmd.WaitDelay = 2 * time.Second
+			out, err := cmd.Output()
 			return string(out), err
 		},
 		Latest: agentupdate.RegistryLatest(&http.Client{Timeout: 5 * time.Second}, os.Getenv("CONTROLROD_NPM_REGISTRY")),
 		NpmRoot: func(ctx context.Context) (string, error) {
 			c, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			out, err := exec.CommandContext(c, "npm", "root", "--global").Output()
+			cmd := exec.CommandContext(c, "npm", "root", "--global")
+			cmd.WaitDelay = 2 * time.Second
+			out, err := cmd.Output()
 			return strings.TrimSpace(string(out)), err
 		},
 	}
 }
 
 // execUpdater runs an updater with no input (one that asks a question reads end of file and
-// stops) and keeps the last 16 KiB of what it printed.
+// stops) and keeps the last 16 KiB of what it printed. The updater runs in its own process group:
+// when it is stopped, every process it started is stopped too and confirmed gone before claims
+// resume.
 func execUpdater(ctx context.Context, argv []string) (string, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdin = nil
 	out := &tailBuffer{max: 16 << 10}
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 5 * time.Second
+	ownGroup(cmd)
 	err := cmd.Run()
+	if ctx.Err() != nil && !endGroup(cmd) {
+		return string(out.b), fmt.Errorf("processes the updater started would not stop: %w", err)
+	}
 	return string(out.b), err
 }
 

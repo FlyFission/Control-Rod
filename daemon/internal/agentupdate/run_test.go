@@ -141,3 +141,33 @@ func TestUpdateSaysWhyNothingChanged(t *testing.T) {
 		t.Fatalf("ran %q", ran)
 	}
 }
+
+// The updater is measured against the version read just before it runs, and a copy whose version
+// cannot be read afterwards is said so plainly, with no version claimed.
+func TestUpdateMeasuresAgainstTheVersionReadJustBefore(t *testing.T) {
+	npmCodex := "/usr/lib/node_modules/@openai/codex/bin/codex.js"
+	versions := map[string]string{npmCodex: "codex-cli 0.175.0"}
+	env := fakeEnv(map[string]string{"codex": npmCodex}, versions, map[string]string{"@openai/codex": "0.177.0"})
+	read := env.Version
+	calls := 0
+	env.Version = func(ctx context.Context, p string) (string, error) {
+		calls++
+		if calls == 2 { // the read just before the updater: changed in a terminal meanwhile
+			versions[npmCodex] = "codex-cli 0.176.0"
+		}
+		return read(ctx, p)
+	}
+	noop := func(context.Context, []string) (string, error) { return "", nil }
+	got := Update(context.Background(), env, Catalog, []string{"codex"}, noop)
+	if len(got) != 1 || got[0].Outcome != OutcomeFailed || got[0].Installed != "0.176.0" || !strings.Contains(got[0].Message, "still reports 0.176.0") {
+		t.Fatalf("no-op updater after a change in a terminal: %+v", got)
+	}
+
+	versions[npmCodex] = "codex-cli 0.175.0"
+	calls = 0
+	gone := func(context.Context, []string) (string, error) { delete(versions, npmCodex); return "", nil }
+	got = Update(context.Background(), env, Catalog, []string{"codex"}, gone)
+	if len(got) != 1 || got[0].Outcome != OutcomeFailed || got[0].Installed != "" || !strings.Contains(got[0].Message, "could not be read") {
+		t.Fatalf("unreadable after the update: %+v", got)
+	}
+}

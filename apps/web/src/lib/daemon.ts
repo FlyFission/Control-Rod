@@ -22,14 +22,17 @@ export const SILENT_AFTER_MS = 20_000;
 const DEFAULT_PARALLEL = 3;
 
 export function daemonPresence(
-  report: { reported_at?: string; runtimes: RuntimeStatus[] } | undefined,
+  report: { reported_at?: string; runtimes: RuntimeStatus[]; agent_update_request?: { state: string } | undefined } | undefined,
   running: number,
   now: number,
 ): DaemonPresence {
   if (report === undefined) return { state: "unknown" };
   if (!report.reported_at) return { state: "never" };
   const age = now - Date.parse(report.reported_at);
-  if (age > SILENT_AFTER_MS && running < DEFAULT_PARALLEL) return { state: "silent", since: report.reported_at };
+  // A daemon running an agent update claims nothing until it is done; the Agent updates panel says
+  // so, and the control plane gives the update up if the daemon never answers.
+  const updating = report.agent_update_request?.state === "running";
+  if (age > SILENT_AFTER_MS && running < DEFAULT_PARALLEL && !updating) return { state: "silent", since: report.reported_at };
   const agents = report.runtimes.filter((r) => r.runtime !== "fake");
   if (!report.runtimes.some((r) => r.ready)) {
     return { state: "no-agent", reasons: agents.map((r) => `${r.runtime}: ${r.reason ?? "not ready"}`) };

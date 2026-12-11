@@ -81,12 +81,14 @@ func updateOne(ctx context.Context, env Env, s Status, run Exec) Result {
 		return r
 	}
 	rc, cancel := context.WithTimeout(ctx, CheckTimeout)
-	_, why := Recheck(rc, env, s)
+	before, why := Recheck(rc, env, s)
 	cancel()
 	if why != "" {
 		r.Outcome, r.Message = OutcomeFailed, clip("Not updated: "+why+".")
 		return r
 	}
+	// The version read just before the updater runs is the one it is measured against.
+	r.Installed = before
 	c, cancel := context.WithTimeout(ctx, RunTimeout)
 	output, err := run(c, s.Updater())
 	timedOut := c.Err() != nil
@@ -101,18 +103,18 @@ func updateOne(ctx context.Context, env Env, s Status, run Exec) Result {
 		}
 	}
 	cancel()
-	if now != "" {
-		r.Installed = now
-	}
+	r.Installed = now
 	switch {
-	case now != "" && Newer(now, s.Installed):
+	case now != "" && Newer(now, before):
 		r.Outcome, r.Message = OutcomeUpdated, fmt.Sprintf("%s updated to %s.", s.Agent.Name, now)
 	case timedOut:
 		r.Outcome, r.Message = OutcomeFailed, fmt.Sprintf("%s's update took longer than %d minutes and was stopped.", s.Agent.Name, int(RunTimeout.Minutes()))
 	case err != nil:
 		r.Outcome, r.Message = OutcomeFailed, clip(failure(s, output, err))
+	case now == "":
+		r.Outcome, r.Message = OutcomeFailed, clip(fmt.Sprintf("The updater finished, but %s's version could not be read. Run `%s --version` in a terminal to see why.", s.Agent.Name, s.Agent.Binary))
 	default:
-		r.Outcome, r.Message = OutcomeFailed, clip(fmt.Sprintf("The updater finished, but %s still reports %s.", s.Agent.Name, s.Installed))
+		r.Outcome, r.Message = OutcomeFailed, clip(fmt.Sprintf("The updater finished, but %s still reports %s.", s.Agent.Name, now))
 	}
 	return r
 }

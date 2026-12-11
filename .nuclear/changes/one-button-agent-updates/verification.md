@@ -5,6 +5,7 @@
 - `npx vitest run` in `apps/web/`: pass.
 - Codex `daemon_updates`: measured on the real 0.175.0 and 0.177.0 binaries (evidence/codex-daemon-updates.md).
 - `pnpm spec` regenerates with no further drift.
+- Codex blind review round 1: 12 findings, 7 fixed with tests, 5 kept with reasons (evidence/codex-review-round-1.md). After the fixes: `go test ./...`, the API agent-updates, refusals and runtimes tests, and the web agent-updates and daemon tests pass.
 - Live run on a real Mac, Ubuntu and WSL install: pending; the first Update press on each is the check.
 
 ## Evidence custody and coupling
@@ -15,6 +16,7 @@
 | E-02 | OB-01, OB-02, OB-03, OB-04, OB-07, OB-08 | yes | evidence/green-go.log | Implementing agent | go test | Implementing agent | Implementing agent | Local toolchain | Packet and export | Implementing agent | Self-check |
 | E-03 | OB-01, OB-02, OB-05 | yes | evidence/green-api.log | Implementing agent | vitest (API) | Implementing agent | Implementing agent | Local toolchain | Packet and export | Implementing agent | Self-check |
 | E-04 | OB-06, OB-07, OB-09 | yes | evidence/green-web.log | Implementing agent | vitest (web) | Implementing agent | Implementing agent | Local toolchain | Packet and export | Implementing agent | Self-check |
+| E-05 | OB-02, OB-03, OB-04, OB-06, OB-07 | no | evidence/codex-review-round-1.md | Implementing agent | Codex blind review | Implementing agent | Implementing agent | Owner's machine | Packet and export | Implementing agent | Independent reviewer |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
 |---|---|---|---|---|---|---|---|
@@ -22,6 +24,7 @@
 | E-02 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | no live update press on a real install  [Ship limits](ship.md) |
 | E-03 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | no live update press on a real install  [Ship limits](ship.md) |
 | E-04 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | no live update press on a real install  [Ship limits](ship.md) |
+| E-05 | separated: different model and vendor | separated: blind review session | separated: read-only review of the diff | separated: owner retains merge decision | separated: owner's machine | diverse verification | dispositions by the implementing agent  [Ship limits](ship.md) |
 
 Not done here: a live Update press on a real Mac, Ubuntu or WSL install.
 

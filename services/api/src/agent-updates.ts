@@ -149,6 +149,13 @@ export async function requestAgentUpdate(db: Db, raw: unknown): Promise<AgentUpd
     await c.query("select pg_advisory_xact_lock(hashtext($1))", [REQUEST_KEY]);
     const open = settled(await readRequest(c));
     if (open && open.state !== "done") throw new Refusal(409, "update-in-progress", "An agent update is already on its way. It finishes first.");
+    // Only an agent the daemon last reported with an updater it can run: a request no runner can
+    // take would wait forever.
+    const reported = await c.query<{ value: string }>("select value from settings where key = 'agent_updates'");
+    const rows: Json[] = reported.rows[0] ? JSON.parse(reported.rows[0].value) : [];
+    const runnable = new Set((Array.isArray(rows) ? rows : []).filter((u) => u?.can_update === true).map((u) => u.agent));
+    const missing = agents.filter((a) => !runnable.has(a));
+    if (missing.length > 0) throw new Refusal(409, "no-updater", `Control Rod's runner has no update it can run for ${missing.join(", ")} right now.`);
     const req: AgentUpdateRequest = { id: `aur_${randomUUID().replaceAll("-", "").slice(0, 20)}`, agents, state: "waiting", requested_at: new Date().toISOString() };
     await writeRequest(c, req);
     return req;
@@ -183,7 +190,9 @@ export async function recordAgentUpdateResult(db: Db, id: string, raw: unknown):
   if (!Array.isArray(list)) throw new Refusal(400, "invalid", "results must be a list");
   await command(db, "runtime.report-agent-update-result", async (c) => {
     await c.query("select pg_advisory_xact_lock(hashtext($1))", [REQUEST_KEY]);
-    const req = await readRequest(c);
+    // Settled first: a result arriving after the request was given up never rewrites what the app
+    // already showed.
+    const req = settled(await readRequest(c));
     if (!req || req.id !== id) throw new Refusal(404, "not-found", "No such agent update");
     if (req.state !== "running") throw new Refusal(409, "not-running", "This agent update is not running");
     const results: Json[] = [];

@@ -345,8 +345,10 @@ claim:
 			if errors.Is(err, ErrNoWork) {
 				backoff = d.cfg.PollInterval
 				// An agent update the person asked for runs only between runs: this claim's own
-				// slot is the only one held, so no run is going. Claims wait until it is done.
-				if errors.Is(err, ErrAgentUpdatePending) && len(slots) == 0 {
+				// slot is the only one held, and no run process outlived its run (a run whose
+				// processes would not stop keeps its receipt until they are gone). Claims wait
+				// until it is done.
+				if errors.Is(err, ErrAgentUpdatePending) && len(slots) == 0 && !d.runProcessesLeft() {
 					d.runAgentUpdate(ctx)
 					continue
 				}
@@ -918,6 +920,22 @@ func (d *Daemon) reportUncontained(ctx context.Context, r SpawnReceipt) {
 	default:
 		d.log.Warn("could not tell the control plane that processes of this run remain", "run", r.RunID, "err", err)
 	}
+}
+
+// runProcessesLeft reports whether any spawn receipt names a run whose processes still run, or
+// whether the receipts could not be read (so it is not known that none do).
+func (d *Daemon) runProcessesLeft() bool {
+	list, err := d.receipts.List()
+	if err != nil {
+		d.log.Warn("receipts", "err", err)
+		return true
+	}
+	for _, r := range list {
+		if r.Alive() {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Daemon) isActive(runID string) bool {

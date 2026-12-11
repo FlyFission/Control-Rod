@@ -210,7 +210,7 @@ export function AgentUpdates() {
               <p className="small">
                 <span aria-hidden="true">{r.outcome === "updated" || r.outcome === "current" ? "✓ " : "! "}</span>
                 {r.message ?? `${AGENT_NAMES[r.agent] ?? r.agent}: ${r.outcome}`}
-                {r.outcome === "updated" && ready(q.data?.runtimes, r.agent) ? " Ready for work." : ""}
+                {r.outcome === "updated" && ready(q.data, r.agent, result.finished_at) ? " Ready for work." : ""}
               </p>
             </li>
           ))}
@@ -293,9 +293,13 @@ function open(r: AgentUpdateRequest | undefined): boolean {
   return r?.state === "waiting" || r?.state === "running";
 }
 
-/** Whether the daemon's last probe found the agent ready for work. */
-function ready(runtimes: { runtime: string; ready: boolean }[] | undefined, agent: string): boolean {
-  return !!runtimes?.some((s) => s.runtime === agent && s.ready);
+/**
+ * Whether the daemon's probe of the new build found the agent ready for work: only a report sent
+ * after the update finished speaks for the new build.
+ */
+function ready(report: { reported_at?: string; runtimes: { runtime: string; ready: boolean }[] } | undefined, agent: string, finishedAt?: string): boolean {
+  if (!report?.reported_at || !finishedAt || Date.parse(report.reported_at) <= Date.parse(finishedAt)) return false;
+  return report.runtimes.some((s) => s.runtime === agent && s.ready);
 }
 
 /** The server's plain reason for refusing an update request. */

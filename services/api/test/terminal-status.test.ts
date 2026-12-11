@@ -72,6 +72,17 @@ describe("terminal status bar", () => {
     expect(resumeActions(null, { PATH: "" })).toEqual([]);
   });
 
+  it("offers every agent's own resume: Antigravity, Grok Build and Cursor too", () => {
+    const bin = mkdtempSync(join(tmpdir(), "cr-bin-"));
+    for (const n of ["agy", "grok", "cursor-agent"]) {
+      writeFileSync(join(bin, n), "#!/bin/sh\n");
+      chmodSync(join(bin, n), 0o755);
+    }
+    const env = { PATH: bin };
+    expect(resumeActions(null, env).map((a) => a.command)).toEqual(["agy --continue", "grok --continue", "cursor-agent resume"]);
+    expect(resumeActions({ runtime: "grok", model: null, model_source: null, role: "author", status: "running", tokens: null }, env)[0]?.command).toBe("grok --continue");
+  });
+
   it("offers the repository's own check commands", () => {
     const dir = mkdtempSync(join(tmpdir(), "cr-run-"));
     mkdirSync(join(dir, "x"));

@@ -270,6 +270,9 @@ export const RESUME: readonly { runtime: string; bin: string; label: string; com
   { runtime: "claude", bin: "claude", label: "Claude Code: continue the last session here", command: "claude --continue" },
   { runtime: "codex", bin: "codex", label: "Codex: resume the last session", command: "codex resume --last" },
   { runtime: "opencode", bin: "opencode", label: "opencode: continue the last session here", command: "opencode --continue" },
+  { runtime: "agy", bin: "agy", label: "Antigravity: continue the last conversation here", command: "agy --continue" },
+  { runtime: "grok", bin: "grok", label: "Grok Build: continue the last session here", command: "grok --continue" },
+  { runtime: "cursor", bin: "cursor-agent", label: "Cursor: resume the last chat", command: "cursor-agent resume" },
 ];
 
 export function resumeActions(agent: CardAgent | null, env: NodeJS.ProcessEnv): TerminalAction[] {

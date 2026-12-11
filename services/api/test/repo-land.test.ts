@@ -138,6 +138,28 @@ describe("landCheckout", () => {
     expect(await land(c, { finalHead: git(repo, "rev-parse", "HEAD~1") })).toMatchObject({ landed: false, reason: "failed" });
     expect(await land(c, { patch: Buffer.from("") })).toMatchObject({ landed: false, reason: "no-changes" });
   });
+  it("leaves a repository with any remote, or a checkout that is not the card's own copy, on its branch", async () => {
+    const c = card((d) => writeFileSync(join(d, "greeting.txt"), "hello\nthere\n"));
+    const before = head();
+    // An SSH alias or GitHub Enterprise does not look like GitHub, so any remote keeps the old answer.
+    git(repo, "remote", "add", "origin", "git@github-work:acme/app.git");
+    expect(await land(c)).toMatchObject({ landed: false, reason: "not-local" });
+    git(repo, "remote", "remove", "origin");
+    // The person's own checkout (the branch strategy) is never a card copy.
+    expect(await land(c, { path: repo })).toMatchObject({ landed: false, reason: "not-local" });
+    expect(head()).toBe(before);
+  });
+
+  it("lands two accepts into one repository one after the other, both on the branch", async () => {
+    const a = card((d) => writeFileSync(join(d, "greeting.txt"), "hello\nthere\n"));
+    const treeA = tree;
+    const b = card((d) => writeFileSync(join(d, "other.txt"), "two\n"));
+    const [ra, rb] = await Promise.all([land(a, { path: treeA, keepBranch: "controlrod/WP-1-r0" }), land(b, { keepBranch: "controlrod/WP-2-r0" })]);
+    expect(ra).toMatchObject({ landed: true });
+    expect(rb).toMatchObject({ landed: true });
+    expect(read("greeting.txt")).toBe("hello\nthere\n");
+    expect(read("other.txt")).toBe("two\n");
+  });
 });
 
 describe("undoLanding", () => {

@@ -18,7 +18,9 @@ import { assertValidBranch, isContainedIn, resolveSafeWorkspaceRoot, resolveWith
 
 export type LandResult =
   | { landed: true; commit: string; reviewed: string; branch: string; merged: boolean; files: number; already: boolean }
-  | { landed: false; reason: "no-changes" | "conflict" | "failed"; detail: string; kept?: string };
+  | { landed: false; reason: "no-changes" | "conflict" | "failed"; detail: string; kept?: string }
+  /** Not a card copy of a local-only repository: the work stays on its branch, as before landing existed. */
+  | { landed: false; reason: "not-local"; detail: string; kept?: undefined };
 
 export interface LandInput {
   root: string;
@@ -122,7 +124,18 @@ export async function landCheckout(input: LandInput): Promise<LandResult> {
   const when = new Date(input.acceptedAt);
   if (Number.isNaN(when.getTime())) return { landed: false, reason: "failed", detail: "The accept decision has no usable time." };
 
+  // Only a card's own linked copy under .worktrees lands; any other checkout keeps its branch.
+  if (!isContainedIn(join(root, ".worktrees"), path)) return { landed: false, reason: "not-local", detail: "The card did not work in its own copy, so its work stays on its branch." };
   const { repo, common, folder } = await repositoryOf(root, path);
+  const own = resolveWithoutSymlinks(await git(["rev-parse", "--path-format=absolute", "--git-dir"], { cwd: path, workspaceRoot: root }));
+  if (own === common) return { landed: false, reason: "not-local", detail: "The card did not work in its own copy, so its work stays on its branch." };
+  // A repository with any remote may be GitHub under another name (an SSH alias, Enterprise):
+  // only one with no remote at all is local-only, so only that one gets work on its branch.
+  // (Read the URLs themselves: the hardened git arguments name an origin on every call.)
+  const urls = await git(["config", "--get-regexp", "^remote\\..*\\.(url|pushurl)$"], { cwd: repo, workspaceRoot: root }).catch(() => "");
+  if (folder === undefined && urls.trim() !== "") {
+    return { landed: false, reason: "not-local", detail: "The repository has a remote, so its work stays on its branch." };
+  }
   const scratch = mkdtempSync(join(tmpdir(), "controlrod-land-"));
   try {
     // The reviewed commit, built in a private index straight into the repository's object store.
@@ -145,6 +158,15 @@ export async function landCheckout(input: LandInput): Promise<LandResult> {
       return { landed: true, commit: r.commit, reviewed, branch: "", merged: r.merged, files: touched.length, already: r.already };
     }
 
+    // One landing at a time per repository, so two accepts never race for the same branch.
+    return await withFolderLock(root, `.repo:${basename(repo)}`, () => landOnBranch(repo, root, common, input, reviewed, touched.length));
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+async function landOnBranch(repo: string, root: string, common: string, input: LandInput, reviewed: string, files: number): Promise<LandResult> {
+  {
     const busy = busyWith(common);
     if (busy) return held(`Your repository is in the middle of ${busy}, so nothing was applied.`, await keptAs(repo, root, input.keepBranch, reviewed));
     const branch = await currentBranch(repo, root);
@@ -153,7 +175,7 @@ export async function landCheckout(input: LandInput): Promise<LandResult> {
 
     // A retry after the work already landed finds it in the branch's history and changes nothing.
     const contains = await git(["merge-base", "--is-ancestor", reviewed, head], { cwd: repo, workspaceRoot: root }).then(() => true, () => false);
-    if (contains) return { landed: true, commit: reviewed, reviewed, branch, merged: false, files: touched.length, already: true };
+    if (contains) return { landed: true, commit: reviewed, reviewed, branch, merged: false, files, already: true };
 
     let target = reviewed;
     let merged = false;
@@ -172,9 +194,7 @@ export async function landCheckout(input: LandInput): Promise<LandResult> {
         : `${branch} moved while the work was being applied, so nothing was applied.`;
       return held(detail, await keptAs(repo, root, input.keepBranch, reviewed));
     }
-    return { landed: true, commit: target, reviewed, branch, merged, files: touched.length, already: false };
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    return { landed: true, commit: target, reviewed, branch, merged, files, already: false };
   }
 }
 

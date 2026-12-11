@@ -21,7 +21,7 @@ async function signed(name: string, payload: Record<string, unknown>) {
 const saveFolders = async (folders: string[]) => expect((await signed("settings.repo-folders", { folders })).statusCode).toBe(200);
 const prompt = (repo_path: string, text: string) => post("/prompt", { repo_path, text });
 const captures = async () => (await h.app.inject({ method: "GET", url: "/captures", headers: { cookie: ben } })).json() as { id: string; text: string; lane?: string; source: string; checkout?: { path: string; branch: string } }[];
-const local = async () => (await h.app.inject({ method: "GET", url: "/repos/local", headers: { cookie: ben } })).json() as { name: string; path: string; folder: string; folder_path: string; available: boolean; last_used_at?: string; project_id?: string; project_name?: string; author?: string; checker?: string }[];
+const local = async () => (await h.app.inject({ method: "GET", url: "/repos/local", headers: { cookie: ben } })).json() as { name: string; path: string; folder: string; folder_path: string; available: boolean; last_used_at?: string; project_id?: string; project_name?: string; author?: string; checker?: string; kind?: string }[];
 /** A project made ahead of the first prompt, with a signed balanced policy. */
 async function makeProject(repo: string, workspaceRoot: string, name = repo): Promise<string> {
   const r = await signed("project.workspace-create", { name, repo, workspaceRoot, signing_preset: "balanced" });

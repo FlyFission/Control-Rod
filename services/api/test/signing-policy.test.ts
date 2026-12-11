@@ -281,13 +281,7 @@ describe("signing policy on a project", () => {
       landed.push(a);
       return { landed: true as const, commit: "c".repeat(40), reviewed: "c".repeat(40), branch: "main", merged: false, files: 1, already: false };
     };
-    // Told before local landing existed: it keeps that answer.
-    await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM_ACTOR, { revision: 0, reason: "not-github", detail: "x", claim: "old" }));
-    await publishAccepted(h.db, id, 0, false, { publish: notGithub, land });
-    expect(landed).toEqual([]);
-    expect((await view(id)).pull_request).toMatchObject({ state: "not-opened" });
-    // Any other open outcome: the work lands on the person's branch, once.
-    await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM_ACTOR, { revision: 0, reason: "failed", detail: "x", claim: "old2" }));
+    // A card with no earlier answer: the work lands on the person's branch, once.
     await publishAccepted(h.db, id, 0, false, { publish: notGithub, land });
     expect(landed).toHaveLength(1);
     expect(landed[0]).toMatchObject({ keepBranch: expect.stringMatching(/^controlrod\/.+-r0$/) });
@@ -300,6 +294,13 @@ describe("signing policy on a project", () => {
     expect((await view(id)).pull_request).toMatchObject({ state: "landed", undone: true });
     await expect(undoLanded(h.db, "ben", id, { undo })).rejects.toMatchObject({ code: "nothing-to-undo" });
     expect(undo).toHaveBeenCalledTimes(1);
+    // Told before local landing existed that its work stays on its branch: it keeps that answer,
+    // also after a retry that failed in between.
+    await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM_ACTOR, { revision: 0, reason: "not-github", detail: "x", claim: "old" }));
+    await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM_ACTOR, { revision: 0, reason: "failed", detail: "x", claim: "old2" }));
+    await publishAccepted(h.db, id, 0, false, { publish: notGithub, land });
+    expect(landed).toHaveLength(1);
+    expect((await view(id)).pull_request).toMatchObject({ state: "not-opened" });
     // Leave a retryable outcome for the next test, which opens a pull request for this card.
     await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM_ACTOR, { revision: 0, reason: "failed", detail: "x", claim: "old3" }));
   });

@@ -2,7 +2,7 @@
 
 - Status: pass. API `github-clone.test.ts` 8 passed; web `prompt-bar.test.tsx` 36 passed. Type checks clean.
 - Status: pass. PR #428 merged on green CI (5675169).
-- Status: pass. Landing and folders: API suite 1766 run, all pass after naming two refusal codes; `repo-land.test.ts` 9, `folder-projects.test.ts` 8, `signing-policy.test.ts` 39, `prompt.test.ts` 19; daemon `TestCheckoutBindsAPlainFoldersHistoryWorktree` passes; web board tests pass; type checks clean.
+- Status: pass. Landing and folders: API suite 1766 run, all pass after naming two refusal codes; `repo-land.test.ts` 11 (adds: any remote or a non-card checkout keeps its branch; two accepts into one repo both land), `folder-projects.test.ts` 8, `signing-policy.test.ts` 39, `prompt.test.ts` 19; daemon `TestCheckoutBindsAPlainFoldersHistoryWorktree` passes; web board tests pass; type checks clean.
 - Status: pending. CI and Codex review on the folders PR.
 
 ## Evidence custody and coupling

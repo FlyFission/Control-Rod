@@ -4875,7 +4875,11 @@ export async function publishAccepted(db: Db, id: string, revision: number, atSt
     const claim = randomUUID();
     const started = await appendEvent(c, "package.pr-started", id, SYSTEM, { revision, branch: publishBranchOf(id, revision), claim });
     // A card accepted before local landing existed was told its work stays on its branch; it keeps that.
-    const legacy = last?.type === "package.pr-not-opened" && last.data?.reason === "not-github";
+    // Any not-github answer for this revision predates landing (landing records its own outcome),
+    // so a retry that failed or was cut short in between does not lose this.
+    const legacy = (await c.query(
+      `select 1 from events where body->>'subject' = $1 and body->>'type' = 'package.pr-not-opened' and body->'data'->>'reason' = 'not-github'
+         and (body->'data'->>'revision')::int = $2 limit 1`, [id, revision])).rowCount !== 0;
     return { claim, at: started.at, legacy };
   });
   if (!first) return;
@@ -4979,7 +4983,7 @@ async function publishClaimed(
       root: String(checkout.root ?? ""), path: String(checkout.path ?? ""), boundHead: String(checkout.head ?? ""), finalHead, patch,
       title: String(pkg.body.title ?? id), acceptedAt: String(accepted.decided_at), keepBranch: publishBranchOf(id, revision),
     });
-    return landOutcome(landed);
+    return landed.landed || landed.reason !== "not-local" ? landOutcome(landed) : r;
   });
   const record = async (result: Outcome) => {
     await command(db, "package.open-pr", async (c) => {
@@ -5006,7 +5010,8 @@ async function publishClaimed(
   if (result === late) {
     await notOpened("failed", `Opening the pull request took longer than ${Math.round(PR_CLAIM_MS / 60_000)} minutes, so Control Rod stopped waiting for it. It tries again the next time it starts.`);
     // Should the attempt still open it, the card shows the pull request it opened.
-    void attempt.then((r) => (r.opened ? record(r) : undefined)).catch(() => undefined);
+    // Work that still lands late is already in the person's branch or folder, so the card says so.
+    void attempt.then((r) => (r.opened || r.reason === "landed" ? record(r) : undefined)).catch(() => undefined);
     return;
   }
   await record(result);

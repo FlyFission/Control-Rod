@@ -1,0 +1,13 @@
+ .github/pull_request_template.md                   |  2 +-
+ .../changes/unbuilt-adrs-and-pr-template/basis.md  | 36 +++++++++++
+ .../evidence/grep-unbuilt.txt                      | 42 +++++++++++++
+ .../changes/unbuilt-adrs-and-pr-template/plan.md   | 37 +++++++++++
+ .../changes/unbuilt-adrs-and-pr-template/risk.md   | 47 ++++++++++++++
+ .../changes/unbuilt-adrs-and-pr-template/ship.md   | 73 ++++++++++++++++++++++
+ .../changes/unbuilt-adrs-and-pr-template/trace.md  | 26 ++++++++
+ .../unbuilt-adrs-and-pr-template/verification.md   | 50 +++++++++++++++
+ docs/adr/0007-workflows-dbos.md                    |  2 +-
+ docs/adr/0009-evidence-format.md                   |  2 +-
+ docs/adr/0013-identity.md                          |  2 +-
+ docs/adr/0014-model-gateway.md                     |  2 +-
+ 12 files changed, 316 insertions(+), 5 deletions(-)

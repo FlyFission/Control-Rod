@@ -314,7 +314,18 @@ describe("skill conflicts", () => {
     spec.stages.find((s) => s.id === "check")!.skills.push({ id: "audit", packId: "cloudflare-security-audit-skill", skill: "security-audit", agent: null });
     const result = validateWorkflowSpec(spec, council);
     expect(result.errors.filter((e) => e.code === "SKILL_JOB_CONFLICT")).toEqual([]);
-    expect(result.warnings.filter((w) => w.code === "SKILL_NEED_UNMET").map((w) => w.blockId)).toEqual(["audit"]);
+    // The preset's own diagnosing-bugs also warns about its helper script; only the added blocks are checked here.
+    const added = result.warnings.filter((w) => w.code === "SKILL_NEED_UNMET" && ["harden", "audit"].includes(w.blockId ?? ""));
+    expect(added.map((w) => w.blockId)).toEqual(["audit"]);
+  });
+
+  it("warns that skills in the stock presets name helper scripts the pack does not ship", () => {
+    const warned = (preset: "superpowers" | "pocock") =>
+      validateWorkflowSpec(buildPresetSpec(preset, "light"), council)
+        .warnings.filter((w) => w.code === "SKILL_NEED_UNMET")
+        .map((w) => w.message);
+    expect(warned("superpowers").some((m) => /find-polluter\.sh/.test(m))).toBe(true);
+    expect(warned("pocock").some((m) => /hitl-loop\.template\.sh/.test(m))).toBe(true);
   });
 
   it("warns when skills in one run ask for different agents, since a run is one agent", () => {

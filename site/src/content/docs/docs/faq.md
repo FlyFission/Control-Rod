@@ -5,23 +5,27 @@ description: Short answers to what people ask first.
 
 ## Is it free?
 
-Yes. Control Rod is open source under the Apache 2.0 license. You use your own agent subscriptions, with no markup.
+Yes. Control Rod is open source under the Apache 2.0 license. You use your own agent subscriptions, at their normal price.
 
 ## Does my code leave my Mac?
 
-Control Rod itself sends nothing to a cloud and has no telemetry. Your agents talk to their own companies the way they always do when you use them.
+Control Rod keeps its workspace data on your Mac. What goes out:
+
+- Your agents talk to their own companies, as they always do.
+- Update checks ask GitHub and the package registry whether there's something newer. `CONTROLROD_UPDATE_CHECK=0` turns them off.
+- If you turn on pull requests for accepted work, that work goes to GitHub.
 
 ## Do I need API keys?
 
-No. Control Rod drives the agent command-line tools you've already signed in to.
+You use your agents' own sign-ins. Control Rod drives the command-line tools you're already signed in to.
 
 ## Why do I need two agents?
 
-So no agent grades its own work. With one, you can still run cards by signing an override that says the check isn't independent.
+So no agent grades its own work. With one company's agents, you can run cards by signing an override that records it.
 
 ## Is it stable?
 
-It's pre-alpha, built in the open. The [status page](https://github.com/FlyFission/Control-Rod/blob/main/docs/status.md) lists what works today and what doesn't yet.
+It's pre-alpha, built in the open. The [status page](https://github.com/FlyFission/Control-Rod/blob/main/docs/status.md) lists what works today and what's next.
 
 ## Windows or Linux?
 

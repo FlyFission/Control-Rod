@@ -16,7 +16,7 @@ Open the `.dmg` and drag Control Rod into Applications.
 
 ## 2. Open it the first time
 
-Release builds are not notarized by Apple yet, so macOS asks once:
+macOS asks once before the first open:
 
 1. Open Control Rod. macOS says it can't check it. Press **Done**.
 2. Open **System Settings**, then **Privacy & Security**.
@@ -30,7 +30,7 @@ Each release has a `SHA256SUMS` file. In Terminal, run `shasum -a 256 ~/Download
 
 ## 3. Sign in your agents
 
-Control Rod uses the coding agents already signed in on your Mac. It never asks for API keys and never reads your login tokens.
+Control Rod uses the coding agents already signed in on your Mac. It runs them with the sign-ins they already have.
 
 You need at least one, and two from different companies so one can check the other:
 
@@ -38,13 +38,17 @@ You need at least one, and two from different companies so one can check the oth
 | --- | --- |
 | Claude Code | [claude.com/claude-code](https://claude.com/claude-code), then run `claude` once to sign in |
 | Codex | [OpenAI's Codex CLI](https://github.com/openai/codex), then run `codex` once to sign in |
-| Antigravity, Grok | Optional. Install and sign in, and Control Rod finds them. |
+| Antigravity, Grok, OpenCode | Optional. Install and sign in, and Control Rod finds them. |
 
 **Setup** in the app shows which agents it found and whether each is signed in.
 
-## 4. Make your passkey
+## 4. Type your name and start
 
-The first time you open Control Rod it asks you to make a passkey (Touch ID or a security key). That passkey is how you sign off on work. Nothing is sent anywhere: your data stays in `~/.controlrod` on your Mac.
+The first screen is **Set up Control Rod**. Type your name and press **Start**. That's all it takes. Passkeys are optional. Your workspace data stays in `~/.controlrod` on your Mac.
+
+### Add a passkey when you want one
+
+A passkey (Touch ID or a security key) adds proof that it was you who said yes. Add one with `controlrod passkey add`. A few steps, such as sealing the record, refuse until you have one, and they say so.
 
 Passkeys work in your browser, not inside the app window. When a step needs yours, choose **Control Rod → Open in Browser** (`Cmd+Shift+O`) and do it there. It's the same Control Rod, just in Safari or Chrome.
 

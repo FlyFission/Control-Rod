@@ -147,10 +147,7 @@ Switch between **Software**, **Capital Projects**, and **Nuclear-Grade** modes o
 
 ---
 
-## How Control Rod compares
-
-| Capability | Control Rod | Terminal Multiplexers | Single-Vendor IDE Agents | Cloud Agent Boards |
-| --- | --- | --- | --- | --- |
+| --- | --- | --- | --- |
 | **Cross-vendor blind check** | **On by default** (strips reasoning) | Manual copy-paste | Same vendor & context | Optional human gate |
 | **Uses existing CLI sign-ins** | **Yes** ($0 API key markup) | Yes | Single vendor | Often metered SaaS |
 | **5h / 7d subscription gauges** | **Token-free Control Room meters** | Blind until rate-limited | Single vendor only | Dollar estimates |

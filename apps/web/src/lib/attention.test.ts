@@ -60,6 +60,9 @@ describe("notification text", () => {
     const four = ["A", "B", "C", "D"].map((t, i) => item({ title: t, package_id: `WP-${i}` }));
     expect(notificationText(four)).toEqual({ title: "4 new items need you", body: "Open Control Rod to see them." });
   });
+  it("names a check-that-disagreed item without the word 'dispute'", () => {
+    expect(notificationText([item({ kind: "dispute" })])).toEqual({ title: "Needs you: Check that disagreed", body: "Open Control Rod to see it." });
+  });
   it("never carries a record's title or a SCRAM reason", () => {
     const scram = item({ kind: "scram", title: "SCRAM: secret-project leaked a token", scram_id: "S-1" });
     const text = notificationText([scram]);

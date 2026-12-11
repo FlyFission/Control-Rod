@@ -27,7 +27,7 @@ Evidence: an open-source GitHub repository with at least 60,000 stars (GitHub se
 | A version pill above the headline that links to the release | Astro, Bun | Home hero: "v0.2.0: the Mac app is here", read from the latest release |
 | Download buttons per chip, with the platforms named under them | opencode, Zed | Home hero and closing: Apple silicon first, Intel next to it |
 | GitHub in the top bar with a star icon (count shown once it means something) | opencode, Ollama, Supabase, n8n, Vite | Nav on every page |
-| The real product right under the hero, before any feature talk | n8n, Supabase, Zed | Home: the board screenshot moves directly under the hero |
+| The real product right under the hero, before any feature talk | n8n, Supabase, Zed | Home: a live drawn board in a console bezel (Area 01). Not a screenshot: the app changes weekly, so exact screens live in the README tour, which is regenerated with the app |
 | How it works as a short numbered flow | n8n, opencode ("Get started" steps) | Home: "How a card moves" |
 | A three-step "Get started" near the end | opencode | Home: Download, sign in your agents, add a card |
 | A "free and open source" band with license and how to contribute | Vite, Supabase, opencode | Home: Apache 2.0, no telemetry, runs on your Mac, Contributing link |
@@ -40,3 +40,12 @@ Evidence: an open-source GitHub repository with at least 60,000 stars (GitHub se
 - **Logo walls, user counts and testimonials** (Ollama, Supabase, n8n, Vite, Bun). We have none that are real yet, and the site only shows what is true. Add them when they exist.
 - **Benchmark charts and comparison tables** (Bun, Astro). Our own benchmark has not been run; the site says so.
 - **Sign-up and "Talk to sales"** (Supabase, n8n). Control Rod has no account or cloud.
+
+## Dec 10 overhaul: one plant, not a template
+
+Ben rated the first version 2/10: the first screen looked like Control Rod, everything under it like a generic dark template. The page is now one walk through the plant:
+
+- One blueprint floor under every section and one process line down the left that fills as you scroll. Each section is a numbered plant area with a node on that line.
+- Each section is a plant fixture, not a card grid: the board on a console (Area 01), the loop as a P&ID with a blind wall (02), the council as a control desk of stations (03), the research as an annunciator panel with our own unrun benchmark as the one dark tile (04), the method as a core with seven rods and a Light/Nuclear switch that shows the measured brief sizes (05), and a start-up checklist to close.
+- The hero SCRAM trips the whole page: the line turns red, the board freezes, lamps go red and the rods drop.
+- Nothing on the page is a capture of a current screen, so app changes do not stale it.

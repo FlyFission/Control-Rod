@@ -1,6 +1,6 @@
 # ADR 0014: agentgateway for account and local model runtimes
 
-- Status: Accepted
+- Status: Accepted. Not built: as of 2026-12-08 nothing in this repository uses agentgateway, so this records an intended design and does not describe today's system.
 - Date: 2026-10-22
 
 ## Decision

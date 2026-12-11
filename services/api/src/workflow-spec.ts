@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadNuclearPack } from "./context-profile.js";
 import { skillJobIssues } from "./skill-jobs.js";
-import { loadWorkflowPacks, type PackWorkflow, type WorkflowPack } from "./workflow.js";
+import { ADDON_PACKS, loadAddonPack, loadWorkflowPacks, type AddonPackId, type PackWorkflow, type WorkflowPack } from "./workflow.js";
 
 export const WORKFLOW_SPEC_VERSION = "1.0.0" as const;
 
@@ -389,6 +389,47 @@ function buildWorkflowLaneFromPack(
   };
 }
 
+const ADDON_NAMES: Record<AddonPackId, string> = {
+  "agent-skills": "Agent Skills (Addy Osmani)",
+  "cloudflare-security": "Security audit (Cloudflare)",
+};
+
+function buildAddonLane(workflowsDir: string, id: AddonPackId, pin: PinEntry | undefined): WorkflowLaneSpec {
+  const lane = (entries: LaneSkillEntry[], commit: string, packError: string | null): WorkflowLaneSpec => ({
+    id,
+    name: ADDON_NAMES[id],
+    kind: "workflow",
+    enabled: false,
+    source: {
+      type: "builtin",
+      ...(pin?.upstream ? { url: pin.upstream } : {}),
+      commit,
+      digest: packError ? sha256Hex(`${id}:${packError}`) : computeLaneDigest(entries, commit),
+      ...(pin?.license ? { license: pin.license } : {}),
+    },
+    forked: false,
+    updatePolicy: "auto",
+    nativeSkills: cloneSkills(entries),
+    skills: cloneSkills(entries),
+    versions: [],
+    pendingConflict: null,
+    packError,
+  });
+  try {
+    const pack = loadAddonPack(workflowsDir, id);
+    if (!pack) return lane([], pin?.commit ?? "uninstalled", `add-on pack ${id} is not installed`);
+    const entries = Object.entries(pack.skills).map(([skill, files]) => ({
+      skill,
+      label: humanizeSlug(skill),
+      defaultStage: inferStageFromSkillName(skill),
+      digest: computeSkillDigest(files),
+    }));
+    return lane(entries, pack.commit, null);
+  } catch (e) {
+    return lane([], pin?.commit ?? "unknown", (e as Error).message);
+  }
+}
+
 /**
  * Loads built-in workflow packs (`packs/workflows/`) and context packs (`packs/nuclear-grade/` + Light)
  * from `rootDir`. Any pack verification/integrity failure is captured cleanly into `lane.packError`
@@ -451,6 +492,9 @@ export function buildCatalog(rootDir: string, customLanes: WorkflowLaneSpec[] = 
       });
     }
   }
+
+  // Add-on lanes: pinned skills with no stage map, offered beside the workflows for a person to place.
+  for (const id of ADDON_PACKS) workflowLanes.push(buildAddonLane(workflowsDir, id, pins[id]));
 
   // Context lanes: Light + Nuclear-Grade
   const lightLane: WorkflowLaneSpec = {
@@ -681,6 +725,47 @@ export function buildPresetSpec(
     lanes,
     userModels: [],
   };
+}
+
+/** A built-in add-on lane the user has not forked: the catalog is its only source of truth. */
+function isUntouchedAddonLane(lane: WorkflowLaneSpec): boolean {
+  return (ADDON_PACKS as readonly string[]).includes(lane.id) && lane.source.type === "builtin" && !lane.forked;
+}
+
+/**
+ * Brings an untouched built-in add-on lane saved in a spec up to the catalog: its pack error, source
+ * and native skills. A pack that now fails verification (or was removed) keeps its saved skill lists
+ * and shows the error. The lane's enabled flag, update policy and history stay as saved.
+ */
+function refreshAddonLane(saved: WorkflowLaneSpec, current: WorkflowLaneSpec): WorkflowLaneSpec {
+  const next: WorkflowLaneSpec = { ...saved, source: { ...current.source }, packError: current.packError ?? null };
+  if (!current.packError) {
+    next.nativeSkills = cloneSkills(current.nativeSkills);
+    next.skills = cloneSkills(current.skills);
+  }
+  return JSON.stringify(next) === JSON.stringify(saved) ? saved : next;
+}
+
+/**
+ * The spec with every built-in workflow or add-on lane it lacks appended, switched off and on no
+ * stage, so a spec saved before a pack shipped can still drag from it. Untouched (not forked)
+ * built-in add-on lanes already in the spec are refreshed from the catalog, so a changed or removed
+ * pack shows its digest and error in the editor instead of failing only at dispatch. Nothing on the
+ * spec's stages changes.
+ */
+export function withCatalogLanes(spec: WorkflowSpecV1, catalog: WorkflowCatalog): WorkflowSpecV1 {
+  const have = new Set(spec.lanes.map((l) => l.id));
+  const current = new Map(catalog.workflowLanes.map((l) => [l.id, l]));
+  let changed = false;
+  const lanes = spec.lanes.map((lane) => {
+    const fresh = current.get(lane.id);
+    if (!fresh || !isUntouchedAddonLane(lane)) return lane;
+    const next = refreshAddonLane(lane, fresh);
+    if (next !== lane) changed = true;
+    return next;
+  });
+  const missing = catalog.workflowLanes.filter((l) => !have.has(l.id)).map((l) => ({ ...cloneLane(l), enabled: false }));
+  return changed || missing.length ? { ...spec, lanes: [...lanes, ...missing] } : spec;
 }
 
 /* ---------- serialization & parsing ---------- */

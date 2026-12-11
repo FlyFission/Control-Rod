@@ -25,7 +25,7 @@ import { bindingSentence } from "./binding.js";
 import { FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
 import { detectRepoCommands, repoCommandsSection } from "./repo-commands.js";
 import { type NuclearPack, loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
-import { type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
+import { ADDON_PACKS, type AddonPack, type AddonPackId, type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, loadAddonPack, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
 import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, customStageRunRole, diffLaneFromUpstream, mergeLaneUpdate, syncStageSkillsFromLaneUpdate, validateWorkflowSpec } from "./workflow-spec.js";
 import { loadSavedWorkflowSpec } from "./workflow-routes.js";
 import { Refusal } from "./refusal.js";
@@ -122,6 +122,11 @@ const FENCE = /```attachment name="([^"\n]{1,200})" encoding="base64"\n([A-Za-z0
 /** The page reads the same generated limits, so neither side accepts what the other refuses. */
 export const CAPTURE_LIMITS = captureLimits();
 const CAPTURE_SOURCES = ["web", "cli", "voice", "chat"] as const;
+
+/** A stage skill reference without its pack prefix: "pocock:tdd" is "tdd". */
+function bareSkillName(skill: string): string {
+  return skill.includes(":") ? skill.slice(skill.indexOf(":") + 1) : skill;
+}
 
 function safeName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? "";
@@ -1346,6 +1351,7 @@ type WorkflowResolution = {
   skillVersions?: SkillVersionRecord[];
   nuclearLaneModified?: { modified: boolean; diff?: LaneDiff };
   autoUpdatedLanes?: { laneId: string; summary: string }[];
+  addons?: Partial<Record<AddonPackId, AddonPack>>;
 };
 
 export function specStagesForRole(spec: WorkflowSpecV1, role: string) {
@@ -1524,7 +1530,7 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
     const stageSkills = specStagesForRole(spec, String(run.role)).flatMap((s) => s.skills);
     const skillVersions: SkillVersionRecord[] = stageSkills.map((block) => {
       const lane = laneById.get(block.packId);
-      const bare = block.skill.includes(":") ? block.skill.slice(block.skill.indexOf(":") + 1) : block.skill;
+      const bare = bareSkillName(block.skill);
       const entry = lane?.skills.find((e) => e.skill === block.skill || e.skill === bare);
       return {
         lane: block.packId,
@@ -1587,7 +1593,29 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
       }
     }
 
-    return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes };
+    // Load any add-on packs the stage names, verified against lock.json and their manifests.
+    const addons: Partial<Record<AddonPackId, AddonPack>> = {};
+    const isAddon = (id: string): id is AddonPackId => (ADDON_PACKS as readonly string[]).includes(id);
+    for (const packId of new Set(stageSkills.map((b) => b.packId).filter(isAddon))) {
+      try {
+        const loaded = loadAddonPack(join(cfg.root, "packs", "workflows"), packId);
+        if (!loaded) {
+          return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: `the ${packId} add-on pack is not installed on this control plane` };
+        }
+        addons[packId] = loaded;
+        // A block naming a skill the pinned pack does not ship stops the run, as an unresolved base skill does.
+        for (const b of stageSkills.filter((x) => x.packId === packId)) {
+          const bare = bareSkillName(b.skill);
+          if (!loaded.skills[bare]) {
+            return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: `stage skill ${packId}:${bare} is not in the ${packId} add-on pack` };
+          }
+        }
+      } catch (e) {
+        return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: (e as Error).message };
+      }
+    }
+
+    return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, addons };
   }
 
   let resolved: ReturnType<typeof resolveWorkflow>;
@@ -1679,7 +1707,7 @@ function specWorkflowBriefSections(n: WorkflowResolution, role: string): { secti
   };
 
   for (const block of ordered) {
-    const bareSkill = block.skill.includes(":") ? block.skill.slice(block.skill.indexOf(":") + 1) : block.skill;
+    const bareSkill = bareSkillName(block.skill);
     if (block.packId === "superpowers" || block.packId === "pocock") {
       const files = n.packs[block.packId]?.skills[block.skill] ?? n.packs[block.packId]?.skills[bareSkill];
       if (files) {
@@ -1688,6 +1716,11 @@ function specWorkflowBriefSections(n: WorkflowResolution, role: string): { secti
     } else if (block.packId === "nuclear-grade") {
       const bytes = n.nuclearPack?.skills[block.skill] ?? n.nuclearPack?.skills[bareSkill];
       if (bytes) pushInput(`workflow/nuclear-grade/${bareSkill}/SKILL.md`, bytes);
+    } else if (n.addons?.[block.packId as AddonPackId]) {
+      const files = n.addons[block.packId as AddonPackId]!.skills[bareSkill];
+      if (files) {
+        for (const f of files) pushInput(`workflow/${block.packId}/${bareSkill}/${f.name}`, f.bytes);
+      }
     } else {
       const lane = laneById.get(block.packId);
       const entry = lane?.skills.find((e) => e.skill === block.skill || e.skill === bareSkill);

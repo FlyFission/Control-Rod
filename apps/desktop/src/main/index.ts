@@ -10,6 +10,7 @@ import { installIpcSenderGuard } from "./ipc-guard.js";
 import { DesktopLifecycle, type LifecycleState } from "./lifecycle.js";
 import { DesktopNotifier, type DesktopNotificationPayload } from "./notifications.js";
 import { isRegistered, readSetupCode, setupUrl, waitForRegistration } from "./first-run.js";
+import { QuitGuard } from "./quit-guard.js";
 import { hasSession, safeRoute as routeInside, signInUrl } from "./sign-in.js";
 import { DesktopTrayController } from "./tray.js";
 import { checkForUpdate, updateCheckEnabled, type UpdateOffer } from "./update-check.js";
@@ -528,12 +529,45 @@ if (!gotSingleInstanceLock) {
       app.exit(0);
     });
   };
+
+  const quitGuard = new QuitGuard({
+    getActiveRunCount: () => trayController.getState().activeRuns,
+    showConfirmDialog: (activeRuns: number) => {
+      const noun = activeRuns === 1 ? "run is" : "runs are";
+      const opts = {
+        type: "warning" as const,
+        title: "Quit Control Rod?",
+        message: `${activeRuns} agent ${noun} still working.`,
+        detail: "Quitting now will not wait for them to finish.",
+        buttons: ["Cancel", "Quit"],
+        defaultId: 0,
+        cancelId: 0,
+      };
+      const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      return win ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts);
+    },
+    doQuit: () => {
+      isQuitting = true;
+      notifier.close();
+      trayController.dispose();
+      if (!lifecycle.ownsServices()) {
+        app.quit();
+        return;
+      }
+      beginStop();
+    },
+  });
+
   app.on("before-quit", (event) => {
     if (stopInProgress) {
       event.preventDefault();
       return;
     }
     if (isQuitting) return;
+    if (quitGuard.handleBeforeQuit()) {
+      event.preventDefault();
+      return;
+    }
     isQuitting = true;
     notifier.close();
     trayController.dispose();

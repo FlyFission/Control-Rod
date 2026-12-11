@@ -1,0 +1,31 @@
+# Checks run 2026-12-07 on branch flag-unshipped-scripts, base 8afe7ca6 (PR #293 head)
+
+$ node scripts/generate-workflow-packs.mjs --check
+workflow pack check passed: /Volumes/P7/dev/worktrees/control-rod-scripts-flag/packs/workflows
+
+$ node --test scripts/test/workflow-packs.test.mjs
+✔ an add-on pack ships skills with no stage map, and may not carry one (2.785084ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2943.608083
+
+$ (services/api) node ../../tools/test-api.mjs --maxWorkers=3 test/workflow-spec.test.ts test/workflow-real-pack.test.ts test/workflow-brief.test.ts test/workbench.test.ts test/dependencies.test.ts
+
+ Test Files  5 passed (5)
+      Tests  124 passed (124)
+   Start at  21:48:53
+   Duration  2.42s (tests 78%, transform 13%, import 8%)
+
+
+$ (services/api) pnpm typecheck
+> tsc -p tsconfig.json --noEmit
+
+
+$ (apps/web) npx vitest run
+ Test Files  121 passed (121)
+      Tests  1306 passed (1306)

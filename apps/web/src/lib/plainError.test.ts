@@ -33,6 +33,6 @@ describe("plainItem tags", () => {
     expect(plainItem({ kind: "scram", risk: { label: "Security hold" } }).label).toBe("Stopped for safety");
     expect(plainItem({ kind: "lost", risk: { label: "Outcome unknown" } }).label).toBe("Not sure the run stopped");
     expect(plainItem({ kind: "something-new", risk: { label: "Its own label" } }).label).toBe("Its own label");
-    expect(plainItem({ kind: "dispute", detail: "Run failed: boom", risk: { label: "Dispute" } }).label).toBe("Did not finish");
+    expect(plainItem({ kind: "dispute", detail: "Run failed: boom", risk: { label: "Check that disagreed" } }).label).toBe("Did not finish");
   });
 });

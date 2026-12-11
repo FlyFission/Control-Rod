@@ -110,7 +110,9 @@ describe("PullRequestLine: work landed in a repository with no GitHub origin", (
     const { rerender } = wrap(<PullRequestLine pr={{ state: "landed", branch: "main", merged: true, at: "x" }} />);
     expect(screen.getByRole("status").textContent).toBe("Committed to main, merged with changes made since the card started.");
     rerender(<QueryClientProvider client={new QueryClient()}><PullRequestLine pr={{ state: "landed", branch: "main", undone: true, at: "x" }} /></QueryClientProvider>);
-    expect(screen.getByRole("status").textContent).toBe("Undone: taken back out of main with a new commit.");
+    expect(screen.getByRole("status").textContent).toBe("Undone: taken back out of main.");
+    rerender(<QueryClientProvider client={new QueryClient()}><PullRequestLine pr={{ state: "landed", at: "x" }} /></QueryClientProvider>);
+    expect(screen.getByRole("status").textContent).toBe("Applied to your folder.");
     rerender(<QueryClientProvider client={new QueryClient()}><PullRequestLine pr={{ state: "held", branch: "controlrod/WP-1-r0", detail: "main changed in the same places since this card started, so nothing was applied.", at: "x" }} /></QueryClientProvider>);
     expect(screen.getByRole("status").textContent).toMatch(/^Not applied to your repository\. main changed/);
   });

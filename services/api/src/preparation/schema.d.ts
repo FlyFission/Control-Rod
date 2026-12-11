@@ -1499,7 +1499,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Git repositories one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
+        /** @description Git repositories and plain folders one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
         get: operations["localRepos"];
         put?: never;
         post?: never;
@@ -4259,6 +4259,11 @@ export interface components {
             author?: string;
             /** @description The runtime that checks it. */
             checker?: string;
+            /**
+             * @description git: a git repository (on GitHub or not); folder: a plain folder, whose history Control Rod keeps beside it.
+             * @enum {string}
+             */
+            kind?: "git" | "folder";
         };
         /** @description Whether Control Rod earns its place: measured per accepted package. */
         Metrics: {

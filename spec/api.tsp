@@ -1311,9 +1311,11 @@ model LocalRepo {
   author?: string;
   /** The runtime that checks it. */
   checker?: string;
+  /** git: a git repository (on GitHub or not); folder: a plain folder, whose history Control Rod keeps beside it. */
+  kind?: "git" | "folder";
 }
 
-/** Git repositories one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
+/** Git repositories and plain folders one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
 @route("/repos/local")
 @get
 op localRepos(): LocalRepo[];

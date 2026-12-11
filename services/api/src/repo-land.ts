@@ -1,6 +1,8 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { historyRepo, withFolderLock } from "./folder-history.js";
+import { landIntoFolder, undoInFolder } from "./folder-land.js";
 import { git } from "./repo-git.js";
 import { assertValidBranch, isContainedIn, resolveSafeWorkspaceRoot, resolveWithoutSymlinks } from "./repo-paths.js";
 
@@ -44,12 +46,14 @@ function identity(when: Date): Record<string, string> {
 }
 
 /** The main repository a linked worktree belongs to: the folder holding its common `.git`. */
-async function repositoryOf(root: string, path: string): Promise<{ repo: string; common: string }> {
+async function repositoryOf(root: string, path: string): Promise<{ repo: string; common: string; folder?: string }> {
   const common = resolveWithoutSymlinks(await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: path, workspaceRoot: root }));
   if (basename(common) !== ".git") throw new Error("the card's repository keeps its Git folder somewhere unusual");
   const repo = dirname(common);
   if (!isContainedIn(root, repo) || repo === root) throw new Error("the card's repository is not inside its Repo folder");
-  return { repo, common };
+  // A plain folder's card works in the history Control Rod keeps beside the folder (folder-history.ts).
+  const name = basename(repo);
+  return { repo, common, ...(repo === historyRepo(root, name) ? { folder: name } : {}) };
 }
 
 /** What the person's repository is in the middle of, if anything: a branch only moves when it is in none. */
@@ -118,7 +122,7 @@ export async function landCheckout(input: LandInput): Promise<LandResult> {
   const when = new Date(input.acceptedAt);
   if (Number.isNaN(when.getTime())) return { landed: false, reason: "failed", detail: "The accept decision has no usable time." };
 
-  const { repo, common } = await repositoryOf(root, path);
+  const { repo, common, folder } = await repositoryOf(root, path);
   const scratch = mkdtempSync(join(tmpdir(), "controlrod-land-"));
   try {
     // The reviewed commit, built in a private index straight into the repository's object store.
@@ -133,6 +137,13 @@ export async function landCheckout(input: LandInput): Promise<LandResult> {
     const touched = (await git(["diff-tree", "-r", "-z", "--no-renames", "--name-only", input.boundHead, tree], plumb)).split("\0").filter(Boolean);
     if (touched.some((p) => RUN_DIR_PATH.test(p))) return { landed: false, reason: "failed", detail: "The accepted work touches a .controlrod-run-* folder, so nothing was applied." };
     const reviewed = await git(["commit-tree", tree, "-p", input.boundHead, "-m", input.title.slice(0, 200), "-m", "Accepted in Control Rod."], { ...plumb, extraEnv: { ...plumb.extraEnv, ...identity(when) } });
+
+    if (folder !== undefined) {
+      const card = input.keepBranch.replace(/^controlrod\//, "");
+      const r = await withFolderLock(root, folder, () => landIntoFolder({ root, name: folder, bound: input.boundHead, reviewed, title: input.title, scratch, card }));
+      if (!r.landed) return { landed: false, reason: "conflict", detail: r.detail };
+      return { landed: true, commit: r.commit, reviewed, branch: "", merged: r.merged, files: touched.length, already: r.already };
+    }
 
     const busy = busyWith(common);
     if (busy) return held(`Your repository is in the middle of ${busy}, so nothing was applied.`, await keptAs(repo, root, input.keepBranch, reviewed));
@@ -189,7 +200,15 @@ export async function undoLanding(input: { root: string; path: string; commit: s
   const root = resolveSafeWorkspaceRoot(input.root);
   const path = resolveWithoutSymlinks(input.path);
   if (!OID.test(input.commit)) return { undone: false, detail: "The landing on record is not a commit id." };
-  const { repo, common } = await repositoryOf(root, path);
+  const { repo, common, folder } = await repositoryOf(root, path);
+  if (folder !== undefined) {
+    const scratch = mkdtempSync(join(tmpdir(), "controlrod-undo-"));
+    try {
+      return await withFolderLock(root, folder, () => undoInFolder({ root, name: folder, commit: input.commit, title: input.title, scratch }));
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }
   const busy = busyWith(common);
   if (busy) return { undone: false, detail: `Your repository is in the middle of ${busy}. Finish it, then press Undo again.` };
   const branch = await currentBranch(repo, root);

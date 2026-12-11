@@ -86,7 +86,9 @@ describe("repos/local", () => {
     await makeProject("beta", drive);
     expect((await prompt(join(drive, "beta"), "Fix the readme")).statusCode).toBe(201);
     const repos = await local();
-    expect(repos.map((r) => r.name)).toEqual(["beta", "alpha", "gamma"]);
+    // A plain folder is listed too: Control Rod keeps its history beside it (folders-or-repos).
+    expect(repos.map((r) => r.name)).toEqual(["beta", "alpha", "gamma", "not-a-repo"]);
+    expect(repos.map((r) => r.kind)).toEqual(["git", "git", "git", "folder"]);
     expect(repos[0]).toMatchObject({ path: join(drive, "beta"), folder: drive, folder_path: drive, available: true, project_name: "beta", author: "claude", checker: "codex" });
     expect(repos[0]!.last_used_at).toBeTruthy();
     expect(repos[1]).toMatchObject({ path: join(drive, "alpha"), folder: drive, available: true });
@@ -260,10 +262,24 @@ describe("POST /prompt", () => {
       expect(r.statusCode, p).toBe(400);
       expect(r.json().code, p).toBe("repo-not-in-folders");
     }
+    // A folder whose .git is not a repository is neither a repository nor a plain folder.
+    mkdirSync(join(drive, "broken"));
+    writeFileSync(join(drive, "broken", ".git"), "not a gitdir\n");
+    const broken = await prompt(join(drive, "broken"), "x");
+    expect(broken.statusCode).toBe(404);
+    expect(broken.json().code).toBe("repo-not-found");
+  });
+
+  it("takes a task in a plain folder: its card works in a copy, and the folder gets no .git (folders-or-repos)", async () => {
     mkdirSync(join(drive, "plain"));
-    const plain = await prompt(join(drive, "plain"), "x");
-    expect(plain.statusCode).toBe(404);
-    expect(plain.json().code).toBe("repo-not-found");
+    writeFileSync(join(drive, "plain", "notes.md"), "hello\n");
+    await saveFolders([drive]);
+    const plain = await prompt(join(drive, "plain"), "Tidy the notes");
+    expect(plain.statusCode, plain.body).toBe(201);
+    expect(plain.json().project_created).toBe(true);
+    const cap = (await captures()).find((c) => c.text.includes("Tidy the notes"));
+    expect(cap?.checkout?.path).toMatch(/\/\.worktrees\/plain\//);
+    expect(existsSync(join(drive, "plain", ".git"))).toBe(false);
   });
 
   it("refuses empty text and text over the capture limit, removing the worktree it made", async () => {

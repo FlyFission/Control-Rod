@@ -102,11 +102,11 @@ export function PullRequestLine({ pr, packageId }: { pr: PackageView["pull_reque
   if (pr.state === "opening") return <p className="pr-line small muted" role="status">Opening a draft pull request from {pr.branch}…</p>;
   if (pr.state === "no-changes") return <p className="pr-line small muted" role="status">No pull request: the work changed no files in the repository.</p>;
   if (pr.state === "landed") {
-    const on = pr.branch ?? "your branch";
-    if (pr.undone) return <p className="pr-line small muted" role="status">Undone: taken back out of {on} with a new commit.</p>;
+    const where = pr.branch ? `Committed to ${pr.branch}` : "Applied to your folder";
+    if (pr.undone) return <p className="pr-line small muted" role="status">Undone: taken back out of {pr.branch ?? "your folder"}.</p>;
     return (
       <p className="pr-line small" role="status">
-        {pr.merged ? `Committed to ${on}, merged with changes made since the card started.` : `Committed to ${on}.`}
+        {pr.merged ? `${where}, merged with changes made since the card started.` : `${where}.`}
         {packageId && (
           <>
             {" "}

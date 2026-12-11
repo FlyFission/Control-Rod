@@ -7900,7 +7900,7 @@
     "/repos/local": {
       "get": {
         "operationId": "localRepos",
-        "description": "Git repositories one level under each Repo folder, most recently used first. A folder that cannot be read gives none.",
+        "description": "Git repositories and plain folders one level under each Repo folder, most recently used first. A folder that cannot be read gives none.",
         "parameters": [],
         "responses": {
           "200": {
@@ -17509,6 +17509,14 @@
           "checker": {
             "type": "string",
             "description": "The runtime that checks it."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "git",
+              "folder"
+            ],
+            "description": "git: a git repository (on GitHub or not); folder: a plain folder, whose history Control Rod keeps beside it."
           }
         },
         "description": "A git repository under a Repo folder, with the project last used for it."

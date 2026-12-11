@@ -6,7 +6,7 @@ import type { GithubRepoList, LocalRepo } from "../../api/types.js";
 export const UNAVAILABLE_REASON = "Its folder is not available right now. Check that the drive is connected.";
 
 /** Said once under the heading: what picking a repository means. */
-export const PICKER_LINE = "Each task works in its own copy, so your files are not touched.";
+export const PICKER_LINE = "Each task works in its own copy, so your files are not touched until you accept the work.";
 /** Said once over the repositories with no project: what happens if one is picked. */
 export const NOT_SET_UP_LINE = "Your first task in one of these sets it up. It takes one press.";
 /** Said once over the GitHub repositories that are not on this computer yet. */
@@ -172,6 +172,7 @@ export function RepoChip({ repos, value, onChange, disabled, title, github, onPi
       >
         <span className="bd-chip-opt-row">
           <span className="bd-chip-opt-name">{r.name}</span>
+          {r.kind === "folder" && <span className="bd-chip-opt-kind small muted">Folder</span>}
           {picked && <span className="bd-chip-opt-now small">✓ Now</span>}
         </span>
         {sub && <span className={r.available ? "bd-chip-opt-meta small muted" : "bd-chip-opt-meta small"}>{sub}</span>}

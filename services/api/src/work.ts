@@ -5081,7 +5081,8 @@ async function pullRequestOf(db: Db, id: string, revision: number) {
   if (e.type === "package.pr-not-opened" && e.data.reason === "landed") {
     const undone = (await db.query<{ n: number }>(
       `select count(*)::int as n from events where body->>'subject' = $1 and body->>'type' = $2 and (body->'data'->>'revision')::int = $3`, [id, LAND_UNDONE, revision])).rows[0]?.n ?? 0;
-    return { pull_request: { state: "landed", branch: e.data.branch, commit: e.data.commit, merged: e.data.merged === true, ...(undone > 0 ? { undone: true } : {}), at: e.at } };
+    // A plain folder has no branch: its work was written into the folder.
+    return { pull_request: { state: "landed", ...(e.data.branch ? { branch: e.data.branch } : {}), commit: e.data.commit, merged: e.data.merged === true, ...(undone > 0 ? { undone: true } : {}), at: e.at } };
   }
   if (e.type === "package.pr-not-opened" && e.data.reason === "conflict") return { pull_request: { state: "held", detail: e.data.detail, ...(typeof e.data.kept === "string" ? { branch: e.data.kept } : {}), at: e.at } };
   if (e.type === "package.pr-not-opened") return { pull_request: { state: e.data.reason === "no-changes" ? "no-changes" : "not-opened", detail: e.data.detail, at: e.at } };

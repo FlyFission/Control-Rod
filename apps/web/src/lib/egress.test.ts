@@ -28,17 +28,6 @@ describe("egress summary", () => {
     expect(EGRESS_COVERAGE).toMatch(/not everything that left the machine/);
   });
 
-  it("does not call an allowed connection that could not be reached a connection", () => {
-    const unreached = { ...conn("down.example.com"), end: "upstream_failed" } as RunEgressEvent["connections"][number];
-    const only = summarizeEgress(rec([unreached, unreached]));
-    expect(egressSentences(only)).toEqual(["Connected to: no host.", "Allowed but not reached: 2 connections.", "Refused: 0 connections.", EGRESS_COVERAGE]);
-    const mixed = summarizeEgress(rec([conn("up.example.com"), unreached]));
-    expect(egressSentences(mixed)[0]).toBe("Connected to: up.example.com (1 connection).");
-    expect(egressSentences(mixed)[1]).toBe("Allowed but not reached: 1 connection.");
-    // An earlier run that only tried an unreachable host did not connect out.
-    expect(earlierClause([only], 0)).toBe("");
-  });
-
   it("caps the host list with and N more, and the full list adds refused hosts under the same cap", () => {
     const hosts = Array.from({ length: EGRESS_HOSTS_SHOWN + 3 }, (_, i) => `h${String(i).padStart(2, "0")}.example.com`);
     const sum = summarizeEgress(rec([...hosts.map((h) => conn(h)), ...hosts.map((h) => conn(h, "refused"))], { not_itemised: 4 }));

@@ -22,12 +22,10 @@
     0 0 22px -8px color-mix(in srgb, var(--ct-tint) 55%, transparent);
 }
 
-.card-terminal[data-agent] .ct-top {
-  box-shadow: inset 0 2px 0 var(--ct-tint);
-}
 
-.card-terminal[data-agent] .ct-pin-mark {
-  color: var(--ct-tint);
+/* The control strip carries the agent's colour as a left edge, like a labelled panel on a board. */
+.card-terminal[data-agent] .ct-top {
+  box-shadow: inset 3px 0 0 var(--ct-tint);
 }
 
 .ct-status .agent-mark {
@@ -71,8 +69,10 @@
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
-.ct-pin-mark {
-  color: var(--accent);
+.ct-pin-label {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .ct-pin-text {
@@ -89,8 +89,192 @@
 }
 
 .ct-pin-empty {
+  font-size: 11.5px;
+}
+
+/* The last line sent, pinned under the strip: one quiet row, cut with an ellipsis. Search takes it. */
+.ct-pin-row {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 6px 0 10px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--text-2) 14%, transparent);
+}
+
+/* Who the terminal belongs to, and how the card stands: a lamp, a word and a clock. Grey is normal. */
+.ct-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.ct-who-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.ct-who-mark {
+  color: var(--muted);
+}
+
+.ct-role {
+  padding: 0 5px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  color: var(--text-2);
+  font-size: 10.5px;
+}
+
+.ct-lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.ct-lamp-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25);
+}
+
+.ct-lamp[data-level="alarm"] .ct-lamp-dot {
+  background: var(--stuck);
+}
+
+.ct-lamp[data-level="alert"] .ct-lamp-dot {
+  background: var(--needs);
+}
+
+.ct-lamp-clock {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ct-top-fill {
+  flex: 1 1 0;
+}
+
+.ct-primary {
+  margin-right: 4px;
+}
+
+/* The annunciator: shown only while something is raised. Level reads three ways: shape, word, colour.
+   An alarm flashes until acknowledged; an acknowledged one, and every alert, stays steady. */
+.ct-annunciator {
+  display: flex;
+  flex-direction: column;
+}
+
+.ct-tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 8px 7px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
+  box-shadow: inset 3px 0 0 var(--ct-level);
+  background: color-mix(in srgb, var(--ct-level) 9%, var(--surface));
+}
+
+.ct-tile[data-level="alarm"] {
+  --ct-level: var(--stuck);
+}
+
+.ct-tile[data-level="alert"] {
+  --ct-level: var(--needs);
+  background: color-mix(in srgb, var(--ct-level) 5%, var(--surface));
+}
+
+.ct-tile-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  width: 72px;
+  color: var(--ct-level);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.ct-tile:not([data-acked]) .ct-tile-shape {
+  animation: ct-flash 1s steps(2, start) infinite;
+}
+
+@keyframes ct-flash {
+  to {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-tile:not([data-acked]) .ct-tile-shape {
+    animation: none;
+  }
+
+  .ct-tile:not([data-acked]) {
+    outline: 1px solid var(--ct-level);
+    outline-offset: -1px;
+  }
+}
+
+.ct-tile-msg {
   flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.ct-tile-detail {
   font-size: 12px;
+}
+
+.ct-tile-first {
+  margin-right: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--stuck);
+  color: #1a0505;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.ct-tile-actions {
+  display: inline-flex;
+  gap: 6px;
+  flex: none;
+}
+
+.ct-act-alarm {
+  border-color: var(--stuck);
+  background: var(--stuck);
+  color: #1a0505;
+  font-weight: 600;
+}
+
+.ct-act-alarm:hover:not(:disabled) {
+  background: #ff8585;
+}
+
+.ct-answer {
+  padding: 10px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
+  background: color-mix(in srgb, var(--stuck) 5%, var(--surface));
+}
+
+.ct-answer > p {
+  margin: 0 0 8px;
+  color: var(--text);
 }
 
 .ct-actions {
@@ -169,6 +353,11 @@
 }
 
 /* Search sits in the top row, where the pinned line was, so the screen under it stays whole. */
+.ct-top .ct-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .ct-search {
   display: flex;
   align-items: center;
@@ -250,20 +439,30 @@
 }
 
 .ct-seg[data-state="live"] .ct-dot {
-  background: var(--done);
+  background: var(--muted);
 }
 
 .ct-seg[data-state="failed"] .ct-dot {
   background: var(--stuck);
 }
 
-.ct-seg[data-run="running"] {
+/* The status bar is grey while all is normal (a run at work, files changed); only what is off-normal
+   takes colour, with a shape so it never rests on colour alone. */
+.ct-seg[data-run="failed"],
+.ct-seg[data-run="lost"] {
+  color: var(--stuck);
+}
+
+.ct-seg[data-level="warn"] {
   color: var(--needs);
 }
 
-.ct-warn,
-.ct-seg[data-level="warn"] {
-  color: var(--needs);
+.ct-seg[data-level="warn"]::before {
+  content: "◆ ";
+}
+
+.ct-seg[data-level="full"]::before {
+  content: "■ ";
 }
 
 .ct-live {
@@ -283,6 +482,29 @@
   /* The panel's header takes more of a phone screen: keep the status bar above the fold. */
   .card-terminal {
     height: max(360px, calc(100dvh - 290px));
+  }
+
+  /* A phone keeps the agent's mark, the state word, the view switch and the actions; the rest is on
+     the card. */
+  .ct-who-name,
+  .ct-role,
+  .ct-lamp-clock,
+  .ct-tile-detail {
+    display: none;
+  }
+
+  .ct-tile {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+
+  .ct-tile-msg {
+    flex-basis: 100%;
+    order: 2;
+  }
+
+  .ct-tile-actions {
+    order: 3;
   }
 }
 

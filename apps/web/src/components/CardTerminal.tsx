@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { type CardTerminalAction, type CardTerminalView, api, explain } from "../api/client.js";
 import { markOf } from "../lib/agentMarks.js";
 import { isVisible } from "../lib/live.js";
@@ -10,7 +11,10 @@ import { AGENT_NAMES, BAR_STEPS, InputTracker, ago, barPieces, contextWords, ech
 import { type TerminalSocket, connectTerminal } from "./terminal-socket.js";
 import { allowProgramCopy, drawFast, fileLinks, nextFontSize, readFontSize, viewKey, writeFontSize } from "./terminal-keys.js";
 import { folderFileScreen } from "./FolderFileView.js";
-import { usePanelScreen } from "./PanelScreen.js";
+import { usePanelBack, usePanelScreen } from "./PanelScreen.js";
+import { AnswerQuestion } from "./AnswerQuestion.js";
+import { TerminalAnnunciator } from "./TerminalAnnunciator.js";
+import { type Annunciation, SHELVE_MS, ackKey, activeAlarms, annunciate, cardLamp, clock, readShelved, writeShelved } from "./terminal-alarms.js";
 import "./card-terminal.css";
 
 /**
@@ -67,6 +71,19 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   const openScreen = usePanelScreen();
   const openRef = useRef(openScreen);
   openRef.current = openScreen;
+  const back = usePanelBack();
+  const navigate = useNavigate();
+  const [acked, setAcked] = useState<ReadonlySet<string>>(() => new Set());
+  const [shelved, setShelved] = useState<Record<string, number>>(() => readShelved());
+  const [answering, setAnswering] = useState(false);
+  // When a condition was first seen, for those with no time of their own: it keeps its place and its
+  // acknowledgement from one look to the next.
+  const firstSeen = useRef<Record<string, number>>({});
+  const seen = (id: string, on: boolean) => {
+    if (!on) delete firstSeen.current[id];
+    else firstSeen.current[id] ??= Date.now();
+    return firstSeen.current[id];
+  };
   const panels = useId();
   const [detail, setDetail] = useState<RunDetail>(readDetail);
   // What the person chose, if they did; else Run while the card's agent is working, else Shell. The
@@ -424,39 +441,87 @@ export function CardTerminal({ packageId }: { packageId: string }) {
   const cardTokens = runTokenWords(s?.agent?.tokens);
   const tint = owner ? markOf(owner)?.color : undefined;
 
+  // The control strip: who this terminal belongs to, how the card stands, and one primary action.
+  const view = pkg.data;
+  const lamp = cardLamp(view);
+  const who = owner ? name(owner) : "Terminal";
+  const role = s?.agent && (!liveAgent || liveAgent.runtime === s.agent.runtime) ? (s.agent.role === "pre-check" ? "checker" : s.agent.role === "intake" ? "planner" : "author") : null;
+  const raised = activeAlarms({
+    view,
+    shell: state,
+    shellLostAt: seen("shell-lost", state === "failed"),
+    usage: use,
+    usageSince: seen("usage", !!use && use.level !== "ok"),
+    agentName: s?.agent ? name(s.agent.runtime) : "The agent",
+  });
+  const tiles = annunciate(raised, acked, shelved);
+  const topLevel = tiles.find((t) => !t.acknowledged)?.level ?? tiles[0]?.level ?? null;
+  const act = (a: Annunciation) => {
+    switch (a.action.kind) {
+      case "answer":
+        setAnswering((v) => !v);
+        break;
+      case "show-run":
+        choose("run", true);
+        break;
+      case "restart-shell":
+        setAttempt((n) => n + 1);
+        break;
+      case "back-to-card":
+        // Over the card in the side panel: back to it. On a page of its own: to the card's page.
+        if (back) back();
+        else void navigate({ to: "/packages/$id", params: { id: packageId } });
+        break;
+      case "open-usage":
+        void navigate({ to: "/control-room" });
+        break;
+    }
+    setAcked((prev) => new Set(prev).add(ackKey(a)));
+  };
+  const shelve = (a: Annunciation) => {
+    const next = { ...readShelved(), [a.id]: Date.now() + SHELVE_MS };
+    writeShelved(next);
+    setShelved(next);
+  };
+  // With a tile raised, the tile owns the action; the strip keeps only its menu.
+  const checks = live && s ? s.run : [];
+  const primary = inShell && tiles.length === 0 ? checks[0] : undefined;
+
   return (
     <div
       className="card-terminal"
       data-agent={tint ? owner! : undefined}
       style={tint ? ({ "--ct-tint": tint } as React.CSSProperties) : undefined}
       onKeyDown={(e) => e.key === "Escape" && menu && setMenu(null)}>
-      <div className="ct-top small">
-        <Switch label="View" kind="tabs" panelId={panels} value={pane} options={PANES} onChange={choose} />
-        {!inShell ? (
-          <span className="ct-top-fill" />
-        ) : searching ? (
-          // Search takes the pinned line's place in the top row, so it never covers the screen (the end of
-          // a long prompt sat under it) and never resizes the terminal under a running program.
+      <div className="ct-top small" data-level={topLevel ?? undefined}>
+        <span className="ct-who">
+          {owner ? <AgentMark id={owner} name={who} size={16} /> : <span className="ct-who-mark mono" aria-hidden="true">›_</span>}
+          <span className="ct-who-name">{who}</span>
+          {role && <span className="ct-role mono">{role}</span>}
+        </span>
+        {inShell && searching ? (
+          // Search takes the lamp's place in the strip, so it never covers the screen (the end of a long
+          // prompt sat under it) and never resizes the terminal under a running program.
           <SearchBar onFind={searchRef} onClose={() => { searchRef.current?.clear(); setSearching(false); focusRef.current(); }} />
-        ) : pinShown && last ? (
-          <button type="button" className="ct-pin mono" title={`Last thing you sent, ${ago(last.at)}. Click to type it again; Enter runs it.`} onClick={() => typeRef.current(last.text, false)} disabled={!live}>
-            <span className="ct-pin-mark" aria-hidden="true">↳</span>
-            <span className="ct-pin-text">{last.text}</span>
-            <span className="ct-pin-age muted">{ago(last.at)}</span>
-          </button>
         ) : (
-          <span className="ct-pin-empty muted">{pinShown ? "Your last command or prompt stays here." : ""}</span>
+          <>
+            {lamp && (
+              <span className="ct-lamp" data-level={topLevel ?? undefined} title={lamp.since ? `Since ${new Date(lamp.since).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : undefined}>
+                <span className="ct-lamp-dot" aria-hidden="true" />
+                {lamp.word}
+                {lamp.since && <span className="ct-lamp-clock mono">{clock(Date.now() - lamp.since)}</span>}
+              </span>
+            )}
+            <span className="ct-top-fill" />
+          </>
         )}
+        <Switch label="View" kind="tabs" panelId={panels} value={pane} options={PANES} onChange={choose} />
         {inShell && (
         <span className="ct-actions">
-          {live && s && s.run.length > 0 && (
-            <Menu label="Checks" open={menu === "run"} onToggle={() => setMenu(menu === "run" ? null : "run")}>
-              {s.run.map((a) => (
-                <button key={a.id} type="button" role="menuitem" onClick={() => runAction(a)}>
-                  {a.label}
-                </button>
-              ))}
-            </Menu>
+          {primary && (
+            <button type="button" className="btn primary small ct-primary" title={primary.command} onClick={() => runAction(primary)}>
+              {checks.length > 1 ? primary.label : "Run checks"}
+            </button>
           )}
           {live && s && s.resume.length > 0 && (
             <Menu label="Resume" open={menu === "resume"} onToggle={() => setMenu(menu === "resume" ? null : "resume")}>
@@ -469,6 +534,11 @@ export function CardTerminal({ packageId }: { packageId: string }) {
           )}
           {state === "live" ? (
             <Menu label="⋯" aria="More" open={menu === "more"} onToggle={() => setMenu(menu === "more" ? null : "more")}>
+              {checks.filter((a) => a !== primary).map((a) => (
+                <button key={a.id} type="button" role="menuitem" title={a.command} onClick={() => runAction(a)}>
+                  {a.label}
+                </button>
+              ))}
               <button type="button" role="menuitem" onClick={() => { setMenu(null); setSearching(true); }}>
                 Search <kbd>⌘F</kbd>
               </button>
@@ -482,7 +552,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
                 End terminal
               </button>
             </Menu>
-          ) : state !== "opening" ? (
+          ) : state === "ended" ? (
             <button type="button" className="btn small" onClick={() => setAttempt((n) => n + 1)}>
               Start again
             </button>
@@ -490,6 +560,33 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         </span>
         )}
       </div>
+      <TerminalAnnunciator
+        items={tiles}
+        busy={answering ? "question" : null}
+        onAction={act}
+        onAcknowledge={(a) => setAcked((prev) => new Set(prev).add(ackKey(a)))}
+        onShelve={shelve}
+      />
+      {answering && view?.question && (
+        <div className="ct-answer">
+          <p className="small">{view.question.question}</p>
+          <AnswerQuestion packageId={packageId} question={view.question} onDone={() => { setAnswering(false); void pkg.refetch(); }} />
+        </div>
+      )}
+      {inShell && pinShown && (
+        // Always there while shown, so the first line sent never resizes the terminal under a program.
+        <div className="ct-pin-row">
+          {last ? (
+            <button type="button" className="ct-pin mono" title={`Last thing you sent, ${ago(last.at)}. Click to type it again; Enter runs it.`} onClick={() => typeRef.current(last.text, false)} disabled={!live}>
+              <span className="ct-pin-label">Last sent</span>
+              <span className="ct-pin-text">{last.text}</span>
+              <span className="ct-pin-age muted">{ago(last.at)}</span>
+            </button>
+          ) : (
+            <span className="ct-pin-empty muted">Your last command or prompt stays here.</span>
+          )}
+        </div>
+      )}
       {note && inShell && (
         <p className="small muted card-terminal-note" role="status">
           {note}
@@ -529,7 +626,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         {s?.git?.branch && (
           <span className="ct-seg ct-branch" title={`${s.git.branch}\n${term?.folder ?? ""}\n${s.git.upstream ? `Tracking ${s.git.upstream}` : "No upstream branch"}`}>
             <span className="ct-bname">⎇ {s.git.branch}</span>
-            {s.git.changed > 0 && <span className="ct-warn"> ✱{s.git.changed}</span>}
+            {s.git.changed > 0 && <span className="ct-changed"> ✱{s.git.changed}</span>}
             {s.git.ahead > 0 && <span> ↑{s.git.ahead}</span>}
             {s.git.behind > 0 && <span> ↓{s.git.behind}</span>}
           </span>

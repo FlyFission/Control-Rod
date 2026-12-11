@@ -77,3 +77,13 @@ Each row is a pass or fail test that a reviewer applies to a screenshot. The num
 | Invalid rule | Violating blind-checker vendor independence lights the offending block and annunciator lamp in red with a plain fix | Real control rooms, 4 |
 | Drill | Simulated fault paths are unmistakably marked as a drill (striped DRILL readout and numbered step badges), never confused with live runs | Real control rooms, 4 |
 | Phone | Vertical spine with touch zoom; Inspector and Port Skills open cleanly with zero horizontal page scroll | 2 |
+
+## Card terminal
+
+| State | Bar (pass or fail) | Borrow from |
+|---|---|---|
+| Healthy | The strip shows who the terminal belongs to, a grey lamp with one state word, the view switch and one filled action; the status bar is grey from end to end | Real control rooms, 1 |
+| Something needs you | Each raised condition is a tile under the strip with its level shown three ways (▲ ALARM red, ◆ ALERT amber, its colour) and its one action; only the top tile's action is filled, and the strip drops its own action | Real control rooms, 1, 9 |
+| Alarm | An unacknowledged alarm's shape flashes until Acknowledge; acknowledged, it stays steady until its condition clears; the first of several alarms is marked 1ST | Real control rooms |
+| Off-normal in the status bar | Only an off-normal segment takes colour, with a shape (◆ near a limit, ■ at it), so it never rests on colour alone | Real control rooms, 8 |
+| Phone | The agent's mark, the state word, the view switch and every action fit in the strip; tiles wrap their text above their buttons; no button leaves the panel | 2 |

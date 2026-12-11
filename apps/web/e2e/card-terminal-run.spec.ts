@@ -261,11 +261,11 @@ test("shows the shell, with its own controls, and keeps it when flipping views",
   await page.getByRole("tab", { name: "Shell" }).click();
   await expect(page.locator(".xterm")).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("README.md");
-  await expect(page.locator(".ct-top").getByRole("button", { name: /^Checks/ })).toBeVisible();
+  await expect(page.locator(".ct-top").getByRole("button", { name: /^Run checks/ })).toBeVisible();
   await shot(page, "shell");
   await page.getByRole("tab", { name: "Run" }).click();
   await expect(page.locator(".ct-top").getByRole("button", { name: "More", exact: true })).toHaveCount(0);
-  await expect(page.locator(".ct-top").getByRole("button", { name: /^Checks/ })).toHaveCount(0);
+  await expect(page.locator(".ct-top").getByRole("button", { name: /^Run checks/ })).toHaveCount(0);
   await expect(page.locator(".xterm")).toBeHidden();
   await page.getByRole("tab", { name: "Shell" }).click();
   await expect(page.locator(".xterm-rows")).toContainText("README.md");
@@ -708,3 +708,75 @@ for (const width of [1280, 1600, 1920]) {
     expect(mock.errors).toEqual([]);
   });
 }
+
+/** A card whose agent stopped to ask, with its usage window nearly used up: one alarm and one alert. */
+async function raiseAlarms(page: Page) {
+  const question = {
+    package_id: "WP-2",
+    revision: 1,
+    round: 1,
+    run_id: "R-2",
+    asked_at: ago(2),
+    question: "Pin PostgreSQL 16 or move to 17?",
+    options: [{ label: "Keep 16", consequence: "Matches CI today." }, { label: "Move to 17" }],
+    recommended: 0,
+  };
+  await page.route("**/packages/WP-2", (r) =>
+    r.fulfill({ json: { package: packages.find((p) => p.id === "WP-2"), runs: runsOf["WP-2"], question, outputs: [], decisions: [], subject_digest: { algorithm: "sha256", value: "0".repeat(64) }, originators: ["ben"] } }),
+  );
+  await page.route("**/usage/limits", (r) =>
+    r.fulfill({ json: { providers: [{ id: "claude", source: "oauth", windows: [{ id: "five_hour", window_minutes: 300, used_percent: 91, resets_at: new Date(Date.now() + 3_600_000).toISOString(), status: "warning" }] }] } }),
+  );
+}
+
+test("raises the agent's question as an alarm and low usage as an alert, each with its one action", async ({ page }) => {
+  const mock = await mockApp(page);
+  await raiseAlarms(page);
+  await openTerminal(page, "Lighting layout");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  const board = page.getByRole("region", { name: "Alarms and alerts" });
+  const alarm = board.locator(".ct-tile[data-level=alarm]");
+  const alert = board.locator(".ct-tile[data-level=alert]");
+  await expect(alarm).toContainText("ALARM");
+  await expect(alarm).toContainText("is asking: Pin PostgreSQL 16 or move to 17?");
+  await expect(alert).toContainText("ALERT");
+  await expect(alert).toContainText("Usage nearly used up");
+  // The tile owns the action: the strip shows no primary while something is raised.
+  await expect(page.locator(".ct-top").getByRole("button", { name: /^Run checks/ })).toHaveCount(0);
+  // Unacknowledged, the alarm flashes; Acknowledge makes it steady and keeps it until it clears.
+  await expect(alarm).not.toHaveAttribute("data-acked");
+  await shot(page, "alarm");
+  await alarm.getByRole("button", { name: "Acknowledge" }).click();
+  await expect(alarm).toHaveAttribute("data-acked", "");
+  await expect(alarm).toBeVisible();
+  // Answer opens the agent's options in place.
+  await alarm.getByRole("button", { name: "Answer" }).click();
+  await expect(page.getByRole("group", { name: "Answer the agent" })).toBeVisible();
+  await alarm.getByRole("button", { name: "Answer" }).click();
+  // Shelving an alert hides it for an hour, across a reload.
+  await alert.getByRole("button", { name: "Shelve 1 h" }).click();
+  await expect(alert).toHaveCount(0);
+  await openTerminal(page, "Lighting layout");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await expect(board.locator(".ct-tile[data-level=alarm]")).toBeVisible();
+  await expect(board.locator(".ct-tile[data-level=alert]")).toHaveCount(0);
+  expect(mock.errors).toEqual([]);
+});
+
+test("the alarm board reads on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mock = await mockApp(page);
+  await raiseAlarms(page);
+  await openTerminal(page, "Lighting layout");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  const board = page.getByRole("region", { name: "Alarms and alerts" });
+  await expect(board.locator(".ct-tile")).toHaveCount(2);
+  // Every control in the strip and the tiles stays inside the panel.
+  const outside = await page.locator(".card-terminal").evaluate((el) => {
+    const edge = el.getBoundingClientRect().right;
+    return Array.from(el.querySelectorAll<HTMLElement>(".ct-top button, .ct-tile button")).filter((b) => b.getBoundingClientRect().right > edge + 0.5).map((b) => b.textContent);
+  });
+  expect(outside).toEqual([]);
+  await shot(page, "alarm", 390);
+  expect(mock.errors).toEqual([]);
+});

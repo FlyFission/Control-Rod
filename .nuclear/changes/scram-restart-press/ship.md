@@ -19,6 +19,8 @@ Release decision: **merge to main once the owner's sign-off is recorded below.**
 
 Rollback: revert the merge. No migration; records made by a press stay valid records.
 
+Monitoring after merge: a SCRAM that cannot be restarted on a fresh install; a restart or review record without an assertion made while passkeys are on.
+
 ## Required links
 
 [Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).

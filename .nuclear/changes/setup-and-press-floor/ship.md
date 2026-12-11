@@ -1,6 +1,6 @@
 # Ship: package setup and the press floor
 
-Release decision: **pull request for owner review; no merge or release is authorized by this record.**
+Release decision: **merge to main, on the owner's recorded yes below.**
 
 - **Proposed:** merge to main.
 - **Known:** a round after an agent changed a dependency starts without installing it (R-03).
@@ -14,11 +14,11 @@ Monitoring after merge: cards whose author runs keep starting without packages.
 
 | Field | Entry |
 |---|---|
-| Decision | pending: merge of this pull request |
-| Question | pending |
-| Answer | pending |
-| Head when asked | pending |
-| Later changes | pending |
+| Decision | Merge #433 to main |
+| Question | "Merge PR 433, which changes the protected daemon/internal/runner/ setup code?" (decision card in the owner's project thread "Audit Control Rod's security", 2026-12-11) |
+| Answer | Ben Huffer chose "Yes, merge PR 433" at 2026-12-11T04:39:15Z (UTC) |
+| Head when asked | `04100b2` |
+| Later changes | this Signature table only |
 | Recorded by | Claude, from the owner's own choice on a card. No signature or initials are typed for him |
 
 ## Required links

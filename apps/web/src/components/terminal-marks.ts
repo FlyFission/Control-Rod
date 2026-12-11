@@ -12,8 +12,8 @@ export interface Command {
   prompt: IMarker;
   output?: IMarker;
   end?: IMarker;
-  /** The cursor's column at the end mark: output with no final newline ends there on the end row. */
-  endCol?: number;
+  /** What it printed, read when it ended: a later reflow (a resize, a new font size) moves rows, not this. */
+  text?: string;
   exit?: number | null;
   startedAt?: number;
   endedAt?: number;
@@ -71,7 +71,7 @@ export class CommandMarks implements IDisposable {
     }
     if (kind === "D" && current.output && !current.end) {
       current.end = this.xterm.registerMarker(0);
-      current.endCol = this.xterm.buffer.active.cursorX;
+      current.text = this.read(current.output.line, this.xterm.buffer.active.cursorX);
       const n = code !== undefined && /^-?\d+$/.test(code) ? Number(code) : null;
       current.exit = n;
       current.endedAt = this.now();
@@ -110,24 +110,30 @@ export class CommandMarks implements IDisposable {
     return true;
   }
 
-  /** What the last finished command printed, wrapped rows joined, or null when there is none. */
+  /** What the last finished command printed, wrapped rows joined, or null when there is none (or it was cleared). */
   lastOutput(): string | null {
-    const done = [...this.commands].reverse().find((c) => c.output && c.end && c.output.line >= 0 && c.end.line >= 0);
-    if (!done) return null;
+    const done = [...this.commands].reverse().find((c) => c.text !== undefined && c.output && c.output.line >= 0);
+    return done?.text ?? null;
+  }
+
+  /**
+   * The output from its first row to the cursor, wrapped rows joined. The cursor's row counts up to the
+   * cursor's column, so output with no final newline (`printf foo`) is kept and nothing after it is.
+   */
+  private read(from: number, endCol: number): string {
     const b = this.xterm.buffer.active;
+    const endRow = b.baseY + b.cursorY;
+    if (from < 0) return "";
     let text = "";
-    // The end row holds output too when the command left no final newline (`printf foo`): up to the
-    // cursor's column at the end mark, so the prompt drawn after it is left out.
-    const lastRow = done.endCol ? done.end!.line : done.end!.line - 1;
-    for (let y = done.output!.line; y <= lastRow; y++) {
+    for (let y = from; y <= endRow; y++) {
       const line = b.getLine(y);
       if (!line) break;
-      if (y === done.end!.line) {
-        text += line.translateToString(true, 0, done.endCol);
+      if (y === endRow) {
+        if (endCol > 0) text += line.translateToString(true, 0, endCol);
         break;
       }
       const next = b.getLine(y + 1);
-      const wraps = !!next?.isWrapped && y + 1 <= lastRow;
+      const wraps = !!next?.isWrapped && (y + 1 < endRow || endCol > 0);
       text += line.translateToString(!wraps) + (wraps ? "" : "\n");
     }
     return text.replace(/\n+$/, "");

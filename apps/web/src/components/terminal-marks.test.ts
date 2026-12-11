@@ -48,6 +48,16 @@ describe("command marks", () => {
     expect(marks.lastOutput()).toBe("a\nb");
   });
 
+  it("keeps the last output as it was printed when the terminal is resized after it", async () => {
+    const { xterm, marks } = setup();
+    const long = "y".repeat(55);
+    await write(xterm, command("printf long", long, 0) + `${A}$ `);
+    expect(marks.lastOutput()).toBe(long);
+    xterm.resize(20, 6);
+    await write(xterm, "");
+    expect(marks.lastOutput()).toBe(long);
+  });
+
   it("jumps from prompt to prompt, and past the last one to the bottom", async () => {
     const { xterm, marks } = setup();
     let all = "";

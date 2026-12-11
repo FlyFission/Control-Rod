@@ -1,0 +1,76 @@
+---
+import Page from "../layouts/Page.astro";
+import { download, href } from "../lib/site";
+
+// Every installer the newest release carries, named for the machine it runs on. A file the release
+// does not carry yet links to the release page instead.
+const groups = [
+  {
+    id: "mac",
+    name: "Mac",
+    guide: href("docs/install/"),
+    rows: [
+      { label: "Apple silicon (M1 and newer)", file: ".dmg", href: download.mac.arm64 },
+      { label: "Intel Mac", file: ".dmg", href: download.mac.x64 },
+    ],
+  },
+  {
+    id: "ubuntu",
+    name: "Ubuntu 24.04 and 26.04",
+    guide: href("docs/install-ubuntu/"),
+    rows: [
+      { label: "Most PCs (x64)", file: ".deb", href: download.ubuntu.amd64 },
+      { label: "Arm", file: ".deb", href: download.ubuntu.arm64 },
+    ],
+  },
+  {
+    id: "windows",
+    name: "Windows 11",
+    guide: download.windows.guide,
+    note: "Control Rod runs inside Ubuntu on Windows (WSL). The guide takes three steps.",
+    rows: [{ label: "Set up on Windows", file: "Guide", href: download.windows.guide }],
+  },
+];
+---
+<Page
+  title="Download Control Rod"
+  description="Control Rod for Mac, Ubuntu and Windows. Free and open source."
+>
+  <header class="page-head">
+    <div class="wrap">
+      <p class="eyebrow">Download{download.version ? ` · ${download.version}` : ""}</p>
+      <h1 style="max-width:18ch">Control Rod for your machine.</h1>
+      <p class="lede">Free and open source. Pick your computer below; each one has a short install guide.</p>
+    </div>
+  </header>
+
+  <section class="section" aria-label="Downloads">
+    <div class="wrap downloads">
+      {groups.map((g) => (
+        <section class="dl-group" id={g.id} aria-labelledby={`${g.id}-title`}>
+          <h2 id={`${g.id}-title`}>{g.name}</h2>
+          {g.note && <p class="small">{g.note}</p>}
+          <ul>
+            {g.rows.map((r) => (
+              <li><a class="btn btn-quiet" href={r.href}>{r.label} <span class="mono small">{r.file}</span></a></li>
+            ))}
+          </ul>
+          <p class="small"><a href={g.guide}>Install guide</a></p>
+        </section>
+      ))}
+      <p class="small dl-foot">
+        Other Linux: AppImage for <a href={download.otherLinux.x64}>x64</a> and <a href={download.otherLinux.arm64}>Arm</a>, early.
+        Every release has a <a href={download.sums}>SHA256SUMS</a> file. <a href={download.page}>All releases</a>.
+      </p>
+    </div>
+  </section>
+</Page>
+
+<style>
+  .downloads { display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); }
+  .dl-group { padding: 1.5rem; border-radius: 1rem; box-shadow: inset 0 0 0 1px var(--rule-hi); }
+  .dl-group h2 { font-size: 1.35rem; margin-bottom: .75rem; }
+  .dl-group ul { list-style: none; padding: 0; margin: 0 0 .75rem; display: grid; gap: .5rem; }
+  .dl-group .btn { width: 100%; justify-content: space-between; }
+  .dl-foot { grid-column: 1 / -1; }
+</style>

@@ -29,11 +29,18 @@ const cols = [
   { id: "done", name: "Accepted", tag: "DRAFT PR" },
 ];
 
-const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M16.37 12.6c-.02-2.2 1.8-3.27 1.88-3.32-1.03-1.5-2.62-1.7-3.18-1.73-1.35-.14-2.64.8-3.33.8-.69 0-1.74-.78-2.87-.76-1.47.02-2.83.86-3.59 2.18-1.54 2.66-.39 6.6 1.1 8.76.73 1.06 1.6 2.24 2.73 2.2 1.1-.05 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.07 2.65-2.13.84-1.22 1.18-2.41 1.2-2.47-.03-.01-2.3-.88-2.32-3.5zM14.2 6.12c.6-.73 1.01-1.75.9-2.76-.87.04-1.92.58-2.54 1.31-.56.64-1.05 1.67-.92 2.66.97.08 1.96-.49 2.56-1.21z"/></svg>`;
+// The hero's button goes to the download page; on a known OS the script below points it at that OS's file.
+const osLinks = {
+  mac: { href: download.mac.arm64, label: "Download for Mac" },
+  linux: download.hasLinux
+    ? { href: download.ubuntu.amd64, arm: download.ubuntu.arm64, label: "Download for Ubuntu" }
+    : { href: download.primary, label: "Download for Ubuntu" },
+  windows: { href: download.windows.guide, label: "Get it on Windows" },
+};
 ---
 <Page
   title="Control Rod: your coding agents, at one table"
-  description="A free, open-source Mac app. Claude, Codex and other coding agents build and check each other's work, and you step in only where you choose."
+  description="A free, open-source app for Mac, Ubuntu and Windows. Claude, Codex and other coding agents build and check each other's work, and you step in only where you choose."
 >
   <section class="hero" id="hero">
     <div class="hero-art" aria-hidden="true">
@@ -47,17 +54,16 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
     <div class="wrap">
       <div class="hero-copy">
         {download.version
-          ? <a class="pill" href={download.page}><b>{download.version}</b>Pre-alpha Mac app</a>
-          : <p class="eyebrow">Free · Open source · For Mac</p>}
+          ? <a class="pill" href={download.page}><b>{download.version}</b>Pre-alpha</a>
+          : <p class="eyebrow">Free · Open source</p>}
         <h1>Your coding agents, <span class="dim">at one table.</span></h1>
         <p class="lede"><b>Build fast. Audit slow.</b> Your agents work at full speed, another company's agent checks every change blind, and each change you accept leaves a receipt anyone can verify.</p>
         <div class="actions">
-          <a class="btn btn-primary" href={download.primary}><Fragment set:html={apple} />Download for Mac</a>
+          <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
           <a class="link" href={facts.repo}>View on GitHub</a>
         </div>
         <p class="under-cta">
-          Free, for Apple silicon. <a href={download.intel}>Intel Mac</a> ·{" "}
-          <a href={href("docs/install/")}>First open takes one extra step</a>
+          Free for Mac, Ubuntu and Windows. <a href={download.primary}>All downloads</a>
         </p>
       </div>
     </div>
@@ -226,7 +232,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
           <li><span class="lamp" aria-hidden="true"></span><a href={href("docs/first-card/")}>Add your first card</a></li>
         </ol>
         <div class="actions">
-          <a class="btn btn-primary" href={download.primary}><Fragment set:html={apple} />Download for Mac</a>
+          <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
           <a class="btn btn-quiet" href={facts.repo}>Star on GitHub</a>
         </div>
         <p class="under-cta">Apache 2.0, local-first and private. Pre-alpha: <a href={`${facts.repo}/blob/main/docs/status.md`}>see what works today</a>.</p>
@@ -236,6 +242,15 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
 </Page>
 
 <script>
+  // Download buttons: the visitor's OS, when the browser says which. The download page stays one tap away.
+  const ua = navigator.userAgent;
+  const os = /Windows/.test(ua) ? "windows" : /Mac OS X|Macintosh/.test(ua) && !/iPhone|iPad/.test(ua) ? "mac" : /Linux/.test(ua) && !/Android|CrOS/.test(ua) ? "linux" : null;
+  if (os) document.querySelectorAll<HTMLAnchorElement>("[data-download]").forEach((a) => {
+    const pick = JSON.parse(a.dataset.download!)[os];
+    a.href = os === "linux" && /aarch64|arm64/.test(ua) && pick.arm ? pick.arm : pick.href;
+    a.textContent = pick.label;
+  });
+
   const root = document.documentElement;
   root.classList.add("js");
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;

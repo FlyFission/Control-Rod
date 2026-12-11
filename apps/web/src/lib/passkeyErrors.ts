@@ -81,6 +81,20 @@ export function passkeyHint(nav: PlatformNavigator | undefined = typeof navigato
   return "Use the passkey on this computer, a security key, or your phone.";
 }
 
+/** How to name this device and what unlocks its passkey, for sentences that need both. */
+export function deviceWords(nav: PlatformNavigator | undefined = typeof navigator === "undefined" ? undefined : navigator): {
+  device: string;
+  unlock: string;
+} {
+  const ua = nav?.userAgent ?? "";
+  const platform = nav?.userAgentData?.platform || nav?.platform || "";
+  if (/iPhone|iPad|iPod/.test(ua) || (/Mac/.test(platform) && /Mobile/.test(ua))) return { device: "device", unlock: "Face ID or Touch ID" };
+  if (/Mac/i.test(platform) || /Macintosh/.test(ua)) return { device: "Mac", unlock: "Touch ID (or your Mac password)" };
+  if (/Win/i.test(platform) || /Windows/.test(ua)) return { device: "computer", unlock: "Windows Hello" };
+  if (/Android/i.test(platform) || /Android/.test(ua)) return { device: "phone", unlock: "your fingerprint or screen lock" };
+  return { device: "computer", unlock: "your security key, phone or screen lock" };
+}
+
 /** A passkey failure, said plainly. `cause` keeps the browser's own error for debugging. */
 export class PasskeyError extends Error {
   constructor(message: string, cause: unknown) {

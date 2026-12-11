@@ -15,7 +15,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "Control Rod",
-      description: "A free Mac app that seats your coding agents at one table, so no agent grades its own work.",
+      description: "A free app for Mac, Ubuntu and Windows that seats your coding agents at one table, so no agent grades its own work.",
       logo: { src: "./src/assets/mark.svg", alt: "" },
       favicon: "/shared/favicon.svg",
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/FlyFission/Control-Rod" }],
@@ -27,8 +27,10 @@ export default defineConfig({
         {
           label: "Start here",
           items: [
-            { label: "Download for Mac", link: "https://github.com/FlyFission/Control-Rod/releases/latest", attrs: { class: "sb-download" } },
+            { label: "Download", link: `${base.replace(/\/?$/, "/")}download/`, attrs: { class: "sb-download" } },
             { label: "Install on a Mac", slug: "docs/install" },
+            { label: "Install on Ubuntu", slug: "docs/install-ubuntu" },
+            { label: "Install on Windows", slug: "docs/install-windows" },
             { label: "Your first card", slug: "docs/first-card" },
             { label: "Updating", slug: "docs/updating" },
           ],

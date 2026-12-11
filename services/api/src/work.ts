@@ -1,6 +1,6 @@
 import { MAX_RUN_EVENTS } from "./run-limits.js";
 import type { Json, PackageRow, WorkConfig } from "./work-types.js";
-import { draftEtag, fixScope, modelMismatch, outsideScope, prBody, publishBranchOf } from "./work-contracts.js";
+import { draftEtag, fixScope, modelMismatch, outsideScope, agentName, commitTrailers, prBody, publishBranchOf } from "./work-contracts.js";
 import { authorOutputIntegrity } from "./preparation/artifacts.js";
 import type { VerificationRecord } from "./preparation/types.js";
 import { prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, currentCriterionResults, criterionResultFlags, criterionResultSchemaInputs } from "./preparation/results.js";
@@ -2369,6 +2369,11 @@ async function claimOnce(
         if (row.body.waiting_key === PRACTICE_HOLD_KEY) await releaseHold(c, cfg, row, "runtime-pin");
         const capLane = await laneOf(c, "capture", row.package_id, capture.lane);
         const admittedIntake = admitted(capLane, intakeOffer);
+        if (capLane && intakeOffer.length === 0) {
+          // Nothing is on offer at all: no agent is installed and signed in, whatever the lane.
+          await holdRun(c, cfg, row, row.package_id, NO_AGENT_HOLD, "lane", `no-agent:${capLane}`);
+          continue;
+        }
         if (admittedIntake.length === 0) {
           // An unclassified capture has no lane to be admitted to: its hold is its own.
           await holdRun(c, cfg, row, row.package_id, laneHoldReason(capLane), "lane", capLane ? `lane-admission:${capLane}` : undefined);
@@ -4756,7 +4761,11 @@ export async function listCaptures(db: Db, orgId: string) {
 
 /* ---------- runtime readiness ---------- */
 
-const KNOWN_RUNTIMES = [...RUNNABLE, "fake"];
+/** Why intake waits when the daemon offers no agent for this work: one cause, one next step. */
+export const NO_AGENT_HOLD = "No agent is ready, so intake can't start. Open Setup to install or sign in to one.";
+
+// The practice runtimes are reported too: without them the board could not tell that practice cards can run.
+const KNOWN_RUNTIMES = [...RUNNABLE, "fake", PRACTICE_AUTHOR, PRACTICE_CHECKER];
 
 export interface RuntimeStatus {
   runtime: string;
@@ -4977,12 +4986,13 @@ async function publishClaimed(
   // A card brought in from a GitHub issue closes it when its pull request merges (issues.ts).
   const issue = fix ? null : await issueOf(db, row.capture_id, String(checkout.repo ?? ""));
   // The description is the card's summary before merge: what changed, why, who checked it (issue 395).
-  const summary = maskSecrets(`${prBody(pkg.body, s.verification ?? undefined, { idea: await ideaOf(db, row.capture_id), files: patch ? patchStats(patch.toString("utf8")) : [] })}${issue ? `\n\nCloses #${issue}` : ""}`);
+  const summary = maskSecrets(`${prBody(pkg.body, s.verification ?? undefined, { idea: await ideaOf(db, row.capture_id), files: patch ? patchStats(patch.toString("utf8")) : [], author: agentName(s.author.body?.runtime) })}${issue ? `\n\nCloses #${issue}` : ""}`);
+  const trailers = maskSecrets(commitTrailers({ pkg: pkg.body, author: s.author.body, ver: s.verification ?? undefined, decision: accepted, subjectDigest: decided }));
   const published = (testing.publish ?? publishCheckout)({
     repo: String(checkout.repo ?? ""), root: String(checkout.root ?? ""), path: String(checkout.path ?? ""),
     boundHead: String(checkout.head ?? ""), finalHead, patch, publishBranch: fix ? fix.branch : publishBranchOf(id, revision),
     ...(fix ? { update: { prUrl: fix.prUrl } } : {}),
-    title: String(pkg.body.title ?? id), body: summary, acceptedAt: String(accepted.decided_at),
+    title: String(pkg.body.title ?? id), body: summary, acceptedAt: String(accepted.decided_at), trailers,
     stillAllowed: async () => (await routine()).ok, deadline: sendBy,
   });
   // A repository with no GitHub origin gets the work in its own branch instead (repo-land.ts). The
@@ -4991,7 +5001,7 @@ async function publishClaimed(
     if (r.opened || r.reason !== "not-github" || legacy || fix) return r;
     const landed = await (testing.land ?? landCheckout)({
       root: String(checkout.root ?? ""), path: String(checkout.path ?? ""), boundHead: String(checkout.head ?? ""), finalHead, patch,
-      title: String(pkg.body.title ?? id), acceptedAt: String(accepted.decided_at), keepBranch: publishBranchOf(id, revision),
+      title: String(pkg.body.title ?? id), acceptedAt: String(accepted.decided_at), trailers, keepBranch: publishBranchOf(id, revision),
     });
     return landed.landed || landed.reason !== "not-local" ? landOutcome(landed) : r;
   });

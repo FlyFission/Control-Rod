@@ -82,7 +82,9 @@ The daemon records every card run in `~/.controlrod/flight-recorder/flight.jsonl
 
 ```bash
 controlrod audit status              # the rollup, with the flight log's chain checked
-controlrod audit export --out DIR    # audit-rollup.json, audit-report.md, matrix-evidence.csv
+controlrod audit export --out DIR    # rollup, report, matrix-evidence.csv, ai-rmf-evidence.csv, ai-inventory.csv, exceptions.csv
 ```
+
+`ai-inventory.csv` lists every agent runtime and model that ran, per role and repository, and flags a runtime whose executable or model changed. `exceptions.csv` lists runs that did not succeed and instruction firewall notes: the rows an auditor samples first. `ai-rmf-evidence.csv` has the same shape as the matrix file, keyed by AI RMF subcategory. Both commands read signed decisions from the running control plane for oversight health, and say why when they could not (`--offline`, not running, or the CLI token refused).
 
 `matrix-evidence.csv` has one row per SP 800-53 control that CRGO points to: the CRGO controls behind it, their status and live badge, and the sealed bundle digest. Its `control_id` column joins to any control matrix keyed by SP 800-53 ID. It carries evidence only; the compliance status in that matrix stays a person's call.

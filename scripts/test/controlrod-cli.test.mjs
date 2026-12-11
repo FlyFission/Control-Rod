@@ -609,3 +609,34 @@ test("controlrod start is the one step: background and browser by default, with 
   const devHelp = spawnSync(process.execPath, [cr, "start", "--help"], { encoding: "utf8", env: { ...process.env, CONTROLROD_CLI: "" } });
   assert.match(devHelp.stdout, /in this terminal/);
 });
+
+test("a one-word non-command says a task needs more than one word; help for a non-command names it", () => {
+  const env = { ...process.env, CONTROLROD_CLI: "1" };
+  const cr = join(repoRoot, "scripts", "cr.mjs");
+  const one = spawnSync(process.execPath, [cr, "fix"], { encoding: "utf8", env });
+  assert.notEqual(one.status, 0);
+  assert.match(one.stderr, /A task needs more than one word/);
+  assert.match(one.stderr, /unknown command 'fix'/);
+  const help = spawnSync(process.execPath, [cr, "help", "nosuch"], { encoding: "utf8", env });
+  assert.notEqual(help.status, 0);
+  assert.match(help.stderr, /^nosuch is not a command\./);
+});
+
+test("folders list lists like bare folders", () => {
+  const home = tmp("home");
+  const env = { ...process.env, CONTROLROD_CLI: "1", CONTROLROD_HOME: home };
+  const cr = join(repoRoot, "scripts", "cr.mjs");
+  const bare = spawnSync(process.execPath, [cr, "folders"], { encoding: "utf8", env });
+  const list = spawnSync(process.execPath, [cr, "folders", "list"], { encoding: "utf8", env });
+  assert.equal(list.status, 0, list.stderr);
+  assert.equal(list.stdout, bare.stdout);
+});
+
+test("verify and receipt name the command they were run as", () => {
+  const env = { ...process.env, CONTROLROD_CLI: "1" };
+  const cr = join(repoRoot, "scripts", "cr.mjs");
+  const v = spawnSync(process.execPath, [cr, "verify"], { encoding: "utf8", env });
+  assert.match(v.stderr, /Usage: controlrod verify/);
+  const r = spawnSync(process.execPath, [cr, "receipt"], { encoding: "utf8", env });
+  assert.match(r.stderr, /Usage: controlrod receipt/);
+});

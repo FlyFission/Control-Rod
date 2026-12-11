@@ -665,3 +665,96 @@ func TestAuditStatusReadsTheDaemonFlightLogByDefault(t *testing.T) {
 		t.Fatalf("default log = %q", got)
 	}
 }
+
+func TestAuditReadsSignedDecisionsFromTheControlPlane(t *testing.T) {
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/governance/oversight" {
+			http.NotFound(w, r)
+			return
+		}
+		gotAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"totalDecisions":8,"humanOverrideCount":1,"humanOverrideRate":0.125,"blindCheckTotal":6,"blindCheckCaughtCount":2,"blindCheckCatchRate":0.3333,"meanDwellSeconds":42.5,"dwellSampleCount":8,"rubberStampAlert":false,"rubberStampReason":null}`))
+	}))
+	defer srv.Close()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "cli.token"), []byte("tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONTROLROD_HOME", home)
+
+	var out, errOut bytes.Buffer
+	if code := runAuditCLI([]string{"status", "--json", "--api", srv.URL}, &out, &errOut); code != 0 {
+		t.Fatalf("exit = %d (stderr: %s)", code, errOut.String())
+	}
+	var rollup governance.AuditRollup
+	if err := json.Unmarshal(out.Bytes(), &rollup); err != nil {
+		t.Fatal(err)
+	}
+	h := rollup.OversightHealth
+	if h.Source != "control-plane" || h.TotalDecisions != 8 || h.OverrideCount != 1 || h.BlindCatchCount != 2 || h.Status != "HEALTHY" {
+		t.Fatalf("oversight = %+v", h)
+	}
+	if gotAuth != "Bearer tok" {
+		t.Fatalf("Authorization = %q", gotAuth)
+	}
+	if err := governance.VerifyAuditRollupDigest(&rollup); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("says the decisions were not read instead of showing zero", func(t *testing.T) {
+		var out, errOut bytes.Buffer
+		if code := runAuditCLI([]string{"status", "--offline"}, &out, &errOut); code != 0 {
+			t.Fatalf("exit = %d (stderr: %s)", code, errOut.String())
+		}
+		text := out.String()
+		if !strings.Contains(text, "Decisions:     not read: --offline was given") || strings.Contains(text, "Decisions:     0") {
+			t.Fatalf("output:\n%s", text)
+		}
+	})
+
+	t.Run("names why the view could not be read, and never calls an unknown dwell healthy", func(t *testing.T) {
+		cases := []struct {
+			name, body string
+			code       int
+			wantStatus string
+			wantNote   string
+		}{
+			{"token refused", `{}`, http.StatusUnauthorized, governance.OversightNotRead, "refused the CLI token"},
+			{"another service", `{}`, http.StatusOK, governance.OversightNotRead, "did not answer as Control Rod's oversight view"},
+			{"no review times", `{"totalDecisions":12,"humanOverrideCount":0,"meanDwellSeconds":null,"rubberStampAlert":false}`, http.StatusOK, governance.OversightDwellNotRecorded, ""},
+			{"many overrides, no review times", `{"totalDecisions":12,"humanOverrideCount":10,"humanOverrideRate":0.83,"meanDwellSeconds":null}`, http.StatusOK, "WARNING_HIGH_OVERRIDES", ""},
+		}
+		for _, c := range cases {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(c.code)
+				_, _ = w.Write([]byte(c.body))
+			}))
+			h := oversightSource(srv.URL, false)()
+			srv.Close()
+			if h.Status != c.wantStatus || !strings.Contains(h.Note, c.wantNote) {
+				t.Errorf("%s: status %q note %q", c.name, h.Status, h.Note)
+			}
+		}
+		if h := oversightSource("http://127.0.0.1:1", false)(); h.Status != governance.OversightNotRead || !strings.Contains(h.Note, "could not be reached") {
+			t.Errorf("unreachable: %+v", h)
+		}
+	})
+
+	t.Run("export writes the inventory, exceptions and AI RMF views", func(t *testing.T) {
+		dir := t.TempDir()
+		var out, errOut bytes.Buffer
+		if code := runAuditCLI([]string{"export", "--offline", "--out", dir}, &out, &errOut); code != 0 {
+			t.Fatalf("exit = %d (stderr: %s)", code, errOut.String())
+		}
+		for _, name := range []string{governance.AIInventoryFile, governance.ExceptionsFile, governance.AIRMFEvidenceFile, governance.MatrixEvidenceFile} {
+			b, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil || len(b) == 0 {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		if !strings.Contains(out.String(), governance.AIInventoryFile) {
+			t.Fatalf("output names no views:\n%s", out.String())
+		}
+	})
+}

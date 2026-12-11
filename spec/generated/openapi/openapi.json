@@ -10672,6 +10672,104 @@
         }
       }
     },
+    "/workspace/projects/{id}/put-on-github": {
+      "post": {
+        "operationId": "WorkspaceProjects_putOnGithub",
+        "description": "Makes a GitHub repository for the project's folder or local repository and sends its work there,\nkeeping the project and its cards. Every commit sent is checked for passwords and keys first.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProjects.PutOnGithubResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceProjects.PutOnGithubRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/workspace/projects/{id}/restore": {
       "post": {
         "operationId": "WorkspaceProjects_restore",
@@ -10764,6 +10862,93 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/WorkspaceProjects.SignedProjectArchive"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspace/projects/{id}/where-work-lands": {
+      "get": {
+        "operationId": "WorkspaceProjects_whereWorkLands",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProjects.WhereWorkLands"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
               }
             }
           }
@@ -20554,6 +20739,52 @@
         },
         "description": "A project whose local repository folder cannot be found, and where a repository of the same name was found under a Repo folder."
       },
+      "WorkspaceProjects.PutOnGithubRequest": {
+        "type": "object",
+        "properties": {
+          "fresh": {
+            "type": "boolean",
+            "description": "Send one commit of today's files; the older history stays on this computer in controlrod/before-github."
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "private",
+              "public"
+            ],
+            "description": "private unless public is asked for."
+          }
+        }
+      },
+      "WorkspaceProjects.PutOnGithubResult": {
+        "type": "object",
+        "required": [
+          "github",
+          "branch",
+          "commit",
+          "fresh",
+          "url"
+        ],
+        "properties": {
+          "github": {
+            "type": "string",
+            "description": "owner/name."
+          },
+          "branch": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "fresh": {
+            "type": "boolean",
+            "description": "True when only today's files were sent (always for a plain folder)."
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
       "WorkspaceProjects.RestoredProject": {
         "type": "object",
         "required": [
@@ -20693,6 +20924,55 @@
             "$ref": "#/components/schemas/WorkspaceProjects.UpdateProject"
           }
         }
+      },
+      "WorkspaceProjects.WhereWorkLands": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "path"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "folder",
+              "git",
+              "github",
+              "other"
+            ],
+            "description": "folder: a plain folder; git: a local Git repository with no remote; github: on GitHub; other: sends to another server."
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "github_name": {
+            "type": "string",
+            "description": "The GitHub repository name Put on GitHub would make (folder and git)."
+          },
+          "open_cards": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Cards still working in their own copies; Put on GitHub waits until there are none."
+          },
+          "commits": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Commits on the checked-out branch (git)."
+          },
+          "github": {
+            "type": "string",
+            "description": "owner/name (github)."
+          },
+          "detail": {
+            "type": "string",
+            "description": "Why nothing is offered (other)."
+          }
+        },
+        "description": "Where a project's accepted work lands now, and what Put on GitHub would send."
       },
       "WorkspaceProjects.WorkspaceProject": {
         "type": "object",

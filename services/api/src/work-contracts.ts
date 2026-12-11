@@ -66,11 +66,50 @@ export type ChangedFile = { path: string; added: number; removed: number; binary
 /** The most files the summary names; the rest are counted. */
 const SUMMARY_FILES = 15;
 
+/** One trailer value: a single line, no control characters, bounded. */
+function trailerValue(v: unknown, max = 120): string {
+  return String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+/** "provider (model)", or "" when the run named no provider. */
+export function agentName(rt: Json | undefined): string {
+  const provider = trailerValue(rt?.provider, 40);
+  if (!provider || provider === "any") return "";
+  const model = trailerValue(rt?.model, 80);
+  return model && model !== "any" ? `${provider} (${model})` : provider;
+}
+
+/**
+ * Git trailers on the commit Control Rod builds for accepted work: which card, which agent wrote it,
+ * which agent checked it and what it said, how it was accepted, and the digest the acceptance signed.
+ * Every value comes from records already kept, so a retry rebuilds the very same commit. Anyone can
+ * read them with `git log --format=%(trailers)` and look the card up in the audit export.
+ */
+export function commitTrailers(input: { pkg: Json; author?: Json; ver?: Json; decision?: Json; subjectDigest?: string }): string {
+  const lines: string[] = [];
+  const add = (key: string, value: string) => { if (value) lines.push(`${key}: ${value}`); };
+  add("Control-Rod-Card", `${trailerValue(input.pkg.id, 60)} r${trailerValue(input.pkg.revision ?? 0, 10)}`);
+  add("Control-Rod-Author", agentName(input.author?.runtime));
+  const ver = input.ver;
+  if (ver) {
+    const checker = agentName(ver.independence?.checker_runtime);
+    const findings = Array.isArray(ver.findings) ? ver.findings.length : 0;
+    add("Control-Rod-Check", `${trailerValue(ver.outcome, 30) || "no outcome"}${checker ? ` by ${checker}` : ""}, ${findings} ${findings === 1 ? "finding" : "findings"}`);
+  } else {
+    add("Control-Rod-Check", "none on record");
+  }
+  const kind = trailerValue(input.decision?.kind, 40);
+  const decisionId = trailerValue(input.decision?.id, 80);
+  add("Control-Rod-Accepted", kind && decisionId ? `${kind}, decision ${decisionId}` : kind);
+  if (/^[0-9a-f]{64}$/.test(input.subjectDigest ?? "")) add("Control-Rod-Subject", `sha256:${input.subjectDigest}`);
+  return lines.join("\n");
+}
+
 /**
  * The pull request's description, which is also the card's summary before merge: what changed, why,
  * who checked it, and the card. `idea` is the request the card came from, `files` the published patch's files.
  */
-export function prBody(pkg: Json, ver: Json | undefined, extra: { idea?: string; files?: ChangedFile[] } = {}): string {
+export function prBody(pkg: Json, ver: Json | undefined, extra: { idea?: string; files?: ChangedFile[]; author?: string } = {}): string {
   const criteria = Array.isArray(pkg.acceptance_criteria) ? pkg.acceptance_criteria.map((x: unknown) => `- ${String(x)}`).join("\n") : "";
   const checker = ver?.independence?.checker_runtime;
   const checked = ver
@@ -99,6 +138,7 @@ export function prBody(pkg: Json, ver: Json | undefined, extra: { idea?: string;
     "## Checked by",
     "",
     checked,
+    ...(extra.author ? ["", `Written by ${extra.author}.`] : []),
     "",
     ...caught,
     "",

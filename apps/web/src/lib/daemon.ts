@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client.js";
 import type { RuntimeStatus } from "../api/types.js";
+import { isPracticeRuntime } from "./practice.js";
 
 /**
  * Whether a run daemon is answering, from what the control plane already records: the daemon reports
@@ -14,6 +15,7 @@ export type DaemonPresence =
   | { state: "unknown" }
   | { state: "never" }
   | { state: "silent"; since: string }
+  | { state: "practice-only" }
   | { state: "no-agent"; reasons: string[] };
 
 /** A daemon with a free slot claims every 2 s (daemon PollInterval); this long without a report means it is gone. */
@@ -30,11 +32,12 @@ export function daemonPresence(
   if (!report.reported_at) return { state: "never" };
   const age = now - Date.parse(report.reported_at);
   if (age > SILENT_AFTER_MS && running < DEFAULT_PARALLEL) return { state: "silent", since: report.reported_at };
-  const agents = report.runtimes.filter((r) => r.runtime !== "fake");
-  if (!report.runtimes.some((r) => r.ready)) {
-    return { state: "no-agent", reasons: agents.map((r) => `${r.runtime}: ${r.reason ?? "not ready"}`) };
-  }
-  return { state: "ok" };
+  // The practice agents are built in and always ready; they run only the practice project, never real work.
+  const real = report.runtimes.filter((r) => !isPracticeRuntime(r.runtime));
+  if (real.some((r) => r.ready)) return { state: "ok" };
+  if (report.runtimes.some((r) => r.ready)) return { state: "practice-only" };
+  const agents = real.filter((r) => r.runtime !== "fake");
+  return { state: "no-agent", reasons: agents.map((r) => `${r.runtime}: ${r.reason ?? "not ready"}`) };
 }
 
 /** Reads `/runtimes` every 5 s and says whether work can run. `running` is how many runs are running now. */

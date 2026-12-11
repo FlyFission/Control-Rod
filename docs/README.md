@@ -4,6 +4,7 @@
 
 - [quickstart-check.md](quickstart-check.md): run `controlrod check` on any git branch or GitHub PR in 30 seconds, and verify PR receipts offline
 - [getting-started.md](getting-started.md): run it, test it, change it
+- [team.md](team.md): serve a team from one machine: an HTTPS address, invitations, roles and the audit export
 - [status.md](status.md): what works, what is stubbed, what is next, and the known failures
 - [collaboration.md](collaboration.md): issues, branches, reviews, merges, labels, the project board and Dependabot policy
 
@@ -12,6 +13,7 @@
 - [`adr/`](adr/): architecture decision records, one per decision
 - [threat-model.md](threat-model.md): what Control Rod defends against, and what it cannot
 - [boundary.md](boundary.md): what Control Rod is not, and how it fits inside a QA program
+- [incident-response.md](incident-response.md): what to do when something goes wrong, in four steps
 - [auditing.md](auditing.md): how an auditor samples Control Rod's records and checks a proof offline with `pnpm cr verify`
 - [acceptance-receipt.md](acceptance-receipt.md): the client-ready receipt for an accepted package, what is on it, what is not recorded yet, and its limits
 - [qa-standards.md](qa-standards.md): how Control Rod's controls line up with 10 CFR 50 Appendix B, NQA-1, ISO 9001 and other quality standards, with the gaps marked (no compliance claim)

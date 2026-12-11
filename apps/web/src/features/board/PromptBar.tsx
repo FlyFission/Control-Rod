@@ -1,3 +1,4 @@
+import { PRACTICE_NAMES, usePracticeProjectIds } from "../../lib/practice.js";
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, explain } from "../../api/client.js";
@@ -56,6 +57,7 @@ interface NeedsProject {
 
 /** "Claude Code", "Codex": the agent's name without the "CLI" tail some carry. */
 function agentName(id: string): string {
+  if (PRACTICE_NAMES[id]) return PRACTICE_NAMES[id]!;
   const eco = CLI_ECOSYSTEMS.find((c) => c.id === id);
   return eco ? eco.label.replace(/\s+CLI\b.*$/, "") : id;
 }
@@ -135,8 +137,10 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
   }, []);
 
   const saved = loadWorkDefaults(mode);
-  const author = repo?.project_id && repo.author ? repo.author : saved.author.ecosystem;
-  const checker = repo?.project_id && repo.checker ? repo.checker : saved.checker.ecosystem;
+  // A practice project is worked by the practice agents, whatever the saved defaults say.
+  const onPractice = usePracticeProjectIds().has(repo?.project_id ?? "");
+  const author = onPractice ? "practice" : repo?.project_id && repo.author ? repo.author : saved.author.ecosystem;
+  const checker = onPractice ? "practice-check" : repo?.project_id && repo.checker ? repo.checker : saved.checker.ecosystem;
   // Said beside the pick when the chosen agent can't take new work now, so the line never promises what dispatch won't do.
   const agentNow = useAgentNow();
 

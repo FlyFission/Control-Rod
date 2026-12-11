@@ -7,12 +7,13 @@ import EmbeddedPostgres from "embedded-postgres";
 import { preparationConfig } from "./preparation/config.js";
 import { buildApp } from "./app.js";
 import { hashToken, isRegistered } from "./auth.js";
-import { appOrigins } from "./host-guard.js";
+import { appOrigins, relyingPartyId } from "./host-guard.js";
 import { closeDb, openDb } from "./db/index.js";
 import { localRoleSecrets, privateDir, privateFile } from "./db/roles.js";
 import { loadTrustAnchors } from "./attestation.js";
 import { PgLogTail, pgStartFailure } from "./pg-start-error.js";
 import { choosePgPort } from "./pg-port.js";
+import { watchDatabase } from "./pg-watch.js";
 import { checkAtStart, updateNoticeFor } from "./update-notice.js";
 
 /**
@@ -27,11 +28,14 @@ privateDir(home);
 
 /** Postgres: CONTROLROD_DATABASE_URL if set (Postgres.app, Homebrew, a server), else embedded in ~/.controlrod/pg. */
 let pgServer: EmbeddedPostgres | null = null;
+/** Set once the control plane begins its own stop, so the database exiting then is expected. */
+let stopping = false;
 // Started by `pnpm cr start`, the control plane runs in its own process group, out of reach of the
 // terminal's Ctrl+C, and the launcher stops it. If the launcher is gone (killed outright), this
 // process has been reparented: stop rather than run on unowned. Armed before the database starts,
 // since migrations can wait on a lock; until the app is built, stopping means stopping PostgreSQL.
 let onLauncherGone: () => Promise<void> = async () => {
+  stopping = true;
   await pgServer?.stop().catch(() => undefined);
   process.exit(0);
 };
@@ -94,6 +98,21 @@ if (!dbUrl) {
     }
   }
   dbUrl = `postgres://controlrod:${pgPassword}@127.0.0.1:${pgPort}/postgres`;
+  // If the database dies under a running control plane, start it again rather than answer every
+  // request with an error; if it will not start, exit so the launcher cleans up and says so.
+  const server = pgServer;
+  watchDatabase({
+    child: () => (server as unknown as { process?: import("node:child_process").ChildProcess }).process,
+    restart: async () => {
+      pgLog.clear();
+      await server.start();
+    },
+    stopping: () => stopping,
+    giveUp: (error) => {
+      console.error(`\n${pgStartFailure(pgDir, pgPort, pgLog.all(), error)}\n`);
+      process.exit(1);
+    },
+  });
 }
 // The app reads and writes through two logins of its own (specification 10.1). An administrator of
 // an external database can issue them; otherwise the app creates them, keeping their passwords here.
@@ -152,7 +171,7 @@ const app = buildApp({
   guidedPreparation: process.env.CONTROLROD_GUIDED_PREPARATION === "1",
   preparedRelease: process.env.CONTROLROD_PREPARED_RELEASE === "1",
   auth: {
-    rpID: process.env.CONTROLROD_RP_ID ?? "localhost",
+    rpID: relyingPartyId(origin, process.env),
     rpName: "Control Rod",
     origins: appOrigins(origin, process.env),
     daemonTokenHash: hashToken(token),
@@ -161,7 +180,6 @@ const app = buildApp({
   },
 });
 
-let stopping = false;
 const stop = async () => {
   if (stopping) return;
   stopping = true;

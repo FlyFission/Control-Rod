@@ -48,7 +48,7 @@ export function cardFactsOf(view: PackageView | undefined, revision: number): Ca
   const pre = view.pre_check;
   if (checking) {
     // A check of this version is under way: the earlier result, if any, is not the answer yet.
-    out.checks = { text: "Checks still checking" };
+    out.checks = { text: "Check under way" };
   } else if (pre && pre.package_revision === revision) {
     const outcome = OUTCOME_WORDS[pre.outcome];
     if (outcome) {

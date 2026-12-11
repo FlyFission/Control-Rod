@@ -142,6 +142,9 @@ const { cleanEnv, gitRunner, update, UpdateError } = await import("./lib/update.
 // absolute path, so a relative CONTROLROD_HOME means the same folder everywhere.
 const home = resolve(process.env.INIT_CWD ?? process.cwd(), process.env.CONTROLROD_HOME ?? join(homedir(), ".controlrod"));
 process.env.CONTROLROD_HOME = home;
+// A saved team address (`controlrod team`) is the app's address for every launch, the desktop app's too.
+const { applyTeamAddress, clearTeamAddress, parseTeamAddress, readTeamAddress, saveTeamAddress } = await import("./lib/team-address.mjs");
+applyTeamAddress(home);
 const bin = join(home, "bin");
 const port = Number(process.env.CONTROLROD_PORT ?? 7300);
 const logFile = join(home, "logs", "controlrod.log");
@@ -257,7 +260,7 @@ function doctor({ agents = false, fix = false } = {}) {
   if (!which("codex")) {
     console.log(
       "\nWithout Codex, a pre-check waits for an independent runtime, unless a signed policy picks the author's own agent to check." +
-        "\nTo go ahead with Claude alone, open each held pre-check, write why, and sign the override with your passkey." +
+        "\nTo go ahead with Claude alone, open each held pre-check, write why, and sign the override (with your passkey when passkeys are on, otherwise with your signed-in session)." +
         "\nA different Claude model does not count as independent. The signed override is recorded, and the pre-check" +
         "\nrecord shows a shared runtime with your override.",
     );
@@ -590,7 +593,7 @@ async function start() {
 function verify(files) {
   const built = ensureApiDist(root, "verify-bundle.js");
   if (built !== 0) process.exit(built);
-  const r = spawnSync("node", [join(root, "services", "api", "dist", "verify-bundle.js"), ...files], { stdio: "inherit" });
+  const r = spawnSync("node", [join(root, "services", "api", "dist", "verify-bundle.js"), ...files], { stdio: "inherit", env: { ...process.env, CONTROLROD_CLI_NAME: me } });
   process.exit(r.status ?? 1);
 }
 
@@ -602,7 +605,7 @@ function verify(files) {
 function receipt(args) {
   const built = ensureApiDist(root, "pr-receipt.js");
   if (built !== 0) process.exit(built);
-  const r = spawnSync("node", [join(root, "services", "api", "dist", "pr-receipt.js"), ...args], { stdio: "inherit" });
+  const r = spawnSync("node", [join(root, "services", "api", "dist", "pr-receipt.js"), ...args], { stdio: "inherit", env: { ...process.env, CONTROLROD_CLI_NAME: me } });
   process.exit(r.status ?? 1);
 }
 
@@ -1024,6 +1027,32 @@ function bench(rest) {
   return r.status ?? 1;
 }
 
+/** `controlrod team`: show, save or clear the team address. A running Control Rod picks it up on its next start. */
+async function teamCommand(address, { off } = {}) {
+  const found = await findRunning(home, port, root);
+  const running = Boolean(found && !found.foreign);
+  const restart = running ? ` Restart Control Rod for it to take effect: ${me} restart.` : "";
+  if (off) {
+    clearTeamAddress(home);
+    console.log(`Control Rod serves this machine only again, at http://localhost:${port}.${restart}`);
+    return 0;
+  }
+  if (address === undefined) {
+    const saved = readTeamAddress(home);
+    console.log(saved ? `Your team reaches Control Rod at ${saved}. Passkeys are on for everyone.` : `No team address is set. Control Rod serves this machine only, at http://localhost:${port}.`);
+    return 0;
+  }
+  const parsed = parseTeamAddress(address);
+  if (parsed.error) {
+    console.error(parsed.error);
+    return 1;
+  }
+  saveTeamAddress(home, parsed.origin);
+  console.log(`Saved. Everyone, you included, now uses ${parsed.origin}, and passkeys are on for everyone.`);
+  console.log(`Add a passkey for this address with ${me} passkey add.${restart}`);
+  return 0;
+}
+
 /**
  * Commander (MIT) parses the commands and writes the help. A fresh clone that skipped
  * `pnpm install` has no node_modules yet: install once, then load it.
@@ -1073,6 +1102,10 @@ program.command("restart").description("stop, then start again the same way")
   });
 program.command("status").description("is it running, where, and which version").action(async () => exit(await status()));
 program.command("open").description("open the app in your browser, signed in (starts it in the background if needed)").action(async () => exit(await openCommand()));
+program.command("team").argument("[address]", "the HTTPS address your team reaches this machine by")
+  .option("--off", "go back to this machine only")
+  .description("serve your team at one HTTPS address; every start, the desktop app's too, uses it (docs/team.md)")
+  .action(async (address, o) => exit(await teamCommand(address, o)));
 const passkey = program.command("passkey").description("your passkeys");
 passkey.command("add").description("add a passkey from this Mac, for example when the old one is lost").action(async () => exit(await passkeyAddCommand()));
 // A FIDO2 security key signs from the terminal wherever a passkey signs (scripts/lib/security-key.mjs).
@@ -1116,12 +1149,14 @@ program.command("cards").description("list cards and where each one is")
     const lines = await m.listCards(call, { project: o.project });
     console.log(lines.length ? lines.join("\n") : "No cards yet.");
   })));
+const listFolders = async () => exit(await foldersCommand(async (m) => {
+  const list = m.listFolders(home);
+  if (!list.length) return console.log(`No Repo folders saved yet, so Control Rod uses ${process.env.CONTROLROD_WORKSPACE_ROOT || "~/projects"}. Add one with: ${me} folders add <path>`);
+  for (const f of list) console.log(`${f.typed}${f.typed === f.real ? "" : ` -> ${f.real}`}  ${f.available ? "available" : "not available (is the drive connected?)"}`);
+}));
 const folders = program.command("folders").description("the folders your git repositories live in (Repo folders); lists them")
-  .action(async () => exit(await foldersCommand(async (m) => {
-    const list = m.listFolders(home);
-    if (!list.length) return console.log(`No Repo folders saved yet, so Control Rod uses ${process.env.CONTROLROD_WORKSPACE_ROOT || "~/projects"}. Add one with: ${me} folders add <path>`);
-    for (const f of list) console.log(`${f.typed}${f.typed === f.real ? "" : ` -> ${f.real}`}  ${f.available ? "available" : "not available (is the drive connected?)"}`);
-  })));
+  .action(listFolders);
+folders.command("list").description("list the folders (the same as bare `folders`)").action(listFolders);
 folders.command("add").description("add a folder that holds your repositories").argument("<path>")
   .action(async (path) => exit(await foldersCommand(async (m) => {
     const f = m.addFolder(home, path);
@@ -1176,5 +1211,9 @@ if (args.length === 0 && cli) {
   // A quoted sentence that is not a command: a task for the repository this folder is in.
   exit(await promptCommand(taskFromArgs(args, known)));
 } else {
+  if (args[0] === "help" && args[1] && !args[1].startsWith("-") && !known.has(args[1])) console.error(`${args[1]} is not a command.`);
+  else if (args.length === 1 && !args[0].startsWith("-") && !known.has(args[0])) {
+    console.error(`A task needs more than one word, like ${me} "${args[0]} the login typo". ${args[0]} is not a command.`);
+  }
   await program.parseAsync(args, { from: "user" });
 }

@@ -71,6 +71,7 @@ import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsage
 import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { firstPromptProject, listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
 import { cloneGithubRepo, githubRepoChoices } from "./github-clone.js";
+import { putOnGithub, whereWorkLands } from "./put-on-github.js";
 import { startCheckFix, startReviewFix } from "./fixup.js";
 import { removeCardWorktree } from "./tidy.js";
 import { importIssue, listIssues } from "./issues.js";
@@ -303,6 +304,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       done(Object.assign(new Error("The request body is not valid UTF-8 text"), { statusCode: 400, refusalCode: "not-json" }));
       return;
     }
+    // A POST that says JSON but sends nothing is a request with no body, not a malformed one.
+    if (raw.trim() === "") {
+      done(null, undefined);
+      return;
+    }
     // Telemetry reports on /runner/claim carry non-integer measurements (float64 percentages, USD,
     // tok/s, ratios) from external tools like CodexBar and oMLX.
     if (req.url !== "/runner/claim") {
@@ -403,7 +409,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       return owner;
     }
     const user = await sessionUser(db, req);
-    if (!user) throw new Refusal(401, "signed-out", "Sign in with your passkey");
+    if (!user) throw new Refusal(401, "signed-out", passkeysOn() ? "Sign in with your passkey" : "Sign in to Control Rod: run controlrod open in a terminal");
     return user;
   };
   const packageUser = async (req: FastifyRequest, id: string) => {
@@ -693,6 +699,16 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const listed = (await listLocalRepos(db, caller.orgId)).find((r) => r.path === made.path);
     if (!listed) throw new Refusal(409, "repo-not-in-folders", `${made.name} is now in ${made.folder}, but it is not listed there. Check Repo folders in Setup.`);
     return listed;
+  });
+  /** Where a project's accepted work lands now: its folder, a local Git repository, or GitHub. */
+  app.get<{ Params: { id: string } }>("/workspace/projects/:id/where-work-lands", asPerson, async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return whereWorkLands(db, caller.orgId, req.params.id);
+  });
+  /** Makes a GitHub repository for a project's folder or local repository and sends its work there. */
+  app.post<{ Params: { id: string }; Body: Record<string, unknown> }>("/workspace/projects/:id/put-on-github", asPerson, async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return putOnGithub(db, caller.orgId, req.params.id, req.body ?? {});
   });
   /** One task in one repository: its project's card in its own worktree. A repo with no project gets one in the same request (a press); 409 only when the caller may not make projects. */
   app.post<{ Body: Record<string, unknown> }>("/prompt", { ...asPerson, bodyLimit: CAPTURE_BODY_LIMIT }, async (req, reply) => {

@@ -71,7 +71,7 @@ func opencodeVersionReason(v string) string {
 	if agyVersionRE.FindStringSubmatch(v) == nil {
 		return fmt.Sprintf("Control Rod could not read a version from OpenCode (%q), so it is not seated.", v)
 	}
-	return fmt.Sprintf("OpenCode %q is installed, but it is older than %s, the first version Control Rod can fence. Update OpenCode.", v, opencodeTestedVersion)
+	return fmt.Sprintf("OpenCode %q is installed, but it is older than %s, the first version Control Rod can fence. Press Update in Agent updates (top right of the app), or run `opencode upgrade`.", v, opencodeTestedVersion)
 }
 
 // opencodeModels keeps the "provider/model" lines `opencode models` prints that a seat may run.

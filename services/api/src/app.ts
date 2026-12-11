@@ -54,7 +54,7 @@ import { preparationRoutes } from "./preparation/routes.js";
 import { repoRoutes } from "./repos.js";
 import { validateRawJson } from "./kernel.js";
 import { loadValidator } from "./schemas.js";
-import { agentUpdateView, recordAgentUpdates } from "./agent-updates.js";
+import { agentUpdateRequestView, agentUpdateView, cancelAgentUpdate, pendingAgentUpdate, recordAgentUpdateResult, recordAgentUpdates, requestAgentUpdate, takeAgentUpdate } from "./agent-updates.js";
 import { REASONS, teach } from "./refusals.js";
 import { listPersonVerifications, originatorsInOrder, personVerificationSubject, recordPersonVerification, requireOwnPackage } from "./person-verification.js";
 import { inbox } from "./inbox.js";
@@ -1160,7 +1160,23 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return usageView(db, caller.orgId);
   });
   app.get("/runtimes", async (req) => {
-    return { ...(await runtimeStatus(db, (await callerFor(db, await person(req))).orgId)), ...(await agentUpdateView(db)) };
+    return { ...(await runtimeStatus(db, (await callerFor(db, await person(req))).orgId)), ...(await agentUpdateView(db)), ...(await agentUpdateRequestView(db)) };
+  });
+  /** Update agent CLIs now (an administrator). The daemon runs it between runs; requests name agents only. */
+  const updateAdmin = async (req: FastifyRequest) => {
+    const caller = await callerFor(db, await person(req));
+    if (!isAdministrator(await currentQualification(db, caller.memberId))) {
+      throw new Refusal(403, "administrator-only", "Only an administrator can update agents on this computer");
+    }
+  };
+  app.post("/runtimes/agent-updates", async (req) => {
+    await updateAdmin(req);
+    return requestAgentUpdate(db, req.body);
+  });
+  app.delete<{ Params: { id: string } }>("/runtimes/agent-updates/:id", async (req, reply) => {
+    await updateAdmin(req);
+    await cancelAgentUpdate(db, req.params.id);
+    return reply.code(204).send();
   });
   app.get("/update-notice", async (req) => {
     await callerFor(db, await person(req));
@@ -1507,7 +1523,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
 
   /* ---- runner ---- */
-  app.post<{ Body: { runtimes?: string[]; runtime_status?: unknown; run_ceiling_seconds?: unknown; subscription_report?: unknown; supports_checkouts?: unknown; supports_reasoning_effort?: unknown; usage_limits?: unknown; agent_updates?: unknown; agent_updates_unchecked?: unknown; claim_protocol?: unknown } }>("/runner/claim", asDaemon, async (req, reply) => {
+  app.post<{ Body: { runtimes?: string[]; runtime_status?: unknown; run_ceiling_seconds?: unknown; subscription_report?: unknown; supports_checkouts?: unknown; supports_reasoning_effort?: unknown; usage_limits?: unknown; agent_updates?: unknown; agent_updates_unchecked?: unknown; claim_protocol?: unknown; supports_agent_update?: unknown } }>("/runner/claim", asDaemon, async (req, reply) => {
     daemon(req);
     // A daemon older than the jobs this server hands out could not read one: refused before any run
     // is handed out, in words that say what to do (review DMN-4).
@@ -1539,6 +1555,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     // The daemon's run ceiling sizes budget reservations; one it did not report is never guessed.
     const ceiling = req.body?.run_ceiling_seconds;
     const reportedModels = new Map(status.filter((s) => s.ready && s.models).map((s) => [s.runtime, s.models!]));
+    // An agent update the person asked for goes between runs: a daemon that can run it is handed no
+    // new run while it waits or runs, and is told it waits, so it takes it once its runs are done.
+    if (req.body?.supports_agent_update === true) {
+      const pending = await pendingAgentUpdate(db);
+      if (pending === "waiting") return reply.code(204).header("X-Controlrod-Agent-Update", "pending").send();
+      if (pending === "running") return reply.code(204).send();
+    }
     const job = await claim(
       db, cfg, runtimes, artifacts, Number.isInteger(ceiling) && (ceiling as number) > 0 ? (ceiling as number) : undefined, reportedModels,
       req.body?.supports_checkouts === true, req.body?.supports_reasoning_effort === true,
@@ -1550,6 +1573,16 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     daemon(req);
     const lines = Array.isArray(req.body?.lines) ? req.body.lines.map(String) : [];
     return runLog(db, cfg, req.params.id, req.body?.claim_token, lines, req.body?.label ? String(req.body.label) : undefined, req.body?.receipt, req.body?.events, req.body?.events_from);
+  });
+  app.post("/runner/agent-updates/take", asDaemon, async (req, reply) => {
+    daemon(req);
+    const task = await takeAgentUpdate(db);
+    return task ?? reply.code(204).send();
+  });
+  app.post<{ Params: { id: string } }>("/runner/agent-updates/:id/result", asDaemon, async (req, reply) => {
+    daemon(req);
+    await recordAgentUpdateResult(db, req.params.id, req.body);
+    return reply.code(204).send();
   });
   app.post("/runner/signing-key", async (req) => {
     daemon(req);

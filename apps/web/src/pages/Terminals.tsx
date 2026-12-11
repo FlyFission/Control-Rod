@@ -36,9 +36,14 @@ export function Terminals() {
       <header className="place-head">
         <h1>Terminals</h1>
         <p className="muted">
-          {q.isPending ? "Loading" : q.isError ? "The terminals could not be read." : running === 0 ? "No terminal is running. Open one from a card, or open a shell in a repository." : `${running} running.`}
+          {q.isPending ? "Loading" : q.isError ? "The terminals could not be read. Control Rod may not be running." : running === 0 ? "No terminal is running. Open one from a card, or open a shell in a repository." : `${running} running.`}
         </p>
         <div className="place-actions">
+          {q.isError && (
+            <button type="button" className="btn small" onClick={() => void q.refetch()} disabled={q.isFetching}>
+              Try again
+            </button>
+          )}
           <button type="button" className="btn small" aria-expanded={picking} onClick={() => setPicking((v) => !v)}>
             Open a shell
           </button>

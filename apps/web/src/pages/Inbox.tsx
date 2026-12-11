@@ -257,7 +257,8 @@ function Digest({ view, lastSeen, onMarkSeen }: { view: InboxView | undefined; l
         <p className="muted">Loading</p>
       ) : lastSeen === undefined ? (
         <p className="muted">First visit on this browser. What happens from now on collects here.</p>
-      ) : lines.length === 0 ? (
+      ) : lines.length === 0 || lines.every((l) => l.count === 0) ? (
+        // All quiet lines ("Nothing was signed", "No run settled") would read as the whole history; say it is only since the last look.
         <p className="muted">Nothing new since you last looked.</p>
       ) : (
         <ul className="digest">

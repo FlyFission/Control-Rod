@@ -88,6 +88,11 @@ type Config struct {
 	// the cached report drops any agent whose binary changed since the check read its version, so an
 	// update installed while the daemon runs is never offered again. nil skips that.
 	UpdateStamp func(binary string) string
+	// UpdateRun updates the named agents (agentupdate.Update) when the person asks for it in the
+	// app. It runs only between runs: the daemon takes the request when it holds no run, and
+	// claims nothing until the update is done. Afterwards every runtime is probed again and the
+	// update check runs again, so a new build is offered for work at once. nil turns it off.
+	UpdateRun func(ctx context.Context, agents []string) []agentupdate.Result
 	// SigningKey returns the daemon's signing key, creating it when the keychain has none
 	// (InitSigningKey). When set, the daemon offers its public key to the control plane at start,
 	// which enrolls it only while the organization has never had a key. nil skips that.
@@ -149,8 +154,10 @@ type Daemon struct {
 	// quit ends when Run is asked to stop; completion retries stop waiting then.
 	quit context.Context
 
-	probeMu sync.Mutex
-	status  []RuntimeStatus
+	// probePass keeps probe passes one at a time.
+	probePass sync.Mutex
+	probeMu   sync.Mutex
+	status    []RuntimeStatus
 	// probeTimeouts counts, per runtime, the probe passes in a row it was held ready through a
 	// timeout (holdThroughTimeout).
 	probeTimeouts map[string]int
@@ -241,6 +248,9 @@ func New(cfg Config) *Daemon {
 	client := NewClient(cfg.API, cfg.Token)
 	if cfg.TokenFile != "" {
 		client.WithTokenFile(cfg.TokenFile)
+	}
+	if cfg.UpdateRun != nil {
+		client.WithAgentUpdates()
 	}
 	return &Daemon{cfg: cfg, client: client, log: cfg.Logger, outbox: NewOutbox(cfg.Home),
 		receipts: NewReceipts(cfg.Home), container: k, ns: ns, quit: context.Background(),
@@ -334,6 +344,21 @@ claim:
 			}
 			if errors.Is(err, ErrNoWork) {
 				backoff = d.cfg.PollInterval
+				// An agent update the person asked for runs only between runs: this claim's own
+				// slot is the only one held, and no run process outlived its run (a run whose
+				// processes would not stop keeps its receipt until they are gone). Claims wait
+				// until it is done.
+				if errors.Is(err, ErrAgentUpdatePending) && len(slots) == 0 && !d.runProcessesLeft() {
+					d.runAgentUpdate(ctx)
+					continue
+				}
+				// An agent CLI replaced while the daemon runs (updated in a terminal, say) is
+				// probed and checked again now, so it is offered for work without waiting for
+				// the next probe.
+				if d.updates.takeChanged() {
+					d.recheckAgents(ctx)
+					continue
+				}
 				sleepCtx(ctx, d.cfg.PollInterval)
 				continue
 			}
@@ -444,6 +469,9 @@ func (d *Daemon) switchedOff(runtime string) []string {
 // probe checks every runtime found on PATH and logs, in one plain sentence each, any that is
 // not ready or has become ready again. Only ready runtimes are offered for work.
 func (d *Daemon) probe(ctx context.Context) {
+	// One pass at a time: the probe loop and a re-probe after an agent update never interleave.
+	d.probePass.Lock()
+	defer d.probePass.Unlock()
 	d.probeMu.Lock()
 	last := map[string]RuntimeStatus{}
 	for _, s := range d.status {
@@ -892,6 +920,22 @@ func (d *Daemon) reportUncontained(ctx context.Context, r SpawnReceipt) {
 	default:
 		d.log.Warn("could not tell the control plane that processes of this run remain", "run", r.RunID, "err", err)
 	}
+}
+
+// runProcessesLeft reports whether any spawn receipt names a run whose processes still run, or
+// whether the receipts could not be read (so it is not known that none do).
+func (d *Daemon) runProcessesLeft() bool {
+	list, err := d.receipts.List()
+	if err != nil {
+		d.log.Warn("receipts", "err", err)
+		return true
+	}
+	for _, r := range list {
+		if r.Alive() {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Daemon) isActive(runID string) bool {

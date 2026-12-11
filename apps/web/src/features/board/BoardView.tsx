@@ -38,7 +38,7 @@ import {
   useProjects,
   WorkspaceProjectUser,
 } from "../../lib/projects.js";
-import { useAgentPlatform, useAgents } from "../../lib/useAgents.js";
+import { useAgentPlatform, useRuntimeHolds, useAgents } from "../../lib/useAgents.js";
 import { PRACTICE_NOTE, usePracticeProjectIds } from "../../lib/practice.js";
 import { FirstRunGuide, type GuideState, guideOpen, wasReleased, useGuideHidden } from "./FirstRunGuide.js";
 import { ALL_SIGNED, cardFlowLine, projectSteps } from "../../lib/signing.js";
@@ -276,6 +276,7 @@ export function BoardView() {
   // The guided first run: each step is ticked from what the server and the person's settings say.
   const agents = useAgents();
   const platform = useAgentPlatform();
+  const hold = useRuntimeHolds();
   const projects = useProjects();
   const practiceIds = usePracticeProjectIds();
   const [guideHidden, hideGuide] = useGuideHidden(data.me);
@@ -614,9 +615,9 @@ export function BoardView() {
                   onChange={(e) => handleLaneAgentChange(laneAgentCol, e.target.value)}
                 >
                   {COLUMN_AGENTS.map((a) => (
-                    <option key={a.id} value={a.id} disabled={a.id !== laneAgentValue && !runnableHere(a, platform)}>
+                    <option key={a.id} value={a.id} disabled={a.id !== laneAgentValue && !runnableHere(a, platform)} title={hold(a.id).reason}>
                       {a.short}
-                      {unavailableNote(a, platform)}
+                      {unavailableNote(a, platform) || hold(a.id).note}
                     </option>
                   ))}
                 </select>

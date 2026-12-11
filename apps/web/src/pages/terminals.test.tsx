@@ -52,6 +52,17 @@ describe("Terminals", () => {
     expect(screen.getByRole("listitem").textContent).toContain("Ended");
   });
 
+  it("offers Try again when the list cannot be read, and shows the list once it can", async () => {
+    let up = false;
+    server.use(http.get("*/terminals", () => (up ? HttpResponse.json([row({})]) : new HttpResponse(null, { status: 500 }))));
+    await renderPage(<Terminals />);
+    expect(await screen.findByText(/could not be read\. Control Rod may not be running/)).toBeTruthy();
+    up = true;
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("1 running.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("says when nothing is open", async () => {
     server.use(http.get("*/terminals", () => HttpResponse.json([])));
     await renderPage(<Terminals />);

@@ -32,7 +32,7 @@ import {
   runnableHere,
   unavailableNote,
 } from "../lib/runtimes.js";
-import { useAgentPlatform } from "../lib/useAgents.js";
+import { useAgentPlatform, useRuntimeHolds } from "../lib/useAgents.js";
 import type { NewWorkPrefill } from "../lib/newWork.js";
 import {
   bindableStrategy,
@@ -928,6 +928,7 @@ function RuntimePickerCard({
   onChange: (patch: RuntimeSelectionPatch) => void;
 }) {
   const platform = useAgentPlatform();
+  const hold = useRuntimeHolds();
   const models = modelsForEcosystem(value.ecosystem, liveModels);
   const isCustomModel = !models.includes(value.model);
   const [editingCustom, setEditingCustom] = useState(isCustomModel);
@@ -951,8 +952,8 @@ function RuntimePickerCard({
           {CLI_ECOSYSTEMS.map((c) => {
             const noCheckout = checkoutBound && runnableHere(c, platform) && !CHECKOUT_AUTHORS.includes(c.id);
             return (
-              <option key={c.id} value={c.id} disabled={!runnableHere(c, platform) || noCheckout}>
-                {c.label} ({c.cliCommand}){unavailableNote(c, platform) || (noCheckout ? ": can't work in a checkout yet" : "")}
+              <option key={c.id} value={c.id} disabled={!runnableHere(c, platform) || noCheckout} title={hold(c.id).reason}>
+                {c.label} ({c.cliCommand}){unavailableNote(c, platform) || (noCheckout ? ": can't work in a checkout yet" : hold(c.id).note)}
               </option>
             );
           })}

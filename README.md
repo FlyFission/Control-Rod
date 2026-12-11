@@ -67,7 +67,7 @@ Seat the agents on your machine once in **Setup**. Pick who writes and who check
 | **Grok** | xAI | Checks blind, and builds in a scratch folder (macOS, Linux) |
 | **OpenCode** | Open models | Builds in a scratch folder (macOS, Linux) |
 
-`controlrod agents update` updates every agent command line in one go.
+When an agent has a new version, press **Update** in Setup (or **Update all**). Control Rod waits until the agent is between runs, then it's ready at once. From the terminal: `controlrod agents update`.
 
 ![Your workflow in Control Rod: Claude Code plans and writes in an isolated worktree, Codex steps in as stand-in author if Claude is signed out, Codex checks Claude's work blind, and signing gates hold release and acceptance, shown with sample data.](docs/assets/readme/app/workflow.png)
 

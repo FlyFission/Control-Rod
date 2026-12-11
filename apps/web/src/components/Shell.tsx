@@ -827,7 +827,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
                 <span className="sr-only">{railCollapsed ? "Show navigation" : "Hide navigation"}</span>
               </button>
             )}
-            <span className="console-live-dot" aria-hidden="true" />
+            <span className={`console-live-dot${live.status === "unknown" ? " is-unknown" : ""}`} aria-hidden="true" />
             <span className="crumb">{activePlace?.label ?? "Control Rod"}</span>
             <details className="workspace-options" ref={workspaceOptions}>
               <summary className="stream-pill" aria-label={`${modeCopy.label} workspace options`}>

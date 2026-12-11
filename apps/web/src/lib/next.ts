@@ -18,9 +18,11 @@ export type NextLine = {
  * The run that ended without a result and is the card's to fix: the newest author or pre-check run,
  * when it failed, was stopped or was lost and has not been queued again. A failed check is not the author's fault, so the next step is to run it again, not to return the work.
  */
-export function stalledRun(runs: readonly Run[] | undefined): Run | undefined {
+export function stalledRun(runs: readonly Run[] | undefined, revision?: number): Run | undefined {
+  // A run of an earlier revision is history: after a return the card is back in Agent working and its
+  // new attempt has not been queued yet, so an old failure must not read as this attempt's.
   const newest = [...(runs ?? [])]
-    .filter((r) => r.role === "author" || r.role === "pre-check")
+    .filter((r) => (r.role === "author" || r.role === "pre-check") && (revision === undefined || r.package_revision === undefined || r.package_revision === revision))
     .sort((a, b) => (Date.parse(b.queued_at) || 0) - (Date.parse(a.queued_at) || 0))[0];
   if (!newest) return undefined;
   if (newest.status !== "failed" && newest.status !== "stopped" && newest.status !== "lost") return undefined;
@@ -135,20 +137,22 @@ export function acceptedLine(pr: PackageView["pull_request"]): NextLine {
   const w = pr?.state === "opened" ? pr.watch : undefined;
   if (w?.state === "merged") return { tone: "ok", text: "Merged" };
   if (w?.state === "closed") return { tone: "ok", text: "Pull request closed" };
-  if (w?.conflicts) return { tone: "needs", text: "Pull request conflicts with its base" };
-  if (w?.checks === "failing") return { tone: "needs", text: failingWords(w.failing_checks) };
-  if (w?.changes_requested) return { tone: "needs", text: "A reviewer asked for changes" };
+  // The card is accepted: it asks nothing more of the person. What happens on the pull request is
+  // news about that pull request, so it is shown as waiting, never as "Needs you".
+  if (w?.conflicts) return { tone: "wait", text: "Pull request conflicts with its base" };
+  if (w?.checks === "failing") return { tone: "wait", text: failingWords(w.failing_checks) };
+  if (w?.changes_requested) return { tone: "wait", text: "A reviewer asked for changes" };
   if (w?.checks === "pending") return { tone: "wait", text: "Checks running on the pull request" };
   if (w) return { tone: "needs", text: "Pull request ready for you to merge" };
   return { tone: "ok", text: "Accepted" };
 }
 
-/** "Check failing: api tests", "Checks failing: api tests and 2 more", or the plain words without names. */
+/** "Pull request check failing: api tests", "Pull request checks failing: api tests and 2 more", or the plain words without names. */
 export function failingWords(names: readonly string[] | undefined): string {
   const list = (names ?? []).filter(Boolean);
-  if (list.length === 0) return "Checks failing on the pull request";
-  if (list.length === 1) return `Check failing: ${list[0]}`;
-  return `Checks failing: ${list[0]} and ${list.length - 1} more`;
+  if (list.length === 0) return "Pull request checks are failing";
+  if (list.length === 1) return `Pull request check failing: ${list[0]}`;
+  return `Pull request checks failing: ${list[0]} and ${list.length - 1} more`;
 }
 
 /** Why an action is refused, in the API's own words where it gave them. */
@@ -173,7 +177,7 @@ export function nextLine(i: NextInput): NextLine {
   // A run that ended without a result needs the person, and the step is to run it again. Returning
   // the work would send a finished author back over a check that never ran. It comes before the
   // verification lines: an earlier pass must not hide a later run that needs recovering.
-  const stalled = i.runActive ? undefined : stalledRun(i.runs);
+  const stalled = i.runActive ? undefined : stalledRun(i.runs, pkg.revision);
   if (stalled) return stalledLine(stalled, i.checkBlocked);
 
   // The author stopped to ask: the card waits on the person's answer.

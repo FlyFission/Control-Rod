@@ -40,7 +40,9 @@ import {
 } from "./auth.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
-import { CardTerminals, INPUT_MAX, TERMINAL_HIGH_WATER, cardFolder, shellEnv, terminalSize, type TerminalSink } from "./card-terminals.js";
+import { CardTerminals, INPUT_MAX, cardFolder, shellEnv, terminalSize } from "./card-terminals.js";
+import websocket from "@fastify/websocket";
+import { serveTerminalSocket } from "./terminal-socket.js";
 import { terminalStatus } from "./terminal-status.js";
 import { readFolderFile } from "./folder-files.js";
 import { extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
@@ -311,6 +313,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     parseJson(req, raw, done);
   });
   app.register(cookie);
+  // Room for the largest paste as JSON (the card terminal's socket; card-terminals.ts INPUT_MAX).
+  app.register(websocket, { options: { maxPayload: INPUT_MAX * 2 } });
   app.setValidatorCompiler(({ schema }) => ajv.compile(schema));
 
   app.setErrorHandler((err, _req, reply) => {
@@ -1212,7 +1216,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const size = terminalSize(req.body?.cols, req.body?.rows, { cols: 80, rows: 24 });
     // The person's choice of the card prompt, from the terminal's menu: "off" turns it off for this terminal.
     // Anything else (or nothing) leaves it as the server has it. (These terminal routes are not in spec/.)
-    return reply.code(201).send(terminals.open(user, req.params.id, folder, size, req.body?.prompt !== "off"));
+    const sized = req.body?.cols !== undefined || req.body?.rows !== undefined;
+    return reply.code(201).send(terminals.open(user, req.params.id, folder, size, req.body?.prompt !== "off", sized));
   });
   /** Whether the card has a folder a terminal can open in, and the person's terminal there if one runs. */
   app.get<{ Params: { id: string } }>("/packages/:id/terminal", async (req) => {
@@ -1243,70 +1248,33 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const v = terminals.view(await person(req), req.params.id);
     return terminalStatus(db, v.package_id, v.folder, shellEnv(process.env));
   });
-  app.post<{ Params: { id: string }; Body: { data?: unknown } | undefined }>("/terminals/:id/input", { bodyLimit: INPUT_MAX * 2 }, async (req, reply) => {
-    terminals.input(await person(req), req.params.id, req.body?.data);
-    return reply.code(204).send();
-  });
-  app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown } | undefined }>("/terminals/:id/resize", async (req, reply) => {
-    terminals.resize(await person(req), req.params.id, terminalSize(req.body?.cols, req.body?.rows));
-    return reply.code(204).send();
-  });
   app.delete<{ Params: { id: string } }>("/terminals/:id", async (req, reply) => {
     terminals.close(await person(req), req.params.id);
     return reply.code(204).send();
   });
-  /** The terminal's output as an event stream: its scrollback, then what it prints next, base64 per frame. */
-  app.get<{ Params: { id: string } }>("/terminals/:id/stream", async (req, reply) => {
-    const user = await person(req);
-    terminals.view(user, req.params.id);
-    reply.hijack();
-    const res = reply.raw;
-    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-content-type-options": "nosniff" });
-    res.write(": connected\n\n");
-    let closed = false;
-    const sink: TerminalSink = {
-      output: (chunk) => {
-        if (closed || res.destroyed) return true;
-        res.write(`event: out\ndata: ${chunk.toString("base64")}\n\n`);
-        return res.writableLength < TERMINAL_HIGH_WATER;
+  /**
+   * The terminal's one live connection (a WebSocket): a snapshot of its screen, then what it prints, as
+   * binary frames; `{"exit": code}` when the shell ends. The page sends `{"i": text}` for typing and
+   * `{"r": [cols, rows]}` for its size; a refusal comes back as `{"note": words}`.
+   */
+  const socketUsers = new WeakMap<FastifyRequest, string>();
+  app.register(async (scoped) => {
+    scoped.get<{ Params: { id: string } }>(
+      "/terminals/:id/socket",
+      {
+        websocket: true,
+        preValidation: async (req) => {
+          // Any page the browser has open can ask for a WebSocket, and the browser sends this person's
+          // cookie with it: only this app's own pages may open one.
+          const origin = req.headers.origin;
+          if (origin === undefined || !allowedOrigins.has(origin)) throw new Refusal(403, "cross-origin", "Refused: this request did not come from the Control Rod app");
+          const user = await person(req);
+          terminals.view(user, req.params.id);
+          socketUsers.set(req, user);
+        },
       },
-      exit: (code) => {
-        if (closed || res.destroyed) return;
-        res.write(`event: exit\ndata: ${JSON.stringify({ code })}\n\n`);
-        // The view closes its stream on this event; ending the response frees it here too.
-        cleanup();
-        res.end();
-      },
-      onceDrain: (cb) => {
-        if (closed || res.destroyed) return cb();
-        const once = () => {
-          res.off("drain", once);
-          res.off("close", once);
-          cb();
-        };
-        res.on("drain", once);
-        res.on("close", once);
-      },
-    };
-    const ping = setInterval(() => {
-      if (!closed && !res.destroyed) res.write(": ping\n\n");
-    }, 15000);
-    let detach: () => void = () => undefined;
-    const cleanup = () => {
-      if (closed) return;
-      closed = true;
-      clearInterval(ping);
-      detach();
-    };
-    req.raw.on("close", cleanup);
-    try {
-      detach = terminals.attach(user, req.params.id, sink);
-    } catch {
-      cleanup();
-      res.end();
-      return;
-    }
-    if (req.raw.destroyed || res.destroyed) cleanup();
+      (socket, req) => serveTerminalSocket(terminals, socketUsers.get(req)!, req.params.id, socket),
+    );
   });
 
   app.get<{ Querystring: { after?: string; before?: string } }>("/events", async (req) => {

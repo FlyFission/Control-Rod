@@ -131,22 +131,19 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
     if (m.type() === "error") mock.errors.push(m.text());
   });
   page.on("pageerror", (e) => mock.errors.push(String(e)));
-  await page.addInitScript((shell: string) => {
+  await page.addInitScript(() => {
     window.localStorage.setItem("cr.look", "a");
     window.localStorage.setItem("cr.mode", "capital-projects");
-    // The event stream opens and stays quiet; a card terminal's stream prints a few lines of shell.
+    // The event stream opens and stays quiet.
     class Source {
       listeners = new Map<string, ((e: Event) => void)[]>();
       onopen: (() => void) | null = null;
       onerror: (() => void) | null = null;
       readyState = 1;
-      constructor(url: string) {
+      constructor() {
         setTimeout(() => {
           this.emit(new Event("open"));
           this.onopen?.();
-          if (url.includes("/terminals/")) {
-            this.emit(new MessageEvent("out", { data: btoa(unescape(encodeURIComponent(shell))) }));
-          }
         }, 30);
       }
       emit(e: Event) {
@@ -158,7 +155,7 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
       close() {}
     }
     Object.defineProperty(window, "EventSource", { value: Source, configurable: true });
-  }, shellText);
+  });
   const ok = (json: unknown) => ({ json });
   await page.route("**/workspace/projects", (r) => r.fulfill(ok([])));
   await page.route("**/workspace/projects/archived", (r) => r.fulfill(ok([])));
@@ -185,10 +182,12 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
     return r.fulfill(ok(r.request().method() === "POST" ? { id: `t-${id}`, package_id: id, folder, running: true, exit_code: null } : { folder, terminal: null }));
   });
   await page.route("**/terminals/*/status", (r) => r.fulfill(ok(TERMINAL_STATUS)));
-  await page.route("**/terminals/*/input", (r) => r.fulfill(ok({})));
-  await page.route("**/terminals/*/resize", (r) => {
-    mock.resizes++;
-    return r.fulfill(ok({}));
+  // The card terminal's live connection prints a few lines of shell and counts the sizes it is told.
+  await page.routeWebSocket("**/terminals/*/socket", (ws) => {
+    ws.onMessage((m) => {
+      if (typeof m === "string" && "r" in (JSON.parse(m) as object)) mock.resizes++;
+    });
+    setTimeout(() => ws.send(Buffer.from(shellText)), 30);
   });
   // What the app's own shell asks for on every screen.
   await page.route("**/runtimes", (r) => r.fulfill(ok({ runtimes: [], pins: [] })));
@@ -216,8 +215,15 @@ async function shot(page: Page, name: string, width = 1440) {
   await page.screenshot({ path: join(SHOTS, `${name}-${width}.png`) });
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  // These tests read the shell's text from xterm's DOM rows, which WebGL drawing replaces with a
+  // canvas: they run with the DOM drawing the terminal falls back to. The WebGL test keeps it.
+  if (!info.title.includes("WebGL")) {
+    await page.addInitScript(() => {
+      delete (window as { WebGL2RenderingContext?: unknown }).WebGL2RenderingContext;
+    });
+  }
 });
 
 test("opens on Run for a working card and Shell for a finished or empty one", async ({ page }) => {
@@ -263,6 +269,30 @@ test("shows the shell, with its own controls, and keeps it when flipping views",
   await expect(page.locator(".xterm")).toBeHidden();
   await page.getByRole("tab", { name: "Shell" }).click();
   await expect(page.locator(".xterm-rows")).toContainText("README.md");
+  expect(mock.errors).toEqual([]);
+});
+
+test("draws the shell with WebGL where the browser can", async ({ page }) => {
+  const mock = await mockApp(page);
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  const screen = page.locator(".xterm-screen");
+  await expect(screen.locator("canvas").first()).toBeVisible();
+  // Drawn, not blank: a picture of the screen holds far more than one of an empty box its size
+  // (an empty dark box compresses to almost nothing).
+  const box = (await screen.boundingBox())!;
+  const blank = await page.evaluate(({ width, height }) => {
+    const d = document.createElement("div");
+    d.id = "blank-probe";
+    Object.assign(d.style, { position: "fixed", left: "0", top: "0", width: `${width}px`, height: `${height}px`, background: "#0b111b", zIndex: "99999" });
+    document.body.append(d);
+    return true;
+  }, box);
+  expect(blank).toBe(true);
+  const empty = (await page.locator("#blank-probe").screenshot()).length;
+  await page.evaluate(() => document.getElementById("blank-probe")?.remove());
+  await expect.poll(async () => (await screen.screenshot()).length).toBeGreaterThan(empty * 3);
+  await shot(page, "shell-webgl");
   expect(mock.errors).toEqual([]);
 });
 

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { resetLiveStatus, useLiveEvents, useLiveStatus } from "./live.js";
+import { installTabs, settleTabs } from "../test/tabs.js";
 
 /** A stand-in event stream the test can push messages through. */
 class FakeSource {
@@ -270,6 +271,36 @@ describe("live events", () => {
       await act(async () => releases[releases.length - 1]!());
       await waitFor(() => expect(result.current.status).toBe("live"));
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("gives a tab that follows another tab's stream the same events, without opening a stream of its own", async () => {
+    vi.stubGlobal("EventSource", FakeSource);
+    const tabs = installTabs();
+    try {
+      resetLiveStatus();
+      const leaderQc = new QueryClient();
+      const followerQc = new QueryClient();
+      const spy = vi.spyOn(followerQc, "invalidateQueries");
+      const wrapperFor = (qc: QueryClient) => ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+      renderHook(() => useLiveEvents(true), { wrapper: wrapperFor(leaderQc) });
+      await act(async () => settleTabs());
+      const source = FakeSource.last!;
+      const { result } = renderHook(() => { useLiveEvents(true); return useLiveStatus(); }, { wrapper: wrapperFor(followerQc) });
+      await act(async () => settleTabs());
+      expect(FakeSource.last).toBe(source);
+      act(() => source.emit("open", {}));
+      expect(result.current.status).toBe("live");
+      act(() => source.emit("event", { seq: 9, type: "run.label", subject: "R-1234", data: { package: "WP-9", label: "Run: python3" } }, "9"));
+      await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["package", "WP-9"] }));
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["run-events", "WP-9", "R-1234"] });
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["active-runs"] });
+      expect(spy).not.toHaveBeenCalledWith();
+      act(() => source.emit("loss", { resume_from: 10, reason: "too far behind to replay" }, "10"));
+      expect(spy).toHaveBeenCalledWith();
+    } finally {
+      tabs.restore();
       vi.unstubAllGlobals();
     }
   });

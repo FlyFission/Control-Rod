@@ -140,6 +140,17 @@ function openDeb(file) {
   return { dirs, close: () => rmSync(work, { recursive: true, force: true }) };
 }
 
+/** Runs one clean-up step after the check; a failure is a warning, never the check's result. */
+export function tidyUp(what, step, warn = console.warn) {
+  try {
+    step();
+    return true;
+  } catch (err) {
+    warn(`Could not ${what} after the check (${err?.code ?? err?.message ?? err}); the result above stands.`);
+    return false;
+  }
+}
+
 /** Installs a Windows NSIS installer silently into a scratch folder; closing runs its uninstaller. */
 function openExe(file) {
   const work = mkdtempSync(join(tmpdir(), "cr-exe-"));
@@ -148,13 +159,15 @@ function openExe(file) {
   execFileSync(file, ["/S", `/D=${target}`], { stdio: "inherit", timeout: 300_000 });
   return {
     dirs: existsSync(target) ? [target] : [],
+    // The verdict is printed before this runs. NSIS's silent uninstaller copies itself away and
+    // keeps running after it returns (or hangs), so removing the folder can race it on Windows
+    // (EPERM, ETIMEDOUT). The folder is scratch on a throwaway runner: a leftover is only a warning.
     close: () => {
-      try {
-        const uninstaller = join(target, "Uninstall Control Rod.exe");
+      const uninstaller = join(target, "Uninstall Control Rod.exe");
+      tidyUp("run the uninstaller", () => {
         if (existsSync(uninstaller)) execFileSync(uninstaller, ["/S"], { stdio: "ignore", timeout: 120_000 });
-      } finally {
-        rmSync(work, { recursive: true, force: true, maxRetries: 5 });
-      }
+      });
+      tidyUp(`remove ${work}`, () => rmSync(work, { recursive: true, force: true, maxRetries: 5 }));
     },
   };
 }

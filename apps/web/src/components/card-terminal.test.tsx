@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import type { NormalizedEvent, Run } from "../api/types.js";
@@ -83,6 +83,7 @@ class FakeSocket {
   onmessage: ((ev: MessageEvent) => void) | null = null;
   onclose: ((ev: CloseEvent) => void) | null = null;
   constructor(readonly url: string) {
+    sockets.push(this);
     queueMicrotask(() => {
       this.readyState = 1;
       this.onopen?.();
@@ -95,6 +96,8 @@ class FakeSocket {
     this.readyState = 3;
   }
 }
+/** Every connection made, oldest first, so a test can speak as the server on the newest. */
+const sockets: FakeSocket[] = [];
 /** The sizes the page told the shell. */
 const sizes = () => sent.flatMap((m) => ("r" in (m as object) ? [{ cols: (m as { r: number[] }).r[0], rows: (m as { r: number[] }).r[1] }] : []));
 
@@ -141,6 +144,7 @@ beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 400 });
   localStorage.clear();
   sent.length = 0;
+  sockets.length = 0;
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("ResizeObserver", FakeObserver);
 });
@@ -722,6 +726,68 @@ describe("the status bar for the card's own run", () => {
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, "scrollWidth");
     }
+  });
+});
+
+describe("a shell that ended", () => {
+  const RESTARTED = "Control Rod stopped, so this shell ended. Start again once it is back.";
+  let opens = 0;
+  /** Renders the terminal and waits for its shell to be live on its first connection. */
+  const open = async (runs: Run[]) => {
+    opens = 0;
+    serve(runs);
+    server.use(
+      http.post("*/packages/:id/terminal", () => {
+        opens++;
+        return HttpResponse.json({ id: `t${opens}`, package_id: "WP-1", folder: "/work/cr-x", running: true, exit_code: null });
+      }),
+    );
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await waitFor(() => expect(within(screen.getByLabelText("Terminal status")).getByText("Live")).toBeTruthy());
+    await waitFor(() => expect(sockets).toHaveLength(1));
+  };
+  /** A text frame from the server on the newest connection (services/api/src/terminal-socket.ts). */
+  const serverSays = (msg: object) => act(() => sockets[sockets.length - 1]!.onmessage?.({ data: JSON.stringify(msg) } as MessageEvent));
+  const startAgain = () => screen.getAllByRole("button", { name: "Start again" });
+
+  it("shows a one-line restart notice with Start again, which starts a new shell and removes the notice", async () => {
+    await open([done]);
+    serverSays({ stopping: true });
+    const notice = await screen.findByText(RESTARTED);
+    // One line: the words and the button, nothing else, and the only Start again on the terminal.
+    expect(notice.textContent).toBe(`${RESTARTED}Start again`);
+    expect(startAgain()).toEqual([within(notice).getByRole("button", { name: "Start again" })]);
+    expect(within(screen.getByLabelText("Terminal status")).getByText("Ended")).toBeTruthy();
+    // The shell's own exit follows the restart; it does not replace the notice.
+    serverSays({ exit: 0 });
+    expect(screen.queryByText(/The shell ended/)).toBeNull();
+    expect(opens).toBe(1);
+    await userEvent.click(startAgain()[0]!);
+    await waitFor(() => expect(opens).toBe(2));
+    await waitFor(() => expect(sockets).toHaveLength(2));
+    await waitFor(() => expect(within(screen.getByLabelText("Terminal status")).getByText("Live")).toBeTruthy());
+    expect(screen.queryByText(RESTARTED)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  });
+
+  it("shows the restart notice in Run too", async () => {
+    await open([done, live]);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Run" }).getAttribute("aria-selected")).toBe("true"));
+    serverSays({ stopping: true });
+    expect(within(await screen.findByText(RESTARTED)).getByRole("button", { name: "Start again" })).toBeTruthy();
+  });
+
+  it("shows no restart notice when the shell ended for another reason, and keeps its own words and Start again", async () => {
+    await open([done]);
+    serverSays({ exit: 0 });
+    const note = await screen.findByText("The shell ended (exit code 0).");
+    expect(screen.queryByText(RESTARTED)).toBeNull();
+    // As before: Start again is in the control strip, not in the note.
+    expect(startAgain()).toHaveLength(1);
+    expect(note.contains(startAgain()[0]!)).toBe(false);
+    await userEvent.click(startAgain()[0]!);
+    await waitFor(() => expect(opens).toBe(2));
+    expect(screen.queryByText(RESTARTED)).toBeNull();
   });
 });
 

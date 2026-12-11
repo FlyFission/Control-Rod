@@ -94,6 +94,29 @@ test("says ready to accept or needs you for a card in checking, from its pre-che
   ]);
 });
 
+// An author that asked a question ends its run and the card waits on the person, yet the command
+// line still said "Agent working" (seen Dec 11 on two cards that sat for an hour).
+test("says needs you for a card whose author stopped to ask a question", async () => {
+  const { call } = app({
+    "GET /workspace/projects": [200, projects],
+    "GET /packages": [200, [
+      { id: "P-1", title: "Asked", status: "in-work", revision: 1, project: "PRJ-1" },
+      { id: "P-2", title: "Working", status: "in-work", revision: 1, project: "PRJ-1" },
+      { id: "P-3", title: "Asked on an older revision", status: "in-work", revision: 2, project: "PRJ-1" },
+    ]],
+    "GET /captures": [200, []],
+    "GET /office": [200, [
+      { package_id: "P-1", package_revision: 1, kind: "question" },
+      { package_id: "P-3", package_revision: 1, kind: "question" },
+    ]],
+  });
+  assert.deepEqual(await listCards(call, { project: "Sandbox" }), [
+    "Needs you        P-1  Asked",
+    "Agent working    P-2  Working",
+    "Agent working    P-3  Asked on an older revision",
+  ]);
+});
+
 test("says to start Control Rod when there is no token, and to restart when it is refused", async () => {
   assert.throws(() => client({ home: mkdtempSync(join(tmpdir(), "cr-none-")), port: 1 }), /controlrod start/);
   const { call } = app({ "GET /packages": [403, { message: "Refused: this request did not come from the Control Rod app" }] });

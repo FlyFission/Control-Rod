@@ -29,6 +29,7 @@ func viewEvents() []FlightEvent {
 		start(5, "r3", "author"),
 		{Seq: 6, SessionID: "r3", Kind: EventFirewallHold, CRGOControls: []string{"CR-MEM-01"}, Detail: map[string]any{"paths": []any{"AGENTS.md"}}},
 		end(7, "r3", "2026-12-11T03:00:00Z", "sha256:bbb", "failed"),
+		{Seq: 9, SessionID: "r4", Kind: EventSessionEnd, Detail: map[string]any{"status": "succeeded", "hidden_characters": float64(2)}},
 		{Seq: 8, SessionID: "r3", Kind: EventSCRAM, Detail: map[string]any{"reason": "=HYPERLINK(\"x\")"}},
 	}
 }
@@ -39,8 +40,8 @@ func TestAIInventoryGroupsRunsAndFlagsARuntimeChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := readCSV(t, b)
-	if len(rows) != 3 {
-		t.Fatalf("rows = %d, want header + 2:\n%s", len(rows), b)
+	if len(rows) != 4 {
+		t.Fatalf("rows = %d, want header + 3:\n%s", len(rows), b)
 	}
 	if got := strings.Join(rows[1], ","); got != "claude-code,sonnet,sha256:aaa,author,acme/app,2,2026-12-11T01:00:00Z,2026-12-11T02:00:00Z,false" {
 		t.Fatalf("first row = %s", got)
@@ -75,18 +76,21 @@ func TestExceptionsListFailuresStopsAndFirewallNotesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := readCSV(t, b)
-	if len(rows) != 4 {
-		t.Fatalf("rows = %d, want header + 3:\n%s", len(rows), b)
+	if len(rows) != 5 {
+		t.Fatalf("rows = %d, want header + 4:\n%s", len(rows), b)
 	}
-	kinds := []string{rows[1][2], rows[2][2], rows[3][2]}
-	if strings.Join(kinds, ",") != "firewall_hold,session_end,scram" {
+	if rows[3][8] != "2 added lines hold characters a reviewer cannot see" {
+		t.Fatalf("hidden row = %v", rows[3])
+	}
+	kinds := []string{rows[1][2], rows[2][2], rows[3][2], rows[4][2]}
+	if strings.Join(kinds, ",") != "firewall_hold,session_end,session_end,scram" {
 		t.Fatalf("kinds = %v", kinds)
 	}
 	if rows[1][8] != "patch edits agent instructions: AGENTS.md" || rows[2][8] != "run failed" {
 		t.Fatalf("what = %q / %q", rows[1][8], rows[2][8])
 	}
-	if !strings.HasPrefix(rows[3][8], "'=") {
-		t.Fatalf("a cell starting with = must not be read as a formula: %q", rows[3][8])
+	if !strings.HasPrefix(rows[4][8], "'=") {
+		t.Fatalf("a cell starting with = must not be read as a formula: %q", rows[4][8])
 	}
 }
 

@@ -437,6 +437,12 @@ func runAIBOMCLI(args []string, out, errOut io.Writer) int {
 		},
 	}
 
+	instructionFiles, more := instructionFilesAt(absRepo, headSHA)
+	input.InstructionFiles = instructionFiles
+	if more {
+		fmt.Fprintf(errOut, "controlrod aibom: lists the first %d instruction files; this commit has more.\n", maxInstructionFiles)
+	}
+
 	if chk := strings.TrimSpace(*checkerName); chk != "" {
 		chkPath, chkDigest := resolveRuntimeBinary(chk, "")
 		input.Checker = &governance.RuntimeComponent{
@@ -938,4 +944,36 @@ func fetchOversight(hc *http.Client, base, token string) (*governance.OversightH
 		h.Status = "HEALTHY"
 	}
 	return h, nil
+}
+
+// maxInstructionFiles bounds how many instruction files the AIBOM fingerprints.
+const maxInstructionFiles = 200
+
+// instructionFilesAt fingerprints the files agents follow at commit head: each path the
+// instruction firewall knows, with the SHA-256 of its content. Outside git, or for an unknown
+// head, it returns none.
+// It reports more when the commit holds more than maxInstructionFiles of them.
+func instructionFilesAt(absRepo, head string) (files []governance.PinnedArtifact, more bool) {
+	if head == "" || head == "unknown" {
+		return nil, false
+	}
+	listing, err := gitOutput(absRepo, "ls-tree", "-r", "-z", "--name-only", head)
+	if err != nil {
+		return nil, false
+	}
+	for _, p := range strings.Split(listing, "\x00") {
+		if p == "" || !governance.CheckInstructionFirewall([]string{p}).Held {
+			continue
+		}
+		if len(files) == maxInstructionFiles {
+			return files, true
+		}
+		content, err := exec.Command("git", "-C", absRepo, "cat-file", "blob", head+":"+p).Output()
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(content)
+		files = append(files, governance.PinnedArtifact{ID: p, DigestSHA256: "sha256:" + hex.EncodeToString(sum[:])})
+	}
+	return files, false
 }

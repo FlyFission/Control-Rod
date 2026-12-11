@@ -110,7 +110,8 @@ func AIInventoryCSV(events []FlightEvent) ([]byte, error) {
 }
 
 // ExceptionsCSV writes one row per event an auditor samples first: a run that ended without
-// succeeding (failed, stopped or lost) and an instruction firewall note. SCRAM, egress, drift and
+// succeeding (failed, stopped or lost), a run whose patch hides characters in added text, and an
+// instruction firewall note. SCRAM, egress, drift and
 // spillage events get a row too once the daemon writes them to the flight log.
 func ExceptionsCSV(events []FlightEvent) ([]byte, error) {
 	var buf bytes.Buffer
@@ -120,14 +121,21 @@ func ExceptionsCSV(events []FlightEvent) ([]byte, error) {
 		var what string
 		switch ev.Kind {
 		case EventSessionEnd:
-			status := detailString(ev.Detail, "status")
-			if status == "" || status == "succeeded" {
+			var parts []string
+			if status := detailString(ev.Detail, "status"); status != "" && status != "succeeded" {
+				p := "run " + status
+				if fk := detailString(ev.Detail, "failure_kind"); fk != "" {
+					p += ": " + fk
+				}
+				parts = append(parts, p)
+			}
+			if n := detailString(ev.Detail, "hidden_characters"); n != "" && n != "0" {
+				parts = append(parts, n+" added lines hold characters a reviewer cannot see")
+			}
+			if len(parts) == 0 {
 				continue
 			}
-			what = "run " + status
-			if fk := detailString(ev.Detail, "failure_kind"); fk != "" {
-				what += ": " + fk
-			}
+			what = strings.Join(parts, "; ")
 		case EventSCRAM, EventEgressBlocked, EventDriftTrip, EventSpillagePurge:
 			what = firstNonEmpty(detailString(ev.Detail, "reason"), detailString(ev.Detail, "summary"), string(ev.Kind))
 		case EventFirewallHold:

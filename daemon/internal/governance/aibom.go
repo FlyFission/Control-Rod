@@ -62,7 +62,10 @@ type AIBOMInput struct {
 	WorkflowPack *PinnedArtifact
 	Overlays     []AIBOMOverlayRef
 	MCPAllowlist []MCPServerRef
-	CRGOControls []string
+	// InstructionFiles are the files at the head commit that agents follow (CLAUDE.md, AGENTS.md,
+	// hooks, MCP config, skills, CI workflows), each with the SHA-256 of its content.
+	InstructionFiles []PinnedArtifact
+	CRGOControls     []string
 }
 
 // AIBOM is a deterministic RFC 8785 canonical JSON AI Bill of Materials (CR-SUP-01).
@@ -80,6 +83,7 @@ type AIBOM struct {
 	WorkflowPack       *PinnedArtifact   `json:"workflow_pack,omitempty"`
 	Overlays           []AIBOMOverlayRef `json:"overlays"`
 	MCPAllowlist       []MCPServerRef    `json:"mcp_allowlist"`
+	InstructionFiles   []PinnedArtifact  `json:"instruction_files,omitempty"`
 	CRGOControls       []string          `json:"crgo_controls"`
 	DigestSHA256       string            `json:"digest_sha256"`
 }
@@ -186,8 +190,22 @@ func BuildAIBOM(input AIBOMInput) (*AIBOM, error) {
 		return mcpList[i].ConfigDigest < mcpList[j].ConfigDigest
 	})
 
-	controls := make([]string, 0, len(input.CRGOControls)+1)
+	var instructions []PinnedArtifact
+	for _, f := range input.InstructionFiles {
+		id := strings.TrimSpace(f.ID)
+		dg := normalizeDigest(f.DigestSHA256)
+		if id == "" || dg == "" {
+			return nil, fmt.Errorf("governance: aibom instruction file %q needs a path and a digest", f.ID)
+		}
+		instructions = append(instructions, PinnedArtifact{ID: id, DigestSHA256: dg})
+	}
+	sort.Slice(instructions, func(i, j int) bool { return instructions[i].ID < instructions[j].ID })
+
+	controls := make([]string, 0, len(input.CRGOControls)+2)
 	controls = append(controls, "CR-SUP-01")
+	if len(instructions) > 0 {
+		controls = append(controls, "CR-MEM-01")
+	}
 	controls = append(controls, input.CRGOControls...)
 
 	genAt := ""
@@ -209,6 +227,7 @@ func BuildAIBOM(input AIBOMInput) (*AIBOM, error) {
 		WorkflowPack:       wfPack,
 		Overlays:           overlays,
 		MCPAllowlist:       mcpList,
+		InstructionFiles:   instructions,
 		CRGOControls:       sortedUniqueStrings(controls),
 	}
 

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -128,6 +129,29 @@ func TestFirewallNoticeNamesInstructionFilesOnly(t *testing.T) {
 	plain := strings.SplitN(instructionPatch, "diff --git a/CLAUDE.md", 2)[0]
 	if _, held := firewallNotice([]byte(plain), time.Now()); held {
 		t.Fatal("ordinary code must not raise the firewall line")
+	}
+}
+
+const packagePatch = "diff --git a/package.json b/package.json\n--- a/package.json\n+++ b/package.json\n@@ -2,1 +2,2 @@\n   \"dependencies\": {\n+    \"reqeusts\": \"^1.0.0\",\n" +
+	"diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n+x := 1 // \u202e hidden\n"
+
+// RT-030 and RT-031: hidden characters and new packages in an author patch get a run-log line and a flight record.
+func TestPatchScanNoticeAndFlightRecordNameNewPackagesAndHiddenText(t *testing.T) {
+	ev, noticed := patchScanNotice([]byte(packagePatch), time.Now())
+	if !noticed || !strings.Contains(ev.Text, "reqeusts (npm)") || !strings.Contains(ev.Text, "a.go line 1") {
+		t.Fatalf("notice = %v %q", noticed, ev.Text)
+	}
+	if _, noticed := patchScanNotice([]byte(instructionPatch), time.Now()); noticed {
+		t.Fatal("an ordinary patch must not raise the line")
+	}
+	home := t.TempDir()
+	d := flightDaemon(t, home)
+	d.recordRunEnd(flightJob(), Completion{Status: "succeeded",
+		Outputs: []NamedFile{{Name: AuthorPatchName, ContentBase64: base64.StdEncoding.EncodeToString([]byte(packagePatch))}}}, time.Now())
+	evs := readFlight(t, home)
+	end := evs[len(evs)-1]
+	if end.Kind != governance.EventSessionEnd || fmt.Sprint(end.Detail["new_packages"]) != "[npm:reqeusts]" || fmt.Sprint(end.Detail["hidden_characters"]) != "1" {
+		t.Fatalf("session_end detail = %v", end.Detail)
 	}
 }
 

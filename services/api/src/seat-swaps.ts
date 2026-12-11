@@ -31,22 +31,27 @@ export interface SeatFacts {
   status: ReadonlyMap<string, ReadyNote>;
   /** Runtimes switched off in Setup. */
   benched: ReadonlySet<string>;
-  /** Runtimes offered for this claim (ready and not benched). */
+  /** Runtimes offered for this card (ready, not benched, and admitted by its lane, pins and sandbox). */
   offered: readonly string[];
+  /** Runtimes the daemon offered before this card's lane, pins and sandbox narrowed the list. */
+  daemonOffered?: readonly string[] | undefined;
   /** Runtimes that may work in a repo checkout, when the run has one. */
   checkoutAuthors?: readonly string[] | undefined;
   /** The runtime that wrote the card, for a check. */
   author?: string | undefined;
 }
 
-export type Unavailable = "wrote-it" | "benched" | "not-installed" | "signed-out" | "needs-update" | "no-checkout" | "not-ready";
+export type Unavailable = "wrote-it" | "benched" | "not-installed" | "signed-out" | "needs-update" | "no-checkout" | "not-allowed" | "not-ready";
 
 /** Why `runtime` cannot take this seat now, most useful cause first. */
 export function whyUnavailable(runtime: string, f: SeatFacts): Unavailable {
   if (f.author && runtime === f.author) return "wrote-it";
   if (f.benched.has(runtime)) return "benched";
   if (f.offered.includes(runtime)) return f.checkoutAuthors && !f.checkoutAuthors.includes(runtime) ? "no-checkout" : "not-ready";
+  // Ready on this computer, but this card's lane, pins or sandbox leave it out.
+  if (f.daemonOffered?.includes(runtime)) return "not-allowed";
   const note = f.status.get(runtime);
+  if (note?.ready) return "not-allowed";
   if (!note) return "not-installed";
   const reason = note.reason ?? "";
   if (/did not answer|timed out/i.test(reason)) return "not-ready";
@@ -71,6 +76,8 @@ export function unavailablePhrase(why: Unavailable): string {
       return "needs an update";
     case "no-checkout":
       return "can't work in a repo yet";
+    case "not-allowed":
+      return "isn't allowed on this card's lane";
     case "not-ready":
       return "isn't ready";
   }
@@ -91,6 +98,8 @@ function fixFor(why: Unavailable, name: string): string {
       return `Update ${name} in Setup.`;
     case "no-checkout":
       return "Turn on Claude or Codex in Setup.";
+    case "not-allowed":
+      return "Pick another agent for this card.";
     case "not-ready":
       return "Open Setup to see why.";
   }
@@ -100,8 +109,13 @@ function fixFor(why: Unavailable, name: string): string {
  * The line a check holds with when no independent agent can take it: the chosen checker by name,
  * the real reason and the one action that fixes it. With no checker chosen, it names the author.
  */
-export function independentCheckHold(chosen: string | undefined, f: SeatFacts, order: readonly string[] = []): string {
+export function independentCheckHold(chosen: string | undefined, f: SeatFacts, order: readonly string[] = [], sameAllowed = false): string {
   const author = f.author ?? "";
+  // The owner's signed policy lets the author check its own work: the reason is only that it can't run.
+  if (sameAllowed && chosen && chosen === author) {
+    const why = whyUnavailable(chosen, { ...f, author: undefined });
+    return `${capital(agentName(chosen))} can't check this card because it ${unavailablePhrase(why)}. ${fixFor(why, agentName(chosen))}`;
+  }
   // With no checker chosen, the first agent in the checker order that this computer has (switched
   // off, or reported but not ready) is the one to fix.
   if (!chosen) chosen = order.find((r) => r !== author && (f.benched.has(r) || f.status.has(r)));

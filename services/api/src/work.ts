@@ -2200,6 +2200,7 @@ async function claimOnce(
             status: readyNotes((await c.query<{ value: string }>("select value from settings where key = 'runtime_status'")).rows[0]?.value),
             benched,
             offered: offer,
+            daemonOffered: runtimes,
             ...extra,
           });
           if (row.role === "pre-check") {
@@ -2228,7 +2229,8 @@ async function claimOnce(
             }
             // The chosen checker could not take the check and another independent agent did: said on the card.
             const chosenChecker = preferredChecker ? runtimeName(preferredChecker) : "";
-            if (runtime && !checkerSwitch && chosenChecker && runtime !== chosenChecker) {
+            // An owner-override check on the author's own runtime is not a swap to another agent.
+            if (runtime && !checkerSwitch && chosenChecker && runtime !== chosenChecker && runtime !== authorRuntime) {
               const why = whyUnavailable(chosenChecker, await seatFacts({ author: authorRuntime }));
               checkerSwitch = { from: chosenChecker, to: runtime, reason: "unavailable", why: unavailablePhrase(why) };
             }
@@ -2239,7 +2241,7 @@ async function claimOnce(
             if (!runtime && offer.length > 0) {
               // Held, not skipped silently: say why on the run and in the office, replacing any older hold.
               // This covers an offer of only the author's runtime, and one of runtimes that cannot check.
-              const hold = independentCheckHold(chosenChecker || undefined, await seatFacts({ author: authorRuntime }), CHECKER_ORDER);
+              const hold = independentCheckHold(chosenChecker || undefined, await seatFacts({ author: authorRuntime }), CHECKER_ORDER, samePicked);
               await holdRun(c, cfg, row, pkg.id, hold.slice(0, 300), "independent-runtime");
             } else if (!runtime) {
               logWhyWaiting(row, `no agent was ready to check it (offered: none; the author ran on ${authorRuntime || "an unknown runtime"})`);
@@ -2263,7 +2265,7 @@ async function claimOnce(
             // The chosen author could not take the card and the next ready agent did (ADR 0024 decision 6):
             // recorded on the run and said on the card, never silent.
             const chosenAuthor = preferredAuthor ? runtimeName(preferredAuthor) : "";
-            if (runtime && chosenAuthor && runtime !== chosenAuthor) {
+            if (row.role === "author" && runtime && chosenAuthor && runtime !== chosenAuthor) {
               const why = whyUnavailable(chosenAuthor, await seatFacts(row.body.checkout ? { checkoutAuthors: CHECKOUT_AUTHORS } : {}));
               authorSwitch = { from: chosenAuthor, to: runtime, why: unavailablePhrase(why) };
             }

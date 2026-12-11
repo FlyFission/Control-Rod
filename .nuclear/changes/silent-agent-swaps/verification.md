@@ -1,6 +1,7 @@
 # Verification: Say every agent swap on the card
 
 - E-01: services/api runs.test.ts (61 passed; the new ones fail without the work.ts change), seat-swaps.test.ts, the whole API suite; web seatSwap and card tests and the whole web suite; scripts cards.test.mjs; both typechecks.
+- E-03: blind review round 1 (independent reviewer, the repo's Codex review was out of usage): four findings, all fixed: a ready agent left out by the card's lane read as "isn't ready" (now "isn't allowed on this card's lane"); an owner-override self-check was shown as a swap (now not); a signed same-agent policy hold gave the wrong reason; preparer runs recorded author swaps no card shows (now author runs only).
 - E-02: live proof is the next card on the owner's machine whose chosen agent cannot run.
 
 ## Evidence custody and coupling

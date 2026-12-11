@@ -45,6 +45,20 @@ describe("a held check names the chosen checker, the real reason and the one fix
   });
 });
 
+describe("review round 1 findings", () => {
+  it("says an agent that is ready but left out by the card's lane is not allowed here, not 'isn't ready'", () => {
+    expect(independentCheckHold("codex", facts({ author: "claude", offered: ["claude"], daemonOffered: ["claude", "codex"] }))).toBe(
+      "Codex can't check this card because it isn't allowed on this card's lane. Pick another agent for this card.",
+    );
+    expect(whyUnavailable("codex", facts({ status: status({ codex: { ready: true } }) }))).toBe("not-allowed");
+  });
+
+  it("under the owner's signed same-agent policy, gives the real reason the author can't check", () => {
+    const f = facts({ author: "claude", status: status({ claude: { ready: false, reason: "claude is installed but not signed in" } }) });
+    expect(independentCheckHold("claude", f, [], true)).toBe("Claude can't check this card because it is signed out. Sign in to Claude.");
+  });
+});
+
 describe("why a chosen author did not take the card", () => {
   it("says a ready agent that cannot work in a repo cannot, for a checkout run", () => {
     expect(whyUnavailable("grok", facts({ offered: ["grok", "claude"], checkoutAuthors: ["claude", "codex"] }))).toBe("no-checkout");

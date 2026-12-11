@@ -20186,6 +20186,14 @@
           "reported": {
             "type": "boolean"
           },
+          "used_up": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsedUpAgent"
+            },
+            "maxItems": 32,
+            "description": "Agents whose whole-subscription limit is used up now, by the same rule a claim uses: new work\nfor one goes to another ready agent, or waits until it resets. Lets every screen that names a\nchosen agent say who takes its place."
+          },
           "read_at": {
             "type": "string",
             "format": "date-time"
@@ -20318,6 +20326,24 @@
           }
         },
         "description": "One limit window of one subscription."
+      },
+      "UsedUpAgent": {
+        "type": "object",
+        "required": [
+          "agent",
+          "until"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "The runtime, as the board names agents (claude, codex, agy, grok, opencode)."
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "An agent whose usage limit is used up, and when it resets."
       },
       "WorkspaceProjects.ArchiveProjectPayload": {
         "type": "object",

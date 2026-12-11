@@ -4,6 +4,8 @@
 // (scripts/build-desktop.mjs). Auto-update is a documented follow-up.
 // Patterned on anomalyco/opencode (MIT) desktop packaging layout.
 
+import { fileURLToPath } from "node:url";
+
 /**
  * How the macOS app is signed, chosen from the environment so the same config serves everyone.
  *
@@ -36,6 +38,12 @@ export function macSigning(env = process.env) {
 export function hostArch(arch = process.arch) {
   return arch === "x64" ? "x64" : "arm64";
 }
+
+/** The .deb's `controlrod` terminal command (absolute: fpm maps it into the package). */
+export const DEB_CLI = fileURLToPath(new URL("./linux/controlrod", import.meta.url));
+
+/** electron-builder 26's default .deb dependencies (FpmTarget getDefaultDepends), kept when adding ours. */
+export const ELECTRON_DEB_DEPENDS = ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0"];
 
 /** @type {import("electron-builder").Configuration} */
 const config = {
@@ -123,7 +131,7 @@ const config = {
     deleteAppDataOnUninstall: false,
   },
   // Linux: AppImage (any distribution, no install) and .deb (Debian, Ubuntu), for the build machine's
-  // architecture. Agent runs need bubblewrap and socat, which the .deb recommends.
+  // architecture. Agent runs need bubblewrap and socat, which the .deb depends on.
   linux: {
     executableName: "control-rod",
     icon: "assets/icon.png",
@@ -137,7 +145,13 @@ const config = {
     artifactName: "Control-Rod-${version}-${arch}.${ext}",
   },
   deb: {
-    recommends: ["bubblewrap", "socat"],
+    // Setting `depends` replaces electron-builder's own list, so its default for deb
+    // (app-builder-lib FpmTarget getDefaultDepends) is repeated here, then the agent sandbox's two
+    // programs. Ubuntu 26.04's renamed t64 libraries provide these names.
+    depends: [...ELECTRON_DEB_DEPENDS, "bubblewrap", "socat"],
+    recommends: [],
+    // The `controlrod` terminal command, run through the app (linux/controlrod).
+    fpm: [`${DEB_CLI}=/usr/bin/controlrod`],
   },
   appImage: {
     compression: "gzip",

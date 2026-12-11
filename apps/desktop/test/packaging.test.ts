@@ -72,7 +72,7 @@ describe("desktop packaging config", () => {
 
 describe("the .deb's Electron dependencies", () => {
   it("match electron-builder's own default list, so adding ours drops none", async () => {
-    const { ELECTRON_DEB_DEPENDS } = await import("../electron-builder.config.mjs");
+    const { ELECTRON_DEB_DEPENDS } = (await import(pathToFileURL(join(desktopDir, "electron-builder.config.mjs")).href)) as { ELECTRON_DEB_DEPENDS: string[] };
     const { createRequire } = await import("node:module");
     const require = createRequire(import.meta.url);
     const fpm = require("app-builder-lib/out/targets/FpmTarget.js");

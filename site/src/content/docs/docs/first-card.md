@@ -3,7 +3,7 @@ title: Your first card
 description: Add a task, watch it move across the board, and accept it.
 ---
 
-A card is one task. It moves left to right across the board on its own.
+A card is one task. It moves left to right across the board, and stops for you where your [check-in setting](../check-ins/) says.
 
 ## Try a practice run first
 

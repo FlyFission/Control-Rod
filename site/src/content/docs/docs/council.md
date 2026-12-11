@@ -31,6 +31,6 @@ Each board column has an agent picker at the top. Cards follow it. To use a diff
 
 If the author agent is signed out or missing, the next eligible agent in your lineup takes the seat. The card says so plainly, and by default it stops before merge so you can look.
 
-Checkers stay fixed, so a pass comes from the checker you chose. A missing checker waits for you.
+A checker stays fixed with one exception: if its usage limit runs out before it gives a verdict, the check goes to another ready agent that is not the author's, and the card says so. A check that already failed stays failed until you sign an override. A missing checker waits for you.
 
 If you only have one company's agent, you can still run cards by signing a written override that says so.

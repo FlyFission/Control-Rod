@@ -90,7 +90,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
           <div class="v">
             <span class="v-n">03</span>
             <h3>A receipt for every accepted change</h3>
-            <p>Who built it, who checked it, which tests ran and who signed, sealed in a receipt anyone can verify offline with <code>pnpm cr verify</code>.</p>
+            <p>Who built it, who checked it, which tests ran and who signed, sealed in a receipt. Anyone with the repo can verify it offline with <code>pnpm cr verify</code>.</p>
           </div>
           <div class="v">
             <span class="v-n">04</span>
@@ -98,14 +98,14 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
             <p>Claude, OpenAI, Google and xAI agents under one set of rules, on your own machine, with the subscriptions you already pay for.</p>
           </div>
         </div>
-        <p class="small note"><b class="coming">Coming</b> A governance control room: a control matrix, flight recorder and AI bill of materials for each change, in the app and the terminal.</p>
+        <p class="small note"><b class="coming">Next release</b> A flight recorder that logs every card run, an AI bill of materials for each change, and a control matrix on the Records screen and in <code>controlrod tui</code>. On main now.</p>
       </div>
     </section>
 
     <section class="area" aria-labelledby="board-title">
       <div class="wrap">
         <p class="tag"><b>Area 02</b> Control room</p>
-        <h2 id="board-title">Work moves on its own.</h2>
+        <h2 id="board-title">Every card, at a glance.</h2>
         <p class="plain">Amber means it needs you. Everything else keeps going.</p>
         <figure class="console">
           <div class="console-bar" aria-hidden="true">
@@ -170,7 +170,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
             </div>
           ))}
         </div>
-        <p class="small note">Today only Claude Code and Codex build inside your repo. Antigravity (macOS), Grok and OpenCode (macOS, Linux) check, and build outside a repo. If an author is signed out, the next eligible one takes over and the card says so. Checkers never switch.</p>
+        <p class="small note">Claude Code and Codex build in your repo today. Antigravity (macOS) and Grok (macOS, Linux) check, and can build in a scratch folder, as OpenCode does. If an author is signed out, the next agent in your lineup takes over. If a checker runs out of usage before its verdict, another ready agent that isn't the author steps in. Either way, the card says so.</p>
       </div>
     </section>
 
@@ -225,7 +225,7 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
           <a class="btn btn-primary" href={download.primary}><Fragment set:html={apple} />Download for Mac</a>
           <a class="btn btn-quiet" href={facts.repo}>Star on GitHub</a>
         </div>
-        <p class="under-cta">Apache 2.0, local-first and private. Pre-alpha: <a href={`${facts.repo}/blob/main/docs/status.md`}>see what works today</a>.</p>
+        <p class="under-cta">Apache 2.0 and local-first. Pre-alpha: <a href={`${facts.repo}/blob/main/docs/status.md`}>see what works today</a>.</p>
       </div>
     </section>
   </div>

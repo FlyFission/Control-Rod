@@ -83,13 +83,11 @@ The list is the policy's `network:` hosts, the model hosts in `models.json` for 
 
 ### Linux setup
 
-Install the two programs the sandbox needs:
+On Ubuntu, install the app's `.deb` (`sudo apt install ./Control-Rod-*.deb`). It brings bubblewrap and socat, and installs the app's own AppArmor profile, the standard one for Electron apps. The daemon the app starts runs under that profile, which lets it create the user namespaces bubblewrap needs on Ubuntu 24.04 and later. Nothing else on the machine changes.
 
-```sh
-sudo apt install bubblewrap socat
-```
+A check is a sandbox inside a sandbox: the checker mount around a CLI that sandboxes every command it runs. On Ubuntu 26.04, Ubuntu's own `bwrap-userns-restrict` profile attaches to `/usr/bin/bwrap` and strips, from everything bubblewrap starts, the capabilities a second bubblewrap needs. Before each check the daemon tries a nested sandbox with the system bubblewrap. When that is refused, it tries again with a private copy of the same program in `<home>/bin/bwrap-<digest>` (a folder only this user can write, re-copied whenever the system bubblewrap changes), which has no profile attached and so stays under the app's profile. The copy is used only as the checker mount; the CLI inside keeps the system bubblewrap, and the Grok and OpenCode fences never use it. When neither works, the checker mount uses the system bubblewrap as before and the log says why the agents' own sandboxes may fail (`checker_bwrap_linux.go`, change record `ubuntu-sandbox`).
 
-Ubuntu 24.04 and later stop ordinary programs from creating user namespaces, which bubblewrap needs, so the daemon refuses agent runs with "bubblewrap is installed but cannot create a sandbox here". `pnpm cr doctor` shows the same. Allow it for bubblewrap only, with an AppArmor profile, rather than turning the restriction off for every program:
+Started from a terminal instead (`controlrod start`, a source checkout, or the AppImage), the daemon has no such profile, and on Ubuntu 24.04 and later it refuses agent runs with "bubblewrap is installed but cannot create a sandbox here". `controlrod doctor` shows the same. Use the app, or, as an administrator's choice, allow user namespaces for bubblewrap with an AppArmor profile. This lets every program on the machine start bubblewrap with user namespaces, which is broader than the app's own profile, and on 26.04 it competes with Ubuntu's own profile for `/usr/bin/bwrap`:
 
 ```sh
 printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
@@ -98,7 +96,7 @@ printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
 sudo apparmor_parser -r /etc/apparmor.d/controlrod-bwrap
 ```
 
-This is the same step the `platforms` workflow runs before its Linux qualification. To undo it, run `sudo apparmor_parser -R /etc/apparmor.d/controlrod-bwrap`, then delete the file. Other distributions usually allow user namespaces already.
+This is the step the `platforms` workflow runs before its Linux qualification. To undo it, run `sudo apparmor_parser -R /etc/apparmor.d/controlrod-bwrap`, then delete the file. Other distributions usually allow user namespaces already.
 
 ### Pre-check runtime
 

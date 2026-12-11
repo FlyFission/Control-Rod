@@ -247,9 +247,9 @@ function doctor({ agents = false, fix = false } = {}) {
   }
   for (const l of m.agentLines) console.log(l);
   for (const n of m.notes) console.log(`\n${n}`);
-  if (agents && which("go")) {
+  if (agents && (existsSync(daemonBinary()) || which("go"))) {
     // The first run compiles the daemon, which can take minutes with nothing else on screen.
-    console.log(`\nChecking each agent the way the run daemon will${existsSync(join(bin, "controlrod")) ? "" : " (this compiles the daemon first, which can take a few minutes)"}...`);
+    console.log(`\nChecking each agent the way the run daemon will${existsSync(daemonBinary()) ? "" : " (this compiles the daemon first, which can take a few minutes)"}...`);
     agentChecks();
   }
   if (!which("codex")) {
@@ -294,8 +294,13 @@ async function projectRepoWarnings() {
  * qualified. So doctor says what the daemon will refuse before anything starts. Uses the built
  * daemon when there is one; otherwise compiles it once with `go run`.
  */
+/** The run daemon's binary: the desktop app's own (CONTROLROD_DAEMON_BIN), or this checkout's build. */
+function daemonBinary() {
+  return process.env.CONTROLROD_DAEMON_BIN || join(bin, "controlrod");
+}
+
 function agentChecks() {
-  const built = join(bin, "controlrod");
+  const built = daemonBinary();
   const r = existsSync(built)
     ? spawnSync(built, ["runtimes"], { encoding: "utf8", timeout: 120000 })
     : spawnSync("go", ["run", "./cmd/controlrod", "runtimes"], { cwd: join(root, "daemon"), encoding: "utf8", timeout: 300000 });
@@ -418,7 +423,7 @@ async function start() {
     env.CONTROLROD_ORIGIN = `https://${host}`;
     env.CONTROLROD_RP_ID ??= host;
   }
-  const daemonBin = process.env.CONTROLROD_DAEMON_BIN || join(bin, "controlrod");
+  const daemonBin = daemonBinary();
   if (packaged && !existsSync(daemonBin)) {
     console.error(`The run daemon is missing from the desktop app (${daemonBin}). Reinstall Control Rod.`);
     process.exit(1);
@@ -948,7 +953,12 @@ function linkCommand() {
 
 /** Hands a command Control Rod's launcher does not own to the run daemon's CLI. */
 function daemonCommand(args) {
-  const built = join(bin, "controlrod");
+  // The desktop app and the .deb's `controlrod` command carry their own built daemon.
+  const built = daemonBinary();
+  if (process.env.CONTROLROD_PACKAGED === "1" && !existsSync(built)) {
+    console.error(`The run daemon is missing from the desktop app (${built}). Reinstall Control Rod.`);
+    return 1;
+  }
   if (!existsSync(built)) {
     mkdirSync(bin, { recursive: true });
     run("go", ["build", "-o", built, "./cmd/controlrod"], { cwd: join(root, "daemon") });

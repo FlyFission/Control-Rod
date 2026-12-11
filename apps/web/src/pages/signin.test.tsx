@@ -233,7 +233,7 @@ describe("the first passkey on a machine that asks for a setup code", () => {
     expect(help.querySelector("code")!.textContent).toBe("cat ~/.controlrod/setup-code");
     expect(screen.getByText("FIRST-TIME SETUP")).toBeTruthy();
     expect(screen.queryByText(/PASSKEY AUTH/)).toBeNull();
-    expect(screen.getByText("Next: your Mac asks for Touch ID to create your passkey.")).toBeTruthy();
+    expect(screen.getByText("Next: your computer asks for your security key, phone or screen lock to create your passkey.")).toBeTruthy();
   });
 
   it("puts focus on the first empty field", async () => {
@@ -305,7 +305,7 @@ describe("a setup link (#setup=...)", () => {
       await renderPage(<SignIn session={needsCode} passkeys={passkeys} />);
       expect(window.location.hash).toBe("");
       expect(window.location.href).not.toContain(CODE);
-      expect(screen.getByText(/Setup code filled in from this Mac\./)).toBeTruthy();
+      expect(screen.getByText(/Setup code filled in from this computer\./)).toBeTruthy();
       expect(screen.queryByRole("textbox", { name: "Setup code" })).toBeNull();
       expect((screen.getByRole("textbox", { name: "Your name" }) as HTMLInputElement).value).toBe("Ben Huffer");
       await user.click(screen.getByRole("button", { name: "Continue" }));
@@ -322,7 +322,7 @@ describe("a setup link (#setup=...)", () => {
       const field = screen.getByRole("textbox", { name: "Setup code" }) as HTMLInputElement;
       expect(field.value).toBe("");
       expect(document.activeElement).toBe(field);
-      expect(screen.queryByText(/filled in from this Mac/)).toBeNull();
+      expect(screen.queryByText(/filled in from this computer/)).toBeNull();
     });
   });
 
@@ -348,7 +348,7 @@ describe("first run inside the desktop window", () => {
     const user = userEvent.setup();
     await renderPage(<SignIn session={needsCode} passkeys={passkeys} />);
     expect(screen.getByRole("heading", { name: "Set up Control Rod" })).toBeTruthy();
-    expect(screen.getByText("Creating your passkey needs your browser. It takes one Touch ID.")).toBeTruthy();
+    expect(screen.getByText("Creating your passkey needs your browser. It asks for your security key, phone or screen lock once.")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Finish setup in your browser" }));

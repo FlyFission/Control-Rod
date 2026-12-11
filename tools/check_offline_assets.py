@@ -86,6 +86,7 @@ DIST_EXACT_URLS = {
     "https://reactflow.dev/": "documentation URL passed to a logger that is an empty function in the production build",
     "https://reactflow.dev?utm_source=attribution": "attribution link the user can click, not requested",
     "https://github.com/steipete/CodexBar": "link the user can click in the limits panel, not requested",
+    "https://flyfission.github.io/Control-Rod/docs/install-windows/": "Windows guide link the user can click in the daemon notice, not requested",
     "https://github.com/org/skills-repo": "input placeholder text",
     "https://claude.ai/install.sh": "install command shown to the user to copy, not requested by the page",
     "https://github.com/obra/superpowers": "built-in workflow pack source shown as text and sent to the API, not requested by the page",

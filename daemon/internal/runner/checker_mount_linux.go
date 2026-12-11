@@ -41,6 +41,11 @@ func checkerMountArgv(cmd *exec.Cmd, ws *Workspace) ([]string, error) {
 	if err := bwrapHasSeccomp(bwrap); err != nil {
 		return nil, err
 	}
+	// The checked CLI starts its own bubblewrap inside this one; on Ubuntu 26.04 that needs the
+	// private copy (checker_bwrap_linux.go). The CLI keeps the system one.
+	if bwrap, err = checkerBwrap(bwrap); err != nil {
+		return nil, err
+	}
 	filter, err := seccompFilterFile()
 	if err != nil {
 		return nil, err

@@ -1,12 +1,12 @@
 # Ship: Every place that names the chosen agent tells the same truth
 
-Release decision: **waiting for the owner's yes.**
+Release decision: **approved by the owner; merge on green.**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
-| Merge this PR once CI is green (sole-maintainer sign-off; spec/ trust surface) | Pending | Pending | Pending | Pending | Recorded by the agent; not the maintainer's signature or initials |
+| Merge PR #448 once CI is green (sole-maintainer sign-off; spec/ trust surface) | Decision card: "Merge PR 448 so the board names the agent really checking?" | "Yes, merge PR 448 on green" (tapped option) | 2026-12-10 23:41 America/New_York (2026-12-11 04:41 UTC) | Ben's tap on that card in the project thread | Recorded by the agent; not the maintainer's signature or initials |
 
 - Rollback: revert; the notes disappear and screens name only the chosen agent.
 - Monitoring: the next used-up checker shows the note on the board.

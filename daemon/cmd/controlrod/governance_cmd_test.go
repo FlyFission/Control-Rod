@@ -723,6 +723,7 @@ func TestAuditReadsSignedDecisionsFromTheControlPlane(t *testing.T) {
 			{"token refused", `{}`, http.StatusUnauthorized, governance.OversightNotRead, "refused the CLI token"},
 			{"another service", `{}`, http.StatusOK, governance.OversightNotRead, "did not answer as Control Rod's oversight view"},
 			{"no review times", `{"totalDecisions":12,"humanOverrideCount":0,"meanDwellSeconds":null,"rubberStampAlert":false}`, http.StatusOK, governance.OversightDwellNotRecorded, ""},
+			{"many overrides, no review times", `{"totalDecisions":12,"humanOverrideCount":10,"humanOverrideRate":0.83,"meanDwellSeconds":null}`, http.StatusOK, "WARNING_HIGH_OVERRIDES", ""},
 		}
 		for _, c := range cases {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

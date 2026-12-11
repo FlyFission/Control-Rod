@@ -63,11 +63,12 @@ func DefaultOversightConfig() OversightConfig {
 
 // OversightHealth measures human review integrity without fabricated scores (CR-OVR-02).
 type OversightHealth struct {
-	CRGOControlID       string  `json:"crgo_control_id"`
-	Status              string  `json:"status"`
-	TotalDecisions      int     `json:"total_decisions"`
-	OverrideCount       int     `json:"override_count"`
-	OverrideRate        float64 `json:"override_rate"`
+	CRGOControlID  string  `json:"crgo_control_id"`
+	Status         string  `json:"status"`
+	TotalDecisions int     `json:"total_decisions"`
+	OverrideCount  int     `json:"override_count"`
+	OverrideRate   float64 `json:"override_rate"`
+	// MeanDwellSeconds and MedianDwellSeconds are 0 and meaningless when Status is DWELL_NOT_RECORDED.
 	MeanDwellSeconds    float64 `json:"mean_dwell_seconds"`
 	MedianDwellSeconds  float64 `json:"median_dwell_seconds"`
 	BlindCheckedCount   int     `json:"blind_checked_count"`

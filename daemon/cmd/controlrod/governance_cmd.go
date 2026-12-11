@@ -250,7 +250,11 @@ func printAuditStatusText(w io.Writer, ont *governance.Ontology, r *governance.A
 	}
 	fmt.Fprintf(w, "  Decisions:     %d\n", r.OversightHealth.TotalDecisions)
 	fmt.Fprintf(w, "  Overrides:     %d (%.1f%%)\n", r.OversightHealth.OverrideCount, r.OversightHealth.OverrideRate*100)
-	fmt.Fprintf(w, "  Mean/Median:   %.2fs / %.2fs\n", r.OversightHealth.MeanDwellSeconds, r.OversightHealth.MedianDwellSeconds)
+	if r.OversightHealth.Status == governance.OversightDwellNotRecorded {
+		fmt.Fprintln(w, "  Mean/Median:   not recorded (decisions carry no review time yet)")
+	} else {
+		fmt.Fprintf(w, "  Mean/Median:   %.2fs / %.2fs\n", r.OversightHealth.MeanDwellSeconds, r.OversightHealth.MedianDwellSeconds)
+	}
 	fmt.Fprintf(w, "  Blind Catches: %d / %d (%.1f%%)\n",
 		r.OversightHealth.BlindCatchCount, r.OversightHealth.BlindCheckedCount, r.OversightHealth.BlindCatchRate*100)
 	if r.OversightHealth.RubberStampWarning && r.OversightHealth.RubberStampReason != "" {
@@ -923,13 +927,13 @@ func fetchOversight(hc *http.Client, base, token string) (*governance.OversightH
 	case *v.TotalDecisions < cfg.MinDecisionsForWarning:
 		h.InsufficientData = true
 		h.Status = "INSUFFICIENT_DATA"
+	case h.OverrideRate > cfg.HighOverrideRateThreshold:
+		h.HighOverrideWarning = true
+		h.Status = "WARNING_HIGH_OVERRIDES"
 	case v.MeanDwellSeconds == nil:
 		// Without review times the rubber-stamp check cannot run, so nothing is called healthy.
 		h.InsufficientData = true
 		h.Status = governance.OversightDwellNotRecorded
-	case h.OverrideRate > cfg.HighOverrideRateThreshold:
-		h.HighOverrideWarning = true
-		h.Status = "WARNING_HIGH_OVERRIDES"
 	default:
 		h.Status = "HEALTHY"
 	}

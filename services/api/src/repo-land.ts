@@ -158,9 +158,9 @@ export async function landCheckout(input: LandInput): Promise<LandResult> {
 
     if (folder !== undefined) {
       const card = input.keepBranch.replace(/^controlrod\//, "");
-      const r = await withFolderLock(root, folder, () => landIntoFolder({ root, name: folder, bound: input.boundHead, reviewed, title: input.title, scratch, card }));
+      const r = await withFolderLock(root, folder, () => landIntoFolder({ root, name: folder, bound: input.boundHead, reviewed, title: input.title, scratch, card, earlier }));
       if (!r.landed) return { landed: false, reason: "conflict", detail: r.detail };
-      return { landed: true, commit: r.commit, reviewed, branch: "", merged: r.merged, files: touched.length, already: r.already };
+      return { landed: true, commit: r.commit, reviewed: r.already && r.commit === earlier ? earlier : reviewed, branch: "", merged: r.merged, files: touched.length, already: r.already };
     }
 
     // One landing at a time per repository, so two accepts never race for the same branch.

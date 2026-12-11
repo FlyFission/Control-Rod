@@ -712,3 +712,35 @@ test("check-action diffs from merge-base when base advances after PR branch-off"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("check-action refuses criteria from the base when there is no base the branch did not write", () => {
+  const { byId } = loadActionSteps();
+  const runStep = byId.get("run");
+  const dir = mkdtempSync(join(tmpdir(), "check-action-nobase-"));
+  try {
+    const modeFile = join(dir, "mode");
+    const controlrodBin = join(dir, "controlrod");
+    const argsLog = join(dir, "args.log");
+    makeFakeControlrod(controlrodBin, modeFile, argsLog);
+    writeFileSync(modeFile, "pass", "utf8");
+    const out = join(dir, "out");
+    writeFileSync(out, "", "utf8");
+    // A push build: no pull request base and no base-ref, criteria read "from the base".
+    const r = runBash(runStep.run, { ...baseRunEnv(controlrodBin, dir, out, join(dir, "sum")), CRITERIA_FILE: "criteria.md", PR_BASE_SHA: "", BASE_REF: "" });
+    assert.equal(r.code, 0, r.stderr);
+    const outs = parseOutputs(out);
+    assert.equal(outs.outcome, "error");
+    assert.equal(outs["exit-code"], "2");
+    assert.match(readFileSync(outs["verdict-file"], "utf8"), /criteria-from-base needs a pull request base/);
+    assert.throws(() => readFileSync(argsLog, "utf8"), "the checker never ran");
+
+    // With a base-ref it runs, reading the criteria from that ref.
+    writeFileSync(out, "", "utf8");
+    const ok = runBash(runStep.run, { ...baseRunEnv(controlrodBin, dir, out, join(dir, "sum")), CRITERIA_FILE: "criteria.md", BASE_REF: "main" });
+    assert.equal(ok.code, 0, ok.stderr);
+    assert.equal(parseOutputs(out).outcome, "pass");
+    assert.ok(readFileSync(argsLog, "utf8").split("\n").includes("--criteria-ref"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

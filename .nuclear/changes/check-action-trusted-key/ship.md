@@ -8,15 +8,17 @@ Release decision: **merge to main, on the owner's recorded yes below.**
 
 Rollback: revert the commit. The Action reports as before.
 
+Monitoring after merge: workflows that report `key-not-checked` and ask how to get the key.
+
 ## Signature
 
 | Field | Entry |
 |---|---|
 | Decision | Pending: merge to main |
-| Question | |
-| Answer | |
-| Head when asked | |
-| Later changes | |
+| Question | deferred: filled when the owner answers the merge card |
+| Answer | deferred: filled when the owner answers the merge card |
+| Head when asked | deferred: filled when the owner answers the merge card |
+| Later changes | deferred: filled when the owner answers the merge card |
 | Recorded by | Claude, from the owner's own choice on a card. No signature or initials are typed for him |
 
 ## Required links

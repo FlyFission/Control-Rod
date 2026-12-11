@@ -157,6 +157,22 @@ runs:
         RECEIPT_FILE="$WORK_DIR/receipt.md"
         BASE="${BASE_REF:-${PR_BASE_SHA:-HEAD~1}}"
         HEAD_REF="${HEAD_REF:-${PR_HEAD_SHA:-HEAD}}"
+        # Criteria read "from the base" must come from a base the branch did not write. Outside a pull
+        # request with no base-ref, the fallback HEAD~1 is the branch's own previous commit, so refuse.
+        if [ -n "$CRITERIA_FILE" ] && [ "$CRITERIA_FROM_BASE" = "true" ] && [ -z "$BASE_REF" ] && [ -z "${PR_BASE_SHA:-}" ]; then
+          echo "::error::criteria-from-base needs a base the branch did not write: run on a pull request, or set base-ref (or set criteria-from-base: false)." >&2
+          printf '{"outcome":"error","findings":[],"error":"criteria-from-base needs a pull request base or base-ref"}\n' > "$VERDICT_FILE"
+          echo "outcome=error" >> "$GITHUB_OUTPUT"
+          echo "findings-count=0" >> "$GITHUB_OUTPUT"
+          echo "has-error=true" >> "$GITHUB_OUTPUT"
+          echo "diff-sha256=" >> "$GITHUB_OUTPUT"
+          echo "head-sha=" >> "$GITHUB_OUTPUT"
+          echo "proof-verified=none" >> "$GITHUB_OUTPUT"
+          echo "receipt=" >> "$GITHUB_OUTPUT"
+          echo "verdict-file=$VERDICT_FILE" >> "$GITHUB_OUTPUT"
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         ARGS=(check --author-runtime "$AUTHOR_RUNTIME" --grade "$GRADE" --timeout "$TIMEOUT" --output text --verdict-out "$VERDICT_FILE" --receipt-out "$RECEIPT_FILE")
 
         if [ -n "$CHECKER_RUNTIME" ]; then

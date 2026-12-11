@@ -38,7 +38,8 @@ import { environmentSecrets, maskLines, maskSecrets, maskSecretsDeep, openKeyAft
 import { leftoverPaths, stoppedAttemptBefore, stoppedAttemptSection } from "./stopped-attempt.js";
 import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
-import { CHANGE_PATCH, changePatches, changedRepoFiles, joinPatches, patchFiles, patchStats } from "./change-files.js";
+import { CHANGE_PATCH, changePatches, changedRepoFiles, joinPatches, patchFiles, patchStats, touchedFiles } from "./change-files.js";
+import { checkInstructionPaths } from "./governance.js";
 import { pullRequestWatcher } from "./pr-watch.js";
 import { fixupTarget } from "./fixup.js";
 import { worktreeRemovedAt } from "./tidy.js";
@@ -587,6 +588,20 @@ async function scopeDrift(q: Db | Tx, id: string, rev: number, round: number, au
 }
 
 /** What a person reviews before deciding: the revision, its current output and its pre-check. */
+/**
+ * The agent instruction files, hooks, MCP configs and CI workflows a run's change touches (the
+ * instruction firewall, CR-MEM-01). Accepting such a change hands the next agents new standing rules,
+ * so a person accepts it: the signing policy never does, and the binding sentence names the files.
+ */
+export async function instructionFilesOf(q: Db | Tx, runId: string | undefined): Promise<string[]> {
+  if (!runId) return [];
+  const rows = (await q.query<{ name: string; bytes: Buffer | null }>(
+    "select name, case when name ~* '\\.(patch|diff)$' then bytes end as bytes from outputs where run_id = $1 order by name",
+    [runId],
+  )).rows;
+  return [...new Set(checkInstructionPaths(touchedFiles(rows)).holdings.map((h) => h.normalizedPath))];
+}
+
 export async function subjectOf(q: Db | Tx, pkg: PackageRow) {
   const author = await latestAuthorRun(q, pkg.id, pkg.revision);
   const outs = author && author.status === "succeeded" ? await outputDigestsOf(q, author.id) : [];
@@ -631,6 +646,8 @@ export async function packageView(db: Db, id: string, cfg?: WorkConfig) {
   const pkg = await currentPackage(db, id);
   if (!pkg) throw new Refusal(404, "not-found", "No such package");
   const s = await subjectOf(db, pkg);
+  // Named in the accept sentence: a person accepts these knowing the next agents will follow them.
+  const instructionFiles = pkg.status === "in-verification" && s.author?.status === "succeeded" ? await instructionFilesOf(db, s.author.id) : [];
   const runs = await db.query<{ body: Json; status: string }>(
     "select body, status from runs where package_id = $1 and package_revision = $2 order by created_at",
     [id, pkg.revision],
@@ -667,7 +684,7 @@ export async function packageView(db: Db, id: string, cfg?: WorkConfig) {
     // What a signature on this revision binds, in words; for statuses with a gate decision.
     ...(pkg.status === "draft" || pkg.status === "in-verification"
       ? { binds: bindingSentence(pkg.status === "draft" ? "release" : "accept", { ...pkg.body, id: pkg.id }, pkg.revision, s.outputs.length, s.verification, s.digest,
-        { preparation: Boolean(s.preparation), criterionResults: Boolean(s.criterionResults) }) }
+        { preparation: Boolean(s.preparation), criterionResults: Boolean(s.criterionResults), instructionFiles }) }
       : {}),
     ...(s.criterionResults?{criterion_results_integrity:s.criterionResults.evidence_valid?"intact":"changed",criterion_results:s.criterionResults.body,criterion_results_run_id:s.criterionResults.run_id}:{}),
     ...(s.preparation?{preparation_verification_complete:Boolean(s.integrity?.intact && criterionResultFlags(s.preparation.snapshot,s.criterionResults?.evidence_valid?s.criterionResults.body:null).required_checks_complete),preparation_results_pass:Boolean(s.integrity?.intact && criterionResultFlags(s.preparation.snapshot,s.criterionResults?.evidence_valid?s.criterionResults.body:null).results_pass)}:{}),
@@ -4380,6 +4397,20 @@ export async function autoDecide(c: Tx, cfg: WorkConfig, pkgId: string, revision
   if (!got) {
     await appendEvent(c, "decision.auto-skipped", pkgId, SYSTEM, { kind, revision, policy: policy.id, reason: "busy", detail: "An administrative change was in progress; the card waits for a person." });
     return false;
+  }
+  if (kind === "accept") {
+    // The deliverable on record is the latest author run that finished (subjectOf).
+    const basis = (await c.query<{ id: string }>(
+      `select id from runs where package_id = $1 and package_revision = $2 and role = 'author' and status = 'succeeded'
+        order by round desc, created_at desc limit 1`,
+      [pkgId, revision],
+    )).rows[0];
+    const files = await instructionFilesOf(c, basis?.id);
+    if (files.length) {
+      await appendEvent(c, "decision.auto-skipped", pkgId, SYSTEM, { kind, revision, policy: policy.id, reason: "instruction-files",
+        detail: `The change edits agent instruction files (${files.slice(0, 5).join(", ")}${files.length > 5 ? ", ..." : ""}), so a person accepts it.` });
+      return false;
+    }
   }
   const stage = { writing: false };
   try {

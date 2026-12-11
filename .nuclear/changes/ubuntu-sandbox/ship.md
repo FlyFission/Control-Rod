@@ -1,11 +1,12 @@
 # Ship: Control Rod on Ubuntu
 
-Release decision: **not yet requested.** Trust-surface edits (`daemon/internal/runner/`, `.github/`) wait for the sole maintainer's recorded yes.
+Release decision: **owner said yes to building the plan, including the trust-surface edits; merge needs his yes on the reviewed pull request.**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
+| Build plan v3: the 26.04 checker sandbox fix in `daemon/internal/runner/`, `scripts/lib/doctor.mjs`, and the installed-app proof in `.github/workflows/desktop-installers.yml` (sole-maintainer sign-off to edit) | Decision card: "Approve the Ubuntu 26.04 sandbox fix and the protected-file edits?" | "Yes, build it as planned" | 2026-12-10 21:26 America/New_York (2026-12-11 02:26 UTC) | Ben's project thread, decision card | Recorded by the agent; not the maintainer's signature or initials |
 
 ## Rollback and monitoring
 

@@ -15,6 +15,7 @@ The Linux installers exist but nobody can download them from the website, no ins
 | --- | --- | --- | --- | --- | --- |
 | D1 | Ship the full app on Ubuntu, prove it, fix what breaks, offer all three platforms on the website. | "Let's do it." | 2026-12-11, project thread at 01:47 UTC | Plan, review, then build; trust-surface edits wait for his recorded yes. | Native Windows sandbox; other distros. |
 | D2 | Spec first, reviewed by Codex and an independent Claude before implementation. | "Make sure you make a really good spec/plan then run it by codex and independent claude for review before implementation." | 2026-12-11, project chat at 01:48 UTC | Two blind review rounds on the plan before code. | — |
+| D3 | Build the 26.04 checker fix and edit the protected files as planned. | "Yes, build it as planned" (decision card) | 2026-12-11, project thread at 02:26 UTC | Covers editing; merge waits for his yes on the reviewed PR. | Machine-wide AppArmor changes by the package. |
 
 ## Required links
 

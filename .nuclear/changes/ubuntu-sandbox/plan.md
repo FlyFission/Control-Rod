@@ -110,3 +110,15 @@ Each PR: tests first, self-review, at most two Codex review rounds. One ask to t
 - WSL2 with real logins: each advertised agent pairing has an accepted card with no workaround, or a named root cause and fix.
 - Website lists all three with correct links, and rebuilds after the installers attach. No Mac-only words on the first screen elsewhere.
 - One message to the owner: what to merge, the release to publish, and what stays unproven (desktop-only items in 3.3.3).
+
+## Required links
+
+[Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).
+
+## Exit criteria
+
+On stock Ubuntu 24.04 and 26.04 with the user-namespace restriction on, the installed .deb runs a sandboxed author and checker with no manual system step, proven by a CI job that gates the release attach; the website offers the Ubuntu and Windows downloads.
+
+## Source-lineage note
+
+Local engineering evidence using the repository workflow, not a compliance certification. Workflow source map: https://github.com/FlyFission/nuclear-grade-context-engineering/blob/main/docs/00-standards-foundation/source-map.md.

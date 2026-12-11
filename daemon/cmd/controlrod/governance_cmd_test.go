@@ -758,3 +758,46 @@ func TestAuditReadsSignedDecisionsFromTheControlPlane(t *testing.T) {
 		}
 	})
 }
+
+func TestAIBOMFingerprintsTheInstructionFilesAtHead(t *testing.T) {
+	repo := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	for name, body := range map[string]string{"AGENTS.md": "be careful\n", "src/app.go": "package app\n", ".claude/settings.json": "{}\n"} {
+		if err := os.MkdirAll(filepath.Join(repo, filepath.Dir(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("add", "-A")
+	run("commit", "-q", "-m", "one")
+	run("commit", "-q", "--allow-empty", "-m", "two")
+	var out, errOut bytes.Buffer
+	if code := runAIBOMCLI([]string{"--repo", repo}, &out, &errOut); code != 0 {
+		t.Fatalf("exit = %d (stderr: %s)", code, errOut.String())
+	}
+	var a governance.AIBOM
+	if err := json.Unmarshal(out.Bytes(), &a); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("be careful\n"))
+	if len(a.InstructionFiles) != 2 || a.InstructionFiles[0].ID != ".claude/settings.json" || a.InstructionFiles[1].ID != "AGENTS.md" ||
+		a.InstructionFiles[1].DigestSHA256 != "sha256:"+hex.EncodeToString(sum[:]) {
+		t.Fatalf("instruction files = %+v", a.InstructionFiles)
+	}
+	if !slices.Contains(a.CRGOControls, "CR-MEM-01") {
+		t.Fatalf("controls = %v", a.CRGOControls)
+	}
+	if err := governance.VerifyAIBOM(&a); err != nil {
+		t.Fatal(err)
+	}
+}

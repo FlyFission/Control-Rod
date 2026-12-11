@@ -2235,6 +2235,10 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		if ev, held := firewallNotice(patch, time.Now()); held {
 			finalEvents = append(finalEvents, ev)
 		}
+		// New packages and hidden characters get one quiet line; the run still finishes.
+		if ev, noticed := patchScanNotice(patch, time.Now()); noticed {
+			finalEvents = append(finalEvents, ev)
+		}
 	}
 	// The kind names the run's own error. A check after the run that changed the failure (the
 	// checkout, the outputs) leaves no kind, so the control plane never retries on a stale reason.

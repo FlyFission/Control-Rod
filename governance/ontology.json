@@ -606,7 +606,7 @@
       "runtime_mode": "build-fast-sync",
       "evidence_artifact": "Sanitized HostGitCommand diff receipt and parent-symlink validation log",
       "status": "evidenced-runtime",
-      "status_note": "Standalone controlrod check pins git diff flags (--no-ext-diff --no-textconv) with parent-symlink rejection on criteria files, and card terminals sanitize branch names and filter host settings on main.",
+      "status_note": "Standalone controlrod check pins git diff flags (--no-ext-diff --no-textconv) with parent-symlink rejection on criteria files, card terminals sanitize branch names and filter host settings, and each author run's log names added lines that hide characters from a reviewer (direction controls, zero-width or tag characters).",
       "lineage": [
         "NIST SP 800-53 Rev. 5",
         "NIST SP 800-218A",
@@ -847,7 +847,7 @@
       "runtime_mode": "build-fast-async",
       "evidence_artifact": "CI software SBOM, automatic AIBOM manifest (models/runtimes/packs/tools), and license-gate pass",
       "status": "partial",
-      "status_note": "CI generates a software SBOM and enforces a permissive license gate, and controlrod aibom writes an AI Bill of Materials of agent runtimes (model, binary digest, permission mode), pinned packs, overlays and MCP servers; it runs on request, not yet on every run or release.",
+      "status_note": "CI generates a software SBOM and enforces a permissive license gate; controlrod aibom writes an AI Bill of Materials of agent runtimes (model, binary digest, permission mode), pinned packs, overlays, MCP servers and the SHA-256 of each instruction file at the head commit; each author run's log names packages its patch adds to a manifest. The AIBOM runs on request, not yet on every run or release.",
       "lineage": [
         "NIST SP 800-218A",
         "OMB M-26-14",

@@ -77,7 +77,8 @@ func (d *Daemon) recordRunStart(job *Job) {
 // recordRunEnd records what the run produced: its status, the executable digest, the files its
 // patch touched and an instruction firewall hold when the patch edits agent instructions.
 func (d *Daemon) recordRunEnd(job *Job, comp Completion, started time.Time) {
-	paths := patchPaths(comp)
+	patch := authorPatch(comp)
+	paths := governance.ExtractDiffPaths(string(patch))
 	if len(paths) > 0 {
 		d.recordFlight(job, governance.EventFileTouch, []string{"CR-LOG-01"}, map[string]any{
 			"paths": paths,
@@ -116,11 +117,23 @@ func (d *Daemon) recordRunEnd(job *Job, comp Completion, started time.Time) {
 			detail["head"] = t.CheckoutFinal.Head
 		}
 	}
+	if scan := governance.ScanPatch(string(patch)); !scan.Empty() {
+		if len(scan.NewPackages) > 0 {
+			names := make([]string, 0, len(scan.NewPackages))
+			for _, p := range scan.NewPackages {
+				names = append(names, p.Ecosystem+":"+p.Name)
+			}
+			detail["new_packages"] = names
+		}
+		if len(scan.HiddenCharacters) > 0 {
+			detail["hidden_characters"] = len(scan.HiddenCharacters)
+		}
+	}
 	d.recordFlight(job, governance.EventSessionEnd, []string{"CR-LOG-01"}, detail)
 }
 
-// patchPaths reads the file paths an author's changes.patch touches.
-func patchPaths(comp Completion) []string {
+// authorPatch reads an author's changes.patch from the run's outputs, or nil.
+func authorPatch(comp Completion) []byte {
 	for _, f := range comp.Outputs {
 		if f.Name != AuthorPatchName {
 			continue
@@ -129,7 +142,7 @@ func patchPaths(comp Completion) []string {
 		if err != nil {
 			return nil
 		}
-		return governance.ExtractDiffPaths(string(b))
+		return b
 	}
 	return nil
 }
@@ -150,4 +163,14 @@ func firewallNotice(patch []byte, now time.Time) (Event, bool) {
 		}
 	}
 	return policyEvent(now, "this change edits files agents follow ("+strings.Join(names, ", ")+"). Read them before merge."), true
+}
+
+// patchScanNotice is the run-log line for a patch that adds packages or hides characters in added
+// text. Like the firewall line, it informs and never holds the run.
+func patchScanNotice(patch []byte, now time.Time) (Event, bool) {
+	note := governance.ScanPatch(string(patch)).Notice()
+	if note == "" {
+		return Event{}, false
+	}
+	return policyEvent(now, note+"."), true
 }

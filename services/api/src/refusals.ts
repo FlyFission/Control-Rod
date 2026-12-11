@@ -272,6 +272,8 @@ export const REASONS: Record<string, Reason> = {
   "repo-not-found": r("The local repository directory does not exist.", "Clone or materialize the repository first."),
   "clone-failed": r("The GitHub repository could not be copied onto this computer.", "Read the message for why: usually the GitHub CLI needs signing in or the network is down."),
   "nothing-to-undo": r("There is no landed work on this card to undo.", "Undo works once, on accepted work that landed in your repository."),
+  "folder-not-usable": r("This folder cannot be tracked for undo yet.", "Read the message for the file or folder to fix (a link or a folder with its own .git), then try again."),
+  "folder-too-big": r("This folder is too large to track for undo.", "Pick a smaller folder, or put large files in a subfolder outside it, then try again."),
   "undo-refused": r("The landed work could not be taken back out.", "Read the message for why; nothing in your repository changed."),
   "workspace-exists": r("A workspace or worktree already exists at that target path.", "Choose another branch name or remove the existing worktree."),
   "checkout-not-linked-worktree": r("A card can only work in its own git worktree. A fresh clone or a branch in your main clone keeps Git's own files inside the folder, where the agent could change them.", "Prepare the card's workspace as a new git worktree, which is what New Work and Quick add do."),

@@ -3590,6 +3590,8 @@ export interface components {
             /** @description Why the run failed, when the daemon could place it. Absent for older runs and errors it could not place. */
             failure_kind?: components["schemas"]["ControlRod.Records.FailureKind"];
             trace?: components["schemas"]["ControlRod.Records.ExecutionTrace"];
+            /** @description The project's tests as the daemon ran them after this author run. Author runs in a checkout only. */
+            tests?: components["schemas"]["ControlRod.Records.TestRun"];
             /**
              * Format: date-time
              * @description While running: when the claim lapses unless the daemon renews it with a log post.
@@ -3913,6 +3915,33 @@ export interface components {
         };
         /** @description A stable identifier: a lowercase type prefix, an underscore, then up to 64 letters, digits or hyphens. */
         "ControlRod.Records.TenancyId": string;
+        /**
+         * @description The project's tests, run by the daemon after an author run in a checkout (change record
+         *     machine-gate). The command is chosen from the checkout's files, never by a model, and runs as an
+         *     argv (no shell) in the author's command sandbox with no network. passed: it exited 0. failed: it
+         *     exited with another status. not-run: it could not be run, and reason says why.
+         */
+        "ControlRod.Records.TestRun": {
+            /** @enum {string} */
+            outcome: "passed" | "failed" | "not-run";
+            /** @description Why the tests did not run, in plain words. Present for not-run only. */
+            reason?: string;
+            /** @description The command as run, one argument per item, with the program by name. Absent when none was found. */
+            command?: string[];
+            /** @description The file that chose the command, such as package.json or go.mod. */
+            chosen_by?: string;
+            /**
+             * Format: int32
+             * @description The command's exit status, when it exited.
+             */
+            exit_code?: number;
+            /** Format: int32 */
+            duration_ms?: number;
+            /** @description SHA-256 of the command's whole combined output (stdout and stderr, as written). */
+            output_digest?: components["schemas"]["ControlRod.Records.Digest"];
+            /** @description The last part of the output, for the card: at most 4 KB of it. */
+            output_tail?: string;
+        };
         "ControlRod.Records.ToolRef": {
             name: string;
             version?: string;
@@ -4987,6 +5016,8 @@ export interface components {
             containment?: "cgroup" | "process-group" | "none";
             /** @description Why a failed or stopped run ended, from the daemon's own error values. Absent when it could not place it. */
             failure_kind?: components["schemas"]["ControlRod.Records.FailureKind"];
+            /** @description The project's tests as the daemon ran them after a successful author run in a checkout. */
+            tests?: components["schemas"]["ControlRod.Records.TestRun"];
             /**
              * @description Events no log post delivered (the last upload failed), carried by the completion, which the
              *     daemon retries until it is recorded. Indexed from events_from like a log batch.

@@ -15771,6 +15771,10 @@
           "trace": {
             "$ref": "#/components/schemas/ControlRod.Records.ExecutionTrace"
           },
+          "tests": {
+            "$ref": "#/components/schemas/ControlRod.Records.TestRun",
+            "description": "The project's tests as the daemon ran them after this author run. Author runs in a checkout only."
+          },
           "lease_expires_at": {
             "type": "string",
             "format": "date-time",
@@ -16578,6 +16582,60 @@
         "type": "string",
         "pattern": "^[a-z][a-z0-9]*_[A-Za-z0-9-]{1,64}$",
         "description": "A stable identifier: a lowercase type prefix, an underscore, then up to 64 letters, digits or hyphens."
+      },
+      "ControlRod.Records.TestRun": {
+        "type": "object",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "failed",
+              "not-run"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Why the tests did not run, in plain words. Present for not-run only."
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "description": "The command as run, one argument per item, with the program by name. Absent when none was found."
+          },
+          "chosen_by": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The file that chose the command, such as package.json or go.mod."
+          },
+          "exit_code": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The command's exit status, when it exited."
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "output_digest": {
+            "$ref": "#/components/schemas/ControlRod.Records.Digest",
+            "description": "SHA-256 of the command's whole combined output (stdout and stderr, as written)."
+          },
+          "output_tail": {
+            "type": "string",
+            "maxLength": 4200,
+            "description": "The last part of the output, for the card: at most 4 KB of it."
+          }
+        },
+        "description": "The project's tests, run by the daemon after an author run in a checkout (change record\nmachine-gate). The command is chosen from the checkout's files, never by a model, and runs as an\nargv (no shell) in the author's command sandbox with no network. passed: it exited 0. failed: it\nexited with another status. not-run: it could not be run, and reason says why."
       },
       "ControlRod.Records.ToolRef": {
         "type": "object",
@@ -19921,6 +19979,10 @@
           "failure_kind": {
             "$ref": "#/components/schemas/ControlRod.Records.FailureKind",
             "description": "Why a failed or stopped run ended, from the daemon's own error values. Absent when it could not place it."
+          },
+          "tests": {
+            "$ref": "#/components/schemas/ControlRod.Records.TestRun",
+            "description": "The project's tests as the daemon ran them after a successful author run in a checkout."
           },
           "events": {
             "type": "array",

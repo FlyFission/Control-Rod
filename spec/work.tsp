@@ -141,6 +141,42 @@ enum RunStatus {
   lost: "lost",
 }
 
+/**
+ * The project's tests, run by the daemon after an author run in a checkout (change record
+ * machine-gate). The command is chosen from the checkout's files, never by a model, and runs as an
+ * argv (no shell) in the author's command sandbox with no network. passed: it exited 0. failed: it
+ * exited with another status. not-run: it could not be run, and reason says why.
+ */
+@extension("unevaluatedProperties", false)
+model TestRun {
+  outcome: "passed" | "failed" | "not-run";
+
+  /** Why the tests did not run, in plain words. Present for not-run only. */
+  @maxLength(500)
+  reason?: string;
+
+  /** The command as run, one argument per item, with the program by name. Absent when none was found. */
+  @maxItems(32)
+  command?: string[];
+
+  /** The file that chose the command, such as package.json or go.mod. */
+  @maxLength(200)
+  chosen_by?: string;
+
+  /** The command's exit status, when it exited. */
+  exit_code?: int32;
+
+  @minValue(0)
+  duration_ms?: int32;
+
+  /** SHA-256 of the command's whole combined output (stdout and stderr, as written). */
+  output_digest?: Digest;
+
+  /** The last part of the output, for the card: at most 4 KB of it. */
+  @maxLength(4200)
+  output_tail?: string;
+}
+
 /** One version of a sandbox policy, as a run cites it. */
 @extension("unevaluatedProperties", false)
 model SandboxPolicyRef {
@@ -214,6 +250,9 @@ model Run {
   /** Why the run failed, when the daemon could place it. Absent for older runs and errors it could not place. */
   failure_kind?: FailureKind;
   trace?: ExecutionTrace;
+
+  /** The project's tests as the daemon ran them after this author run. Author runs in a checkout only. */
+  tests?: TestRun;
 
   /** While running: when the claim lapses unless the daemon renews it with a log post. */
   lease_expires_at?: utcDateTime;

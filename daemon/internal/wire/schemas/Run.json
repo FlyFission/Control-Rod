@@ -71,6 +71,10 @@
         "trace": {
             "$ref": "ExecutionTrace.json"
         },
+        "tests": {
+            "$ref": "TestRun.json",
+            "description": "The project's tests as the daemon ran them after this author run. Author runs in a checkout only."
+        },
         "lease_expires_at": {
             "type": "string",
             "format": "date-time",

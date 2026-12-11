@@ -145,7 +145,10 @@ func Token(getenv func(string) string, home string) (string, error) {
 type Daemon struct {
 	cfg Config
 	// setup runs one checkout setup step; nil runs the real tool (tests replace it).
-	setup  SetupRunner
+	setup SetupRunner
+	// tests runs the project's tests after an author run in a checkout; nil runs them in the
+	// author's command sandbox (runTests). Tests replace it.
+	tests  func(ctx context.Context, ws *Workspace, p *SandboxPolicy, limit time.Duration) TestRun
 	client *Client
 	log    *slog.Logger
 	outbox *Outbox
@@ -2239,6 +2242,14 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 			comp.Status = "stopped"
 		}
 	}
+	// The project's tests, once, outside the agent, before the checkout is read again: so the
+	// custody check after the run covers the test run too. Only for an author that finished in a
+	// checkout under a sandbox (the fake runtime has none) and did not stop to ask a question.
+	if comp.Status == "succeeded" && ws.Checkout != nil && job.Run.Role == "author" && !ws.Checker && (sandbox != nil || d.tests != nil) && !asked(ws) {
+		tr := d.runProjectTests(ctx, held, job, lease, ws, sandbox, started)
+		comp.Tests = &tr
+		finalEvents = append(finalEvents, Event{Kind: EvNotice, At: time.Now().UTC().Format(time.RFC3339Nano), Text: clipText(tr.Summary())})
+	}
 	// A bound checkout is read again now that the run's processes are gone. The trace carries what
 	// was found; a checkout that is not the bound one (other than by commits on the bound branch)
 	// fails the run.
@@ -2409,6 +2420,38 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	}
 	comp.Events, comp.EventsFrom = buf.leftEvents(finalEvents...)
 	return comp, nil
+}
+
+// runProjectTests runs the checkout's tests within what is left of the run's time limit (at most
+// TestTimeout), keeping the run's lease with heartbeats meanwhile. A stop from the owner, or a lost
+// lease, ends the tests and they are reported as not run.
+func (d *Daemon) runProjectTests(ctx, held context.Context, job *Job, lease *leaseClock, ws *Workspace, sandbox *SandboxPolicy, started time.Time) TestRun {
+	if cause := context.Cause(held); cause != nil && !errors.Is(cause, errSettled) {
+		return notRun("the run was stopped before the tests started.", nil)
+	}
+	if !SetupWanted(ws) {
+		return notRun("setup is off for this project, so the packages the tests need were not installed.", nil)
+	}
+	limit := min(TestTimeout, time.Until(started.Add(d.cfg.Timeout)))
+	tctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	stopBeat := d.heartbeatWhile(job, lease, stop, "Running the project's tests")
+	defer stopBeat()
+	if d.tests != nil {
+		return d.tests(tctx, ws, sandbox, limit)
+	}
+	fence, err := newTestFence(ws.Dir, sandbox, d.sandboxPaths(ws))
+	if fence != nil {
+		defer fence.Close()
+	}
+	return RunTests(tctx, ws.Dir, fence, err, limit, time.Now)
+}
+
+// asked reports whether the author stopped to ask the person a question (QUESTION.json in out/),
+// so its work is not finished and there is nothing to test yet.
+func asked(ws *Workspace) bool {
+	fi, err := os.Lstat(filepath.Join(ws.Out, "QUESTION.json"))
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // maxHookRead bounds one read of the permission hook file, and so the size of one record.

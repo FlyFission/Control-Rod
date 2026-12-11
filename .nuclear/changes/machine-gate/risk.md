@@ -1,26 +1,27 @@
-# Risk: machine checks before the model check
+# Risk: the project's tests run before the model check
 
-- **Mode:** Quick. It moves to Standard when building starts, and to Nuclear if the owner asks for the kernel floor (question 3 in [basis](basis.md#questions-for-the-owner)).
-- **Status:** Proposed. Not built.
-- Decision owner: Ben Huffer. No kernel decision function, policy, red-team fixture or workflow is edited. The spec change is additive inside API 0.1.
-- Scope: `spec/preparation.tsp`, regenerated `spec/generated`, `services/api` (gate step, refusal, finding), the daemon's ordinary run path for one extra sandboxed command run (`daemon/internal/runner` only if the existing run path cannot carry it), `apps/web` (gate line on the card), and this packet.
+- **Mode:** Standard
+- Execution owner: Claude Code, 2026-12-11.
+- Decision owner: Ben Huffer. `daemon/internal/runner/` and `spec/` are trust surfaces; no kernel decision function, policy, red-team fixture or workflow is edited.
+- Scope: as in [basis](basis.md#design).
 
 | ID | Risk | Control | Stop condition |
 |---|---|---|---|
-| R-01 | A plan's `command` is a way to run arbitrary code on the owner's machine. | The plan is signed by a person at release. Commands are argv only, never passed to a shell. They run in the author's sandbox profile with network off. They run only for packs that declare a runner. | A command that reaches the network or writes outside the run's workspace. |
-| R-02 | Planted instructions in a capture make the Planner write a harmful command, and the person signs the plan without reading it. | The release view lists every command on its own line, above the fold. The instruction checks run on plan text. The red-team suite is not edited here; a new red-team case would need the owner's signature. | A release view where a command is hidden behind a toggle. |
-| R-03 | A flaky test fails the gate and spends a round, and three flakes send good work to dispute. | The gate records the exit code and output digests, so a flake shows as the same bytes with a different exit code. A gate failure counts as a round only if the owner chooses that (question 1). | Two gate runs on the same bytes with different exit codes and no flake marker on the card. |
-| R-04 | The scope check refuses legitimate work when the plan named paths too narrowly. | Scope is checked only when tasks name paths. The refusal names the path and the task list, so the fix is a plan return, not a guess. | A refusal whose message does not name the out-of-scope path. |
-| R-05 | The checker treats a passed gate as a pass and stops judging. | The checker brief says the gate covers the listed commands and scope only. Criteria without a command still need the checker's evidence. | A pre-check pass whose criterion results cite only the gate artifact for a criterion with no command. |
+| R-01 | The tests run code an agent wrote, on the owner's machine. | Argv only, no shell. The author command fence: no network, the run policy's denied folders hidden (home, logins, the daemon's home), writes only in the checkout and a fresh home, credentials stripped from the environment, the program never found in the checkout by name. Process group killed at the end and anything that left it followed (`strays`). | A test run that reaches the network, reads a denied folder or writes outside the checkout. |
+| R-02 | A sandbox or machine problem (a tool installed in the hidden home folder, a fence that cannot start) reads as the author's failure and spends rounds. | The fence is probed first; a tool in a hidden folder, a missing tool, a refused sandbox, a timeout or a stop is "not run" with the reason, never "failed". Failed means the command itself exited non-zero. | A "failed" record whose output shows the sandbox, not a test. |
+| R-03 | Tests that fail for environment reasons (the monorepo's `pnpm test` with turbo and initdb under the sandbox, seen 2026-12-11) send good work back three times. | The card shows the command, exit status and the end of the output, so the person sees why. After round 3 the card waits on the person (dispute), who can accept with findings or return it. | Cards in a project whose tests cannot pass in the sandbox: a per-project test command or opt-out would be a separate owner decision. |
+| R-04 | The author edits the test script to make it pass. | The checker sees the deliverables, including any change to package.json, and the card names the command. | A card that passed with a weakened test script. |
+| R-05 | The checker treats passed tests as the whole check. | The brief says the record covers that one command and nothing more. | A pass that cites only TESTS.json for a criterion it does not cover. |
+| R-06 | Tests write files into the checkout (caches, build output). | The same as when the author runs them; they run before the checkout is read again, so the custody check covers them. | A deliverable patch that carries test output. |
 
 ## Selected mode
 
-- **Mode:** Quick
-- Basis: this record is a proposal and changes no behaviour. When building starts it becomes a Standard packet, because it will add spec fields, a server-side refusal and one sandboxed command run. No protected surface and no spec major version.
+- **Mode:** Standard
+- Basis: reversible by revert; no migration (the record lives in the run body); additive contract inside API 0.1.
 
 ## Required links
 
-[Risk](risk.md), [basis](basis.md), [plan](plan.md), [proof](proof.md).
+[Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).
 
 ## Exit criteria
 

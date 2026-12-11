@@ -139,11 +139,11 @@ describe("captures", () => {
 
   it("does not classify a capture for a member without lane authority", async () => {
     await h.admin.query(`insert into members (body) values ('{"id":"mem_nolane","org_id":"org_local","user_name":"nolane","display_name":"No Lane","status":"active"}')`);
-    // They hold a passkey of their own (a session that names none counts only for someone who does).
+    // They hold a passkey of their own, and the session names it.
     await h.admin.query("insert into credentials (id, user_name, public_key, counter, transports) values ('cred-nolane', 'nolane', '\\x00', 0, '{}')");
     const token = "nolane-session";
     const { createHash } = await import("node:crypto");
-    await h.admin.query("insert into sessions (token_hash, user_name, expires_at) values ($1, 'nolane', now() + interval '1 day')", [createHash("sha256").update(token).digest("hex")]);
+    await h.admin.query("insert into sessions (token_hash, user_name, expires_at, credential_id) values ($1, 'nolane', now() + interval '1 day', 'cred-nolane')", [createHash("sha256").update(token).digest("hex")]);
     const asNoLane = (url: string, payload: unknown) => h.app.inject({ method: "POST", url, headers: { cookie: `cr_session=${token}`, origin: ORIGIN }, payload: payload as object });
     const c = await asNoLane("/captures", { text: "From someone without lane authority", lane: "internal" });
     expect(c.statusCode, c.body).toBe(201);

@@ -581,12 +581,12 @@ export async function sessionUser(db: Db, request: FastifyRequest): Promise<stri
     `select s.user_name, s.expires_at < now() + interval '${SESSION_DAYS} days' - interval '${SESSION_TOUCH_MINUTES} minutes' as stale
        from sessions s join members m on m.user_name = s.user_name
       where s.token_hash = $1 and s.expires_at > now() and m.body->>'status' = 'active'
-        and (s.credential_id is not null or $2::boolean is false
-             or exists (select 1 from credentials k where k.user_name = s.user_name))
+        and (s.credential_id is not null or $2::boolean is false)
         and not exists (select 1 from authenticator_credentials a where a.credential_id = s.credential_id and (a.body->>'revoked')::boolean is true
           and a.version = (select max(version) from authenticator_credentials b where b.credential_id = s.credential_id))`,
-    // A session that names no passkey (startSessionWithoutPasskey) counts only while passkeys are off, unless its
-    // person holds a passkey (the sessions from before sessions named theirs are like that: revoking a passkey ends them).
+    // A session that names no passkey (startSessionWithoutPasskey, or one from before sessions named theirs)
+    // counts only while passkeys are off. Enrolling a passkey later never brings it back: with passkeys on,
+    // the person signs in with the passkey.
     [sha256(token), passkeysOn()],
   );
   const row = r.rows[0];
@@ -716,11 +716,12 @@ export async function usableCredentialOf(db: Db, user: string): Promise<string |
   return r.rows[0]?.id ?? null;
 }
 
+/**
+ * The person the command-line token acts as: the owner who set Control Rod up, only while active. Never
+ * the next member in their place, so suspending the owner stops the token rather than handing it on.
+ */
 export async function cliUser(db: Db): Promise<string | null> {
-  const r = await db.query<{ user_name: string }>(
-    "select user_name from members where body->>'status' = 'active' order by created_at, id limit 1",
-  );
-  return r.rows[0]?.user_name ?? null;
+  return terminalOwner(db);
 }
 
 export const hashToken = sha256;

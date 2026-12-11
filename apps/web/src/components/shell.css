@@ -98,6 +98,23 @@
   padding: 4px 20px;
   flex-wrap: nowrap;
 }
+/* The desktop app on Linux and Windows draws no native frame: the top bar and the brand row are where
+   the window is dragged, and the top bar leaves room on the right for the window buttons drawn over
+   it (apps/desktop/src/main/window-chrome.ts). The titlebar-area values come from the window, with a
+   fixed width where they are missing. */
+:root[data-window-controls] .shell .topbar,
+:root[data-window-controls] .shell .brand-row {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+:root[data-window-controls] .shell .topbar :is(a, button, input, select, textarea, summary, label, [role="button"], [tabindex]),
+:root[data-window-controls] .shell .brand-row :is(a, button, input, select, summary, [role="button"], [tabindex]) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+:root[data-window-controls] .shell .topbar {
+  padding-right: max(160px, calc(20px + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
+}
 .shell .crumb {
   font-family: var(--sans);
   font-size: var(--fs-title);

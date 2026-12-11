@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { ensureApiDist, newer } from "./lib/api-dist.mjs";
 import { checkMachine, machine } from "./lib/doctor.mjs";
 import { commandPath, link, ownerOf, refresh, unlink } from "./lib/link.mjs";
+import { stopLeftoverDatabase } from "./lib/leftover-db.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -375,6 +376,22 @@ function freeDeadDatabaseMemory() {
   }
 }
 
+/**
+ * Stops the bundled database when a control plane that was killed outright left it running (see
+ * lib/leftover-db.mjs). Called only when no Control Rod is running on this data folder. Says what it
+ * did, and returns whether it stopped one.
+ */
+async function stopLeftoverDatabaseHere(when) {
+  if (process.env.CONTROLROD_DATABASE_URL) return false;
+  const pid = await stopLeftoverDatabase(join(home, "pg"));
+  if (!pid) return false;
+  const what = `the database (process ${pid})`;
+  if (when === "crash") console.error(`Stopped ${what} too, so the next \`${me} start\` works. Your records are kept.`);
+  else if (when === "stop") console.log(`Control Rod is not running, but ${what} was left running when it last stopped abruptly. Stopped it; your records are kept.`);
+  else console.log(`Stopped ${what} left running when Control Rod last stopped abruptly. Your records are kept.`);
+  return true;
+}
+
 /** Opens the app in the browser when someone is at this terminal to see it. */
 function openWhenInteractive(url, wanted) {
   if (!wanted || !process.stdout.isTTY || process.env.CI) return;
@@ -412,6 +429,7 @@ async function start() {
   setup();
   // On a first run the database package was not installed yet when `doctor` looked; look again now.
   if (!databaseOk()) process.exit(1);
+  await stopLeftoverDatabaseHere("start");
   freeDeadDatabaseMemory();
   const env = { ...process.env, CONTROLROD_HOME: home };
   // In GitHub Codespaces the browser reaches the app at a forwarded https address, not localhost, and a
@@ -464,7 +482,12 @@ async function start() {
       stopping = true;
       stopAt = performance.now();
       console.error(`\nThe control plane exited unexpectedly (code=${code ?? signal}). Stopping the run daemon first.`);
-      afterDaemon(() => process.exit(apiExitCode || 1));
+      // Killed outright, the control plane leaves its database running; stop that too, or the next
+      // start fails on the database's lock.
+      afterDaemon(async () => {
+        await stopLeftoverDatabaseHere("crash");
+        process.exit(apiExitCode || 1);
+      });
     }
   });
   // A second Ctrl+C (SIGINT) skips the drain. SIGTERM and SIGHUP, which `controlrod stop` and a
@@ -708,7 +731,8 @@ async function startBackground({ open = false } = {}) {
 async function stopCommand({ now = false, quiet = false } = {}) {
   const running = await findRunning(home, port, root);
   if (!running) {
-    if (!quiet) console.log("Control Rod is not running.");
+    const stopped = await stopLeftoverDatabaseHere("stop");
+    if (!quiet && !stopped) console.log("Control Rod is not running.");
     return { code: 0, wasRunning: false };
   }
   if (running.foreign) {

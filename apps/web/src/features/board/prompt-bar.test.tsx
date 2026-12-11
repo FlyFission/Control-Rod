@@ -547,3 +547,79 @@ describe("PromptBar: follows the project selected in the sidebar", () => {
     expect(await screen.findByRole("button", { name: /Repo alpha\./ })).toBeTruthy();
   });
 });
+
+describe("PromptBar: a GitHub repository that is not on this computer", () => {
+  it("lists it under On GitHub, copies it on pick, and picks the copy", async () => {
+    const user = userEvent.setup();
+    const cloned: unknown[] = [];
+    let repos = REPOS;
+    setup();
+    server.use(
+      http.get("*/repos/local", () => HttpResponse.json(repos)),
+      http.get("*/repos/github", () => HttpResponse.json({ repos: [{ name_with_owner: "acme/gears", is_private: true, updated_at: "2026-12-01T00:00:00Z" }], folder: "~/projects" })),
+      http.post("*/repos/clone", async ({ request }) => {
+        cloned.push(await request.json());
+        const gears: LocalRepo = { name: "gears", path: "/r/gears", folder: "/r", folder_path: "/r", available: true };
+        repos = [...REPOS, gears];
+        return HttpResponse.json(gears);
+      }),
+    );
+    renderPage(<PromptBar />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
+    const group = await screen.findByRole("group", { name: "On GitHub" });
+    expect(within(group).getByText(/copies it into ~\/projects/)).toBeTruthy();
+    await user.click(within(group).getByRole("option", { name: "acme/gears" }));
+    await screen.findByRole("button", { name: /Repo gears\./ });
+    expect(cloned).toEqual([{ github: "acme/gears" }]);
+    expect(screen.getByText("gears is on this computer now. Type a task.")).toBeTruthy();
+  });
+
+  it("sends nothing while the picked repository is still being copied", async () => {
+    const user = userEvent.setup();
+    const { prompts } = setup();
+    let finish: () => void = () => {};
+    server.use(
+      http.get("*/repos/github", () => HttpResponse.json({ repos: [{ name_with_owner: "acme/gears", is_private: false, updated_at: "2026-12-01T00:00:00Z" }] })),
+      http.post("*/repos/clone", () => new Promise<Response>((resolve) => { finish = () => resolve(HttpResponse.json({ code: "clone-failed", message: "stopped" }, { status: 409 })); })),
+    );
+    renderPage(<PromptBar />);
+    const box = await ready();
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
+    await user.click(await screen.findByRole("option", { name: "acme/gears" }));
+    await screen.findByPlaceholderText(/Getting acme\/gears onto this computer/);
+    await user.type(box, "fix the gears{Enter}");
+    expect(prompts).toEqual([]);
+    expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((box as HTMLTextAreaElement).value).toBe("fix the gears");
+    finish();
+    await screen.findByText("stopped");
+  });
+
+  it("says why GitHub could not be asked, and still lists local repositories", async () => {
+    const user = userEvent.setup();
+    setup();
+    server.use(http.get("*/repos/github", () => HttpResponse.json({ repos: [], error: "The GitHub CLI isn't signed in. Run gh auth login in a terminal, then open this again." })));
+    renderPage(<PromptBar />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
+    expect(await screen.findByText(/isn't signed in/)).toBeTruthy();
+    expect(screen.getByRole("option", { name: /beta/ })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "On GitHub" })).toBeNull();
+  });
+
+  it("keeps the chip's choice when the copy fails, with the reason", async () => {
+    const user = userEvent.setup();
+    setup();
+    server.use(
+      http.get("*/repos/github", () => HttpResponse.json({ repos: [{ name_with_owner: "acme/gears", is_private: false, updated_at: "2026-12-01T00:00:00Z" }] })),
+      http.post("*/repos/clone", () => HttpResponse.json({ code: "clone-failed", message: "Could not get acme/gears onto this computer. GitHub couldn't be reached." }, { status: 409 })),
+    );
+    renderPage(<PromptBar />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
+    await user.click(await screen.findByRole("option", { name: "acme/gears" }));
+    expect(await screen.findByText(/GitHub couldn't be reached/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Repo alpha\./ })).toBeTruthy();
+  });
+});

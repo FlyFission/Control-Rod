@@ -1433,6 +1433,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/repos/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Gets a GitHub repository onto this computer: clones it into the first Repo folder that can be read
+         *     (the default folder is made if missing) and returns it as a local repository. A folder of that
+         *     name that already is the repository is returned as it is; any other folder of that name is refused.
+         */
+        post: operations["cloneRepo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repos/github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The person's GitHub repositories that no Repo folder holds a folder of the same name for. */
+        get: operations["githubRepos"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/repos/local": {
         parameters: {
             query?: never;
@@ -2324,6 +2362,10 @@ export interface components {
          * @enum {string}
          */
         CheckIn: "start" | "start-and-merge" | "every-step";
+        CloneRepoRequest: {
+            /** @description owner/name on github.com. */
+            github: string;
+        };
         /** @enum {string} */
         ControlFreshness: "evidenced" | "partial-observed" | "not-yet-observed" | "degraded" | "not-applicable";
         "ControlRod.Preparation.BasisRef": {
@@ -3922,6 +3964,20 @@ export interface components {
             author: string;
             /** @description Already brought in as a card. */
             on_board: boolean;
+        };
+        /** @description A GitHub repository the person's GitHub CLI can see, not yet in a Repo folder. */
+        GithubRepoChoice: {
+            /** @description owner/name on github.com. */
+            name_with_owner: string;
+            is_private: boolean;
+            updated_at: string;
+        };
+        GithubRepoList: {
+            repos: components["schemas"]["GithubRepoChoice"][];
+            /** @description Why the list is empty when GitHub could not be asked (gh missing, signed out, offline), in plain words. */
+            error?: string;
+            /** @description The Repo folder a picked repository is cloned into, as the owner typed it. */
+            folder?: string;
         };
         GovernanceControl: {
             id: string;
@@ -11129,6 +11185,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    cloneRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloneRepoRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRepo"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    githubRepos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubRepoList"];
                 };
             };
         };

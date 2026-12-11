@@ -270,6 +270,7 @@ export const REASONS: Record<string, Reason> = {
   "invalid-worktree-path": r("Both worktree_path and repo_path are required.", "Provide both paths and retry."),
   "unsafe-worktree-path": r("Refusing to remove a protected or out-of-bounds directory.", "Target only a worktree directory inside the workspace root."),
   "repo-not-found": r("The local repository directory does not exist.", "Clone or materialize the repository first."),
+  "clone-failed": r("The GitHub repository could not be copied onto this computer.", "Read the message for why: usually the GitHub CLI needs signing in or the network is down."),
   "workspace-exists": r("A workspace or worktree already exists at that target path.", "Choose another branch name or remove the existing worktree."),
   "checkout-not-linked-worktree": r("A card can only work in its own git worktree. A fresh clone or a branch in your main clone keeps Git's own files inside the folder, where the agent could change them.", "Prepare the card's workspace as a new git worktree, which is what New Work and Quick add do."),
   "repo-identity-mismatch": r("An existing folder at that path points to a different repository.", "Use a clean folder or choose a different workspace root."),

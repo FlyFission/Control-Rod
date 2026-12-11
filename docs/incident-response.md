@@ -21,7 +21,7 @@ controlrod audit export --out incident-2026-12-11
 pnpm cr verify <bundle>.json
 ```
 
-The export writes the rollup, a readable report and `matrix-evidence.csv`. Anyone can check a sealed bundle on their own machine, with no sign-in and no database ([auditing](auditing.md)).
+The export writes the rollup, a readable report, `exceptions.csv` (failed runs, stops and firewall notes, the place to start) and `ai-inventory.csv` (which agents and models ran). Anyone can check a sealed bundle on their own machine, with no sign-in and no database ([auditing](auditing.md)).
 
 ## 4. Fix and learn
 

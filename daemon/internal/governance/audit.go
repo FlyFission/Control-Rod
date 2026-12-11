@@ -77,7 +77,13 @@ type OversightHealth struct {
 	RubberStampWarning  bool    `json:"rubber_stamp_warning"`
 	RubberStampReason   string  `json:"rubber_stamp_reason,omitempty"`
 	HighOverrideWarning bool    `json:"high_override_warning"`
+	// Source says where the decisions were read: empty when computed from Decisions here,
+	// "control-plane" when read from its oversight view, "not-read" when it could not be reached.
+	Source string `json:"source,omitempty"`
 }
+
+// OversightNotRead is the status when no decisions could be read, so no rate is shown as zero.
+const OversightNotRead = "NOT_READ"
 
 // ComputeOversightHealth calculates override rate, dwell time, blind-checker catch rate,
 // and anti-rubber-stamp warnings (CR-OVR-02).
@@ -198,6 +204,9 @@ type AuditRollupInput struct {
 	CanonicalFindings []CanonicalFinding
 	Decisions         []DecisionRecord
 	OversightConfig   OversightConfig
+	// Oversight, when set, is oversight health already computed elsewhere (the control plane's
+	// oversight view) and is used instead of computing it from Decisions.
+	Oversight *OversightHealth
 }
 
 // ControlEvaluation records the honest 5-state ontology classification paired with live runtime evidence.
@@ -421,7 +430,13 @@ func EvaluateAuditRollup(input AuditRollupInput) (*AuditRollup, error) {
 	}
 
 	// 4. Oversight Health evidence (CR-OVR-02).
-	oversight := ComputeOversightHealth(input.Decisions, input.OversightConfig)
+	var oversight OversightHealth
+	if input.Oversight != nil {
+		oversight = *input.Oversight
+		oversight.CRGOControlID = "CR-OVR-02"
+	} else {
+		oversight = ComputeOversightHealth(input.Decisions, input.OversightConfig)
+	}
 	{
 		s := getSig("CR-OVR-02")
 		switch oversight.Status {
@@ -436,6 +451,9 @@ func EvaluateAuditRollup(input AuditRollupInput) (*AuditRollup, error) {
 			s.passing = true
 			s.notes = append(s.notes, fmt.Sprintf("Oversight healthy (%d decisions, override %d/%d, mean dwell %.1fs)",
 				oversight.TotalDecisions, oversight.OverrideCount, oversight.TotalDecisions, oversight.MeanDwellSeconds))
+		case OversightNotRead:
+			s.unknown = true
+			s.notes = append(s.notes, "Oversight not read: the control plane could not be reached, so no decisions were counted.")
 		default:
 			s.notes = append(s.notes, fmt.Sprintf("Oversight telemetry: INSUFFICIENT_DATA (n=%d)", oversight.TotalDecisions))
 		}

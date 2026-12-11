@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +20,7 @@ import (
 )
 
 const (
-	auditUsage         = "usage: controlrod audit status [--ontology PATH] [--log PATH] [--json] | controlrod audit export [--ontology PATH] [--log PATH] [--out DIR]"
+	auditUsage         = "usage: controlrod audit status [--ontology PATH] [--log PATH] [--api URL] [--offline] [--json] | controlrod audit export [--ontology PATH] [--log PATH] [--api URL] [--offline] [--out DIR]"
 	firewallCheckUsage = "usage: controlrod firewall-check [--diff FILE | --base REF --head REF] [--paths p1,p2] [--repo DIR] [--json]"
 	aibomUsage         = "usage: controlrod aibom [--repo DIR] [--base REF] [--head REF] [--lane LANE] [--runtime RT] [--model MODEL] [--out FILE]"
 	overlayUsage       = "usage: controlrod overlay verify <manifest.json> [--ontology PATH] [--json]"
@@ -47,6 +48,8 @@ func runAuditStatusCLI(args []string, out, errOut io.Writer) int {
 	fs.SetOutput(errOut)
 	ontologyPath := fs.String("ontology", "", "path to governance/ontology.json (auto-discovered from cwd/parent dirs if omitted)")
 	logPath := fs.String("log", "", "Flight Recorder JSONL log to verify and include (default: the daemon's own log, when it exists)")
+	apiURL := fs.String("api", "", "control plane to read signed decisions from (default CONTROLROD_API_URL or http://127.0.0.1:7300)")
+	offline := fs.Bool("offline", false, "do not read decisions from the control plane")
 	asJSON := fs.Bool("json", false, "output sealed AuditRollup as JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -56,7 +59,7 @@ func runAuditStatusCLI(args []string, out, errOut io.Writer) int {
 		return 2
 	}
 
-	ont, rollup, cv, err := evaluateAuditCLI(*ontologyPath, *logPath)
+	ont, rollup, cv, err := evaluateAuditCLI(*ontologyPath, *logPath, oversightSource(*apiURL, *offline))
 	if err != nil {
 		fmt.Fprintln(errOut, err.Error())
 		return 1
@@ -82,6 +85,8 @@ func runAuditExportCLI(args []string, out, errOut io.Writer) int {
 	fs.SetOutput(errOut)
 	ontologyPath := fs.String("ontology", "", "path to governance/ontology.json (auto-discovered from cwd/parent dirs if omitted)")
 	logPath := fs.String("log", "", "Flight Recorder JSONL log to verify and include (default: the daemon's own log, when it exists)")
+	apiURL := fs.String("api", "", "control plane to read signed decisions from (default CONTROLROD_API_URL or http://127.0.0.1:7300)")
+	offline := fs.Bool("offline", false, "do not read decisions from the control plane")
 	outDir := fs.String("out", "audit-export", "output directory for audit-rollup.json and audit-report.md")
 	asJSON := fs.Bool("json", false, "output exported bundle paths and digest as JSON")
 	if err := fs.Parse(args); err != nil {
@@ -96,7 +101,7 @@ func runAuditExportCLI(args []string, out, errOut io.Writer) int {
 		return 2
 	}
 
-	ont, rollup, cv, err := evaluateAuditCLI(*ontologyPath, *logPath)
+	ont, rollup, cv, err := evaluateAuditCLI(*ontologyPath, *logPath, oversightSource(*apiURL, *offline))
 	if err != nil {
 		fmt.Fprintln(errOut, err.Error())
 		return 1
@@ -113,11 +118,22 @@ func runAuditExportCLI(args []string, out, errOut io.Writer) int {
 		return 1
 	}
 
+	var events []governance.FlightEvent
+	if cv != nil {
+		events = cv.Events
+	}
+	views, err := governance.WriteExportViews(ont, rollup, events, *outDir)
+	if err != nil {
+		fmt.Fprintln(errOut, err.Error())
+		return 1
+	}
+
 	if *asJSON {
 		if err := writeIndentedJSON(out, struct {
 			*governance.ExportedAuditBundle
-			MatrixCSVPath string `json:"matrix_csv_path"`
-		}{bundle, matrixPath}); err != nil {
+			MatrixCSVPath string   `json:"matrix_csv_path"`
+			ViewPaths     []string `json:"view_paths"`
+		}{bundle, matrixPath, views}); err != nil {
 			fmt.Fprintln(errOut, err.Error())
 			return 1
 		}
@@ -126,6 +142,7 @@ func runAuditExportCLI(args []string, out, errOut io.Writer) int {
 		fmt.Fprintf(out, "  JSON:     %s\n", bundle.JSONPath)
 		fmt.Fprintf(out, "  Markdown: %s\n", bundle.MarkdownPath)
 		fmt.Fprintf(out, "  Matrix:   %s (one row per SP 800-53 control)\n", matrixPath)
+		fmt.Fprintf(out, "  Views:    %s\n", strings.Join(views, ", "))
 		fmt.Fprintf(out, "  Digest:   %s\n", bundle.BundleDigestSHA256)
 	}
 
@@ -135,7 +152,7 @@ func runAuditExportCLI(args []string, out, errOut io.Writer) int {
 	return 0
 }
 
-func evaluateAuditCLI(ontologyPath, logPath string) (*governance.Ontology, *governance.AuditRollup, *governance.ChainVerification, error) {
+func evaluateAuditCLI(ontologyPath, logPath string, readOversight func() *governance.OversightHealth) (*governance.Ontology, *governance.AuditRollup, *governance.ChainVerification, error) {
 	resolvedOnt, err := resolveOntologyPath(ontologyPath)
 	if err != nil {
 		return nil, nil, nil, err
@@ -157,10 +174,15 @@ func evaluateAuditCLI(ontologyPath, logPath string) (*governance.Ontology, *gove
 		cv = verified
 	}
 
+	var oversight *governance.OversightHealth
+	if readOversight != nil {
+		oversight = readOversight()
+	}
 	rollup, err := governance.EvaluateAuditRollup(governance.AuditRollupInput{
 		Ontology:          ont,
 		GeneratedAt:       time.Now().UTC(),
 		ChainVerification: cv,
+		Oversight:         oversight,
 	})
 	if err != nil {
 		return nil, nil, nil, err
@@ -221,6 +243,11 @@ func printAuditStatusText(w io.Writer, ont *governance.Ontology, r *governance.A
 
 	fmt.Fprintln(w, "\nOversight Health (CR-OVR-02):")
 	fmt.Fprintf(w, "  Status:        %s\n", r.OversightHealth.Status)
+	if r.OversightHealth.Status == governance.OversightNotRead {
+		fmt.Fprintln(w, "  Decisions:     not read (start Control Rod, or pass --api, to count them)")
+		fmt.Fprintf(w, "\nBundle Digest: %s\n", r.BundleDigestSHA256)
+		return
+	}
 	fmt.Fprintf(w, "  Decisions:     %d\n", r.OversightHealth.TotalDecisions)
 	fmt.Fprintf(w, "  Overrides:     %d (%.1f%%)\n", r.OversightHealth.OverrideCount, r.OversightHealth.OverrideRate*100)
 	fmt.Fprintf(w, "  Mean/Median:   %.2fs / %.2fs\n", r.OversightHealth.MeanDwellSeconds, r.OversightHealth.MedianDwellSeconds)
@@ -811,4 +838,92 @@ func defaultFlightLog() string {
 		return ""
 	}
 	return p
+}
+
+// oversightSource reads oversight health from the control plane's oversight view, so the audit
+// counts the signed decisions it holds. Offline, it reads nothing and the rollup computes from
+// none; when the control plane cannot be reached, the status says the decisions were not read.
+func oversightSource(apiFlag string, offline bool) func() *governance.OversightHealth {
+	if offline {
+		return func() *governance.OversightHealth {
+			return &governance.OversightHealth{Status: governance.OversightNotRead, Source: "not-read"}
+		}
+	}
+	return func() *governance.OversightHealth {
+		base := strings.TrimRight(resolveTUIAPIURL(apiFlag, os.Getenv), "/")
+		h, err := fetchOversight(&http.Client{Timeout: 3 * time.Second}, base, readCLIToken(os.Getenv))
+		if err != nil {
+			return &governance.OversightHealth{Status: governance.OversightNotRead, Source: "not-read"}
+		}
+		return h
+	}
+}
+
+// controlPlaneOversight is the control plane's oversight view (services/api/src/governance.ts).
+type controlPlaneOversight struct {
+	TotalDecisions        int      `json:"totalDecisions"`
+	HumanOverrideCount    int      `json:"humanOverrideCount"`
+	HumanOverrideRate     *float64 `json:"humanOverrideRate"`
+	BlindCheckTotal       int      `json:"blindCheckTotal"`
+	BlindCheckCaughtCount int      `json:"blindCheckCaughtCount"`
+	BlindCheckCatchRate   *float64 `json:"blindCheckCatchRate"`
+	MeanDwellSeconds      *float64 `json:"meanDwellSeconds"`
+	RubberStampAlert      bool     `json:"rubberStampAlert"`
+	RubberStampReason     *string  `json:"rubberStampReason"`
+}
+
+func fetchOversight(hc *http.Client, base, token string) (*governance.OversightHealth, error) {
+	req, err := http.NewRequest(http.MethodGet, base+"/governance/oversight", nil)
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("oversight view: HTTP %d", resp.StatusCode)
+	}
+	var v controlPlaneOversight
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&v); err != nil {
+		return nil, err
+	}
+	val := func(p *float64) float64 {
+		if p == nil {
+			return 0
+		}
+		return *p
+	}
+	cfg := governance.DefaultOversightConfig()
+	h := &governance.OversightHealth{
+		Source:            "control-plane",
+		TotalDecisions:    v.TotalDecisions,
+		OverrideCount:     v.HumanOverrideCount,
+		OverrideRate:      val(v.HumanOverrideRate),
+		MeanDwellSeconds:  val(v.MeanDwellSeconds),
+		BlindCheckedCount: v.BlindCheckTotal,
+		BlindCatchCount:   v.BlindCheckCaughtCount,
+		BlindCatchRate:    val(v.BlindCheckCatchRate),
+	}
+	switch {
+	case v.RubberStampAlert:
+		h.RubberStampWarning = true
+		h.Status = "WARNING_RUBBER_STAMP"
+		if v.RubberStampReason != nil {
+			h.RubberStampReason = *v.RubberStampReason
+		}
+	case v.TotalDecisions < cfg.MinDecisionsForWarning:
+		h.InsufficientData = true
+		h.Status = "INSUFFICIENT_DATA"
+	case h.OverrideRate > cfg.HighOverrideRateThreshold:
+		h.HighOverrideWarning = true
+		h.Status = "WARNING_HIGH_OVERRIDES"
+	default:
+		h.Status = "HEALTHY"
+	}
+	return h, nil
 }

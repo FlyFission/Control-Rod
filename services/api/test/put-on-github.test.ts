@@ -138,6 +138,17 @@ describe("Put on GitHub", () => {
     expect(created).toEqual(["proposal"]);
   });
 
+  it("starts GitHub from the files as they are now, saved or not", async () => {
+    makeRepo();
+    writeFileSync(join(path, "scope.md"), "# Scope\n\nUnsaved edit.\n");
+    writeFileSync(join(path, "new.md"), "brand new\n");
+    const r = await putFolderOnGithub(loc(), { fresh: true }, deps());
+    expect(git(remote, "show", `${r.commit}:scope.md`)).toBe("# Scope\n\nUnsaved edit.");
+    expect(git(remote, "show", `${r.commit}:new.md`)).toBe("brand new");
+    expect(git(path, "status", "--porcelain", "--untracked-files=no")).toBe("");
+    expect(readFileSync(join(path, "scope.md"), "utf8")).toBe("# Scope\n\nUnsaved edit.\n");
+  });
+
   it("sends a clean local repository's whole history as it is", async () => {
     makeRepo();
     writeFileSync(join(path, "scope.md"), "# Scope\n\nPhase two.\n");

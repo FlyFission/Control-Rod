@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Db } from "./db/index.js";
 import { FOLDER_EXCLUDES, isPlainFolder, withFolderLock } from "./folder-history.js";
 import { Refusal } from "./refusal.js";
@@ -159,6 +159,7 @@ async function putLocked(at0: ProjectFolder, body: Record<string, unknown>, deps
   let branch: string;
   let before: string | null = null;
   let originSet = false;
+  let freshTree = "";
   try {
     if (made) {
       // Git in the folder, with Control Rod's usual leave-outs, and one commit of today's files.
@@ -179,7 +180,19 @@ async function putLocked(at0: ProjectFolder, body: Record<string, unknown>, deps
       branch = ref.slice("refs/heads/".length);
       assertValidBranch(branch);
       if (fresh) {
-        commit = await git(["commit-tree", `${head}^{tree}`, "-m", `Start ${name} on GitHub`, "-m", `Earlier history stays on this computer in ${KEPT_BRANCH}.`], { ...at, extraEnv: WHO });
+        // Today's files: what is in the folder now, saved or not, in a private index (the person's own
+        // index and files are untouched until the branch moves).
+        const scratchIndex = join(mkdtempSync(join(tmpdir(), "controlrod-fresh-")), "index");
+        try {
+          await git(["read-tree", head], { ...at, extraEnv: { GIT_INDEX_FILE: scratchIndex } });
+          // The usual junk (.DS_Store, node_modules/ and the like) stays out, as for a folder.
+          const junk = FOLDER_EXCLUDES.filter((x) => x !== ".git").map((x) => `:(exclude,glob)**/${x.endsWith("/") ? `${x}**` : x}`);
+          await git(["add", "-A", "--", ".", ...junk], { ...at, timeout: 120_000, extraEnv: { GIT_INDEX_FILE: scratchIndex } });
+          freshTree = await git(["write-tree"], { ...at, extraEnv: { GIT_INDEX_FILE: scratchIndex } });
+        } finally {
+          rmSync(dirname(scratchIndex), { recursive: true, force: true });
+        }
+        commit = await git(["commit-tree", freshTree, "-m", `Start ${name} on GitHub`, "-m", `Earlier history stays on this computer in ${KEPT_BRANCH}.`], { ...at, extraEnv: WHO });
         const why = await secretInChange(await emptyTree(path, root), commit, { ...at, timeout: 120_000 }, NEXT);
         if (why) throw new Refusal(409, "secret-found", `${why} Take it out of the files, then try again.`);
         const kept = await git(["rev-parse", "-q", "--verify", `refs/heads/${KEPT_BRANCH}^{commit}`], at).catch(() => "");
@@ -201,6 +214,8 @@ async function putLocked(at0: ProjectFolder, body: Record<string, unknown>, deps
       await git(["update-ref", `refs/heads/${branch}`, commit, before], at).catch(() => {
         throw new Refusal(409, "not-movable", `${branch} changed while it was being sent, so ${name} was not switched to GitHub. Its files are on GitHub as ${github}; to finish, delete that repository there and try again.`);
       });
+      // The index follows the branch, so the folder reads as saved; the files themselves are untouched.
+      await git(["read-tree", commit], at);
     }
     originSet = true;
     await git(["config", "remote.origin.url", `https://github.com/${github}.git`], at);
@@ -221,7 +236,8 @@ async function putLocked(at0: ProjectFolder, body: Record<string, unknown>, deps
 async function createRepo(name: string, visibility: "private" | "public", root: string): Promise<string> {
   const opts = { timeout: 60_000, ceilingDir: root, host: "github.com" };
   // An empty repository of this name in the person's account (an earlier try whose push failed) is used again.
-  const there = await gh(["repo", "view", name, "--json", "nameWithOwner,isEmpty", "--jq", "select(.isEmpty) | .nameWithOwner"], opts).catch(() => "");
+  // Only when it is as private (or public) as asked: a private press never sends into a public repository.
+  const there = await gh(["repo", "view", name, "--json", "nameWithOwner,isEmpty,isPrivate", "--jq", `select(.isEmpty and .isPrivate == ${visibility === "private"}) | .nameWithOwner`], opts).catch(() => "");
   if (there.trim()) return there.trim();
   const out = await gh(["repo", "create", name, `--${visibility}`], opts);
   const made = parseGithubOwnerRepoFromUrl(out.split("\n").map((l) => l.trim()).find((l) => l.startsWith("https://github.com/")) ?? "");

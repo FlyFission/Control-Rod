@@ -8,6 +8,7 @@ import { desktopBridge } from "./attention.js";
 import type { Decision, DecisionKind, Digest } from "../api/types.js";
 import { ACCEPT_COMMANDS, ACCEPT_WAITS_FOR_VERIFICATION } from "./board.js";
 import { asPasskeyError } from "./passkeyErrors.js";
+import { waitForTerminal } from "./terminalSigning.js";
 
 /** The browser passkey calls, injectable so tests can stand in for the authenticator. */
 export interface Passkeys {
@@ -90,16 +91,23 @@ export function withPasskeyPatience<T>(
 
 /** The desktop window cannot reach this Mac's passkeys (it is not signed by Apple), so it says where to go at once. */
 export const DESKTOP_PASSKEY_MESSAGE =
-  "This step needs your passkey, which works in your browser rather than this window. Choose Control Rod > Open in Browser (Cmd+Shift+O) and do it there.";
+  "This step needs your passkey, which works in your browser rather than this window. Choose Control Rod > Open in Browser (Cmd+Shift+O) and do it there. " +
+  "Or sign right here with a security key: add it once with controlrod key add, then run controlrod sign when a step asks.";
 
 // A failed passkey call is said in plain words (passkeyErrors.ts), never as the browser's error code.
 export const browserPasskeys: Passkeys = {
   async get(options) {
-    if (desktopBridge()) throw new Error(DESKTOP_PASSKEY_MESSAGE);
-    const res = await withPasskeyPatience(() =>
-      startAuthentication({ optionsJSON: options as unknown as PublicKeyCredentialRequestOptionsJSON }),
-    ).catch((e: unknown) => Promise.reject(asPasskeyError(e)));
-    return res as unknown as Record<string, unknown>;
+    // The server says which ways this person can sign; the browser's passkey window never sees it.
+    const { controlrod, ...webauthn } = options as { controlrod?: { passkey?: boolean; terminal_key?: boolean }; challenge?: unknown };
+    const passkeyHere = (controlrod ? controlrod.passkey !== false : true) && !desktopBridge();
+    const browserPasskey = () =>
+      withPasskeyPatience(() => startAuthentication({ optionsJSON: webauthn as unknown as PublicKeyCredentialRequestOptionsJSON }))
+        .catch((e: unknown) => Promise.reject(asPasskeyError(e))) as unknown as Promise<Record<string, unknown>>;
+    if (!controlrod?.terminal_key) {
+      if (desktopBridge()) throw new Error(DESKTOP_PASSKEY_MESSAGE);
+      return browserPasskey();
+    }
+    return eitherSignature(String(webauthn.challenge ?? ""), passkeyHere ? browserPasskey : null);
   },
   async create(options) {
     if (desktopBridge()) throw new Error(DESKTOP_PASSKEY_MESSAGE);
@@ -109,6 +117,59 @@ export const browserPasskeys: Passkeys = {
     return res as unknown as Record<string, unknown>;
   },
 };
+
+/**
+ * A person with a security key added can answer from a terminal (`controlrod sign`) while the
+ * browser's passkey window is open, or alone where there is no passkey here (the desktop window, or
+ * no passkey registered). The first answer is sent. A passkey window closed without answering keeps
+ * the terminal wait going; "Stop waiting" ends it.
+ */
+export function eitherSignature(
+  challenge: string,
+  passkey: (() => Promise<Record<string, unknown>>) | null,
+  wait: typeof waitForTerminal = waitForTerminal,
+  cancelPasskey: () => void = () => WebAuthnAbortService.cancelCeremony(),
+): Promise<Record<string, unknown>> {
+  const stopTerminal = new AbortController();
+  const terminal = wait(challenge, { passkey: passkey !== null, signal: stopTerminal.signal });
+  if (!passkey) return terminal;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    passkey().then(
+      (a) => {
+        if (settled) return;
+        settled = true;
+        stopTerminal.abort();
+        resolve(a);
+      },
+      () => {
+        // The passkey window closed without an answer: the terminal may still sign.
+      },
+    );
+    terminal.then(
+      (a) => {
+        if (settled) return;
+        settled = true;
+        try {
+          cancelPasskey();
+        } catch {
+          // The browser may refuse to cancel; the terminal's answer is used either way.
+        }
+        resolve(a);
+      },
+      (e: unknown) => {
+        if (settled) return;
+        settled = true;
+        try {
+          cancelPasskey();
+        } catch {
+          // As above.
+        }
+        reject(e);
+      },
+    );
+  });
+}
 
 export interface DecideInput {
   packageId: string;

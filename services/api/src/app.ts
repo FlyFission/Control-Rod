@@ -82,6 +82,7 @@ import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.
 import { governanceMatrixView, governanceOntologyView, governanceOversightView, packageAibomView } from "./governance.js";
 import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, callerFor, needsBootstrap, runAdmin } from "./admin.js";
 import { DEFAULT_HARDWARE_FORMATS, currentPolicySet, currentQualification } from "./tenancy.js";
+import { registerTerminalSigning } from "./terminal-signing.js";
 import { Refusal } from "./refusal.js";
 import type { WorkConfig } from "./work-types.js";
 import {
@@ -554,6 +555,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   };
   app.post("/auth/cli/sign-in-link", async (req) => terminalLink(req, "sign-in"));
   app.post("/auth/cli/passkey-code", async (req) => terminalLink(req, "passkey"));
+  // A security key signs from the terminal wherever a passkey signs (terminal-signing.ts).
+  registerTerminalSigning(app, db, auth);
   /** The browser turns a terminal sign-in code into a session. */
   app.post<{ Body: { code?: string } }>("/auth/sign-in-link", async (req, reply) => {
     const user = takeTerminalCode(req.body?.code, "sign-in");

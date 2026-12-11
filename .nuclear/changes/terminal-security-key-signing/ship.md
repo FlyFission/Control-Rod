@@ -1,12 +1,12 @@
 # Ship: Sign with a security key from the terminal
 
-Release decision: **pending the owner's yes.**
+Release decision: **approved by the owner; merge on green.**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
-| Merge this PR (auth.ts, scripts, spec) (sole-maintainer sign-off) | pending | pending | pending | pending | pending |
+| Merge this PR (auth.ts, scripts, spec) (sole-maintainer sign-off) | Decision card: "Merge PR 424, security key signing from the terminal?" | Chose "Yes, merge PR 424" | 2026-12-10 21:26 America/New_York (2026-12-11 02:26 UTC) | Ben's tap on the decision card in the project thread "Continue the Gemini governance work" | Recorded by the agent; not the maintainer's signature or initials |
 
 - Rollback: revert; the commands and routes go, passkeys work as before. Keys already added stay as credentials and can be revoked in Setup.
 - Monitoring: the owner's first `controlrod key add` and `controlrod sign` with a real key.

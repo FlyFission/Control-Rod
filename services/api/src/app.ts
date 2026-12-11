@@ -40,7 +40,7 @@ import {
 } from "./auth.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
-import { CardTerminals, INPUT_MAX, cardFolder, shellEnv, terminalSize } from "./card-terminals.js";
+import { CardTerminals, INPUT_MAX, cardFolder, requireGitLink, shellEnv, terminalSize } from "./card-terminals.js";
 import websocket from "@fastify/websocket";
 import { serveTerminalSocket } from "./terminal-socket.js";
 import { terminalStatus } from "./terminal-status.js";
@@ -1216,6 +1216,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const user = await person(req);
     const caller = await callerFor(db, user);
     const folder = await cardFolder(db, caller.orgId, req.params.id);
+    await requireGitLink(db, req.params.id, folder);
     const size = terminalSize(req.body?.cols, req.body?.rows, { cols: 80, rows: 24 });
     // The person's choice of the card prompt, from the terminal's menu: "off" turns it off for this terminal.
     // Anything else (or nothing) leaves it as the server has it. (These terminal routes are not in spec/.)

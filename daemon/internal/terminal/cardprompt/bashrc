@@ -2,6 +2,19 @@
 # login shell, so this file does what a login shell would (the system's profile, then the first of the
 # person's ~/.bash_profile, ~/.bash_login and ~/.profile; the person's own files decide whether they
 # read ~/.bashrc), and only then sets the prompt. Nothing here edits their files.
+# The card's folder and its Git folder, read once now, before anything else runs: the server checked, just
+# before this shell started, that .git still leads to the one bound at capture. Inside the card's folder
+# the prompt's git uses it, never what .git says later (an agent could point .git at a Git folder whose
+# config runs commands).
+_cr_root=$PWD
+_cr_gitdir=''
+if [ -d "$_cr_root/.git" ] && [ ! -h "$_cr_root/.git" ]; then
+  _cr_gitdir=$_cr_root/.git
+elif [ -f "$_cr_root/.git" ] && [ ! -h "$_cr_root/.git" ]; then
+  IFS= read -r _cr_gitdir < "$_cr_root/.git"
+  _cr_gitdir=${_cr_gitdir#gitdir: }
+  case $_cr_gitdir in /*) ;; *) _cr_gitdir=$_cr_root/$_cr_gitdir ;; esac
+fi
 [ -r /etc/profile ] && . /etc/profile
 _cr_base_ps1=$PS1
 _cr_base_pc=${PROMPT_COMMAND-}

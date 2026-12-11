@@ -52,7 +52,12 @@ _cr_build() {
 # What `git status --porcelain=v2 --branch` says, in the background; "#rc N" at the end tells how it ended.
 _cr_job() {
   emulate -L zsh
-  command git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null &
+  if [[ -n $_cr_gitdir && ( $PWD == "$_cr_root" || $PWD == "$_cr_root"/* ) ]]; then
+    # In the card's folder: the Git folder read when the shell started (see zshenv), not .git now.
+    command git --git-dir="$_cr_gitdir" --work-tree="$_cr_root" --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null &
+  else
+    command git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null &
+  fi
   local gp=$!
   ( sleep 2; kill $gp ) >/dev/null 2>&1 &
   local wp=$!

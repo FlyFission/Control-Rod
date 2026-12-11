@@ -393,7 +393,7 @@ func matchFirewallRules(rawPath string) []FirewallFinding {
 				"Modifies files under .gemini/ (Gemini CLI settings, hooks, or memory).",
 				"Block automated mutation of .gemini/ directories; require signed human Tier 2 review.",
 			)
-		case ".grok", ".opencode":
+		case ".grok", ".opencode", ".continue":
 			add(
 				"agent-config-cli-dir",
 				"critical",

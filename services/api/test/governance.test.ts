@@ -363,6 +363,11 @@ describe("checkInstructionPaths", () => {
       ".grok/config.json",
       ".opencode/settings.json",
       ".git/hooks/pre-commit",
+      "agent.md",
+      "opencode.json",
+      ".gemini/settings.json",
+      ".continue/rules/r.md",
+      ".github/prompts/fix.prompt.md",
       // Safe paths
       "services/api/src/governance.ts",
       "README.md",
@@ -371,9 +376,9 @@ describe("checkInstructionPaths", () => {
     ]);
 
     expect(report.controlId).toBe("CR-MEM-01");
-    expect(report.checkedCount).toBe(20);
+    expect(report.checkedCount).toBe(25);
     expect(report.held).toBe(true);
-    expect(report.holdings).toHaveLength(16);
+    expect(report.holdings).toHaveLength(21);
     expect(report.allowedPaths).toEqual([
       "services/api/src/governance.ts",
       "README.md",

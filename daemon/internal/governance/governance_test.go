@@ -551,6 +551,7 @@ func TestInstructionFirewallPathsAndDiffs(t *testing.T) {
 		"../CLAUDE.md",
 		// Paths Control Rod's own runtimes and common agents load (security audit AI-004).
 		".grok/settings.json",
+		".continue/rules/r.md",
 		".opencode/plugin/x.ts",
 		"opencode.json",
 		"_agents/rules.md",
@@ -1360,5 +1361,43 @@ func TestAuditRollupFailureStaleAndHeldStates(t *testing.T) {
 	}
 	if byID["CR-SEP-03"].LiveBadge != BadgeFailed {
 		t.Fatalf("expected grounded high blocker to fail CR-SEP-03, got %s", byID["CR-SEP-03"].LiveBadge)
+	}
+}
+
+// A verify that runs while another writer appends must not report a healthy log as cut.
+func TestFlightRecorderVerifyDuringAppends(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "flight.jsonl")
+	fr, err := OpenFlightRecorder(FlightRecorderConfig{Path: logPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fr.Append(FlightEvent{SessionID: "s", Actor: "a", Runtime: "claude", Kind: EventSessionStart, Detail: map[string]any{"n": 0}}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		for i := 1; i < 200; i++ {
+			if _, err := fr.Append(FlightEvent{SessionID: "s", Actor: "a", Runtime: "claude", Kind: EventSessionStart, Detail: map[string]any{"n": i}}); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ver, err := VerifyChain(logPath); err != nil || !ver.Anchored {
+				t.Fatalf("final verify: %+v %v", ver, err)
+			}
+			return
+		default:
+		}
+		if ver, err := VerifyChain(logPath); err != nil {
+			t.Fatalf("verify during appends reported %q", ver.FailureReason)
+		}
 	}
 }

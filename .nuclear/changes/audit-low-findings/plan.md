@@ -7,6 +7,7 @@
 5. Check Action: no fallback to HEAD~1 criteria (LF-06).
 6. Desktop fuses (LF-07).
 7. API low findings in the same pull request (LF-08): the card terminal socket closes on sign-out, usage-limit pause needs install authority, stricter security-key signature parsing.
+8. Fix what the independent Codex review found (LF-09).
 
 ## Required links
 
@@ -14,7 +15,7 @@
 
 ## Exit criteria
 
-LF-01 to LF-08 are implemented and tested, and the API, daemon, desktop and check Action tests pass.
+LF-01 to LF-09 are implemented and tested, and the API, daemon, desktop and check Action tests pass.
 
 ## Source-lineage note
 

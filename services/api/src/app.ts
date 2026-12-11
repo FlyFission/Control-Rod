@@ -1236,6 +1236,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown; prompt?: unknown; hidden?: unknown } | undefined }>("/packages/:id/terminal", async (req, reply) => {
     const user = await person(req);
     const caller = await callerFor(db, user);
+    // The shell runs as the account Control Rod runs under, so only the person who set Control Rod
+    // up on this machine (the terminal owner, as for terminal sign-in) opens one. Another member
+    // would otherwise get that account's files, keys and sign-ins.
+    if ((await terminalOwner(db)) !== user) throw new Refusal(403, "card-terminal-owner-only", "Only the person who set up Control Rod on this computer can open a card terminal, because it runs as their account.");
     const folder = await cardFolder(db, caller.orgId, req.params.id);
     await requireGitLink(db, req.params.id, folder);
     // A terminal already running there is only reattached; a new one waits until the person has seen

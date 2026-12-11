@@ -432,6 +432,10 @@ func VerifyChain(path string) (*ChainVerification, error) {
 		HeadHash: GenesisHash,
 	}
 
+	// The head file is read before the log. An append writes its log line before the head file, so
+	// a log read after the head file always reaches it, even while another process appends.
+	anchor, anchorErr := readAnchor(path)
+
 	info, err := os.Lstat(path)
 	if err != nil {
 		result.FailureReason = fmt.Sprintf("stat failed: %v", err)
@@ -563,15 +567,15 @@ func VerifyChain(path string) (*ChainVerification, error) {
 		expectedPrev = ev.EventHash
 	}
 
-	// The log must reach the head its head file records (one entry past it is a crash between the
-	// two writes, and fine); the entry at that head must be the one recorded.
-	anchor, err := readAnchor(path)
-	if err != nil {
-		result.FailureReason = err.Error()
-		return result, fmt.Errorf("governance: verify chain %q: %w", path, err)
+	// The log must reach the head its head file records, and the entry at that head must be the one
+	// recorded. Entries past it are appends made since the head file was read (or a crash between the
+	// two writes), and fine.
+	if anchorErr != nil {
+		result.FailureReason = anchorErr.Error()
+		return result, fmt.Errorf("governance: verify chain %q: %w", path, anchorErr)
 	}
 	if anchor != nil {
-		if anchor.LastSeq > result.LastSeq || result.LastSeq > anchor.LastSeq+1 {
+		if anchor.LastSeq > result.LastSeq {
 			result.FailureReason = fmt.Sprintf("log ends at seq %d but its head file records seq %d", result.LastSeq, anchor.LastSeq)
 			return result, fmt.Errorf("governance: verify chain %q: %s", path, result.FailureReason)
 		}

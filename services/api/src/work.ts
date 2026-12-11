@@ -4313,12 +4313,15 @@ export async function packageActions(db: Db, cfg: WorkConfig, user: string, id: 
     // Offer a press only where the decision would take it: the policy's passkey still valid.
     const policyCred = stored ? await currentCredential(c, stored.assertion.credential_id) : null;
     const policy = stored && policyCred && !policyCred.revoked ? stored : null;
+    // Safety and Material work is signed with an attested key even when passkeys are off (decideTx
+    // refuses a press), so its buttons ask for a signature.
+    const mustSign = highConsequence(needsOf(pkg.body));
     for (const kind of Object.keys(HUMAN_ACTIONS)) {
       // ...and its signer still holding the authority for this step; otherwise this step is signed.
       const signerCovers = policy !== null && (await signingGaps(c, policy.signed_by, kind as SignerAction, needsOf(pkg.body))).length === 0;
       const mode = signerCovers ? modeFor(policy, kind) : "passkey";
       const base = {
-        command: kind, label: DECISION_LABELS[kind], signature: mode === "passkey" && passkeysOn() ? "direct" : "none", authority: ACTION_ROLES[kind as SignerAction],
+        command: kind, label: DECISION_LABELS[kind], signature: (mode === "passkey" && passkeysOn()) || mustSign ? "direct" : "none", authority: ACTION_ROLES[kind as SignerAction],
         step_mode: mode, ...(stored ? { signing_preset: stored.preset } : {}),
       };
       if (kind === "release" && scram) {

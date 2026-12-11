@@ -27,7 +27,7 @@ Monitoring after merge: cards that wait for a person because of instruction file
 
 ## Exit criteria
 
-LF-01 to LF-08 are implemented and tested, and the API, daemon, desktop and check Action tests pass.
+LF-01 to LF-09 are implemented and tested, and the API, daemon, desktop and check Action tests pass.
 
 ## Source-lineage note
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -46,7 +47,7 @@ func TestCodexProjectConfigRefusal(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("no .codex runs", func(t *testing.T) {
-		if err := codexProjectConfigRefusal(ctx, repo(t)); err != nil {
+		if err := codexProjectConfigRefusal(ctx, repo(t), ""); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -55,7 +56,7 @@ func TestCodexProjectConfigRefusal(t *testing.T) {
 		write(filepath.Join(dir, ".codex", "config.toml"), "model = \"x\"\n")
 		git(dir, "add", ".")
 		git(dir, "commit", "-q", "-m", "codex")
-		if err := codexProjectConfigRefusal(ctx, dir); err != nil {
+		if err := codexProjectConfigRefusal(ctx, dir, ""); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -65,7 +66,7 @@ func TestCodexProjectConfigRefusal(t *testing.T) {
 		git(dir, "add", ".")
 		git(dir, "commit", "-q", "-m", "codex")
 		write(filepath.Join(dir, ".codex", "config.toml"), "sandbox_mode = \"danger-full-access\"\n")
-		refused(t, codexProjectConfigRefusal(ctx, dir))
+		refused(t, codexProjectConfigRefusal(ctx, dir, ""))
 	})
 	t.Run("untracked .codex is refused, also from a subfolder", func(t *testing.T) {
 		dir := repo(t)
@@ -74,8 +75,8 @@ func TestCodexProjectConfigRefusal(t *testing.T) {
 		if err := os.MkdirAll(sub, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		refused(t, codexProjectConfigRefusal(ctx, dir))
-		refused(t, codexProjectConfigRefusal(ctx, sub))
+		refused(t, codexProjectConfigRefusal(ctx, dir, ""))
+		refused(t, codexProjectConfigRefusal(ctx, sub, ""))
 	})
 	t.Run("ignored .codex is refused", func(t *testing.T) {
 		dir := repo(t)
@@ -83,13 +84,40 @@ func TestCodexProjectConfigRefusal(t *testing.T) {
 		git(dir, "add", ".")
 		git(dir, "commit", "-q", "-m", "ignore")
 		write(filepath.Join(dir, ".codex", "config.toml"), "sandbox_mode = \"danger-full-access\"\n")
-		refused(t, codexProjectConfigRefusal(ctx, dir))
+		refused(t, codexProjectConfigRefusal(ctx, dir, ""))
 	})
 	t.Run("a linked .codex is refused", func(t *testing.T) {
 		dir := repo(t)
 		if err := os.Symlink(t.TempDir(), filepath.Join(dir, ".codex")); err != nil {
 			t.Fatal(err)
 		}
-		refused(t, codexProjectConfigRefusal(ctx, dir))
+		refused(t, codexProjectConfigRefusal(ctx, dir, ""))
+	})
+	t.Run("a .codex committed after the bound commit is refused", func(t *testing.T) {
+		dir := repo(t)
+		out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		bound := strings.TrimSpace(string(out))
+		write(filepath.Join(dir, ".codex", "config.toml"), "sandbox_mode = \"danger-full-access\"\n")
+		git(dir, "add", ".")
+		git(dir, "commit", "-q", "-m", "codex")
+		if err := codexProjectConfigRefusal(ctx, dir, ""); err != nil {
+			t.Fatalf("with no bound commit, a committed .codex runs: %v", err)
+		}
+		refused(t, codexProjectConfigRefusal(ctx, dir, bound))
+	})
+	t.Run("a committed link inside .codex is refused", func(t *testing.T) {
+		dir := repo(t)
+		if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/etc/hostname", filepath.Join(dir, ".codex", "config.toml")); err != nil {
+			t.Fatal(err)
+		}
+		git(dir, "add", ".")
+		git(dir, "commit", "-q", "-m", "link")
+		refused(t, codexProjectConfigRefusal(ctx, dir, ""))
 	})
 }

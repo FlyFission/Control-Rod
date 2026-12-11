@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CardTerminals, PROMPT_DIR_ENV, type SpawnFn } from "../src/card-terminals.js";
 import { cardAgent } from "../src/terminal-status.js";
 import { clearRepoFolders } from "../src/repo-folders.js";
-import { CLI_TOKEN, DAEMON_TOKEN, type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
+import { CLI_TOKEN, DAEMON_TOKEN, type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, registerWithInvitation, signIn, startHarness, withClaim } from "./harness.js";
 
 /** The card terminal routes: who may open one, where it opens, and the stream (card-terminals.ts). */
 let h: Harness;
@@ -288,6 +288,16 @@ describe("card terminal routes", () => {
     expect((await get("linked-from-log.ts", { authorization: `Bearer ${DAEMON_TOKEN}` })).statusCode).toBe(403);
     const none = await h.app.inject({ method: "GET", url: `/packages/${plainPackage}/folder-file?path=a.ts`, headers: { cookie: ben } });
     expect(none.statusCode).toBe(409);
+  });
+
+  it("opens a terminal only for the person who set up Control Rod, since the shell runs as their account", async () => {
+    const o = await post("/admin/commands/member.enroll/options", { payload: { user_name: "alice" } });
+    const enrolled = await post("/admin/commands/member.enroll", { payload: { user_name: "alice" }, assertion: key.assert(o.json().options) });
+    expect(enrolled.statusCode, enrolled.body).toBe(200);
+    const alice = await registerWithInvitation(h.app, enrolled.json().invitation.token, new VirtualAuthenticator());
+    const r = await post(`/packages/${cardPackage}/terminal`, {}, { cookie: alice, origin: ORIGIN });
+    expect(r.statusCode, r.body).toBe(403);
+    expect(r.json().code ?? r.json().error).toBe("card-terminal-owner-only");
   });
 
   it("answers 404 for a card that does not exist and for someone else's terminal id", async () => {

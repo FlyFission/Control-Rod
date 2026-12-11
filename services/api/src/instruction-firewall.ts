@@ -14,6 +14,7 @@ const STANDING_INSTRUCTION_FILES: ReadonlySet<string> = new Set([
   "claude.local.md",
   "agents.md",
   "agents.override.md",
+  "agent.md",
   "gemini.md",
   ".cursorrules",
   ".windsurfrules",
@@ -24,6 +25,8 @@ const STANDING_INSTRUCTION_FILES: ReadonlySet<string> = new Set([
 const MCP_CONFIG_FILES: ReadonlySet<string> = new Set([
   ".mcp.json",
   "mcp.json",
+  "opencode.json",
+  "opencode.jsonc",
 ]);
 
 /**
@@ -42,6 +45,8 @@ const AGENT_CONFIG_DIRS: ReadonlySet<string> = new Set([
   ".cursor",
   ".windsurf",
   ".clinerules",
+  ".gemini",
+  ".continue",
 ]);
 
 export type InstructionFindingCategory =
@@ -94,15 +99,15 @@ function matchInstructionPath(rawPath: string): InstructionFirewallFinding | nul
       reason: "Modifies CI workflow automation under .github/workflows/, requiring explicit human review (CR-MEM-01).",
     };
   }
-  if (lowerSegments.length >= 2 && lowerSegments[0] === ".github" && lowerSegments[1] === "instructions") {
+  if (lowerSegments.length >= 2 && lowerSegments[0] === ".github" && ["instructions", "prompts", "agents", "chatmodes"].includes(lowerSegments[1]!)) {
     return {
       controlId: "CR-MEM-01",
       path: rawPath,
       normalizedPath,
-      matchedRule: ".github/instructions/",
+      matchedRule: `.github/${lowerSegments[1]}/`,
       category: "standing-instruction",
       action: "hold",
-      reason: "Modifies standing repository agent instructions under .github/instructions/ (CR-MEM-01).",
+      reason: `Modifies standing repository agent instructions under .github/${lowerSegments[1]}/ (CR-MEM-01).`,
     };
   }
 

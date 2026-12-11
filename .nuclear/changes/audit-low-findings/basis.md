@@ -23,7 +23,7 @@ A security review on 2026-12-11 (project thread "Audit Control Rod's security") 
 
 ## Exit criteria
 
-LF-01 to LF-08 are implemented and tested, and the API, daemon, desktop and check Action tests pass.
+LF-01 to LF-09 are implemented and tested, and the API, daemon, desktop and check Action tests pass.
 
 ## Source-lineage note
 

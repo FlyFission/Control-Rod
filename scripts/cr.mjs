@@ -142,6 +142,9 @@ const { cleanEnv, gitRunner, update, UpdateError } = await import("./lib/update.
 // absolute path, so a relative CONTROLROD_HOME means the same folder everywhere.
 const home = resolve(process.env.INIT_CWD ?? process.cwd(), process.env.CONTROLROD_HOME ?? join(homedir(), ".controlrod"));
 process.env.CONTROLROD_HOME = home;
+// A saved team address (`controlrod team`) is the app's address for every launch, the desktop app's too.
+const { applyTeamAddress, clearTeamAddress, parseTeamAddress, readTeamAddress, saveTeamAddress } = await import("./lib/team-address.mjs");
+applyTeamAddress(home);
 const bin = join(home, "bin");
 const port = Number(process.env.CONTROLROD_PORT ?? 7300);
 const logFile = join(home, "logs", "controlrod.log");
@@ -1024,6 +1027,32 @@ function bench(rest) {
   return r.status ?? 1;
 }
 
+/** `controlrod team`: show, save or clear the team address. A running Control Rod picks it up on its next start. */
+async function teamCommand(address, { off } = {}) {
+  const found = await findRunning(home, port, root);
+  const running = Boolean(found && !found.foreign);
+  const restart = running ? ` Restart Control Rod for it to take effect: ${me} restart.` : "";
+  if (off) {
+    clearTeamAddress(home);
+    console.log(`Control Rod serves this machine only again, at http://localhost:${port}.${restart}`);
+    return 0;
+  }
+  if (address === undefined) {
+    const saved = readTeamAddress(home);
+    console.log(saved ? `Your team reaches Control Rod at ${saved}. Passkeys are on for everyone.` : `No team address is set. Control Rod serves this machine only, at http://localhost:${port}.`);
+    return 0;
+  }
+  const parsed = parseTeamAddress(address);
+  if (parsed.error) {
+    console.error(parsed.error);
+    return 1;
+  }
+  saveTeamAddress(home, parsed.origin);
+  console.log(`Saved. Everyone, you included, now uses ${parsed.origin}, and passkeys are on for everyone.`);
+  console.log(`Add a passkey for this address with ${me} passkey add.${restart}`);
+  return 0;
+}
+
 /**
  * Commander (MIT) parses the commands and writes the help. A fresh clone that skipped
  * `pnpm install` has no node_modules yet: install once, then load it.
@@ -1073,6 +1102,10 @@ program.command("restart").description("stop, then start again the same way")
   });
 program.command("status").description("is it running, where, and which version").action(async () => exit(await status()));
 program.command("open").description("open the app in your browser, signed in (starts it in the background if needed)").action(async () => exit(await openCommand()));
+program.command("team").argument("[address]", "the HTTPS address your team reaches this machine by")
+  .option("--off", "go back to this machine only")
+  .description("serve your team at one HTTPS address; every start, the desktop app's too, uses it (docs/team.md)")
+  .action(async (address, o) => exit(await teamCommand(address, o)));
 const passkey = program.command("passkey").description("your passkeys");
 passkey.command("add").description("add a passkey from this Mac, for example when the old one is lost").action(async () => exit(await passkeyAddCommand()));
 // A FIDO2 security key signs from the terminal wherever a passkey signs (scripts/lib/security-key.mjs).

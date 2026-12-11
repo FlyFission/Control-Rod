@@ -1191,7 +1191,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const size = terminalSize(req.body?.cols, req.body?.rows, { cols: 80, rows: 24 });
     // The person's choice of the card prompt, from the terminal's menu: "off" turns it off for this terminal.
     // Anything else (or nothing) leaves it as the server has it. (These terminal routes are not in spec/.)
-    return reply.code(201).send(terminals.open(user, req.params.id, folder, size, req.body?.prompt !== "off"));
+    const sized = req.body?.cols !== undefined || req.body?.rows !== undefined;
+    return reply.code(201).send(terminals.open(user, req.params.id, folder, size, req.body?.prompt !== "off", sized));
   });
   /** Whether the card has a folder a terminal can open in, and the person's terminal there if one runs. */
   app.get<{ Params: { id: string } }>("/packages/:id/terminal", async (req) => {

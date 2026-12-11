@@ -104,6 +104,9 @@ export interface CardTerminalView {
   folder: string;
   running: boolean;
   exit_code: number | null;
+  /** Its size now (servers before the screen snapshot leave these out). */
+  cols?: number;
+  rows?: number;
 }
 
 export class ApiError extends Error {
@@ -437,7 +440,7 @@ export const api = {
   /** The card terminal (a live shell in the card's own folder): opens it, or returns the one already running. */
   /** Whether the card has a folder a terminal can open in, and the person's terminal there. */
   terminalFor: (packageId: string) => call<{ folder: string | null; terminal: CardTerminalView | null; reason?: string }>("GET", `/packages/${enc(packageId)}/terminal`),
-  openTerminal: (packageId: string, size: { cols: number; rows: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
+  openTerminal: (packageId: string, size: { cols?: number; rows?: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
   terminalInput: (id: string, data: string) => call<void>("POST", `/terminals/${enc(id)}/input`, { data }),
   terminalResize: (id: string, size: { cols: number; rows: number }) => call<void>("POST", `/terminals/${enc(id)}/resize`, size),
   closeTerminal: (id: string) => call<void>("DELETE", `/terminals/${enc(id)}`),

@@ -25,8 +25,9 @@ import "./card-terminal.css";
  * or Shell, the person's own terminal. The shell stays open and keeps its screen while Run is shown; the
  * pinned line, Checks and Resume menus and search belong to the shell and are hidden in Run.
  *
- * The shell keeps running when this view closes; opening it again replays what it printed (the last
- * 1 MB). Escape stays with the shell (vim, less and agents need it).
+ * The shell keeps running when this view closes; opening it again shows its screen exactly as it stands
+ * (the server keeps a copy of the screen and sends a snapshot at this view's size, full-screen programs
+ * included). Escape stays with the shell (vim, less and agents need it).
  */
 export function CardTerminal({ packageId }: { packageId: string }) {
   const host = useRef<HTMLDivElement>(null);
@@ -188,7 +189,10 @@ export function CardTerminal({ packageId }: { packageId: string }) {
       let opened: CardTerminalView;
       try {
         // The person's choice of the card prompt is read now, so it applies to the terminal that starts.
-        opened = await api.openTerminal(packageId, { cols: Math.max(xterm.cols, 2), rows: Math.max(xterm.rows, 2), prompt: readPrompt() ? "on" : "off" });
+        // Sent only when measured: a running terminal reopened takes the view's size (the server then
+        // sends a snapshot of its screen at that size), and a guess would reflow the shell for nothing.
+        const sized = measurable() ? { cols: Math.max(xterm.cols, 2), rows: Math.max(xterm.rows, 2) } : {};
+        opened = await api.openTerminal(packageId, { ...sized, prompt: readPrompt() ? "on" : "off" });
       } catch (e) {
         if (disposed) return;
         setState("failed");
@@ -196,6 +200,8 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         return;
       }
       if (disposed) return;
+      // Not measured yet (hidden): start at the terminal's own size, so its snapshot lands as drawn.
+      if (!measurable() && opened.cols && opened.rows) xterm.resize(opened.cols, opened.rows);
       setTerm(opened);
       setState("live");
       setSize({ cols: xterm.cols, rows: xterm.rows });

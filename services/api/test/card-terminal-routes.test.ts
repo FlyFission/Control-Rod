@@ -148,7 +148,7 @@ describe("card terminal routes", () => {
       if (text.includes("event: exit")) break;
     }
     const out = /event: out\ndata: (.+)\n/.exec(text)![1]!;
-    expect(Buffer.from(out, "base64").toString()).toBe("hello from the shell\r\n");
+    expect(Buffer.from(out, "base64").toString()).toContain("hello from the shell");
     expect(text).toContain('event: exit\ndata: {"code":0}');
   });
 

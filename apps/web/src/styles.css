@@ -431,6 +431,11 @@ textarea {
   background-color: var(--done);
   box-shadow: 0 0 8px rgb(34 245 158 / 0.7), 0 0 2px var(--done);
 }
+/* Not live: no green. A grey dot says the screen cannot vouch for what it shows. */
+.console-live-dot.is-unknown {
+  background-color: var(--muted);
+  box-shadow: none;
+}
 .crumb {
   font-family: var(--mono);
   font-size: var(--fs-ui);

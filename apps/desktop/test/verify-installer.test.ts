@@ -116,3 +116,16 @@ describe("the .dmg install check", () => {
     expect(sumsFor([f])).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  Control-Rod-0.2.0-arm64.dmg\n");
   });
 });
+
+describe("clean-up after a check", () => {
+  it("turns a failed clean-up into a warning instead of failing a check that passed", async () => {
+    const { tidyUp } = await import(pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)), "../verify-installer.mjs")).href);
+    const warnings: string[] = [];
+    const eperm = Object.assign(new Error("operation not permitted, scandir"), { code: "EPERM" });
+    const ok = tidyUp("remove the scratch folder", () => { throw eperm; }, (m: string) => warnings.push(m));
+    expect(ok).toBe(false);
+    expect(warnings).toEqual(["Could not remove the scratch folder after the check (EPERM); the result above stands."]);
+    expect(tidyUp("run the uninstaller", () => {}, (m: string) => warnings.push(m))).toBe(true);
+    expect(warnings).toHaveLength(1);
+  });
+});

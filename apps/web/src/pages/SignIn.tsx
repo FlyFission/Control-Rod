@@ -198,7 +198,7 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
                   </>
                 ) : (
                   <>
-                    Passkeys are on, and none is added yet. Run <code>controlrod passkey add</code> in a terminal on this computer to add one.
+                    Passkeys are on, and none is added yet. Run <code>controlrod passkey add</code> in a terminal on this Mac to add one.
                   </>
                 )}
               </p>

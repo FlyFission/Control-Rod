@@ -12,6 +12,8 @@ export interface Command {
   prompt: IMarker;
   output?: IMarker;
   end?: IMarker;
+  /** The cursor's column at the end mark: output with no final newline ends there on the end row. */
+  endCol?: number;
   exit?: number | null;
   startedAt?: number;
   endedAt?: number;
@@ -69,6 +71,7 @@ export class CommandMarks implements IDisposable {
     }
     if (kind === "D" && current.output && !current.end) {
       current.end = this.xterm.registerMarker(0);
+      current.endCol = this.xterm.buffer.active.cursorX;
       const n = code !== undefined && /^-?\d+$/.test(code) ? Number(code) : null;
       current.exit = n;
       current.endedAt = this.now();
@@ -113,11 +116,18 @@ export class CommandMarks implements IDisposable {
     if (!done) return null;
     const b = this.xterm.buffer.active;
     let text = "";
-    for (let y = done.output!.line; y < done.end!.line; y++) {
+    // The end row holds output too when the command left no final newline (`printf foo`): up to the
+    // cursor's column at the end mark, so the prompt drawn after it is left out.
+    const lastRow = done.endCol ? done.end!.line : done.end!.line - 1;
+    for (let y = done.output!.line; y <= lastRow; y++) {
       const line = b.getLine(y);
       if (!line) break;
+      if (y === done.end!.line) {
+        text += line.translateToString(true, 0, done.endCol);
+        break;
+      }
       const next = b.getLine(y + 1);
-      const wraps = !!next?.isWrapped && y + 1 < done.end!.line;
+      const wraps = !!next?.isWrapped && y + 1 <= lastRow;
       text += line.translateToString(!wraps) + (wraps ? "" : "\n");
     }
     return text.replace(/\n+$/, "");

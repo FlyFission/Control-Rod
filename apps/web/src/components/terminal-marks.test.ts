@@ -40,6 +40,14 @@ describe("command marks", () => {
     expect(marks.lastOutput()).toBe(`${long}\nend`);
   });
 
+  it("keeps output with no final newline, which ends on the row of the end mark, and not the prompt after it", async () => {
+    const { xterm, marks } = setup();
+    await write(xterm, command("printf foo", "foo", 0) + `${A}$ `);
+    expect(marks.lastOutput()).toBe("foo");
+    await write(xterm, `ls\r\n` + `${C}a\r\nb${D(0)}${A}$ `);
+    expect(marks.lastOutput()).toBe("a\nb");
+  });
+
   it("jumps from prompt to prompt, and past the last one to the bottom", async () => {
     const { xterm, marks } = setup();
     let all = "";

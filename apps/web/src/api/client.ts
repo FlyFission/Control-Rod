@@ -110,6 +110,13 @@ export interface CardTerminalView {
   /** Its size now (servers before the screen snapshot leave these out). */
   cols?: number;
   rows?: number;
+  /** When the shell started (servers before the Terminals page leave it out). */
+  started_at?: string;
+}
+
+/** One of the person's terminals, with its card's title, for the Terminals page. */
+export interface TerminalListItem extends CardTerminalView {
+  title: string;
 }
 
 export class ApiError extends Error {
@@ -447,6 +454,7 @@ export const api = {
   /** Whether the card has a folder a terminal can open in, and the person's terminal there. */
   terminalFor: (packageId: string) => call<{ folder: string | null; terminal: CardTerminalView | null; reason?: string }>("GET", `/packages/${enc(packageId)}/terminal`),
   openTerminal: (packageId: string, size: { cols?: number; rows?: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
+  terminals: () => call<TerminalListItem[]>("GET", "/terminals"),
   closeTerminal: (id: string) => call<void>("DELETE", `/terminals/${enc(id)}`),
   terminalStatus: (id: string) => call<CardTerminalStatus>("GET", `/terminals/${enc(id)}/status`),
   streamUrl: (after?: string) => url(after ? `/events/stream?after=${encodeURIComponent(after)}` : "/events/stream"),

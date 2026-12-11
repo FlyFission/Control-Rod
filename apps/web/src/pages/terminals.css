@@ -1,0 +1,91 @@
+/* Terminals (Terminals.tsx): one quiet row per shell; a running one has a grey lamp, an ended one none. */
+.terminal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.terminal-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.terminal-lamp {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid var(--muted);
+}
+
+.terminal-row[data-running] .terminal-lamp {
+  background: var(--muted);
+}
+
+.terminal-what {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.terminal-title {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-folder {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-state {
+  flex: none;
+}
+
+.terminal-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+}
+
+/* The full window: the terminal takes the page under one row of ways back. */
+.terminal-page {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.terminal-page-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.terminal-page .card-terminal {
+  height: max(360px, calc(100dvh - 140px));
+}
+
+@media (max-width: 640px) {
+  .terminal-row {
+    flex-wrap: wrap;
+  }
+
+  .terminal-state {
+    order: 3;
+    flex-basis: 100%;
+    padding-left: 20px;
+  }
+}

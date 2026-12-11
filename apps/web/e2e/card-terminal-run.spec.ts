@@ -780,3 +780,32 @@ test("the alarm board reads on a phone", async ({ page }) => {
   await shot(page, "alarm", 390);
   expect(mock.errors).toEqual([]);
 });
+
+test("Terminals lists every shell, and Open shows one full window", async ({ page }) => {
+  const mock = await mockApp(page);
+  const started = new Date(Date.now() - 6 * 60_000).toISOString();
+  await page.route("**/terminals", (r) =>
+    r.request().resourceType() === "document"
+      ? r.fallback()
+      : r.fulfill({
+          json: [
+            { id: "t-WP-1", package_id: "WP-1", title: "Controller patch", folder: "/work/.worktrees/app/cr-wp-1", running: true, exit_code: null, cols: 100, rows: 30, started_at: started },
+            { id: "t-WP-2", package_id: "WP-2", title: "Lighting layout", folder: "/work/.worktrees/app/cr-wp-2", running: false, exit_code: 0, cols: 100, rows: 30, started_at: started },
+          ],
+        }),
+  );
+  await page.goto("/terminals");
+  const list = page.getByRole("list", { name: "Your terminals" });
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByText("1 running.")).toBeVisible();
+  await shot(page, "terminals");
+  await list.getByRole("listitem").first().getByRole("link", { name: "Open" }).click();
+  await expect(page).toHaveURL(/\/packages\/WP-1\/terminal$/);
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await expect(page.locator(".xterm-rows")).toContainText("README.md");
+  // The full window gives the shell most of the page.
+  const box = (await page.locator(".card-terminal").boundingBox())!;
+  expect(box.height).toBeGreaterThan(700);
+  await shot(page, "terminal-full-window");
+  expect(mock.errors).toEqual([]);
+});

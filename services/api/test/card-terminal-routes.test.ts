@@ -192,6 +192,16 @@ describe("card terminal routes", () => {
     expect((await get("does-not-exist")).statusCode).toBe(404);
   });
 
+  it("lists the person's terminals with their cards' titles, and nobody else's", async () => {
+    const opened = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    const list = await h.app.inject({ method: "GET", url: "/terminals", headers: { cookie: ben } });
+    expect(list.statusCode, list.body).toBe(200);
+    const mine = list.json() as { id: string; title: string; running: boolean; started_at: string }[];
+    expect(mine.find((t) => t.id === opened.id)).toMatchObject({ package_id: cardPackage, title: "Health check", running: true });
+    expect(Number.isNaN(Date.parse(mine[0]!.started_at))).toBe(false);
+    expect((await h.app.inject({ method: "GET", url: "/terminals" })).statusCode).toBe(401);
+  });
+
   it("refuses a card that has no folder of its own", async () => {
     const r = await post(`/packages/${plainPackage}/terminal`, {});
     expect(r.statusCode).toBe(409);

@@ -575,6 +575,27 @@ describe("PromptBar: a GitHub repository that is not on this computer", () => {
     expect(screen.getByText("gears is on this computer now. Type a task.")).toBeTruthy();
   });
 
+  it("sends nothing while the picked repository is still being copied", async () => {
+    const user = userEvent.setup();
+    const { prompts } = setup();
+    let finish: () => void = () => {};
+    server.use(
+      http.get("*/repos/github", () => HttpResponse.json({ repos: [{ name_with_owner: "acme/gears", is_private: false, updated_at: "2026-12-01T00:00:00Z" }] })),
+      http.post("*/repos/clone", () => new Promise<Response>((resolve) => { finish = () => resolve(HttpResponse.json({ code: "clone-failed", message: "stopped" }, { status: 409 })); })),
+    );
+    renderPage(<PromptBar />);
+    const box = await ready();
+    await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
+    await user.click(await screen.findByRole("option", { name: "acme/gears" }));
+    await screen.findByPlaceholderText(/Getting acme\/gears onto this computer/);
+    await user.type(box, "fix the gears{Enter}");
+    expect(prompts).toEqual([]);
+    expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((box as HTMLTextAreaElement).value).toBe("fix the gears");
+    finish();
+    await screen.findByText("stopped");
+  });
+
   it("says why GitHub could not be asked, and still lists local repositories", async () => {
     const user = userEvent.setup();
     setup();

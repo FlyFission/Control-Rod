@@ -222,7 +222,7 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
   }
 
   function submit() {
-    if (scramLock.locked || sending.current || !repo) return;
+    if (scramLock.locked || sending.current || cloning || !repo) return;
     const texts = many ?? (text.trim() ? [text.trim()] : []);
     void run(texts, repo);
   }
@@ -292,7 +292,7 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
   const locked = scramLock.locked;
   const noRepo = !repo;
   const rows = Math.min(6, Math.max(1, text.split("\n").length));
-  const canSend = !locked && !busy && !noRepo && (many !== null || text.trim().length > 0);
+  const canSend = !locked && !busy && !cloning && !noRepo && (many !== null || text.trim().length > 0);
 
   return (
     <div ref={bar} className="bd-prompt" role="group" aria-label="Start a task">

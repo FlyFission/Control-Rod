@@ -168,7 +168,7 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
                 {tone.word ? <span className="bd-word">{tone.word}: </span> : null}
               </span>
             )}
-            <span>{next.text}</span>
+            <span>{next.since && spin ? next.text.trimEnd() : next.text}</span>
             {next.since && spin && (
               <>
                 <span aria-hidden="true">, </span>

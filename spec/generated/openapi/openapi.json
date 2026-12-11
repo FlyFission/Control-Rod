@@ -14918,8 +14918,7 @@
           "run_id",
           "disposition",
           "reviewed_by",
-          "reason",
-          "assertion"
+          "reason"
         ],
         "properties": {
           "id": {
@@ -14956,7 +14955,8 @@
             "minLength": 1
           },
           "assertion": {
-            "$ref": "#/components/schemas/ControlRod.Records.PasskeyAssertion"
+            "$ref": "#/components/schemas/ControlRod.Records.PasskeyAssertion",
+            "description": "The reviewer's passkey. Absent only while passkeys are deferred, where the owner's press stands in."
           }
         },
         "description": "A person's signed review of one run SCRAM stopped, whose output was quarantined. (A)"
@@ -15633,8 +15633,7 @@
           "scram_id",
           "scope",
           "released_by",
-          "reason",
-          "assertion"
+          "reason"
         ],
         "properties": {
           "id": {
@@ -15665,10 +15664,11 @@
             "minLength": 1
           },
           "assertion": {
-            "$ref": "#/components/schemas/ControlRod.Records.PasskeyAssertion"
+            "$ref": "#/components/schemas/ControlRod.Records.PasskeyAssertion",
+            "description": "The restarter's passkey. Absent only while passkeys are deferred (CONTROLROD_PASSKEYS not on),\nwhere the signed-in owner's press stands in, as it does for every administrative command."
           }
         },
-        "description": "A staged restart after SCRAM (specification 22a): directly signed, with a reason, for one package,\none discipline, or everything the SCRAM stopped. Refused while anything in its scope has an\nunknown outcome or unreviewed quarantine. (A)"
+        "description": "A staged restart after SCRAM (specification 22a): signed (or pressed while passkeys are deferred),\nwith a reason, for one package,\none discipline, or everything the SCRAM stopped. Refused while anything in its scope has an\nunknown outcome or unreviewed quarantine. (A)"
       },
       "ControlRod.Records.ScramRestartScope": {
         "type": "string",

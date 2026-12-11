@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { CardError } from "./cards.mjs";
 
 const SK_TYPES = ["sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"];
@@ -28,8 +28,14 @@ export function isSecurityKeyLine(line) {
  * The public key to use: the one named, else the one remembered, else the only security key in
  * ~/.ssh. Throws a plain message saying what to do when there is none or more than one.
  */
+/** A path as the person typed it, made absolute from where they typed it (`pnpm cr` runs elsewhere; INIT_CWD says where). */
+export function absoluteKeyPath(p, cwd = process.env.INIT_CWD ?? process.cwd(), home = homedir()) {
+  const expanded = p === "~" ? home : p.startsWith("~/") || p.startsWith("~\\") ? join(home, p.slice(2)) : p;
+  return isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
+}
+
 export function pickPublicKey({ home, named, sshDir = join(homedir(), ".ssh") }) {
-  const chosen = named ?? (existsSync(keyChoiceFile(home)) ? readFileSync(keyChoiceFile(home), "utf8").trim() : "");
+  const chosen = named !== undefined ? absoluteKeyPath(named) : existsSync(keyChoiceFile(home)) ? readFileSync(keyChoiceFile(home), "utf8").trim() : "";
   if (chosen) {
     const pub = chosen.endsWith(".pub") ? chosen : `${chosen}.pub`;
     if (!existsSync(pub)) throw new CardError(`No public key at ${pub}.`);

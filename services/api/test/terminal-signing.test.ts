@@ -127,12 +127,43 @@ describe("signing a step from the terminal", () => {
     expect(d.json().code).toBe("passkey-bad-signature");
   });
 
+  it("lists only prompts a page is waiting on", async () => {
+    const abandoned = await releasePrompt("WP-T3");
+    const listed = (await get(cli, "/auth/cli/sign-requests")).json() as { requests: { challenge: string }[] };
+    expect(listed.requests.map((r) => r.challenge)).not.toContain(abandoned.challenge);
+    await get({ cookie: ben }, `/auth/terminal-signatures/${abandoned.challenge}`);
+    const now = (await get(cli, "/auth/cli/sign-requests")).json() as { requests: { challenge: string }[] };
+    expect(now.requests.map((r) => r.challenge)).toContain(abandoned.challenge);
+  });
+
   it("the terminal cannot answer a sign-in prompt, and the browser cannot hand in a signature", async () => {
-    const login = (await post({ origin: ORIGIN }, "/auth/login/options")).json().options as { challenge: string };
+    const login = (await post({ origin: ORIGIN }, "/auth/login/options")).json().options as { challenge: string; controlrod: { terminal_key: boolean } };
+    // Signing in offers no terminal key, and a terminal answer to it is refused by the server itself.
+    expect(login.controlrod.terminal_key).toBe(false);
     const r = await post(cli, "/auth/cli/sign", { challenge: login.challenge, signature: key.sign(login.challenge) });
     expect(r.statusCode).toBe(404);
+    const credentialId = (await get(cli, "/auth/cli/ssh-keys")).json().keys[0].credential_id;
+    const direct = await post({ origin: ORIGIN }, "/auth/login/verify", sshAssertion(credentialId, login.challenge, key.sign(login.challenge, { counter: 900 })));
+    expect(direct.statusCode).toBe(401);
+    expect(direct.json().code).toBe("passkey-bad-signature");
+    expect(direct.cookies.find((c) => c.name === "cr_session")).toBeUndefined();
     const options = await releasePrompt("WP-T3");
     expect((await post(browser(), "/auth/cli/sign", { challenge: options.challenge, signature: key.sign(options.challenge) })).statusCode).toBe(401);
+  });
+});
+
+describe("revoking a security key", () => {
+  it("revokes it like a passkey, and the same key cannot be added again", async () => {
+    const credentialId = (await get(cli, "/auth/cli/ssh-keys")).json().keys[0].credential_id as string;
+    const payload = { credential_id: credentialId, reason: "lost" };
+    const o = await post(browser(), "/admin/commands/credential.revoke/options", { payload });
+    expect(o.statusCode, o.body).toBe(200);
+    const r = await post(browser(), "/admin/commands/credential.revoke", { payload, assertion: benKey.assert(o.json().options) });
+    expect(r.statusCode, r.body).toBe(200);
+    expect((await get(cli, "/auth/cli/ssh-keys")).json().keys[0].revoked).toBe(true);
+    const again = await addKey(key);
+    expect(again.statusCode).toBe(409);
+    expect(again.json().code).toBe("key-revoked");
   });
 });
 

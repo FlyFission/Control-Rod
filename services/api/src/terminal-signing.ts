@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   type AuthConfig,
+  NOT_FROM_TERMINAL,
   SSH_CREDENTIAL_PREFIX,
   isCli,
   issueChallenge,
@@ -31,16 +32,22 @@ import { recordRegistration } from "./tenancy.js";
  * holds nothing the check trusts.
  */
 
+/** One of NOT_FROM_TERMINAL (auth.ts): a new key's proof answers only its own prompt. */
 const ADD_PURPOSE = "ssh-key-add";
-/** Prompts a terminal signature never answers: signing in and registering stay with the browser. */
-const NOT_FROM_TERMINAL = new Set(["login", "register", ADD_PURPOSE]);
 
 type Answer = { user: string; assertion: ReturnType<typeof sshAssertion>; expires: number };
 const answers = new Map<string, Answer>();
 const ANSWER_MS = 5 * 60_000;
+/**
+ * Prompts a page is waiting on right now: it asks every second, so one not asked about for this long
+ * was given up (passkey answered, Stop waiting, page closed) and `controlrod sign` does not offer it.
+ */
+const watched = new Map<string, number>();
+const WATCHED_MS = 15_000;
 
 function sweep(now = Date.now()) {
   for (const [k, v] of answers) if (v.expires <= now) answers.delete(k);
+  for (const [k, at] of watched) if (now - at > WATCHED_MS) watched.delete(k);
 }
 
 const SSH_FAILURE_WORDS: Record<string, string> = {
@@ -56,7 +63,10 @@ const SSH_FAILURE_WORDS: Record<string, string> = {
 /** What a prompt asks for, in a few words, for `controlrod sign` to show before the key is touched. */
 async function describe(db: Db, purpose: string, data: Record<string, unknown>): Promise<string> {
   if (purpose === "decision") {
-    const r = await db.query<{ title: string | null }>("select body->>'title' as title from packages where id = $1", [String(data.package_id ?? "")]);
+    // The revision being signed, else the latest: a card's title can change between revisions.
+    const r = await db.query<{ title: string | null }>(
+      "select body->>'title' as title from packages where id = $1 order by (revision = $2) desc, revision desc limit 1",
+      [String(data.package_id ?? ""), Number(data.revision ?? -1)]);
     const title = r.rows[0]?.title ?? String(data.package_id ?? "a card");
     return `${String(data.kind ?? "decide")} "${title}" (revision ${String(data.revision ?? "?")})`;
   }
@@ -114,8 +124,13 @@ export function registerTerminalSigning(app: FastifyInstance, db: Db, auth: Auth
     const id = `${SSH_CREDENTIAL_PREFIX}${key.fingerprint}`;
     await command(db, "auth.register-credential", async (c) => {
       await c.query("select pg_advisory_xact_lock(hashtext('controlrod-admin:' || coalesce((select org_id from members where user_name = $1), 'org_local')))", [owner]);
-      if ((await c.query("select 1 from credentials where id = $1", [id])).rowCount)
+      if ((await c.query("select 1 from credentials where id = $1", [id])).rowCount) {
+        const revoked = await c.query("select 1 from authenticator_credentials where credential_id = $1 and (body->>'revoked')::boolean is true limit 1", [id]);
+        if (revoked.rowCount)
+          throw new Refusal(409, "key-revoked",
+            "This SSH key was revoked, so it cannot be added again. Make a new one on your security key with: ssh-keygen -t ed25519-sk -O verify-required -f ~/.ssh/id_ed25519_sk_new, then add that");
         throw new Refusal(409, "key-already-added", "This security key is already added");
+      }
       await c.query("insert into credentials (id, user_name, public_key, counter, transports) values ($1, $2, $3, $4, $5)",
         [id, owner, key.blob, checked.counter, ["usb"]]);
       // No attestation: a terminal key never meets the hardware key floor that Safety and Material work needs.
@@ -139,7 +154,9 @@ export function registerTerminalSigning(app: FastifyInstance, db: Db, auth: Auth
   /** `controlrod sign`: the steps waiting for the owner's signature, each said in a few words. */
   app.get("/auth/cli/sign-requests", async (req) => {
     const owner = await ownerOrRefuse(db, auth, req);
-    const open = (await openChallengesFor(db, owner)).filter((c) => !NOT_FROM_TERMINAL.has(c.purpose));
+    sweep();
+    // Only prompts a page is waiting on now: an abandoned one would be signed for nothing.
+    const open = (await openChallengesFor(db, owner)).filter((c) => !NOT_FROM_TERMINAL.has(c.purpose) && watched.has(c.challenge));
     return {
       namespace: SSHSIG_NAMESPACE,
       requests: await Promise.all(open.map(async (c) => ({
@@ -174,7 +191,11 @@ export function registerTerminalSigning(app: FastifyInstance, db: Db, auth: Auth
     if (!user) throw new Refusal(401, "signed-out", "Sign in first");
     sweep();
     const a = answers.get(req.params.challenge);
-    if (!a || a.user !== user) return reply.code(204).send();
+    if (!a || a.user !== user) {
+      watched.set(req.params.challenge, Date.now());
+      return reply.code(204).send();
+    }
+    watched.delete(req.params.challenge);
     answers.delete(req.params.challenge);
     return { assertion: a.assertion };
   });

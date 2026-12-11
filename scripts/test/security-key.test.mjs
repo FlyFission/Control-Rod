@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { CardError } from "../lib/cards.mjs";
-import { addKey, keyChoiceFile, pickPublicKey, privatePathOf, signWaiting, sshKeygenSign } from "../lib/security-key.mjs";
+import { absoluteKeyPath, addKey, keyChoiceFile, pickPublicKey, privatePathOf, signWaiting, sshKeygenSign } from "../lib/security-key.mjs";
 
 const SK = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t me@laptop";
 const dirs = () => ({ home: mkdtempSync(join(tmpdir(), "cr-home-")), sshDir: mkdtempSync(join(tmpdir(), "cr-ssh-")) });
@@ -90,4 +90,10 @@ test("ssh-keygen is run with Control Rod's namespace and the private key handle"
   assert.deepEqual(runs, [{ cmd: "ssh-keygen", args: ["-Y", "sign", "-n", "controlrod-decision-v1", "-f", "/k/id_ed25519_sk"], input: "chal" }]);
   assert.throws(() => sshKeygenSign("/k/a.pub", "n", "m", () => ({ error: new Error("ENOENT") })), /ssh-keygen was not found/);
   assert.throws(() => sshKeygenSign("/k/a.pub", "n", "m", () => ({ status: 1, stdout: "" })), /did not sign/);
+});
+
+test("a key named by a relative or ~ path is remembered as an absolute path", () => {
+  assert.equal(absoluteKeyPath("id_ed25519_sk.pub", "/home/me/.ssh", "/home/me"), "/home/me/.ssh/id_ed25519_sk.pub");
+  assert.equal(absoluteKeyPath("~/.ssh/k.pub", "/tmp", "/home/me"), "/home/me/.ssh/k.pub");
+  assert.equal(absoluteKeyPath("/abs/k.pub", "/tmp", "/home/me"), "/abs/k.pub");
 });

@@ -72,6 +72,7 @@ export const REASONS: Record<string, Reason> = {
   "step-up-failed": r("That signature did not come from a passkey on your account.", "Sign with one of your own registered passkeys."),
   "signature-required": r("This command needs your passkey, and no passkey signature came with it.", "Sign it with your passkey. If you have none yet, run controlrod passkey add in a terminal on this Mac."),
   "not-a-security-key": r("That key is not a hardware security key, so it cannot sign here.", "Make one on your security key with ssh-keygen -t ed25519-sk -O verify-required, then run controlrod key add."),
+  "key-revoked": r("This SSH key was revoked, so it cannot be added again.", "Make a new SSH key on your security key with ssh-keygen -t ed25519-sk -O verify-required, then run controlrod key add with it."),
   "key-already-added": r("This security key is already added.", "Nothing to do. Run controlrod sign when a step asks for your signature."),
   "key-no-pin": r("Your security key signed without its PIN.", "Set a PIN on the key and make the SSH key with ssh-keygen -t ed25519-sk -O verify-required, then add it again."),
   "key-no-touch": r("The security key was not touched, so it did not sign.", "Run the command again and touch the key when it blinks."),

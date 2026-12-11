@@ -247,9 +247,11 @@ export async function assertionOptions(
 ) {
   const allowed = await allowCredentials(db);
   const held = await signingKeysOf(db, issuedTo);
+  // A terminal key answers only a prompt issued to one person, and never signing in or registering.
+  const terminalKey = held.terminalKey && issuedTo !== undefined && !NOT_FROM_TERMINAL.has(purpose);
   // Nothing to sign with: say so now, instead of opening a passkey prompt that can never finish.
-  // A security key added from the terminal counts: it signs through `controlrod sign`.
-  if (!held.passkey && !held.terminalKey) throw new Refusal(409, "no-passkey", NO_PASSKEY);
+  // A security key added from the terminal counts where it can answer: it signs through `controlrod sign`.
+  if (!held.passkey && !terminalKey) throw new Refusal(409, "no-passkey", NO_PASSKEY);
   const options = await generateAuthenticationOptions({
     rpID: cfg.rpID,
     allowCredentials: allowed,
@@ -259,7 +261,7 @@ export async function assertionOptions(
   await storeChallenge(db, options.challenge, purpose, data, issuedTo);
   // Tells the page which ways to sign this person has: the browser's passkey window, and a security
   // key through `controlrod sign` in a terminal (the page strips this before the browser sees it).
-  return { ...options, controlrod: { passkey: held.passkey, terminal_key: held.terminalKey } };
+  return { ...options, controlrod: { passkey: held.passkey, terminal_key: terminalKey } };
 }
 
 /** Whether a person (or, with no one named, anyone here) holds a usable passkey and a usable terminal security key. */
@@ -272,6 +274,12 @@ async function signingKeysOf(db: Db, user: string | undefined): Promise<{ passke
     [user ?? null]);
   return { passkey: Boolean(r.rows[0]?.passkey), terminalKey: Boolean(r.rows[0]?.terminal_key) };
 }
+
+/**
+ * Prompts a terminal security key never answers: signing in and registering stay with the browser
+ * (a session comes from a passkey or `controlrod open`), and adding a key is its own proof.
+ */
+export const NOT_FROM_TERMINAL: ReadonlySet<string> = new Set(["login", "register", "ssh-key-add"]);
 
 /** Security keys added from the terminal are credentials whose id is "ssh:" and the key's SHA256 fingerprint. */
 export const SSH_CREDENTIAL_PREFIX = "ssh:";
@@ -406,6 +414,8 @@ const SSH_FAILURE: Record<SshsigFailure, AssertionFailure> = {
  * the signature must cover this challenge with touch and PIN, and the use counter only moves forward.
  */
 async function checkSshAssertion(db: Db, purpose: string, challenge: string, body: AuthenticationResponseJSON): Promise<AssertionCheck> {
+  // Refused before the challenge is taken, so a stray terminal answer cannot use up a sign-in prompt.
+  if (NOT_FROM_TERMINAL.has(purpose)) return { ok: false, reason: "bad-signature" };
   const taken = await takeChallengeFor(db, challenge, purpose);
   if (taken === null) return { ok: false, reason: "expired" };
   const { data, issuedTo } = taken;

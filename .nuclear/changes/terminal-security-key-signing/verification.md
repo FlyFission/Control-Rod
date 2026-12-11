@@ -1,7 +1,8 @@
 # Verification: Sign with a security key from the terminal
 
-- E-01: services/api vitest: sshsig.test.ts (8) and terminal-signing.test.ts (8) pass; authority, terminal-link, first-run-no-passkey, factory-light, admin, seals, passkeys-off, practice-no-passkey, signing-policy and default-signing-policy tests pass unchanged (174 passed); `tsc --noEmit` clean. apps/web typecheck and terminalSigning.test.ts (7) pass. scripts/test/security-key.test.mjs (4) passes. `pnpm spec` adds 5 paths and 6 schemas and changes none.
+- E-01: services/api vitest: sshsig.test.ts (8) and terminal-signing.test.ts (10) pass; authority, terminal-link, first-run-no-passkey, factory-light, admin, seals, passkeys-off, practice-no-passkey, signing-policy and default-signing-policy tests pass unchanged (174 passed); `tsc --noEmit` clean. apps/web typecheck and terminalSigning.test.ts (8) pass. scripts/test/security-key.test.mjs (5) passes. `pnpm spec` adds 5 paths and 6 schemas and changes none.
 - E-02: test signatures (ed25519-sk and ecdsa-sk, sha512 and sha256) accepted by OpenSSH 9.6p1 `ssh-keygen -Y verify`; a changed message is refused by it.
+- E-04: an independent review (Claude code-review at high, a fresh reviewer; Codex review was out of quota) found 3 issues and 4 small ones, all fixed with tests: a sign-in prompt offered and accepted a terminal key; a relative key path broke later signing; abandoned prompts were offered to `controlrod sign`; plus the passkey error kept, a revoked key explained, the signed revision's title.
 - E-03: live proof is the owner adding a real security key with `controlrod key add` and signing a step with `controlrod sign`.
 
 ## Evidence custody and coupling

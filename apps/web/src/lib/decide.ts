@@ -135,6 +135,8 @@ export function eitherSignature(
   if (!passkey) return terminal;
   return new Promise((resolve, reject) => {
     let settled = false;
+    // Kept so its plain words (a stuck passkey window, say) reach the person if the terminal never signs.
+    let passkeyError: unknown;
     passkey().then(
       (a) => {
         if (settled) return;
@@ -142,8 +144,9 @@ export function eitherSignature(
         stopTerminal.abort();
         resolve(a);
       },
-      () => {
+      (e: unknown) => {
         // The passkey window closed without an answer: the terminal may still sign.
+        passkeyError = e;
       },
     );
     terminal.then(
@@ -165,7 +168,7 @@ export function eitherSignature(
         } catch {
           // As above.
         }
-        reject(e);
+        reject(passkeyError ?? e);
       },
     );
   });

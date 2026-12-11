@@ -63,6 +63,15 @@ describe("passkey or terminal, whichever answers first", () => {
     await expect(p).resolves.toEqual(answer);
   });
 
+  it("when neither answers, says why the passkey window failed", async () => {
+    const stuck = new Error("Your browser's passkey window did not answer in time");
+    const p = eitherSignature("c", async () => Promise.reject(stuck), (async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      throw new Error("Stopped waiting");
+    }) as never, () => {});
+    await expect(p).rejects.toBe(stuck);
+  });
+
   it("with no passkey here (the desktop window), waits for the terminal alone", async () => {
     const wait = vi.fn(async (_c: string, o: { passkey: boolean }) => ({ passkey: o.passkey }));
     await expect(eitherSignature("c", null, wait as never)).resolves.toEqual({ passkey: false });

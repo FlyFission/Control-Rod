@@ -16,6 +16,7 @@ import { ensureApiDist, newer } from "./lib/api-dist.mjs";
 import { checkMachine, machine } from "./lib/doctor.mjs";
 import { commandPath, link, ownerOf, refresh, unlink } from "./lib/link.mjs";
 import { stopLeftoverDatabase } from "./lib/leftover-db.mjs";
+import { daemonRestarts } from "./lib/daemon-restarts.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -540,20 +541,36 @@ async function start() {
   // (ELECTRON_RUN_AS_NODE=1). The daemon and the agent CLIs it starts must not inherit that: an
   // Electron-based agent CLI would start as plain Node instead of itself.
   delete daemonEnv.ELECTRON_RUN_AS_NODE;
-  daemon = spawn(daemonBin, ["daemon", "--parallel", process.env.CONTROLROD_PARALLEL ?? "3"], {
-    env: daemonEnv,
-    stdio: "inherit",
-  });
-  daemon.on("error", (err) => {
-    daemonExited = true;
-    console.error(`\nThe run daemon could not start (${err.message}); runs will wait until it is restarted.`);
-  });
-  daemon.on("exit", (code, signal) => {
-    daemonExited = true;
-    if (!stopping) {
-      console.error(`\nThe run daemon exited (code=${code ?? signal}); runs will wait until it is restarted.`);
-    }
-  });
+  // A daemon that dies on its own (a crash, kill -9, the OOM killer) is started again, so queued
+  // runs do not wait for a person to notice; on start it reports what its earlier self left (its
+  // spawn receipts). One that keeps dying is left stopped after DAEMON_RESTARTS tries in a row.
+  const restarts = daemonRestarts();
+  const startDaemon = () => {
+    daemonExited = false;
+    daemon = spawn(daemonBin, ["daemon", "--parallel", process.env.CONTROLROD_PARALLEL ?? "3"], {
+      env: daemonEnv,
+      stdio: "inherit",
+    });
+    const startedAt = performance.now();
+    daemon.on("error", (err) => {
+      daemonExited = true;
+      console.error(`\nThe run daemon could not start (${err.message}); runs will wait until it is restarted.`);
+    });
+    daemon.on("exit", (code, signal) => {
+      daemonExited = true;
+      if (stopping || apiExited) return;
+      const wait = restarts.next(performance.now() - startedAt);
+      if (wait === null) {
+        console.error(`\nThe run daemon exited (code=${code ?? signal}) and keeps exiting, so it was not started again; runs wait until \`${me} restart\`.`);
+        return;
+      }
+      console.error(`\nThe run daemon exited (code=${code ?? signal}); starting it again in ${Math.round(wait / 1000)} s.`);
+      setTimeout(() => {
+        if (!stopping && !apiExited) startDaemon();
+      }, wait).unref();
+    });
+  };
+  startDaemon();
   const how = process.env.CONTROLROD_LAUNCH_MODE === "background" ? `\`${me} stop\` stops everything` : "Ctrl+C stops everything";
   console.log(`\nControl Rod: open ${env.CONTROLROD_ORIGIN ?? `http://localhost:${port}`} (${how})\n`);
   if (!cli && ownerOf(commandPath()) === "none") {

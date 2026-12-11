@@ -108,7 +108,7 @@ func checkerNestCheck(args []string) int {
 	if len(label) == 0 {
 		label, _ = os.ReadFile("/proc/self/attr/current")
 	}
-	out, _ := json.Marshal(map[string]any{"outer": outer, "private_copy": usedCopy, "apparmor": strings.TrimSpace(string(label)), "output": output, "ok": err == nil, "error": errString(err)})
+	out, _ := json.Marshal(map[string]any{"outer": outer, "private_copy": usedCopy, "apparmor": strings.TrimSpace(strings.TrimRight(string(label), "\x00\n")), "output": output, "ok": err == nil, "error": errString(err)})
 	fmt.Println(string(out))
 	if err != nil {
 		return 1

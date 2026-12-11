@@ -49,6 +49,8 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
   const [term, setTerm] = useState<CardTerminalView | null>(null);
   const [state, setState] = useState<"opening" | "live" | "ended" | "failed">("opening");
   const [note, setNote] = useState<string>("");
+  // Control Rod's restart ended this shell (the socket's `stopped`, never its `exit`): the restart notice shows.
+  const [restarted, setRestarted] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [size, setSize] = useState<{ cols: number; rows: number } | null>(null);
   const [last, setLast] = useState<{ text: string; at: number } | null>(null);
@@ -199,6 +201,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
     let stopTimers: () => void = () => undefined;
     setState("opening");
     setNote("");
+    setRestarted(false);
     setSearching(false);
     endedByYou.current = false;
     void (async () => {
@@ -352,7 +355,8 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
         lost: () => setState((s) => (s === "live" ? "failed" : s)),
         stopped: () => {
           setState("ended");
-          setNote(STOPPED);
+          setNote("");
+          setRestarted(true);
         },
       });
       // The whole logical line through a row: a long command wraps over several rows, above and below.
@@ -666,7 +670,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
                 End terminal
               </button>
             </Menu>
-          ) : state === "ended" ? (
+          ) : state === "ended" && !restarted ? (
             <button type="button" className="btn small" onClick={() => setAttempt((n) => n + 1)}>
               Start again
             </button>
@@ -704,6 +708,15 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
       {note && inShell && (
         <p className="small muted card-terminal-note" role="status">
           {note}
+        </p>
+      )}
+      {restarted && (
+        // In Run as well as Shell: the restart ended the shell whichever view was showing.
+        <p className="small muted card-terminal-note ct-restarted" role="status">
+          {STOPPED}
+          <button type="button" className="btn small" onClick={() => setAttempt((n) => n + 1)}>
+            Start again
+          </button>
         </p>
       )}
       <div className="ct-screen-wrap">

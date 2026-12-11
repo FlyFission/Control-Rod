@@ -25,6 +25,16 @@ const open = async () => {
 };
 afterEach(() => window.localStorage.clear());
 
+describe("the drawer for a card with no runs of its own", () => {
+  it("does not say 'None yet' about the agent runs, since intake already ran", async () => {
+    serve({ ...inconclusiveView(), runs: [] });
+    await open();
+    const row = await screen.findByRole("button", { name: /^.?\s*Agent runs/ });
+    expect(row.textContent).toContain("Starts after release");
+    expect(row.textContent).not.toContain("None yet");
+  });
+});
+
 describe("the drawer while the check is inconclusive", () => {
   const choices = ["accept-with-findings", "return", "reject"];
 

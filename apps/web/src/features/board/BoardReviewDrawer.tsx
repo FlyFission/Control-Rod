@@ -589,7 +589,7 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
       {row(
         "runs",
         "Agent runs",
-        runs.length === 0 ? "None yet" : `${runs.length} ${runs.length === 1 ? "run" : "runs"}`,
+        runs.length === 0 ? "Starts after release" : `${runs.length} ${runs.length === 1 ? "run" : "runs"}`,
         runs.length > 0 ? (
           <>
             {latest && (latest.status === "running" || latest.status === "queued") && <AgentPanel packageId={pkg.id} showStop={false} />}
@@ -598,7 +598,7 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
             ))}
           </>
         ) : (
-          <p className="small muted">No agent runs recorded yet.</p>
+          <p className="small muted">The agent that wrote this draft already ran, during intake. Runs on this card start after you release it.</p>
         ),
       )}
       {row(

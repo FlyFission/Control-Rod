@@ -6,7 +6,7 @@ Release decision: **waiting for the owner's yes.**
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
-| Merge this PR (daemon/internal/runner/, tests/redteam/) (sole-maintainer sign-off) | pending | pending | pending | pending | Recorded by the agent; not the maintainer's signature or initials |
+| Merge this PR (daemon/internal/runner/, tests/redteam/) (sole-maintainer sign-off) | Project chat updates listing the pull requests in flight that day, PR 457 among them, with an open card: "Merge PR 457 (new-package and hidden-text notes) when green?" | "Keep pushing these and expediting these. You have my merge permission on all of them." | 2026-12-11 11:04 America/New_York (2026-12-11 16:04 UTC) | Ben's message in the project chat, passed to this PR's thread | Recorded by the agent; not the maintainer's signature or initials | Recorded by the agent; not the maintainer's signature or initials |
 
 - Rollback: revert; runs lose the two lines and fields, the AIBOM loses instruction_files, and the overrides go.
 - Monitoring: the run log on the owner's Mac the next time an agent adds a package.

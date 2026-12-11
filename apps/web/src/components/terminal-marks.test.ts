@@ -68,6 +68,17 @@ describe("command marks", () => {
     expect(out).not.toContain("row 0\n");
   });
 
+  it("starts over after a reconnection resets the screen, keeping the last output and ignoring an end it never saw begin", async () => {
+    const { xterm, marks, done } = setup();
+    await write(xterm, command("echo hi", "hi\r\n", 0) + `${A}$ sleep 9\r\n${C}`);
+    xterm.reset();
+    marks.reset();
+    await write(xterm, "old screen\r\nmore\r\n" + D(0) + `${A}$ `);
+    expect(done).toHaveLength(1);
+    expect(marks.lastOutput()).toBe("hi");
+    expect(marks.commands).toHaveLength(1);
+  });
+
   it("jumps from prompt to prompt, and past the last one to the bottom", async () => {
     const { xterm, marks } = setup();
     let all = "";

@@ -294,7 +294,10 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
       // Each connection starts with a snapshot of the whole screen, so a reconnection starts from a clean screen.
       socket = connectTerminal(opened.id, {
         open: (again) => {
-          if (again) xterm.reset();
+          if (again) {
+            xterm.reset();
+            marksRef.current?.reset();
+          }
           setState((s) => (s === "failed" ? "live" : s));
         },
         output: (bytes) => xterm.write(bytes),

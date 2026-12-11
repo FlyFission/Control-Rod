@@ -30,6 +30,8 @@ export const MAX_COMMANDS = 500;
 
 export class CommandMarks implements IDisposable {
   readonly commands: Command[] = [];
+  /** What the last finished command printed, read when it ended. */
+  private lastText: string | null = null;
   private readonly osc: IDisposable;
 
   constructor(
@@ -72,6 +74,7 @@ export class CommandMarks implements IDisposable {
     if (kind === "D" && current.output && !current.end) {
       current.end = this.xterm.registerMarker(0);
       current.text = this.read(current.output.line, this.xterm.buffer.active.cursorX);
+      this.lastText = current.text;
       const n = code !== undefined && /^-?\d+$/.test(code) ? Number(code) : null;
       current.exit = n;
       current.endedAt = this.now();
@@ -112,8 +115,16 @@ export class CommandMarks implements IDisposable {
 
   /** What the last finished command printed, wrapped rows joined, or null when there is none. */
   lastOutput(): string | null {
-    const done = [...this.commands].reverse().find((c) => c.text !== undefined);
-    return done?.text ?? null;
+    return this.lastText;
+  }
+
+  /**
+   * Starts over after the screen was reset (a reconnection draws a fresh snapshot, with no marks): the
+   * old markers point at nothing now. The last command's output, already read, is kept.
+   */
+  reset(): void {
+    for (const c of this.commands) this.forget(c);
+    this.commands.length = 0;
   }
 
   /**

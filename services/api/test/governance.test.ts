@@ -334,7 +334,7 @@ describe("evaluateLiveMatrix", () => {
     const ovr02 = byId.get("CR-OVR-02")!;
     expect(ovr02.degraded).toBe(true);
     expect(ovr02.freshness).toBe("degraded");
-    expect(ovr02.status).toBe("gap");
+    expect(ovr02.status).toBe("partial");
 
     const log01 = byId.get("CR-LOG-01")!;
     expect(log01.observedCount).toBe(0);

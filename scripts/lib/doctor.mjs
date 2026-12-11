@@ -121,6 +121,8 @@ export function agentCliRows(d) {
     if (!d.which(cmd)) continue;
     rows.push(os === "darwin" ? `ok    ${cmd} (${name}): ${d.version(cmd) ?? "found"}` : `--    ${cmd} (${name}): found, but Control Rod runs it on macOS only (its sandbox is checked there alone)`);
   }
+  const opencode = d.which("opencode");
+  if (opencode) rows.push(`ok    opencode (OpenCode, open models): ${d.version("opencode") ?? "found"}`);
   return rows;
 }
 

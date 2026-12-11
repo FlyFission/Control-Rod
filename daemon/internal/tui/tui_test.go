@@ -400,7 +400,7 @@ func TestL4GovernanceMatrixAllNineFamilies36ControlsAndOversightGauge(t *testing
 		totProv += f.InheritedProvider
 		totYours += f.YoursOrganizational
 	}
-	if totEvid != 13 || totPart != 13 || totGap != 5 || totProv != 2 || totYours != 3 {
+	if totEvid != 13 || totPart != 16 || totGap != 2 || totProv != 2 || totYours != 3 {
 		t.Fatalf("CRGO 5-state totals mismatch: evid=%d part=%d gap=%d prov=%d yours=%d",
 			totEvid, totPart, totGap, totProv, totYours)
 	}

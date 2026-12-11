@@ -367,6 +367,45 @@ namespace WorkspaceProjects {
   @route("/archived") @get op archived(): ArchivedProjectEntry[] | Refused;
   /** Brings an archived project back, with its settings and cards. A press, like archive. */
   @route("/{id}/restore") @post op restore(@path id: string, @body body: SignedProjectArchive): RestoredProject | Refused;
+
+  /** Where a project's accepted work lands now, and what Put on GitHub would send. */
+  model WhereWorkLands {
+    /** folder: a plain folder; git: a local Git repository with no remote; github: on GitHub; other: sends to another server. */
+    kind: "folder" | "git" | "github" | "other";
+    name: string;
+    path: string;
+    /** The GitHub repository name Put on GitHub would make (folder and git). */
+    github_name?: string;
+    /** Cards still working in their own copies; Put on GitHub waits until there are none. */
+    open_cards?: int32;
+    /** Commits on the checked-out branch (git). */
+    commits?: int32;
+    /** owner/name (github). */
+    github?: string;
+    /** Why nothing is offered (other). */
+    detail?: string;
+  }
+  model PutOnGithubRequest {
+    /** Send one commit of today's files; the older history stays on this computer in controlrod/before-github. */
+    fresh?: boolean;
+    /** private unless public is asked for. */
+    visibility?: "private" | "public";
+  }
+  model PutOnGithubResult {
+    /** owner/name. */
+    github: string;
+    branch: string;
+    commit: string;
+    /** True when only today's files were sent (always for a plain folder). */
+    fresh: boolean;
+    url: string;
+  }
+  @route("/{id}/where-work-lands") @get op whereWorkLands(@path id: string): WhereWorkLands | Refused;
+  /**
+   * Makes a GitHub repository for the project's folder or local repository and sends its work there,
+   * keeping the project and its cards. Every commit sent is checked for passwords and keys first.
+   */
+  @route("/{id}/put-on-github") @post op putOnGithub(@path id: string, @body body: PutOnGithubRequest): PutOnGithubResult | Refused;
 }
 
 @route("/captures")

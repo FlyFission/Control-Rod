@@ -104,7 +104,7 @@ _cr_install() {
 }
 
 # Command marks: invisible OSC 133 marks around each command (the shell-integration marks many terminals
-# read): A where a prompt starts, C where the command's output starts (from PS0, bash 4.4 and newer),
+# read): A where a prompt starts, C where the command's output starts (from PS0, or a DEBUG trap before bash 4.4),
 # D;<exit code> where it ended. The card terminal uses them for each command's exit code and time,
 # jumping between commands, and copying the last command's output; it counts a command only once its C
 # arrived, so an empty Enter is not one. They go in whatever the prompt is, the person's own included,
@@ -113,10 +113,26 @@ _cr_mark_started=0
 
 _cr_mark() {
   local rc=$?
+  _cr_mark_armed=
   [ "$_cr_mark_started" = 1 ] && printf '\033]133;D;%s\007' "$rc"
   _cr_mark_started=1
   printf '\033]133;A\007'
   return $rc
+}
+
+# bash before 4.4 has no PS0 (macOS's own bash is 3.2): C comes from a DEBUG trap instead, once, before
+# the first command after a prompt. The last entry in PROMPT_COMMAND arms it and _cr_mark (the first)
+# disarms it, so the prompt's own commands never count as one. Used only when no DEBUG trap is set. A
+# command that is only a subshell, `( ... )`, fires no trap, so it is not counted.
+_cr_mark_armed=
+
+_cr_mark_arm() { _cr_mark_armed=1; }
+
+_cr_mark_preexec() {
+  [ -n "$_cr_mark_armed" ] || return 0
+  case $BASH_COMMAND in _cr_mark*) return 0 ;; esac
+  _cr_mark_armed=
+  printf '\033]133;C\007'
 }
 
 _cr_marks_install() {
@@ -129,5 +145,10 @@ _cr_marks_install() {
   else
     PROMPT_COMMAND="_cr_mark${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
   fi
-  PS0="${PS0-}"$'\033]133;C\007'
+  if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
+    PS0="${PS0-}"$'\033]133;C\007'
+  elif [ -z "$(trap -p DEBUG)" ]; then
+    PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND;}_cr_mark_arm"
+    trap '_cr_mark_preexec' DEBUG
+  fi
 }

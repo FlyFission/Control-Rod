@@ -96,6 +96,8 @@ Three choices differ from the design above, each simpler and checked by tests:
 
 Built: `services/api/src/repo-land.ts`, `folder-history.ts`, `folder-land.ts`, `work.ts` (`publishClaimed`, `undoLanded`), `repos.ts` (`bindCheckout`, `materializeFolder`), `prompt.ts` (folders listed with kind `folder`), web `PullRequestLine.tsx` (Committed / Applied / Undo / held words).
 
+Put on GitHub as built: the ⋯ menu item is "Put on GitHub…" (shown for projects not already named `owner/name`); open cards are the card copies under `.worktrees/<name>`; the push goes from a scratch repository that borrows the folder's objects, as pull requests do, so `gh repo create` never touches the folder; `origin` and the branch's upstream are set after the push succeeds.
+
 ## Guarantee, stated plainly
 
 A pull request still holds exactly the checked commit. A landing holds the checked commit too; when the folder moved on since the card started it is merged on top, the card says so, and a conflict changes nothing.

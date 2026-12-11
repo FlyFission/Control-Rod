@@ -23,7 +23,7 @@ describe("the command-line token", () => {
     const list = await h.app.inject({ method: "GET", url: "/captures", headers: cli });
     expect(list.statusCode, list.body).toBe(200);
     expect(list.json().some((c: { id: string }) => c.id === add.json().id)).toBe(true);
-    for (const url of ["/packages", "/workspace/projects"]) {
+    for (const url of ["/packages", "/workspace/projects", "/office"]) {
       expect((await h.app.inject({ method: "GET", url, headers: cli })).statusCode, url).toBe(200);
     }
   });

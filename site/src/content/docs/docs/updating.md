@@ -3,11 +3,11 @@ title: Updating
 description: How to get the newest Control Rod.
 ---
 
-## The Mac app
+## The desktop app
 
-Download the newest `.dmg` from the [releases page](https://github.com/FlyFission/Control-Rod/releases/latest) and drag it into Applications, replacing the old one. Your projects and history live in `~/.controlrod` and are kept.
+Download the newest installer from the [download page](../../download/) and install it over the old one. Your projects and history live in `~/.controlrod` and are kept.
 
-Automatic updates are planned.
+The app checks for a newer release once each time it opens, and **Check for Updates…** checks on demand. When one is out, a quiet notice offers the installer for your machine. Installing it is still your step. `CONTROLROD_UPDATE_CHECK=0` turns the check off.
 
 ## Running from source
 

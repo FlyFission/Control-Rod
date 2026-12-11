@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { environmentSecrets, maskLines } from "./secret-mask.js";
 import { passkeysOn } from "./passkeys.js";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { type MapTileSource, indexSender, parseMapTileUrl } from "./mapTile.js";
 import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
@@ -40,7 +40,7 @@ import {
 } from "./auth.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
-import { CardTerminals, cardFolder, requireGitLink, requireNoHiddenAgentConfig, shellEnv, terminalSize } from "./card-terminals.js";
+import { CardTerminals, cardFolder, repoKey, repoShellFolder, requireGitLink, requireNoHiddenAgentConfig, shellEnv, terminalSize, worktreeGitDir } from "./card-terminals.js";
 import websocket from "@fastify/websocket";
 import { serveTerminalSocket, socketOptions } from "./terminal-socket.js";
 import { terminalStatus } from "./terminal-status.js";
@@ -71,6 +71,7 @@ import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsage
 import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { firstPromptProject, listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
 import { cloneGithubRepo, githubRepoChoices } from "./github-clone.js";
+import { putOnGithub, whereWorkLands } from "./put-on-github.js";
 import { startCheckFix, startReviewFix } from "./fixup.js";
 import { removeCardWorktree } from "./tidy.js";
 import { importIssue, listIssues } from "./issues.js";
@@ -303,6 +304,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       done(Object.assign(new Error("The request body is not valid UTF-8 text"), { statusCode: 400, refusalCode: "not-json" }));
       return;
     }
+    // A POST that says JSON but sends nothing is a request with no body, not a malformed one.
+    if (raw.trim() === "") {
+      done(null, undefined);
+      return;
+    }
     // Telemetry reports on /runner/claim carry non-integer measurements (float64 percentages, USD,
     // tok/s, ratios) from external tools like CodexBar and oMLX.
     if (req.url !== "/runner/claim") {
@@ -403,7 +409,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       return owner;
     }
     const user = await sessionUser(db, req);
-    if (!user) throw new Refusal(401, "signed-out", "Sign in with your passkey");
+    if (!user) throw new Refusal(401, "signed-out", passkeysOn() ? "Sign in with your passkey" : "Sign in to Control Rod: run controlrod open in a terminal");
     return user;
   };
   const packageUser = async (req: FastifyRequest, id: string) => {
@@ -693,6 +699,16 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const listed = (await listLocalRepos(db, caller.orgId)).find((r) => r.path === made.path);
     if (!listed) throw new Refusal(409, "repo-not-in-folders", `${made.name} is now in ${made.folder}, but it is not listed there. Check Repo folders in Setup.`);
     return listed;
+  });
+  /** Where a project's accepted work lands now: its folder, a local Git repository, or GitHub. */
+  app.get<{ Params: { id: string } }>("/workspace/projects/:id/where-work-lands", asPerson, async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return whereWorkLands(db, caller.orgId, req.params.id);
+  });
+  /** Makes a GitHub repository for a project's folder or local repository and sends its work there. */
+  app.post<{ Params: { id: string }; Body: Record<string, unknown> }>("/workspace/projects/:id/put-on-github", asPerson, async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return putOnGithub(db, caller.orgId, req.params.id, req.body ?? {});
   });
   /** One task in one repository: its project's card in its own worktree. A repo with no project gets one in the same request (a press); 409 only when the caller may not make projects. */
   app.post<{ Body: Record<string, unknown> }>("/prompt", { ...asPerson, bodyLimit: CAPTURE_BODY_LIMIT }, async (req, reply) => {
@@ -1232,13 +1248,16 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // Only a signed-in browser session opens one: these routes are not command-line routes, and the
   // daemon's token is refused by person(). Every terminal belongs to the person who opened it.
   app.addHook("onClose", async () => terminals.closeAll());
+  // A shell runs as the account Control Rod runs under, so only the person who set Control Rod up on
+  // this machine (the terminal owner, as for terminal sign-in) opens one. Another member would
+  // otherwise get that account's files, keys and sign-ins.
+  const requireTerminalOwner = async (user: string) => {
+    if ((await terminalOwner(db)) !== user) throw new Refusal(403, "card-terminal-owner-only", "Only the person who set up Control Rod on this computer can open a terminal, because it runs as their account.");
+  };
   app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown; prompt?: unknown; hidden?: unknown } | undefined }>("/packages/:id/terminal", async (req, reply) => {
     const user = await person(req);
     const caller = await callerFor(db, user);
-    // The shell runs as the account Control Rod runs under, so only the person who set Control Rod
-    // up on this machine (the terminal owner, as for terminal sign-in) opens one. Another member
-    // would otherwise get that account's files, keys and sign-ins.
-    if ((await terminalOwner(db)) !== user) throw new Refusal(403, "card-terminal-owner-only", "Only the person who set up Control Rod on this computer can open a card terminal, because it runs as their account.");
+    await requireTerminalOwner(user);
     const folder = await cardFolder(db, caller.orgId, req.params.id);
     await requireGitLink(db, req.params.id, folder);
     // A terminal already running there is only reattached; a new one waits until the person has seen
@@ -1274,12 +1293,38 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     reply.header("cache-control", "no-store");
     return readFolderFile(folder, req.query.path);
   });
-  /** The person's terminals, each with its card's title, for the Terminals page. */
+  /**
+   * A shell in one of the person's repositories, with no card: a repository directly inside a Repo folder
+   * (Setup), the same list the board's repository picker shows. Reused while it runs.
+   */
+  const listedRepos = async (orgId: string) => (await listLocalRepos(db, orgId)).map((r) => r.path);
+  app.post<{ Body: { path?: unknown; cols?: unknown; rows?: unknown; prompt?: unknown } | undefined }>("/repos/terminal", async (req, reply) => {
+    const user = await person(req);
+    await requireTerminalOwner(user);
+    const caller = await callerFor(db, user);
+    const folder = repoShellFolder(await listedRepos(caller.orgId), req.body?.path);
+    const size = terminalSize(req.body?.cols, req.body?.rows, { cols: 80, rows: 24 });
+    const sized = req.body?.cols !== undefined || req.body?.rows !== undefined;
+    return reply.code(201).send(terminals.open(user, repoKey(folder), folder, size, req.body?.prompt !== "off", sized));
+  });
+  /** The person's shell in a repository, if one runs there. */
+  app.get<{ Querystring: { path?: unknown } }>("/repos/terminal", async (req) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    const folder = repoShellFolder(await listedRepos(caller.orgId), req.query.path);
+    return { folder, terminal: terminals.find(user, repoKey(folder)) };
+  });
+  /** The person's terminals, each with its card's title (a repository shell: the repository's name), for the Terminals page. */
   app.get("/terminals", async (req) => {
     const user = await person(req);
     const caller = await callerFor(db, user);
-    const list = terminals.list(user);
-    if (list.length === 0) return [];
+    const all = terminals.list(user);
+    if (all.length === 0) return [];
+    // A repository shell whose repository is no longer listed (a Repo folder removed) is left out.
+    const repos = all.some((t) => t.kind === "repo") ? new Set(await listedRepos(caller.orgId)) : new Set<string>();
+    const shells = all.filter((t) => t.kind === "repo" && repos.has(t.folder)).map((t) => ({ ...t, title: basename(t.folder) }));
+    const list = all.filter((t) => t.kind === "card");
+    if (list.length === 0) return shells;
     const ids = [...new Set(list.map((t) => t.package_id))];
     const r = await db.query<{ id: string; title: string }>(
       `select distinct on (p.id) p.id, p.body->>'title' as title
@@ -1289,13 +1334,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     );
     const titles = new Map(r.rows.map((x) => [x.id, x.title]));
     // A card the person can no longer see (another organization) leaves its terminal out.
-    return list.filter((t) => titles.has(t.package_id)).map((t) => ({ ...t, title: titles.get(t.package_id)! }));
+    const cards = list.filter((t) => titles.has(t.package_id)).map((t) => ({ ...t, title: titles.get(t.package_id)! }));
+    return all.flatMap((t) => [...cards, ...shells].filter((x) => x.id === t.id));
   });
   app.get<{ Params: { id: string } }>("/terminals/:id", async (req) => terminals.view(await person(req), req.params.id));
   /** The status bar: branch and changes, the card's agent and model, and the one-press actions for this folder. */
   app.get<{ Params: { id: string } }>("/terminals/:id/status", async (req) => {
     const v = terminals.view(await person(req), req.params.id);
-    return terminalStatus(db, v.package_id, v.folder, shellEnv(process.env));
+    const repo = v.kind === "repo" ? { gitDir: worktreeGitDir(v.folder) } : undefined;
+    return terminalStatus(db, v.package_id, v.folder, shellEnv(process.env), repo, terminals.helperPid(await person(req), req.params.id));
   });
   app.delete<{ Params: { id: string } }>("/terminals/:id", async (req, reply) => {
     terminals.close(await person(req), req.params.id);

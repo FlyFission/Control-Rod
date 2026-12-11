@@ -88,13 +88,15 @@ function heldWithCopy(why: string, copy: string | null): FolderLandResult {
 }
 
 /** Lands the reviewed commit into the folder. The caller holds the folder lock and removes `scratch`. */
-export async function landIntoFolder(a: { root: string; name: string; bound: string; reviewed: string; title: string; scratch: string; card: string }): Promise<FolderLandResult> {
+export async function landIntoFolder(a: { root: string; name: string; bound: string; reviewed: string; title: string; scratch: string; card: string; earlier?: string | null }): Promise<FolderLandResult> {
   const history = historyRepo(a.root, a.name);
   const planted = await plantsSomething(history, a.root, a.bound, a.reviewed);
   if (planted) return { landed: false, detail: `The accepted work adds ${planted}, a link or a git repository, which a folder cannot take. Nothing was applied.` };
   const snap = await snapshotLocked(a.root, a.name);
-  const contains = await git(["merge-base", "--is-ancestor", a.reviewed, snap], { cwd: history, workspaceRoot: a.root }).then(() => true, () => false);
-  if (contains) return { landed: true, commit: a.reviewed, merged: false, already: true };
+  const holds = (c: string) => git(["merge-base", "--is-ancestor", c, snap], { cwd: history, workspaceRoot: a.root }).then(() => true, () => false);
+  if (await holds(a.reviewed)) return { landed: true, commit: a.reviewed, merged: false, already: true };
+  // The same work landed before commits carried trailers (repo-land.ts): a retry changes nothing.
+  if (a.earlier && (await holds(a.earlier))) return { landed: true, commit: a.earlier, merged: false, already: true };
   let target = a.reviewed;
   let merged = false;
   if (snap !== a.bound) {

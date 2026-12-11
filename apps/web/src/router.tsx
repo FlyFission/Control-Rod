@@ -34,6 +34,7 @@ const Setup = lazyRouteComponent(() => import("./pages/Setup.js"), "Setup");
 const Workflow = lazyRouteComponent(() => import("./pages/Workflow.js"), "Workflow");
 const Terminals = lazyRouteComponent(() => import("./pages/Terminals.js"), "Terminals");
 const TerminalPage = lazyRouteComponent(() => import("./pages/Terminals.js"), "TerminalPage");
+const RepoTerminalPage = lazyRouteComponent(() => import("./pages/Terminals.js"), "RepoTerminalPage");
 const CasePage = lazyRouteComponent(() => import("./features/case/CasePage.js"), "CasePage");
 const PlantPlace = lazyRouteComponent(() => import("./pages/OfficePlace.js").then((m) => ({ PlantPlace: () => <m.OfficePlace view="office" /> })), "PlantPlace");
 const FloorPlace = lazyRouteComponent(() => import("./pages/OfficePlace.js").then((m) => ({ FloorPlace: () => <m.OfficePlace view="floor" /> })), "FloorPlace");
@@ -64,7 +65,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
     return (
       <main className="signin">
         <p role="alert" className="error">
-          The control plane is not reachable. Start it with pnpm cr start, then reload.
+          Control Rod is not answering. Start it again with controlrod restart, then press Retry.
         </p>
         <button type="button" className="btn" onClick={() => void session.refetch()}>
           Retry
@@ -147,7 +148,18 @@ const terminalRoute = createRoute({
   },
 });
 
-const routeTree = rootRoute.addChildren([...routes, packageRoute, caseRoute, terminalRoute]);
+/** A repository's shell with no card, on a page of its own (opened from the Terminals page). */
+const repoTerminalRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/terminals/repo",
+  validateSearch: (search: Record<string, unknown>) => ({ path: typeof search["path"] === "string" ? search["path"] : "" }),
+  component: function RepoTerminalRoute() {
+    const { path } = repoTerminalRoute.useSearch();
+    return <RepoTerminalPage path={path} />;
+  },
+});
+
+const routeTree = rootRoute.addChildren([...routes, packageRoute, caseRoute, terminalRoute, repoTerminalRoute]);
 
 /**
  * A place's code arrives the first time it opens (the lazy chunks above). When that fetch fails, the

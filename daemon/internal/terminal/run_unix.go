@@ -58,6 +58,10 @@ func Run(cmd *exec.Cmd, cols, rows int, in io.Reader, out io.Writer, quit <-chan
 			// on it may no longer show as on it, and on macOS a session whose leader has ended may
 			// not be listed by its id.
 			sess.look()
+			// From here on, look by session and parentage only: once the terminal closes, the
+			// system may give its name to the next terminal opened (End, then Start again at
+			// once), and a look by name would take that new shell for one of this one's.
+			sess.dropTTY()
 			_ = syscall.Kill(-pid, syscall.SIGHUP)
 			_ = f.Close()
 			go func() {
@@ -173,11 +177,21 @@ type session struct {
 	known map[int]bool
 }
 
+// dropTTY stops look from listing by the terminal's name (see Run: the name is about to be freed).
+func (s *session) dropTTY() {
+	s.mu.Lock()
+	s.tty = ""
+	s.mu.Unlock()
+}
+
 // look lists the shell's session and its terminal now, and remembers every process it finds.
 func (s *session) look() []int {
 	found := pgrep("-s", strconv.Itoa(s.pid))
-	if s.tty != "" {
-		found = append(found, pgrep("-t", s.tty)...)
+	s.mu.Lock()
+	tty := s.tty
+	s.mu.Unlock()
+	if tty != "" {
+		found = append(found, pgrep("-t", tty)...)
 	}
 	// The shell's descendants too: listing by session or terminal is not reliable on every system,
 	// but parentage is, while the shell lives.

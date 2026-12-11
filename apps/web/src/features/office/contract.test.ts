@@ -111,7 +111,7 @@ describe("generated files", () => {
     // check runs here: it regenerates every world from the catalogue and the layout and compares.
     const repo = join(__dirname, "../../../../..");
     expect(() => execFileSync("python3", ["-I", join(repo, "tools/build_office_worlds.py"), "--check"], { cwd: repo, stdio: "pipe" })).not.toThrow();
-    // Regenerating fifteen worlds takes seconds on a busy runner (Windows CI ran past the default 5 s).
+    // It starts Python and redraws fifteen worlds: under a second here, over five on a Windows runner.
   }, 60_000);
 
   it("serves every theme's folder as exactly its manifest: each listed file, and nothing unlisted but its notice", () => {

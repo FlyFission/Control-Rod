@@ -616,7 +616,8 @@ export function isDaemon(cfg: AuthConfig, request: FastifyRequest): boolean {
 }
 
 /**
- * The routes the command-line token opens: list projects and cards, and add a card the way the
+ * The routes the command-line token opens: list projects and cards (with the office items that say
+ * where each card's check stands, as the board reads them), and add a card the way the
  * board's quick add does (find the workspace root, make the card's worktree, send the capture),
  * or put a prompt into a repo that already has a project (it never makes a project), and ask for a
  * one-time code that signs this Mac's browser in or lets it add a passkey (whoever runs the terminal
@@ -627,6 +628,7 @@ export function isDaemon(cfg: AuthConfig, request: FastifyRequest): boolean {
 export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /workspace/projects",
   "GET /packages",
+  "GET /office",
   "GET /captures",
   "POST /captures",
   "GET /repos",

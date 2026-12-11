@@ -34,6 +34,14 @@ export interface TerminalSocket {
   close(): void;
 }
 
+/** The most one paste may carry, as the server takes it (card-terminals.ts INPUT_MAX). */
+export const TYPE_MAX = 256 * 1024;
+
+/** Said when a paste is over TYPE_MAX: in the server's own words for the same refusal. */
+export const TOO_LARGE = "That paste is too large for the terminal. Paste it in parts.";
+
+const bytes = (s: string) => new TextEncoder().encode(s).length;
+
 /** Delays before each reconnection attempt. */
 export const RECONNECT_MS = [250, 500, 1000, 2000, 4000] as const;
 
@@ -98,6 +106,11 @@ export function connectTerminal(id: string, on: TerminalSocketEvents, make: (url
 
   return {
     type(data) {
+      // A frame over the server's limit closes the socket with nothing said, so a paste that large
+      // is refused here, in words, and never sent. (The frame may hold twice TYPE_MAX: escaping.)
+      if (data.length > TYPE_MAX / 4 && (bytes(data) > TYPE_MAX || bytes(JSON.stringify({ i: data })) > TYPE_MAX * 2)) {
+        return on.note(TOO_LARGE);
+      }
       if (ws?.readyState === WebSocket.OPEN) send({ i: data });
       else typed.push(data);
     },

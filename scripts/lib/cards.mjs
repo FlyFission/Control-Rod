@@ -131,6 +131,16 @@ export async function addCardHere(call, text, { project, repoTop, me = "controlr
   return `${added}\nThis card has no repo, so it gets no branch or pull request. ${fix}`;
 }
 
+/** A card's status in the board's words; a card in checking by its pre-check (apps/web/src/lib/board.ts). */
+export function cardStatus(pkg, office = []) {
+  if (pkg.status === "in-verification" && Array.isArray(office)) {
+    const mine = office.filter((o) => o.package_id === pkg.id && o.package_revision === pkg.revision);
+    if (mine.some((o) => o.kind === "dispute")) return "Needs you";
+    if (mine.some((o) => o.kind === "accept")) return "Ready to accept";
+  }
+  return STATUS[pkg.status] ?? pkg.status;
+}
+
 /** One line per card, newest first: column, id, title. Captures still waiting for intake come first. */
 export async function listCards(call, { project: wanted } = {}) {
   const projects = (await call("GET", "/workspace/projects")) ?? [];
@@ -144,9 +154,13 @@ export async function listCards(call, { project: wanted } = {}) {
     const words = String(c.text).replace(/\[[a-z-]+:[^\]]*\]/g, "").trim().split("\n")[0];
     lines.push(`${"New".padEnd(15)}  ${c.id}  ${words}`);
   }
+  // Where a card in checking stands, as the board reads it: an accept from the pre-check for this
+  // revision means it is ready to accept, a dispute means it waits for you (#444). An app too old to
+  // open the office to this token leaves every such card "Being checked", as before.
+  const office = packages.some((p) => p.status === "in-verification") ? ((await call("GET", "/office").catch(() => [])) ?? []) : [];
   for (const p of packages) {
     if (project && p.project !== project.id) continue;
-    lines.push(`${(STATUS[p.status] ?? p.status).padEnd(15)}  ${p.id}  ${p.title ?? ""}`);
+    lines.push(`${cardStatus(p, office).padEnd(15)}  ${p.id}  ${p.title ?? ""}`);
   }
   return lines;
 }

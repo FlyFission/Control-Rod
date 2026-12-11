@@ -788,12 +788,12 @@ func TestBashMarksEachCommandWithItsExitCode(t *testing.T) {
 			if rc != "" {
 				mustWrite(t, filepath.Join(home, ".bash_profile"), rc)
 			}
-			out := shellSession(t, bash, dir, home, true, nil, "true\nfalse\n(exit 7)\necho done", startupWait(1500*time.Millisecond))
-			// bash 3.2 has no PS0, so no C: the terminal then counts no commands, and nothing is wrong.
-			if !strings.Contains(strings.Join(marks(out), " "), "C") {
-				t.Skip("this bash has no PS0")
+			// An empty Enter in between has an end but no start (C), so the terminal counts no command for
+			// it. Before bash 4.4, C comes from a DEBUG trap (macOS's own bash is 3.2).
+			out := shellSession(t, bash, dir, home, true, nil, "true\nfalse\n\nsh -c 'exit 7'\necho done", startupWait(1500*time.Millisecond))
+			if got, want := strings.Join(marks(out), " "), "A C D;0 A C D;1 A D;1 A C D;7 A C D;0 A"; !strings.Contains(got, want) {
+				t.Errorf("bash marks %q do not hold %q", got, want)
 			}
-			wantMarks(t, "bash", marks(out), "0", "1", "7")
 		})
 	}
 }

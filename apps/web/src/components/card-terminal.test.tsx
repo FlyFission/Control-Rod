@@ -176,6 +176,28 @@ describe("which view opens first", () => {
     });
   });
 
+  it("is Shell only for a repository's shell with no card, opened in that repository", async () => {
+    serve([live]);
+    let body: unknown = null;
+    let cardRead = false;
+    server.use(
+      http.get("*/packages/:id", () => {
+        cardRead = true;
+        return HttpResponse.json(view({ runs: [live] }));
+      }),
+      http.post("*/repos/terminal", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ id: "t9", package_id: "repo:/work/repos/app", folder: "/work/repos/app", running: true, exit_code: null, kind: "repo" });
+      }),
+    );
+    await renderPage(<CardTerminal packageId="repo:/work/repos/app" repo="/work/repos/app" />);
+    await waitFor(() => expect(made.opened).toBe(1));
+    expect(body).toMatchObject({ path: "/work/repos/app" });
+    expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
+    expect(document.querySelector(".ct-who-name")?.textContent).toBe("app");
+    expect(cardRead).toBe(false);
+  });
+
   it("is Shell when the card's agent is not working", async () => {
     serve([done]);
     await renderPage(<CardTerminal packageId="WP-1" />);

@@ -637,6 +637,26 @@ func Execute(ctx context.Context, cmd *exec.Cmd, sink func(string), hooks ...Exe
 			receipt = receipt.Pinned()
 		}
 	}
+	// A process group holds only what stays in the group: follow what the run starts, and when the
+	// run is over end anything that left the group (strays_unix.go, #441). A cgroup holds it all.
+	var left *strays
+	endStrays := func() {
+		if left == nil {
+			return
+		}
+		if killed := left.end(); len(killed) > 0 {
+			sink(fmt.Sprintf("[daemon] ended %d process(es) the run started outside its process group: %v", len(killed), killed))
+		}
+	}
+	if haveReceipt && receipt.Containment == ContainGroup {
+		left = newStrays(cmd.Process.Pid, receipt.PGID)
+		following := make(chan struct{})
+		go left.follow(time.Second, following)
+		defer func() {
+			close(following)
+			endStrays()
+		}()
+	}
 
 	// The leader's exit, observed without reaping it where the platform allows.
 	exited := make(chan struct{})
@@ -670,6 +690,9 @@ func Execute(ctx context.Context, cmd *exec.Cmd, sink func(string), hooks ...Exe
 			<-exited
 		}
 	}
+	// The run is over: what it started outside its group goes now, so it neither holds the pipes nor
+	// outlives the run.
+	endStrays()
 	// Processes left behind may hold the pipes; give them a moment, then end the unit.
 	select {
 	case <-pumped:

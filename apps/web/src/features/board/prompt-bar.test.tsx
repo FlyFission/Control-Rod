@@ -5,7 +5,7 @@ import { http, HttpResponse } from "msw/http";
 import { server } from "../../test/server.js";
 import { renderPage } from "../../test/render.js";
 import type { LocalRepo, WorkspaceProject } from "../../api/types.js";
-import { WorkspaceProjectUser, hydrateServerProjects, selectProject } from "../../lib/projects.js";
+import { WorkspaceProjectUser, deleteProject, hydrateServerProjects, selectProject } from "../../lib/projects.js";
 import { browserPasskeys } from "../../lib/decide.js";
 import { NewWorkContext } from "../../lib/newWork.js";
 import { NewWorkModal } from "../../components/NewWorkModal.js";
@@ -316,6 +316,17 @@ describe("PromptBar", () => {
     await user.click(screen.getByRole("button", { name: /Repo alpha\./ }));
     await user.click(await screen.findByRole("option", { name: /beta/ }));
     expect(await screen.findByText("Claude Code → checked by Codex")).toBeTruthy();
+  });
+
+  it("names the practice agents on a practice project, as the card does (#443)", async () => {
+    const practiceProject = { id: "prj_a", name: "Practice", mode: "software", status: "active", repo: "", lane: "public", practice: true, createdAt: "2026-11-28T09:00:00Z" } as unknown as WorkspaceProject;
+    hydrateServerProjects("ben", [practiceProject]);
+    setup({ repos: [{ ...REPOS[0]!, author: "claude", checker: "codex" }, REPOS[1]!] });
+    await renderPage(<WorkspaceProjectUser.Provider value="ben"><PromptBar /></WorkspaceProjectUser.Provider>);
+    await ready();
+    expect(await screen.findByText("Practice agent → checked by Practice checker")).toBeTruthy();
+    expect(screen.queryByText("Claude Code → checked by Codex")).toBeNull();
+    deleteProject("ben", "prj_a");
   });
 
   it("⚙ opens New Work with the text and the folder's real path (the folder is typed with ~)", async () => {

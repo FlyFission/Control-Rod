@@ -149,6 +149,22 @@ describe("Put on GitHub", () => {
     expect(readFileSync(join(path, "scope.md"), "utf8")).toBe("# Scope\n\nUnsaved edit.\n");
   });
 
+  it("keeps edits to tracked junk-named files, and stops when the history branch cannot be made", async () => {
+    makeRepo();
+    writeFileSync(join(path, "notes.tmp"), "old\n");
+    git(path, "add", "-f", "notes.tmp");
+    git(path, "commit", "-q", "-m", "tmp");
+    writeFileSync(join(path, "notes.tmp"), "new\n");
+    git(path, "branch", "controlrod");
+    const before = git(path, "rev-parse", "HEAD");
+    const e = await refused(putFolderOnGithub(loc(), { fresh: true }, deps()));
+    expect(e.message).toMatch(/could not be kept/);
+    expect(git(path, "rev-parse", "HEAD")).toBe(before);
+    git(path, "branch", "-D", "controlrod");
+    const r = await putFolderOnGithub(loc(), { fresh: true }, { ...deps(), create: async () => "acme/proposal" });
+    expect(git(remote, "show", `${r.commit}:notes.tmp`)).toBe("new");
+  });
+
   it("never starts fresh from the branch that keeps the earlier history", async () => {
     makeRepo();
     git(path, "checkout", "-q", "-b", "controlrod/before-github");

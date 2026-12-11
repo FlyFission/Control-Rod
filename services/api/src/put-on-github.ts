@@ -188,6 +188,8 @@ async function putLocked(at0: ProjectFolder, body: Record<string, unknown>, deps
           await git(["read-tree", head], { ...at, extraEnv: { GIT_INDEX_FILE: scratchIndex } });
           // The usual junk (.DS_Store, node_modules/ and the like) stays out, as for a folder.
           const junk = FOLDER_EXCLUDES.filter((x) => x !== ".git").map((x) => `:(exclude,glob)**/${x.endsWith("/") ? `${x}**` : x}`);
+          // Tracked files as they are now (edited or deleted, junk-named or not), then new files.
+          await git(["add", "-u"], { ...at, timeout: 120_000, extraEnv: { GIT_INDEX_FILE: scratchIndex } });
           await git(["add", "-A", "--", ".", ...junk], { ...at, timeout: 120_000, extraEnv: { GIT_INDEX_FILE: scratchIndex } });
           freshTree = await git(["write-tree"], { ...at, extraEnv: { GIT_INDEX_FILE: scratchIndex } });
         } finally {
@@ -198,6 +200,11 @@ async function putLocked(at0: ProjectFolder, body: Record<string, unknown>, deps
         if (why) throw new Refusal(409, "secret-found", `${why} Take it out of the files, then try again.`);
         const kept = await git(["rev-parse", "-q", "--verify", `refs/heads/${KEPT_BRANCH}^{commit}`], at).catch(() => "");
         if (kept && kept !== head) throw new Refusal(409, "not-movable", `${KEPT_BRANCH} already exists. Rename or delete it, then try again.`);
+        // The earlier history is kept on its branch first: if that cannot be done, nothing is sent.
+        await git(["update-ref", `refs/heads/${KEPT_BRANCH}`, head, ""], at).catch(async () => {
+          const keptNow = await git(["rev-parse", "-q", "--verify", `refs/heads/${KEPT_BRANCH}^{commit}`], at).catch(() => "");
+          if (keptNow !== head) throw new Refusal(409, "not-movable", `${name}'s earlier history could not be kept on ${KEPT_BRANCH} (a branch named controlrod may be in the way), so nothing was sent.`);
+        });
         before = head;
       } else {
         if (where.commits > MAX_COMMITS) throw new Refusal(409, "history-too-long", `${name} has ${where.commits} commits, too many to check for passwords and keys. ${FRESH}`);
@@ -214,7 +221,6 @@ async function putLocked(at0: ProjectFolder, body: Record<string, unknown>, deps
     // The branch moves to what was sent before origin is set: a folder that reads as GitHub never
     // holds an unchecked history that the next pull request would carry.
     if (before) {
-      await git(["update-ref", `refs/heads/${KEPT_BRANCH}`, before, ""], at).catch(() => undefined);
       await git(["update-ref", `refs/heads/${branch}`, commit, before], at).catch(() => {
         throw new Refusal(409, "not-movable", `${branch} changed while it was being sent, so ${name} was not switched to GitHub. Its files are on GitHub as ${github}; to finish, delete that repository there and try again.`);
       });

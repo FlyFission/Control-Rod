@@ -112,6 +112,16 @@
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
+:root[data-window-controls] .shell .topbar .workspace-options-panel,
+:root[data-window-controls] .shell .topbar [open] > :not(summary) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+/* A drag region takes clicks whatever is drawn over it, so none while a dialog is open. */
+:root[data-window-controls]:has(dialog[open]) .shell :is(.topbar, .brand-row) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
 :root[data-window-controls] .shell .topbar {
   padding-right: max(160px, calc(20px + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
 }

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -59,26 +60,67 @@ var checkerBwrapCopyDir = func() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, "bin"), nil
+	return filepath.Abs(filepath.Join(home, "bin"))
 }
+
+// bwrapChoice remembers, per system bubblewrap and its digest, what the probes decided, so a check
+// runs them once per daemon and not on every check; an updated bubblewrap is probed again.
+type bwrapChoice int
+
+const (
+	choiceSystem bwrapChoice = iota + 1
+	choiceCopy
+	choiceNone
+)
+
+var (
+	bwrapChoicesMu sync.Mutex
+	bwrapChoices   = map[string]bwrapChoice{}
+)
 
 // checkerBwrap returns the bubblewrap the checker mount runs as its outer sandbox.
 func checkerBwrap(system string) (string, error) {
+	key := system
+	if digest, err := fileDigest(system); err == nil {
+		key += "@" + digest
+	}
+	bwrapChoicesMu.Lock()
+	known := bwrapChoices[key]
+	bwrapChoicesMu.Unlock()
+	switch known {
+	case choiceSystem, choiceNone:
+		return system, nil
+	case choiceCopy:
+		// The copy is verified against the system bubblewrap again on every use.
+		if dir, err := checkerBwrapCopyDir(); err == nil {
+			if copyPath, err := stageBwrapCopy(system, dir); err == nil {
+				return copyPath, nil
+			}
+		}
+	}
+	got, choice := probeCheckerBwrap(system)
+	bwrapChoicesMu.Lock()
+	bwrapChoices[key] = choice
+	bwrapChoicesMu.Unlock()
+	return got, nil
+}
+
+func probeCheckerBwrap(system string) (string, bwrapChoice) {
 	systemErr := nestedProbe(system, system)
 	if systemErr == nil {
-		return system, nil
+		return system, choiceSystem
 	}
 	dir, err := checkerBwrapCopyDir()
 	if err == nil {
 		var copyPath string
 		if copyPath, err = stageBwrapCopy(system, dir); err == nil {
 			if err = nestedProbe(copyPath, system); err == nil {
-				return copyPath, nil
+				return copyPath, choiceCopy
 			}
 		}
 	}
 	slog.Warn(noNestingWarning, "system", systemErr, "private_copy", err)
-	return system, nil
+	return system, choiceNone
 }
 
 // stageBwrapCopy copies the system bubblewrap (its real file, not a link) into dir as

@@ -1,7 +1,8 @@
 # Risk: Control Rod on Ubuntu
 
-- R-01: Agent checks fail on Ubuntu 26.04 because nested bubblewrap is refused under Ubuntu's `bwrap-userns-restrict` profile. Measured by `.github/workflows/ubuntu-userns-probe.yml` (temporary). Mitigation is in the plan, section 3.1, and needs the owner's sign-off.
+- R-01: Agent checks fail on Ubuntu 26.04 because nested bubblewrap is refused under Ubuntu's `bwrap-userns-restrict` profile. Measured by the `ubuntu-userns-probe` workflow (removed after use). Mitigation is in the plan, section 3.1, and needs the owner's sign-off.
 - R-02: A sandbox fix that widens what other programs on the machine may do. The plan rules out any machine-wide AppArmor change made by the package.
+- R-04: With the private copy (Ubuntu 26.04 only), everything inside the checker mount stays in the app's own AppArmor profile, which allows user namespaces, instead of Ubuntu's `unpriv_bwrap` profile, which strips them. That includes the checked CLI and the commands it runs, so they can create user namespaces again. This is what makes the CLIs' own sandboxes work at all; the outer mount (read-only root, seccomp filter, new PID and IPC namespaces, only scratch writable) is unchanged, and on 24.04 the same was already true under the app. Accepted by the owner with the merge of this change.
 - R-03: An installed build that does not work reaches users. Mitigated by an install-and-run proof job that gates the release attach (plan section 3.2).
 - Trust surface: `daemon/internal/runner/` and `.github/` need the sole maintainer's recorded yes, naming the pull request, before merge; edits to them wait for his yes on the plan.
 

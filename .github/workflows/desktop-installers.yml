@@ -42,7 +42,9 @@ permissions:
 
 concurrency:
   group: desktop-installers-${{ github.event.pull_request.number || github.event.release.tag_name || inputs.tag }}
-  cancel-in-progress: true
+  # Only a pull request's older run is cancelled. A release run cancelled mid-upload would leave a
+  # release with some installers, so release runs for one tag queue instead.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   resolve:
@@ -67,19 +69,24 @@ jobs:
             echo "sha=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          release="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name == \"$TAG\")][0]")"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Release tag $TAG is not vX.Y.Z" >&2
+            exit 1
+          fi
+          release="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)][0]')"
           if [ -z "$release" ] || [ "$release" = null ]; then
             echo "No release has the tag $TAG. Create it (as a draft) first." >&2
             exit 1
           fi
           assets="$(jq '[.assets[].name | select(startswith("Control-Rod-"))] | length' <<<"$release")"
-          if [ "$EVENT" = release ] && [ "$assets" != 0 ]; then
+          sums="$(jq '[.assets[].name | select(. == "SHA256SUMS")] | length' <<<"$release")"
+          if [ "$EVENT" = release ] && [ "$assets" = 7 ] && [ "$sums" = 1 ]; then
             echo "The release already has its installers, built from the draft. Nothing to do."
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$assets" != 0 ]; then
-            echo "Release $TAG already has installers; remove them before building again." >&2
+          if [ "$assets" != 0 ] || [ "$sums" != 0 ]; then
+            echo "Release $TAG has an incomplete set of installers ($assets of 7, SHA256SUMS $sums). Delete them from the release, then run this workflow by hand with the tag." >&2
             exit 1
           fi
           if sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha 2>/dev/null)"; then
@@ -377,7 +384,6 @@ jobs:
           fi
           # No --clobber: a release's installers are never replaced in place.
           gh release upload "$RELEASE_TAG" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY"
-          attached="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq "[.[] | select(.tag_name == \"$RELEASE_TAG\")][0].assets | length")"
+          attached="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
           echo "The release has $attached assets."
           test "$attached" -ge 8

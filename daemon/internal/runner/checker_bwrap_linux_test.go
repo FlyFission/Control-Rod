@@ -21,7 +21,12 @@ func fakeBwrap(t *testing.T, body string) (system, copyDir string) {
 	copyDir = filepath.Join(root, "home", "bin")
 	prevDir, prevProbe := checkerBwrapCopyDir, nestedProbe
 	checkerBwrapCopyDir = func() (string, error) { return copyDir, nil }
-	t.Cleanup(func() { checkerBwrapCopyDir, nestedProbe = prevDir, prevProbe })
+	t.Cleanup(func() {
+		checkerBwrapCopyDir, nestedProbe = prevDir, prevProbe
+		bwrapChoicesMu.Lock()
+		bwrapChoices = map[string]bwrapChoice{}
+		bwrapChoicesMu.Unlock()
+	})
 	return system, copyDir
 }
 
@@ -140,5 +145,32 @@ func TestCheckerNestCheckRunsInsideTheRealCheckerMount(t *testing.T) {
 	}
 	if out != "inside" {
 		t.Fatalf("the command did not run, or wrote to the read-only root: %q", out)
+	}
+}
+
+// The probes run once per bubblewrap, and again when bubblewrap changes.
+func TestCheckerBwrapProbesOncePerBubblewrap(t *testing.T) {
+	system, _ := fakeBwrap(t, "bwrap 1")
+	probes := 0
+	nestedProbe = func(outer, inner string) error {
+		probes++
+		if outer == system {
+			return errors.New("refused")
+		}
+		return nil
+	}
+	first, err := checkerBwrap(system)
+	if err != nil || first == system {
+		t.Fatalf("first = %q, %v; want the copy", first, err)
+	}
+	again, err := checkerBwrap(system)
+	if err != nil || again != first || probes != 2 {
+		t.Fatalf("again = %q, %v after %d probes; want the same copy with no new probe", again, err, probes)
+	}
+	if err := os.WriteFile(system, []byte("bwrap 2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkerBwrap(system); err != nil || probes != 4 {
+		t.Fatalf("an updated bubblewrap should be probed again: %d probes, %v", probes, err)
 	}
 }

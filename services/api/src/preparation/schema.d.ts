@@ -3394,8 +3394,7 @@ export interface components {
             covers_batch?: number;
             reviewed_by: components["schemas"]["ControlRod.Records.TenancyId"];
             reason: string;
-            /** @description The reviewer's passkey. Absent only while passkeys are deferred, where the owner's press stands in. */
-            assertion?: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
+            assertion: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
         };
         /** @description One signed override allowing a single re-check of a deliverable that already failed. */
         "ControlRod.Records.RecheckOverride": {
@@ -3677,8 +3676,7 @@ export interface components {
             drill?: boolean;
         };
         /**
-         * @description A staged restart after SCRAM (specification 22a): signed (or pressed while passkeys are deferred),
-         *     with a reason, for one package,
+         * @description A staged restart after SCRAM (specification 22a): directly signed, with a reason, for one package,
          *     one discipline, or everything the SCRAM stopped. Refused while anything in its scope has an
          *     unknown outcome or unreviewed quarantine. (A)
          */
@@ -3693,11 +3691,7 @@ export interface components {
             discipline?: string;
             released_by: components["schemas"]["ControlRod.Records.TenancyId"];
             reason: string;
-            /**
-             * @description The restarter's passkey. Absent only while passkeys are deferred (CONTROLROD_PASSKEYS not on),
-             *     where the signed-in owner's press stands in, as it does for every administrative command.
-             */
-            assertion?: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
+            assertion: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
         };
         /** @enum {string} */
         "ControlRod.Records.ScramRestartScope": "all" | "package" | "discipline";

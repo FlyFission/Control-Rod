@@ -42,8 +42,7 @@
             "minLength": 1
         },
         "assertion": {
-            "$ref": "PasskeyAssertion.json",
-            "description": "The reviewer's passkey. Absent only while passkeys are deferred, where the owner's press stands in."
+            "$ref": "PasskeyAssertion.json"
         }
     },
     "required": [
@@ -53,7 +52,8 @@
         "run_id",
         "disposition",
         "reviewed_by",
-        "reason"
+        "reason",
+        "assertion"
     ],
     "description": "A person's signed review of one run SCRAM stopped, whose output was quarantined. (A)",
     "unevaluatedProperties": false

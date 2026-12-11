@@ -9,7 +9,7 @@ Yes. Control Rod is open source under the Apache 2.0 license. You use your own a
 
 ## Does my code leave my Mac?
 
-Control Rod keeps its workspace data on your Mac. What goes out:
+Control Rod keeps its workspace data on your computer. What goes out:
 
 - Your agents talk to their own companies, as they always do.
 - Update checks ask GitHub and the package registry whether there's something newer. `CONTROLROD_UPDATE_CHECK=0` turns them off.
@@ -29,7 +29,7 @@ It's pre-alpha, built in the open. The [status page](https://github.com/FlyFissi
 
 ## Windows or Linux?
 
-Planned. On Linux you can run it from source today: see [Going deeper](../deeper/).
+Yes. Control Rod runs on [Ubuntu](../install-ubuntu/) 24.04 and 26.04, and on Windows 11 [through Ubuntu on WSL](../install-windows/). The card terminal runs on macOS and Linux.
 
 ## Who made it?
 

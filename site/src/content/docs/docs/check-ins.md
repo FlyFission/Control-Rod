@@ -23,6 +23,6 @@ Some work always stops for you, whatever the setting:
 
 ## How you sign
 
-By default you sign with a press while you're signed in. Control Rod checks it's you and what version you saw. Only a signed-in person can press it; agents running on your Mac hold no session.
+By default you sign with a press while you're signed in. Control Rod checks it's you and what version you saw. Only a signed-in person can press it; agents running on your computer hold no session.
 
-For stronger proof, add a passkey (Touch ID or a security key) with `controlrod passkey add`. Set `CONTROLROD_PASSKEYS=on` to ask for one at every step.
+For stronger proof, add a passkey (Touch ID or a security key) with `controlrod passkey add`, or a hardware security key that signs from the terminal with `controlrod key add` and `controlrod sign`. Set `CONTROLROD_PASSKEYS=on` to ask for one at every step.

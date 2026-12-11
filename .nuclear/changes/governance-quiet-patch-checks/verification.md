@@ -3,6 +3,7 @@
 - E-01: `go test ./internal/governance/ ./internal/runner/ ./cmd/controlrod/` in daemon/ pass; `go vet`; check_redteam.py (35 cases, 7 active); check_governance_ontology.py; check_public_claims.py.
 - E-02: `controlrod aibom --repo .` on this repository lists 12 instruction files (AGENTS.md, CLAUDE.md, the CI workflows and others) with digests and CR-MEM-01.
 - E-03: `pnpm audit` after the overrides: the critical advisory and three others are gone (34 to 32 in the workspace); `node scripts/build-desktop.mjs --stage-only` stages; the installer workflow on this PR builds every platform.
+- E-05: an independent review of the first push found false alarms and missed manifest layouts in the package and hidden-text reads; each is fixed and has a test case (TestScanPatchReadsEachManifestLayout, TestHiddenKindLeavesOrdinaryTextQuiet).
 - E-04: live proof is the next author run on the owner's Mac that adds a package.
 
 ## Evidence custody and coupling
@@ -21,7 +22,7 @@
 
 ## Exit criteria
 
-Each author run reads its own patch once: packages it adds to a manifest (npm, Go, PyPI, Cargo, RubyGems; version bumps left out) and added lines that hide characters from a reviewer (direction controls, zero-width, tag characters) each get one run-log line, names and a count in the flight record, and a row in `exceptions.csv` for hidden text; nothing holds the run. `controlrod aibom` lists the SHA-256 of each instruction file at the head commit. Red-team cases RT-030 and RT-031 are active with tests; RT-032 to RT-035 are recorded as pending. The critical cross-spawn advisory in build tooling is fixed by an override. Tests pass.
+At the end of each author run, the daemon reads the patch it already holds in memory: packages it adds to a manifest (npm, Go, PyPI, Cargo, RubyGems; version bumps and moved manifests left out) and added lines that hide characters from a reviewer (direction controls, zero-width, tag characters) each get one run-log line, names and a count in the flight record, and a row in `exceptions.csv` for hidden text; nothing holds the run. `controlrod aibom` lists the SHA-256 of each instruction file at the head commit (the first 200, with a warning when there are more). Red-team cases RT-030 and RT-031 are active with tests; RT-032 to RT-035 are recorded as pending. The critical cross-spawn advisory in build tooling is fixed by an override. Tests pass.
 
 ## Source-lineage note
 

@@ -42,11 +42,30 @@ func TestAIInventoryGroupsRunsAndFlagsARuntimeChange(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("rows = %d, want header + 2:\n%s", len(rows), b)
 	}
-	if got := strings.Join(rows[1], ","); got != "claude-code,sonnet,sha256:aaa,author,acme/app,internal,2,2026-12-11T01:00:00Z,2026-12-11T02:00:00Z,false" {
+	if got := strings.Join(rows[1], ","); got != "claude-code,sonnet,sha256:aaa,author,acme/app,2,2026-12-11T01:00:00Z,2026-12-11T02:00:00Z,false" {
 		t.Fatalf("first row = %s", got)
 	}
-	if rows[2][2] != "sha256:bbb" || rows[2][9] != "true" {
+	if rows[2][2] != "sha256:bbb" || rows[2][8] != "true" {
 		t.Fatalf("a new executable digest in the same role must be flagged: %v", rows[2])
+	}
+}
+
+func TestAIInventoryIgnoresRunsWithoutADigestAndFlagsAReturnToAnEarlierRuntime(t *testing.T) {
+	end := func(sess, digest string) FlightEvent {
+		return FlightEvent{SessionID: sess, Kind: EventSessionEnd, Runtime: "codex", Model: "gpt-5", RuntimeSHA256: digest, Detail: map[string]any{"status": "succeeded"}}
+	}
+	events := []FlightEvent{end("a", "sha256:1"), end("b", ""), end("c", "sha256:1"), end("d", "sha256:2"), end("e", "sha256:1")}
+	b, err := AIInventoryCSV(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := readCSV(t, b)
+	flags := map[string]string{}
+	for _, r := range rows[1:] {
+		flags[r[2]] = r[8]
+	}
+	if flags["sha256:1"] != "true" || flags["sha256:2"] != "true" || flags[""] != "false" {
+		t.Fatalf("flags = %v (a run with no digest is no change; going back to sha256:1 is one)", flags)
 	}
 }
 

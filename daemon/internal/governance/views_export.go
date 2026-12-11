@@ -15,9 +15,10 @@ import (
 // Export views read only records the flight recorder and the ontology already hold. They add no
 // step to a run: an auditor gets them from `controlrod audit export`.
 const (
-	// AIInventoryFile lists every agent runtime and model that ran, per role, repository and lane (CR-INV-01).
+	// AIInventoryFile lists every agent runtime and model that ran, per role and repository (CR-INV-01).
 	AIInventoryFile = "ai-inventory.csv"
-	// ExceptionsFile lists every run that did not succeed and every stop, firewall, egress, drift or spillage event (CR-INC-04).
+	// ExceptionsFile lists every run that did not succeed and every instruction firewall note, plus
+	// SCRAM, egress, drift and spillage events once the daemon records them (CR-INC-04).
 	ExceptionsFile = "exceptions.csv"
 	// AIRMFEvidenceFile joins CRGO evidence to the NIST AI RMF subcategories it points to.
 	AIRMFEvidenceFile = "ai-rmf-evidence.csv"
@@ -46,11 +47,11 @@ func cell(s string) string {
 	return s
 }
 
-// AIInventoryCSV writes one row per runtime, model, executable digest, role, repository and data
-// lane seen in the flight log, with run counts, first and last use, and whether the runtime's
-// digest or model differs from the one used before it in the same role.
+// AIInventoryCSV writes one row per runtime, model, executable digest, role and repository seen in
+// the flight log, with run counts, first and last use, and whether the runtime's digest or model
+// differed from the one used just before it in the same role.
 func AIInventoryCSV(events []FlightEvent) ([]byte, error) {
-	type key struct{ runtime, model, digest, role, repo, lane string }
+	type key struct{ runtime, model, digest, role, repo string }
 	type row struct {
 		runs        int
 		first, last string
@@ -78,34 +79,39 @@ func AIInventoryCSV(events []FlightEvent) ([]byte, error) {
 		if reported := detailString(ev.Detail, "reported_model"); reported != "" {
 			model = reported
 		}
-		k := key{ev.Runtime, model, digest, roles[ev.SessionID], ev.Repo, ev.DataLane}
+		k := key{ev.Runtime, model, digest, roles[ev.SessionID], ev.Repo}
 		r, ok := rows[k]
 		if !ok {
 			r = &row{first: ev.Timestamp}
 			rows[k] = r
 			order = append(order, k)
-			slot := k.runtime + "\x00" + k.role
-			if prev, seen := lastByRole[slot]; seen && (prev.digest != k.digest || prev.model != k.model) {
-				r.changed = true
-			}
 		}
-		lastByRole[k.runtime+"\x00"+k.role] = k
 		r.runs++
 		r.last = ev.Timestamp
+		// A run that ended before its runtime reported a digest says nothing about a change.
+		if digest == "" {
+			continue
+		}
+		slot := k.runtime + "\x00" + k.role
+		if prev, seen := lastByRole[slot]; seen && prev != k && (prev.digest != k.digest || prev.model != k.model) {
+			r.changed = true
+		}
+		lastByRole[slot] = k
 	}
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"runtime", "model", "runtime_sha256", "role", "repo", "data_lane", "runs", "first_seen", "last_seen", "changed_from_previous"})
+	_ = w.Write([]string{"runtime", "model", "runtime_sha256", "role", "repo", "runs", "first_seen", "last_seen", "changed_from_previous"})
 	for _, k := range order {
 		r := rows[k]
-		_ = w.Write([]string{cell(k.runtime), cell(k.model), cell(k.digest), cell(k.role), cell(k.repo), cell(k.lane), strconv.Itoa(r.runs), r.first, r.last, strconv.FormatBool(r.changed)})
+		_ = w.Write([]string{cell(k.runtime), cell(k.model), cell(k.digest), cell(k.role), cell(k.repo), strconv.Itoa(r.runs), r.first, r.last, strconv.FormatBool(r.changed)})
 	}
 	w.Flush()
 	return buf.Bytes(), w.Error()
 }
 
 // ExceptionsCSV writes one row per event an auditor samples first: a run that ended without
-// succeeding, a SCRAM, an instruction firewall note, a blocked egress, a drift trip or a spillage purge.
+// succeeding (failed, stopped or lost) and an instruction firewall note. SCRAM, egress, drift and
+// spillage events get a row too once the daemon writes them to the flight log.
 func ExceptionsCSV(events []FlightEvent) ([]byte, error) {
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)

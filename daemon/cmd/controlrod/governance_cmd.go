@@ -244,7 +244,7 @@ func printAuditStatusText(w io.Writer, ont *governance.Ontology, r *governance.A
 	fmt.Fprintln(w, "\nOversight Health (CR-OVR-02):")
 	fmt.Fprintf(w, "  Status:        %s\n", r.OversightHealth.Status)
 	if r.OversightHealth.Status == governance.OversightNotRead {
-		fmt.Fprintln(w, "  Decisions:     not read (start Control Rod, or pass --api, to count them)")
+		fmt.Fprintf(w, "  Decisions:     not read: %s\n", r.OversightHealth.Note)
 		fmt.Fprintf(w, "\nBundle Digest: %s\n", r.BundleDigestSHA256)
 		return
 	}
@@ -841,19 +841,20 @@ func defaultFlightLog() string {
 }
 
 // oversightSource reads oversight health from the control plane's oversight view, so the audit
-// counts the signed decisions it holds. Offline, it reads nothing and the rollup computes from
-// none; when the control plane cannot be reached, the status says the decisions were not read.
+// counts the signed decisions it holds. Offline, or when the view cannot be read, the status says
+// the decisions were not read and why, never a count of zero.
 func oversightSource(apiFlag string, offline bool) func() *governance.OversightHealth {
+	notRead := func(why string) *governance.OversightHealth {
+		return &governance.OversightHealth{Status: governance.OversightNotRead, Source: "not-read", Note: why}
+	}
 	if offline {
-		return func() *governance.OversightHealth {
-			return &governance.OversightHealth{Status: governance.OversightNotRead, Source: "not-read"}
-		}
+		return func() *governance.OversightHealth { return notRead("--offline was given") }
 	}
 	return func() *governance.OversightHealth {
 		base := strings.TrimRight(resolveTUIAPIURL(apiFlag, os.Getenv), "/")
 		h, err := fetchOversight(&http.Client{Timeout: 3 * time.Second}, base, readCLIToken(os.Getenv))
 		if err != nil {
-			return &governance.OversightHealth{Status: governance.OversightNotRead, Source: "not-read"}
+			return notRead(err.Error())
 		}
 		return h
 	}
@@ -861,7 +862,7 @@ func oversightSource(apiFlag string, offline bool) func() *governance.OversightH
 
 // controlPlaneOversight is the control plane's oversight view (services/api/src/governance.ts).
 type controlPlaneOversight struct {
-	TotalDecisions        int      `json:"totalDecisions"`
+	TotalDecisions        *int     `json:"totalDecisions"`
 	HumanOverrideCount    int      `json:"humanOverrideCount"`
 	HumanOverrideRate     *float64 `json:"humanOverrideRate"`
 	BlindCheckTotal       int      `json:"blindCheckTotal"`
@@ -882,15 +883,18 @@ func fetchOversight(hc *http.Client, base, token string) (*governance.OversightH
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the control plane at %s could not be reached (start Control Rod, or pass --api)", base)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("oversight view: HTTP %d", resp.StatusCode)
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return nil, errors.New("the control plane refused the CLI token (sign in again to refresh cli.token)")
+	case resp.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("the control plane's oversight view answered HTTP %d", resp.StatusCode)
 	}
 	var v controlPlaneOversight
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&v); err != nil {
-		return nil, err
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&v); err != nil || v.TotalDecisions == nil {
+		return nil, fmt.Errorf("%s did not answer as Control Rod's oversight view", base)
 	}
 	val := func(p *float64) float64 {
 		if p == nil {
@@ -901,7 +905,7 @@ func fetchOversight(hc *http.Client, base, token string) (*governance.OversightH
 	cfg := governance.DefaultOversightConfig()
 	h := &governance.OversightHealth{
 		Source:            "control-plane",
-		TotalDecisions:    v.TotalDecisions,
+		TotalDecisions:    *v.TotalDecisions,
 		OverrideCount:     v.HumanOverrideCount,
 		OverrideRate:      val(v.HumanOverrideRate),
 		MeanDwellSeconds:  val(v.MeanDwellSeconds),
@@ -916,9 +920,13 @@ func fetchOversight(hc *http.Client, base, token string) (*governance.OversightH
 		if v.RubberStampReason != nil {
 			h.RubberStampReason = *v.RubberStampReason
 		}
-	case v.TotalDecisions < cfg.MinDecisionsForWarning:
+	case *v.TotalDecisions < cfg.MinDecisionsForWarning:
 		h.InsufficientData = true
 		h.Status = "INSUFFICIENT_DATA"
+	case v.MeanDwellSeconds == nil:
+		// Without review times the rubber-stamp check cannot run, so nothing is called healthy.
+		h.InsufficientData = true
+		h.Status = governance.OversightDwellNotRecorded
 	case h.OverrideRate > cfg.HighOverrideRateThreshold:
 		h.HighOverrideWarning = true
 		h.Status = "WARNING_HIGH_OVERRIDES"

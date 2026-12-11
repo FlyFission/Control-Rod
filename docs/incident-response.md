@@ -18,10 +18,9 @@ This checks the flight log's hash chain and shows what ran: which agent, which m
 
 ```sh
 controlrod audit export --out incident-2026-12-11
-pnpm cr verify <bundle>.json
 ```
 
-The export writes the rollup, a readable report, `exceptions.csv` (failed runs, stops and firewall notes, the place to start) and `ai-inventory.csv` (which agents and models ran). Anyone can check a sealed bundle on their own machine, with no sign-in and no database ([auditing](auditing.md)).
+The export writes the rollup with a digest over its contents, a readable report, `exceptions.csv` (runs that did not succeed and instruction-file edits, the place to start) and `ai-inventory.csv` (which agents and models ran). Bundles from the control plane's **Records** page can be checked on any machine with `pnpm cr verify`, with no sign-in and no database ([auditing](auditing.md)).
 
 ## 4. Fix and learn
 

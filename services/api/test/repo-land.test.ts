@@ -127,6 +127,16 @@ describe("landCheckout", () => {
     expect(head()).toBe(at);
   });
 
+  it("is a no-op when a retry with trailers finds the same work landed without them", async () => {
+    const c = card((d) => writeFileSync(join(d, "greeting.txt"), "hello\nthere\n"));
+    const first = await land(c);
+    const at = head();
+    const again = await land(c, { trailers: "Control-Rod-Card: WP-1 r0" });
+    expect(again).toMatchObject({ landed: true, already: true });
+    if (first.landed && again.landed) expect(again.reviewed).toBe(first.reviewed);
+    expect(head()).toBe(at);
+  });
+
   it("holds the work on a detached HEAD or mid-merge, and refuses commits the checker never saw", async () => {
     const c = card((d) => writeFileSync(join(d, "greeting.txt"), "hello\nthere\n"));
     git(repo, "checkout", "-q", "--detach");

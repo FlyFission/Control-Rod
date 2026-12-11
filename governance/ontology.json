@@ -156,7 +156,7 @@
       "runtime_mode": "build-fast-async",
       "evidence_artifact": "Project roster export, runtime capability manifest, and agent-baseline registration records",
       "status": "partial",
-      "status_note": "Control Rod tracks projects, roster roles and typed runtime/model selections per run, and controlrod audit export writes ai-inventory.csv (runtime, model, executable digest, role, repository, lane, runs, and a flag when a runtime changed); risk tiers per use case are not built yet.",
+      "status_note": "Control Rod tracks projects, roster roles and typed runtime/model selections per run, and controlrod audit export writes ai-inventory.csv (runtime, model, executable digest, role, repository, runs, and a flag when a runtime changed); the run's data lane and risk tiers per use case are not in it yet.",
       "lineage": [
         "OMB M-25-21",
         "NIST AI 100-1",
@@ -775,7 +775,7 @@
       "runtime_mode": "build-fast-async",
       "evidence_artifact": "Override-rate telemetry report, rapid-approval anomaly alert, and governance review log",
       "status": "partial",
-      "status_note": "The API's oversight view and controlrod audit compute override rate, dwell time, blind-check catch rate and a rubber-stamp warning from recorded decisions; the warning shows when someone looks and does not notify anyone yet.",
+      "status_note": "The API's oversight view and controlrod audit count decisions, overrides and blind-check catches; decisions do not record review time yet, so the dwell check and rubber-stamp warning cannot run, and controlrod audit says so instead of calling oversight healthy.",
       "lineage": [
         "DOE-HDBK-1028",
         "OMB M-25-21",
@@ -973,7 +973,7 @@
       "runtime_mode": "on-demand",
       "evidence_artifact": "Spillage containment report, cryptographic purge verification record, and hash-chain tombstone receipt",
       "status": "partial",
-      "status_note": "The flight recorder can purge a spilled local file by overwrite and removal and append a spillage tombstone that keeps the hash chain verifiable, and a purge always needs a signature; no command or screen runs the purge yet.",
+      "status_note": "The flight recorder can purge a spilled local file by overwrite and removal and append a spillage tombstone that keeps the hash chain verifiable; no command or screen runs the purge yet.",
       "lineage": [
         "NIST SP 800-88 Rev. 2",
         "32 CFR 2002",
@@ -1024,7 +1024,7 @@
       "runtime_mode": "audit-slow",
       "evidence_artifact": "Corrective-action register record with root cause, owner, closure verification, and shared defect notice",
       "status": "partial",
-      "status_note": "Failed checks, returns, rejections, security advisories and red-team catalog entries exist, and controlrod audit export writes exceptions.csv (failed runs, SCRAMs, firewall notes, blocked egress, drift trips, purges); a corrective-action register linking root cause, owner and verified closure is not built yet.",
+      "status_note": "Failed checks, returns, rejections, security advisories and red-team catalog entries exist, and controlrod audit export writes exceptions.csv (runs that did not succeed and instruction firewall notes); a corrective-action register linking root cause, owner and verified closure is not built yet.",
       "lineage": [
         "10 CFR 50 App. B",
         "10 CFR Part 21",

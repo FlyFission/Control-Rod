@@ -94,7 +94,7 @@ export function commitTrailers(input: { pkg: Json; author?: Json; ver?: Json; de
   if (ver) {
     const checker = agentName(ver.independence?.checker_runtime);
     const findings = Array.isArray(ver.findings) ? ver.findings.length : 0;
-    add("Control-Rod-Check", `${trailerValue(ver.outcome, 30)}${checker ? ` by ${checker}` : ""}, ${findings} ${findings === 1 ? "finding" : "findings"}`);
+    add("Control-Rod-Check", `${trailerValue(ver.outcome, 30) || "no outcome"}${checker ? ` by ${checker}` : ""}, ${findings} ${findings === 1 ? "finding" : "findings"}`);
   } else {
     add("Control-Rod-Check", "none on record");
   }

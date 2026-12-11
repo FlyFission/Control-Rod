@@ -183,7 +183,8 @@ export async function publishCheckout(input: PublishInput, testing: { pushUrl?: 
       GIT_AUTHOR_NAME: "Control Rod", GIT_AUTHOR_EMAIL: "controlrod@localhost", GIT_AUTHOR_DATE: date,
       GIT_COMMITTER_NAME: "Control Rod", GIT_COMMITTER_EMAIL: "controlrod@localhost", GIT_COMMITTER_DATE: date,
     };
-    const head = await git(["commit-tree", tree, "-p", input.boundHead, "-m", input.title.slice(0, 200), "-m", "Accepted in Control Rod.", ...(input.trailers ? ["-m", input.trailers] : [])], { ...opts, extraEnv: { ...env, ...who } });
+    const build = (trailers?: string) => git(["commit-tree", tree, "-p", input.boundHead, "-m", input.title.slice(0, 200), "-m", "Accepted in Control Rod.", ...(trailers ? ["-m", trailers] : [])], { ...opts, extraEnv: { ...env, ...who } });
+    let head = await build(input.trailers);
     const ghOpts = { timeout: 30_000, ceilingDir: root, host: "github.com" };
     const repoArg = `github.com/${owner}`;
     const base = testing.defaultBranch ?? (await gh(["repo", "view", repoArg, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"], ghOpts)).trim();
@@ -205,6 +206,9 @@ export async function publishCheckout(input: PublishInput, testing: { pushUrl?: 
     // The branch is this package revision's own: absent, or already exactly this commit (a retry).
     const remote = await git([...pinned, ...cred, "ls-remote", target, `refs/heads/${branch}`], pushOpts);
     const there = remote.split(/\s+/)[0] ?? "";
+    // A retry of an attempt made before commits carried trailers finds that attempt's commit: the same
+    // tree, parent, message and time without them. It is this card's own work, so it is used as is.
+    if (there && there !== head && input.trailers && there === (await build())) head = there;
     if (input.update) return await pushToPullRequest(input.update.prUrl, { there, head, branch, boundHead: input.boundHead, target, pinned, cred, pushOpts, ghOpts, gate: () => gateFor(input, late) });
     if (there && there !== head) return { opened: false, reason: "failed", detail: `The branch ${branch} already exists on GitHub with other work; nothing was pushed.` };
     // Before anything is sent: the lane first, then the deadline, so a slow lane read cannot outlast the claim.

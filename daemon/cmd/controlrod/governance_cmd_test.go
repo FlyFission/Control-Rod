@@ -708,8 +708,35 @@ func TestAuditReadsSignedDecisionsFromTheControlPlane(t *testing.T) {
 			t.Fatalf("exit = %d (stderr: %s)", code, errOut.String())
 		}
 		text := out.String()
-		if !strings.Contains(text, "Decisions:     not read") || strings.Contains(text, "Decisions:     0") {
+		if !strings.Contains(text, "Decisions:     not read: --offline was given") || strings.Contains(text, "Decisions:     0") {
 			t.Fatalf("output:\n%s", text)
+		}
+	})
+
+	t.Run("names why the view could not be read, and never calls an unknown dwell healthy", func(t *testing.T) {
+		cases := []struct {
+			name, body string
+			code       int
+			wantStatus string
+			wantNote   string
+		}{
+			{"token refused", `{}`, http.StatusUnauthorized, governance.OversightNotRead, "refused the CLI token"},
+			{"another service", `{}`, http.StatusOK, governance.OversightNotRead, "did not answer as Control Rod's oversight view"},
+			{"no review times", `{"totalDecisions":12,"humanOverrideCount":0,"meanDwellSeconds":null,"rubberStampAlert":false}`, http.StatusOK, governance.OversightDwellNotRecorded, ""},
+		}
+		for _, c := range cases {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(c.code)
+				_, _ = w.Write([]byte(c.body))
+			}))
+			h := oversightSource(srv.URL, false)()
+			srv.Close()
+			if h.Status != c.wantStatus || !strings.Contains(h.Note, c.wantNote) {
+				t.Errorf("%s: status %q note %q", c.name, h.Status, h.Note)
+			}
+		}
+		if h := oversightSource("http://127.0.0.1:1", false)(); h.Status != governance.OversightNotRead || !strings.Contains(h.Note, "could not be reached") {
+			t.Errorf("unreachable: %+v", h)
 		}
 	})
 

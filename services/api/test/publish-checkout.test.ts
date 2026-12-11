@@ -278,6 +278,15 @@ describe("the commit's trailers", () => {
     expect(text.split("\n").every((l) => l.startsWith("Control-Rod-"))).toBe(true);
   });
 
+  it("let a retry reuse the commit an attempt pushed before commits carried trailers", async () => {
+    writeFileSync(join(worktree, "README.md"), "# app\nchanged\n");
+    const first = await publishCheckout(accepted(), t());
+    expect(first).toMatchObject({ opened: true });
+    const trailers = commitTrailers({ pkg: { id: "WP-1", revision: 0 } });
+    const again = await publishCheckout(accepted({ trailers }), t());
+    expect(again).toMatchObject({ opened: true, reused: true, head: (first as { head: string }).head });
+  });
+
   it("land on the pushed commit after the accepted line, so git reads them as trailers", async () => {
     writeFileSync(join(worktree, "README.md"), "# app\nchanged\n");
     const trailers = commitTrailers({ pkg: { id: "WP-1", revision: 0 }, decision: { kind: "accept", id: "dec_9" } });

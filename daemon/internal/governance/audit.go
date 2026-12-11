@@ -80,10 +80,16 @@ type OversightHealth struct {
 	// Source says where the decisions were read: empty when computed from Decisions here,
 	// "control-plane" when read from its oversight view, "not-read" when it could not be reached.
 	Source string `json:"source,omitempty"`
+	// Note says why the decisions were not read, when they were not.
+	Note string `json:"note,omitempty"`
 }
 
 // OversightNotRead is the status when no decisions could be read, so no rate is shown as zero.
 const OversightNotRead = "NOT_READ"
+
+// OversightDwellNotRecorded is the status when decisions were counted but carry no review time,
+// so the rubber-stamp check cannot run.
+const OversightDwellNotRecorded = "DWELL_NOT_RECORDED"
 
 // ComputeOversightHealth calculates override rate, dwell time, blind-checker catch rate,
 // and anti-rubber-stamp warnings (CR-OVR-02).
@@ -453,7 +459,10 @@ func EvaluateAuditRollup(input AuditRollupInput) (*AuditRollup, error) {
 				oversight.TotalDecisions, oversight.OverrideCount, oversight.TotalDecisions, oversight.MeanDwellSeconds))
 		case OversightNotRead:
 			s.unknown = true
-			s.notes = append(s.notes, "Oversight not read: the control plane could not be reached, so no decisions were counted.")
+			s.notes = append(s.notes, "Oversight not read, so no decisions were counted: "+oversight.Note)
+		case OversightDwellNotRecorded:
+			s.unknown = true
+			s.notes = append(s.notes, fmt.Sprintf("%d decisions counted (override %d); they carry no review time, so the rubber-stamp check cannot run.", oversight.TotalDecisions, oversight.OverrideCount))
 		default:
 			s.notes = append(s.notes, fmt.Sprintf("Oversight telemetry: INSUFFICIENT_DATA (n=%d)", oversight.TotalDecisions))
 		}

@@ -696,7 +696,7 @@ func CanonicalCRGOFamilies(liveDemo bool) []GovernanceFamilyRow {
 			EvidencedRuntime: 1, Partial: 2, Gap: 0, InheritedProvider: 0, YoursOrganizational: 1,
 			Controls: []GovernanceControl{
 				{ID: "CR-OVR-01", Family: "CR-OVR", Title: "Cryptographic Human Digest Approval", Status: CRGOEvidencedRuntime, LiveStatus: rtLive("PASSING"), Evidence: "WebAuthn passkey bound to digest"},
-				{ID: "CR-OVR-02", Family: "CR-OVR", Title: "Anti-Rubber-Stamp & Override Monitor", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "override, dwell & rubber-stamp read on audit"},
+				{ID: "CR-OVR-02", Family: "CR-OVR", Title: "Anti-Rubber-Stamp & Override Monitor", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "overrides counted; review time not recorded"},
 				{ID: "CR-OVR-03", Family: "CR-OVR", Title: "Signer Qualification & Authority", Status: CRGOPartial, LiveStatus: rtLive("DEGRADED"), Evidence: "versioned grades; external license check pending"},
 				{ID: "CR-OVR-04", Family: "CR-OVR", Title: "Human Performance & Training Program", Status: CRGOYoursOrganizational, LiveStatus: "YOURS", Evidence: "customer engineering training"},
 			},

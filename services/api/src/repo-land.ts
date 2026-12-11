@@ -151,7 +151,10 @@ export async function landCheckout(input: LandInput): Promise<LandResult> {
     if (tree === (await git(["rev-parse", `${input.boundHead}^{tree}`], plumb))) return { landed: false, reason: "no-changes", detail: "The accepted work changes nothing in the repository, so there is nothing to apply." };
     const touched = (await git(["diff-tree", "-r", "-z", "--no-renames", "--name-only", input.boundHead, tree], plumb)).split("\0").filter(Boolean);
     if (touched.some((p) => RUN_DIR_PATH.test(p))) return { landed: false, reason: "failed", detail: "The accepted work touches a .controlrod-run-* folder, so nothing was applied." };
-    const reviewed = await git(["commit-tree", tree, "-p", input.boundHead, "-m", input.title.slice(0, 200), "-m", "Accepted in Control Rod.", ...(input.trailers ? ["-m", input.trailers] : [])], { ...plumb, extraEnv: { ...plumb.extraEnv, ...identity(when) } });
+    const build = (trailers?: string) => git(["commit-tree", tree, "-p", input.boundHead, "-m", input.title.slice(0, 200), "-m", "Accepted in Control Rod.", ...(trailers ? ["-m", trailers] : [])], { ...plumb, extraEnv: { ...plumb.extraEnv, ...identity(when) } });
+    const reviewed = await build(input.trailers);
+    // The same work built before commits carried trailers, so a retry finds it already landed.
+    const earlier = input.trailers ? await build() : null;
 
     if (folder !== undefined) {
       const card = input.keepBranch.replace(/^controlrod\//, "");
@@ -161,13 +164,13 @@ export async function landCheckout(input: LandInput): Promise<LandResult> {
     }
 
     // One landing at a time per repository, so two accepts never race for the same branch.
-    return await withFolderLock(root, `.repo:${basename(repo)}`, () => landOnBranch(repo, root, common, input, reviewed, touched.length));
+    return await withFolderLock(root, `.repo:${basename(repo)}`, () => landOnBranch(repo, root, common, input, reviewed, touched.length, earlier));
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
 
-async function landOnBranch(repo: string, root: string, common: string, input: LandInput, reviewed: string, files: number): Promise<LandResult> {
+async function landOnBranch(repo: string, root: string, common: string, input: LandInput, reviewed: string, files: number, earlier: string | null = null): Promise<LandResult> {
   {
     const busy = busyWith(common);
     if (busy) return held(`Your repository is in the middle of ${busy}, so nothing was applied.`, await keptAs(repo, root, input.keepBranch, reviewed));
@@ -176,8 +179,9 @@ async function landOnBranch(repo: string, root: string, common: string, input: L
     const head = await git(["rev-parse", "--verify", "HEAD^{commit}"], { cwd: repo, workspaceRoot: root });
 
     // A retry after the work already landed finds it in the branch's history and changes nothing.
-    const contains = await git(["merge-base", "--is-ancestor", reviewed, head], { cwd: repo, workspaceRoot: root }).then(() => true, () => false);
-    if (contains) return { landed: true, commit: reviewed, reviewed, branch, merged: false, files, already: true };
+    const holds = (c: string) => git(["merge-base", "--is-ancestor", c, head], { cwd: repo, workspaceRoot: root }).then(() => true, () => false);
+    if (await holds(reviewed)) return { landed: true, commit: reviewed, reviewed, branch, merged: false, files, already: true };
+    if (earlier && (await holds(earlier))) return { landed: true, commit: earlier, reviewed: earlier, branch, merged: false, files, already: true };
 
     let target = reviewed;
     let merged = false;

@@ -9,11 +9,12 @@ Release decision: **merge to main once the owner's sign-off is recorded below.**
 
 | Field | Entry |
 |---|---|
-| Decision | Pending |
-| Question | Pending |
-| Answer | Pending |
-| Given | Pending |
-| Head when asked | Pending |
+| Decision | Merge #450 to main |
+| Question | "Merge PR 450 (SCRAM restart without a passkey, auto-restart a dead run daemon)?" (decision card in the owner's project thread "Test Control Rod end to end", 2026-12-11) |
+| Answer | Ben Huffer chose "Yes, merge PR 450" |
+| Given | 2026-12-11T13:30:18Z (UTC) |
+| Head when asked | `afae269` |
+| Later changes | this Signature table only |
 | Limit | Covers the pull request as it stands when asked |
 | Recorded by | The agent, from the owner's answer. No signature or initials are typed for the owner |
 

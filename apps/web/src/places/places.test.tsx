@@ -11,7 +11,7 @@ import { Policies } from "../pages/Policies.js";
 import { Registers } from "../pages/Registers.js";
 import { RosterDetails } from "../pages/Roster.js";
 import { filterPackages } from "../pages/Packages.js";
-import { PlaceError } from "../router.js";
+import { ANSWER_POLL_MS, PlaceError, StoppedAnswering } from "../router.js";
 import { DIGEST, pkg } from "../test/fixtures.js";
 import { renderPage } from "../test/render.js";
 import { server } from "../test/server.js";
@@ -372,6 +372,30 @@ describe("places", () => {
     expect(alert.textContent).toContain("Control Rod stopped answering");
     expect(alert.textContent).not.toContain("could not be shown");
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+  });
+
+  it("reloads by itself once Control Rod answers again", async () => {
+    vi.useFakeTimers();
+    try {
+      const answers = [new Error("connection refused"), new Response("{}", { status: 200 })];
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        const next = answers.shift()!;
+        if (next instanceof Error) throw next;
+        return next;
+      });
+      let reloads = 0;
+      render(<StoppedAnswering reload={() => reloads++} />);
+      await vi.advanceTimersByTimeAsync(ANSWER_POLL_MS);
+      expect(reloads).toBe(0);
+      await vi.advanceTimersByTimeAsync(ANSWER_POLL_MS);
+      expect(reloads).toBe(1);
+      await vi.advanceTimersByTimeAsync(ANSWER_POLL_MS * 3);
+      expect(reloads).toBe(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 });
 

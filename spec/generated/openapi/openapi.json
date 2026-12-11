@@ -1851,6 +1851,73 @@
         }
       }
     },
+    "/governance/matrix": {
+      "get": {
+        "operationId": "Governance_matrix",
+        "description": "The live matrix: each control with what this organization's records show of it.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveGovernanceMatrix"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/governance/ontology": {
+      "get": {
+        "operationId": "Governance_ontology",
+        "description": "The loaded ontology with its SHA-256 and computed summary. 404 when the ontology file is missing or invalid.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceOntologyView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/governance/oversight": {
+      "get": {
+        "operationId": "Governance_oversight",
+        "description": "Override rate, blind-check catch rate and review dwell from this organization's decisions.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OversightHealth"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "health",
@@ -2365,6 +2432,44 @@
           },
           "428": {
             "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/packages/{id}/aibom": {
+      "get": {
+        "operationId": "PackageAiboms_aibom",
+        "description": "A package's AI bill of materials: models, runs, policies, outputs and the instruction firewall check.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageAibom"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10882,6 +10987,16 @@
         ],
         "description": "When Control Rod should stop and check with the person (ADR 0024 decision 7). The middle answer is\nthe default and matches today's stops: a passkey to release and to accept."
       },
+      "ControlFreshness": {
+        "type": "string",
+        "enum": [
+          "evidenced",
+          "partial-observed",
+          "not-yet-observed",
+          "degraded",
+          "not-applicable"
+        ]
+      },
       "ControlRod.Preparation.BasisRef": {
         "type": "object",
         "required": [
@@ -15656,6 +15771,347 @@
         },
         "description": "One open issue in a repository, as the issue picker lists it."
       },
+      "GovernanceControl": {
+        "type": "object",
+        "required": [
+          "id",
+          "family",
+          "title",
+          "objective",
+          "runtime_mode",
+          "evidence_artifact",
+          "status",
+          "status_note",
+          "lineage",
+          "orientation"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "family": {
+            "$ref": "#/components/schemas/GovernanceFamilyId"
+          },
+          "title": {
+            "type": "string"
+          },
+          "objective": {
+            "type": "string"
+          },
+          "runtime_mode": {
+            "$ref": "#/components/schemas/GovernanceRuntimeMode"
+          },
+          "evidence_artifact": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GovernanceStatus"
+          },
+          "status_note": {
+            "type": "string"
+          },
+          "lineage": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "orientation": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Framework key (for example `sp800_53`) to bare identifiers, for orientation only."
+          }
+        }
+      },
+      "GovernanceFamily": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "summary"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/GovernanceFamilyId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "GovernanceFamilyId": {
+        "type": "string",
+        "enum": [
+          "CR-INV",
+          "CR-CON",
+          "CR-FLW",
+          "CR-LOG",
+          "CR-MEM",
+          "CR-SEP",
+          "CR-OVR",
+          "CR-SUP",
+          "CR-INC"
+        ]
+      },
+      "GovernanceFamilySummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "total",
+          "byStatus"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/GovernanceFamilyId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "byStatus": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Count per GovernanceStatus."
+          }
+        }
+      },
+      "GovernanceOntology": {
+        "type": "object",
+        "required": [
+          "$schema",
+          "id",
+          "name",
+          "version",
+          "license",
+          "as_of",
+          "compliance_disclaimer",
+          "status_taxonomy",
+          "runtime_modes",
+          "orientation_frameworks",
+          "families",
+          "controls"
+        ],
+        "properties": {
+          "$schema": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "compliance_disclaimer": {
+            "type": "string"
+          },
+          "status_taxonomy": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GovernanceTaxonomyEntry"
+            }
+          },
+          "runtime_modes": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GovernanceTaxonomyEntry"
+            }
+          },
+          "orientation_frameworks": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GovernanceOrientationFramework"
+            }
+          },
+          "families": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GovernanceFamily"
+            }
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GovernanceControl"
+            }
+          }
+        }
+      },
+      "GovernanceOntologyView": {
+        "type": "object",
+        "required": [
+          "ontology",
+          "sha256",
+          "summary"
+        ],
+        "properties": {
+          "ontology": {
+            "$ref": "#/components/schemas/GovernanceOntology"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/GovernanceSummary"
+          }
+        }
+      },
+      "GovernanceOrientationFramework": {
+        "type": "object",
+        "required": [
+          "label",
+          "tier",
+          "edition",
+          "note"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "string"
+          },
+          "edition": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "GovernanceRuntimeMode": {
+        "type": "string",
+        "enum": [
+          "build-fast-sync",
+          "build-fast-async",
+          "audit-slow",
+          "stakes-based",
+          "on-demand"
+        ]
+      },
+      "GovernanceRuntimeSignal": {
+        "type": "object",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lastAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "GovernanceStatus": {
+        "type": "string",
+        "enum": [
+          "evidenced-runtime",
+          "partial",
+          "gap",
+          "inherited-provider",
+          "yours-organizational"
+        ]
+      },
+      "GovernanceSummary": {
+        "type": "object",
+        "required": [
+          "ontologyId",
+          "ontologyVersion",
+          "asOf",
+          "totalControls",
+          "byStatus",
+          "byFamily",
+          "byRuntimeMode",
+          "complianceDisclaimer"
+        ],
+        "properties": {
+          "ontologyId": {
+            "type": "string"
+          },
+          "ontologyVersion": {
+            "type": "string"
+          },
+          "asOf": {
+            "type": "string"
+          },
+          "totalControls": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "byStatus": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Count per GovernanceStatus."
+          },
+          "byFamily": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GovernanceFamilySummary"
+            }
+          },
+          "byRuntimeMode": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Count per GovernanceRuntimeMode."
+          },
+          "complianceDisclaimer": {
+            "type": "string"
+          }
+        }
+      },
+      "GovernanceTaxonomyEntry": {
+        "type": "object",
+        "required": [
+          "label",
+          "description"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
       "Health": {
         "type": "object",
         "required": [
@@ -15671,6 +16127,91 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "InstructionFirewallFinding": {
+        "type": "object",
+        "required": [
+          "controlId",
+          "path",
+          "normalizedPath",
+          "matchedRule",
+          "category",
+          "action",
+          "reason"
+        ],
+        "properties": {
+          "controlId": {
+            "type": "string",
+            "enum": [
+              "CR-MEM-01"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "normalizedPath": {
+            "type": "string"
+          },
+          "matchedRule": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "standing-instruction",
+              "agent-config-dir",
+              "mcp-config",
+              "hooks",
+              "ci-workflow"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "hold"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "InstructionFirewallReport": {
+        "type": "object",
+        "required": [
+          "controlId",
+          "checkedCount",
+          "held",
+          "holdings",
+          "allowedPaths"
+        ],
+        "properties": {
+          "controlId": {
+            "type": "string",
+            "enum": [
+              "CR-MEM-01"
+            ]
+          },
+          "checkedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "held": {
+            "type": "boolean"
+          },
+          "holdings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstructionFirewallFinding"
+            }
+          },
+          "allowedPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -15716,6 +16257,281 @@
           }
         },
         "description": "One issue to bring in, the card header to give it, and the worktree prepared for it."
+      },
+      "LiveGovernanceControl": {
+        "type": "object",
+        "required": [
+          "id",
+          "family",
+          "title",
+          "objective",
+          "runtime_mode",
+          "evidence_artifact",
+          "status",
+          "status_note",
+          "lineage",
+          "orientation",
+          "baselineStatus",
+          "freshness",
+          "observedCount",
+          "lastEvidencedAt",
+          "degraded",
+          "liveEvidenceNote"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "family": {
+            "$ref": "#/components/schemas/GovernanceFamilyId"
+          },
+          "title": {
+            "type": "string"
+          },
+          "objective": {
+            "type": "string"
+          },
+          "runtime_mode": {
+            "$ref": "#/components/schemas/GovernanceRuntimeMode"
+          },
+          "evidence_artifact": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GovernanceStatus"
+          },
+          "status_note": {
+            "type": "string"
+          },
+          "lineage": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "orientation": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Framework key (for example `sp800_53`) to bare identifiers, for orientation only."
+          },
+          "baselineStatus": {
+            "$ref": "#/components/schemas/GovernanceStatus"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/ControlFreshness"
+          },
+          "observedCount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastEvidencedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "liveEvidenceNote": {
+            "type": "string"
+          }
+        }
+      },
+      "LiveGovernanceMatrix": {
+        "type": "object",
+        "required": [
+          "ontologyId",
+          "ontologyVersion",
+          "asOf",
+          "complianceDisclaimer",
+          "summary",
+          "families",
+          "controls",
+          "signals"
+        ],
+        "properties": {
+          "ontologyId": {
+            "type": "string"
+          },
+          "ontologyVersion": {
+            "type": "string"
+          },
+          "asOf": {
+            "type": "string"
+          },
+          "complianceDisclaimer": {
+            "type": "string"
+          },
+          "ontologySha256": {
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/LiveGovernanceSummary"
+          },
+          "families": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GovernanceFamily"
+            }
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LiveGovernanceControl"
+            }
+          },
+          "signals": {
+            "$ref": "#/components/schemas/LiveGovernanceSignals"
+          }
+        }
+      },
+      "LiveGovernanceSignals": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "chainSeals": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "packages": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "runs": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "attestedRuns": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "daemonSigningKeys": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "sandboxPolicies": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "sandboxedRuns": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "egressFilterEnabled": {
+            "type": "boolean"
+          },
+          "egressFilteredRuns": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "blindPreChecks": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "verifications": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "signedDecisions": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "signerQualifications": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "oversightDecisions": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "rubberStampAlert": {
+            "type": "boolean"
+          },
+          "scramEvents": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "instructionFirewallChecks": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "dataLaneMarkings": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "aibomRecords": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          },
+          "runtimeProbes": {
+            "$ref": "#/components/schemas/GovernanceRuntimeSignal"
+          }
+        }
+      },
+      "LiveGovernanceSummary": {
+        "type": "object",
+        "required": [
+          "ontologyId",
+          "ontologyVersion",
+          "asOf",
+          "totalControls",
+          "byStatus",
+          "byFamily",
+          "byRuntimeMode",
+          "complianceDisclaimer",
+          "observedControlCount",
+          "degradedControlCount"
+        ],
+        "properties": {
+          "ontologyId": {
+            "type": "string"
+          },
+          "ontologyVersion": {
+            "type": "string"
+          },
+          "asOf": {
+            "type": "string"
+          },
+          "totalControls": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "byStatus": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Count per GovernanceStatus."
+          },
+          "byFamily": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GovernanceFamilySummary"
+            }
+          },
+          "byRuntimeMode": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Count per GovernanceRuntimeMode."
+          },
+          "complianceDisclaimer": {
+            "type": "string"
+          },
+          "observedControlCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "degradedControlCount": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
       },
       "LocalInferenceNode": {
         "type": "object",
@@ -15942,6 +16758,428 @@
           "scram_id": {
             "type": "string",
             "description": "For a run a SCRAM holds: that SCRAM, so a view that must not show its reason knows these words carry it."
+          }
+        }
+      },
+      "OversightHealth": {
+        "type": "object",
+        "required": [
+          "totalDecisions",
+          "humanOverrideCount",
+          "humanOverrideRate",
+          "blindCheckTotal",
+          "blindCheckCaughtCount",
+          "blindCheckCatchRate",
+          "meanDwellSeconds",
+          "dwellSampleCount",
+          "rubberStampAlert",
+          "rubberStampReason",
+          "breakdown",
+          "asOf"
+        ],
+        "properties": {
+          "totalDecisions": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "humanOverrideCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "humanOverrideRate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "format": "double"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "blindCheckTotal": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "blindCheckCaughtCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "blindCheckCatchRate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "format": "double"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meanDwellSeconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "format": "double"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dwellSampleCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "rubberStampAlert": {
+            "type": "boolean"
+          },
+          "rubberStampReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "breakdown": {
+            "type": "object",
+            "properties": {
+              "returned": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "rejected": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "acceptedWithFindings": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "overridden": {
+                "type": "integer",
+                "format": "int32"
+              }
+            },
+            "required": [
+              "returned",
+              "rejected",
+              "acceptedWithFindings",
+              "overridden"
+            ]
+          },
+          "asOf": {
+            "type": "string"
+          }
+        }
+      },
+      "PackageAibom": {
+        "type": "object",
+        "required": [
+          "schema",
+          "compliance_disclaimer",
+          "package",
+          "policy",
+          "models",
+          "runs",
+          "outputs",
+          "standing_instruction_check",
+          "digest"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "enum": [
+              "controlrod.aibom.v1"
+            ]
+          },
+          "compliance_disclaimer": {
+            "type": "string"
+          },
+          "package": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "status": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "grade": {
+                "type": "string"
+              },
+              "data_lane": {
+                "type": "string"
+              },
+              "discipline": {
+                "type": "string"
+              },
+              "workflow_pack": {
+                "type": "string"
+              },
+              "context_profile": {
+                "type": "string"
+              },
+              "brief_digest": {
+                "type": "string"
+              },
+              "subject_digest": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "revision",
+              "status",
+              "title",
+              "grade",
+              "data_lane",
+              "discipline",
+              "workflow_pack",
+              "context_profile",
+              "brief_digest",
+              "subject_digest",
+              "created_at",
+              "updated_at"
+            ]
+          },
+          "policy": {
+            "type": "object",
+            "properties": {
+              "policy_set_id": {
+                "type": "string"
+              },
+              "policy_set_version": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "format": "int32"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "not-recorded"
+                    ]
+                  }
+                ]
+              },
+              "policy_digest": {
+                "type": "string"
+              },
+              "sandbox_policy_id": {
+                "type": "string"
+              },
+              "sandbox_policy_version": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "format": "int32"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "not-recorded"
+                    ]
+                  }
+                ]
+              },
+              "sandbox_policy_digest": {
+                "type": "string"
+              },
+              "signing_policy_mode": {
+                "type": "string"
+              },
+              "egress_filter": {
+                "type": "string"
+              },
+              "data_lane": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "policy_set_id",
+              "policy_set_version",
+              "policy_digest",
+              "sandbox_policy_id",
+              "sandbox_policy_version",
+              "sandbox_policy_digest",
+              "signing_policy_mode",
+              "egress_filter",
+              "data_lane"
+            ]
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackageAibomModel"
+            }
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackageAibomRun"
+            }
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackageAibomOutput"
+            }
+          },
+          "standing_instruction_check": {
+            "$ref": "#/components/schemas/InstructionFirewallReport"
+          },
+          "digest": {
+            "type": "object",
+            "properties": {
+              "algorithm": {
+                "type": "string",
+                "enum": [
+                  "sha256"
+                ]
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "algorithm",
+              "value"
+            ]
+          }
+        }
+      },
+      "PackageAibomModel": {
+        "type": "object",
+        "required": [
+          "provider",
+          "model",
+          "roles",
+          "runtime_binary_sha256"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "runtime_binary_sha256": {
+            "type": "string"
+          }
+        }
+      },
+      "PackageAibomOutput": {
+        "type": "object",
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        }
+      },
+      "PackageAibomRun": {
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "round",
+          "status",
+          "agent_baseline",
+          "provider",
+          "model",
+          "runtime_binary_sha256",
+          "permission_mode",
+          "sandbox_profile",
+          "egress_status",
+          "privacy_mode",
+          "attestation_status",
+          "attestation_key_id",
+          "started_at",
+          "finished_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string"
+          },
+          "agent_baseline": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "runtime_binary_sha256": {
+            "type": "string"
+          },
+          "permission_mode": {
+            "type": "string"
+          },
+          "sandbox_profile": {
+            "type": "string"
+          },
+          "egress_status": {
+            "type": "string"
+          },
+          "privacy_mode": {
+            "type": "string"
+          },
+          "attestation_status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "failed",
+              "not-recorded"
+            ]
+          },
+          "attestation_key_id": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": "string"
           }
         }
       },

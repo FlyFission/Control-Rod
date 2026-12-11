@@ -397,6 +397,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/governance/matrix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The live matrix: each control with what this organization's records show of it. */
+        get: operations["Governance_matrix"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/governance/ontology": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The loaded ontology with its SHA-256 and computed summary. 404 when the ontology file is missing or invalid. */
+        get: operations["Governance_ontology"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/governance/oversight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Override rate, blind-check catch rate and review dwell from this organization's decisions. */
+        get: operations["Governance_oversight"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -524,6 +575,23 @@ export interface paths {
         };
         /** @description What the viewing person can do with this package now, each allowed or refused with the reason. */
         get: operations["Packages_actions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/packages/{id}/aibom": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description A package's AI bill of materials: models, runs, policies, outputs and the instruction firewall check. */
+        get: operations["PackageAiboms_aibom"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2161,6 +2229,8 @@ export interface components {
          * @enum {string}
          */
         CheckIn: "start" | "start-and-merge" | "every-step";
+        /** @enum {string} */
+        ControlFreshness: "evidenced" | "partial-observed" | "not-yet-observed" | "degraded" | "not-applicable";
         "ControlRod.Preparation.BasisRef": {
             /** @enum {string} */
             kind: "capture" | "attachment" | "repository" | "document" | "package" | "policy";
@@ -3744,10 +3814,126 @@ export interface components {
             /** @description Already brought in as a card. */
             on_board: boolean;
         };
+        GovernanceControl: {
+            id: string;
+            family: components["schemas"]["GovernanceFamilyId"];
+            title: string;
+            objective: string;
+            runtime_mode: components["schemas"]["GovernanceRuntimeMode"];
+            evidence_artifact: string;
+            status: components["schemas"]["GovernanceStatus"];
+            status_note: string;
+            lineage: string[];
+            /** @description Framework key (for example `sp800_53`) to bare identifiers, for orientation only. */
+            orientation: {
+                [key: string]: string[];
+            };
+        };
+        GovernanceFamily: {
+            id: components["schemas"]["GovernanceFamilyId"];
+            name: string;
+            summary: string;
+        };
+        /** @enum {string} */
+        GovernanceFamilyId: "CR-INV" | "CR-CON" | "CR-FLW" | "CR-LOG" | "CR-MEM" | "CR-SEP" | "CR-OVR" | "CR-SUP" | "CR-INC";
+        GovernanceFamilySummary: {
+            id: components["schemas"]["GovernanceFamilyId"];
+            name: string;
+            /** Format: int32 */
+            total: number;
+            /** @description Count per GovernanceStatus. */
+            byStatus: {
+                [key: string]: number;
+            };
+        };
+        GovernanceOntology: {
+            $schema: string;
+            id: string;
+            name: string;
+            version: string;
+            license: string;
+            as_of: string;
+            compliance_disclaimer: string;
+            status_taxonomy: {
+                [key: string]: components["schemas"]["GovernanceTaxonomyEntry"];
+            };
+            runtime_modes: {
+                [key: string]: components["schemas"]["GovernanceTaxonomyEntry"];
+            };
+            orientation_frameworks: {
+                [key: string]: components["schemas"]["GovernanceOrientationFramework"];
+            };
+            families: components["schemas"]["GovernanceFamily"][];
+            controls: components["schemas"]["GovernanceControl"][];
+        };
+        GovernanceOntologyView: {
+            ontology: components["schemas"]["GovernanceOntology"];
+            sha256: string;
+            summary: components["schemas"]["GovernanceSummary"];
+        };
+        GovernanceOrientationFramework: {
+            label: string;
+            tier: string;
+            edition: string;
+            note: string;
+        };
+        /** @enum {string} */
+        GovernanceRuntimeMode: "build-fast-sync" | "build-fast-async" | "audit-slow" | "stakes-based" | "on-demand";
+        GovernanceRuntimeSignal: {
+            /** Format: int32 */
+            count: number;
+            lastAt?: string | null;
+        };
+        /** @enum {string} */
+        GovernanceStatus: "evidenced-runtime" | "partial" | "gap" | "inherited-provider" | "yours-organizational";
+        GovernanceSummary: {
+            ontologyId: string;
+            ontologyVersion: string;
+            asOf: string;
+            /** Format: int32 */
+            totalControls: number;
+            /** @description Count per GovernanceStatus. */
+            byStatus: {
+                [key: string]: number;
+            };
+            byFamily: {
+                [key: string]: components["schemas"]["GovernanceFamilySummary"];
+            };
+            /** @description Count per GovernanceRuntimeMode. */
+            byRuntimeMode: {
+                [key: string]: number;
+            };
+            complianceDisclaimer: string;
+        };
+        GovernanceTaxonomyEntry: {
+            label: string;
+            description: string;
+        };
         Health: {
             /** @enum {string} */
             status: "ok";
             version: string;
+        };
+        InstructionFirewallFinding: {
+            /** @enum {string} */
+            controlId: "CR-MEM-01";
+            path: string;
+            normalizedPath: string;
+            matchedRule: string;
+            /** @enum {string} */
+            category: "standing-instruction" | "agent-config-dir" | "mcp-config" | "hooks" | "ci-workflow";
+            /** @enum {string} */
+            action: "hold";
+            reason: string;
+        };
+        InstructionFirewallReport: {
+            /** @enum {string} */
+            controlId: "CR-MEM-01";
+            /** Format: int32 */
+            checkedCount: number;
+            held: boolean;
+            holdings: components["schemas"]["InstructionFirewallFinding"][];
+            allowedPaths: string[];
         };
         /** @description One issue to bring in, the card header to give it, and the worktree prepared for it. */
         IssueImport: {
@@ -3761,6 +3947,84 @@ export interface components {
                 branch: string;
                 workspace_root?: string;
             };
+        };
+        LiveGovernanceControl: {
+            id: string;
+            family: components["schemas"]["GovernanceFamilyId"];
+            title: string;
+            objective: string;
+            runtime_mode: components["schemas"]["GovernanceRuntimeMode"];
+            evidence_artifact: string;
+            status: components["schemas"]["GovernanceStatus"];
+            status_note: string;
+            lineage: string[];
+            /** @description Framework key (for example `sp800_53`) to bare identifiers, for orientation only. */
+            orientation: {
+                [key: string]: string[];
+            };
+            baselineStatus: components["schemas"]["GovernanceStatus"];
+            freshness: components["schemas"]["ControlFreshness"];
+            observedCount: number | null;
+            lastEvidencedAt: string | null;
+            degraded: boolean;
+            liveEvidenceNote: string;
+        };
+        LiveGovernanceMatrix: {
+            ontologyId: string;
+            ontologyVersion: string;
+            asOf: string;
+            complianceDisclaimer: string;
+            ontologySha256?: string;
+            summary: components["schemas"]["LiveGovernanceSummary"];
+            families: components["schemas"]["GovernanceFamily"][];
+            controls: components["schemas"]["LiveGovernanceControl"][];
+            signals: components["schemas"]["LiveGovernanceSignals"];
+        };
+        LiveGovernanceSignals: {
+            events?: components["schemas"]["GovernanceRuntimeSignal"];
+            chainSeals?: components["schemas"]["GovernanceRuntimeSignal"];
+            packages?: components["schemas"]["GovernanceRuntimeSignal"];
+            runs?: components["schemas"]["GovernanceRuntimeSignal"];
+            attestedRuns?: components["schemas"]["GovernanceRuntimeSignal"];
+            daemonSigningKeys?: components["schemas"]["GovernanceRuntimeSignal"];
+            sandboxPolicies?: components["schemas"]["GovernanceRuntimeSignal"];
+            sandboxedRuns?: components["schemas"]["GovernanceRuntimeSignal"];
+            egressFilterEnabled?: boolean;
+            egressFilteredRuns?: components["schemas"]["GovernanceRuntimeSignal"];
+            blindPreChecks?: components["schemas"]["GovernanceRuntimeSignal"];
+            verifications?: components["schemas"]["GovernanceRuntimeSignal"];
+            signedDecisions?: components["schemas"]["GovernanceRuntimeSignal"];
+            signerQualifications?: components["schemas"]["GovernanceRuntimeSignal"];
+            oversightDecisions?: components["schemas"]["GovernanceRuntimeSignal"];
+            rubberStampAlert?: boolean;
+            scramEvents?: components["schemas"]["GovernanceRuntimeSignal"];
+            instructionFirewallChecks?: components["schemas"]["GovernanceRuntimeSignal"];
+            dataLaneMarkings?: components["schemas"]["GovernanceRuntimeSignal"];
+            aibomRecords?: components["schemas"]["GovernanceRuntimeSignal"];
+            runtimeProbes?: components["schemas"]["GovernanceRuntimeSignal"];
+        };
+        LiveGovernanceSummary: {
+            ontologyId: string;
+            ontologyVersion: string;
+            asOf: string;
+            /** Format: int32 */
+            totalControls: number;
+            /** @description Count per GovernanceStatus. */
+            byStatus: {
+                [key: string]: number;
+            };
+            byFamily: {
+                [key: string]: components["schemas"]["GovernanceFamilySummary"];
+            };
+            /** @description Count per GovernanceRuntimeMode. */
+            byRuntimeMode: {
+                [key: string]: number;
+            };
+            complianceDisclaimer: string;
+            /** Format: int32 */
+            observedControlCount: number;
+            /** Format: int32 */
+            degradedControlCount: number;
         };
         /** @description One local inference node probe (oMLX / OpenAI-compatible localhost). */
         LocalInferenceNode: {
@@ -3846,6 +4110,105 @@ export interface components {
             since: string;
             /** @description For a run a SCRAM holds: that SCRAM, so a view that must not show its reason knows these words carry it. */
             scram_id?: string;
+        };
+        OversightHealth: {
+            /** Format: int32 */
+            totalDecisions: number;
+            /** Format: int32 */
+            humanOverrideCount: number;
+            humanOverrideRate: number | null;
+            /** Format: int32 */
+            blindCheckTotal: number;
+            /** Format: int32 */
+            blindCheckCaughtCount: number;
+            blindCheckCatchRate: number | null;
+            meanDwellSeconds: number | null;
+            /** Format: int32 */
+            dwellSampleCount: number;
+            rubberStampAlert: boolean;
+            rubberStampReason: string | null;
+            breakdown: {
+                /** Format: int32 */
+                returned: number;
+                /** Format: int32 */
+                rejected: number;
+                /** Format: int32 */
+                acceptedWithFindings: number;
+                /** Format: int32 */
+                overridden: number;
+            };
+            asOf: string;
+        };
+        PackageAibom: {
+            /** @enum {string} */
+            schema: "controlrod.aibom.v1";
+            compliance_disclaimer: string;
+            package: {
+                id: string;
+                /** Format: int32 */
+                revision: number;
+                status: string;
+                title: string;
+                grade: string;
+                data_lane: string;
+                discipline: string;
+                workflow_pack: string;
+                context_profile: string;
+                brief_digest: string;
+                subject_digest: string;
+                created_at: string;
+                updated_at: string;
+            };
+            policy: {
+                policy_set_id: string;
+                policy_set_version: number | "not-recorded";
+                policy_digest: string;
+                sandbox_policy_id: string;
+                sandbox_policy_version: number | "not-recorded";
+                sandbox_policy_digest: string;
+                signing_policy_mode: string;
+                egress_filter: string;
+                data_lane: string;
+            };
+            models: components["schemas"]["PackageAibomModel"][];
+            runs: components["schemas"]["PackageAibomRun"][];
+            outputs: components["schemas"]["PackageAibomOutput"][];
+            standing_instruction_check: components["schemas"]["InstructionFirewallReport"];
+            digest: {
+                /** @enum {string} */
+                algorithm: "sha256";
+                value: string;
+            };
+        };
+        PackageAibomModel: {
+            provider: string;
+            model: string;
+            roles: string[];
+            runtime_binary_sha256: string;
+        };
+        PackageAibomOutput: {
+            path: string;
+            sha256: string;
+        };
+        PackageAibomRun: {
+            id: string;
+            role: string;
+            /** Format: int32 */
+            round: number;
+            status: string;
+            agent_baseline: string;
+            provider: string;
+            model: string;
+            runtime_binary_sha256: string;
+            permission_mode: string;
+            sandbox_profile: string;
+            egress_status: string;
+            privacy_mode: string;
+            /** @enum {string} */
+            attestation_status: "verified" | "failed" | "not-recorded";
+            attestation_key_id: string;
+            started_at: string;
+            finished_at: string;
         };
         /** @description The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout. */
         PackagePullRequest: {
@@ -6275,6 +6638,75 @@ export interface operations {
             };
         };
     };
+    Governance_matrix: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveGovernanceMatrix"];
+                };
+            };
+        };
+    };
+    Governance_ontology: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GovernanceOntologyView"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Governance_oversight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OversightHealth"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -6657,6 +7089,37 @@ export interface operations {
             };
             /** @description Client error */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    PackageAiboms_aibom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageAibom"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

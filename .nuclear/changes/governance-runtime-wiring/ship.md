@@ -1,0 +1,25 @@
+# Ship: Record real card runs in the governance flight recorder
+
+Release decision: **pending the owner's yes; do not merge before it is recorded below.**
+
+## Signature
+
+| Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
+| --- | --- | --- | --- | --- | --- |
+| Merge this PR (runner, scripts, spec, CI, red-team catalog, ADR 0027) | pending | pending | pending | pending | pending |
+
+- Rollback: revert; runs stop being recorded and the routes leave the contract. The log file stays and remains verifiable.
+- Monitoring: `controlrod audit status` after the first card run shows a valid chain.
+- Limits: unit and API tests only until a real card runs on the owner's Mac.
+
+## Required links
+
+[Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).
+
+## Exit criteria
+
+Every card run the daemon executes appends a start, touched-files, firewall (when an author patch edits agent-loaded files) and end event to `~/.controlrod/flight-recorder/flight.jsonl`, metadata only; a recorder failure never fails a run; `controlrod tui|audit|aibom|firewall-check|overlay` work from any folder and `audit` reads that log by default; the four governance routes are in the TypeSpec contract and real responses validate against it; CI runs `check_governance_ontology.py`; RT-027 to RT-029 are active with tests; tests pass.
+
+## Source-lineage note
+
+Local engineering evidence using the repository workflow, not a compliance certification. Workflow source map: https://github.com/FlyFission/nuclear-grade-context-engineering/blob/main/docs/00-standards-foundation/source-map.md.

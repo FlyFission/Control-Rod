@@ -171,6 +171,8 @@ type Daemon struct {
 	updates agentUpdates
 	// workspaces maps a run id to the run folder to remove once its completion is in the outbox.
 	workspaces sync.Map
+	// flightLog is the governance flight recorder (flight.go), opened on first use.
+	flightLog flightLog
 }
 
 // New returns a daemon for cfg, filling defaults.
@@ -1749,7 +1751,10 @@ func newKey() string {
 // Execute runs one job and returns its completion without sending it. The run folder is left
 // in place for the caller to read.
 func (d *Daemon) Execute(ctx context.Context, job *Job) Completion {
+	started := time.Now()
+	d.recordRunStart(job)
 	comp, _ := d.execute(ctx, job)
+	d.recordRunEnd(job, comp, started)
 	d.forgetWorkspace(job.Run.ID)
 	return comp
 }
@@ -2226,6 +2231,9 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 			comp.Status, comp.Error = "failed", "read the author's changes from the checkout: "+perr.Error()
 		} else if note := withWorktreePatch(captured, patch); note != "" {
 			finalEvents = append(finalEvents, policyEvent(time.Now(), note))
+		}
+		if ev, held := firewallNotice(patch, time.Now()); held {
+			finalEvents = append(finalEvents, ev)
 		}
 	}
 	// The kind names the run's own error. A check after the run that changed the failure (the

@@ -190,6 +190,7 @@ jobs:
           python3 tools/check_agents_map.py
           python3 tools/check_owner_decisions.py
           python3 tools/check_evidence_manifest.py
+          python3 tools/check_governance_ontology.py
           python3 tools/generate_command_inventory.py --check
       - name: Benchmark harness tests
         run: python3 -m unittest bench/cross-check/test_bench.py

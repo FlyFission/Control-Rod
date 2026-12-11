@@ -21,6 +21,13 @@ export interface PanelScreen {
 
 export const PanelScreenContext = createContext<((s: PanelScreen) => void) | undefined>(undefined);
 
+const PanelBackContext = createContext<(() => void) | undefined>(undefined);
+
+/** Goes back from a panel screen to the card under it; undefined outside a panel screen. */
+export function usePanelBack() {
+  return useContext(PanelBackContext);
+}
+
 /** Opens a screen over the card when inside a card's side panel; undefined elsewhere (a full page). */
 export function usePanelScreen() {
   return useContext(PanelScreenContext);
@@ -54,7 +61,9 @@ export function PanelScreenView({ screen, onBack, backTo }: { screen: PanelScree
         {screen.links && <span className="file-screen-links small">{screen.links}</span>}
       </div>
       {screen.meta && <div className="small muted file-screen-meta">{screen.meta}</div>}
-      <div className="file-screen-body">{screen.body}</div>
+      <div className="file-screen-body">
+        <PanelBackContext.Provider value={onBack}>{screen.body}</PanelBackContext.Provider>
+      </div>
     </div>
   );
 }

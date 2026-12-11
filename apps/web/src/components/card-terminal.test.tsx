@@ -227,10 +227,10 @@ describe("switching views", () => {
     serve([done, live]);
     await renderPage(<CardTerminal packageId="WP-1" />);
     await tab("Run");
-    expect(screen.queryByRole("button", { name: /^Checks/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "More" })).toBeNull();
     await userEvent.click(screen.getByRole("tab", { name: "Shell" }));
-    expect(await screen.findByRole("button", { name: /^Checks/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /^Run checks/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
     await userEvent.click(screen.getByRole("tab", { name: "Run" }));
     expect(screen.queryByRole("button", { name: "More" })).toBeNull();

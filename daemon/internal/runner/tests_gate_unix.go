@@ -84,8 +84,10 @@ func (f *testFence) Command(argv []string, dir string) (*exec.Cmd, error) {
 	// The setup step's allowlist (no credential reaches it), less proxies and loader variables, then
 	// the fence's own home and temporary folder; CI and NO_COLOR keep test tools quiet and plain.
 	env := cleanEnv(SetupEnv(os.Environ(), dir))
+	// Turborepo shares one cache between a repository's worktrees and puts it in the main checkout,
+	// which the fence cannot write (every card works in a worktree), so it gets its own in the fence.
 	cmd.Env = append(env, "HOME="+f.cfg.termHome(), "TMPDIR="+filepath.Join(f.cfg.termHome(), "tmp")+"/",
-		"CI=1", "NO_COLOR=1", "FORCE_COLOR=0")
+		"TURBO_CACHE_DIR="+filepath.Join(f.cfg.termHome(), "turbo-cache"), "CI=1", "NO_COLOR=1", "FORCE_COLOR=0")
 	return cmd, nil
 }
 

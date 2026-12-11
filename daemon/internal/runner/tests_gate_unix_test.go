@@ -113,3 +113,25 @@ func TestNoHome(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+// Every card works in a git worktree, and Turborepo keeps one cache for all of a repository's
+// worktrees in the main checkout, which the fence cannot write (Dec 11: `turbo run test` failed
+// with "Read-only file system" before any test ran). The fence gives it a cache of its own.
+func TestTestFenceGivesTurborepoItsOwnCache(t *testing.T) {
+	dir := t.TempDir()
+	f := realTestFence(t, dir)
+	cmd, err := f.Command([]string{"/usr/bin/true"}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for _, kv := range cmd.Env {
+		if v, ok := strings.CutPrefix(kv, "TURBO_CACHE_DIR="); ok {
+			got = v
+		}
+	}
+	home := f.(*testFence).cfg.termHome()
+	if got == "" || !within(got, home) {
+		t.Fatalf("TURBO_CACHE_DIR = %q, want a folder in the fence's home %q", got, home)
+	}
+}

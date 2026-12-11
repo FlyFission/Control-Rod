@@ -105,6 +105,9 @@ func checkerNestCheck(args []string) int {
 	}
 	outer, usedCopy, output, err := runner.CheckerNestCheck(args)
 	label, _ := os.ReadFile("/proc/self/attr/apparmor/current")
+	if len(label) == 0 {
+		label, _ = os.ReadFile("/proc/self/attr/current")
+	}
 	out, _ := json.Marshal(map[string]any{"outer": outer, "private_copy": usedCopy, "apparmor": strings.TrimSpace(string(label)), "output": output, "ok": err == nil, "error": errString(err)})
 	fmt.Println(string(out))
 	if err != nil {

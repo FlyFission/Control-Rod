@@ -75,7 +75,8 @@
 }
 
 .terminal-page .card-terminal {
-  height: max(360px, calc(100dvh - 140px));
+  /* Set by the page to the room left in the window (Terminals.tsx useRestOfWindow). */
+  height: var(--terminal-fill, max(360px, calc(100dvh - 140px)));
 }
 
 @media (max-width: 640px) {

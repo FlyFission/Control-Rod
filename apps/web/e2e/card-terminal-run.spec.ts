@@ -883,3 +883,25 @@ test("Open a shell starts one in a repository with no card, on a page of its own
   await shot(page, "repo-shell");
   expect(mock.errors).toEqual([]);
 });
+
+test("a full-window terminal fits the window, above the bar at the bottom, at narrow sizes too", async ({ page }) => {
+  const mock = await mockApp(page);
+  await page.route("**/repos/terminal", (r) =>
+    r.fulfill({ json: { id: "t-repo", package_id: "repo:/work/repos/app", folder: "/work/repos/app", running: true, exit_code: null, kind: "repo" } }),
+  );
+  for (const [width, height] of [[1440, 900], [1024, 768], [800, 600], [600, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`/terminals/repo?path=${encodeURIComponent("/work/repos/app")}`);
+    await expect(page.locator(".xterm-rows")).toContainText("README.md");
+    await page.waitForTimeout(150);
+    const fit = await page.evaluate(() => {
+      const term = document.querySelector(".card-terminal")!.getBoundingClientRect();
+      const bar = document.querySelector<HTMLElement>(".bottom-bar");
+      const barTop = bar && getComputedStyle(bar).display !== "none" ? bar.getBoundingClientRect().top : window.innerHeight;
+      return { bottom: term.bottom, limit: Math.min(barTop, window.innerHeight) };
+    });
+    expect(fit.bottom, `${width}x${height}`).toBeLessThanOrEqual(fit.limit);
+    if (width === 800) await shot(page, "repo-shell-800");
+  }
+  expect(mock.errors).toEqual([]);
+});

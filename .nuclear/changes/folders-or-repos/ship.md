@@ -1,12 +1,12 @@
 # Ship: Projects use plain folders or GitHub repositories
 
-Release decision: **pending the owner's yes on `spec/` for PR #428.**
+Release decision: **approved by the owner on 2026-12-11 for PR #428 and the folders PR that follows it.**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
-| Change `spec/` in PR #428 and merge (sole-maintainer sign-off) | deferred: asked once CI and review are green | deferred | deferred | Ben's project thread | deferred |
+| Change `spec/` (PR #428), then the folders PR (landing in local repos with Undo, plain-folder history: `spec/`, `daemon/internal/runner/` test, autonomy), and merge each on green (sole-maintainer sign-off) | "Merge PR 428 now, and the folders PR when it's green?" | "Yes, merge both on green" (decision card option, pressed by Ben) | 2026-12-11T03:21:44Z | Ben's project thread "Let projects use folders or repos" | Claude (agent), on the owner's card press |
 
 ## Rollback and monitoring
 

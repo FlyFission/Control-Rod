@@ -69,8 +69,10 @@ export function openSharedStream(opts: SharedStreamOptions): SharedStream {
   const watchLeader = () => {
     clearTimeout(watch);
     watch = setTimeout(() => {
-      channel?.postMessage({ kind: "ping" } satisfies TabMessage);
+      // Arm the reply deadline before asking: an answer that arrives at once re-arms the quiet timer
+      // (watchLeader), and must not be overwritten by a deadline set after it.
       watch = setTimeout(() => requestLead(true), LEADER_REPLY_MS);
+      channel?.postMessage({ kind: "ping" } satisfies TabMessage);
     }, LEADER_QUIET_MS);
   };
 

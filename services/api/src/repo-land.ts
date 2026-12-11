@@ -31,6 +31,8 @@ export interface LandInput {
   patch: Buffer | null;
   title: string;
   acceptedAt: string;
+  /** Git trailers naming the card, its agents and its acceptance (commitTrailers). */
+  trailers?: string;
   /** Where the reviewed commit is kept when it cannot land, e.g. controlrod/WP-12-r0. */
   keepBranch: string;
 }
@@ -149,7 +151,7 @@ export async function landCheckout(input: LandInput): Promise<LandResult> {
     if (tree === (await git(["rev-parse", `${input.boundHead}^{tree}`], plumb))) return { landed: false, reason: "no-changes", detail: "The accepted work changes nothing in the repository, so there is nothing to apply." };
     const touched = (await git(["diff-tree", "-r", "-z", "--no-renames", "--name-only", input.boundHead, tree], plumb)).split("\0").filter(Boolean);
     if (touched.some((p) => RUN_DIR_PATH.test(p))) return { landed: false, reason: "failed", detail: "The accepted work touches a .controlrod-run-* folder, so nothing was applied." };
-    const reviewed = await git(["commit-tree", tree, "-p", input.boundHead, "-m", input.title.slice(0, 200), "-m", "Accepted in Control Rod."], { ...plumb, extraEnv: { ...plumb.extraEnv, ...identity(when) } });
+    const reviewed = await git(["commit-tree", tree, "-p", input.boundHead, "-m", input.title.slice(0, 200), "-m", "Accepted in Control Rod.", ...(input.trailers ? ["-m", input.trailers] : [])], { ...plumb, extraEnv: { ...plumb.extraEnv, ...identity(when) } });
 
     if (folder !== undefined) {
       const card = input.keepBranch.replace(/^controlrod\//, "");

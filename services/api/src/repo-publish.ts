@@ -95,6 +95,8 @@ interface PublishInput {
   body: string;
   /** When the work was accepted (ISO time). The commit carries it, so a retry rebuilds the same commit. */
   acceptedAt: string;
+  /** Git trailers naming the card, its agents and its acceptance (commitTrailers). */
+  trailers?: string;
   /** Asked right before anything leaves: may this work still go out (its lane)? */
   stillAllowed: () => Promise<boolean>;
   /** Epoch ms after which nothing new is sent: the attempt's claim (the lane barrier) may have run out. */
@@ -181,7 +183,7 @@ export async function publishCheckout(input: PublishInput, testing: { pushUrl?: 
       GIT_AUTHOR_NAME: "Control Rod", GIT_AUTHOR_EMAIL: "controlrod@localhost", GIT_AUTHOR_DATE: date,
       GIT_COMMITTER_NAME: "Control Rod", GIT_COMMITTER_EMAIL: "controlrod@localhost", GIT_COMMITTER_DATE: date,
     };
-    const head = await git(["commit-tree", tree, "-p", input.boundHead, "-m", input.title.slice(0, 200), "-m", "Accepted in Control Rod."], { ...opts, extraEnv: { ...env, ...who } });
+    const head = await git(["commit-tree", tree, "-p", input.boundHead, "-m", input.title.slice(0, 200), "-m", "Accepted in Control Rod.", ...(input.trailers ? ["-m", input.trailers] : [])], { ...opts, extraEnv: { ...env, ...who } });
     const ghOpts = { timeout: 30_000, ceilingDir: root, host: "github.com" };
     const repoArg = `github.com/${owner}`;
     const base = testing.defaultBranch ?? (await gh(["repo", "view", repoArg, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"], ghOpts)).trim();

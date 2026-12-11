@@ -11,7 +11,7 @@
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
 |---|---|---|---|---|---|---|---|
-| E-01 | Implementing agent | Draft PR #421 | Temporary probe workflow | None beyond read-only CI | Stock runner images | Measurement | Admissible for planning; superseded by the release proof job |
+| E-01 | coupled: implementing agent | separated: GitHub-hosted runners | separated: AppArmor and bubblewrap on stock images | separated: owner signs off before merge | separated: GitHub Actions | self-check | Planning evidence; the release proof job repeats it [Ship](ship.md) |
 
 ## Required links
 

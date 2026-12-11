@@ -40,9 +40,9 @@ import {
 } from "./auth.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
-import { CardTerminals, INPUT_MAX, cardFolder, requireGitLink, shellEnv, terminalSize } from "./card-terminals.js";
+import { CardTerminals, cardFolder, requireGitLink, shellEnv, terminalSize } from "./card-terminals.js";
 import websocket from "@fastify/websocket";
-import { serveTerminalSocket } from "./terminal-socket.js";
+import { serveTerminalSocket, socketOptions } from "./terminal-socket.js";
 import { terminalStatus } from "./terminal-status.js";
 import { readFolderFile } from "./folder-files.js";
 import { extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
@@ -316,8 +316,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     parseJson(req, raw, done);
   });
   app.register(cookie);
-  // Room for the largest paste as JSON (the card terminal's socket; card-terminals.ts INPUT_MAX).
-  app.register(websocket, { options: { maxPayload: INPUT_MAX * 2 } });
+  const terminals = opts.cardTerminals ?? new CardTerminals();
+  app.register(websocket, socketOptions(terminals));
   app.setValidatorCompiler(({ schema }) => ajv.compile(schema));
 
   app.setErrorHandler((err, _req, reply) => {
@@ -1231,7 +1231,6 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   /* ---- card terminal (a live shell in the card's own folder; card-terminals.ts) ---- */
   // Only a signed-in browser session opens one: these routes are not command-line routes, and the
   // daemon's token is refused by person(). Every terminal belongs to the person who opened it.
-  const terminals = opts.cardTerminals ?? new CardTerminals();
   app.addHook("onClose", async () => terminals.closeAll());
   app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown; prompt?: unknown } | undefined }>("/packages/:id/terminal", async (req, reply) => {
     const user = await person(req);

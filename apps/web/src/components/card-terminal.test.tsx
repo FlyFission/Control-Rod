@@ -39,6 +39,10 @@ vi.mock("@xterm/xterm", () => ({
     registerLinkProvider() {
       return { dispose() {} };
     }
+    parser = { registerOscHandler: () => ({ dispose() {} }) };
+    registerMarker() {
+      return undefined;
+    }
     dispose() {
       made.disposed++;
     }
@@ -161,6 +165,15 @@ describe("which view opens first", () => {
     expect((await screen.findAllByText("Condensed story line")).length).toBe(2);
     expect(screen.getByText(/Author/)).toBeTruthy();
     expect(screen.getAllByText("Running").length).toBeGreaterThan(0);
+  });
+
+  it("takes focus into Run when it opens there, so typing never reaches the page's shortcuts", async () => {
+    serve([done, live]);
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await waitFor(() => {
+      const panel = document.querySelector(".ct-panel");
+      expect(panel?.contains(document.activeElement)).toBe(true);
+    });
   });
 
   it("is Shell when the card's agent is not working", async () => {

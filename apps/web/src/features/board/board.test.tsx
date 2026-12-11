@@ -845,6 +845,18 @@ describe("BoardView", () => {
     expect(document.activeElement).toBe(firstBtn);
     await user.keyboard("k");
     expect(document.activeElement).toBe(captureBtn);
+
+    // Keys typed in the side panel (a card's terminal, its Run view) stay there.
+    const panel = document.createElement("div");
+    panel.className = "side-panel";
+    const inside = document.createElement("div");
+    inside.tabIndex = -1;
+    panel.append(inside);
+    document.body.append(panel);
+    inside.focus();
+    await user.keyboard("j");
+    expect(document.activeElement).toBe(inside);
+    panel.remove();
   });
 
   it("N skips a capture whose latest read failed, though the stream stays live", async () => {

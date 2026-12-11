@@ -68,6 +68,8 @@ export interface TerminalSink {
   output(chunk: Buffer): boolean;
   /** The shell ended. */
   exit(code: number | null): void;
+  /** Control Rod is stopping (a restart, an update) and is about to end the shell. */
+  stopping?(): void;
   /** Calls back once the view's buffer has drained. */
   onceDrain(cb: () => void): void;
 }
@@ -239,6 +241,8 @@ export async function requireGitLink(db: Db, packageId: string, folder: string):
 }
 
 export class CardTerminals {
+  /** Views already told that Control Rod is stopping. */
+  private readonly told = new WeakSet<TerminalSink>();
   private sessions = new Map<string, Session>();
   private readonly spawn: SpawnFn;
   private readonly binary: () => string | null;
@@ -427,7 +431,23 @@ export class CardTerminals {
   }
 
   /** Ends every terminal (the server is stopping). */
+  /**
+   * Tells every open view that Control Rod is stopping, so the shell's end reads as the restart it is.
+   * Called before the server closes its WebSockets (app.ts, the socket plugin's preClose), and again by
+   * closeAll for any view that was not told yet.
+   */
+  announceStop(): void {
+    for (const s of this.sessions.values()) {
+      for (const sink of [...s.sinks, ...s.starting.keys()]) {
+        if (this.told.has(sink)) continue;
+        this.told.add(sink);
+        sink.stopping?.();
+      }
+    }
+  }
+
   closeAll(): void {
+    this.announceStop();
     for (const [id, s] of this.sessions) {
       this.end(s);
       this.forget(id, s);

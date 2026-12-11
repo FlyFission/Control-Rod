@@ -102,3 +102,32 @@ _cr_install() {
     PROMPT_COMMAND="_cr_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
   fi
 }
+
+# Command marks: invisible OSC 133 marks around each command (the shell-integration marks many terminals
+# read): A where a prompt starts, C where the command's output starts (from PS0, bash 4.4 and newer),
+# D;<exit code> where it ended. The card terminal uses them for each command's exit code and time,
+# jumping between commands, and copying the last command's output; it counts a command only once its C
+# arrived, so an empty Enter is not one. They go in whatever the prompt is, the person's own included,
+# and print nothing visible. First in PROMPT_COMMAND, so the exit code it reads is the command's own.
+_cr_mark_started=0
+
+_cr_mark() {
+  local rc=$?
+  [ "$_cr_mark_started" = 1 ] && printf '\033]133;D;%s\007' "$rc"
+  _cr_mark_started=1
+  printf '\033]133;A\007'
+  return $rc
+}
+
+_cr_marks_install() {
+  case $- in *i*) ;; *) return ;; esac
+  [ "${TERM-}" = dumb ] && return
+  [ -n "${_cr_marks_on-}" ] && return
+  _cr_marks_on=1
+  if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a"* ]]; then
+    PROMPT_COMMAND=(_cr_mark "${PROMPT_COMMAND[@]}")
+  else
+    PROMPT_COMMAND="_cr_mark${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+  fi
+  PS0="${PS0-}"$'\033]133;C\007'
+}

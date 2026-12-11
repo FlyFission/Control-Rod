@@ -845,6 +845,9 @@ async function sessionCommand() {
     const code = await startBackground({ open: false });
     if (code !== 0) return code;
   }
+  // Not set up yet (the setup code waits for the first sign-in): the app opens for that first,
+  // signed in from this terminal, and the session says so until it is done.
+  if (existsSync(join(home, "setup-code"))) await openCommand();
   const url = readRecord(home)?.url ?? appUrl();
   process.env.CONTROLROD_APP_URL ??= url;
   return daemonCommand(["tui", "--api", url]);

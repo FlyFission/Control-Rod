@@ -811,3 +811,24 @@ func TestFetchSnapshotGovernanceCamelCaseAndSpillage(t *testing.T) {
 		t.Fatalf("expected spillage SCRAM banner and 50%% project bank rods:\n%s", out)
 	}
 }
+
+// A new install answers 401 until someone signs in: the session says so, and how, not "offline".
+func TestSignedOutSaysHowToSignIn(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"code":"signed-out"}`))
+	}))
+	defer srv.Close()
+	snap := FetchSnapshot(context.Background(), srv.URL, "")
+	if !snap.SignedOut {
+		t.Fatalf("a 401 from every call should read as signed out, got %+v", snap)
+	}
+	st := NewAppState(snap, NewPalette(ColorNone))
+	out := Render(st)
+	if !strings.Contains(out, "Not signed in yet.") || !strings.Contains(out, "Press o to open Control Rod") {
+		t.Fatalf("signed-out frame should say how to sign in:\n%s", out)
+	}
+	if strings.Contains(out, "Control plane offline") {
+		t.Fatalf("signed out is not offline:\n%s", out)
+	}
+}

@@ -233,6 +233,7 @@ type PlantSnapshot struct {
 	AsOf                 time.Time
 	Stale                bool
 	Unavailable          bool
+	SignedOut            bool // running, but nobody is signed in yet: [o] opens the app to sign in
 	ErrorDetail          string
 	Annunciator          Annunciator
 	RodPosition          int // 0..100: 0 = fully withdrawn (normal), 50 = project bank, 100 = fully inserted (SCRAM)

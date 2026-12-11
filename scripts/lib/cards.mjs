@@ -114,6 +114,23 @@ export async function addCard(call, text, { project: wanted, rand } = {}) {
   return { capture, project };
 }
 
+/**
+ * `controlrod card add`: the one line to print. Inside a git repository with no --project, the card
+ * goes to that repository, as `controlrod "<task>"` does, so it is never made without its repo. A
+ * card that ends up with no repo says so, with what to do to give it one.
+ */
+export async function addCardHere(call, text, { project, repoTop, me = "controlrod", rand } = {}) {
+  if (!text.trim()) throw new CardError(`Say what needs doing, for example: ${me} card add "Fix the login typo"`);
+  if (!project && repoTop) return sendPrompt(call, repoTop, text.trim(), { me });
+  const { capture, project: p } = await addCard(call, text, { project, rand });
+  const added = `Added ${capture.id}${p ? ` to ${p.name}` : ""}. Watch it with \`${me} cards\`.`;
+  if (capture.checkout) return added;
+  const fix = repoTop
+    ? `To work in ${basename(repoTop)}, run it again without --project.`
+    : "To work in a repo, run it from inside that repo.";
+  return `${added}\nThis card has no repo, so it gets no branch or pull request. ${fix}`;
+}
+
 /** One line per card, newest first: column, id, title. Captures still waiting for intake come first. */
 export async function listCards(call, { project: wanted } = {}) {
   const projects = (await call("GET", "/workspace/projects")) ?? [];

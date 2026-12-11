@@ -32,7 +32,7 @@ export function folderRemovable(view: Pick<PackageView, "package" | "pull_reques
   if (view.package.status === "closed") return true;
   if (view.package.status !== "accepted") return false;
   const pr = view.pull_request;
-  return pr?.state === "no-changes" || (pr?.state === "opened" && (pr.watch?.state === "merged" || pr.watch?.state === "closed"));
+  return pr?.state === "no-changes" || pr?.state === "landed" || (pr?.state === "opened" && (pr.watch?.state === "merged" || pr.watch?.state === "closed"));
 }
 
 /** One press: save the folder's files as a checkpoint, then remove the worktree. The branch stays. */

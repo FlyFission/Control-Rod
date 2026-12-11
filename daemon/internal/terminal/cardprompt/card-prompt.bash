@@ -31,7 +31,12 @@ _cr_prompt() {
   if [ -n "$_cr_last" ] && [ "$PS1" != "$_cr_last" ]; then _cr_gone=1; return $rc; fi
   local out line head='' oid='' n=0 a=0 b=0 grc=0 slow=''
   out=$( {
-    command git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null &
+    if [ -n "$_cr_gitdir" ] && { [ "$PWD" = "$_cr_root" ] || [[ $PWD == "$_cr_root"/* ]]; }; then
+      # In the card's folder: the Git folder read when the shell started (see bashrc), not .git now.
+      command git --git-dir="$_cr_gitdir" --work-tree="$_cr_root" --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null &
+    else
+      command git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null &
+    fi
     gp=$!
     ( sleep 0.4; kill $gp ) >/dev/null 2>&1 &
     wp=$!

@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { addCard, CardError, client, listCards, pickProject } from "../lib/cards.mjs";
+import { addCard, addCardHere, CardError, client, listCards, pickProject } from "../lib/cards.mjs";
 
 const projects = [
   { id: "PRJ-1", name: "Sandbox", mode: "software", repo: "FlyFission/control-rod-sandbox", repoStrategy: "worktree", workspaceRoot: "", lane: "public" },
@@ -89,4 +89,39 @@ test("a reply that is not JSON gives a plain sentence, never a raw parse error",
     assert.doesNotMatch(e.message, /Unexpected token|SyntaxError/);
     return true;
   });
+});
+
+// Finding (Dec 11, Ubuntu card runs): `card add` inside a repository made a card with no repo and said nothing.
+test("card add inside a repository sends the task to that repository, never a repo-less card", async () => {
+  const { call, calls } = app({
+    "GET /workspace/projects": [200, projects],
+    "POST /prompt": (b) => [201, { project_id: "PRJ-1", expected_to_start: true, ...b }],
+  });
+  const line = await addCardHere(call, "Fix the login typo", { repoTop: "/home/x/code/control-rod-sandbox" });
+  assert.equal(line, "Added to Sandbox; it starts on its own.");
+  assert.deepEqual(calls.find((c) => c.path === "/prompt").body, { repo_path: "/home/x/code/control-rod-sandbox", text: "Fix the login typo" });
+  assert.ok(!calls.some((c) => c.path === "/captures"));
+});
+
+test("card add inside a repository outside the Repo folders says so and names the fix", async () => {
+  const { call } = app({
+    "POST /prompt": [400, { code: "repo-not-in-folders", message: "That repository is not inside one of your Repo folders." }],
+  });
+  await assert.rejects(
+    addCardHere(call, "Fix the login typo", { repoTop: "/home/x/elsewhere/app" }),
+    /not inside one of your Repo folders\.\nAdd its folder with: controlrod folders add \/home\/x\/elsewhere/,
+  );
+});
+
+test("a card that ends up with no repo says so plainly, with what to do", async () => {
+  const answers = { "GET /workspace/projects": [200, projects], "POST /captures": (b) => [201, { id: "C-9", ...b }] };
+  const outside = await addCardHere(app(answers).call, "Write a memo", { project: "Notes" });
+  assert.equal(outside, "Added C-9 to Notes. Watch it with `controlrod cards`.\nThis card has no repo, so it gets no branch or pull request. To work in a repo, run it from inside that repo.");
+  const inside = await addCardHere(app(answers).call, "Write a memo", { project: "Notes", repoTop: "/home/x/code/app" });
+  assert.match(inside, /This card has no repo, so it gets no branch or pull request\. To work in app, run it again without --project\.$/);
+  const withRepo = await addCardHere(
+    app({ ...answers, "GET /repos": [200, { workspace_root: "/w" }], "POST /repos/materialize": (b) => [200, { local_path: "/w/x", branch: b.branch }] }).call,
+    "Add a line", { project: "Sandbox" },
+  );
+  assert.doesNotMatch(withRepo, /no repo/);
 });

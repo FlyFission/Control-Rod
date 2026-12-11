@@ -1,0 +1,26 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "AuthorSwitch.json",
+    "type": "object",
+    "properties": {
+        "from": {
+            "type": "string",
+            "description": "The author that was chosen (the request's, the workflow's, the column's or the project's pick)."
+        },
+        "to": {
+            "type": "string",
+            "description": "The agent that wrote the card instead."
+        },
+        "why": {
+            "type": "string",
+            "description": "Why the chosen author could not run, in plain words (\"needs an update\")."
+        }
+    },
+    "required": [
+        "from",
+        "to",
+        "why"
+    ],
+    "description": "An author seat that moved to the next ready agent because the chosen author could not run (ADR 0024 decision 6).",
+    "unevaluatedProperties": false
+}

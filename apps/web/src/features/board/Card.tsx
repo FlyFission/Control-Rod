@@ -290,6 +290,11 @@ function QuietFacts({ facts, lastKnown }: { facts: CardFacts; lastKnown: boolean
           {facts.outcome.text}
         </span>
       )}
+      {facts.swap && (
+        <span className="bd-fact bd-fact-swap" role="group" aria-label="Agent swapped">
+          {facts.swap.text}
+        </span>
+      )}
     </p>
   );
 }

@@ -3,7 +3,10 @@ import { PassThrough } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { CardTerminals, INPUT_MAX, PROMPT_DIR_ENV, type SpawnFn, type TerminalSink, cardPromptDir, cardPromptEnabled, shellEnv, terminalSize } from "../src/card-terminals.js";
+import { CardTerminals, INPUT_MAX, PROMPT_DIR_ENV, type SpawnFn, type TerminalSink, cardPromptDir, cardPromptEnabled, gitLinkIntact, shellEnv, terminalSize, worktreeGitDir } from "../src/card-terminals.js";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Refusal } from "../src/refusal.js";
 
 /** A stand-in for `controlrod pty`: records stdin lines, lets the test print and exit. */
@@ -396,3 +399,28 @@ describe.skipIf(process.platform === "win32")("card terminals", () => {
   });
 });
 
+
+describe("card folder's link to its Git history", () => {
+  it("holds only while .git still leads to the Git folder bound at capture", () => {
+    const base = mkdtempSync(join(tmpdir(), "cr-link-"));
+    const bound = join(base, "repo", ".git", "worktrees", "card");
+    mkdirSync(bound, { recursive: true });
+    const card = join(base, "card");
+    mkdirSync(card);
+    writeFileSync(join(card, ".git"), `gitdir: ${bound}\n`);
+    expect(worktreeGitDir(card)).toBe(bound);
+    expect(gitLinkIntact(card, bound)).toBe(true);
+
+    // Re-pointed at a Git folder inside the card's own folder.
+    writeFileSync(join(card, ".git"), "gitdir: evil.git\n");
+    expect(gitLinkIntact(card, bound)).toBe(false);
+    // Two lines, a link, or nothing at all.
+    writeFileSync(join(card, ".git"), `gitdir: ${bound}\ngitdir: evil.git\n`);
+    expect(gitLinkIntact(card, bound)).toBe(false);
+    const linked = join(base, "linked");
+    mkdirSync(linked);
+    symlinkSync(join(card, ".git"), join(linked, ".git"));
+    expect(gitLinkIntact(linked, bound)).toBe(false);
+    expect(gitLinkIntact(join(base, "none"), bound)).toBe(false);
+  });
+});

@@ -40,7 +40,7 @@ import {
 } from "./auth.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
-import { CardTerminals, INPUT_MAX, cardFolder, shellEnv, terminalSize } from "./card-terminals.js";
+import { CardTerminals, INPUT_MAX, cardFolder, requireGitLink, shellEnv, terminalSize } from "./card-terminals.js";
 import websocket from "@fastify/websocket";
 import { serveTerminalSocket } from "./terminal-socket.js";
 import { terminalStatus } from "./terminal-status.js";
@@ -70,6 +70,7 @@ import { PRACTICE_RUNTIMES, practiceCardText, startPracticeProject, activePracti
 import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { firstPromptProject, listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
+import { cloneGithubRepo, githubRepoChoices } from "./github-clone.js";
 import { startCheckFix, startReviewFix } from "./fixup.js";
 import { removeCardWorktree } from "./tidy.js";
 import { importIssue, listIssues } from "./issues.js";
@@ -125,6 +126,7 @@ import {
   checkoutsHeld,
   publishAccepted,
   resumePublishing,
+  undoLanded,
 } from "./work.js";
 import { decisionChallenge, overrideChallenge, recheckChallenge } from "./work-contracts.js";
 import { notifySignOff } from "./sign-off-status.js";
@@ -679,6 +681,19 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const caller = await callerFor(db, await person(req));
     return listLocalRepos(db, caller.orgId);
   });
+  /** The person's GitHub repositories not on this computer yet. */
+  app.get("/repos/github", async (req) => {
+    await person(req);
+    return githubRepoChoices();
+  });
+  /** Gets a GitHub repository onto this computer (into the first Repo folder) and returns it as a local repository. */
+  app.post<{ Body: Record<string, unknown> }>("/repos/clone", asPerson, async (req) => {
+    const caller = await callerFor(db, await person(req));
+    const made = await cloneGithubRepo(req.body);
+    const listed = (await listLocalRepos(db, caller.orgId)).find((r) => r.path === made.path);
+    if (!listed) throw new Refusal(409, "repo-not-in-folders", `${made.name} is now in ${made.folder}, but it is not listed there. Check Repo folders in Setup.`);
+    return listed;
+  });
   /** One task in one repository: its project's card in its own worktree. A repo with no project gets one in the same request (a press); 409 only when the caller may not make projects. */
   app.post<{ Body: Record<string, unknown> }>("/prompt", { ...asPerson, bodyLimit: CAPTURE_BODY_LIMIT }, async (req, reply) => {
     const user = await person(req);
@@ -1018,6 +1033,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     });
   }
 
+  /** One press: accepted work that landed on the person's own branch is taken back out with a new commit (repo-land.ts). */
+  app.post<{ Params: { id: string } }>("/packages/:id/undo-landing", async (req, reply) => {
+    const user = await packageUser(req, req.params.id);
+    return reply.code(201).send(await undoLanded(db, user, req.params.id));
+  });
+
   /** One press on a finished card: its worktree folder is saved as a checkpoint, then removed (tidy.ts). */
   app.post<{ Params: { id: string } }>("/packages/:id/remove-folder", async (req, reply) => {
     const user = await packageUser(req, req.params.id);
@@ -1216,6 +1237,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const user = await person(req);
     const caller = await callerFor(db, user);
     const folder = await cardFolder(db, caller.orgId, req.params.id);
+    await requireGitLink(db, req.params.id, folder);
     const size = terminalSize(req.body?.cols, req.body?.rows, { cols: 80, rows: 24 });
     // The person's choice of the card prompt, from the terminal's menu: "off" turns it off for this terminal.
     // Anything else (or nothing) leaves it as the server has it. (These terminal routes are not in spec/.)

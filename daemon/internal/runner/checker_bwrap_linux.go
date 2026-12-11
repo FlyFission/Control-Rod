@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,13 +26,13 @@ import (
 //
 // checkerBwrap picks by trying, never by reading policy: the system bubblewrap when a nested sandbox
 // works with it (24.04 under the app, other distributions, WSL2), otherwise the private copy when a
-// nested sandbox works with that, otherwise a refusal that says what to do. Only the checker mount uses
-// this; the Grok and OpenCode fences do not nest and keep the system bubblewrap.
+// nested sandbox works with that, otherwise the system bubblewrap as before, with a warning in the
+// log: the outer mount still holds, and each CLI reports its own sandbox failing. Only the checker
+// mount uses this; the Grok and OpenCode fences do not nest and keep the system bubblewrap.
 
-// errNoNesting is the refusal when neither bubblewrap can start a sandbox inside a sandbox here.
-var errNoNesting = errors.New("bubblewrap can start a sandbox here but not a sandbox inside one, which every check needs " +
-	"(each agent sandboxes the commands it runs). Run Control Rod from the app installed from the .deb, " +
-	"which can start them on Ubuntu 24.04 and later")
+// noNestingWarning goes to the log when neither bubblewrap can start a sandbox inside a sandbox here.
+const noNestingWarning = "bubblewrap can start a sandbox here but not a sandbox inside one, which the agents' own " +
+	"sandboxes need. On Ubuntu 24.04 and later, run Control Rod from the app installed from the .deb"
 
 // nestedProbe runs outer as the checker mount does, with inner (the CLI's own bubblewrap) inside it.
 var nestedProbe = func(outer, inner string) error {
@@ -63,21 +64,21 @@ var checkerBwrapCopyDir = func() (string, error) {
 
 // checkerBwrap returns the bubblewrap the checker mount runs as its outer sandbox.
 func checkerBwrap(system string) (string, error) {
-	if err := nestedProbe(system, system); err == nil {
+	systemErr := nestedProbe(system, system)
+	if systemErr == nil {
 		return system, nil
 	}
 	dir, err := checkerBwrapCopyDir()
-	if err != nil {
-		return "", fmt.Errorf("%w (%v)", errNoNesting, err)
+	if err == nil {
+		var copyPath string
+		if copyPath, err = stageBwrapCopy(system, dir); err == nil {
+			if err = nestedProbe(copyPath, system); err == nil {
+				return copyPath, nil
+			}
+		}
 	}
-	copyPath, err := stageBwrapCopy(system, dir)
-	if err != nil {
-		return "", fmt.Errorf("%w (the private copy could not be made: %v)", errNoNesting, err)
-	}
-	if err := nestedProbe(copyPath, system); err != nil {
-		return "", fmt.Errorf("%w (%v)", errNoNesting, err)
-	}
-	return copyPath, nil
+	slog.Warn(noNestingWarning, "system", systemErr, "private_copy", err)
+	return system, nil
 }
 
 // stageBwrapCopy copies the system bubblewrap (its real file, not a link) into dir as

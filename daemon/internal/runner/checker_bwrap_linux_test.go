@@ -68,12 +68,14 @@ func TestCheckerBwrapUsesThePrivateCopyWhenOnlyItNests(t *testing.T) {
 	}
 }
 
-func TestCheckerBwrapRefusesWhenNeitherNests(t *testing.T) {
+// Where neither nests, the checker mount keeps working as it did before the probe: the outer
+// mount holds, and each CLI reports its own sandbox failing.
+func TestCheckerBwrapKeepsTheSystemOneWhenNeitherNests(t *testing.T) {
 	system, _ := fakeBwrap(t, "bwrap 1")
 	nestedProbe = func(outer, inner string) error { return errors.New("refused") }
-	_, err := checkerBwrap(system)
-	if err == nil || !strings.Contains(err.Error(), "installed from the .deb") {
-		t.Fatalf("err = %v; want the plain refusal", err)
+	got, err := checkerBwrap(system)
+	if err != nil || got != system {
+		t.Fatalf("got %q, %v; want the system bubblewrap", got, err)
 	}
 }
 
@@ -126,8 +128,9 @@ func TestBwrapCopyRefusesAFolderOthersCanWrite(t *testing.T) {
 	}
 }
 
-// The release proof's entry point runs a command inside the real checker mount: it runs, it can't
-// write to the read-only root, and it can start the nested sandbox the checked CLIs start.
+// The release proof's entry point runs a command inside the real checker mount: it runs and it
+// can't write to the read-only root. Whether a nested sandbox starts depends on the host; the
+// installed-linux job proves that on stock Ubuntu.
 func TestCheckerNestCheckRunsInsideTheRealCheckerMount(t *testing.T) {
 	requireBwrap(t)
 	t.Setenv("CONTROLROD_HOME", t.TempDir())
@@ -137,8 +140,5 @@ func TestCheckerNestCheckRunsInsideTheRealCheckerMount(t *testing.T) {
 	}
 	if out != "inside" {
 		t.Fatalf("the command did not run, or wrote to the read-only root: %q", out)
-	}
-	if _, _, out, err := CheckerNestCheck(nil); err != nil {
-		t.Fatalf("a nested sandbox inside the checker mount failed: %v: %s", err, out)
 	}
 }

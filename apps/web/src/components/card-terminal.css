@@ -338,6 +338,13 @@
   padding: 4px 10px;
 }
 
+/* The restart notice: its words and its Start again button on one line. */
+.ct-restarted {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .ct-screen-wrap {
   position: relative;
   flex: 1 1 auto;

@@ -10,7 +10,7 @@ import { isLive, pickRun } from "./run-tail.js";
 import { AGENT_NAMES, BAR_STEPS, InputTracker, ago, barPieces, contextWords, echoed, liveUsage, modelName, runTokenWords, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
 import { type TerminalSocket, connectTerminal } from "./terminal-socket.js";
 import { CommandMarks, type Finished, finishedWords } from "./terminal-marks.js";
-import { allowProgramCopy, drawFast, fileLinks, nextFontSize, readFontSize, viewKey, writeFontSize } from "./terminal-keys.js";
+import { allowProgramCopy, drawFast, fileLinks, fontReady, keyHint, nextFontSize, readFontSize, viewKey, writeFontSize } from "./terminal-keys.js";
 import { folderFileScreen } from "./FolderFileView.js";
 import { usePanelBack, usePanelScreen } from "./PanelScreen.js";
 import { AnswerQuestion } from "./AnswerQuestion.js";
@@ -194,6 +194,10 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
       if (disposed) return;
       const css = getComputedStyle(document.documentElement);
       const token = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+      // Measured once the terminal's font has loaded: measured with a stand-in font first, the screen
+      // opened at one width and then resized the shell to another a moment later.
+      await fontReady(token("--mono", "ui-monospace, Menlo, monospace"), readFontSize());
+      if (disposed) return;
       const xterm = new Terminal({
         allowProposedApi: true,
         cursorBlink: true,
@@ -617,7 +621,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
                 </button>
               ))}
               <button type="button" role="menuitem" onClick={() => { setMenu(null); setSearching(true); }}>
-                Search <kbd>⌘F</kbd>
+                Search <kbd>{keyHint("F")}</kbd>
               </button>
               {lastCmd && (
                 <button type="button" role="menuitem" onClick={() => { setMenu(null); copyLastOutput(); }}>
@@ -725,7 +729,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
         {lastCmd && inShell && (() => {
           const w = finishedWords(lastCmd);
           return (
-            <span className="ct-seg ct-last" data-level={w.failed ? "full" : undefined} title="The last command: how it ended and how long it ran. Cmd+Up and Cmd+Down jump between commands.">
+            <span className="ct-seg ct-last" data-level={w.failed ? "full" : undefined} title={`The last command: how it ended and how long it ran. ${keyHint("Up")} and ${keyHint("Down")} jump between commands.`}>
               {w.text}
             </span>
           );

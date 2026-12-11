@@ -82,6 +82,10 @@ type grokBridgeConfig struct {
 	Hosts          []string `json:"hosts"`
 	Prompt         string   `json:"prompt"`
 	Checker        bool     `json:"checker,omitempty"`
+	// Loopback opens this machine's own loopback (127.0.0.1, ::1) and Unix sockets inside the
+	// writable folders to commands. Only the card test fence sets it, on the owner's decision of
+	// 2026-12-11 (a project's tests start their own database or server there); never Grok's commands.
+	Loopback bool `json:"loopback,omitempty"`
 }
 
 func (c *grokBridgeConfig) termHome() string { return filepath.Join(c.RunHome, grokTermDir) }
@@ -207,6 +211,13 @@ func grokCommandProfile(c *grokBridgeConfig) string {
 	sbplRule(&b, "allow", "file-read*", "subpath", []string{c.Workspace, c.termHome()})
 	sbplRule(&b, "allow", "file-write*", "subpath", append(slices.Clone(c.WriteDirs), c.termHome()))
 	sbplRule(&b, "allow", "file-write*", "literal", append(slices.Clone(c.WriteFiles), grokDevWrites...))
+	if c.Loopback {
+		// macOS has no private loopback per sandbox: this is the machine's own, internet still denied.
+		b.WriteString("(allow network*\n    (local ip \"localhost:*\")\n    (remote ip \"localhost:*\"))\n")
+		for _, d := range append(slices.Clone(c.WriteDirs), c.termHome()) {
+			b.WriteString("(allow network*\n    (local unix-socket (subpath " + sbplString(d) + "))\n    (remote unix-socket (subpath " + sbplString(d) + ")))\n")
+		}
+	}
 	sbplRule(&b, "deny", "process-exec", "literal", grokTermDeniedPrograms)
 	// The services behind those programs too, so a copy of one is refused as well: the Keychain,
 	// the clipboard, Apple Events and Launch Services (which starts programs outside the sandbox).

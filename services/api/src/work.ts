@@ -5034,7 +5034,7 @@ async function publishClaimed(
   const attempt: Promise<Outcome> = published.then(async (r): Promise<Outcome> => {
     if (r.opened || r.reason !== "not-github" || legacy || fix) return r;
     const landed = await (testing.land ?? landCheckout)({
-      root: String(checkout.root ?? ""), path: String(checkout.path ?? ""), boundHead: String(checkout.head ?? ""), finalHead, patch,
+      root: String(checkout.root ?? ""), path: String(checkout.path ?? ""), commonDir: String(checkout.common_dir ?? ""), boundHead: String(checkout.head ?? ""), finalHead, patch,
       title: String(pkg.body.title ?? id), acceptedAt: String(accepted.decided_at), trailers, keepBranch: publishBranchOf(id, revision),
     });
     return landed.landed || landed.reason !== "not-local" ? landOutcome(landed) : r;
@@ -5115,7 +5115,7 @@ export async function undoLanded(db: Db, user: string, id: string, testing: { un
     if (done > 0) throw new Refusal(409, "nothing-to-undo", "This work was undone already.");
     const checkout = (await db.query<{ checkout: Json | null }>("select body->'checkout' as checkout from captures where id = $1", [pkg.capture_id])).rows[0]?.checkout;
     if (!checkout?.path || !checkout?.root) throw new Refusal(409, "nothing-to-undo", "This card did not work in a repository folder.");
-    const r = await (testing.undo ?? undoLanding)({ root: String(checkout.root), path: String(checkout.path), commit: e.data.commit, branch: e.data.branch, title: String(pkg.body.title ?? id) });
+    const r = await (testing.undo ?? undoLanding)({ root: String(checkout.root), path: String(checkout.path), commonDir: String(checkout.common_dir ?? ""), commit: e.data.commit, branch: e.data.branch, title: String(pkg.body.title ?? id) });
     if (!r.undone) throw new Refusal(409, "undo-refused", r.detail);
     await command(db, "package.land-undo", (c) => appendEvent(c, LAND_UNDONE, id, { kind: "human", id: user }, { revision: pkg.revision, commit: r.commit, landed: e.data.commit }));
     return { undone: true, commit: r.commit };

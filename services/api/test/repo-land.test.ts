@@ -160,6 +160,20 @@ describe("landCheckout", () => {
     expect(head()).toBe(before);
   });
 
+  it("never lands in another repository when the card's .git entry was pointed at it", async () => {
+    const c = card((d) => writeFileSync(join(d, "greeting.txt"), "hello\nthere\n"));
+    const other = join(root, "other");
+    execFileSync("git", ["clone", "-q", repo, other], { stdio: "pipe" });
+    git(other, "remote", "remove", "origin");
+    git(other, "worktree", "add", "-q", "-b", "decoy", join(root, ".worktrees", "other", "decoy"), c.bound);
+    const before = git(other, "rev-parse", "HEAD");
+    writeFileSync(join(tree, ".git"), `gitdir: ${join(other, ".git", "worktrees", "decoy")}\n`);
+    const r = await land(c, { commonDir: join(repo, ".git") }).catch((e: Error) => ({ landed: false as const, reason: "failed" as const, detail: e.message }));
+    expect(r.landed).toBe(false);
+    expect(git(other, "rev-parse", "HEAD")).toBe(before);
+    expect(head()).toBe(c.bound);
+  });
+
   it("lands two accepts into one repository one after the other, both on the branch", async () => {
     const a = card((d) => writeFileSync(join(d, "greeting.txt"), "hello\nthere\n"));
     const treeA = tree;

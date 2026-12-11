@@ -415,6 +415,8 @@ test("check-action links inclusion proof to PR revision and rejects proof A when
       diffSha256: "a".repeat(64),
     });
     writeFileSync(proofAPath, JSON.stringify(proofA), "utf8");
+    // The key the bundle was sealed with, as a reader who already trusts it would hold it.
+    const keyA = keyDigest(Buffer.from(proofA.seal_evidence.public_key, "base64url"));
 
     // Revision B check with proof A supplied -> must detect mismatch and fail enforcement.
     writeFileSync(modeFile, "pass-diff-b", "utf8");
@@ -461,6 +463,7 @@ test("check-action links inclusion proof to PR revision and rejects proof A when
       PR_HEAD_SHA: "1111111111111111111111111111111111111111",
       PACKAGE_ID: "PR #1",
       INCLUSION_PROOF: proofAPath,
+      TRUSTED_KEY: `mem_owner=${keyA}`,
       CONTROLROD_VERIFY_JS: VERIFY_DIST,
       CONTROLROD_RECEIPT_JS: RECEIPT_DIST,
     });
@@ -484,10 +487,46 @@ test("check-action links inclusion proof to PR revision and rejects proof A when
       PR_HEAD_SHA: "1111111111111111111111111111111111111111",
       PACKAGE_ID: "PR #1",
       INCLUSION_PROOF: proofNoHeadPath,
+      TRUSTED_KEY: keyDigest(Buffer.from(JSON.parse(readFileSync(proofNoHeadPath, "utf8")).seal_evidence.public_key, "base64url")),
       CONTROLROD_VERIFY_JS: VERIFY_DIST,
     });
     assert.equal(rN.code, 0, rN.stderr);
     assert.equal(parseOutputs(outN)["proof-verified"], "true-not-head-bound");
+
+    // With no trusted key, a bundle that holds together is never reported as true: anyone can seal
+    // one with a key of their own, so the output says the key was not checked.
+    const outU = join(dir, "outU");
+    writeFileSync(outU, "", "utf8");
+    const rU = runBash(runStep.run, {
+      ...baseRunEnv(controlrodBin, dir, outU, join(dir, "sumU")),
+      PACKAGE_REVISION: "1",
+      PR_HEAD_SHA: "1111111111111111111111111111111111111111",
+      PACKAGE_ID: "PR #1",
+      INCLUSION_PROOF: proofAPath,
+      CONTROLROD_VERIFY_JS: VERIFY_DIST,
+    });
+    assert.equal(rU.code, 0, rU.stderr);
+    const outsU = parseOutputs(outU);
+    assert.equal(outsU["proof-verified"], "key-not-checked");
+    assert.ok(readFileSync(outsU.receipt, "utf8").includes("Seal key not checked"));
+    const outUN = join(dir, "outUN");
+    writeFileSync(outUN, "", "utf8");
+    runBash(runStep.run, { ...baseRunEnv(controlrodBin, dir, outUN, join(dir, "sumUN")), PACKAGE_REVISION: "1", PACKAGE_ID: "PR #1", INCLUSION_PROOF: proofNoHeadPath, CONTROLROD_VERIFY_JS: VERIFY_DIST });
+    assert.equal(parseOutputs(outUN)["proof-verified"], "key-not-checked-not-head-bound");
+
+    // A trusted key that is not the seal's key fails the proof, and the step.
+    const outW = join(dir, "outW");
+    writeFileSync(outW, "", "utf8");
+    runBash(runStep.run, {
+      ...baseRunEnv(controlrodBin, dir, outW, join(dir, "sumW")),
+      PACKAGE_REVISION: "1",
+      PR_HEAD_SHA: "1111111111111111111111111111111111111111",
+      PACKAGE_ID: "PR #1",
+      INCLUSION_PROOF: proofAPath,
+      TRUSTED_KEY: `${"0".repeat(64)}, ${"1".repeat(64)}`,
+      CONTROLROD_VERIFY_JS: VERIFY_DIST,
+    });
+    assert.equal(parseOutputs(outW)["proof-verified"], "false");
 
     const cA = runBash(commentStep.run, {
       PATH: `${fakeBinDir}:${process.env.PATH}`,

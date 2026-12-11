@@ -1,12 +1,12 @@
 # Ship: Say every agent swap on the card
 
-Release decision: **waiting for the owner's yes.**
+Release decision: **approved by the owner; merge on green.**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
-| Merge this PR once CI is green (sole-maintainer sign-off; spec/ and scripts/ trust surfaces) | Pending | Pending | Pending | Pending | Recorded by the agent; not the maintainer's signature or initials |
+| Merge PR #430 once CI is green (sole-maintainer sign-off; spec/ and scripts/ trust surfaces) | Decision card: "Merge PR 430 so agent swaps show on cards?" | "Yes, merge PR 430 on green" (tapped option) | 2026-12-10 22:25 America/New_York (2026-12-11 03:25 UTC) | Ben's tap on that card in the project thread | Recorded by the agent; not the maintainer's signature or initials |
 
 - Rollback: revert; swaps go back to silent and the hold line to "install Codex".
 - Monitoring: the next card whose chosen agent cannot run shows the swap line.

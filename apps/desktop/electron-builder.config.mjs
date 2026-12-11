@@ -156,8 +156,11 @@ const config = {
   deb: {
     // Setting `depends` replaces electron-builder's own list, so its default for deb
     // (app-builder-lib FpmTarget getDefaultDepends) is repeated here, then the agent sandbox's two
-    // programs. Ubuntu 26.04's renamed t64 libraries provide these names.
-    depends: [...ELECTRON_DEB_DEPENDS, "bubblewrap", "socat"],
+    // programs. Ubuntu 26.04's renamed t64 libraries provide these names. Electron also loads ALSA's
+    // libasound.so.2 at start, which that list leaves out: a minimal Ubuntu (WSL, servers, containers)
+    // lacks it and the app and the `controlrod` command fail to start. Its package was renamed in
+    // Ubuntu 24.04 (libasound2t64), so both names are accepted.
+    depends: [...ELECTRON_DEB_DEPENDS, "libasound2t64 | libasound2", "bubblewrap", "socat"],
     recommends: [],
     // The `controlrod` terminal command, run through the app (linux/controlrod).
     fpm: [`${DEB_CLI}=/usr/bin/controlrod`],

@@ -7,23 +7,21 @@ Control Rod runs on Ubuntu 24.04 and 26.04 LTS, on x64 and Arm.
 
 ## 1. Install
 
-Download the `.deb` for your machine from the [download page](../../download/): **x64** for most PCs, **Arm** for Arm machines. Then, in a terminal:
+In a terminal, paste this line:
 
 ```sh
-sudo apt install ~/Downloads/Control-Rod-*.deb
+curl -fsSL https://flyfission.github.io/Control-Rod/install.sh | sh
 ```
 
-Or download and install the newest release in one step:
-
-```sh
-arch=$(dpkg --print-architecture)
-url=$(curl -fsSL https://api.github.com/repos/FlyFission/Control-Rod/releases/latest | grep -o "https://[^\"]*-${arch}\.deb" | head -n 1)
-curl -fLo /tmp/control-rod.deb "$url" && sudo apt install -y /tmp/control-rod.deb
-```
+It picks the package for your machine (x64 or Arm), checks it against the release's checksums, and installs it with apt, which asks for your password once. No `curl`? Run `sudo apt install curl` first. Run the same line again any time to update.
 
 The package brings what agent runs need: **bubblewrap**, which gives each agent run its own sandbox, and **socat**, which Claude Code's sandbox uses. It also installs the app's own AppArmor profile, the standard one for desktop apps built this way, which lets Control Rod start those sandboxes.
 
-Open **Control Rod** from your app menu.
+### Or download the file yourself
+
+Get the `.deb` from the [download page](../../download/) and install it with `sudo apt install ~/Downloads/Control-Rod-*.deb`. Use `apt`, as shown: it also installs bubblewrap and socat, and it adds the `controlrod` command.
+
+Open **Control Rod** from your app menu, or type `controlrod start`.
 
 ## 2. Sign in your agents
 

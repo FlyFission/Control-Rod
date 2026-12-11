@@ -6,5 +6,6 @@
 app="/opt/Control Rod"
 export ELECTRON_RUN_AS_NODE=1
 export CONTROLROD_PACKAGED=1
+export CONTROLROD_CLI=1
 export CONTROLROD_DAEMON_BIN="$app/resources/app-runtime/bin/controlrod"
 exec "$app/control-rod" "$app/resources/app-runtime/scripts/cr.mjs" "$@"

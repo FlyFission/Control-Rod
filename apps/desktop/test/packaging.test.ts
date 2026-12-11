@@ -34,7 +34,7 @@ describe("desktop packaging config", () => {
     ]);
     expect(config.deb?.depends).toEqual([
       "libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0",
-      "bubblewrap", "socat",
+      "libasound2t64 | libasound2", "bubblewrap", "socat",
     ]);
     // The .deb's `controlrod` command runs the app's own launcher under the app executable.
     const cli = join(desktopDir, "linux", "controlrod");

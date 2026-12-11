@@ -13,7 +13,7 @@
 
 Control Rod is a free, open-source app that runs on your own machine. It drives the agent command lines you already sign in to, so there are no API keys to add, no account to make, and no telemetry.
 
-**[Download for Mac, Ubuntu and Windows](https://flyfission.github.io/Control-Rod/download/)** · [Try the blind check on any branch](#try-the-blind-checker-in-30-seconds) · [Install from source](#install-the-full-workspace) · [What works today](docs/status.md)
+**[Install on Mac, Ubuntu or Windows](#install)** (one line) · [Try the blind check on any branch](#try-the-blind-checker-in-30-seconds) · [Run from source](#run-from-source) · [What works today](docs/status.md)
 
 - **A council, not one agent.** Seat Claude Code, Codex, Antigravity and Grok (the last two on macOS). Pick who writes and who checks for each project.
 - **No agent grades its own homework.** A different vendor's agent checks only the diff and the test results, without the author's reasoning.
@@ -53,8 +53,9 @@ Drop in what you want built. One agent works inside an isolated git worktree whi
 Not ready to spin up the full board yet? Run Control Rod's cross-vendor blind checker standalone on **any git branch or GitHub pull request** with [`controlrod check`](docs/quickstart-check.md) or the reusable [`packages/check-action`](packages/check-action/README.md):
 
 ```sh
-# 1. Build the standalone CLI once from the repo root (Go 1.24+; the checker CLI must be signed in)
-go -C daemon build -o ~/.local/bin/controlrod ./cmd/controlrod
+# 1. Install Control Rod once (see Install below); it includes `controlrod check`.
+#    The checker's CLI (here codex) must be installed and signed in.
+curl -fsSL https://flyfission.github.io/Control-Rod/install.sh | sh
 
 # 2. In any git repo: check this branch's diff with a checker from a different vendor family
 controlrod check \
@@ -160,19 +161,28 @@ Switch between **Software**, **Capital Projects**, and **Nuclear-Grade** modes o
 
 ---
 
-## Download the app
+## Install
 
-Prefer a double-click app over running `controlrod start` from a terminal? The desktop app wraps the same local launcher, embedded PostgreSQL, and web workspace in a standalone **Control Rod** window with a Dock icon and native notifications, while reusing any instance you already started from the command line and keeping your data in `~/.controlrod`.
+**Mac or Ubuntu.** Paste this line in a terminal:
 
-- **macOS (Apple Silicon or Intel):** download the `.dmg` for your Mac from the [latest release](https://github.com/FlyFission/Control-Rod/releases/latest), open it and drag **Control Rod** to Applications. Or build it from a full workspace with `node scripts/build-desktop.mjs` (output in `apps/desktop/release/`); a build made on your own Mac opens normally. If macOS blocks a downloaded copy, that release was not notarized: open **System Settings -> Privacy & Security** and press **Open Anyway** once.
-- **Sign-ins and passkeys:** Control Rod reads your login shell `PATH` so signed-in agent CLIs (`claude`, `codex`, `agy`, `grok`, `opencode`) work from the app just as they do in a terminal. Use **Control Rod -> Open in Browser** (`Cmd+Shift+O`) anytime if you want to sign with a browser passkey against the same local instance.
-- **Windows (x64):** download the `.exe` from the [latest release](https://github.com/FlyFission/Control-Rod/releases/latest) and run it; it installs for you only, with no administrator prompt. It is unsigned, so SmartScreen asks once: **More info -> Run anyway**. The workspace runs on Windows itself; agent runs need [WSL2](https://learn.microsoft.com/windows/wsl/install), with Control Rod installed inside it.
-- **Linux (x64 or arm64):** on Debian or Ubuntu, `sudo apt install ./Control-Rod-<version>-<arch>.deb`; anywhere else, make the `.AppImage` executable and run it. Agent runs need bubblewrap and socat ([Linux setup](docs/daemon.md#linux-setup)). More in [docs/desktop.md](docs/desktop.md#installers).
-- **Updates:** the app tells you when a newer release is out and opens the right download for your machine (**Check for Updates…** anytime). Installing updates in place comes with signed installers.
+```sh
+curl -fsSL https://flyfission.github.io/Control-Rod/install.sh | sh
+```
 
-## Install the full workspace
+It picks the build for your computer, checks it against the release's checksums, installs the app, and adds the `controlrod` command. On Ubuntu, apt asks for your password once. Run the same line again, or `controlrod update`, any time to update.
 
-Control Rod runs locally on your own account and sign-ins. Install [mise](https://mise.jdx.dev) to fetch the pinned toolchain, or bring [Node 22.12+](https://nodejs.org), [pnpm](https://pnpm.io/installation), [Go](https://go.dev/dl/) and Python 3 (the first build runs a Python check), plus [uv](https://docs.astral.sh/uv/getting-started/installation/) if you run the Python checks or the Python SDK. Sign in to [Claude Code](https://claude.com/claude-code) (its native build: `curl -fsSL https://claude.ai/install.sh | bash`), [Codex](https://github.com/openai/codex), or both, and use a non-root user account (embedded PostgreSQL refuses root). On Linux, agent runs also need bubblewrap and socat; `controlrod doctor` checks both.
+**Windows 11.** Control Rod runs inside Ubuntu on WSL:
+
+1. In PowerShell, run `wsl --install -d Ubuntu-24.04`, restart if asked, and open **Ubuntu** from the Start menu.
+2. In the Ubuntu window, paste the line above.
+
+**Then:** open Control Rod (Applications on a Mac, the app menu on Ubuntu, the Start menu on Windows) or type `controlrod start`. Type your name and press Start. Sign in at least one coding agent (`claude` or `codex`), and two from different companies so one checks the other; Setup shows which ones it found. `controlrod doctor` checks the computer.
+
+Step-by-step guides: [Mac](https://flyfission.github.io/Control-Rod/docs/install/), [Ubuntu](https://flyfission.github.io/Control-Rod/docs/install-ubuntu/), [Windows](https://flyfission.github.io/Control-Rod/docs/install-windows/). To download the files yourself, use the [download page](https://flyfission.github.io/Control-Rod/download/); a `.dmg` downloaded in a browser needs **Open Anyway** once (System Settings, Privacy & Security), and a `.deb` installs with `sudo apt install ./Control-Rod-<version>-<arch>.deb`. More on the app in [docs/desktop.md](docs/desktop.md#installers).
+
+## Run from source
+
+For changing Control Rod itself, or running it straight from a clone. Install [mise](https://mise.jdx.dev) to fetch the pinned toolchain, or bring [Node 22.12+](https://nodejs.org), [pnpm](https://pnpm.io/installation), [Go](https://go.dev/dl/) and Python 3 (the first build runs a Python check), plus [uv](https://docs.astral.sh/uv/getting-started/installation/) if you run the Python checks or the Python SDK. Sign in to [Claude Code](https://claude.com/claude-code) (its native build: `curl -fsSL https://claude.ai/install.sh | bash`), [Codex](https://github.com/openai/codex), or both, and use a non-root user account (embedded PostgreSQL refuses root). On Linux, agent runs also need bubblewrap and socat; `controlrod doctor` checks both.
 
 ```sh
 git clone https://github.com/FlyFission/Control-Rod.git
@@ -194,7 +204,7 @@ After that:
 | --- | --- |
 | `controlrod start` | starts it in the background and opens the app; `--foreground` keeps it in the terminal, `--no-open` skips the browser |
 | `controlrod stop` / `restart` / `status` / `logs -f` / `open` | what they say; `stop` lets running work finish first |
-| `controlrod update` | gets the latest version, rebuilds, and restarts it; goes back to your version if anything fails |
+| `controlrod update` | gets the newest version and restarts it if it was running (from source it rebuilds, and goes back to your version if anything fails) |
 | `controlrod agents update` | updates Claude Code, Codex and the other agent CLIs, asking before each (the app's **Update** button does the same) |
 | `controlrod doctor` | lists anything missing on this machine; `--strict` also exits 1 when agent runs cannot start yet |
 | `controlrod help` | everything else |

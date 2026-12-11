@@ -23,21 +23,19 @@ The **VERSION** column should say **2**.
 
 ## 2. Install Control Rod inside Ubuntu
 
-In the Ubuntu window, run:
+In the Ubuntu window, paste this line:
 
 ```sh
-arch=$(dpkg --print-architecture)
-url=$(curl -fsSL https://api.github.com/repos/FlyFission/Control-Rod/releases/latest | grep -o "https://[^\"]*-${arch}\.deb" | head -n 1)
-curl -fLo /tmp/control-rod.deb "$url" && sudo apt install -y /tmp/control-rod.deb wslu
+curl -fsSL https://flyfission.github.io/Control-Rod/install.sh | sh
 ```
 
-`wslu` lets Control Rod open links in your Windows browser.
+It installs the Ubuntu package with apt (type the Ubuntu password you just chose when it asks), adds the `controlrod` command, and adds `wslu`, which lets Control Rod open links in your Windows browser. Run the same line again any time to update.
 
 ## 3. Sign in your agents inside Ubuntu, then open Control Rod
 
 Install and sign in your coding agents in the same Ubuntu window, as on [Ubuntu](../install-ubuntu/#2-sign-in-your-agents). Keep your code in Ubuntu's own folders (for example `~/code`), where agents run fastest.
 
-Open **Control Rod (Ubuntu-24.04)** from the Windows Start menu. You can also type `control-rod` in the Ubuntu window.
+Open **Control Rod (Ubuntu-24.04)** from the Windows Start menu. You can also type `controlrod start` in the Ubuntu window.
 
 :::note[The Windows installer]
 The `.exe` on the download page opens the workspace on Windows itself, for browsing and planning. Agent runs happen in Ubuntu, so this guide is the way to get the whole app.

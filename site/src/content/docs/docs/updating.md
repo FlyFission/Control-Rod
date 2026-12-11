@@ -3,11 +3,21 @@ title: Updating
 description: How to get the newest Control Rod.
 ---
 
-## The desktop app
+## The app (Mac, Ubuntu, Windows through WSL)
 
-Download the newest installer from the [download page](../../download/) and install it over the old one. Your projects and history live in `~/.controlrod` and are kept.
+```sh
+controlrod update
+```
 
-The app checks for a newer release once each time it opens, and **Check for Updates…** checks on demand. When one is out, a quiet notice offers the installer for your machine. Installing it is still your step. `CONTROLROD_UPDATE_CHECK=0` turns the check off.
+It stops Control Rod (running work finishes first), installs the newest release for your machine, and starts it again if it was running. It is the same as running the install line again:
+
+```sh
+curl -fsSL https://flyfission.github.io/Control-Rod/install.sh | sh
+```
+
+`controlrod update --check` only says which version you have and which is newest. Your projects and history live in `~/.controlrod` and are kept.
+
+The app also checks for a newer release once each time it opens, and **Check for Updates…** checks on demand. `CONTROLROD_UPDATE_CHECK=0` turns that check off.
 
 ## Running from source
 

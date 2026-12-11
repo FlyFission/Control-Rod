@@ -17,7 +17,13 @@ You do not have to adopt the full board or set up a local database to see what C
 
 ## Option 1: Run locally on any git branch
 
-Build the CLI once from the root of this repository (requires Go `1.24+`, or `mise install`). Only the checker's CLI (here `codex`) has to be installed and signed in; the author runtime is just declared:
+Install Control Rod once; it includes `controlrod check`. Only the checker's CLI (here `codex`) has to be installed and signed in; the author runtime is just declared:
+
+```sh
+curl -fsSL https://flyfission.github.io/Control-Rod/install.sh | sh
+```
+
+Want only the checker, with Go `1.24+`? Build it from the root of this repository instead:
 
 ```sh
 go -C daemon build -o ~/.local/bin/controlrod ./cmd/controlrod

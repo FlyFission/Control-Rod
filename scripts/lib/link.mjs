@@ -10,6 +10,8 @@ import { homedir, platform } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 
 export const MARK = "# controlrod command, written by `pnpm cr link`";
+/** The Mac command scripts/install.sh writes for the installed app; `pnpm cr link` may replace it. */
+export const INSTALLER_MARK = "# controlrod command, written by Control Rod's installer";
 
 export function binDir(env = process.env) {
   return resolve(env.CONTROLROD_BIN_DIR ?? join(env.HOME ?? homedir(), ".local", "bin"));
@@ -65,6 +67,7 @@ export function ownerOf(path) {
   try {
     // Ours only if written by this (any version) and unchanged since: the seal still matches.
     const text = readFileSync(path, "utf8");
+    if (text.split("\n", 3)[1]?.startsWith(INSTALLER_MARK)) return "ours";
     const at = text.lastIndexOf(SEAL);
     if (at < 0 || !text.includes(MARK)) return "foreign";
     const body = text.slice(0, at);

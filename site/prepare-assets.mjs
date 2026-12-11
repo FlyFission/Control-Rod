@@ -99,6 +99,9 @@ export async function prepareAssets() {
     cpSync(src, dest, { recursive: true, dereference: true });
   }
 
+  // The one-line installer, served at <site>/install.sh: `curl -fsSL .../install.sh | sh`.
+  cpSync(resolve(ROOT, "scripts/install.sh"), resolve(SITE, "public/install.sh"));
+
   // Fonts also go next to the CSS, so the bundler serves them under whatever base the site uses.
   rmSync(resolve(GENERATED, "fonts"), { recursive: true, force: true });
   mkdirSync(GENERATED, { recursive: true });

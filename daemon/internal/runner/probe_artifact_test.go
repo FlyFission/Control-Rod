@@ -196,3 +196,51 @@ esac
 		t.Fatal("the replaced executable ran during preflight")
 	}
 }
+
+// Issue #468: a run starts Grok with GROK_HOME set to the login folder the daemon's environment
+// names (grokProcessEnv), so the readiness check must read that same folder. Checked against the
+// default ~/.grok instead, a signed-in Grok was reported "installed but not signed in".
+func TestTheGrokProbeReadsTheLoginFolderARunUses(t *testing.T) {
+	dir := t.TempDir()
+	native := filepath.Join(dir, "grok")
+	// Like Grok: exit 0 either way, the first line says whether the login folder holds a login.
+	writeFile(t, native, []byte(`#!/bin/sh
+case "$1" in
+  --version) echo "grok 1.0.92" ;;
+  models)
+    if [ -f "${GROK_HOME:-$HOME/.grok}/auth.json" ]; then
+      printf 'You are logged in with grok.com.\n\nAvailable models:\n  * grok-4.7 (default)\n'
+    else
+      echo "You are not authenticated."
+    fi ;;
+  *) exit 2 ;;
+esac
+`), 0o755)
+	old := resolveArtifact
+	resolveArtifact = func(string) (RuntimeArtifact, error) { return RuntimeArtifact{Path: native}, nil }
+	t.Cleanup(func() { resolveArtifact = old })
+	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("HOME", t.TempDir()) // no ~/.grok: the login is only where GROK_HOME says
+	login := filepath.Join(dir, "grok-login")
+	t.Setenv("GROK_HOME", login)
+	writeFile(t, filepath.Join(login, "auth.json"), []byte("{}"), 0o600)
+
+	st := Probe(context.Background(), RuntimeGrok, "", ExecRunner)
+	if !st.Ready || !st.LoginChecked || strings.Contains(st.Reason, "not signed in") {
+		t.Fatalf("Grok signed in under GROK_HOME must be ready: %+v", st)
+	}
+	// Truly signed out: still reported, and never ready.
+	if err := os.Remove(filepath.Join(login, "auth.json")); err != nil {
+		t.Fatal(err)
+	}
+	st = Probe(context.Background(), RuntimeGrok, "", ExecRunner)
+	if st.Ready || !st.LoginChecked || !strings.Contains(st.Reason, "not signed in") {
+		t.Fatalf("Grok with no login must be reported as not signed in: %+v", st)
+	}
+	// GROK_HOME goes to Grok alone: no other CLI's command receives it.
+	writeFile(t, filepath.Join(dir, "bin", "tool"), []byte("#!/bin/sh\necho \"home=$GROK_HOME\"\n"), 0o755)
+	t.Setenv("PATH", filepath.Join(dir, "bin")+string(os.PathListSeparator)+"/usr/bin:/bin")
+	if out, _, err := ExecRunner(context.Background(), "tool"); err != nil || strings.TrimSpace(out) != "home=" {
+		t.Fatalf("another CLI's command received GROK_HOME: %q (%v)", out, err)
+	}
+}

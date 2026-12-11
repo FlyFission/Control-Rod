@@ -1,0 +1,309 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// DefaultRefreshInterval controls interactive telemetry polling.
+const DefaultRefreshInterval = 10 * time.Second
+
+// Config configures a Control Room TUI session.
+type Config struct {
+	APIURL          string
+	Token           string
+	Demo            bool
+	Once            bool
+	InitialLevel    ViewLevel
+	NoColor         bool
+	Width           int
+	Height          int
+	RefreshInterval time.Duration
+	DefaultRepo     string
+
+	// Optional hooks for dependency injection in tests and custom embeds.
+	Fetcher    func(ctx context.Context) PlantSnapshot
+	Dispatcher func(ctx context.Context, repoPath, text string) (DispatchResult, error)
+	Now        func() time.Time
+}
+
+// Run executes either a single-shot snapshot (--once or non-TTY file fallback)
+// or an interactive ISA-101 Control Room session reading single keystrokes and
+// refreshing on a ticker while cleanly restoring terminal state on exit.
+func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
+	if out == nil {
+		out = io.Discard
+	}
+	nowFn := cfg.Now
+	if nowFn == nil {
+		nowFn = func() time.Time { return time.Now().UTC() }
+	}
+	level := cfg.InitialLevel
+	if level < Level1Overview || level > Level4Governance {
+		level = Level2Fleet
+	}
+	width := cfg.Width
+	if width <= 0 {
+		width = 120
+	}
+	height := cfg.Height
+	if height <= 0 {
+		height = 36
+	}
+	refresh := cfg.RefreshInterval
+	if refresh <= 0 {
+		refresh = DefaultRefreshInterval
+	}
+
+	fetcher := cfg.Fetcher
+	if fetcher == nil {
+		if cfg.Demo {
+			fetcher = func(_ context.Context) PlantSnapshot {
+				return DemoSnapshot(nowFn())
+			}
+		} else {
+			apiURL := cfg.APIURL
+			if apiURL == "" {
+				apiURL = "http://localhost:7300"
+			}
+			token := cfg.Token
+			fetcher = func(fctx context.Context) PlantSnapshot {
+				return FetchSnapshot(fctx, apiURL, token)
+			}
+		}
+	}
+
+	dispatcher := cfg.Dispatcher
+	if dispatcher == nil {
+		apiURL := cfg.APIURL
+		if apiURL == "" {
+			apiURL = "http://localhost:7300"
+		}
+		token := cfg.Token
+		dispatcher = func(dctx context.Context, repoPath, text string) (DispatchResult, error) {
+			if cfg.Demo {
+				return DispatchResult{
+					CardID:          "DEMO-CARD",
+					ProjectID:       "demo-project",
+					ExpectedToStart: false,
+				}, nil
+			}
+			return DispatchPrompt(dctx, apiURL, token, repoPath, text)
+		}
+	}
+
+	inFile, inIsFile := in.(*os.File)
+	inTTY := inIsFile && isTTY(inFile)
+	outFile, outIsFile := out.(*os.File)
+	outTTY := outIsFile && isTTY(outFile)
+
+	// Detect color mode: disable ANSI if --no-color, NO_COLOR, or non-TTY stdout in --once mode unless explicitly requested.
+	colorMode := DetectColorMode(cfg.NoColor, os.Getenv)
+	if outIsFile && !outTTY && !cfg.NoColor && os.Getenv("CLICOLOR_FORCE") == "" {
+		// Keep clean output when stdout is redirected to a file/pipe unless forced.
+		if os.Getenv("FORCE_COLOR") == "" {
+			colorMode = ColorNone
+		}
+	}
+	pal := NewPalette(colorMode)
+
+	snap := fetcher(ctx)
+	state := NewAppState(snap, pal)
+	state.Level = level
+	state.Width = width
+	state.Height = height
+	state.PromptRepo = cfg.DefaultRepo
+	state.Now = nowFn()
+
+	// Graceful non-TTY snapshot mode: --once, nil input, or a non-TTY *os.File stdin (e.g. pipe / CI).
+	if cfg.Once || in == nil || (inIsFile && !inTTY) {
+		_, err := io.WriteString(out, Render(state))
+		return err
+	}
+
+	// Interactive TTY setup: put terminal into raw single-key mode and always restore on exit.
+	if inTTY {
+		restore, err := enableRawTTY(inFile)
+		if err == nil {
+			defer restore()
+		}
+	}
+	if outTTY && pal.Mode != ColorNone {
+		// Enter alternate screen and hide cursor; restore cleanly on exit.
+		_, _ = io.WriteString(out, "\x1b[?1049h\x1b[?25l")
+		defer func() {
+			_, _ = io.WriteString(out, "\x1b[?25h\x1b[?1049l")
+		}()
+	}
+
+	draw := func(st AppState) error {
+		frame := Render(st)
+		if outTTY && pal.Mode != ColorNone {
+			frame = "\x1b[H\x1b[2J" + frame
+		}
+		_, err := io.WriteString(out, frame)
+		return err
+	}
+
+	if err := draw(state); err != nil {
+		return err
+	}
+
+	keyCh := make(chan KeyEvent, 32)
+	stopRead := make(chan struct{})
+	defer close(stopRead)
+	go readKeyEvents(in, keyCh, stopRead)
+
+	ticker := time.NewTicker(refresh)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			state.Now = nowFn()
+			state.Snapshot = fetcher(ctx)
+			if err := draw(state); err != nil {
+				return err
+			}
+		case key, ok := <-keyCh:
+			if !ok {
+				return nil
+			}
+			state.Now = nowFn()
+			var act Action
+			state, act = Update(state, key)
+			switch act.Kind {
+			case ActionQuit:
+				return nil
+			case ActionRefresh:
+				state.Snapshot = fetcher(ctx)
+				state.StatusToast = "Telemetry refreshed"
+			case ActionDispatchPrompt:
+				res, err := dispatcher(ctx, act.RepoPath, act.PromptText)
+				if err != nil {
+					state.StatusToast = "Dispatch failed: " + err.Error()
+				} else {
+					state.StatusToast = fmt.Sprintf("Dispatched %s (project %s)", res.CardID, res.ProjectID)
+					state.Snapshot = fetcher(ctx)
+				}
+			case ActionDecisionApprove:
+				state.StatusToast = fmt.Sprintf("Approval for %s requires bound cryptographic signature (WebAuthn / SSH-SK)", act.PackageID)
+			case ActionDecisionReturn:
+				state.StatusToast = fmt.Sprintf("Return queued for %s", act.PackageID)
+			case ActionTriggerScram:
+				state.StatusToast = "SCRAM requires authenticated control-plane action — use Web or signed CLI"
+			}
+			if err := draw(state); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// ParseKeySequence decodes a single KeyEvent from the start of raw terminal bytes,
+// returning the event and number of bytes consumed.
+func ParseKeySequence(b []byte) (KeyEvent, int) {
+	if len(b) == 0 {
+		return KeyEvent{Kind: KeyNone}, 0
+	}
+	switch b[0] {
+	case 0x03:
+		return KeyEvent{Kind: KeyCtrlC}, 1
+	case '\r', '\n':
+		return KeyEvent{Kind: KeyEnter}, 1
+	case '\t':
+		return KeyEvent{Kind: KeyTab}, 1
+	case 0x7f, 0x08:
+		return KeyEvent{Kind: KeyBackspace}, 1
+	case 0x1b:
+		if len(b) >= 3 && b[1] == '[' {
+			switch b[2] {
+			case 'A':
+				return KeyEvent{Kind: KeyUp}, 3
+			case 'B':
+				return KeyEvent{Kind: KeyDown}, 3
+			}
+			return KeyEvent{Kind: KeyNone}, 3
+		}
+		return KeyEvent{Kind: KeyEsc}, 1
+	}
+	r, size := utf8.DecodeRune(b)
+	if r == utf8.RuneError && size == 1 {
+		return KeyEvent{Kind: KeyNone}, 1
+	}
+	return KeyEvent{Kind: KeyRune, Rune: r}, size
+}
+
+func readKeyEvents(in io.Reader, out chan<- KeyEvent, stop <-chan struct{}) {
+	defer close(out)
+	buf := make([]byte, 32)
+	for {
+		n, err := in.Read(buf)
+		if n > 0 {
+			slice := buf[:n]
+			for len(slice) > 0 {
+				ev, consumed := ParseKeySequence(slice)
+				if consumed <= 0 {
+					break
+				}
+				slice = slice[consumed:]
+				if ev.Kind != KeyNone {
+					select {
+					case out <- ev:
+					case <-stop:
+						return
+					}
+				}
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func isTTY(f *os.File) bool {
+	if f == nil {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return (info.Mode() & os.ModeCharDevice) != 0
+}
+
+// enableRawTTY configures single-key, non-echoing input using standard POSIX stty
+// with zero external Go dependencies, returning a restore closure.
+func enableRawTTY(f *os.File) (func(), error) {
+	saveCmd := exec.Command("stty", "-g")
+	saveCmd.Stdin = f
+	savedBytes, err := saveCmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	saved := strings.TrimSpace(string(savedBytes))
+	if saved == "" {
+		return nil, fmt.Errorf("empty stty state")
+	}
+
+	rawCmd := exec.Command("stty", "-echo", "-icanon", "min", "1", "time", "0")
+	rawCmd.Stdin = f
+	if err := rawCmd.Run(); err != nil {
+		return nil, err
+	}
+
+	return func() {
+		restoreCmd := exec.Command("stty", saved)
+		restoreCmd.Stdin = f
+		_ = restoreCmd.Run()
+	}, nil
+}

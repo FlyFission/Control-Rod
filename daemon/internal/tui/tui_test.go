@@ -1,0 +1,813 @@
+package tui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func fixedTime() time.Time {
+	return time.Date(2026, 12, 10, 14, 32, 8, 0, time.UTC)
+}
+
+func nominalSnapshot() PlantSnapshot {
+	fPtr := func(v float64) *float64 { return &v }
+	return PlantSnapshot{
+		SiteName:           "acme-core",
+		AsOf:               fixedTime(),
+		Stale:              false,
+		Unavailable:        false,
+		RodPosition:        0,
+		ScramActive:        false,
+		Drill:              false,
+		ChainIntact:        true,
+		ChainKnown:         true,
+		SealNumber:         12,
+		FlightRecorderMode: "metadata-only",
+		Annunciator: Annunciator{
+			NeedsYou:   AnnunciatorTile{Label: "NEEDS YOU", Count: 0, Known: true, State: TileNominal},
+			AuditTrip:  AnnunciatorTile{Label: "AUDIT TRIP", Count: 0, Known: true, State: TileNominal},
+			LaneEgress: AnnunciatorTile{Label: "LANE/EGRESS", Count: 0, Known: true, State: TileNominal},
+			Scram:      AnnunciatorTile{Label: "SCRAM", Count: 0, Known: true, State: TileNominal, Detail: "NONE"},
+		},
+		Reserves: []ReserveMeter{
+			{Provider: "claude", Window5h: fPtr(35), Window7d: fPtr(22), Status: "ok", Detail: "nominal"},
+			{Provider: "grok", Window5h: nil, Window7d: nil, Status: "not reported", Detail: "unreported"},
+		},
+		Fleet: []FleetItem{
+			{
+				ID:          "WP-0101",
+				Repo:        "acme/service-a",
+				DataLane:    "internal",
+				Mode:        "Fast",
+				Runtime:     "claude",
+				Stage:       "WORK BAY 1",
+				State:       "working",
+				AuditStatus: "PASSING",
+				Age:         5 * time.Minute,
+				NeedsYou:    false,
+				Summary:     "Implement pagination helper",
+			},
+			{
+				ID:          "WP-0102",
+				Repo:        "acme/service-b",
+				DataLane:    "public",
+				Mode:        "Fast",
+				Runtime:     "codex",
+				Stage:       "STAGING YARD",
+				State:       "waiting",
+				AuditStatus: "PENDING",
+				Age:         9 * time.Minute,
+				NeedsYou:    false,
+				Summary:     "Queued behind build step",
+			},
+		},
+		Oversight: OversightHealth{
+			Known:                true,
+			TotalDecisions:       20,
+			Overrides:            0,
+			BlindPackagesChecked: 18,
+			BlindCatches:         3,
+			MedianDwellSeconds:   38,
+			MinSampleThreshold:   10,
+			DwellFloorSeconds:    5,
+			Status:               "OK",
+		},
+		GovernanceRows:       CanonicalCRGOFamilies(true),
+		ComplianceDisclaimer: DefaultComplianceDisclaimer,
+	}
+}
+
+func TestL1DarkBoardRuleNominalHasNoAmberOrRed(t *testing.T) {
+	for _, mode := range []ColorMode{ColorTrue, Color256} {
+		state := NewAppState(nominalSnapshot(), NewPalette(mode))
+		state.Level = Level2Fleet
+		out := Render(state)
+
+		if ContainsWarmOrTripANSI(out) {
+			t.Fatalf("mode=%v: nominal dark board emitted amber or trip-red ANSI escape sequences:\n%s", mode, out)
+		}
+		plain := StripANSI(out)
+		if !strings.Contains(plain, GlyphActive) {
+			t.Errorf("expected active glyph %q for running work", GlyphActive)
+		}
+		if !strings.Contains(plain, GlyphPaused) {
+			t.Errorf("expected paused glyph %q for normal waiting work", GlyphPaused)
+		}
+		if !strings.Contains(plain, "not reported") {
+			t.Errorf("expected honest 'not reported' for unreported reserve meter")
+		}
+		if !strings.Contains(plain, "as of 14:32:08 UTC") {
+			t.Errorf("expected explicit freshness timestamp in L1 header:\n%s", plain)
+		}
+	}
+}
+
+func TestL1DrillUsesNeutralStripedPlateNotRed(t *testing.T) {
+	snap := nominalSnapshot()
+	snap.ScramActive = true
+	snap.Drill = true
+	snap.RodPosition = 100
+	state := NewAppState(snap, NewPalette(ColorTrue))
+	state.Level = Level1Overview
+
+	out := Render(state)
+	if ContainsWarmOrTripANSI(out) {
+		t.Fatalf("drill mode must never emit warm amber or trip red ANSI codes:\n%s", out)
+	}
+	plain := StripANSI(out)
+	if !strings.Contains(plain, "/// DRILL ///") {
+		t.Fatalf("expected striped drill marker in L1 output:\n%s", plain)
+	}
+}
+
+func TestL1UnavailableNeverFakesHealthyZeros(t *testing.T) {
+	snap := unavailableSnapshot(fixedTime(), "connection refused")
+	state := NewAppState(snap, NewPalette(ColorTrue))
+	state.Level = Level2Fleet
+
+	out := Render(state)
+	plain := StripANSI(out)
+
+	if !strings.Contains(plain, "UNAVAILABLE") {
+		t.Fatalf("expected UNAVAILABLE marker when API is offline:\n%s", plain)
+	}
+	if !strings.Contains(plain, GlyphUnknown) {
+		t.Fatalf("expected hatched unknown glyph %q when API is offline:\n%s", GlyphUnknown, plain)
+	}
+	if strings.Contains(plain, "LIVE ·") {
+		t.Fatalf("unavailable snapshot must never claim LIVE:\n%s", plain)
+	}
+	if strings.Contains(plain, "NEEDS YOU 0") || strings.Contains(plain, "AUDIT TRIP 0") {
+		t.Fatalf("unavailable snapshot must never fake zero annunciator counts:\n%s", plain)
+	}
+}
+
+func TestL1StaleDisplaysAsOfTimestampAndHatchedRods(t *testing.T) {
+	snap := nominalSnapshot()
+	snap.Stale = true
+	state := NewAppState(snap, NewPalette(ColorTrue))
+	state.Level = Level1Overview
+
+	plain := StripANSI(Render(state))
+	if !strings.Contains(plain, "STALE · as of 14:32:08 UTC") {
+		t.Fatalf("expected STALE timestamp in header:\n%s", plain)
+	}
+	if !strings.Contains(plain, "RODS [░░░░░] UNKNOWN") {
+		t.Fatalf("expected hatched UNKNOWN rods when stale:\n%s", plain)
+	}
+}
+
+func TestL2FleetSortingNeedsYouFloatsToTop(t *testing.T) {
+	items := []FleetItem{
+		{ID: "WP-001", State: "waiting", Age: 40 * time.Minute},
+		{ID: "WP-002", State: "working", Age: 15 * time.Minute},
+		{ID: "WP-003", State: "stuck", AuditStatus: "TRIP", Age: 10 * time.Minute},
+		{ID: "WP-004", State: "needs", NeedsYou: true, Age: 5 * time.Minute},
+		{ID: "WP-005", State: "needs", NeedsYou: true, Age: 25 * time.Minute},
+		{ID: "WP-006", State: "changed", Age: 12 * time.Minute},
+	}
+
+	sorted := SortedFleet(items)
+	wantOrder := []string{"WP-005", "WP-004", "WP-003", "WP-006", "WP-002", "WP-001"}
+	for i, want := range wantOrder {
+		if sorted[i].ID != want {
+			t.Fatalf("position %d: got %s, want %s (full order: %v)", i, sorted[i].ID, want, sorted)
+		}
+	}
+}
+
+func TestL2ExceptionFoldingAboveFortyItems(t *testing.T) {
+	snap := nominalSnapshot()
+	snap.Fleet = nil
+	snap.Fleet = append(snap.Fleet, FleetItem{
+		ID: "WP-ATTN", Repo: "acme/auth", State: "needs", NeedsYou: true, AuditStatus: "HOLD", Age: 10 * time.Minute,
+	})
+	for i := 0; i < 45; i++ {
+		snap.Fleet = append(snap.Fleet, FleetItem{
+			ID: fmt.Sprintf("WP-%03d", i+1), Repo: "acme/worker", State: "working", AuditStatus: "PENDING", Age: time.Minute,
+		})
+	}
+	state := NewAppState(snap, NewPalette(ColorNone))
+	state.Level = Level2Fleet
+
+	foldedOut := Render(state)
+	if !strings.Contains(foldedOut, "WP-ATTN") {
+		t.Fatalf("exception item must stay expanded when folding:\n%s", foldedOut)
+	}
+	if !strings.Contains(foldedOut, "+45 healthy running folded") {
+		t.Fatalf("expected healthy running rows to fold above 40 items:\n%s", foldedOut)
+	}
+
+	// Press 'f' to expand all healthy rows.
+	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: 'f'})
+	expandedOut := Render(state)
+	if strings.Contains(expandedOut, "healthy running folded") {
+		t.Fatalf("pressing 'f' should expand folded healthy rows")
+	}
+	if !strings.Contains(expandedOut, "WP-045") {
+		t.Fatalf("expected all healthy rows rendered after pressing 'f'")
+	}
+}
+
+func TestUpdateKeyboardNavigationAndModals(t *testing.T) {
+	state := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	state.PromptRepo = "/workspace/acme/payments-api"
+
+	// Initial level is L2, selected index 0 (WP-0142, oldest NeedsYou).
+	if state.Level != Level2Fleet || state.SelectedIndex != 0 {
+		t.Fatalf("unexpected initial state: level=%v idx=%d", state.Level, state.SelectedIndex)
+	}
+
+	// Move down with 'j', up with 'k'.
+	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: 'j'})
+	if state.SelectedIndex != 1 {
+		t.Fatalf("after j: got idx=%d, want 1", state.SelectedIndex)
+	}
+	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: 'k'})
+	if state.SelectedIndex != 0 {
+		t.Fatalf("after k: got idx=%d, want 0", state.SelectedIndex)
+	}
+
+	// Level switching 1-4.
+	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: '1'})
+	if state.Level != Level1Overview {
+		t.Fatalf("after 1: got %v, want L1", state.Level)
+	}
+	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: '4'})
+	if state.Level != Level4Governance {
+		t.Fatalf("after 4: got %v, want L4", state.Level)
+	}
+	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: '2'})
+	if state.Level != Level2Fleet {
+		t.Fatalf("after 2: got %v, want L2", state.Level)
+	}
+
+	// Enter opens L3 Decision Instrument; Esc returns to L2.
+	state, _ = Update(state, KeyEvent{Kind: KeyEnter})
+	if state.Level != Level3Decision {
+		t.Fatalf("after Enter: got %v, want L3", state.Level)
+	}
+	state, act := Update(state, KeyEvent{Kind: KeyRune, Rune: 'a'})
+	if act.Kind != ActionDecisionApprove || act.PackageID != "WP-0142" {
+		t.Fatalf("after 'a' in L3: got act=%+v", act)
+	}
+	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: 'r'})
+	if act.Kind != ActionDecisionReturn || act.PackageID != "WP-0142" {
+		t.Fatalf("after 'r' in L3: got act=%+v", act)
+	}
+	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: 'l'})
+	if act.Kind != ActionShowTrace || !state.TraceModal {
+		t.Fatalf("after 'l' in L3: expected trace modal toggle, got act=%+v trace=%v", act, state.TraceModal)
+	}
+	// First Esc closes trace modal; second Esc returns to L2.
+	state, _ = Update(state, KeyEvent{Kind: KeyEsc})
+	if state.Level != Level3Decision || state.TraceModal {
+		t.Fatalf("first Esc should close trace modal in L3")
+	}
+	state, _ = Update(state, KeyEvent{Kind: KeyEsc})
+	if state.Level != Level2Fleet {
+		t.Fatalf("second Esc should return to L2, got %v", state.Level)
+	}
+
+	// '/' enters inline prompt input mode, supports backspace, Enter dispatches.
+	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: '/'})
+	if !state.PromptMode {
+		t.Fatalf("expected PromptMode=true after '/'")
+	}
+	for _, r := range "fix authx" {
+		state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: r})
+	}
+	state, _ = Update(state, KeyEvent{Kind: KeyBackspace})
+	if state.PromptBuffer != "fix auth" {
+		t.Fatalf("expected buffer 'fix auth', got %q", state.PromptBuffer)
+	}
+	state, act = Update(state, KeyEvent{Kind: KeyEnter})
+	if state.PromptMode {
+		t.Fatalf("PromptMode should close after Enter")
+	}
+	if act.Kind != ActionDispatchPrompt || act.PromptText != "fix auth" || act.RepoPath != "/workspace/acme/payments-api" {
+		t.Fatalf("unexpected dispatch action: %+v", act)
+	}
+
+	// '!' opens SCRAM confirmation modal; 'n' cancels; '!' + 'y' triggers ActionTriggerScram.
+	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: '!'})
+	if !state.ScramConfirm || act.Kind != ActionNone {
+		t.Fatalf("expected ScramConfirm modal without immediate SCRAM firing")
+	}
+	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: 'n'})
+	if state.ScramConfirm || act.Kind != ActionNone {
+		t.Fatalf("expected 'n' to cancel SCRAM modal")
+	}
+	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: '!'})
+	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: 'y'})
+	if state.ScramConfirm || act.Kind != ActionTriggerScram {
+		t.Fatalf("expected 'y' to confirm SCRAM, got modal=%v act=%+v", state.ScramConfirm, act)
+	}
+}
+
+func TestL3DecisionInstrumentRendersCustodyFirewallBlindVerdictAndDiff(t *testing.T) {
+	snap := DemoSnapshot(fixedTime())
+	state := NewAppState(snap, NewPalette(ColorTrue))
+	state.Level = Level3Decision
+	state.ReviewOpenedAt = fixedTime().Add(-19 * time.Second)
+	state.Now = fixedTime()
+
+	// Item 0: WP-0142 (passing blind check, clear firewall, diff preview, CRGO IDs)
+	out0 := StripANSI(Render(state))
+	for _, want := range []string{
+		"WP-0142",
+		"Dwell: 00:19",
+		"CUSTODY",
+		"claude ≠ Checker: codex",
+		"EGRESS",
+		"FIREWALL",
+		"CLEAR",
+		"BLIND CHK",
+		"PASS (blind cross-vendor",
+		"CR-OVR-01",
+		"[STAGE-1]",
+		"[UNVERIFIED NOTE]",
+		"verifySshSkAssertion",
+		"[a] Approve",
+		"[r] Return",
+		"[l] Trace",
+		"[!] SCRAM",
+		"[Esc] Back",
+		"no compliance claim",
+	} {
+		if !strings.Contains(out0, want) {
+			t.Errorf("L3 WP-0142 missing %q:\n%s", want, out0)
+		}
+	}
+
+	// Ensure no unqualified compliance claims appear.
+	lower0 := strings.ToLower(out0)
+	for _, forbidden := range []string{"soc 2 compliant", "nrc certified", "iso 42001 certified", "fully compliant"} {
+		if strings.Contains(lower0, forbidden) {
+			t.Errorf("L3 emitted forbidden unqualified compliance claim %q", forbidden)
+		}
+	}
+
+	// Item 1: WP-0148 (FirewallHeld == true, compact 80-col stacked layout)
+	state.SelectedIndex = 1
+	state.Width = 80
+	out1 := StripANSI(Render(state))
+	for _, want := range []string{
+		"WP-0148",
+		GlyphTrip + " HELD",
+		"AGENTS.md",
+		"FAIL (blind checker",
+		"CR-MEM-01",
+	} {
+		if !strings.Contains(out1, want) {
+			t.Errorf("L3 WP-0148 (80-col) missing %q:\n%s", want, out1)
+		}
+	}
+}
+
+func TestL4GovernanceMatrixAllNineFamilies36ControlsAndOversightGauge(t *testing.T) {
+	snap := DemoSnapshot(fixedTime())
+	// Trigger rubber-stamp warning to verify amber alert rendering.
+	snap.Oversight.RubberStampWarning = true
+	snap.Oversight.MedianDwellSeconds = 2.4
+
+	state := NewAppState(snap, NewPalette(ColorTrue))
+	state.Level = Level4Governance
+	raw := Render(state)
+	plain := StripANSI(raw)
+
+	families := []string{"CR-INV", "CR-CON", "CR-FLW", "CR-LOG", "CR-MEM", "CR-SEP", "CR-OVR", "CR-SUP", "CR-INC"}
+	for _, fam := range families {
+		if !strings.Contains(plain, fam) {
+			t.Errorf("L4 Governance Matrix missing CRGO family %s:\n%s", fam, plain)
+		}
+	}
+
+	// Verify exact total 36 controls & 5-state totals matching governance/ontology.json.
+	totEvid, totPart, totGap, totProv, totYours := 0, 0, 0, 0, 0
+	for _, f := range snap.GovernanceRows {
+		totEvid += f.EvidencedRuntime
+		totPart += f.Partial
+		totGap += f.Gap
+		totProv += f.InheritedProvider
+		totYours += f.YoursOrganizational
+	}
+	if totEvid != 13 || totPart != 13 || totGap != 5 || totProv != 2 || totYours != 3 {
+		t.Fatalf("CRGO 5-state totals mismatch: evid=%d part=%d gap=%d prov=%d yours=%d",
+			totEvid, totPart, totGap, totProv, totYours)
+	}
+	if totEvid+totPart+totGap+totProv+totYours != 36 {
+		t.Fatalf("expected 36 total CRGO controls, got %d", totEvid+totPart+totGap+totProv+totYours)
+	}
+
+	for _, want := range []string{
+		"RUBBER-STAMP WARNING",
+		"Override 1/28",
+		"Blind Catch 5/24",
+		"Median Dwell 2s",
+		"not a quality assurance program",
+		"Export Audit Bundle",
+		"pnpm cr verify",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("L4 Governance Matrix missing %q:\n%s", want, plain)
+		}
+	}
+
+	// Verify insufficient-data honesty when TotalDecisions < MinSampleThreshold.
+	snap.Oversight.RubberStampWarning = false
+	snap.Oversight.TotalDecisions = 4
+	snap.Oversight.MinSampleThreshold = 10
+	state.Snapshot = snap
+	plainLowN := StripANSI(Render(state))
+	if !strings.Contains(plainLowN, "INSUFFICIENT DATA (n=4)") {
+		t.Fatalf("expected honest INSUFFICIENT DATA (n=4) when below threshold:\n%s", plainLowN)
+	}
+}
+
+func TestNoColorModeEmitsZeroANSIAndPreservesAllShapeGlyphs(t *testing.T) {
+	if got := DetectColorMode(false, func(k string) string {
+		if k == "NO_COLOR" {
+			return "1"
+		}
+		return ""
+	}); got != ColorNone {
+		t.Fatalf("NO_COLOR=1 must yield ColorNone, got %v", got)
+	}
+	if got := DetectColorMode(true, func(string) string { return "truecolor" }); got != ColorNone {
+		t.Fatalf("--no-color flag must yield ColorNone, got %v", got)
+	}
+
+	snap := DemoSnapshot(fixedTime())
+	// Add a changed item and an unknown check so all 7 primary shape glyphs appear across levels.
+	snap.Fleet = append(snap.Fleet, FleetItem{
+		ID: "WP-0199", Repo: "acme/drift", DataLane: "internal", Mode: "Fast",
+		State: "changed", AuditStatus: "STALE", Age: 2 * time.Minute, Summary: "Base input changed",
+	})
+
+	pal := NewPalette(ColorNone)
+	var combined strings.Builder
+	for _, lvl := range []ViewLevel{Level1Overview, Level2Fleet, Level3Decision, Level4Governance} {
+		st := NewAppState(snap, pal)
+		st.Level = lvl
+		out := Render(st)
+		if ContainsANSI(out) {
+			t.Fatalf("level %v emitted ANSI escape sequence in NO_COLOR mode:\n%q", lvl, out)
+		}
+		combined.WriteString(out)
+	}
+
+	all := combined.String()
+	for name, glyph := range map[string]string{
+		"active":        GlyphActive,
+		"needs-you":     GlyphNeedsYou,
+		"trip":          GlyphTrip,
+		"paused":        GlyphPaused,
+		"input-changed": GlyphInputChanged,
+		"unknown":       GlyphUnknown,
+		"evidenced":     GlyphEvidenced,
+	} {
+		if !strings.Contains(all, glyph) {
+			t.Errorf("NO_COLOR output missing %s glyph %q", name, glyph)
+		}
+	}
+}
+
+func TestFetchSnapshotLiveHappyPathAndScram(t *testing.T) {
+	var authSeen atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer test-secret-token" {
+			authSeen.Add(1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/office/figures":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"generated_at": "2026-12-10T14:32:00Z",
+				"needs_me":     1,
+				"figures": []map[string]any{
+					{
+						"id":         "run-1",
+						"package_id": "WP-9001",
+						"title":      "Verify enclave egress proxy",
+						"role":       "author",
+						"state":      "needs",
+						"place":      "your-office",
+						"since":      "2026-12-10T14:20:00Z",
+						"data_lane":  "export-controlled",
+						"project_id": "enclave-core",
+						"marks":      map[string]any{"gate": true, "safety": true},
+					},
+					{
+						"id":         "run-2",
+						"package_id": "WP-9002",
+						"title":      "Build deterministic report",
+						"role":       "author",
+						"state":      "working",
+						"place":      "process",
+						"since":      "2026-12-10T14:30:00Z",
+						"data_lane":  "internal",
+						"project_id": "acme-app",
+					},
+				},
+			})
+		case "/packages":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"id":              "WP-9001",
+					"repo":            "acme/enclave-core",
+					"branch":          "cr/egress-proxy",
+					"runtime":         "claude",
+					"checker_runtime": "codex",
+					"audit_status":    "PASSING",
+					"egress_summary":  "enforced (loopback only)",
+					"blind_verdict":   "PASS (blind cross-vendor)",
+					"crgo_controls":   []string{"CR-CON-03", "CR-FLW-01"},
+				},
+			})
+		case "/usage":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"telemetry": []map[string]any{{"runtime": "grok", "runs": 3, "reported": 0}},
+			})
+		case "/usage/limits":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"reported": true,
+				"providers": []map[string]any{
+					{
+						"id": "claude",
+						"windows": []map[string]any{
+							{"id": "five_hour", "used_percent": 44.0, "status": "allowed"},
+							{"id": "seven_day", "used_percent": 29.0, "status": "allowed"},
+						},
+					},
+				},
+				"local_inference": map[string]any{
+					"nodes": []map[string]any{
+						{"engine": "openai-compat", "status": "online", "model_id": "qwen2.5-coder:32b", "tg_tps": 52.0},
+					},
+				},
+			})
+		case "/governance/oversight":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"total_decisions":        30,
+				"overrides":              2,
+				"blind_packages_checked": 25,
+				"blind_catches":          6,
+				"median_dwell_seconds":   36.0,
+				"min_sample_threshold":   10,
+				"dwell_floor_seconds":    5.0,
+				"window_label":           "30d",
+				"status":                 "OK",
+			})
+		case "/governance/matrix":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"chain_known":  true,
+				"chain_intact": true,
+				"seal_number":  77,
+				"families": []map[string]any{
+					{
+						"id": "CR-CON", "name": "Confinement & Isolation",
+						"evidenced_runtime": 1, "partial": 2, "gap": 1,
+					},
+				},
+			})
+		case "/scrams":
+			_ = json.NewEncoder(w).Encode(map[string]any{"scrams": []any{}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	snap := FetchSnapshotWithClient(context.Background(), srv.Client(), srv.URL, "test-secret-token", fixedTime())
+
+	if snap.Unavailable {
+		t.Fatalf("expected live snapshot to be available, got error: %s", snap.ErrorDetail)
+	}
+	if authSeen.Load() == 0 {
+		t.Fatalf("expected Bearer authorization header on API requests")
+	}
+	if snap.Annunciator.NeedsYou.Count != 1 || !snap.Annunciator.NeedsYou.Known {
+		t.Fatalf("unexpected NeedsYou tile: %+v", snap.Annunciator.NeedsYou)
+	}
+	if len(snap.Fleet) != 2 {
+		t.Fatalf("expected 2 fleet items, got %d", len(snap.Fleet))
+	}
+	if snap.Fleet[0].Repo != "acme/enclave-core" || snap.Fleet[0].CheckerRuntime != "codex" {
+		t.Fatalf("expected /packages enrichment on WP-9001, got %+v", snap.Fleet[0])
+	}
+	if len(snap.Reserves) != 2 || snap.Reserves[0].Provider != "claude" || snap.Reserves[0].Window5h == nil || *snap.Reserves[0].Window5h != 44.0 {
+		t.Fatalf("unexpected reserves: %+v", snap.Reserves)
+	}
+	if !snap.Oversight.Known || snap.Oversight.Overrides != 2 || snap.Oversight.TotalDecisions != 30 {
+		t.Fatalf("unexpected oversight: %+v", snap.Oversight)
+	}
+	if !snap.ChainKnown || !snap.ChainIntact || snap.SealNumber != 77 {
+		t.Fatalf("unexpected chain metadata: known=%v intact=%v seal=%d", snap.ChainKnown, snap.ChainIntact, snap.SealNumber)
+	}
+}
+
+func TestFetchSnapshotOfflineGracefulUnavailable(t *testing.T) {
+	// Start and immediately close a server so the address refuses connections cleanly.
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := srv.URL
+	srv.Close()
+
+	snap := FetchSnapshotWithClient(context.Background(), srv.Client(), closedURL, "", fixedTime())
+	if !snap.Unavailable {
+		t.Fatalf("expected Unavailable=true when API is offline")
+	}
+	if snap.Annunciator.NeedsYou.Known || snap.Annunciator.Scram.Known {
+		t.Fatalf("expected unknown annunciator tiles when offline: %+v", snap.Annunciator)
+	}
+
+	out := StripANSI(Render(NewAppState(snap, NewPalette(ColorNone))))
+	if !strings.Contains(out, "UNAVAILABLE") || !strings.Contains(out, GlyphUnknown) {
+		t.Fatalf("offline render must show UNAVAILABLE and hatched glyph:\n%s", out)
+	}
+}
+
+func TestDispatchPromptHTTP(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/prompt" {
+			http.Error(w, "bad route", http.StatusNotFound)
+			return
+		}
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body["repo_path"] != "/repos/control-rod" || body["text"] != "add golden test" {
+			http.Error(w, "unexpected payload", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"card_id":           "cap_123",
+			"project_id":        "proj_9",
+			"expected_to_start": true,
+		})
+	}))
+	defer srv.Close()
+
+	res, err := DispatchPromptWithClient(context.Background(), srv.Client(), srv.URL, "tok", "/repos/control-rod", "add golden test")
+	if err != nil {
+		t.Fatalf("DispatchPrompt failed: %v", err)
+	}
+	if res.CardID != "cap_123" || res.ProjectID != "proj_9" || !res.ExpectedToStart {
+		t.Fatalf("unexpected DispatchResult: %+v", res)
+	}
+}
+
+func TestRunnerOnceAndInteractiveLoop(t *testing.T) {
+	// 1. --once snapshot mode
+	var buf bytes.Buffer
+	err := Run(context.Background(), Config{
+		Demo:         true,
+		Once:         true,
+		InitialLevel: Level2Fleet,
+		NoColor:      true,
+		Width:        100,
+		Now:          fixedTime,
+	}, nil, &buf)
+	if err != nil {
+		t.Fatalf("Run --once failed: %v", err)
+	}
+	if ContainsANSI(buf.String()) {
+		t.Fatalf("--once with NoColor emitted ANSI escapes")
+	}
+	if !strings.Contains(buf.String(), "[SAMPLE DATA]") || !strings.Contains(buf.String(), "WP-0142") {
+		t.Fatalf("--once demo output missing expected content:\n%s", buf.String())
+	}
+
+	// 2. Interactive key loop with prompt dispatch & quit
+	var dispatchedText string
+	buf.Reset()
+	keys := strings.NewReader("42/ship tests\rq")
+	err = Run(context.Background(), Config{
+		Demo:            true,
+		Once:            false,
+		NoColor:         true,
+		Width:           100,
+		RefreshInterval: time.Hour,
+		DefaultRepo:     "/repos/acme",
+		Now:             fixedTime,
+		Dispatcher: func(_ context.Context, repoPath, text string) (DispatchResult, error) {
+			dispatchedText = repoPath + "::" + text
+			return DispatchResult{CardID: "cap_test", ProjectID: "proj_test"}, nil
+		},
+	}, keys, &buf)
+	if err != nil {
+		t.Fatalf("interactive Run failed: %v", err)
+	}
+	if dispatchedText != "/repos/acme::ship tests" {
+		t.Fatalf("expected inline dispatch '/repos/acme::ship tests', got %q", dispatchedText)
+	}
+	if !strings.Contains(buf.String(), "L4 · FORENSIC VAULT") {
+		t.Fatalf("expected interactive session to render L4 after pressing '4'")
+	}
+}
+
+func TestParseKeySequence(t *testing.T) {
+	cases := []struct {
+		in   []byte
+		kind KeyKind
+		r    rune
+		n    int
+	}{
+		{[]byte("\x1b[A"), KeyUp, 0, 3},
+		{[]byte("\x1b[B"), KeyDown, 0, 3},
+		{[]byte("\x1b"), KeyEsc, 0, 1},
+		{[]byte("\r"), KeyEnter, 0, 1},
+		{[]byte("\t"), KeyTab, 0, 1},
+		{[]byte{0x7f}, KeyBackspace, 0, 1},
+		{[]byte{0x03}, KeyCtrlC, 0, 1},
+		{[]byte("j"), KeyRune, 'j', 1},
+	}
+	for _, tc := range cases {
+		ev, n := ParseKeySequence(tc.in)
+		if ev.Kind != tc.kind || ev.Rune != tc.r || n != tc.n {
+			t.Errorf("ParseKeySequence(%q) = (%+v, %d), want (%v, %q, %d)", tc.in, ev, n, tc.kind, tc.r, tc.n)
+		}
+	}
+}
+
+func TestFetchSnapshotGovernanceCamelCaseAndSpillage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/office/figures":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"generated_at": "2026-12-10T14:32:00Z",
+				"needs_me":     0,
+				"figures":      []any{},
+			})
+		case "/scrams":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"scrams": []map[string]any{
+					{
+						"scram": map[string]any{
+							"id":         "scram_1",
+							"scope":      "project",
+							"project_id": "payments-api",
+							"drill":      false,
+							"reason":     "Spillage containment triggered",
+						},
+					},
+				},
+			})
+		case "/governance/oversight":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"totalDecisions":        12,
+				"humanOverrideCount":    0,
+				"blindCheckTotal":       10,
+				"blindCheckCaughtCount": 2,
+				"meanDwellSeconds":      3.2,
+				"rubberStampAlert":      true,
+			})
+		case "/governance/matrix":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"complianceDisclaimer": "Custom non-compliance notice.",
+				"families": []map[string]any{
+					{"id": "CR-INC", "name": "Incident, Spillage & Recovery"},
+				},
+				"controls": []map[string]any{
+					{"id": "CR-INC-01", "family": "CR-INC", "title": "SCRAM", "status": "evidenced-runtime", "effectiveStatus": "evidenced-runtime", "status_note": "active"},
+					{"id": "CR-INC-02", "family": "CR-INC", "title": "Spillage Purge", "status": "gap", "effectiveStatus": "gap", "status_note": "not built"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	snap := FetchSnapshotWithClient(context.Background(), srv.Client(), srv.URL, "", fixedTime())
+	if !snap.ScramActive || !snap.Spillage || snap.RodPosition != 50 {
+		t.Fatalf("expected active project spillage SCRAM with RodPosition=50, got scram=%v spill=%v rod=%d",
+			snap.ScramActive, snap.Spillage, snap.RodPosition)
+	}
+	if !snap.Oversight.Known || !snap.Oversight.RubberStampWarning || snap.Oversight.TotalDecisions != 12 {
+		t.Fatalf("expected camelCase oversight decoded cleanly, got %+v", snap.Oversight)
+	}
+	if len(snap.GovernanceRows) != 1 || snap.GovernanceRows[0].EvidencedRuntime != 1 || snap.GovernanceRows[0].Gap != 1 {
+		t.Fatalf("expected top-level controls rolled up into CR-INC family, got %+v", snap.GovernanceRows)
+	}
+	if snap.ComplianceDisclaimer != "Custom non-compliance notice." {
+		t.Fatalf("expected camelCase complianceDisclaimer, got %q", snap.ComplianceDisclaimer)
+	}
+
+	out := StripANSI(Render(NewAppState(snap, NewPalette(ColorTrue))))
+	if !strings.Contains(out, "SCRAM IN FORCE · SPILLAGE") || !strings.Contains(out, "PROJ BANK 50%") {
+		t.Fatalf("expected spillage SCRAM banner and 50%% project bank rods:\n%s", out)
+	}
+}

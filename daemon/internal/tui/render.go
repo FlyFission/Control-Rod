@@ -1,0 +1,1221 @@
+package tui
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"time"
+)
+
+const (
+	minRenderWidth = 80
+	maxRenderWidth = 140
+)
+
+// Render converts AppState into a complete, deterministic ISA-101 Control Room
+// frame string. It performs zero I/O and is safe for snapshot/golden testing.
+func Render(state AppState) string {
+	w := state.Width
+	if w < minRenderWidth {
+		w = minRenderWidth
+	}
+	if w > maxRenderWidth {
+		w = maxRenderWidth
+	}
+
+	var sections []string
+	switch state.Level {
+	case Level1Overview:
+		sections = append(sections, renderL1Strip(state, w, true))
+		sections = append(sections, renderL1Detail(state, w))
+	case Level2Fleet:
+		sections = append(sections, renderL1Strip(state, w, false))
+		sections = append(sections, renderL2Fleet(state, w))
+	case Level3Decision:
+		sections = append(sections, renderL3Decision(state, w))
+	case Level4Governance:
+		sections = append(sections, renderL4Governance(state, w))
+	default:
+		sections = append(sections, renderL1Strip(state, w, false))
+		sections = append(sections, renderL2Fleet(state, w))
+	}
+
+	if state.ScramConfirm {
+		sections = append(sections, renderScramConfirm(state, w))
+	}
+	if strings.TrimSpace(state.StatusToast) != "" {
+		sections = append(sections, renderToast(state, w))
+	}
+
+	return strings.Join(sections, "\n") + "\n"
+}
+
+// ---------------------------------------------------------------------------
+// L1 — Machined Annunciator Bar + Rod Gauge + Reserve Meters
+// ---------------------------------------------------------------------------
+
+func renderL1Strip(state AppState, w int, expanded bool) string {
+	p := state.Palette
+	snap := state.Snapshot
+	inner := w - 2
+
+	isTripBorder := snap.ScramActive && !snap.Drill && !snap.Unavailable
+	tl, tr, bl, br, hz, vt := "┌", "┐", "└", "┘", "─", "│"
+	borderStyle := p.Linework
+	if isTripBorder {
+		tl, tr, bl, br, hz, vt = "╔", "╗", "╚", "╝", "═", "║"
+		borderStyle = p.BoldRed
+	}
+
+	// Left title tag
+	site := fallbackText(snap.SiteName, "local-plant")
+	leftTag := fmt.Sprintf("[ CONTROL ROD · SITE: %s ]", site)
+	if snap.SampleData {
+		leftTag += " [SAMPLE DATA]"
+	}
+	if snap.ScramActive && !snap.Drill && !snap.Unavailable {
+		tag := "SCRAM IN FORCE"
+		if snap.Spillage {
+			tag += " · SPILLAGE"
+		}
+		if snap.ScramScope != "" {
+			tag += " · " + snap.ScramScope
+		}
+		leftTag = fmt.Sprintf("[ %s %s ]", GlyphTrip, tag)
+	} else if snap.Drill && !snap.Unavailable {
+		leftTag = fmt.Sprintf("[ %s DRILL %s · SITE: %s ]", GlyphDrill, GlyphDrill, site)
+	}
+
+	// Right freshness tag (Law 2: Honest Instruments — never fake live!)
+	rightTag := formatFreshnessTag(snap, p)
+	topLine := buildTopBorder(tl, tr, hz, leftTag, rightTag, w, borderStyle, func(s string) string {
+		if isTripBorder {
+			return p.BoldRed(s)
+		}
+		if snap.Drill && !snap.Unavailable {
+			return p.Drill(s)
+		}
+		return p.BoldSlate(s)
+	})
+
+	// Row 1: Rod Gauge + 4 Fixed ISA-101 Annunciator Tiles
+	rodCell := renderRodGauge(snap, p)
+	ann := deriveAnnunciator(snap)
+	t1 := renderTile(ann.NeedsYou, snap, p)
+	t2 := renderTile(ann.AuditTrip, snap, p)
+	t3 := renderTile(ann.LaneEgress, snap, p)
+	t4 := renderTile(ann.Scram, snap, p)
+
+	row1Plain := fmt.Sprintf(" %s │ %s │ %s │ %s │ %s", rodCell, t1, t2, t3, t4)
+	row1 := frameRow(vt, borderStyle, row1Plain, inner)
+
+	// Row 2: Active core summary + Reserve meters summary + Oversight readout
+	coreCell := renderCoreSummary(snap, p)
+	reservesCell := renderReservesCompact(snap, p)
+	oversightCell := renderOversightCompact(snap, p)
+	recMode := fallbackText(snap.FlightRecorderMode, "metadata-only")
+	if snap.Unavailable {
+		recMode = GlyphUnknown + " UNAVAILABLE"
+	}
+	row2Plain := fmt.Sprintf(" %s │ %s │ %s │ REC: %s",
+		coreCell, reservesCell, oversightCell, p.Muted(recMode))
+	row2 := frameRow(vt, borderStyle, row2Plain, inner)
+
+	lines := []string{topLine, row1, row2}
+
+	// Row 3 (always shown when expanded or when reserves have multiple meters)
+	if !expanded && len(snap.Reserves) > 0 {
+		reserveLine := " RESERVES " + renderReservesInline(snap, p)
+		lines = append(lines, frameRow(vt, borderStyle, reserveLine, inner))
+	}
+
+	// Navigation tabs strip inside L1 bottom border
+	navTag := renderLevelTabs(state.Level, p)
+	botLine := buildBottomBorder(bl, br, hz, navTag, w, borderStyle)
+	lines = append(lines, botLine)
+
+	return strings.Join(lines, "\n")
+}
+
+func renderL1Detail(state AppState, w int) string {
+	p := state.Palette
+	snap := state.Snapshot
+	inner := w - 2
+
+	var lines []string
+	lines = append(lines, buildTopBorder("┌", "┐", "─", "[ L1 · RESERVES & OVERSIGHT TELEMETRY ]", "[1-4] Switch Level", w, p.Linework, p.BoldSlate))
+
+	// Detailed Reserve Meters table
+	if snap.Unavailable {
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Dim(GlyphUnknown+GlyphUnknown+GlyphUnknown+" RESERVE TELEMETRY UNAVAILABLE — API offline or unreachable"), inner))
+	} else if len(snap.Reserves) == 0 {
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("No provider reserve meters reported yet."), inner))
+	} else {
+		hdr := fmt.Sprintf(" %-10s %-18s %-18s %-14s %s", "PROVIDER", "5H WINDOW", "7D WINDOW", "STATUS", "DETAIL")
+		lines = append(lines, frameRow("│", p.Linework, p.Muted(hdr), inner))
+		for _, r := range snap.Reserves {
+			w5 := formatReserveWindow(r.Window5h, p)
+			w7 := formatReserveWindow(r.Window7d, p)
+			st := formatReserveStatus(r.Status, p)
+			line := fmt.Sprintf(" %-10s %s %s %s %s",
+				p.Slate(TruncatePlain(r.Provider, 10)),
+				PadRight(w5, 18),
+				PadRight(w7, 18),
+				PadRight(st, 14),
+				p.Muted(TruncatePlain(r.Detail, max(10, inner-66))),
+			)
+			lines = append(lines, frameRow("│", p.Linework, line, inner))
+		}
+	}
+
+	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+	lines = append(lines, frameRow("│", p.Linework, " "+renderOversightLine(snap, p), inner))
+	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[2] Fleet Table  [3] Decision Instrument  [4] CRGO & Vault  [/] Dispatch  [!] SCRAM  [q] Quit"), inner))
+	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
+
+	return strings.Join(lines, "\n")
+}
+
+func formatFreshnessTag(snap PlantSnapshot, p Palette) string {
+	if snap.Unavailable {
+		return p.Dim(fmt.Sprintf("[ %s UNAVAILABLE ]", GlyphUnknown))
+	}
+	ts := "unknown"
+	if !snap.AsOf.IsZero() {
+		ts = snap.AsOf.UTC().Format("15:04:05")
+	}
+	if snap.Stale {
+		return p.Dim(fmt.Sprintf("[ %s STALE · as of %s UTC ]", GlyphUnknown, ts))
+	}
+	if snap.ScramActive && !snap.Drill {
+		return p.BoldRed(fmt.Sprintf("[ STOPPED · as of %s UTC ]", ts))
+	}
+	if snap.Drill {
+		return p.Drill(fmt.Sprintf("[ %s DRILL %s · as of %s UTC ]", GlyphDrill, GlyphDrill, ts))
+	}
+	return p.Slate(fmt.Sprintf("[ LIVE · as of %s UTC ]", ts))
+}
+
+func renderRodGauge(snap PlantSnapshot, p Palette) string {
+	if snap.Unavailable {
+		return p.Dim(fmt.Sprintf("RODS [%s] UNAVAILABLE", strings.Repeat(GlyphUnknown, 5)))
+	}
+	if snap.Stale && !snap.ScramActive {
+		return p.Dim(fmt.Sprintf("RODS [%s] UNKNOWN", strings.Repeat(GlyphUnknown, 5)))
+	}
+	if snap.Drill {
+		return p.Drill(fmt.Sprintf("RODS [///  ] %s DRILL %s", GlyphDrill, GlyphDrill))
+	}
+	pos := snap.RodPosition
+	if pos < 0 {
+		pos = 0
+	}
+	if pos > 100 {
+		pos = 100
+	}
+	if snap.ScramActive {
+		if pos == 0 {
+			pos = 100
+		}
+		filled := int(math.Round(float64(pos) / 20.0))
+		if filled < 1 {
+			filled = 1
+		}
+		if filled > 5 {
+			filled = 5
+		}
+		bar := strings.Repeat("█", filled) + strings.Repeat(" ", 5-filled)
+		label := "INSERTED"
+		if pos < 100 {
+			label = "PROJ BANK"
+		}
+		return p.BoldRed(fmt.Sprintf("RODS [%s] %s %d%%", bar, label, pos))
+	}
+	// Normal withdrawn / partial insertion
+	filled := int(math.Round(float64(pos) / 20.0))
+	if filled > 5 {
+		filled = 5
+	}
+	bar := "│" + strings.Repeat("█", filled) + strings.Repeat(" ", max(0, 3-filled)) + "│"
+	if pos == 0 {
+		return p.Slate(fmt.Sprintf("RODS [│   │] WITHDRAWN %d%%", pos))
+	}
+	return p.Slate(fmt.Sprintf("RODS [%s] %d%%", bar, pos))
+}
+
+func deriveAnnunciator(snap PlantSnapshot) Annunciator {
+	ann := snap.Annunciator
+	if ann.NeedsYou.Label == "" {
+		ann.NeedsYou.Label = "NEEDS YOU"
+	}
+	if ann.AuditTrip.Label == "" {
+		ann.AuditTrip.Label = "AUDIT TRIP"
+	}
+	if ann.LaneEgress.Label == "" {
+		ann.LaneEgress.Label = "LANE/EGRESS"
+	}
+	if ann.Scram.Label == "" {
+		ann.Scram.Label = "SCRAM"
+	}
+
+	if snap.Unavailable {
+		ann.NeedsYou.Known = false
+		ann.NeedsYou.State = TileUnknown
+		ann.AuditTrip.Known = false
+		ann.AuditTrip.State = TileUnknown
+		ann.LaneEgress.Known = false
+		ann.LaneEgress.State = TileUnknown
+		ann.Scram.Known = false
+		ann.Scram.State = TileUnknown
+		return ann
+	}
+
+	// Ensure tile states match counts/flags consistently.
+	if ann.NeedsYou.Known {
+		if ann.NeedsYou.Count > 0 {
+			ann.NeedsYou.State = TileAttention
+		} else {
+			ann.NeedsYou.State = TileNominal
+		}
+	} else {
+		ann.NeedsYou.State = TileUnknown
+	}
+
+	if ann.AuditTrip.Known {
+		if ann.AuditTrip.Count > 0 {
+			ann.AuditTrip.State = TileTrip
+		} else {
+			ann.AuditTrip.State = TileNominal
+		}
+	} else {
+		ann.AuditTrip.State = TileUnknown
+	}
+
+	if ann.LaneEgress.Known {
+		if ann.LaneEgress.Count > 0 {
+			if ann.LaneEgress.State == TileNominal {
+				ann.LaneEgress.State = TileTrip
+			}
+		} else {
+			ann.LaneEgress.State = TileNominal
+		}
+	} else {
+		ann.LaneEgress.State = TileUnknown
+	}
+
+	if ann.Scram.Known {
+		if snap.ScramActive {
+			if snap.Drill {
+				ann.Scram.State = TileChanged
+				ann.Scram.Detail = GlyphDrill + " DRILL " + GlyphDrill
+			} else {
+				ann.Scram.State = TileTrip
+				if snap.Spillage {
+					ann.Scram.Detail = "SPILLAGE"
+				} else {
+					ann.Scram.Detail = "ACTIVE"
+				}
+			}
+		} else {
+			ann.Scram.State = TileNominal
+			ann.Scram.Detail = "NONE"
+		}
+	} else {
+		ann.Scram.State = TileUnknown
+	}
+
+	return ann
+}
+
+func renderTile(t AnnunciatorTile, snap PlantSnapshot, p Palette) string {
+	if !t.Known || t.State == TileUnknown {
+		return p.Dim(fmt.Sprintf("%s %s ?", GlyphUnknown, t.Label))
+	}
+	val := fmt.Sprintf("%d", t.Count)
+	if t.Detail != "" {
+		val = t.Detail
+	}
+	// Stale telemetry dims lamps by one step (Law 2).
+	if snap.Stale && t.State != TileTrip {
+		return p.Dim(fmt.Sprintf("%s %s %s", GlyphUnknown, t.Label, val))
+	}
+	switch t.State {
+	case TileAttention:
+		return p.BoldAmber(fmt.Sprintf("%s %s %s", GlyphNeedsYou, t.Label, val))
+	case TileTrip:
+		return p.BoldRed(fmt.Sprintf("%s %s %s", GlyphTrip, t.Label, val))
+	case TileChanged:
+		if snap.Drill && t.Label == "SCRAM" {
+			return p.Drill(fmt.Sprintf("%s %s", t.Label, val))
+		}
+		return p.Slate(fmt.Sprintf("%s %s %s", GlyphInputChanged, t.Label, val))
+	default:
+		// Nominal dark board: quiet muted slate, NO amber/red.
+		return p.Muted(fmt.Sprintf("%s %s %s", GlyphNominal, t.Label, val))
+	}
+}
+
+func renderCoreSummary(snap PlantSnapshot, p Palette) string {
+	if snap.Unavailable {
+		return p.Dim(fmt.Sprintf("CORE %s UNAVAILABLE", GlyphUnknown))
+	}
+	if snap.ScramActive && !snap.Drill {
+		return p.BoldRed(fmt.Sprintf("CORE %s HALTED", GlyphTrip))
+	}
+	if snap.Drill {
+		return p.Drill("CORE DRILL STOP")
+	}
+	working := 0
+	paused := 0
+	for _, f := range snap.Fleet {
+		if f.State == "working" {
+			working++
+		} else if f.State == "waiting" {
+			paused++
+		}
+	}
+	if working > 0 {
+		return p.Cyan(fmt.Sprintf("CORE %s %d ACTIVE", GlyphActive, working))
+	}
+	if paused > 0 {
+		return p.Muted(fmt.Sprintf("CORE %s %d PAUSED", GlyphPaused, paused))
+	}
+	return p.Muted(fmt.Sprintf("CORE %s IDLE", GlyphNominal))
+}
+
+func renderReservesCompact(snap PlantSnapshot, p Palette) string {
+	if snap.Unavailable {
+		return p.Dim("RESERVES " + GlyphUnknown + " UNAVAIL")
+	}
+	if len(snap.Reserves) == 0 {
+		return p.Muted("RESERVES not reported")
+	}
+	near := 0
+	reported := 0
+	maxUsed := -1.0
+	for _, r := range snap.Reserves {
+		if r.Window5h != nil {
+			reported++
+			if *r.Window5h > maxUsed {
+				maxUsed = *r.Window5h
+			}
+			if *r.Window5h >= 80 {
+				near++
+			}
+		}
+		if r.Window7d != nil {
+			reported++
+			if *r.Window7d > maxUsed {
+				maxUsed = *r.Window7d
+			}
+			if *r.Window7d >= 80 {
+				near++
+			}
+		}
+	}
+	if reported == 0 {
+		return p.Muted("RESERVES not reported")
+	}
+	headroom := int(math.Round(100 - maxUsed))
+	if headroom < 0 {
+		headroom = 0
+	}
+	if near > 0 {
+		// Neutral look-ahead triangle △ — never warm hue (Spec Law 5).
+		return p.Slate(fmt.Sprintf("RESERVES %s %d%% min (%d near)", GlyphNear, headroom, near))
+	}
+	return p.Slate(fmt.Sprintf("RESERVES %d%% min", headroom))
+}
+
+func renderReservesInline(snap PlantSnapshot, p Palette) string {
+	if snap.Unavailable {
+		return p.Dim(GlyphUnknown + " UNAVAILABLE")
+	}
+	var parts []string
+	for _, r := range snap.Reserves {
+		w5 := "not reported"
+		if r.Window5h != nil {
+			w5 = fmt.Sprintf("5h:%.0f%%", *r.Window5h)
+		}
+		w7 := "not reported"
+		if r.Window7d != nil {
+			w7 = fmt.Sprintf("7d:%.0f%%", *r.Window7d)
+		}
+		prefix := ""
+		if strings.EqualFold(r.Status, "near") || (r.Window5h != nil && *r.Window5h >= 80) || (r.Window7d != nil && *r.Window7d >= 80) {
+			prefix = GlyphNear + " "
+		} else if strings.EqualFold(r.Status, "paused") {
+			prefix = GlyphPaused + " "
+		}
+		if r.Window5h == nil && r.Window7d == nil {
+			parts = append(parts, p.Muted(fmt.Sprintf("%s%s: not reported", prefix, r.Provider)))
+		} else {
+			parts = append(parts, p.Slate(fmt.Sprintf("%s%s[%s %s]", prefix, r.Provider, w5, w7)))
+		}
+	}
+	return strings.Join(parts, "  ")
+}
+
+func formatReserveWindow(pct *float64, p Palette) string {
+	if pct == nil {
+		return p.Muted("not reported")
+	}
+	v := *pct
+	if v < 0 {
+		v = 0
+	}
+	if v > 100 {
+		v = 100
+	}
+	filled := int(math.Round(v / 12.5))
+	if filled > 8 {
+		filled = 8
+	}
+	bar := strings.Repeat("▓", filled) + strings.Repeat("░", 8-filled)
+	text := fmt.Sprintf("[%s] %3.0f%%", bar, v)
+	if v >= 80 {
+		return p.Slate(GlyphNear + " " + text)
+	}
+	return p.Screen(text)
+}
+
+func formatReserveStatus(status string, p Palette) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "ok", "online":
+		return p.Cyan(GlyphActive + " ok")
+	case "near":
+		return p.Slate(GlyphNear + " near")
+	case "paused":
+		return p.Muted(GlyphPaused + " paused")
+	case "offline":
+		return p.Dim(GlyphUnknown + " offline")
+	default:
+		return p.Muted("not reported")
+	}
+}
+
+func renderOversightCompact(snap PlantSnapshot, p Palette) string {
+	if snap.Unavailable || !snap.Oversight.Known {
+		return p.Dim("OVERSIGHT " + GlyphUnknown + " UNAVAIL")
+	}
+	st := snap.Oversight.EffectiveStatus()
+	if strings.HasPrefix(st, "INSUFFICIENT") {
+		return p.Muted(fmt.Sprintf("OVERSIGHT n=%d", snap.Oversight.TotalDecisions))
+	}
+	if st == "DEGRADED" {
+		return p.Amber("OVERSIGHT " + GlyphNeedsYou + " DEGRADED")
+	}
+	return p.Cyan("OVERSIGHT " + GlyphActive + " OK")
+}
+
+func renderOversightLine(snap PlantSnapshot, p Palette) string {
+	if snap.Unavailable || !snap.Oversight.Known {
+		return p.Dim("OVERSIGHT HEALTH: " + GlyphUnknown + " UNAVAILABLE (no recorded oversight telemetry)")
+	}
+	o := snap.Oversight
+	st := o.EffectiveStatus()
+	win := fallbackText(o.WindowLabel, "30d")
+
+	if strings.HasPrefix(st, "INSUFFICIENT") {
+		return p.Muted(fmt.Sprintf("OVERSIGHT HEALTH (%s): %s · Overrides %d/%d · Blind Catch %d/%d · Median Dwell %.0fs",
+			win, st, o.Overrides, o.TotalDecisions, o.BlindCatches, o.BlindPackagesChecked, o.MedianDwellSeconds))
+	}
+
+	ovrPct := 0.0
+	if o.TotalDecisions > 0 {
+		ovrPct = 100.0 * float64(o.Overrides) / float64(o.TotalDecisions)
+	}
+	catchText := "not reported"
+	if o.BlindPackagesChecked > 0 {
+		catchPct := 100.0 * float64(o.BlindCatches) / float64(o.BlindPackagesChecked)
+		catchText = fmt.Sprintf("%d/%d (%.0f%%)", o.BlindCatches, o.BlindPackagesChecked, catchPct)
+	}
+
+	summary := fmt.Sprintf("OVERSIGHT HEALTH (%s): Override %d/%d (%.1f%%) · Blind Catch %s · Median Dwell %.0fs",
+		win, o.Overrides, o.TotalDecisions, ovrPct, catchText, o.MedianDwellSeconds)
+
+	if st == "DEGRADED" {
+		return p.BoldAmber(fmt.Sprintf("%s RUBBER-STAMP WARNING · %s", GlyphNeedsYou, summary))
+	}
+	return p.Cyan(GlyphActive+" OK · ") + p.Slate(summary)
+}
+
+func renderLevelTabs(active ViewLevel, p Palette) string {
+	tabs := []struct {
+		lvl   ViewLevel
+		label string
+	}{
+		{Level1Overview, "[1] L1 Overview"},
+		{Level2Fleet, "[2] L2 Fleet"},
+		{Level3Decision, "[3] L3 Decision"},
+		{Level4Governance, "[4] L4 Governance"},
+	}
+	var parts []string
+	for _, t := range tabs {
+		if t.lvl == active {
+			parts = append(parts, p.BoldCyan(t.label))
+		} else {
+			parts = append(parts, p.Muted(t.label))
+		}
+	}
+	return "[ " + strings.Join(parts, "  ") + " ]"
+}
+
+// ---------------------------------------------------------------------------
+// L2 — Quiet Fleet Table + Inline Prompt Bar
+// ---------------------------------------------------------------------------
+
+func renderL2Fleet(state AppState, w int) string {
+	p := state.Palette
+	snap := state.Snapshot
+	inner := w - 2
+
+	sorted := SortedFleet(snap.Fleet)
+	workingCount, needsCount, tripCount := 0, 0, 0
+	for _, item := range sorted {
+		if item.NeedsYou {
+			needsCount++
+		}
+		if item.FirewallHeld || strings.EqualFold(item.AuditStatus, "TRIP") || item.State == "stuck" {
+			tripCount++
+		}
+		if item.State == "working" {
+			workingCount++
+		}
+	}
+
+	headerTitle := fmt.Sprintf("[ L2 · QUIET FLEET (%d ACTIVE · %d NEEDS YOU · %d TRIP) ]", workingCount, needsCount, tripCount)
+	if snap.Unavailable {
+		headerTitle = fmt.Sprintf("[ L2 · QUIET FLEET (%s UNAVAILABLE) ]", GlyphUnknown)
+	}
+	lines := []string{
+		buildTopBorder("┌", "┐", "─", headerTitle, "[/] Quick Dispatch", w, p.Linework, p.BoldSlate),
+	}
+
+	// Column widths adapt smoothly between 80-col and 120-col.
+	idW, repoW, laneW, modeW, stageW, auditW, ageW := 9, 16, 11, 7, 13, 10, 6
+	if w >= 110 {
+		repoW = 20
+		laneW = 14
+		stageW = 15
+		auditW = 12
+	}
+	hdr := fmt.Sprintf("  %-2s %-*s %-*s %-*s %-*s %-*s %-*s %-*s",
+		"ST", idW, "ID", repoW, "REPO", laneW, "LANE", modeW, "MODE", stageW, "STAGE", auditW, "AUDIT", ageW, "AGE")
+	lines = append(lines, frameRow("│", p.Linework, p.Muted(hdr), inner))
+
+	if snap.Unavailable {
+		lines = append(lines, frameRow("│", p.Linework, "  "+p.Dim(GlyphUnknown+GlyphUnknown+GlyphUnknown+" Control plane offline — fleet state UNAVAILABLE (never faking zero)"), inner))
+	} else if len(sorted) == 0 {
+		lines = append(lines, frameRow("│", p.Linework, "  "+p.Muted("No active work packages. Press [/] to dispatch a task."), inner))
+	} else {
+		// Law 3 exception folding above ExceptThreshold (40).
+		folding := len(sorted) > ExceptThreshold && !state.ShowAllHealthy
+		var visible []FleetItem
+		foldedHealthy := 0
+		for _, item := range sorted {
+			if folding && item.IsHealthyWorking() {
+				foldedHealthy++
+				continue
+			}
+			visible = append(visible, item)
+		}
+
+		selIdx := clampIndex(state.SelectedIndex, len(sorted))
+		selectedID := ""
+		if len(sorted) > 0 {
+			selectedID = sorted[selIdx].ID
+		}
+
+		for _, item := range visible {
+			isSel := item.ID == selectedID
+			cursor := " "
+			if isSel {
+				cursor = ">"
+			}
+			glyph := fleetGlyph(item, p)
+			auditCell := formatAuditCell(item, auditW, p)
+			rowText := fmt.Sprintf("%s %s %-*s %-*s %-*s %-*s %-*s %s %-*s",
+				cursor,
+				glyph,
+				idW, TruncatePlain(item.ID, idW),
+				repoW, TruncatePlain(item.Repo, repoW),
+				laneW, TruncatePlain(fallbackText(item.DataLane, "internal"), laneW),
+				modeW, TruncatePlain(fallbackText(item.Mode, "Fast"), modeW),
+				stageW, TruncatePlain(fallbackText(item.Stage, "WORK BAY"), stageW),
+				PadRight(auditCell, auditW),
+				ageW, formatAge(item.Age),
+			)
+			if isSel {
+				rowText = p.Selected(StripANSI(rowText))
+			}
+			lines = append(lines, frameRow("│", p.Linework, rowText, inner))
+		}
+		if foldedHealthy > 0 {
+			foldMsg := fmt.Sprintf("  %s +%d healthy running folded (press [f] to expand all)", GlyphActive, foldedHealthy)
+			lines = append(lines, frameRow("│", p.Linework, p.Muted(foldMsg), inner))
+		}
+	}
+
+	// Selected summary strip
+	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+	if item, ok := state.SelectedFleetItem(); ok && !snap.Unavailable {
+		chk := fallbackText(item.CheckerRuntime, "—")
+		fw := "FW: CLEAR"
+		if item.FirewallHeld {
+			fw = p.BoldRed(GlyphTrip + " FW: HELD")
+		} else {
+			fw = p.Muted(fw)
+		}
+		selLine := fmt.Sprintf(" Selected: %s (%s/%s) · %s · %s",
+			p.BoldSlate(item.ID),
+			fallbackText(item.Runtime, "—"), chk,
+			fw,
+			p.Slate(TruncatePlain(item.Summary, max(16, inner-48))),
+		)
+		lines = append(lines, frameRow("│", p.Linework, selLine, inner))
+	} else {
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("No item selected."), inner))
+	}
+
+	// Inline prompt bar
+	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+	if state.PromptMode {
+		repoLabel := fallbackText(state.PromptRepo, "active-repo")
+		promptLine := fmt.Sprintf(" %s [%s] > %s_",
+			p.BoldCyan("PROMPT"),
+			p.Slate(repoLabel),
+			p.BoldSlate(state.PromptBuffer),
+		)
+		lines = append(lines, frameRow("│", p.Linework, promptLine, inner))
+	} else {
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] Dispatch task to worktree  [Enter] Open L3 Decision  [4] CRGO Matrix  [!] SCRAM  [q] Quit"), inner))
+	}
+
+	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
+	return strings.Join(lines, "\n")
+}
+
+func fleetGlyph(item FleetItem, p Palette) string {
+	if item.FirewallHeld || strings.EqualFold(item.AuditStatus, "TRIP") || strings.EqualFold(item.AuditStatus, "FAILED") || item.State == "stuck" {
+		return p.BoldRed(GlyphTrip)
+	}
+	if item.NeedsYou {
+		return p.BoldAmber(GlyphNeedsYou)
+	}
+	if item.State == "changed" {
+		return p.Slate(GlyphInputChanged)
+	}
+	if item.State == "working" {
+		return p.Cyan(GlyphActive)
+	}
+	if item.State == "waiting" {
+		return p.Muted(GlyphPaused)
+	}
+	return p.Muted(GlyphNominal)
+}
+
+func formatAuditCell(item FleetItem, width int, p Palette) string {
+	status := strings.ToUpper(strings.TrimSpace(item.AuditStatus))
+	if item.FirewallHeld {
+		return p.BoldRed(TruncatePlain(GlyphTrip+" FW-HOLD", width))
+	}
+	switch status {
+	case "TRIP", "FAILED":
+		return p.BoldRed(TruncatePlain(GlyphTrip+" "+status, width))
+	case "HOLD", "DEGRADED":
+		return p.Amber(TruncatePlain(GlyphNeedsYou+" "+status, width))
+	case "STALE", "UNAVAILABLE":
+		return p.Dim(TruncatePlain(GlyphUnknown+" "+status, width))
+	case "PASSING":
+		return p.Cyan(TruncatePlain(GlyphEvidenced+" PASSING", width))
+	case "PENDING", "":
+		return p.Muted(TruncatePlain("PENDING", width))
+	default:
+		return p.Muted(TruncatePlain(status, width))
+	}
+}
+
+// ---------------------------------------------------------------------------
+// L3 — 30-Second Decision Instrument
+// ---------------------------------------------------------------------------
+
+func renderL3Decision(state AppState, w int) string {
+	p := state.Palette
+	inner := w - 2
+
+	item, ok := state.SelectedFleetItem()
+	if !ok {
+		return strings.Join([]string{
+			buildTopBorder("┌", "┐", "─", "[ L3 · 30-SECOND DECISION INSTRUMENT ]", "[Esc] Back to L2", w, p.Linework, p.BoldSlate),
+			frameRow("│", p.Linework, " "+p.Muted("No work package selected. Press [Esc] or [2] to return to Fleet."), inner),
+			p.Linework("└" + strings.Repeat("─", inner) + "┘"),
+		}, "\n")
+	}
+
+	dwell := time.Duration(0)
+	if !state.ReviewOpenedAt.IsZero() && state.Now.After(state.ReviewOpenedAt) {
+		dwell = state.Now.Sub(state.ReviewOpenedAt)
+	}
+	tier := fallbackText(item.StakesTier, "Tier 1")
+	topLeft := fmt.Sprintf("[ L3 · DECISION INSTRUMENT · %s · %s ]", item.ID, tier)
+	topRight := fmt.Sprintf("[ Dwell: %02d:%02d ]", int(dwell.Minutes()), int(dwell.Seconds())%60)
+
+	lines := []string{
+		buildTopBorder("┌", "┐", "─", topLeft, topRight, w, p.Linework, p.BoldSlate),
+	}
+
+	// Custody & Audit Manifest Header
+	author := fallbackText(item.Runtime, "unknown")
+	checker := fallbackText(item.CheckerRuntime, "pending")
+	sep := "≠"
+	if strings.EqualFold(author, checker) {
+		sep = "="
+	}
+	priv := fallbackText(item.PrivacyMode, "metadata-only")
+	custodyLine := fmt.Sprintf(" CUSTODY   Repo: %s (%s) · Author: %s %s Checker: %s · LANE: %s · REC: %s",
+		p.BoldSlate(item.Repo),
+		p.Muted(fallbackText(item.Branch, "main")),
+		p.Slate(author), sep, p.Slate(checker),
+		p.BoldSlate(fallbackText(item.DataLane, "internal")),
+		p.Muted(priv),
+	)
+	lines = append(lines, frameRow("│", p.Linework, custodyLine, inner))
+
+	// Egress summary (what left the machine)
+	egress := fallbackText(item.EgressSummary, "endpoint not enforced — recorded")
+	egressStyled := p.Slate(egress)
+	if strings.Contains(strings.ToUpper(egress), "BLOCKED") || strings.Contains(strings.ToUpper(egress), "DENIED") {
+		egressStyled = p.BoldRed(GlyphTrip + " " + egress)
+	} else if strings.Contains(strings.ToLower(egress), "not enforced") {
+		egressStyled = p.Muted(GlyphUnknown + " " + egress)
+	} else {
+		egressStyled = p.Cyan(GlyphEvidenced + " " + egress)
+	}
+	lines = append(lines, frameRow("│", p.Linework, " EGRESS    "+egressStyled, inner))
+
+	// Instruction / Memory Firewall status
+	if item.FirewallHeld {
+		fwText := fallbackText(item.FirewallDetail, "Standing instruction / memory file modified — human clearance required")
+		lines = append(lines, frameRow("│", p.Linework, " FIREWALL  "+p.BoldRed(GlyphTrip+" HELD · "+fwText), inner))
+	} else {
+		lines = append(lines, frameRow("│", p.Linework, " FIREWALL  "+p.Cyan(GlyphEvidenced+" CLEAR · Standing instructions & memory pinned"), inner))
+	}
+
+	// Blind Cross-Vendor Verdict
+	verdict := fallbackText(item.BlindVerdict, "PENDING — blind cross-vendor check not recorded")
+	verdictStyled := p.Muted(verdict)
+	upV := strings.ToUpper(verdict)
+	switch {
+	case strings.Contains(upV, "FAIL") || strings.Contains(upV, "TRIP") || strings.Contains(upV, "REJECT"):
+		verdictStyled = p.BoldRed(GlyphTrip + " " + verdict)
+	case strings.Contains(upV, "PASS"):
+		verdictStyled = p.Cyan(GlyphEvidenced + " " + verdict)
+	case strings.Contains(upV, "OVERRIDE") || strings.Contains(upV, "HOLD"):
+		verdictStyled = p.Amber(GlyphNeedsYou + " " + verdict)
+	}
+	lines = append(lines, frameRow("│", p.Linework, " BLIND CHK "+verdictStyled, inner))
+
+	// Mapped CRGO controls
+	crgoText := "none mapped"
+	if len(item.CRGOControls) > 0 {
+		crgoText = strings.Join(item.CRGOControls, ", ")
+	}
+	lines = append(lines, frameRow("│", p.Linework, " CRGO IDs  "+p.Screen(crgoText), inner))
+
+	// Split / Stacked Manifest + Diff Pane
+	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+
+	leftPaneTitle := "DETERMINISTIC CHECKS & OVERLAY FINDINGS"
+	rightPaneTitle := "RISK-ORDERED DIFF PREVIEW"
+	if state.L3FocusDiff {
+		rightPaneTitle += " [FOCUSED]"
+	} else {
+		leftPaneTitle += " [FOCUSED]"
+	}
+
+	leftRows := buildL3EvidenceLines(item, p)
+	rightRows := buildL3DiffLines(item, p)
+
+	if w >= 100 {
+		// Side-by-side split cockpit
+		leftW := (inner - 1) / 2
+		rightW := inner - 1 - leftW
+		hdr := PadRight(" "+p.BoldSlate(leftPaneTitle), leftW) + p.Linework("│") + PadRight(" "+p.BoldSlate(rightPaneTitle), rightW)
+		lines = append(lines, frameRow("│", p.Linework, hdr, inner))
+
+		maxRows := len(leftRows)
+		if len(rightRows) > maxRows {
+			maxRows = len(rightRows)
+		}
+		if maxRows < 6 {
+			maxRows = 6
+		}
+		for i := 0; i < maxRows; i++ {
+			l := ""
+			if i < len(leftRows) {
+				l = leftRows[i]
+			}
+			r := ""
+			if i < len(rightRows) {
+				r = rightRows[i]
+			}
+			row := PadRight(" "+clipStyled(l, leftW-2), leftW) + p.Linework("│") + PadRight(" "+clipStyled(r, rightW-2), rightW)
+			lines = append(lines, frameRow("│", p.Linework, row, inner))
+		}
+	} else {
+		// Stacked cockpit for compact 80-col terminals
+		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate(leftPaneTitle), inner))
+		for _, l := range leftRows {
+			lines = append(lines, frameRow("│", p.Linework, " "+clipStyled(l, inner-2), inner))
+		}
+		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate(rightPaneTitle), inner))
+		for _, r := range rightRows {
+			lines = append(lines, frameRow("│", p.Linework, " "+clipStyled(r, inner-2), inner))
+		}
+	}
+
+	if state.TraceModal {
+		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldCyan("FLIGHT RECORDER TRACE (agent-unwritable):"), inner))
+		lines = append(lines, frameRow("│", p.Linework, fmt.Sprintf("  privacy=%s  revision=%s  evidence=%s  aibom=%s",
+			priv,
+			fallbackText(item.RevisionDigest, "unrecorded"),
+			fallbackText(item.EvidenceDigest, "unrecorded"),
+			fallbackText(item.AIBOMDigest, "unrecorded"),
+		), inner))
+	}
+
+	// Bound digests + Action bar
+	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+	digests := fmt.Sprintf(" BOUND DIGESTS  Rev: %s  Evid: %s  AIBOM: %s",
+		p.Muted(fallbackText(item.RevisionDigest, "not recorded")),
+		p.Muted(fallbackText(item.EvidenceDigest, "not recorded")),
+		p.Muted(fallbackText(item.AIBOMDigest, "not recorded")),
+	)
+	lines = append(lines, frameRow("│", p.Linework, digests, inner))
+	if item.AssuranceHint != "" {
+		lines = append(lines, frameRow("│", p.Linework, " ASSURANCE  "+p.Amber(GlyphNeedsYou+" "+item.AssuranceHint), inner))
+	}
+	actions := " [a] Approve   [r] Return   [l] Trace   [!] SCRAM   [Tab] Switch Pane   [Esc] Back"
+	lines = append(lines, frameRow("│", p.Linework, p.BoldSlate(actions), inner))
+	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("Note: Runtime technical evidence only; Control Rod makes no compliance claim."), inner))
+	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
+
+	return strings.Join(lines, "\n")
+}
+
+func buildL3EvidenceLines(item FleetItem, p Palette) []string {
+	var out []string
+	if len(item.Checks) == 0 {
+		out = append(out, p.Muted(GlyphUnknown+" No deterministic Stage-1 checks recorded"))
+	} else {
+		for _, c := range item.Checks {
+			if !c.Known {
+				out = append(out, p.Dim(fmt.Sprintf("%s [STAGE-1] %s: not-run", GlyphUnknown, c.Name)))
+				continue
+			}
+			if c.Passed {
+				out = append(out, p.Cyan(fmt.Sprintf("%s [STAGE-1] %s (%s)", GlyphEvidenced, c.Name, fallbackText(c.Digest, "ok"))))
+			} else {
+				out = append(out, p.BoldRed(fmt.Sprintf("%s [STAGE-1] %s FAILED: %s", GlyphTrip, c.Name, c.Detail)))
+			}
+		}
+	}
+
+	out = append(out, p.Muted("── Overlays (QA / Cyber / Gov) ──"))
+	if len(item.OverlayFindings) == 0 {
+		out = append(out, p.Muted(GlyphNominal+" No overlay findings recorded"))
+	} else {
+		for _, f := range item.OverlayFindings {
+			tag := "[UNVERIFIED NOTE]"
+			if f.Stage1Verified {
+				tag = "[STAGE-1]"
+			}
+			sev := strings.ToLower(f.Severity)
+			line := fmt.Sprintf("%s %s %s: %s", sevGlyph(sev), tag, f.Overlay, f.Message)
+			switch sev {
+			case "critical", "high":
+				out = append(out, p.BoldRed(line))
+			case "medium":
+				out = append(out, p.Amber(line))
+			default:
+				out = append(out, p.Muted(line))
+			}
+		}
+	}
+	return out
+}
+
+func sevGlyph(sev string) string {
+	switch sev {
+	case "critical", "high":
+		return GlyphTrip
+	case "medium":
+		return GlyphNeedsYou
+	default:
+		return GlyphNominal
+	}
+}
+
+func buildL3DiffLines(item FleetItem, p Palette) []string {
+	if len(item.DiffPreview) == 0 {
+		return []string{p.Muted("No diff preview attached to this package.")}
+	}
+	out := make([]string, 0, len(item.DiffPreview))
+	for _, raw := range item.DiffPreview {
+		switch {
+		case strings.HasPrefix(raw, "@@"):
+			out = append(out, p.Screen(raw))
+		case strings.HasPrefix(raw, "+") && !strings.HasPrefix(raw, "+++"):
+			out = append(out, p.Cyan(raw))
+		case strings.HasPrefix(raw, "-") && !strings.HasPrefix(raw, "---"):
+			out = append(out, p.Red(raw))
+		default:
+			out = append(out, p.Slate(raw))
+		}
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// L4 — Forensic Vault & Living CRGO 5-State Control Matrix
+// ---------------------------------------------------------------------------
+
+func renderL4Governance(state AppState, w int) string {
+	p := state.Palette
+	snap := state.Snapshot
+	inner := w - 2
+
+	chainTag := p.Dim("[ CHAIN: " + GlyphUnknown + " UNAVAILABLE ]")
+	if !snap.Unavailable && snap.ChainKnown {
+		if snap.ChainIntact {
+			chainTag = p.Cyan(fmt.Sprintf("[ CHAIN: %s INTACT · SEAL #%d ]", GlyphActive, snap.SealNumber))
+		} else {
+			chainTag = p.BoldRed(fmt.Sprintf("[ CHAIN: %s BROKEN ]", GlyphTrip))
+		}
+	}
+
+	title := "[ L4 · FORENSIC VAULT & LIVING CRGO MATRIX ]"
+	if snap.SampleData {
+		title += " [SAMPLE DATA]"
+	}
+
+	lines := []string{
+		buildTopBorder("┌", "┐", "─", title, chainTag, w, p.Linework, p.BoldSlate),
+	}
+
+	// Oversight Health Gauge (Law 4)
+	lines = append(lines, frameRow("│", p.Linework, " "+renderOversightLine(snap, p), inner))
+	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+
+	// CRGO 9-Family 5-State Matrix
+	hdr := fmt.Sprintf("  %-7s %-34s %5s %5s %5s %5s %5s %6s",
+		"FAMILY", "NAME", "EVID", "PART", "GAP", "PROV", "YOURS", "TOTAL")
+	lines = append(lines, frameRow("│", p.Linework, p.Muted(hdr), inner))
+
+	if len(snap.GovernanceRows) == 0 {
+		lines = append(lines, frameRow("│", p.Linework, "  "+p.Dim(GlyphUnknown+" CRGO matrix unavailable"), inner))
+	} else {
+		selIdx := clampIndex(state.L4FamilyIndex, len(snap.GovernanceRows))
+		totEvid, totPart, totGap, totProv, totYours := 0, 0, 0, 0, 0
+		for i, fam := range snap.GovernanceRows {
+			totEvid += fam.EvidencedRuntime
+			totPart += fam.Partial
+			totGap += fam.Gap
+			totProv += fam.InheritedProvider
+			totYours += fam.YoursOrganizational
+
+			cursor := " "
+			if i == selIdx {
+				cursor = ">"
+			}
+			row := fmt.Sprintf("%s %-7s %-34s %5d %5d %5d %5d %5d %6d",
+				cursor,
+				fam.ID,
+				TruncatePlain(fam.Name, 34),
+				fam.EvidencedRuntime,
+				fam.Partial,
+				fam.Gap,
+				fam.InheritedProvider,
+				fam.YoursOrganizational,
+				fam.Total(),
+			)
+			if i == selIdx {
+				row = p.Selected(row)
+			} else {
+				row = p.Slate(row)
+			}
+			lines = append(lines, frameRow("│", p.Linework, row, inner))
+		}
+		totRow := fmt.Sprintf("  %-7s %-34s %5d %5d %5d %5d %5d %6d",
+			"TOTAL", "9 CRGO Families (5-State Taxonomy)",
+			totEvid, totPart, totGap, totProv, totYours,
+			totEvid+totPart+totGap+totProv+totYours,
+		)
+		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+		lines = append(lines, frameRow("│", p.Linework, p.BoldSlate(totRow), inner))
+
+		// Selected family control breakdown
+		fam := snap.GovernanceRows[selIdx]
+		if len(fam.Controls) > 0 {
+			lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+			lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate(fmt.Sprintf("CONTROLS IN %s (%s)", fam.ID, fam.Name)), inner))
+			for _, ctrl := range fam.Controls {
+				badge := formatCRGOControlBadge(ctrl, snap.Unavailable, p)
+				line := fmt.Sprintf("  %-10s %-32s %-21s %s",
+					p.Slate(ctrl.ID),
+					p.Slate(TruncatePlain(ctrl.Title, 32)),
+					PadRight(badge, 21),
+					p.Muted(TruncatePlain(ctrl.Evidence, max(10, inner-68))),
+				)
+				lines = append(lines, frameRow("│", p.Linework, line, inner))
+			}
+		}
+	}
+
+	// Explicit Non-Compliance Disclaimer (mandatory per governance/ontology.json & boundary.md)
+	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+	disclaimer := fallbackText(snap.ComplianceDisclaimer, DefaultComplianceDisclaimer)
+	for _, dl := range wrapText("BOUNDARY NOTICE: "+disclaimer, inner-2) {
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(dl), inner))
+	}
+
+	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+	lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate("[j/k] Select Family   [v] Verify Chain   [e] Export Audit Bundle (pnpm cr verify)   [Esc] Back"), inner))
+	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
+
+	return strings.Join(lines, "\n")
+}
+
+func formatCRGOControlBadge(ctrl GovernanceControl, unavailable bool, p Palette) string {
+	if unavailable && (ctrl.Status == CRGOEvidencedRuntime || ctrl.Status == CRGOPartial) {
+		return p.Dim(GlyphUnknown + " UNAVAILABLE")
+	}
+	live := strings.ToUpper(strings.TrimSpace(ctrl.LiveStatus))
+	switch ctrl.Status {
+	case CRGOEvidencedRuntime:
+		switch live {
+		case "FAILED":
+			return p.BoldRed(GlyphTrip + " FAILED")
+		case "DEGRADED":
+			return p.Amber(GlyphNeedsYou + " DEGRADED")
+		case "STALE", "UNAVAILABLE":
+			return p.Dim(GlyphUnknown + " " + live)
+		default:
+			return p.Cyan(GlyphEvidenced + " evidenced-runtime")
+		}
+	case CRGOPartial:
+		return p.Amber(GlyphNeedsYou + " partial")
+	case CRGOGap:
+		return p.Muted(GlyphGap + " gap")
+	case CRGOInheritedProvider:
+		return p.Muted(GlyphProvider + " inherited-provider")
+	case CRGOYoursOrganizational:
+		return p.Muted(GlyphYours + " yours-organizational")
+	default:
+		return p.Dim(GlyphUnknown + " " + fallbackText(ctrl.Status, "unknown"))
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Modals & Shared Box Drawing Helpers
+// ---------------------------------------------------------------------------
+
+func renderScramConfirm(state AppState, w int) string {
+	p := state.Palette
+	inner := w - 2
+	lines := []string{
+		buildTopBorder("╔", "╗", "═", "[ "+GlyphTrip+" CONFIRM EMERGENCY SCRAM ]", "[Esc/n] Cancel", w, p.BoldRed, p.BoldRed),
+		frameRow("║", p.BoldRed, " "+p.BoldRed("Dropping control rods will halt active agent runs and quarantine uncommitted worktrees."), inner),
+		frameRow("║", p.BoldRed, " "+p.BoldSlate("Press [y] or [Enter] to confirm SCRAM, or [n] / [Esc] to abort."), inner),
+		p.BoldRed("╚" + strings.Repeat("═", inner) + "╝"),
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderToast(state AppState, w int) string {
+	p := state.Palette
+	inner := w - 2
+	return p.Linework("│") + " " + PadRight(p.Screen(TruncatePlain(state.StatusToast, inner-2)), inner-1) + p.Linework("│")
+}
+
+func buildTopBorder(tl, tr, hz, leftPlain, rightStyled string, w int, borderStyle, titleStyle func(string) string) string {
+	inner := w - 2
+	leftW := VisibleWidth(leftPlain)
+	rightW := VisibleWidth(rightStyled)
+	fill := inner - leftW - rightW - 2
+	if fill < 1 {
+		fill = 1
+	}
+	return borderStyle(tl+hz) + titleStyle(leftPlain) + borderStyle(strings.Repeat(hz, fill)) + rightStyled + borderStyle(hz+tr)
+}
+
+func buildBottomBorder(bl, br, hz, tagStyled string, w int, borderStyle func(string) string) string {
+	inner := w - 2
+	tagW := VisibleWidth(tagStyled)
+	fill := inner - tagW - 2
+	if fill < 1 {
+		fill = 1
+	}
+	return borderStyle(bl+hz) + tagStyled + borderStyle(strings.Repeat(hz, fill)+hz+br)
+}
+
+func frameRow(vt string, borderStyle func(string) string, content string, inner int) string {
+	clipped := clipStyled(content, inner)
+	return borderStyle(vt) + PadRight(clipped, inner) + borderStyle(vt)
+}
+
+// clipStyled trims a possibly-ANSI-styled string so its visible width does not exceed maxW.
+func clipStyled(s string, maxW int) string {
+	if VisibleWidth(s) <= maxW {
+		return s
+	}
+	// Fall back to truncating plain text if overflowing narrow terminal.
+	return TruncatePlain(StripANSI(s), maxW)
+}
+
+func formatAge(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+	if d < 24*time.Hour {
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd", int(d.Hours()/24))
+}
+
+func wrapText(s string, width int) []string {
+	if width <= 10 || len(s) <= width {
+		return []string{s}
+	}
+	words := strings.Fields(s)
+	var lines []string
+	var cur strings.Builder
+	for _, word := range words {
+		if cur.Len() == 0 {
+			cur.WriteString(word)
+			continue
+		}
+		if cur.Len()+1+len(word) <= width {
+			cur.WriteByte(' ')
+			cur.WriteString(word)
+		} else {
+			lines = append(lines, cur.String())
+			cur.Reset()
+			cur.WriteString(word)
+		}
+	}
+	if cur.Len() > 0 {
+		lines = append(lines, cur.String())
+	}
+	return lines
+}

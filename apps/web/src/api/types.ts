@@ -266,3 +266,233 @@ export type RemoveWorktreeResult = S["Repos.RemoveWorktreeResult"];
 /** What needs a passkey on a project's routine cards (the owner's signing policy, summarised). */
 export type WorkspaceSigning = S["WorkspaceProjects.WorkspaceSigning"];
 export type SigningSteps = S["ControlRod.Records.SigningSteps"];
+
+/** Governance ontology, live 5-state CRGO matrix, oversight health, and package AIBOM types (services/api/src/governance.ts). */
+export type GovernanceStatus =
+  | "evidenced-runtime"
+  | "partial"
+  | "gap"
+  | "inherited-provider"
+  | "yours-organizational";
+
+export type GovernanceRuntimeMode =
+  | "build-fast-sync"
+  | "build-fast-async"
+  | "audit-slow"
+  | "stakes-based"
+  | "on-demand";
+
+export type GovernanceFamilyId =
+  | "CR-INV"
+  | "CR-CON"
+  | "CR-FLW"
+  | "CR-LOG"
+  | "CR-MEM"
+  | "CR-SEP"
+  | "CR-OVR"
+  | "CR-SUP"
+  | "CR-INC";
+
+export type ControlFreshness =
+  | "evidenced"
+  | "partial-observed"
+  | "not-yet-observed"
+  | "degraded"
+  | "not-applicable";
+
+export interface GovernanceRuntimeSignal {
+  count: number;
+  lastAt?: string | null;
+}
+
+export interface GovernanceFamily {
+  id: GovernanceFamilyId;
+  name: string;
+  summary: string;
+}
+
+export interface GovernanceFamilySummary {
+  id: GovernanceFamilyId;
+  name: string;
+  total: number;
+  byStatus: Record<GovernanceStatus, number>;
+}
+
+export interface GovernanceSummary {
+  ontologyId: string;
+  ontologyVersion: string;
+  asOf: string;
+  totalControls: number;
+  byStatus: Record<GovernanceStatus, number>;
+  byFamily: Record<string, GovernanceFamilySummary>;
+  byRuntimeMode: Record<GovernanceRuntimeMode, number>;
+  complianceDisclaimer: string;
+}
+
+export interface LiveGovernanceControl {
+  id: string;
+  family: GovernanceFamilyId;
+  title: string;
+  objective: string;
+  runtime_mode: GovernanceRuntimeMode;
+  evidence_artifact: string;
+  status: GovernanceStatus;
+  status_note: string;
+  lineage: string[];
+  orientation: Record<string, string[]>;
+  baselineStatus: GovernanceStatus;
+  freshness: ControlFreshness;
+  observedCount: number | null;
+  lastEvidencedAt: string | null;
+  degraded: boolean;
+  liveEvidenceNote: string;
+}
+
+export interface LiveGovernanceSignals {
+  events?: GovernanceRuntimeSignal;
+  chainSeals?: GovernanceRuntimeSignal;
+  packages?: GovernanceRuntimeSignal;
+  runs?: GovernanceRuntimeSignal;
+  attestedRuns?: GovernanceRuntimeSignal;
+  daemonSigningKeys?: GovernanceRuntimeSignal;
+  sandboxPolicies?: GovernanceRuntimeSignal;
+  sandboxedRuns?: GovernanceRuntimeSignal;
+  egressFilterEnabled?: boolean;
+  egressFilteredRuns?: GovernanceRuntimeSignal;
+  blindPreChecks?: GovernanceRuntimeSignal;
+  verifications?: GovernanceRuntimeSignal;
+  signedDecisions?: GovernanceRuntimeSignal;
+  signerQualifications?: GovernanceRuntimeSignal;
+  oversightDecisions?: GovernanceRuntimeSignal;
+  rubberStampAlert?: boolean;
+  scramEvents?: GovernanceRuntimeSignal;
+  instructionFirewallChecks?: GovernanceRuntimeSignal;
+  dataLaneMarkings?: GovernanceRuntimeSignal;
+  aibomRecords?: GovernanceRuntimeSignal;
+  runtimeProbes?: GovernanceRuntimeSignal;
+}
+
+export interface LiveGovernanceMatrix {
+  ontologyId: string;
+  ontologyVersion: string;
+  asOf: string;
+  complianceDisclaimer: string;
+  ontologySha256?: string;
+  summary: GovernanceSummary & {
+    observedControlCount: number;
+    degradedControlCount: number;
+  };
+  families: GovernanceFamily[];
+  controls: LiveGovernanceControl[];
+  signals: LiveGovernanceSignals;
+}
+
+export interface OversightHealth {
+  totalDecisions: number;
+  humanOverrideCount: number;
+  humanOverrideRate: number | null;
+  blindCheckTotal: number;
+  blindCheckCaughtCount: number;
+  blindCheckCatchRate: number | null;
+  meanDwellSeconds: number | null;
+  dwellSampleCount: number;
+  rubberStampAlert: boolean;
+  rubberStampReason: string | null;
+  breakdown: {
+    returned: number;
+    rejected: number;
+    acceptedWithFindings: number;
+    overridden: number;
+  };
+  asOf: string;
+}
+
+export type InstructionFindingCategory =
+  | "standing-instruction"
+  | "agent-config-dir"
+  | "mcp-config"
+  | "hooks"
+  | "ci-workflow";
+
+export interface InstructionFirewallFinding {
+  controlId: "CR-MEM-01";
+  path: string;
+  normalizedPath: string;
+  matchedRule: string;
+  category: InstructionFindingCategory;
+  action: "hold";
+  reason: string;
+}
+
+export interface InstructionFirewallReport {
+  controlId: "CR-MEM-01";
+  checkedCount: number;
+  held: boolean;
+  holdings: InstructionFirewallFinding[];
+  allowedPaths: string[];
+}
+
+export interface PackageAibomDocument {
+  schema: "controlrod.aibom.v1";
+  compliance_disclaimer: string;
+  package: {
+    id: string;
+    revision: number;
+    status: string;
+    title: string;
+    grade: string;
+    data_lane: string;
+    discipline: string;
+    workflow_pack: string;
+    context_profile: string;
+    brief_digest: string;
+    subject_digest: string;
+    created_at: string;
+    updated_at: string;
+  };
+  policy: {
+    policy_set_id: string;
+    policy_set_version: number | "not-recorded";
+    policy_digest: string;
+    sandbox_policy_id: string;
+    sandbox_policy_version: number | "not-recorded";
+    sandbox_policy_digest: string;
+    signing_policy_mode: string;
+    egress_filter: string;
+    data_lane: string;
+  };
+  models: Array<{
+    provider: string;
+    model: string;
+    roles: string[];
+    runtime_binary_sha256: string;
+  }>;
+  runs: Array<{
+    id: string;
+    role: string;
+    round: number;
+    status: string;
+    agent_baseline: string;
+    provider: string;
+    model: string;
+    runtime_binary_sha256: string;
+    permission_mode: string;
+    sandbox_profile: string;
+    egress_status: string;
+    privacy_mode: string;
+    attestation_status: "verified" | "failed" | "not-recorded";
+    attestation_key_id: string;
+    started_at: string;
+    finished_at: string;
+  }>;
+  outputs: Array<{
+    path: string;
+    sha256: string;
+  }>;
+  standing_instruction_check: InstructionFirewallReport;
+  digest: {
+    algorithm: "sha256";
+    value: string;
+  };
+}
+

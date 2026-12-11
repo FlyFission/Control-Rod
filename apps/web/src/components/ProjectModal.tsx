@@ -18,7 +18,7 @@ import {
   runnableHere,
   unavailableNote,
 } from "../lib/runtimes.js";
-import { useAgentPlatform } from "../lib/useAgents.js";
+import { useAgentPlatform, useRuntimeHolds } from "../lib/useAgents.js";
 import type { RepoOutfallStrategy } from "../lib/workDefaults.js";
 import { sessionGeneration, stillCurrent } from "../lib/session.js";
 import { LanePicker, STANDARD_LANE, laneRank } from "./LanePicker.js";
@@ -54,6 +54,7 @@ export function ProjectModal({ open, defaultMode, onClose }: ProjectModalProps) 
   const agentNow = useAgentNow();
   const [error, setError] = useState<string | null>(null);
   const platform = useAgentPlatform();
+  const hold = useRuntimeHolds();
 
   // Where local clones are listed from: the server's default (CONTROLROD_WORKSPACE_ROOT or ~/projects)
   // until the person types another folder, or a repository's own path (RUN-4).
@@ -314,8 +315,8 @@ export function ProjectModal({ open, defaultMode, onClose }: ProjectModalProps) 
             <span>{copy.custodyRoles[0]}</span>
             <select value={authorEco} onChange={(e) => setAuthorEco(e.target.value as CliEcosystemId)}>
               {CLI_ECOSYSTEMS.map((c) => (
-                <option key={c.id} value={c.id} disabled={!runnableHere(c, platform)}>
-                  {c.label} ({c.cliCommand}){unavailableNote(c, platform)}
+                <option key={c.id} value={c.id} disabled={!runnableHere(c, platform)} title={hold(c.id).reason}>
+                  {c.label} ({c.cliCommand}){unavailableNote(c, platform) || hold(c.id).note}
                 </option>
               ))}
             </select>
@@ -324,8 +325,8 @@ export function ProjectModal({ open, defaultMode, onClose }: ProjectModalProps) 
             <span>{copy.custodyRoles[1]}</span>
             <select value={checkerEco} onChange={(e) => setCheckerEco(e.target.value as CliEcosystemId)}>
               {CLI_ECOSYSTEMS.map((c) => (
-                <option key={c.id} value={c.id} disabled={!runnableHere(c, platform)}>
-                  {c.label} ({c.cliCommand}){unavailableNote(c, platform)}
+                <option key={c.id} value={c.id} disabled={!runnableHere(c, platform)} title={hold(c.id).reason}>
+                  {c.label} ({c.cliCommand}){unavailableNote(c, platform) || hold(c.id).note}
                 </option>
               ))}
             </select>

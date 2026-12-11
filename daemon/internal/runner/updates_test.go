@@ -223,3 +223,132 @@ func TestTurnedOffCheckClearsTheReport(t *testing.T) {
 		t.Fatalf("first claim with the check off carried agent_updates %s", first)
 	}
 }
+
+// An update the person asked for: a claim answer says one waits; the daemon, holding no run,
+// takes it, runs only UpdateRun with the agent IDs it was given, probes and checks again, and
+// reports each result. The claims say it can run updates.
+func TestDaemonRunsARequestedUpdateBetweenRuns(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	var supports []string
+	var result map[string]any
+	pending := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/runner/claim":
+			var body map[string]json.RawMessage
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			supports = append(supports, string(body["supports_agent_update"]))
+			if pending {
+				w.Header().Set(AgentUpdateHeader, "pending")
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case "/runner/agent-updates/take":
+			pending = false
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"aur_1","agents":["codex"]}`)
+		case "/runner/agent-updates/aur_1/result":
+			_ = json.NewDecoder(r.Body).Decode(&result)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	var ran [][]string
+	checks := 0
+	d := New(Config{
+		API: srv.URL, Token: "t", Home: t.TempDir(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Container: &Container{}, PollInterval: 20 * time.Millisecond, Runtimes: []string{RuntimeFake},
+		UpdateCheck: func(context.Context) []agentupdate.Status {
+			mu.Lock()
+			checks++
+			mu.Unlock()
+			return nil
+		},
+		UpdateRun: func(_ context.Context, agents []string) []agentupdate.Result {
+			mu.Lock()
+			ran = append(ran, agents)
+			mu.Unlock()
+			return []agentupdate.Result{{Agent: "codex", Outcome: agentupdate.OutcomeUpdated, Installed: "0.177.0", Message: "Codex CLI updated to 0.177.0."}}
+		},
+	})
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		got := result != nil
+		mu.Unlock()
+		if got {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop()
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if len(ran) != 1 || strings.Join(ran[0], ",") != "codex" {
+		t.Fatalf("ran %v (calls %v)", ran, paths)
+	}
+	res, _ := json.Marshal(result)
+	if string(res) != `{"results":[{"agent":"codex","installed":"0.177.0","message":"Codex CLI updated to 0.177.0.","outcome":"updated"}]}` {
+		t.Fatalf("result %s", res)
+	}
+	// The startup check, then the check after the update.
+	if checks < 2 {
+		t.Fatalf("checked %d times", checks)
+	}
+	if supports[0] != "true" {
+		t.Fatalf("claims did not say the daemon runs updates: %v", supports)
+	}
+}
+
+// A daemon that cannot run updates says nothing about them and ignores the header.
+func TestClaimWithoutUpdatesIgnoresThePendingHeader(t *testing.T) {
+	var body map[string]json.RawMessage
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set(AgentUpdateHeader, "pending")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	_, err := NewClient(srv.URL, "t").Claim(context.Background(), nil, nil, 0, nil)
+	if err != ErrNoWork {
+		t.Fatalf("err %v", err)
+	}
+	if _, ok := body["supports_agent_update"]; ok {
+		t.Fatalf("claim said it supports updates: %v", body)
+	}
+}
+
+// A binary changed while the daemon runs is noticed once, so it is probed and checked again.
+func TestAChangedBinaryIsNoticedOnce(t *testing.T) {
+	grok := agentupdate.Catalog[4]
+	var u agentUpdates
+	u.set([]agentupdate.Status{{Agent: grok, Installed: "1.0.77", Latest: "1.0.92", Stamp: "a"}})
+	stamp := "a"
+	u.report(func(string) string { return stamp })
+	if u.takeChanged() {
+		t.Fatal("unchanged binary reported as changed")
+	}
+	stamp = "b"
+	u.report(func(string) string { return stamp })
+	if !u.takeChanged() || u.takeChanged() {
+		t.Fatal("a changed binary is reported exactly once")
+	}
+}
+
+// Codex 0.175.0 and newer list daemon_updates on, and only managed policy can turn it off; a run
+// never starts the daemon it updates, so it does not take Codex out of work.
+func TestCodexDaemonUpdatesDoesNotRefuseCodex(t *testing.T) {
+	list := "daemon_auto_start                        stable             false\ndaemon_updates                           stable             true\n"
+	if extra := unqualifiedCodexFeatures(list); len(extra) != 0 {
+		t.Fatalf("refused: %v", extra)
+	}
+}

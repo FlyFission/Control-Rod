@@ -1,0 +1,28 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "AgentUpdateResult.json",
+    "type": "object",
+    "properties": {
+        "agent": {
+            "$ref": "AgentId.json"
+        },
+        "outcome": {
+            "$ref": "AgentUpdateOutcome.json"
+        },
+        "installed": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})(-(0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+        },
+        "message": {
+            "type": "string",
+            "maxLength": 300
+        }
+    },
+    "required": [
+        "agent",
+        "outcome"
+    ],
+    "description": "One agent's update result: what happened, the version installed now, and one plain sentence.",
+    "unevaluatedProperties": false
+}

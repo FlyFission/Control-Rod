@@ -1,19 +1,24 @@
 import { useEffect, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { CloseX } from "./CloseX.js";
 import { newer, strictVersion } from "../lib/semver.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client.js";
-import type { AgentUpdate } from "../api/types.js";
+import type { AgentUpdate, AgentUpdateRequest } from "../api/types.js";
 
 /**
- * Agent updates (change record agent-update-prompt). When the app opens, the daemon's startup check
- * says which agent CLIs have a newer version. Each shows installed and latest version and the exact
- * command to run in a terminal, with a Copy button. Nothing here installs anything: the person runs
- * the command, or `controlrod agents update`, which asks before each one. Nothing runs on a timer.
+ * Agent updates (change records agent-update-prompt, one-button-agent-updates). The daemon's check
+ * says which agent CLIs have a newer version. Each shows installed and latest version. An agent the
+ * daemon can update (can_update) gets an Update button, and two or more get Update all: the request
+ * names agents only, and the daemon runs the updater it picks for the copy it found (npm, Homebrew
+ * or the agent's own), between runs, then checks the new build so it is offered for work at once.
+ * An agent it cannot update shows the command to run in a terminal, with a Copy button.
  *
  * The idea is from Orchestrator (agent-orchestrator, Apache-2.0); no code was copied.
  */
 const DISMISSED = "controlrod.agent-updates.dismissed";
+/** The finished update request whose results the person closed. */
+const SEEN_RESULT = "controlrod.agent-updates.seen-result";
 
 const keyOf = (u: AgentUpdate) => `${u.agent}@${u.latest}`;
 
@@ -83,8 +88,25 @@ function writeDismissed(keys: string[]) {
 
 export function AgentUpdates() {
   // Mounting and coming back to the window refetch, so a card the control plane has cleared goes away (no timer).
-  const q = useQuery({ queryKey: ["runtimes"], queryFn: api.runtimes, refetchOnWindowFocus: "always", refetchOnMount: "always" });
+  // While an update the person asked for waits or runs, the list is read every 2 seconds so its
+  // progress shows; that stops as soon as it is done. Nothing is read on a timer otherwise.
+  const q = useQuery({
+    queryKey: ["runtimes"],
+    queryFn: api.runtimes,
+    refetchOnWindowFocus: "always",
+    refetchOnMount: "always",
+    refetchInterval: (query) => (open(query.state.data?.agent_update_request) ? 2000 : false),
+  });
   const [dismissed, setDismissed] = useState<string[]>(readDismissed);
+  const [seenResult, setSeenResult] = useState<string | null>(() => readKey(SEEN_RESULT));
+  const start = useMutation({
+    mutationFn: (agents: string[]) => api.requestAgentUpdate(agents),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["runtimes"] }),
+  });
+  const cancel = useMutation({
+    mutationFn: (id: string) => api.cancelAgentUpdate(id),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["runtimes"] }),
+  });
   const [copied, setCopied] = useState<string | null>(null);
   // The list's update time as of mount, and again whenever the person comes back to the window. A
   // command is shown only once the list has been updated after that mark, so a cached list never
@@ -110,8 +132,26 @@ export function AgentUpdates() {
 
   // An entry whose version is not strict SemVer is not shown at all, and one agent at one version
   // is shown once.
-  const shown = (q.data?.agent_updates ?? []).filter((u, i, all) => isUpdate(u) && !dismissed.includes(keyOf(u)) && all.findIndex((o) => keyOf(o) === keyOf(u)) === i);
-  if (shown.length === 0) return null;
+  const request = q.data?.agent_update_request;
+  const busy = open(request) || start.isPending;
+  const result = request?.state === "done" && request.id !== seenResult ? request : undefined;
+  // An agent the finished update brought to its latest version is not offered again while the
+  // daemon's next report is on its way.
+  const last = request?.state === "done" ? request : undefined;
+  const doneWith = (u: AgentUpdate) => !!last?.results?.some((r) => r.agent === u.agent && r.installed && !newer(u.latest, r.installed));
+  const shown = (q.data?.agent_updates ?? []).filter(
+    (u, i, all) => isUpdate(u) && !dismissed.includes(keyOf(u)) && !doneWith(u) && all.findIndex((o) => keyOf(o) === keyOf(u)) === i,
+  );
+  if (shown.length === 0 && !open(request) && !result) return null;
+  const updatable = shown.filter((u) => u.can_update);
+  const update = (agents: string[]) => {
+    if (result) closeResult(result.id);
+    start.mutate(agents);
+  };
+  const closeResult = (id: string) => {
+    setSeenResult(id);
+    writeKey(SEEN_RESULT, id);
+  };
 
   const dismiss = (keys: string[]) => {
     const next = [...new Set([...dismissed, ...keys])];
@@ -135,18 +175,59 @@ export function AgentUpdates() {
     }
   };
   const noun = shown.length === 1 ? "agent update" : "agent updates";
+  const title = open(request) ? "Updating agents" : shown.length > 0 ? `${shown.length} ${noun}` : "Agents updated";
+  const names = (ids: string[]) => ids.map((id) => q.data?.agent_updates?.find((u) => u.agent === id)?.name ?? AGENT_NAMES[id] ?? id).join(" and ");
 
   return (
     <section className="agent-updates" aria-labelledby="agent-updates-title">
       <header className="au-head">
         <div>
-          <h2 id="agent-updates-title">
-            {shown.length} {noun}
-          </h2>
-          <p className="muted small">Newer versions bring bug fixes, new models and features. Update between runs.</p>
+          <h2 id="agent-updates-title">{title}</h2>
+          <p className="muted small" role="status">
+            {request?.state === "waiting"
+              ? "Starts as soon as running cards finish. New cards wait until it is done."
+              : request?.state === "running"
+                ? `Updating ${names(request.agents)}. This takes a minute or two.`
+                : start.isError
+                  ? refusalText(start.error)
+                  : shown.length > 0
+                    ? "Newer versions bring bug fixes, new models and features."
+                    : "Your agents are on their newest versions."}
+          </p>
         </div>
-        <CloseX onClose={() => dismiss(shown.map(keyOf))} label="Dismiss agent updates" />
+        <CloseX
+          onClose={() => {
+            if (result) closeResult(result.id);
+            dismiss(shown.map(keyOf));
+          }}
+          label="Dismiss agent updates"
+        />
       </header>
+      {result?.results?.length ? (
+        <ul className="au-list au-results" aria-label="Update results">
+          {result.results.map((r) => (
+            <li key={r.agent} className={`au-item au-${r.outcome}`}>
+              <p className="small">
+                <span aria-hidden="true">{r.outcome === "updated" || r.outcome === "current" ? "✓ " : "! "}</span>
+                {r.message ?? `${AGENT_NAMES[r.agent] ?? r.agent}: ${r.outcome}`}
+                {r.outcome === "updated" && ready(q.data, r.agent, result.finished_at) ? " Ready for work." : ""}
+              </p>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {open(request) ? (
+        <footer className="au-foot">
+          {request?.state === "waiting" ? (
+            <button type="button" className="btn small" disabled={cancel.isPending} onClick={() => cancel.mutate(request.id)}>
+              Cancel
+            </button>
+          ) : (
+            <span className="au-spinner" aria-hidden="true" />
+          )}
+        </footer>
+      ) : null}
+      {shown.length > 0 ? (
       <ul className="au-list">
         {shown.map((u) => (
           <li key={keyOf(u)} className="au-item">
@@ -160,7 +241,11 @@ export function AgentUpdates() {
               <span className="mono small">
                 <span className="muted">v{u.installed}</span> → <strong>v{u.latest}</strong>
               </span>
-              {updateCommand(u) && fresh ? (
+              {u.can_update ? (
+                <button type="button" className="btn small primary" disabled={busy} onClick={() => update([u.agent])}>
+                  {busy && request?.agents.includes(u.agent) ? "Updating…" : "Update"}
+                </button>
+              ) : updateCommand(u) && fresh ? (
                 <button type="button" className="btn small" onClick={() => void copy(u)}>
                   {copied === keyOf(u) ? "Copied" : "Copy command"}
                 </button>
@@ -170,7 +255,7 @@ export function AgentUpdates() {
                 </button>
               ) : null}
             </div>
-            {updateCommand(u) && fresh ? (
+            {u.can_update ? null : updateCommand(u) && fresh ? (
               <>
                 <p className="small muted">
                   Run in a terminal: <code>{updateCommand(u)}</code>
@@ -178,11 +263,6 @@ export function AgentUpdates() {
                 {!npmCommand(u) ? (
                   <p className="small muted">
                     Found: {u.note}. If {u.agent} in your terminal is a different copy, this updates that one.
-                  </p>
-                ) : null}
-                {u.agent === "codex" ? (
-                  <p className="small muted">
-                    After updating, run <code>controlrod doctor</code>. A newer Codex can turn on features Control Rod has not qualified, and Codex is not offered for work until it has.
                   </p>
                 ) : null}
               </>
@@ -194,11 +274,52 @@ export function AgentUpdates() {
           </li>
         ))}
       </ul>
-      <footer className="au-foot">
-        <p className="small muted">
-          Or run <code>controlrod agents update</code> to review and install each one.
-        </p>
-      </footer>
+      ) : null}
+      {updatable.length > 1 ? (
+        <footer className="au-foot">
+          <button type="button" className="btn primary" disabled={busy} onClick={() => update(updatable.map((u) => u.agent))}>
+            Update all
+          </button>
+        </footer>
+      ) : null}
     </section>
   );
+}
+
+const AGENT_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex CLI", agy: "Antigravity CLI", opencode: "OpenCode", grok: "Grok CLI" };
+
+/** Whether an update the person asked for still waits or runs. */
+function open(r: AgentUpdateRequest | undefined): boolean {
+  return r?.state === "waiting" || r?.state === "running";
+}
+
+/**
+ * Whether the daemon's probe of the new build found the agent ready for work: only a report sent
+ * after the update finished speaks for the new build.
+ */
+function ready(report: { reported_at?: string; runtimes: { runtime: string; ready: boolean }[] } | undefined, agent: string, finishedAt?: string): boolean {
+  if (!report?.reported_at || !finishedAt || Date.parse(report.reported_at) <= Date.parse(finishedAt)) return false;
+  return report.runtimes.some((s) => s.runtime === agent && s.ready);
+}
+
+/** The server's plain reason for refusing an update request. */
+function refusalText(e: unknown): string {
+  const m = e instanceof Error ? e.message : "";
+  return m || "The update could not start. Try again.";
+}
+
+function readKey(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeKey(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* a private window keeps it for this page only */
+  }
 }

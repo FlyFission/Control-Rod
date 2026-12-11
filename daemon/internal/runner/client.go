@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -27,6 +28,9 @@ type Client struct {
 
 	mu    sync.Mutex
 	token string
+	// agentUpdates says this daemon runs agent updates the person asks for in the app
+	// (WithAgentUpdates), so the control plane may hold new runs while one waits.
+	agentUpdates bool
 	// tokenFile, when set, is where the token came from. The control plane writes a new token there
 	// each time it starts, so a 401 re-reads it once: a daemon that outlives a control-plane restart
 	// keeps working instead of being refused forever.
@@ -45,6 +49,13 @@ func NewClient(base, token string) *Client {
 // WithTokenFile makes the client re-read its token from path when the control plane refuses it.
 func (c *Client) WithTokenFile(path string) *Client {
 	c.tokenFile = path
+	return c
+}
+
+// WithAgentUpdates says, on every claim, that this daemon runs the agent updates the person asks
+// for in the app.
+func (c *Client) WithAgentUpdates() *Client {
+	c.agentUpdates = true
 	return c
 }
 
@@ -163,6 +174,66 @@ type ClaimRequest struct {
 	AgentUpdates *[]AgentUpdate `json:"agent_updates,omitempty"`
 	// AgentUpdatesUnchecked names, with AgentUpdates, the agents whose check could not finish.
 	AgentUpdatesUnchecked []UncheckedAgent `json:"agent_updates_unchecked,omitempty"`
+	// SupportsAgentUpdate says this daemon runs agent updates the person asks for in the app.
+	SupportsAgentUpdate bool `json:"supports_agent_update,omitempty"`
+}
+
+// ErrAgentUpdatePending is a claim with no job because the person asked for an agent update that
+// waits for this daemon to be between runs. It is also ErrNoWork.
+var ErrAgentUpdatePending = fmt.Errorf("%w: an agent update is waiting", ErrNoWork)
+
+// AgentUpdateHeader is the header on a jobless claim answer that says an agent update waits.
+const AgentUpdateHeader = "X-Controlrod-Agent-Update"
+
+// AgentUpdateTask is an agent update the person asked for: the agents to update, by ID only. The
+// daemon picks each command itself (agentupdate.Update); none travels on the wire.
+type AgentUpdateTask struct {
+	ID     string   `json:"id"`
+	Agents []string `json:"agents"`
+}
+
+// AgentUpdateResult is what updating one agent did (spec Runner.AgentUpdateResult).
+type AgentUpdateResult struct {
+	Agent     string `json:"agent"`
+	Outcome   string `json:"outcome"`
+	Installed string `json:"installed,omitempty"`
+	Message   string `json:"message,omitempty"`
+}
+
+// TakeAgentUpdate takes the waiting agent update, if any. nil, nil when none waits.
+func (c *Client) TakeAgentUpdate(ctx context.Context) (*AgentUpdateTask, error) {
+	const path = "/runner/agent-updates/take"
+	resp, err := c.post(ctx, path, struct{}{}, 30*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNoContent:
+		return nil, nil
+	case resp.StatusCode/100 == 2:
+		var t AgentUpdateTask
+		if err := wire.Decode(resp.Body, "AgentUpdateTask.json", 1<<14, &t); err != nil {
+			return nil, fmt.Errorf("decode %s: %w", path, err)
+		}
+		return &t, nil
+	default:
+		return nil, statusError(path, resp)
+	}
+}
+
+// ReportAgentUpdate sends what an agent update did.
+func (c *Client) ReportAgentUpdate(ctx context.Context, id string, results []AgentUpdateResult) error {
+	path := "/runner/agent-updates/" + url.PathEscape(id) + "/result"
+	resp, err := c.post(ctx, path, map[string]any{"results": results}, 30*time.Second)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return statusError(path, resp)
+	}
+	return nil
 }
 
 // Claim asks for one job, offering only ready runtimes. It returns ErrNoWork on HTTP 204. The
@@ -176,7 +247,7 @@ func (c *Client) ClaimWithUsage(ctx context.Context, runtimes []string, status [
 	if runtimes == nil {
 		runtimes = []string{}
 	}
-	req := ClaimRequest{ClaimProtocol: ClaimProtocol, SupportsCheckouts: checkoutCustodySupported(), SupportsReasoningEffort: true, Runtimes: runtimes, RuntimeStatus: status, RunCeilingSeconds: int((runCeiling + time.Second - 1) / time.Second), SubscriptionReport: report, UsageLimits: usage}
+	req := ClaimRequest{ClaimProtocol: ClaimProtocol, SupportsCheckouts: checkoutCustodySupported(), SupportsReasoningEffort: true, Runtimes: runtimes, RuntimeStatus: status, RunCeilingSeconds: int((runCeiling + time.Second - 1) / time.Second), SubscriptionReport: report, UsageLimits: usage, SupportsAgentUpdate: c.agentUpdates}
 	if len(updates) > 0 {
 		list := append([]AgentUpdate{}, updates[0].List...)
 		req.AgentUpdates = &list
@@ -189,6 +260,9 @@ func (c *Client) ClaimWithUsage(ctx context.Context, runtimes []string, status [
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusNoContent:
+		if c.agentUpdates && resp.Header.Get(AgentUpdateHeader) == "pending" {
+			return nil, ErrAgentUpdatePending
+		}
 		return nil, ErrNoWork
 	case http.StatusOK, http.StatusCreated:
 		const limit = 150 << 20

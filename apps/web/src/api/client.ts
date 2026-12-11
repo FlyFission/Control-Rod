@@ -25,6 +25,7 @@ import type { GithubIssue, GithubRepoList, WhereWorkLands, PutOnGithubRequest, P
   RunOutputPreview,
   RuntimeStatus,
   AgentUpdate,
+  AgentUpdateRequest,
   SubscriptionView,
   AgentSetupView,
   AgentSetupRequest,
@@ -375,7 +376,10 @@ export const api = {
   officeFigures: (presenting: boolean) => call<OfficeFloor>("GET", presenting ? "/office/figures?presenting=true" : "/office/figures"),
   inbox: (since?: number) => call<InboxView>("GET", since === undefined ? "/inbox" : `/inbox?since=${since}`),
   runtimes: () =>
-    call<{ reported_at?: string; runtimes: RuntimeStatus[]; pins: RuntimePin[]; agent_updates?: AgentUpdate[] }>("GET", "/runtimes"),
+    call<{ reported_at?: string; runtimes: RuntimeStatus[]; pins: RuntimePin[]; agent_updates?: AgentUpdate[]; agent_update_request?: AgentUpdateRequest }>("GET", "/runtimes"),
+  /** Update agents now: names agents only; the daemon picks each command and runs it between runs. */
+  requestAgentUpdate: (agents: string[]) => call<AgentUpdateRequest>("POST", "/runtimes/agent-updates", { agents }),
+  cancelAgentUpdate: (id: string) => call<void>("DELETE", `/runtimes/agent-updates/${enc(id)}`),
   updateNotice: () => call<UpdateNoticeStatus | null>("GET", "/update-notice"),
   checkUpdateNotice: () => call<UpdateNoticeStatus | null>("POST", "/update-notice/check"),
   subscriptions: () => call<SubscriptionView>("GET", "/subscriptions"),

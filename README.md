@@ -195,7 +195,7 @@ After that:
 | `controlrod start` | starts it in the background and opens the app; `--foreground` keeps it in the terminal, `--no-open` skips the browser |
 | `controlrod stop` / `restart` / `status` / `logs -f` / `open` | what they say; `stop` lets running work finish first |
 | `controlrod update` | gets the latest version, rebuilds, and restarts it; goes back to your version if anything fails |
-| `controlrod agents update` | updates Claude Code, Codex and the other agent CLIs, asking before each |
+| `controlrod agents update` | updates Claude Code, Codex and the other agent CLIs, asking before each (the app's **Update** button does the same) |
 | `controlrod doctor` | lists anything missing on this machine; `--strict` also exits 1 when agent runs cannot start yet |
 | `controlrod help` | everything else |
 

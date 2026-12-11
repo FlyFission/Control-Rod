@@ -89,10 +89,15 @@ test.describe("@break double actions", () => {
   test("double clicking Classify starts one intake", async ({ page, stack }) => {
     const before = new Set((await packages(page, stack)).map((p) => p.id));
     const request = `Write the scope of work for a double classify ${Date.now()}`;
-    await addCard(page, request);
+    // Quick add sends the project's lane since #189 (3289bf94), so a card typed here never waits for one. A capture with no lane
+    // (the web source, as an issue brought in from GitHub is) still does, and that is the card Classify is for.
+    const posted = await page.context().request.post(`${stack.url}/captures`, { data: { text: request }, headers: { origin: stack.url } });
+    expect(posted.status(), await posted.text()).toBe(201);
+    await page.reload();
     const cap = captureCard(page, request);
     await cap.getByLabel("Data lane").selectOption("internal");
-    await cap.getByRole("button", { name: "Classify" }).dblclick();
+    // exact: the capture's title is a button named by the request text, which here contains the word "classify".
+    await cap.getByRole("button", { name: "Classify", exact: true }).dblclick();
     await expect.poll(async () => (await packages(page, stack)).filter((p) => !before.has(p.id)).length, { timeout: 60000 }).toBe(2);
     await page.waitForTimeout(3000);
     expect((await packages(page, stack)).filter((p) => !before.has(p.id)).length).toBe(2);
@@ -191,6 +196,9 @@ test.describe("@break outages", () => {
       await expect.poll(() => /role=author/.test(stack.log("daemon")) && stack.log("daemon").includes(survey), { timeout: 30000 }).toBe(true);
       await stack.killDaemon("SIGKILL");
       await openCase(page, stack, survey);
+      // The Runs panel, with the daemon notice and each run's state, sits under the Evidence tab since the card view got tabs
+      // (cd7bb994, "Card view with an Activity tab"); the Activity tab shows only the one run.
+      await page.getByRole("tab", { name: "Evidence" }).click();
       // Soft: a person should learn soon that no daemon is answering, not only after the lease lapses.
       await expect.soft(page.getByText(/daemon (is )?(not|isn't) (running|answering|connected)|no daemon|stopped answering|daemon has not answered/i).first(),
         "within 30 s the case says the daemon is gone").toBeVisible({ timeout: 30000 });
@@ -256,11 +264,15 @@ test.describe("@break sessions and links", () => {
   test("a lost session sends the person to sign in instead of failing silently", async ({ page, journal, stack, context }) => {
     journal.allow(/./);
     await context.clearCookies();
-    await page.getByRole("button", { name: "+ Quick add" }).click();
-    const field = page.getByPlaceholder("What needs doing? Enter adds it");
-    await field.fill(`After the session ended ${Date.now()}`);
-    await field.press("Enter");
     const signInShown = page.getByRole("button", { name: /sign in with passkey/i });
+    // The page may notice the lost session on its own before the person types (a poll or the click's own request), and then the
+    // sign-in screen is already up, which is the promise; otherwise the card's post is what finds out. Either way sign-in shows.
+    await page.getByRole("button", { name: "+ Quick add" }).click().catch(() => undefined);
+    const field = page.getByPlaceholder("What needs doing? Enter adds it");
+    if (await field.or(signInShown).first().waitFor({ timeout: 15000 }).then(() => field.isVisible(), () => false)) {
+      await field.fill(`After the session ended ${Date.now()}`);
+      await field.press("Enter");
+    }
     const explained = page.getByRole("alert").filter({ hasText: /sign in|session/i });
     await expect(signInShown.or(explained).first()).toBeVisible({ timeout: 15000 });
     await journal.step("session-lost", { axe: false });

@@ -97,7 +97,7 @@ for (const look of ["a"]) {
     await expect(page.getByText("Checking what is next")).toHaveCount(0);
     await expect(page.getByText("Needs you: Accept").first()).toBeVisible();
     // The Safety card's only qualified verifier would be its originator: the O6 line is blocked.
-    await expect(page.getByText("Blocked: Needs a second qualified person. Originators cannot verify their own work: ben")).toBeVisible();
+    await expect(page.getByText("Blocked: Needs a qualified reviewer other than ben, who wrote it")).toBeVisible();
     // The capture card asks for its lane; the quick add field is open while the scan runs (slice M4).
     await expect(page.getByText("Needs you: Classify the data lane")).toBeVisible();
     await page.getByRole("button", { name: "+ Quick add" }).click();
@@ -109,12 +109,15 @@ for (const look of ["a"]) {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Accept", exact: true })).toHaveCount(2);
     const moveTo = page.getByRole("button", { name: "Move to, Relief valve sizing" });
+    // Move to waits until the card is pointed at or focused (reading-comfort focus order, #250), so point at the card first.
+    await page.getByRole("article", { name: "Relief valve sizing" }).hover();
     await moveTo.click();
     await page.getByRole("menuitem", { name: /^Unavailable/ }).click();
     await expect(page.getByRole("menuitem", { name: /Accept/ })).toHaveAttribute("aria-disabled", "true");
     expect(await scan(page)).toEqual([]);
     await page.keyboard.press("Escape");
     await expect(moveTo).toBeFocused();
+    await page.getByRole("article", { name: "Controller patch" }).hover();
     await page.getByRole("button", { name: "Move to, Controller patch" }).click();
     await expect(page.getByRole("menuitem", { name: "Stop run" })).toBeVisible();
     expect(await scan(page)).toEqual([]);
@@ -130,6 +133,8 @@ for (const look of ["a"]) {
     expect(await scan(page)).toEqual([]);
     await page.getByRole("button", { name: "Show" }).click();
     await expect(page.getByText(/hidden by this view/)).toHaveCount(0);
+    // View options is a drop-down that closes when the person clicks elsewhere (#309), as the Code chip did; open it again.
+    await page.locator("summary", { hasText: "View options" }).click();
     await page.getByRole("button", { name: "Comfortable" }).click();
     await page.getByLabel("Group by").selectOption("none");
     await page.getByLabel("Color by").selectOption("kind");
@@ -148,12 +153,15 @@ for (const look of ["a"]) {
     await mockBoardApi(page, look);
     await page.goto("/");
     await page.getByRole("button", { name: "Controller patch", exact: true }).click();
-    await page.getByRole("tab", { name: "Runs (1)" }).click();
+    // The drawer is calm now (#195): runs sit in the Agent runs fold under Details.
+    await page.getByRole("button", { name: /^Agent runs/ }).click();
     const panel = page.getByRole("region", { name: "Author agent" });
     await expect(panel.getByRole("log", { name: "Author transcript" })).toBeVisible();
     await expect(panel.getByText("Edit src/controller.ts")).toBeVisible();
     await expect(panel.getByText(/cannot be steered/)).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Stop/ })).toBeVisible();
+    // Two Stops: the drawer's own step (outside the fold) and the run card's "Stop this run" inside it.
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop this run" })).toBeVisible();
     expect(await scan(page)).toEqual([]);
   });
 }
@@ -192,6 +200,9 @@ test("keeps desktop triage and card review on the board", async ({ page }) => {
   const moveTo = page.getByRole("button", { name: "Move to, Relief valve sizing" });
   await moveTo.press("ArrowDown");
   const menu = page.getByRole("menu", { name: "Move to, Relief valve sizing" });
+  // Opening focuses the first item, which is the card's own Edit and run again (#351); one more ArrowDown reaches Unavailable.
+  await expect(menu.getByRole("menuitem", { name: "Edit and run again" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: /^Unavailable/ })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(menu.getByRole("menuitem", { name: /Accept/ })).toHaveAttribute("aria-disabled", "true");
@@ -283,7 +294,17 @@ test("switches directly between active attempts and keeps finished history addre
   expect(runReads).toBe(1);
   expect(packageReads).toBe(readsBeforeOpening);
   await expect(list.getByRole("link", { name: /R-second/ })).toHaveAttribute("href", "/packages/WP-3#run-R-second");
+  // A run link opens its card in the side panel with that run's full log over it (#215, 41bcd456);
+  // from the panel another attempt is one click away. The case page below carries the transcript.
+  const panel = page.getByRole("complementary", { name: "Review WP-3" });
   await list.getByRole("link", { name: /R-first/ }).click();
+  await expect(panel.getByRole("heading", { name: "Author log, round 1" })).toBeVisible();
+  await expect(panel.getByRole("log", { name: "Author log, round 1, full log" })).toBeVisible();
+  await trigger.click();
+  await list.getByRole("link", { name: /R-second/ }).click();
+  await expect(panel.getByRole("heading", { name: "Author log, round 2" })).toBeVisible();
+  rawLogReads = 0;
+  await page.goto("/packages/WP-3#run-R-first");
   await expect(page.getByRole("log", { name: "Author transcript" })).toContainText("Transcript for R-first");
 
   await expect(page.getByRole("button", { name: "Stop this run" })).toBeVisible();
@@ -303,11 +324,15 @@ test("switches directly between active attempts and keeps finished history addre
 
   await trigger.click();
   await list.getByRole("link", { name: /R-second/ }).click();
+  // From the case page too the link opens the run's log in the side panel; the case page itself follows the address.
+  await expect(page.getByRole("complementary", { name: "Review WP-3" }).getByRole("heading", { name: "Author log, round 2" })).toBeVisible();
+  await page.goto("/packages/WP-3#run-R-second");
   await expect(page.getByRole("log", { name: "Author transcript" })).toContainText("Transcript for R-second");
   await expect(page.getByText("Transcript for R-first")).toHaveCount(0);
 
   running = [second];
   currentRevision = 1;
+  rawLogReads = 0; // the side panel's full log read the raw log; the page below promises it is not read until asked
   await page.reload();
   await page.goto("/packages/WP-3#run-R-first");
   await expect(page.getByRole("log", { name: "Author transcript" })).toContainText("Transcript for R-first");

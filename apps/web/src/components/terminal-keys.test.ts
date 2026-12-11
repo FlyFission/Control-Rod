@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IBufferLine, ILink, Terminal } from "@xterm/xterm";
-import { FONT_DEFAULT, FONT_MAX, FONT_MIN, fileLinks, keyHint, nextFontSize, readFontSize, rowCells, viewKey, writeFontSize } from "./terminal-keys.js";
+import { FONT_DEFAULT, FONT_MAX, FONT_MIN, PROGRAM_COPY_MAX, fileLinks, keyHint, programCopyText, nextFontSize, readFontSize, rowCells, viewKey, writeFontSize } from "./terminal-keys.js";
 
 const key = (k: string, mods: Partial<Record<"metaKey" | "ctrlKey" | "altKey" | "shiftKey", boolean>> = {}, type = "keydown") => ({
   type,
@@ -140,5 +140,16 @@ describe("file links", () => {
 
   it("offers nothing on a row with no place", () => {
     expect(linksOn(row("all good")).links).toEqual([]);
+  });
+});
+
+describe("what a program may copy", () => {
+  it("drops escape sequences and other control characters, keeps tabs and line breaks", () => {
+    expect(programCopyText("echo hi\u001b[201~\r\nrm -rf ~\t#\u0007")).toBe("echo hi[201~\nrm -rf ~\t#");
+    expect(programCopyText("\u001b\u0000")).toBeNull();
+  });
+
+  it("copies at most PROGRAM_COPY_MAX characters", () => {
+    expect(programCopyText("x".repeat(PROGRAM_COPY_MAX + 10))!.length).toBe(PROGRAM_COPY_MAX);
   });
 });

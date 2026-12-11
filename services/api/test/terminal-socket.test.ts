@@ -1,0 +1,59 @@
+import { EventEmitter } from "node:events";
+import { describe, expect, it } from "vitest";
+import type { CardTerminals } from "../src/card-terminals.js";
+import { serveTerminalSocket } from "../src/terminal-socket.js";
+
+class FakeSocket extends EventEmitter {
+  OPEN = 1;
+  readyState = 1;
+  closed: { code: number; reason: string } | null = null;
+  send() {}
+  close(code: number, reason: string) {
+    this.closed = { code, reason };
+    this.readyState = 3;
+    this.emit("close");
+  }
+}
+
+function fakeTerminals() {
+  const typed: unknown[] = [];
+  const terminals = {
+    attach: () => () => undefined,
+    input: (_u: string, _id: string, text: unknown) => typed.push(text),
+    resize: () => undefined,
+  } as unknown as CardTerminals;
+  return { terminals, typed };
+}
+
+const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe("the terminal socket after sign-out", () => {
+  it("closes with 4401 and takes no more typing once the person is no longer signed in", async () => {
+    const { terminals, typed } = fakeTerminals();
+    const ws = new FakeSocket();
+    let signedIn = true;
+    serveTerminalSocket(terminals, "ben", "t1", ws as never, async () => signedIn, 10);
+    ws.emit("message", Buffer.from(JSON.stringify({ i: "ls\r" })), false);
+    expect(typed).toEqual(["ls\r"]);
+    await tick(30);
+    expect(ws.closed).toBeNull();
+
+    signedIn = false;
+    await tick(30);
+    expect(ws.closed).toEqual({ code: 4401, reason: "signed-out" });
+    ws.emit("message", Buffer.from(JSON.stringify({ i: "rm -rf ~\r" })), false);
+    expect(typed).toEqual(["ls\r"]);
+  });
+
+  it("stops checking once the socket closes", async () => {
+    const { terminals } = fakeTerminals();
+    const ws = new FakeSocket();
+    let checks = 0;
+    serveTerminalSocket(terminals, "ben", "t1", ws as never, async () => (checks++, true), 5);
+    await tick(25);
+    ws.close(1000, "ended");
+    const seen = checks;
+    await tick(25);
+    expect(checks).toBe(seen);
+  });
+});

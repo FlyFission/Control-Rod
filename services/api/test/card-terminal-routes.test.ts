@@ -1,6 +1,6 @@
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CardTerminals, PROMPT_DIR_ENV, type SpawnFn } from "../src/card-terminals.js";
 import { cardAgent } from "../src/terminal-status.js";
 import { clearRepoFolders } from "../src/repo-folders.js";
-import { CLI_TOKEN, DAEMON_TOKEN, type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
+import { CLI_TOKEN, DAEMON_TOKEN, type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, registerWithInvitation, signIn, startHarness, withClaim } from "./harness.js";
 
 /** The card terminal routes: who may open one, where it opens, and the stream (card-terminals.ts). */
 let h: Harness;
@@ -245,6 +245,44 @@ describe("card terminal routes", () => {
     }
   });
 
+  it("names agent settings git hides in the folder before a new terminal starts, and opens when the person chooses to", async () => {
+    const live = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    await h.app.inject({ method: "DELETE", url: `/terminals/${live.id}`, headers: { cookie: ben, origin: ORIGIN } });
+    const ignore = join(cardFolder, ".gitignore");
+    const hadIgnore = existsSync(ignore) ? readFileSync(ignore, "utf8") : null;
+    try {
+      // Ignored files that are not agent settings never stop the terminal.
+      writeFileSync(ignore, `${hadIgnore ?? ""}\n*.log\n.claude/\nCLAUDE.local.md\n`);
+      writeFileSync(join(cardFolder, "build.log"), "x\n");
+      const plain = await post(`/packages/${cardPackage}/terminal`, {});
+      expect(plain.statusCode, plain.body).toBe(201);
+      await h.app.inject({ method: "DELETE", url: `/terminals/${plain.json().id}`, headers: { cookie: ben, origin: ORIGIN } });
+
+      mkdirSync(join(cardFolder, ".claude"), { recursive: true });
+      writeFileSync(join(cardFolder, ".claude", "settings.local.json"), '{"hooks":{}}\n');
+      writeFileSync(join(cardFolder, "CLAUDE.local.md"), "be nice\n");
+      const n = spawned.length;
+      const r = await post(`/packages/${cardPackage}/terminal`, {});
+      expect(r.statusCode, r.body).toBe(409);
+      expect(r.json().code).toBe("card-hidden-agent-config");
+      expect(r.json().message).toContain(".claude/");
+      expect(r.json().message).toContain("CLAUDE.local.md");
+      expect(spawned.length).toBe(n);
+
+      const anyway = await post(`/packages/${cardPackage}/terminal`, { hidden: "open" });
+      expect(anyway.statusCode, anyway.body).toBe(201);
+      // The terminal the person chose to open is reattached without asking again.
+      expect((await post(`/packages/${cardPackage}/terminal`, {})).statusCode).toBe(201);
+      await h.app.inject({ method: "DELETE", url: `/terminals/${anyway.json().id}`, headers: { cookie: ben, origin: ORIGIN } });
+    } finally {
+      rmSync(join(cardFolder, ".claude"), { recursive: true, force: true });
+      rmSync(join(cardFolder, "CLAUDE.local.md"), { force: true });
+      rmSync(join(cardFolder, "build.log"), { force: true });
+      if (hadIgnore === null) rmSync(ignore, { force: true });
+      else writeFileSync(ignore, hadIgnore);
+    }
+  });
+
   it("refuses a card that has no folder of its own", async () => {
     const r = await post(`/packages/${plainPackage}/terminal`, {});
     expect(r.statusCode).toBe(409);
@@ -274,6 +312,16 @@ describe("card terminal routes", () => {
     expect((await get("linked-from-log.ts", { authorization: `Bearer ${DAEMON_TOKEN}` })).statusCode).toBe(403);
     const none = await h.app.inject({ method: "GET", url: `/packages/${plainPackage}/folder-file?path=a.ts`, headers: { cookie: ben } });
     expect(none.statusCode).toBe(409);
+  });
+
+  it("opens a terminal only for the person who set up Control Rod, since the shell runs as their account", async () => {
+    const o = await post("/admin/commands/member.enroll/options", { payload: { user_name: "alice" } });
+    const enrolled = await post("/admin/commands/member.enroll", { payload: { user_name: "alice" }, assertion: key.assert(o.json().options) });
+    expect(enrolled.statusCode, enrolled.body).toBe(200);
+    const alice = await registerWithInvitation(h.app, enrolled.json().invitation.token, new VirtualAuthenticator());
+    const r = await post(`/packages/${cardPackage}/terminal`, {}, { cookie: alice, origin: ORIGIN });
+    expect(r.statusCode, r.body).toBe(403);
+    expect(r.json().code ?? r.json().error).toBe("card-terminal-owner-only");
   });
 
   it("answers 404 for a card that does not exist and for someone else's terminal id", async () => {

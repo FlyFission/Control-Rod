@@ -540,3 +540,43 @@ func TestGitBaselineReadsTheBoundCommit(t *testing.T) {
 		t.Fatal("no bound commit gave a baseline")
 	}
 }
+
+// A clean monorepo installs: a manifest below the top level is looked up in the bound commit,
+// not counted as changed because the top-level listing does not hold it.
+func TestSetupInputChangesComparesNestedManifests(t *testing.T) {
+	hostGitTestEnv(t)
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main")
+	writeSetupFile(t, dir, "package.json", "{}\n")
+	writeSetupFile(t, dir, "packages/app/package.json", "{\"name\":\"app\"}\n")
+	git("add", ".")
+	git("commit", "-q", "-m", "init")
+	head := git("rev-parse", "HEAD")
+	cv, err := gitBaseline(dir, head)()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed := setupInputChanges(dir, cv, []string{"package.json"}); len(changed) != 0 {
+		t.Fatalf("a clean monorepo reported changes: %v", changed)
+	}
+	cv, err = gitBaseline(dir, head)()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeSetupFile(t, dir, "packages/app/package.json", "{\"name\":\"app\",\"scripts\":{\"preinstall\":\"x\"}}\n")
+	writeSetupFile(t, dir, "packages/new/package.json", "{}\n")
+	changed := setupInputChanges(dir, cv, []string{"package.json"})
+	if strings.Join(changed, ",") != "packages/app/package.json,packages/new/package.json" {
+		t.Fatalf("changed %v", changed)
+	}
+}

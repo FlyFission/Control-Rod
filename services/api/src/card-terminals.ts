@@ -15,13 +15,15 @@
 //   runaway command cannot grow memory without end;
 // - one terminal per card and person, reused while it runs;
 // - ending: closing a terminal ends everything its shell started (the helper kills the whole session).
-import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { execFile, spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import type { Db } from "./db/index.js";
+import { checkInstructionPaths } from "./instruction-firewall.js";
 import { requireOwnPackage } from "./person-verification.js";
 import { Refusal } from "./refusal.js";
 import { resolveWithoutSymlinks } from "./repo-paths.js";
@@ -264,6 +266,54 @@ export async function requireGitLink(db: Db, packageId: string, folder: string):
   if (gitDir && !gitLinkIntact(folder, gitDir)) {
     throw new Refusal(409, "card-git-changed", "This card's folder no longer leads to its own Git history (its .git entry was changed), so the terminal will not open there.");
   }
+}
+
+/**
+ * The environment for git run by Control Rod in a card folder: the person's own, with git's
+ * GIT_DIR-style settings dropped, no system config, no optional locks and no password prompt.
+ */
+export function cardGitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean = Object.fromEntries(Object.entries(env).filter(([k]) => !/^GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|CONFIG.*)$/.test(k)));
+  return { ...clean, GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
+}
+
+const HIDDEN_SHOWN = 8;
+
+/**
+ * Agent settings, hooks and instruction files in the card folder that git ignores (for example
+ * `.claude/settings.local.json` or `CLAUDE.local.md`). An ignored file is never in the card's changes, so
+ * nobody reviewed it, yet an agent the person starts in the card's terminal loads it. Git runs through
+ * the Git folder bound at capture, as `gitStatus` does. Null when the list could not be read.
+ */
+export async function hiddenAgentConfig(folder: string, gitDir: string, env: NodeJS.ProcessEnv = process.env): Promise<string[] | null> {
+  try {
+    const { stdout } = await promisify(execFile)(
+      "git",
+      ["--git-dir", gitDir, "--work-tree", folder, "--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
+      { cwd: folder, timeout: 5000, maxBuffer: 4 * 1024 * 1024, env: cardGitEnv(env) },
+    );
+    const paths = stdout.split("\0").filter(Boolean);
+    return checkInstructionPaths(paths).holdings.map((h) => h.path);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Refuses to start a terminal in a card folder that holds agent settings git ignores, until the person
+ * has seen their names and chosen to open it anyway (`anyway`).
+ */
+export async function requireNoHiddenAgentConfig(db: Db, packageId: string, folder: string, anyway: boolean): Promise<void> {
+  if (anyway) return;
+  const gitDir = await boundGitDir(db, packageId);
+  if (!gitDir) return;
+  const hidden = await hiddenAgentConfig(folder, gitDir);
+  if (hidden === null) {
+    throw new Refusal(409, "card-hidden-agent-config", "Control Rod could not list the files git ignores in this card's folder, so it cannot say whether agent settings are hidden there.");
+  }
+  if (!hidden.length) return;
+  const named = hidden.slice(0, HIDDEN_SHOWN).join(", ") + (hidden.length > HIDDEN_SHOWN ? ` and ${hidden.length - HIDDEN_SHOWN} more` : "");
+  throw new Refusal(409, "card-hidden-agent-config", `This card's folder has agent settings that git ignores, so they were never in the card's changes: ${named}. An agent you start in this terminal would load them.`);
 }
 
 export class CardTerminals {

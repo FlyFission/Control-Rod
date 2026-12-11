@@ -40,7 +40,7 @@ import {
 } from "./auth.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
-import { CardTerminals, cardFolder, repoKey, repoShellFolder, requireGitLink, shellEnv, terminalSize, worktreeGitDir } from "./card-terminals.js";
+import { CardTerminals, cardFolder, repoKey, repoShellFolder, requireGitLink, requireNoHiddenAgentConfig, shellEnv, terminalSize, worktreeGitDir } from "./card-terminals.js";
 import websocket from "@fastify/websocket";
 import { serveTerminalSocket, socketOptions } from "./terminal-socket.js";
 import { terminalStatus } from "./terminal-status.js";
@@ -82,7 +82,7 @@ import { defaultPolicyOf, policySummary } from "./signing-policy.js";
 import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
 import { governanceMatrixView, governanceOntologyView, governanceOversightView, packageAibomView } from "./governance.js";
-import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, callerFor, needsBootstrap, runAdmin } from "./admin.js";
+import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, authorizeInstallSetting, callerFor, needsBootstrap, runAdmin } from "./admin.js";
 import { DEFAULT_HARDWARE_FORMATS, currentPolicySet, currentQualification } from "./tenancy.js";
 import { registerTerminalSigning } from "./terminal-signing.js";
 import { Refusal } from "./refusal.js";
@@ -1219,12 +1219,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return usageLimitsHistory(db, req.query);
   });
   app.post<{ Params: { id: string }; Body: { auto_resume_at_reset?: boolean; resets_at?: string } }>("/usage/limits/providers/:id/pause", async (req) => {
-    await callerFor(db, await person(req));
-    return pauseUsageProvider(db, req.params.id, req.body);
+    const caller = await callerFor(db, await person(req));
+    return pauseUsageProvider(db, req.params.id, req.body, (c) => authorizeInstallSetting(c, caller));
   });
   app.delete<{ Params: { id: string } }>("/usage/limits/providers/:id/pause", async (req) => {
-    await callerFor(db, await person(req));
-    return unpauseUsageProvider(db, req.params.id);
+    const caller = await callerFor(db, await person(req));
+    return unpauseUsageProvider(db, req.params.id, (c) => authorizeInstallSetting(c, caller));
   });
   app.get("/control-room/summary", async (req) => {
     const user = await person(req);
@@ -1264,11 +1264,22 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // Only a signed-in browser session opens one: these routes are not command-line routes, and the
   // daemon's token is refused by person(). Every terminal belongs to the person who opened it.
   app.addHook("onClose", async () => terminals.closeAll());
-  app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown; prompt?: unknown } | undefined }>("/packages/:id/terminal", async (req, reply) => {
+  // A shell runs as the account Control Rod runs under, so only the person who set Control Rod up on
+  // this machine (the terminal owner, as for terminal sign-in) opens one. Another member would
+  // otherwise get that account's files, keys and sign-ins.
+  const requireTerminalOwner = async (user: string) => {
+    if ((await terminalOwner(db)) !== user) throw new Refusal(403, "card-terminal-owner-only", "Only the person who set up Control Rod on this computer can open a terminal, because it runs as their account.");
+  };
+  app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown; prompt?: unknown; hidden?: unknown } | undefined }>("/packages/:id/terminal", async (req, reply) => {
     const user = await person(req);
     const caller = await callerFor(db, user);
+    await requireTerminalOwner(user);
     const folder = await cardFolder(db, caller.orgId, req.params.id);
     await requireGitLink(db, req.params.id, folder);
+    // A terminal already running there is only reattached; a new one waits until the person has seen
+    // any agent settings git hides in the folder ("open" is their Open anyway).
+    const live = terminals.find(user, req.params.id);
+    if (!(live?.running && live.folder === folder)) await requireNoHiddenAgentConfig(db, req.params.id, folder, req.body?.hidden === "open");
     const size = terminalSize(req.body?.cols, req.body?.rows, { cols: 80, rows: 24 });
     // The person's choice of the card prompt, from the terminal's menu: "off" turns it off for this terminal.
     // Anything else (or nothing) leaves it as the server has it. (These terminal routes are not in spec/.)
@@ -1305,6 +1316,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const listedRepos = async (orgId: string) => (await listLocalRepos(db, orgId)).map((r) => r.path);
   app.post<{ Body: { path?: unknown; cols?: unknown; rows?: unknown; prompt?: unknown } | undefined }>("/repos/terminal", async (req, reply) => {
     const user = await person(req);
+    await requireTerminalOwner(user);
     const caller = await callerFor(db, user);
     const folder = repoShellFolder(await listedRepos(caller.orgId), req.body?.path);
     const size = terminalSize(req.body?.cols, req.body?.rows, { cols: 80, rows: 24 });
@@ -1373,7 +1385,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
           socketUsers.set(req, user);
         },
       },
-      (socket, req) => serveTerminalSocket(terminals, socketUsers.get(req)!, req.params.id, socket),
+      (socket, req) => {
+        const user = socketUsers.get(req)!;
+        // The same test as every request: the session still exists, the member is active, the passkey is not revoked.
+        const stillSignedIn = async () => (await sessionUser(db, req)) === user;
+        serveTerminalSocket(terminals, user, req.params.id, socket, stillSignedIn);
+      },
     );
   });
 

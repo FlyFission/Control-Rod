@@ -7,7 +7,7 @@ import { pendingConfirmation } from "./preparation/subjects.js";
 import { currentQualification } from "./tenancy.js";
 import { runSubject, scramAttention, scramHolding, scramOfHold } from "./scram.js";
 import { budgetOfHold } from "./budgets.js";
-import { currentPackage, office, packageActions, subjectOf } from "./work.js";
+import { currentPackage, instructionFilesOf, office, packageActions, subjectOf } from "./work.js";
 import type { PackageRow, WorkConfig } from "./work-types.js";
 
 /**
@@ -170,8 +170,9 @@ export async function inbox(db: Db, cfg: WorkConfig, user: string, since?: numbe
     const wanted = DECISIONS[it.kind] ?? [];
     const actions = (await packageActions(db, cfg, user, it.package_id)).filter((a: Json) => wanted.includes(a.command));
     const allowed = actions.filter((a: Json) => a.allowed).map((a: Json) => a.command);
+    const instructionFiles = it.kind === "accept" && s.author?.status === "succeeded" ? await instructionFilesOf(db, s.author.id) : [];
     const binds = bindingSentence(it.kind, { ...body, id: pkg.id }, pkg.revision, s.outputs.length, s.verification, s.digest,
-      { preparation: Boolean(s.preparation), criterionResults: Boolean(s.criterionResults) });
+      { preparation: Boolean(s.preparation), criterionResults: Boolean(s.criterionResults), instructionFiles });
     const base = { ...it, risk, binds, subject_digest: { algorithm: "sha256", value: s.digest }, href: { to: "/packages/$id", id: it.package_id, hash: "decide" } };
     // A failed or stopped run (or a dispute with no verification yet) can also be settled by requeueing
     // it, which any member may do, except while SCRAM holds the work.

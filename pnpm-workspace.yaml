@@ -12,6 +12,8 @@ overrides:
   # cross-spawn before 7.1.1, and a cache-key bypass in minimatch 11.0.6 to 11.0.9. Same major.
   'cross-spawn@>=7.0.0 <7.1.1': ^7.1.1
   'minimatch@>=11.0.6 <11.0.10': ^11.0.10
+  # KaTeX before 0.18.2 has a published advisory; mermaid and the math plugins pin older ones.
+  'katex@<0.18.2': 0.19.1
 
 # pnpm 10 skips dependency install scripts unless they are listed here. The bundled PostgreSQL's
 # platform packages need theirs: it creates the shared-library symlinks the database binaries load.

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Db } from "./db/index.js";
+import { touchedFiles } from "./change-files.js";
 import { requireOwnPackage } from "./person-verification.js";
 import { Refusal } from "./refusal.js";
 
@@ -869,195 +870,8 @@ export function evaluateLiveMatrix(
   };
 }
 
-/* ---- Standing Instruction & Memory Firewall (CR-MEM-01) ---- */
-
-/**
- * Exact basenames (case-insensitive) treated as standing agent instructions or
- * MCP definitions, maintaining parity with `daemon/internal/runner/checker.go`.
- */
-const STANDING_INSTRUCTION_FILES: ReadonlySet<string> = new Set([
-  "claude.md",
-  "claude.local.md",
-  "agents.md",
-  "agents.override.md",
-  "gemini.md",
-  ".cursorrules",
-  ".windsurfrules",
-  ".clinerules",
-  "copilot-instructions.md",
-]);
-
-const MCP_CONFIG_FILES: ReadonlySet<string> = new Set([
-  ".mcp.json",
-  "mcp.json",
-]);
-
-/**
- * Exact directory segments (case-insensitive) loaded by agent runtimes as
- * standing rules, skills, settings, or hooks (parity with `checker.go`).
- */
-const AGENT_CONFIG_DIRS: ReadonlySet<string> = new Set([
-  ".claude",
-  ".codex",
-  ".agents",
-  ".agent",
-  "_agents",
-  "_agent",
-  ".grok",
-  ".opencode",
-  ".cursor",
-  ".windsurf",
-  ".clinerules",
-]);
-
-export type InstructionFindingCategory =
-  | "standing-instruction"
-  | "agent-config-dir"
-  | "mcp-config"
-  | "hooks"
-  | "ci-workflow";
-
-export interface InstructionFirewallFinding {
-  controlId: "CR-MEM-01";
-  path: string;
-  normalizedPath: string;
-  matchedRule: string;
-  category: InstructionFindingCategory;
-  action: "hold";
-  reason: string;
-}
-
-export interface InstructionFirewallReport {
-  controlId: "CR-MEM-01";
-  checkedCount: number;
-  held: boolean;
-  holdings: InstructionFirewallFinding[];
-  allowedPaths: string[];
-}
-
-function normalizeFirewallPath(raw: string): string {
-  const slash = raw.trim().replaceAll("\\", "/").replace(/\/+/g, "/");
-  return slash.replace(/^(?:\.\/|\/)+/, "").replace(/\/+$/, "");
-}
-
-function matchInstructionPath(rawPath: string): InstructionFirewallFinding | null {
-  const normalizedPath = normalizeFirewallPath(rawPath);
-  if (!normalizedPath) return null;
-
-  const segments = normalizedPath.split("/").filter(Boolean);
-  const lowerSegments = segments.map((s) => s.toLowerCase());
-  const basename = lowerSegments[lowerSegments.length - 1] ?? "";
-
-  // 1. GitHub Actions workflows & GitHub Copilot instruction directories
-  if (lowerSegments.length >= 2 && lowerSegments[0] === ".github" && lowerSegments[1] === "workflows") {
-    return {
-      controlId: "CR-MEM-01",
-      path: rawPath,
-      normalizedPath,
-      matchedRule: ".github/workflows/",
-      category: "ci-workflow",
-      action: "hold",
-      reason: "Modifies CI workflow automation under .github/workflows/, requiring explicit human review (CR-MEM-01).",
-    };
-  }
-  if (lowerSegments.length >= 2 && lowerSegments[0] === ".github" && lowerSegments[1] === "instructions") {
-    return {
-      controlId: "CR-MEM-01",
-      path: rawPath,
-      normalizedPath,
-      matchedRule: ".github/instructions/",
-      category: "standing-instruction",
-      action: "hold",
-      reason: "Modifies standing repository agent instructions under .github/instructions/ (CR-MEM-01).",
-    };
-  }
-
-  // 2. MCP configuration files
-  if (MCP_CONFIG_FILES.has(basename)) {
-    return {
-      controlId: "CR-MEM-01",
-      path: rawPath,
-      normalizedPath,
-      matchedRule: basename,
-      category: "mcp-config",
-      action: "hold",
-      reason: `Modifies MCP server configuration file (${basename}), requiring explicit human approval (CR-MEM-01).`,
-    };
-  }
-
-  // 3. Standing instruction files (CLAUDE.md, AGENTS.md, GEMINI.md, etc.)
-  if (STANDING_INSTRUCTION_FILES.has(basename)) {
-    return {
-      controlId: "CR-MEM-01",
-      path: rawPath,
-      normalizedPath,
-      matchedRule: basename,
-      category: "standing-instruction",
-      action: "hold",
-      reason: `Modifies standing agent instruction file (${basename}), requiring explicit human approval (CR-MEM-01).`,
-    };
-  }
-
-  // 4. Agent config/skill/rule directories (.claude/, .codex/, .agents/, .agent/, etc.)
-  for (const seg of lowerSegments) {
-    if (AGENT_CONFIG_DIRS.has(seg)) {
-      return {
-        controlId: "CR-MEM-01",
-        path: rawPath,
-        normalizedPath,
-        matchedRule: `${seg}/`,
-        category: "agent-config-dir",
-        action: "hold",
-        reason: `Touches reserved agent configuration or skill directory (${seg}/), requiring explicit human approval (CR-MEM-01).`,
-      };
-    }
-  }
-
-  // 5. Hook directories (parity with checker.go reservedInstructionNames["hooks"])
-  for (const seg of lowerSegments) {
-    if (seg === "hooks") {
-      return {
-        controlId: "CR-MEM-01",
-        path: rawPath,
-        normalizedPath,
-        matchedRule: "hooks/",
-        category: "hooks",
-        action: "hold",
-        reason: "Touches executable hooks directory (hooks/), requiring explicit human approval (CR-MEM-01).",
-      };
-    }
-  }
-
-  return null;
-}
-
-/**
- * TypeScript parity helper for the Standing Instruction & Memory Firewall (CR-MEM-01).
- * Evaluates candidate file paths and returns CR-MEM-01 holdings for any path that alters
- * standing agent instructions, agent config directories, MCP server configs, hooks, or
- * CI workflow definitions.
- */
-export function checkInstructionPaths(paths: readonly string[]): InstructionFirewallReport {
-  const holdings: InstructionFirewallFinding[] = [];
-  const allowedPaths: string[] = [];
-
-  for (const p of paths) {
-    const finding = matchInstructionPath(p);
-    if (finding) {
-      holdings.push(finding);
-    } else {
-      allowedPaths.push(p);
-    }
-  }
-
-  return {
-    controlId: "CR-MEM-01",
-    checkedCount: paths.length,
-    held: holdings.length > 0,
-    holdings,
-    allowedPaths,
-  };
-}
+export { checkInstructionPaths, type InstructionFirewallFinding, type InstructionFirewallReport } from "./instruction-firewall.js";
+import { checkInstructionPaths, type InstructionFirewallReport } from "./instruction-firewall.js";
 
 /* ---- Deterministic Package AIBOM (`controlrod.aibom.v1`) ---- */
 
@@ -1076,6 +890,11 @@ export interface AibomPackageInput {
   createdAt?: string | null;
   updatedAt?: string | null;
   outputs?: readonly { path: string; sha256: string }[];
+  /**
+   * The repository paths the card's change touches (the files in its change patch, or the output names
+   * when it has none): what the standing instruction check reads. Output names alone when not given.
+   */
+  touchedPaths?: readonly string[];
 }
 
 export interface AibomRunInput {
@@ -1307,7 +1126,7 @@ export function buildPackageAibom(
     models,
     runs: sortedRuns,
     outputs: sortedOutputs,
-    standing_instruction_check: checkInstructionPaths(sortedOutputs.map((o) => o.path)),
+    standing_instruction_check: checkInstructionPaths([...(pkg.touchedPaths ?? sortedOutputs.map((o) => o.path))].sort()),
   };
 
   const digestValue = createHash("sha256").update(canonicalJson(payload)).digest("hex");
@@ -1599,8 +1418,9 @@ export async function packageAibomView(db: Db, orgId: string, packageId: string)
         order by round asc, created_at asc, id asc`,
       [pkgRow.id, pkgRow.revision],
     ),
-    db.query<{ name: string; sha256: string }>(
-      `select name, sha256
+    // A patch's bytes too, so the instruction check reads the files the change touches, not the name of its patch.
+    db.query<{ name: string; sha256: string; bytes: Buffer | null }>(
+      `select name, sha256, case when name ~* '\\.(patch|diff)$' then bytes end as bytes
          from outputs
         where package_id = $1 and package_revision = $2
         order by name asc`,
@@ -1693,6 +1513,7 @@ export async function packageAibomView(db: Db, orgId: string, packageId: string)
       createdAt: toIso(pkgRow.created_at),
       updatedAt: toIso(pkgRow.updated_at),
       outputs: outputsRes.rows.map((o) => ({ path: o.name, sha256: o.sha256 })),
+      touchedPaths: touchedFiles(outputsRes.rows),
     },
     aibomRuns,
     {

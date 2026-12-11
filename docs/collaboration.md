@@ -24,7 +24,8 @@ How work moves from an idea to `main`. The rules that cannot bend are in [AGENTS
 - `docs/adr/`.
 - `daemon/internal/runner/`, which starts agents and holds their sandbox.
 - `scripts/`, which sets up, starts and updates Control Rod on a person's machine.
-- `packages/check-action/action.yml`, the check other repositories run in their own CI.
+- `packages/check-action/`, the check other repositories run in their own CI, and `daemon/cmd/controlrod/`, the command that runs it and gives its verdict.
+- The desktop app's main and preload code (`apps/desktop/src/main/`, `apps/desktop/src/preload/`), its macOS entitlements and its packaging config (`apps/desktop/electron-builder.config.mjs`), which decide what the app may do on a person's machine.
 - `services/api/src/auth.ts`, passkey sign-in.
 
 A change there needs a maintainer who did not author it. That includes agent-authored changes: the person who prompted the agent counts as the author. The one exception is [sole-maintainer sign-off](#sole-maintainer-sign-off) below.

@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { type CardTerminalAction, type CardTerminalView, api, explain } from "../api/client.js";
+import { ApiError, type CardTerminalAction, type CardTerminalView, api, explain } from "../api/client.js";
 import { markOf } from "../lib/agentMarks.js";
 import { isVisible } from "../lib/live.js";
 import { AgentMark } from "./AgentMark.js";
@@ -50,6 +50,9 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
   const [state, setState] = useState<"opening" | "live" | "ended" | "failed">("opening");
   const [note, setNote] = useState<string>("");
   const [attempt, setAttempt] = useState(0);
+  // The server named agent settings git hides in the folder: the person may open it anyway, once.
+  const [hiddenAsk, setHiddenAsk] = useState(false);
+  const openAnyway = useRef(false);
   const [size, setSize] = useState<{ cols: number; rows: number } | null>(null);
   const [last, setLast] = useState<{ text: string; at: number } | null>(null);
   const [pinShown, setPinShown] = useState(() => {
@@ -270,7 +273,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
       };
       // Drawn with WebGL where the browser can; xterm's own drawing otherwise (terminal-keys.ts).
       void drawFast(xterm, () => fitRef.current());
-      void allowProgramCopy(xterm);
+      void allowProgramCopy(xterm, (n) => setNote(`A program in this terminal copied ${n} character${n === 1 ? "" : "s"} to your clipboard.`));
       // Each command's exit code and time, jumps between commands, the last output (terminal-marks.ts).
       setLastCmd(null);
       const marks = new CommandMarks(xterm, setLastCmd, Date.now, token("--stuck", "#ff6b6b"));
@@ -313,10 +316,16 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
         // Sent only when measured: a running terminal reopened takes the view's size (the server then
         // sends a snapshot of its screen at that size), and a guess would reflow the shell for nothing.
         const sized = measurable() ? { cols: Math.max(xterm.cols, 2), rows: Math.max(xterm.rows, 2) } : {};
+        const anyway = openAnyway.current;
+        openAnyway.current = false;
         const how = { ...sized, prompt: readPrompt() ? ("on" as const) : ("off" as const) };
-        opened = repo === undefined ? await api.openTerminal(packageId, how) : await api.openRepoTerminal(repo, how);
+        opened = repo === undefined
+          ? await api.openTerminal(packageId, { ...how, ...(anyway ? { hidden: "open" as const } : {}) })
+          : await api.openRepoTerminal(repo, how);
+        setHiddenAsk(false);
       } catch (e) {
         if (disposed) return;
+        setHiddenAsk(e instanceof ApiError && e.code === "card-hidden-agent-config");
         setState("failed");
         setNote(explain(e, "The terminal could not open."));
         return;
@@ -517,6 +526,14 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
 
   const runAction = (a: CardTerminalAction) => {
     setMenu(null);
+    // A command whose files the card changed is typed but not run: it runs the agent's version of it
+    // in your own shell, outside the sandbox, so you read what it does first and press Enter yourself.
+    if (a.changed) {
+      typeRef.current(a.command, false);
+      const runs = a.changed.runs ? ` It now runs: ${a.changed.runs}` : "";
+      setNote(`This card changed ${a.changed.files.join(", ")}, which decides what ${a.command} runs.${runs} Read it, then press Enter to run it here.`);
+      return;
+    }
     typeRef.current(a.command);
   };
 
@@ -626,7 +643,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
         {inShell && (
         <span className="ct-actions">
           {primary && (
-            <button type="button" className="btn primary small ct-primary" title={primary.command} onClick={() => runAction(primary)}>
+            <button type="button" className="btn primary small ct-primary" title={primary.changed ? `${primary.command}: this card changed ${primary.changed.files.join(", ")}, so it is typed for you to read, not run` : primary.command} onClick={() => runAction(primary)}>
               {checks.length > 1 ? primary.label : "Run checks"}
             </button>
           )}
@@ -676,6 +693,10 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
           ) : state === "ended" ? (
             <button type="button" className="btn small" onClick={() => setAttempt((n) => n + 1)}>
               Start again
+            </button>
+          ) : state === "failed" && hiddenAsk ? (
+            <button type="button" className="btn small" title="Start the terminal with those files left as they are." onClick={() => { openAnyway.current = true; setAttempt((n) => n + 1); }}>
+              Open anyway
             </button>
           ) : null}
         </span>

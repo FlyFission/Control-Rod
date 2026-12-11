@@ -415,6 +415,8 @@ test("check-action links inclusion proof to PR revision and rejects proof A when
       diffSha256: "a".repeat(64),
     });
     writeFileSync(proofAPath, JSON.stringify(proofA), "utf8");
+    // The key the bundle was sealed with, as a reader who already trusts it would hold it.
+    const keyA = keyDigest(Buffer.from(proofA.seal_evidence.public_key, "base64url"));
 
     // Revision B check with proof A supplied -> must detect mismatch and fail enforcement.
     writeFileSync(modeFile, "pass-diff-b", "utf8");
@@ -461,6 +463,7 @@ test("check-action links inclusion proof to PR revision and rejects proof A when
       PR_HEAD_SHA: "1111111111111111111111111111111111111111",
       PACKAGE_ID: "PR #1",
       INCLUSION_PROOF: proofAPath,
+      TRUSTED_KEY: `mem_owner=${keyA}`,
       CONTROLROD_VERIFY_JS: VERIFY_DIST,
       CONTROLROD_RECEIPT_JS: RECEIPT_DIST,
     });
@@ -484,10 +487,46 @@ test("check-action links inclusion proof to PR revision and rejects proof A when
       PR_HEAD_SHA: "1111111111111111111111111111111111111111",
       PACKAGE_ID: "PR #1",
       INCLUSION_PROOF: proofNoHeadPath,
+      TRUSTED_KEY: keyDigest(Buffer.from(JSON.parse(readFileSync(proofNoHeadPath, "utf8")).seal_evidence.public_key, "base64url")),
       CONTROLROD_VERIFY_JS: VERIFY_DIST,
     });
     assert.equal(rN.code, 0, rN.stderr);
     assert.equal(parseOutputs(outN)["proof-verified"], "true-not-head-bound");
+
+    // With no trusted key, a bundle that holds together is never reported as true: anyone can seal
+    // one with a key of their own, so the output says the key was not checked.
+    const outU = join(dir, "outU");
+    writeFileSync(outU, "", "utf8");
+    const rU = runBash(runStep.run, {
+      ...baseRunEnv(controlrodBin, dir, outU, join(dir, "sumU")),
+      PACKAGE_REVISION: "1",
+      PR_HEAD_SHA: "1111111111111111111111111111111111111111",
+      PACKAGE_ID: "PR #1",
+      INCLUSION_PROOF: proofAPath,
+      CONTROLROD_VERIFY_JS: VERIFY_DIST,
+    });
+    assert.equal(rU.code, 0, rU.stderr);
+    const outsU = parseOutputs(outU);
+    assert.equal(outsU["proof-verified"], "key-not-checked");
+    assert.ok(readFileSync(outsU.receipt, "utf8").includes("Seal key not checked"));
+    const outUN = join(dir, "outUN");
+    writeFileSync(outUN, "", "utf8");
+    runBash(runStep.run, { ...baseRunEnv(controlrodBin, dir, outUN, join(dir, "sumUN")), PACKAGE_REVISION: "1", PACKAGE_ID: "PR #1", INCLUSION_PROOF: proofNoHeadPath, CONTROLROD_VERIFY_JS: VERIFY_DIST });
+    assert.equal(parseOutputs(outUN)["proof-verified"], "key-not-checked-not-head-bound");
+
+    // A trusted key that is not the seal's key fails the proof, and the step.
+    const outW = join(dir, "outW");
+    writeFileSync(outW, "", "utf8");
+    runBash(runStep.run, {
+      ...baseRunEnv(controlrodBin, dir, outW, join(dir, "sumW")),
+      PACKAGE_REVISION: "1",
+      PR_HEAD_SHA: "1111111111111111111111111111111111111111",
+      PACKAGE_ID: "PR #1",
+      INCLUSION_PROOF: proofAPath,
+      TRUSTED_KEY: `${"0".repeat(64)}, ${"1".repeat(64)}`,
+      CONTROLROD_VERIFY_JS: VERIFY_DIST,
+    });
+    assert.equal(parseOutputs(outW)["proof-verified"], "false");
 
     const cA = runBash(commentStep.run, {
       PATH: `${fakeBinDir}:${process.env.PATH}`,
@@ -669,6 +708,38 @@ test("check-action diffs from merge-base when base advances after PR branch-off"
     const diffText = readFileSync(join(dirname(outs["verdict-file"]), "computed.diff"), "utf8");
     assert.ok(diffText.includes("+pr-change"), diffText);
     assert.ok(!diffText.includes("main-only.txt"), "main-only file must not appear as deleted in PR diff");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("check-action refuses criteria from the base when there is no base the branch did not write", () => {
+  const { byId } = loadActionSteps();
+  const runStep = byId.get("run");
+  const dir = mkdtempSync(join(tmpdir(), "check-action-nobase-"));
+  try {
+    const modeFile = join(dir, "mode");
+    const controlrodBin = join(dir, "controlrod");
+    const argsLog = join(dir, "args.log");
+    makeFakeControlrod(controlrodBin, modeFile, argsLog);
+    writeFileSync(modeFile, "pass", "utf8");
+    const out = join(dir, "out");
+    writeFileSync(out, "", "utf8");
+    // A push build: no pull request base and no base-ref, criteria read "from the base".
+    const r = runBash(runStep.run, { ...baseRunEnv(controlrodBin, dir, out, join(dir, "sum")), CRITERIA_FILE: "criteria.md", PR_BASE_SHA: "", BASE_REF: "" });
+    assert.equal(r.code, 0, r.stderr);
+    const outs = parseOutputs(out);
+    assert.equal(outs.outcome, "error");
+    assert.equal(outs["exit-code"], "2");
+    assert.match(readFileSync(outs["verdict-file"], "utf8"), /criteria-from-base needs a pull request base/);
+    assert.throws(() => readFileSync(argsLog, "utf8"), "the checker never ran");
+
+    // With a base-ref it runs, reading the criteria from that ref.
+    writeFileSync(out, "", "utf8");
+    const ok = runBash(runStep.run, { ...baseRunEnv(controlrodBin, dir, out, join(dir, "sum")), CRITERIA_FILE: "criteria.md", BASE_REF: "main" });
+    assert.equal(ok.code, 0, ok.stderr);
+    assert.equal(parseOutputs(out).outcome, "pass");
+    assert.ok(readFileSync(argsLog, "utf8").split("\n").includes("--criteria-ref"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Refusal } from "./refusal.js";
 import { repoFolders, type RepoFolder } from "./repo-folders.js";
@@ -88,17 +88,42 @@ export async function cloneGithubRepo(body: unknown, deps: CloneDeps = {}): Prom
     // Large repositories take a while; the board says so while this runs.
     await gh(["repo", "clone", o, d], { timeout: 10 * 60_000, ceilingDir: r, host: "github.com" });
   });
+  // One copy per destination at a time. The clone goes into a folder of its own beside the
+  // destination and is moved into place only when it is complete and the name is still free, so a
+  // failure only ever removes that folder and never someone else's.
+  return onePerDestination(dir, async () => {
+    if (existsSync(dir)) return cloneGithubRepo(body, deps);
+    const staging = mkdtempSync(join(root, `.controlrod-clone-${name}-`));
+    const into = join(staging, name);
+    try {
+      try {
+        await clone(wanted, into, root);
+      } catch (e) {
+        throw new Refusal(409, "clone-failed", `Could not get ${wanted} onto this computer. ${cloneProblem(e)}`);
+      }
+      if (parseGithubOwnerRepoFromUrl(await origin(into, root)) !== wanted.toLowerCase()) {
+        throw new Refusal(409, "repo-identity-mismatch", `The copy of ${wanted} does not point to ${wanted}, so it was not kept.`);
+      }
+      if (existsSync(dir)) throw new Refusal(409, "workspace-exists", `${target.typed} got a folder named ${name} while ${wanted} was being copied. Pick ${wanted} again.`);
+      renameSync(into, dir);
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
+    return { path: dir, folder: target.typed, name };
+  });
+}
+
+const busy = new Map<string, Promise<unknown>>();
+/** Runs one copy per destination folder at a time in this server; a second asks after the first. */
+async function onePerDestination<T>(dir: string, work: () => Promise<T>): Promise<T> {
+  const before = busy.get(dir) ?? Promise.resolve();
+  const run = before.catch(() => undefined).then(work);
+  busy.set(dir, run);
   try {
-    await clone(wanted, dir, root);
-  } catch (e) {
-    // A half-made clone would be listed as a broken repository; it holds nothing of the person's.
-    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
-    throw new Refusal(409, "clone-failed", `Could not get ${wanted} onto this computer. ${cloneProblem(e)}`);
+    return await run;
+  } finally {
+    if (busy.get(dir) === run) busy.delete(dir);
   }
-  if (parseGithubOwnerRepoFromUrl(await origin(dir, root)) !== wanted.toLowerCase()) {
-    throw new Refusal(409, "repo-identity-mismatch", `${dir} does not point to ${wanted} after cloning.`);
-  }
-  return { path: dir, folder: target.typed, name };
 }
 
 /** Why a clone failed, with the fix: the same cases as listing (gh missing, signed out, offline), else gh's first line. */

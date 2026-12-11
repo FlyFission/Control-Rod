@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -70,6 +70,22 @@ describe("cloneGithubRepo", () => {
     expect(r.code).toBe("clone-failed");
     expect(r.message).toContain("gh auth login");
     expect(existsSync(join(home, "projects", "widgets"))).toBe(false);
+    expect(readdirSync(join(home, "projects"))).toEqual([]);
+  });
+
+  it("never lets one copy's failure remove another's: copies of one repository take turns", async () => {
+    let calls = 0;
+    const slow = async (o: string, d: string) => {
+      calls += 1;
+      if (calls > 1) throw new Error("must not clone twice");
+      await new Promise((r) => setTimeout(r, 30));
+      fakeRepo(d, `https://github.com/${o}.git`);
+    };
+    const [a, b] = await Promise.all([cloneGithubRepo({ github: "acme/widgets" }, { clone: slow }), cloneGithubRepo({ github: "acme/widgets" }, { clone: slow })]);
+    expect(a.path).toBe(b.path);
+    expect(calls).toBe(1);
+    expect(existsSync(join(a.path, ".git"))).toBe(true);
+    expect(readdirSync(join(home, "projects"))).toEqual(["widgets"]);
   });
 
   it("refuses a clone whose origin is not the repository asked for", async () => {

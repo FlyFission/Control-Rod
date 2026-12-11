@@ -12,14 +12,17 @@ Passkeys work only on `localhost` or over HTTPS, so teammates reach the machine 
 tailscale serve --bg 7300
 ```
 
-It prints the address, for example `https://studio.example.ts.net`. Start Control Rod with that address:
+It prints the address, for example `https://studio.example.ts.net`. Save it as your team address:
 
 ```sh
-CONTROLROD_ORIGIN=https://studio.example.ts.net CONTROLROD_PASSKEYS=on controlrod start
+controlrod team https://studio.example.ts.net
+controlrod restart
 ```
 
-- `CONTROLROD_ORIGIN` is the one address the app accepts writes and passkeys from. Passkeys belong to its host name (set `CONTROLROD_RP_ID` only to use a parent domain instead). Everyone, you included, uses this address from now on.
-- `CONTROLROD_PASSKEYS=on` asks every person for a passkey. On a shared address this is the setting to use: every signature then names one person and one key.
+- Every start uses it from now on: `controlrod start`, `controlrod restart` and the desktop app. Everyone, you included, uses this address.
+- It is the one address the app accepts writes and passkeys from, and passkeys belong to its host name (set `CONTROLROD_RP_ID` only to use a parent domain instead).
+- Passkeys are on for everyone, so every signature names one person and one key.
+- `controlrod team` shows the saved address, and `controlrod team --off` goes back to this machine only. `CONTROLROD_ORIGIN` and `CONTROLROD_PASSKEYS` in the environment, when set, take precedence for that launch.
 - Any HTTPS reverse proxy on the same machine works the same way. Add any extra host name it sends to `CONTROLROD_ALLOWED_HOSTS` (comma-separated).
 
 A passkey you made on `localhost` belongs to `localhost`. Add one for the new address with `controlrod passkey add`, which opens the team address for you.

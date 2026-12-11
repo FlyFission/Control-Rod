@@ -4,6 +4,7 @@ import { api } from "../api/client.js";
 import type { CrEvent } from "../api/types.js";
 import { createEventCoalescer } from "./eventCoalescer.js";
 import { isScramEvent, markScram } from "./scramTiming.js";
+import { openSharedStream } from "./sharedStream.js";
 export const LIVE_GAP_EVENT = "cr:live-gap";
 
 /**
@@ -230,14 +231,15 @@ export function useLiveStatus(): { status: "connecting" | "live" | "unknown"; un
 
 /**
  * Subscribes to the event stream and refreshes whatever the new event touches. Batches bursts
- * so a busy run does not redraw the screen on every log line.
+ * so a busy run does not redraw the screen on every log line. The tabs of one browser share one
+ * stream (lib/sharedStream.ts): the frames arrive here the same way in the tab that holds it and
+ * in the tabs it relays to.
  */
 export function useLiveEvents(enabled: boolean): void {
   const qc = useQueryClient();
   const generation = useSyncExternalStore(subscribeLive, readLive, readLive).generation;
   useEffect(() => {
     if (!enabled || typeof EventSource === "undefined") return;
-    const source = new EventSource(api.streamUrl(lastEventId));
     const pendingKeys = new Map<string, readonly unknown[]>();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stall: ReturnType<typeof setTimeout> | undefined;
@@ -256,7 +258,7 @@ export function useLiveEvents(enabled: boolean): void {
         epoch++;
         markUnknown();
         window.dispatchEvent(new Event(LIVE_GAP_EVENT));
-        source.close();
+        stream.drop();
       }, STALL_MS);
     };
     armStall();
@@ -383,20 +385,28 @@ export function useLiveEvents(enabled: boolean): void {
       window.dispatchEvent(new Event(LIVE_GAP_EVENT));
     };
     const onFrame = (msg: MessageEvent<string>) => alive(msg);
-    source.addEventListener("open", () => alive());
-    source.addEventListener("checkpoint", onFrame as EventListener);
-    source.addEventListener("heartbeat", onFrame as EventListener);
-    source.addEventListener("loss", onLoss as EventListener);
-    source.addEventListener("error", onError);
-    source.addEventListener("message", onMessage);
-    source.addEventListener("event", onMessage as EventListener);
-    source.addEventListener("run-activity", onRunActivity as EventListener);
+    const stream = openSharedStream({
+      url: () => api.streamUrl(lastEventId),
+      cursor: () => lastEventId,
+      // Unknown at this point means Reconnect ran this effect again: ask for a fresh stream.
+      reopen: liveState.status === "unknown",
+      handlers: {
+        open: () => alive(),
+        checkpoint: onFrame,
+        heartbeat: onFrame,
+        loss: onLoss,
+        error: onError,
+        message: onMessage,
+        event: onMessage,
+        "run-activity": onRunActivity,
+      },
+    });
     return () => {
       closed = true;
       activityCoalescer.dispose();
       if (timer !== undefined) clearTimeout(timer);
       if (stall !== undefined) clearTimeout(stall);
-      source.close();
+      stream.close();
     };
   }, [enabled, qc, generation]);
 }

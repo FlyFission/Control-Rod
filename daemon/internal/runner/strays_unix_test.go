@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -30,8 +31,10 @@ func TestExecuteEndsAChildThatLeftTheProcessGroup(t *testing.T) {
 	k := Container{Mode: ContainGroup}
 	unit := UnitName("testns", "run-stray", 1)
 	k.Wrap(cmd, unit)
+	// The sink is called from the output pumps and from the run's end at once, as in the daemon.
+	var mu sync.Mutex
 	var lines []string
-	err := Execute(context.Background(), cmd, func(l string) { lines = append(lines, l) }, ExecHooks{Linger: 200 * time.Millisecond,
+	err := Execute(context.Background(), cmd, func(l string) { mu.Lock(); lines = append(lines, l); mu.Unlock() }, ExecHooks{Linger: 200 * time.Millisecond,
 		Started: func(pid int) (*SpawnReceipt, error) {
 			u, err := k.Locate(pid, unit)
 			if err != nil {

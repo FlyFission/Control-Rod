@@ -22,6 +22,31 @@ const opts = (xs: readonly string[]) => xs.map((x) => ({ value: x, label: x }));
 const ROLES = ["originator", "checker", "approver", "discipline-lead", "engineer-in-responsible-charge"] as const;
 const AUTHORITIES = ["administrator", "lane", "policy"] as const;
 const GRADES = ["safety", "material", "general-service"] as const;
+
+/**
+ * Plain team roles, each a ready qualification for general-service work. They fill the same signed
+ * qualification as the detailed form below; Safety and Material work still needs that form, with its
+ * disciplines and licenses. Order runs from least to most.
+ */
+export const ROLE_PRESETS = {
+  contributor: {
+    label: "Contributor",
+    words: "confirm what a piece of work should do",
+    roles: ["originator"], authorities: [], grades: ["general-service"],
+  },
+  reviewer: {
+    label: "Reviewer",
+    words: "confirm work, send it back, and accept or release it",
+    roles: ["originator", "checker", "approver"], authorities: [], grades: ["general-service"],
+  },
+  administrator: {
+    label: "Administrator",
+    words: "do what a reviewer does, and manage members, policies and data lanes",
+    roles: ["originator", "checker", "approver"], authorities: ["administrator", "policy", "lane"], grades: ["general-service"],
+  },
+} as const satisfies Record<string, { label: string; words: string; roles: readonly (typeof ROLES)[number][]; authorities: readonly (typeof AUTHORITIES)[number][]; grades: readonly (typeof GRADES)[number][] }>;
+type PresetName = keyof typeof ROLE_PRESETS;
+const presetOf = (v: string): (typeof ROLE_PRESETS)[PresetName] | undefined => (Object.hasOwn(ROLE_PRESETS, v) ? ROLE_PRESETS[v as PresetName] : undefined);
 const LANES = ["public", "internal", "proprietary", "client-confidential", "restricted"] as const;
 const MODES = ["general", "software", "capital-projects"] as const;
 const RIGOR = ["administrative", "quick", "standard", "high-consequence"] as const;
@@ -168,7 +193,30 @@ export function QualificationsSection({ view, passkeys = browserPasskeys }: Prop
   const { action, memberName, members, registry } = useSection(view);
   const specs: CommandSpec[] = [
     {
-      name: "qualification.issue", verb: "issue", fields: [
+      name: "qualification.issue", title: "Give a role", verb: "give the role", fields: [
+        { key: "member_id", label: "Member", kind: "select", options: members, required: true },
+        {
+          key: "preset", label: "Role", kind: "select", required: true,
+          options: Object.entries(ROLE_PRESETS).map(([value, p]) => ({ value, label: `${p.label}: ${p.words}` })),
+          hint: "A member with no role can sign in, and every decision on work needs a role. For Safety or Material work, use the detailed form below.",
+        },
+        { key: "reason", label: "Why", kind: "textarea", required: true },
+      ],
+      describe: (v) => {
+        const p = presetOf(str(v, "preset"));
+        if (!p) return null;
+        return `Makes ${memberName(str(v, "member_id"))} a ${p.label}: they ${p.words}, for general-service work. This replaces their qualification, so any disciplines or licenses on it are cleared.`;
+      },
+      payload: (v) => {
+        const p = presetOf(str(v, "preset"));
+        return {
+          member_id: str(v, "member_id"), roles: [...(p?.roles ?? [])], authorities: [...(p?.authorities ?? [])], grades: [...(p?.grades ?? [])],
+          disciplines: [], licenses: [], reason: str(v, "reason"),
+        };
+      },
+    },
+    {
+      name: "qualification.issue", title: "Issue a detailed qualification", verb: "issue", fields: [
         { key: "member_id", label: "Member", kind: "select", options: members, required: true },
         { key: "roles", label: "Signing roles", kind: "checks", options: opts(ROLES) },
         { key: "authorities", label: "Authorities", kind: "checks", options: opts(AUTHORITIES), hint: "Administrator: members, runtimes, sandbox policy. Lane: classify and raise lanes. Policy: policy sets, budgets, autonomy." },

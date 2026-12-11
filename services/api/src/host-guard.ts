@@ -173,3 +173,19 @@ export function permittedOrigins(origins: readonly string[], env: NodeJS.Process
 export function appOrigins(primary: string, env: NodeJS.ProcessEnv): string[] {
   return permittedOrigins([primary, DEV_ORIGIN], env);
 }
+
+/**
+ * The passkey relying party: CONTROLROD_RP_ID when set, else the host of the address the app is served
+ * from. A team address (CONTROLROD_ORIGIN=https://studio.example.ts.net) then needs no second setting,
+ * and a passkey is never registered for "localhost" while people reach the app by another name, which
+ * the browser would refuse.
+ */
+export function relyingPartyId(origin: string, env: NodeJS.ProcessEnv): string {
+  const set = env.CONTROLROD_RP_ID?.trim();
+  if (set) return set;
+  try {
+    return new URL(origin).hostname || "localhost";
+  } catch {
+    return "localhost";
+  }
+}

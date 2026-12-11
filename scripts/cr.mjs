@@ -1053,12 +1053,11 @@ program.command("update").alias("upgrade").description("update to the latest ver
   .option("--no-restart", "do not start it again afterwards")
   .action(async (o) => exit(await updateCommand(o)));
 const card = program.command("card").description("add a card from this terminal, no browser or passkey needed");
-card.command("add").description("add a card, as the board's quick add does")
+card.command("add").description("add a card, as the board's quick add does; inside a git repository it goes to that repository")
   .argument("<text...>", "what needs doing")
   .option("-p, --project <name>", "the project's name or id (needed when there is more than one)")
   .action(async (words, o) => exit(await cardsCommand(async (call, m) => {
-    const { capture, project } = await m.addCard(call, words.join(" "), { project: o.project });
-    console.log(`Added ${capture.id}${project ? ` to ${project.name}` : ""}. Watch it with \`${me} cards\`.`);
+    console.log(await m.addCardHere(call, words.join(" "), { project: o.project, repoTop: m.gitTop(process.cwd()), me }));
   })));
 program.command("cards").description("list cards and where each one is")
   .option("-p, --project <name>", "only this project (name or id)")

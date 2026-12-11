@@ -2702,6 +2702,15 @@ export interface components {
          * @enum {string}
          */
         "ControlRod.Records.AttestationFormat": "none" | "packed" | "tpm" | "fido-u2f" | "android-key" | "android-safetynet" | "apple";
+        /** @description An author seat that moved to the next ready agent because the chosen author could not run (ADR 0024 decision 6). */
+        "ControlRod.Records.AuthorSwitch": {
+            /** @description The author that was chosen (the request's, the workflow's, the column's or the project's pick). */
+            from: string;
+            /** @description The agent that wrote the card instead. */
+            to: string;
+            /** @description Why the chosen author could not run, in plain words ("needs an update"). */
+            why: string;
+        };
         /** @description A spending or usage limit. (L) */
         "ControlRod.Records.Budget": {
             id: components["schemas"]["ControlRod.Records.TenancyId"];
@@ -2857,13 +2866,18 @@ export interface components {
             from: string;
             /** @description The agent that took the check: never the author's runtime. */
             to: string;
-            /** @enum {string} */
-            reason: "usage-limit";
+            /**
+             * @description usage-limit: the chosen checker's limit was used up. unavailable: it could not run (see why).
+             * @enum {string}
+             */
+            reason: "usage-limit" | "unavailable";
             /**
              * Format: date-time
-             * @description When the chosen checker's limit resets.
+             * @description When the chosen checker's limit resets, for usage-limit.
              */
-            until: string;
+            until?: string;
+            /** @description Why the chosen checker could not run, in plain words ("needs an update"), for unavailable. */
+            why?: string;
         };
         /** @description A host-validated checkout selection. Only author runs may use it as their working directory. */
         "ControlRod.Records.CheckoutBinding": {
@@ -4332,10 +4346,13 @@ export interface components {
              */
             worktree_removed_at?: string;
             /**
-             * @description The latest check of this revision went to another vendor's agent because the chosen checker's
-             *     usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024). Shown on the card.
+             * @description The latest check of this revision went to another vendor's agent than the chosen checker:
+             *     its usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024), or it could not
+             *     run. Shown on the card.
              */
             checker_switch?: components["schemas"]["ControlRod.Records.CheckerSwitch"];
+            /** @description The latest author run went to another agent than the chosen author, because it could not run (ADR 0024 decision 6). Shown on the card. */
+            author_switch?: components["schemas"]["ControlRod.Records.AuthorSwitch"];
             /** @description The question the work waits on: its author stopped to ask the owner. */
             question?: components["schemas"]["AgentQuestion"];
             /** @description Strong ETag of the current draft's content; send it as If-Match to edit the draft. */

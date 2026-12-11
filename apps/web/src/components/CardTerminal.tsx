@@ -150,9 +150,18 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
     if (!el) return;
     const measure = () => setBarWidth(el.clientWidth);
     measure();
-    const o = new ResizeObserver(measure);
+    // Measured on the next frame, not inside the observer's callback: what it changes would otherwise
+    // be laid out within the same round of observations (Safari reports that as a resize loop).
+    let frame = 0;
+    const o = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
     o.observe(el);
-    return () => o.disconnect();
+    return () => {
+      cancelAnimationFrame(frame);
+      o.disconnect();
+    };
   }, []);
 
   // "4m ago" stays true.
@@ -381,9 +390,17 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
         resizeTimer = setTimeout(() => socket?.resize(current.cols, current.rows), 100);
       };
       fitRef.current = refit;
-      observer = new ResizeObserver(refit);
+      // Fitted on the next frame, as the status bar is measured (above).
+      let refitFrame = 0;
+      observer = new ResizeObserver(() => {
+        cancelAnimationFrame(refitFrame);
+        refitFrame = requestAnimationFrame(refit);
+      });
       observer.observe(el);
-      stopTimers = () => clearTimeout(resizeTimer);
+      stopTimers = () => {
+        clearTimeout(resizeTimer);
+        cancelAnimationFrame(refitFrame);
+      };
 
     })();
     return () => {

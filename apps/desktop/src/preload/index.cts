@@ -71,3 +71,11 @@ const api = {
 };
 
 contextBridge.exposeInMainWorld("controlrodDesktop", api);
+
+// Linux and Windows: the window has no native frame (window-chrome.ts). Mark the page so its top bar
+// becomes the place to drag the window and leaves room for the window buttons.
+if (process.platform !== "darwin") {
+  window.addEventListener("DOMContentLoaded", () => {
+    document.documentElement.dataset.windowControls = "overlay";
+  });
+}

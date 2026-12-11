@@ -237,7 +237,10 @@ describe("repo folders", () => {
 
   const writeFile = (folders: { typed: string; real: string }[]) => {
     mkdirSync(crHome, { recursive: true });
-    writeFileSync(join(crHome, "repo-folders.json"), JSON.stringify({ version: 1, folders }));
+    // Private, as the app writes it: under a umask of 002 a plain write is group-writable, and the
+    // reader rightly refuses that file whatever it holds, which would hide what each test checks.
+    writeFileSync(join(crHome, "repo-folders.json"), JSON.stringify({ version: 1, folders }), { mode: 0o600 });
+    chmodSync(join(crHome, "repo-folders.json"), 0o600);
   };
 
   it("a folder added to the file is picked up without a restart", async () => {

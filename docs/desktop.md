@@ -23,7 +23,7 @@ Control Rod ships an Electron desktop shell (`apps/desktop/`) around the existin
 | --- | --- | --- | --- |
 | macOS | `.dmg` | Apple Silicon, Intel | Ad-hoc signed unless the release has the signing secrets below |
 | Windows | `.exe` (NSIS, installs for the current user, no administrator prompt) | x64 | Unsigned: SmartScreen asks once (**More info -> Run anyway**). The workspace runs natively; agent runs need WSL2 (`wsl --install`, then install Control Rod inside it), and Setup and `controlrod doctor` say so |
-| Linux | `.AppImage` and `.deb` | x64, arm64 | `.deb`: `sudo apt install ./Control-Rod-*.deb` (installs its AppArmor profile and recommends bubblewrap and socat for agent runs). AppImage: `chmod +x`, then run it; if it reports FUSE missing, install `libfuse2t64` (Ubuntu 24.04) or use the `.deb`. Agent runs need the [Linux setup](daemon.md#linux-setup) |
+| Linux | `.AppImage` and `.deb` | x64, arm64 | `.deb` (Ubuntu 24.04 and 26.04): `sudo apt install ./Control-Rod-*.deb` brings bubblewrap and socat, which agent sandboxes use, and installs the app's own AppArmor profile, under which the app can start those sandboxes. AppImage: `chmod +x`, then run it; if it reports FUSE missing, install `libfuse2t64` (Ubuntu 24.04) or use the `.deb`. Agent runs need the [Linux setup](daemon.md#linux-setup) |
 
 Each installer is built on its own OS for that machine's architecture, because the staged Go daemon and embedded PostgreSQL binaries are the build machine's. Work and settings live in `~/.controlrod` on every OS and are kept when the app is uninstalled.
 

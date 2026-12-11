@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 import { ensureApiDist, newer } from "./lib/api-dist.mjs";
 import { checkMachine, machine } from "./lib/doctor.mjs";
 import { commandPath, link, ownerOf, refresh, unlink } from "./lib/link.mjs";
+import { stopLeftoverDatabase } from "./lib/leftover-db.mjs";
+import { daemonRestarts } from "./lib/daemon-restarts.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -247,9 +249,9 @@ function doctor({ agents = false, fix = false } = {}) {
   }
   for (const l of m.agentLines) console.log(l);
   for (const n of m.notes) console.log(`\n${n}`);
-  if (agents && which("go")) {
+  if (agents && (existsSync(daemonBinary()) || which("go"))) {
     // The first run compiles the daemon, which can take minutes with nothing else on screen.
-    console.log(`\nChecking each agent the way the run daemon will${existsSync(join(bin, "controlrod")) ? "" : " (this compiles the daemon first, which can take a few minutes)"}...`);
+    console.log(`\nChecking each agent the way the run daemon will${existsSync(daemonBinary()) ? "" : " (this compiles the daemon first, which can take a few minutes)"}...`);
     agentChecks();
   }
   if (!which("codex")) {
@@ -294,8 +296,13 @@ async function projectRepoWarnings() {
  * qualified. So doctor says what the daemon will refuse before anything starts. Uses the built
  * daemon when there is one; otherwise compiles it once with `go run`.
  */
+/** The run daemon's binary: the desktop app's own (CONTROLROD_DAEMON_BIN), or this checkout's build. */
+function daemonBinary() {
+  return process.env.CONTROLROD_DAEMON_BIN || join(bin, "controlrod");
+}
+
 function agentChecks() {
-  const built = join(bin, "controlrod");
+  const built = daemonBinary();
   const r = existsSync(built)
     ? spawnSync(built, ["runtimes"], { encoding: "utf8", timeout: 120000 })
     : spawnSync("go", ["run", "./cmd/controlrod", "runtimes"], { cwd: join(root, "daemon"), encoding: "utf8", timeout: 300000 });
@@ -370,6 +377,22 @@ function freeDeadDatabaseMemory() {
   }
 }
 
+/**
+ * Stops the bundled database when a control plane that was killed outright left it running (see
+ * lib/leftover-db.mjs). Called only when no Control Rod is running on this data folder. Says what it
+ * did, and returns whether it stopped one.
+ */
+async function stopLeftoverDatabaseHere(when) {
+  if (process.env.CONTROLROD_DATABASE_URL) return false;
+  const pid = await stopLeftoverDatabase(join(home, "pg"));
+  if (!pid) return false;
+  const what = `the database (process ${pid})`;
+  if (when === "crash") console.error(`Stopped ${what} too, so the next \`${me} start\` works. Your records are kept.`);
+  else if (when === "stop") console.log(`Control Rod is not running, but ${what} was left running when it last stopped abruptly. Stopped it; your records are kept.`);
+  else console.log(`Stopped ${what} left running when Control Rod last stopped abruptly. Your records are kept.`);
+  return true;
+}
+
 /** Opens the app in the browser when someone is at this terminal to see it. */
 function openWhenInteractive(url, wanted) {
   if (!wanted || !process.stdout.isTTY || process.env.CI) return;
@@ -407,6 +430,7 @@ async function start() {
   setup();
   // On a first run the database package was not installed yet when `doctor` looked; look again now.
   if (!databaseOk()) process.exit(1);
+  await stopLeftoverDatabaseHere("start");
   freeDeadDatabaseMemory();
   const env = { ...process.env, CONTROLROD_HOME: home };
   // In GitHub Codespaces the browser reaches the app at a forwarded https address, not localhost, and a
@@ -418,7 +442,7 @@ async function start() {
     env.CONTROLROD_ORIGIN = `https://${host}`;
     env.CONTROLROD_RP_ID ??= host;
   }
-  const daemonBin = process.env.CONTROLROD_DAEMON_BIN || join(bin, "controlrod");
+  const daemonBin = daemonBinary();
   if (packaged && !existsSync(daemonBin)) {
     console.error(`The run daemon is missing from the desktop app (${daemonBin}). Reinstall Control Rod.`);
     process.exit(1);
@@ -459,7 +483,12 @@ async function start() {
       stopping = true;
       stopAt = performance.now();
       console.error(`\nThe control plane exited unexpectedly (code=${code ?? signal}). Stopping the run daemon first.`);
-      afterDaemon(() => process.exit(apiExitCode || 1));
+      // Killed outright, the control plane leaves its database running; stop that too, or the next
+      // start fails on the database's lock.
+      afterDaemon(async () => {
+        await stopLeftoverDatabaseHere("crash");
+        process.exit(apiExitCode || 1);
+      });
     }
   });
   // A second Ctrl+C (SIGINT) skips the drain. SIGTERM and SIGHUP, which `controlrod stop` and a
@@ -517,20 +546,36 @@ async function start() {
   // (ELECTRON_RUN_AS_NODE=1). The daemon and the agent CLIs it starts must not inherit that: an
   // Electron-based agent CLI would start as plain Node instead of itself.
   delete daemonEnv.ELECTRON_RUN_AS_NODE;
-  daemon = spawn(daemonBin, ["daemon", "--parallel", process.env.CONTROLROD_PARALLEL ?? "3"], {
-    env: daemonEnv,
-    stdio: "inherit",
-  });
-  daemon.on("error", (err) => {
-    daemonExited = true;
-    console.error(`\nThe run daemon could not start (${err.message}); runs will wait until it is restarted.`);
-  });
-  daemon.on("exit", (code, signal) => {
-    daemonExited = true;
-    if (!stopping) {
-      console.error(`\nThe run daemon exited (code=${code ?? signal}); runs will wait until it is restarted.`);
-    }
-  });
+  // A daemon that dies on its own (a crash, kill -9, the OOM killer) is started again, so queued
+  // runs do not wait for a person to notice; on start it reports what its earlier self left (its
+  // spawn receipts). One that keeps dying is left stopped after DAEMON_RESTARTS tries in a row.
+  const restarts = daemonRestarts();
+  const startDaemon = () => {
+    daemonExited = false;
+    daemon = spawn(daemonBin, ["daemon", "--parallel", process.env.CONTROLROD_PARALLEL ?? "3"], {
+      env: daemonEnv,
+      stdio: "inherit",
+    });
+    const startedAt = performance.now();
+    daemon.on("error", (err) => {
+      daemonExited = true;
+      console.error(`\nThe run daemon could not start (${err.message}); runs will wait until it is restarted.`);
+    });
+    daemon.on("exit", (code, signal) => {
+      daemonExited = true;
+      if (stopping || apiExited) return;
+      const wait = restarts.next(performance.now() - startedAt);
+      if (wait === null) {
+        console.error(`\nThe run daemon exited (code=${code ?? signal}) and keeps exiting, so it was not started again; runs wait until \`${me} restart\`.`);
+        return;
+      }
+      console.error(`\nThe run daemon exited (code=${code ?? signal}); starting it again in ${Math.round(wait / 1000)} s.`);
+      setTimeout(() => {
+        if (!stopping && !apiExited) startDaemon();
+      }, wait).unref();
+    });
+  };
+  startDaemon();
   const how = process.env.CONTROLROD_LAUNCH_MODE === "background" ? `\`${me} stop\` stops everything` : "Ctrl+C stops everything";
   console.log(`\nControl Rod: open ${env.CONTROLROD_ORIGIN ?? `http://localhost:${port}`} (${how})\n`);
   if (!cli && ownerOf(commandPath()) === "none") {
@@ -703,7 +748,8 @@ async function startBackground({ open = false } = {}) {
 async function stopCommand({ now = false, quiet = false } = {}) {
   const running = await findRunning(home, port, root);
   if (!running) {
-    if (!quiet) console.log("Control Rod is not running.");
+    const stopped = await stopLeftoverDatabaseHere("stop");
+    if (!quiet && !stopped) console.log("Control Rod is not running.");
     return { code: 0, wasRunning: false };
   }
   if (running.foreign) {
@@ -948,7 +994,12 @@ function linkCommand() {
 
 /** Hands a command Control Rod's launcher does not own to the run daemon's CLI. */
 function daemonCommand(args) {
-  const built = join(bin, "controlrod");
+  // The desktop app and the .deb's `controlrod` command carry their own built daemon.
+  const built = daemonBinary();
+  if (process.env.CONTROLROD_PACKAGED === "1" && !existsSync(built)) {
+    console.error(`The run daemon is missing from the desktop app (${built}). Reinstall Control Rod.`);
+    return 1;
+  }
   if (!existsSync(built)) {
     mkdirSync(bin, { recursive: true });
     run("go", ["build", "-o", built, "./cmd/controlrod"], { cwd: join(root, "daemon") });

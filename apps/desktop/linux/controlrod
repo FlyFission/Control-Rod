@@ -1,0 +1,10 @@
+#!/bin/sh
+# The `controlrod` terminal command the .deb installs as /usr/bin/controlrod. It runs the app's own
+# launcher under the app's executable, so the terminal gets the same bundled daemon, web app and
+# database as the window, and the same AppArmor profile, which lets agent sandboxes start on Ubuntu
+# 24.04 and later. Work and settings are in ~/.controlrod, shared with the window.
+app="/opt/Control Rod"
+export ELECTRON_RUN_AS_NODE=1
+export CONTROLROD_PACKAGED=1
+export CONTROLROD_DAEMON_BIN="$app/resources/app-runtime/bin/controlrod"
+exec "$app/control-rod" "$app/resources/app-runtime/scripts/cr.mjs" "$@"

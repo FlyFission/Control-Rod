@@ -92,6 +92,9 @@ export type CardProps = {
 
 /** A board card: the small fixed core of spec 6.2. The title opens the review drawer. */
 export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live", unknownSince, onRetry, lastKnown = false, selected = false, nuclear = false, practice = false, actions, edgeColor, compact = false, runRunning = false, author, checker, split, facts, waitingOn, onOpenCard, runningRunId }: CardProps) {
+  // The agent an icon shows stood in for the chosen one: the icon says so, as the swap line does.
+  const authorFor = facts?.standIns?.author && facts.standIns.author.to === author ? facts.standIns.author.from : undefined;
+  const checkerFor = facts?.standIns?.checker && facts.standIns.checker.to === checker ? facts.standIns.checker.from : undefined;
   const agent = pkg.agent_assignment[0]?.agent_baseline;
   const tone = TONE[next.tone];
   const titleId = `bd-card-${pkg.id}`;
@@ -209,17 +212,17 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
           {owner && <span className="sr-only">Owner {owner}</span>}
           {/* An agent icon only once a real agent has the work; a role's initials ("SA") mean nothing at a glance. */}
           {author ? (
-            <span className="bd-agent-icon" title={`${agentWord(author)} does the work`}>
+            <span className="bd-agent-icon" title={`${agentWord(author)} does the work${authorFor ? `, in place of ${agentWord(authorFor)}` : ""}`}>
               <AgentBadge runtime={author} size={18} />
-              <span className="sr-only">Author agent {PRACTICE_NAMES[author] ?? author}</span>
+              <span className="sr-only">Author agent {PRACTICE_NAMES[author] ?? author}{authorFor ? `, in place of ${authorFor}` : ""}</span>
             </span>
           ) : (
             agent && !checker && <span className="sr-only">Agent {agent}</span>
           )}
           {checker && (
-            <span className="bd-agent-icon bd-agent-checker" title={`${agentWord(checker)} checks it`}>
+            <span className="bd-agent-icon bd-agent-checker" title={`${agentWord(checker)} checks it${checkerFor ? `, in place of ${agentWord(checkerFor)}` : ""}`}>
               <AgentBadge runtime={checker} size={18} />
-              <span className="sr-only">Checker agent {PRACTICE_NAMES[checker] ?? checker}</span>
+              <span className="sr-only">Checker agent {PRACTICE_NAMES[checker] ?? checker}{checkerFor ? `, in place of ${checkerFor}` : ""}</span>
             </span>
           )}
         </span>

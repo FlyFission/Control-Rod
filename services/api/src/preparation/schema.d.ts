@@ -3430,7 +3430,8 @@ export interface components {
             covers_batch?: number;
             reviewed_by: components["schemas"]["ControlRod.Records.TenancyId"];
             reason: string;
-            assertion: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
+            /** @description The reviewer's passkey. Absent only while passkeys are deferred, where the owner's press stands in. */
+            assertion?: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
         };
         /** @description One signed override allowing a single re-check of a deliverable that already failed. */
         "ControlRod.Records.RecheckOverride": {
@@ -3712,7 +3713,8 @@ export interface components {
             drill?: boolean;
         };
         /**
-         * @description A staged restart after SCRAM (specification 22a): directly signed, with a reason, for one package,
+         * @description A staged restart after SCRAM (specification 22a): signed (or pressed while passkeys are deferred),
+         *     with a reason, for one package,
          *     one discipline, or everything the SCRAM stopped. Refused while anything in its scope has an
          *     unknown outcome or unreviewed quarantine. (A)
          */
@@ -3727,7 +3729,11 @@ export interface components {
             discipline?: string;
             released_by: components["schemas"]["ControlRod.Records.TenancyId"];
             reason: string;
-            assertion: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
+            /**
+             * @description The restarter's passkey. Absent only while passkeys are deferred (CONTROLROD_PASSKEYS not on),
+             *     where the signed-in owner's press stands in, as it does for every administrative command.
+             */
+            assertion?: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
         };
         /** @enum {string} */
         "ControlRod.Records.ScramRestartScope": "all" | "package" | "discipline";
@@ -5180,6 +5186,12 @@ export interface components {
         };
         UsageLimitsView: {
             reported: boolean;
+            /**
+             * @description Agents whose whole-subscription limit is used up now, by the same rule a claim uses: new work
+             *     for one goes to another ready agent, or waits until it resets. Lets every screen that names a
+             *     chosen agent say who takes its place.
+             */
+            used_up?: components["schemas"]["UsedUpAgent"][];
             /** Format: date-time */
             read_at?: string;
             engine?: components["schemas"]["UsageEngine"];
@@ -5225,6 +5237,13 @@ export interface components {
             observed_at?: string;
             /** @enum {string} */
             status?: "allowed" | "warning" | "rejected";
+        };
+        /** @description An agent whose usage limit is used up, and when it resets. */
+        UsedUpAgent: {
+            /** @description The runtime, as the board names agents (claude, codex, agy, grok, opencode). */
+            agent: string;
+            /** Format: date-time */
+            until: string;
         };
         "WorkspaceProjects.ArchiveProjectPayload": {
             project_id: string;

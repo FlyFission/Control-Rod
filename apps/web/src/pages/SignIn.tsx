@@ -4,7 +4,7 @@ import { api, ApiError, explain } from "../api/client.js";
 import { adoptSession, sessionGeneration } from "../lib/session.js";
 import type { Session } from "../api/types.js";
 import { browserPasskeys, type Passkeys } from "../lib/decide.js";
-import { passkeyHint } from "../lib/passkeyErrors.js";
+import { deviceWords, passkeyHint } from "../lib/passkeyErrors.js";
 import { TileGlyphIcon } from "../design/instruments/AnnunciatorTile.js";
 import { captureInvitation, forgetInvitation, heldInvitation } from "../lib/invitation.js";
 import { captureSetupLink, forgetSetupLink, heldSetupLink, looksLikeSetupCode, SETUP_CODE_SHAPE_MESSAGE } from "../lib/setup-code.js";
@@ -24,6 +24,7 @@ const STALE_SESSION = new Set(["own-account-only", "forbidden", "step-up-require
 
 export function SignIn({ session, passkeys = browserPasskeys }: { session: Session; passkeys?: Passkeys }) {
   const qc = useQueryClient();
+  const words = deviceWords();
   // Normally taken at startup (capture-invitation.ts); taking it again here is harmless.
   const [invitation] = useState(() => (captureInvitation(), heldInvitation()));
   // A setup link (`#setup=<code>&name=<name>`) is taken out of the address at once and kept in memory.
@@ -182,7 +183,7 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
         {invitation !== undefined ? (
           <>
             <h1>Accept your invitation</h1>
-            <p className="muted">An administrator invited you. Next you create a passkey: Touch ID or your screen lock on this device. It signs every decision you make.</p>
+            <p className="muted">An administrator invited you. Next you create a passkey with {words.unlock} on this {words.device}. It signs every decision you make.</p>
             <button type="button" className="btn primary" onClick={acceptInvitation} disabled={busy}>
               {busy ? "Waiting for your passkey" : "Register my passkey"}
             </button>
@@ -198,7 +199,7 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
                   </>
                 ) : (
                   <>
-                    Passkeys are on, and none is added yet. Run <code>controlrod passkey add</code> in a terminal on this Mac to add one.
+                    Passkeys are on, and none is added yet. Run <code>controlrod passkey add</code> in a terminal on this {words.device} to add one.
                   </>
                 )}
               </p>
@@ -214,7 +215,7 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
         ) : handOff ? (
           <div className="signin-handoff">
             <h1>Set up Control Rod</h1>
-            <p className="muted">Creating your passkey needs your browser. It takes one Touch ID.</p>
+            <p className="muted">Creating your passkey needs your browser. It asks for {words.unlock} once.</p>
             <button type="button" className="btn primary" onClick={() => void finishInBrowser()} disabled={busy}>
               Finish setup in your browser
             </button>
@@ -236,7 +237,7 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
             <p className="muted">
               {passkeysOff
                 ? "Type your name and you are in. You can add a passkey later for extra protection."
-                : "You need two things: your name and the setup code. Then your Mac asks for Touch ID (or your Mac password) once. That is how you sign in from now on. There is no password to choose or remember."}
+                : `You need two things: your name and the setup code. Then your ${words.device} asks for ${words.unlock} once. That is how you sign in from now on. There is no password to choose or remember.`}
             </p>
             <label className="field">
               <span>Your name</span>
@@ -244,7 +245,7 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
             </label>
             {needsCode && linkedCode !== undefined && !passkeysOff && (
               <p className="small muted signin-prefilled">
-                Setup code filled in from this Mac.{" "}
+                Setup code filled in from this {words.device}.{" "}
                 <button type="button" className="signin-linkbutton" onClick={() => setTypeInstead(true)}>
                   Type it instead
                 </button>
@@ -277,8 +278,9 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
                   </p>
                 )}
                 <p id="setup-code-help" className="small muted">
-                  A one-time code Control Rod made when it started. It is not a password you choose. Find it in the terminal where Control
-                  Rod started, or run <code>cat ~/.controlrod/setup-code</code> (unless you moved Control Rod's folder).
+                  A one-time code Control Rod made when it started. It is not a password you choose. To see it, run{" "}
+                  <code>cat ~/.controlrod/setup-code</code> in a terminal (unless you moved Control Rod's folder)
+                  {bridge ? "." : ", or look in the terminal where you started Control Rod."}
                 </p>
               </>
             )}
@@ -287,9 +289,9 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
               className="btn primary"
               disabled={busy || name.trim().length === 0 || (needsCode && linkedCode === undefined && setupCode.trim().length === 0)}
             >
-              {passkeysOff ? (busy ? "Starting" : "Start") : busy ? "Waiting for Touch ID" : "Continue"}
+              {passkeysOff ? (busy ? "Starting" : "Start") : busy ? "Waiting for your passkey" : "Continue"}
             </button>
-            {!passkeysOff && <p className="small muted signin-next">Next: your Mac asks for Touch ID to create your passkey.</p>}
+            {!passkeysOff && <p className="small muted signin-next">Next: your {words.device} asks for {words.unlock} to create your passkey.</p>}
           </form>
         )}
         {error !== null && (

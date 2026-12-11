@@ -179,6 +179,7 @@ async function putLocked(at0: ProjectFolder, body: Record<string, unknown>, deps
       if (!ref.startsWith("refs/heads/")) throw new Refusal(409, "not-movable", `${name} has no branch checked out. Check out the branch to send, then try again.`);
       branch = ref.slice("refs/heads/".length);
       assertValidBranch(branch);
+      if (fresh && branch === KEPT_BRANCH) throw new Refusal(409, "not-movable", `${KEPT_BRANCH} holds ${name}'s earlier history. Check out the branch to send, then try again.`);
       if (fresh) {
         // Today's files: what is in the folder now, saved or not, in a private index (the person's own
         // index and files are untouched until the branch moves).

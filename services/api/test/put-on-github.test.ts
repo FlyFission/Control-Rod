@@ -149,6 +149,14 @@ describe("Put on GitHub", () => {
     expect(readFileSync(join(path, "scope.md"), "utf8")).toBe("# Scope\n\nUnsaved edit.\n");
   });
 
+  it("never starts fresh from the branch that keeps the earlier history", async () => {
+    makeRepo();
+    git(path, "checkout", "-q", "-b", "controlrod/before-github");
+    const e = await refused(putFolderOnGithub(loc(), { fresh: true }, deps()));
+    expect(e.message).toMatch(/holds proposal's earlier history/);
+    expect(created).toEqual([]);
+  });
+
   it("leaves a repository that keeps files with Git LFS to the person", async () => {
     makeRepo();
     writeFileSync(join(path, ".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n");

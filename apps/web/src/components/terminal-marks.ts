@@ -110,9 +110,9 @@ export class CommandMarks implements IDisposable {
     return true;
   }
 
-  /** What the last finished command printed, wrapped rows joined, or null when there is none (or it was cleared). */
+  /** What the last finished command printed, wrapped rows joined, or null when there is none. */
   lastOutput(): string | null {
-    const done = [...this.commands].reverse().find((c) => c.text !== undefined && c.output && c.output.line >= 0);
+    const done = [...this.commands].reverse().find((c) => c.text !== undefined);
     return done?.text ?? null;
   }
 
@@ -123,9 +123,9 @@ export class CommandMarks implements IDisposable {
   private read(from: number, endCol: number): string {
     const b = this.xterm.buffer.active;
     const endRow = b.baseY + b.cursorY;
-    if (from < 0) return "";
     let text = "";
-    for (let y = from; y <= endRow; y++) {
+    // Output longer than the scrollback lost its start: what is still kept, from the oldest row.
+    for (let y = Math.max(from, 0); y <= endRow; y++) {
       const line = b.getLine(y);
       if (!line) break;
       if (y === endRow) {

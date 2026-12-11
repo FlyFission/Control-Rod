@@ -58,6 +58,16 @@ describe("command marks", () => {
     expect(marks.lastOutput()).toBe(long);
   });
 
+  it("keeps the part still in the scrollback when the output is longer than it", async () => {
+    const xterm = new Terminal({ cols: 40, rows: 6, scrollback: 20, allowProposedApi: true });
+    const marks = new CommandMarks(xterm, () => {}, () => 0);
+    const rows = Array.from({ length: 60 }, (_, i) => `row ${i}`);
+    await write(xterm, command("seq", rows.join("\r\n") + "\r\n", 1) + `${A}$ `);
+    const out = marks.lastOutput()!;
+    expect(out.endsWith("row 59")).toBe(true);
+    expect(out).not.toContain("row 0\n");
+  });
+
   it("jumps from prompt to prompt, and past the last one to the bottom", async () => {
     const { xterm, marks } = setup();
     let all = "";

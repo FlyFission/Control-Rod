@@ -286,7 +286,11 @@ export function runActions(folder: string): TerminalAction[] {
   return detectRepoCommands(folder).map((c) => ({ id: `run-${c.kind}`, label: `${RUN_LABEL[c.kind]} (${c.command})`, command: c.command }));
 }
 
-export async function terminalStatus(db: Db, packageId: string, folder: string, env: NodeJS.ProcessEnv): Promise<TerminalStatus> {
-  const [git, agent] = await Promise.all([boundGitDir(db, packageId).then((d) => gitStatus(folder, d, env)), cardAgent(db, packageId)]);
+/** `repo` is a repository shell's own Git folder; a card's comes from its binding, and it has the card's agent. */
+export async function terminalStatus(db: Db, packageId: string, folder: string, env: NodeJS.ProcessEnv, repo?: { gitDir: string | null }): Promise<TerminalStatus> {
+  const [git, agent] = await Promise.all([
+    (repo ? Promise.resolve(repo.gitDir) : boundGitDir(db, packageId)).then((d) => gitStatus(folder, d, env)),
+    repo ? Promise.resolve(null) : cardAgent(db, packageId),
+  ]);
   return { git, agent, live: liveAgentSession(folder, env), run: runActions(folder), resume: resumeActions(agent, env) };
 }

@@ -40,7 +40,11 @@ import "./card-terminal.css";
  * (the server keeps a copy of the screen and sends a snapshot at this view's size, full-screen programs
  * included). Escape stays with the shell (vim, less and agents need it).
  */
-export function CardTerminal({ packageId, page = false }: { packageId: string; page?: boolean }) {
+/**
+ * `repo` makes it a repository's shell with no card (opened from the Terminals page): Shell only, no Run
+ * view, no card alarms; `packageId` is then its key (repoKey).
+ */
+export function CardTerminal({ packageId, page = false, repo }: { packageId: string; page?: boolean; repo?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const [term, setTerm] = useState<CardTerminalView | null>(null);
   const [state, setState] = useState<"opening" | "live" | "ended" | "failed">("opening");
@@ -97,12 +101,14 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
   const pkg = useQuery({
     queryKey: ["package", packageId],
     queryFn: () => api.packageView(packageId),
+    enabled: repo === undefined,
     refetchInterval: (q) => (q.state.data?.runs.some(isLive) && isVisible() ? 5000 : false),
   });
   const run = pkg.data ? pickRun(pkg.data.runs) : undefined;
   const settled = pkg.isSuccess || pkg.isError;
   useEffect(() => {
     if (auto !== null) return;
+    if (repo !== undefined) return setAuto("shell");
     if (settled) setAuto(pkg.data?.runs.some(isLive) ? "run" : "shell");
     // A slow answer must not hold the shell back for long.
     const t = setTimeout(() => setAuto((a) => a ?? "shell"), 2000);
@@ -237,9 +243,12 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
       setLastCmd(null);
       const marks = new CommandMarks(xterm, setLastCmd, Date.now, token("--stuck", "#ff6b6b"));
       marksRef.current = marks;
-      xterm.registerLinkProvider(
-        fileLinks(xterm, (path, line) => openRef.current?.(folderFileScreen(packageId, path, line))),
-      );
+      // A file:line link opens in the side panel through the card's folder; a repository shell has no card.
+      if (repo === undefined) {
+        xterm.registerLinkProvider(
+          fileLinks(xterm, (path, line) => openRef.current?.(folderFileScreen(packageId, path, line))),
+        );
+      }
       // The view's own keys (terminal-keys.ts): search, clear, copy and paste, text size. Each is kept
       // from the shell and from the app's own shortcuts. Everything else, Escape and Ctrl keys
       // included, goes to the shell.
@@ -272,7 +281,8 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
         // Sent only when measured: a running terminal reopened takes the view's size (the server then
         // sends a snapshot of its screen at that size), and a guess would reflow the shell for nothing.
         const sized = measurable() ? { cols: Math.max(xterm.cols, 2), rows: Math.max(xterm.rows, 2) } : {};
-        opened = await api.openTerminal(packageId, { ...sized, prompt: readPrompt() ? "on" : "off" });
+        const how = { ...sized, prompt: readPrompt() ? ("on" as const) : ("off" as const) };
+        opened = repo === undefined ? await api.openTerminal(packageId, how) : await api.openRepoTerminal(repo, how);
       } catch (e) {
         if (disposed) return;
         setState("failed");
@@ -494,7 +504,7 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
   // The control strip: who this terminal belongs to, how the card stands, and one primary action.
   const view = pkg.data;
   const lamp = cardLamp(view);
-  const who = owner ? name(owner) : "Terminal";
+  const who = owner ? name(owner) : repo !== undefined ? (repo.split(/[\\/]/).filter(Boolean).pop() ?? "Terminal") : "Terminal";
   const role = s?.agent && (!liveAgent || liveAgent.runtime === s.agent.runtime) ? (s.agent.role === "pre-check" ? "checker" : s.agent.role === "intake" ? "planner" : "author") : null;
   const raised = activeAlarms({
     view,
@@ -565,7 +575,7 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
             <span className="ct-top-fill" />
           </>
         )}
-        <Switch label="View" kind="tabs" panelId={panels} value={pane} options={PANES} onChange={choose} />
+        {repo === undefined && <Switch label="View" kind="tabs" panelId={panels} value={pane} options={PANES} onChange={choose} />}
         {inShell && (
         <span className="ct-actions">
           {primary && (
@@ -598,7 +608,11 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
                 </button>
               )}
               {!page && (
-                <button type="button" role="menuitem" onClick={() => { setMenu(null); void navigate({ to: "/packages/$id/terminal", params: { id: packageId } }); }}>
+                <button type="button" role="menuitem" onClick={() => {
+                  setMenu(null);
+                  if (repo === undefined) void navigate({ to: "/packages/$id/terminal", params: { id: packageId } });
+                  else void navigate({ to: "/terminals/repo", search: { path: repo } });
+                }}>
                   Open full window
                 </button>
               )}

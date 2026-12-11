@@ -89,3 +89,44 @@
     padding-left: 20px;
   }
 }
+
+/* "Open a shell": the head's one action, and the repositories it can open in, one per line. */
+.terminals-place .place-head {
+  position: relative;
+  padding-right: 140px;
+}
+
+.terminals-place .place-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.terminal-pick {
+  margin: 0 0 12px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.terminal-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.terminal-pick-list .btn {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+}
+
+.terminal-pick-list .mono {
+  font-size: 12px;
+}

@@ -48,14 +48,35 @@ describe("Terminals", () => {
     await renderPage(<Terminals />);
     await userEvent.click(await screen.findByRole("button", { name: "End" }));
     expect(ended).toBe("t1");
-    await waitFor(() => expect(screen.getByText("No terminal is running. Open one from a card.")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("No terminal is running. Open one from a card, or open a shell in a repository.")).toBeTruthy());
     expect(screen.getByRole("listitem").textContent).toContain("Ended");
   });
 
   it("says when nothing is open", async () => {
     server.use(http.get("*/terminals", () => HttpResponse.json([])));
     await renderPage(<Terminals />);
-    expect(await screen.findByText("No terminal is running. Open one from a card.")).toBeTruthy();
+    expect(await screen.findByText("No terminal is running. Open one from a card, or open a shell in a repository.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Your terminals" })).toBeNull();
+  });
+
+  it("lists a shell with no card by its repository, and opens a new one in a repository of the Repo folders", async () => {
+    server.use(
+      http.get("*/terminals", () => HttpResponse.json([row({ id: "t3", package_id: "repo:/work/repos/app", kind: "repo", title: "app", folder: "/work/repos/app" })])),
+      http.get("*/repos/local", () => HttpResponse.json([{ name: "site", path: "/work/repos/site", folder: "~/repos", folder_path: "/work/repos", available: true, kind: "git" }])),
+    );
+    await renderPage(<Terminals />);
+    const item = within(await screen.findByRole("list", { name: "Your terminals" })).getByRole("listitem");
+    expect(item.textContent).toContain("app");
+    expect(within(item).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/terminals/repo?path=%2Fwork%2Frepos%2Fapp");
+    await userEvent.click(screen.getByRole("button", { name: "Open a shell" }));
+    const pick = screen.getByRole("group", { name: "Open a shell in a repository" });
+    expect((await within(pick).findByRole("button", { name: /site/ })).getAttribute("title")).toBe("/work/repos/site");
+  });
+
+  it("points to Setup when there is no repository to open a shell in", async () => {
+    server.use(http.get("*/terminals", () => HttpResponse.json([])), http.get("*/repos/local", () => HttpResponse.json([])));
+    await renderPage(<Terminals />);
+    await userEvent.click(await screen.findByRole("button", { name: "Open a shell" }));
+    expect(await screen.findByText(/No repository yet/)).toBeTruthy();
   });
 });

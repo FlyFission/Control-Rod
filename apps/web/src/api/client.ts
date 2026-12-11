@@ -112,6 +112,8 @@ export interface CardTerminalView {
   rows?: number;
   /** When the shell started (servers before the Terminals page leave it out). */
   started_at?: string;
+  /** A card's terminal, or a repository's shell with no card (servers before repository shells leave it out). */
+  kind?: "card" | "repo";
 }
 
 /** One of the person's terminals, with its card's title, for the Terminals page. */
@@ -461,6 +463,7 @@ export const api = {
   terminalFor: (packageId: string) => call<{ folder: string | null; terminal: CardTerminalView | null; reason?: string }>("GET", `/packages/${enc(packageId)}/terminal`),
   openTerminal: (packageId: string, size: { cols?: number; rows?: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
   terminals: () => call<TerminalListItem[]>("GET", "/terminals"),
+  openRepoTerminal: (path: string, size: { cols?: number; rows?: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", "/repos/terminal", { path, ...size }),
   closeTerminal: (id: string) => call<void>("DELETE", `/terminals/${enc(id)}`),
   terminalStatus: (id: string) => call<CardTerminalStatus>("GET", `/terminals/${enc(id)}/status`),
   streamUrl: (after?: string) => url(after ? `/events/stream?after=${encodeURIComponent(after)}` : "/events/stream"),

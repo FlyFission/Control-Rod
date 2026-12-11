@@ -3,11 +3,11 @@ title: Your first card
 description: Add a task, watch it move across the board, and accept it.
 ---
 
-A card is one task. It moves left to right across the board on its own.
+A card is one task. It moves left to right across the board, and stops for you where your [check-in setting](../check-ins/) says.
 
 ## Try a practice run first
 
-On the board, press **Try a practice run**. It makes a tiny sample project and one card, then runs the whole loop in a few minutes with built-in scripts instead of real agents. Nothing leaves your Mac and no repository is touched.
+On the board, press **Try a practice run**. It makes a tiny sample project and one card, then runs the whole loop in a few minutes with built-in scripts instead of real agents. It all stays on your Mac, in the sample project.
 
 ## Add a real card
 
@@ -15,7 +15,7 @@ On the board, press **Try a practice run**. It makes a tiny sample project and o
 2. On the board, pick a repo with the chip on the left of the prompt.
 3. Type the task in one line and press **Enter**.
 
-That's it. The card gets its own branch and its own copy of the repo, so your working checkout is never touched.
+That's it. The card gets its own branch and its own copy of the repo, so your working checkout stays as it is.
 
 ## What happens next
 

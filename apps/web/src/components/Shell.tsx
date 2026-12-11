@@ -2,6 +2,7 @@ import { BrowserPanel, BrowserPanelContext } from "./BrowserPanel.js";
 import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CloseX } from "./CloseX.js";
 import { AgentUpdates } from "./AgentUpdates.js";
+import { TerminalSignHint } from "./TerminalSignHint.js";
 import { UpdateNotice } from "./UpdateNotice.js";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -318,6 +319,7 @@ export function Shell({ session, children }: { session: Session; children: React
   return (
     <WorkspaceProjectUser value={session.signed_in ? session.user : undefined}>
       <WorkspaceShell session={session}>{children}</WorkspaceShell>
+      <TerminalSignHint />
     </WorkspaceProjectUser>
   );
 }
@@ -597,7 +599,9 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
     ro?.observe(bar);
     return () => ro?.disconnect();
   }, [phone]);
-  const activePlace = PLACES.find((p) => (p.to === "/" ? path === "/" : path.startsWith(p.to)));
+  // A card's terminal on a page of its own belongs to Terminals, not to Packages.
+  const placePath = /^\/packages\/[^/]+\/terminal\/?$/.test(path) ? "/terminals" : path;
+  const activePlace = PLACES.find((p) => (p.to === "/" ? placePath === "/" : placePath.startsWith(p.to)));
   const onControlRoom = path === "/control-room" || path.startsWith("/control-room/");
   const lastWorkPath = useRef<string>("/");
   if (!onControlRoom) lastWorkPath.current = path || "/";

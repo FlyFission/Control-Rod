@@ -36,6 +36,9 @@ vi.mock("@xterm/xterm", () => ({
     write() {}
     reset() {}
     attachCustomKeyEventHandler() {}
+    registerLinkProvider() {
+      return { dispose() {} };
+    }
     dispose() {
       made.disposed++;
     }
@@ -52,6 +55,8 @@ vi.mock("@xterm/addon-fit", () => ({
 vi.mock("@xterm/addon-search", () => ({ SearchAddon: class { findNext() {} findPrevious() {} clearDecorations() {} } }));
 vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
 vi.mock("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
+vi.mock("@xterm/addon-clipboard", () => ({ Base64: class {}, ClipboardAddon: class {} }));
+vi.mock("@xterm/addon-webgl", () => ({ WebglAddon: class { onContextLoss() {} } }));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 
 const observers: (() => void)[] = [];
@@ -64,13 +69,30 @@ class FakeObserver {
   unobserve() {}
 }
 
-class FakeSource {
-  readyState = 1;
+/** The terminal's live connection (terminal-socket.ts): opens at once and records what the page sends. */
+const sent: unknown[] = [];
+class FakeSocket {
+  static OPEN = 1;
+  readyState = 0;
+  binaryType = "blob";
   onopen: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  addEventListener() {}
-  close() {}
+  onmessage: ((ev: MessageEvent) => void) | null = null;
+  onclose: ((ev: CloseEvent) => void) | null = null;
+  constructor(readonly url: string) {
+    queueMicrotask(() => {
+      this.readyState = 1;
+      this.onopen?.();
+    });
+  }
+  send(data: string) {
+    sent.push(JSON.parse(data));
+  }
+  close() {
+    this.readyState = 3;
+  }
 }
+/** The sizes the page told the shell. */
+const sizes = () => sent.flatMap((m) => ("r" in (m as object) ? [{ cols: (m as { r: number[] }).r[0], rows: (m as { r: number[] }).r[1] }] : []));
 
 const ago = (h: number) => new Date(Date.now() - h * 3600e3).toISOString();
 const run = (over: Partial<Run>): Run => ({
@@ -114,7 +136,8 @@ beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 800 });
   Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 400 });
   localStorage.clear();
-  vi.stubGlobal("EventSource", FakeSource);
+  sent.length = 0;
+  vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("ResizeObserver", FakeObserver);
 });
 afterEach(() => {
@@ -204,10 +227,10 @@ describe("switching views", () => {
     serve([done, live]);
     await renderPage(<CardTerminal packageId="WP-1" />);
     await tab("Run");
-    expect(screen.queryByRole("button", { name: /^Checks/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "More" })).toBeNull();
     await userEvent.click(screen.getByRole("tab", { name: "Shell" }));
-    expect(await screen.findByRole("button", { name: /^Checks/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /^Run checks/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
     await userEvent.click(screen.getByRole("tab", { name: "Run" }));
     expect(screen.queryByRole("button", { name: "More" })).toBeNull();
@@ -363,46 +386,37 @@ describe("unknown JSON in Full", () => {
 
 describe("the shell's size", () => {
   it("sends no resize while hidden or when nothing changed, and one when the size changes", async () => {
-    const sizes: unknown[] = [];
     serve([done]);
-    server.use(
-      http.post("*/terminals/:id/resize", async ({ request }) => {
-        sizes.push(await request.json());
-        return HttpResponse.json({});
-      }),
-    );
     await renderPage(<CardTerminal packageId="WP-1" />);
     await waitFor(() => expect(screen.getByRole("tab", { name: "Shell" }).getAttribute("aria-selected")).toBe("true"));
     await waitFor(() => expect(within(screen.getByLabelText("Terminal status")).getByText("Live")).toBeTruthy());
     const poke = () => observers.forEach((cb) => cb());
     // The shell opened while hidden at the default size; the first time it is shown it is fitted once.
-    await waitFor(() => expect(sizes).toEqual([{ cols: 100, rows: 24 }]));
-    sizes.length = 0;
+    await waitFor(() => expect(sizes()).toEqual([{ cols: 100, rows: 24 }]));
+    sent.length = 0;
     await userEvent.click(screen.getByRole("tab", { name: "Run" }));
     made.cols = 2; // what fitting an empty box would give
     poke();
     await settle();
-    expect(sizes).toEqual([]);
+    expect(sizes()).toEqual([]);
     made.cols = 100;
     await userEvent.click(screen.getByRole("tab", { name: "Shell" }));
     poke();
     await settle();
-    expect(sizes).toEqual([]);
+    expect(sizes()).toEqual([]);
     made.cols = 120;
     poke();
     await settle();
-    expect(sizes).toEqual([{ cols: 120, rows: 24 }]);
+    expect(sizes()).toEqual([{ cols: 120, rows: 24 }]);
   });
 });
 
 describe("a screen that is too small to fit", () => {
   it("is never measured, so the shell is never sent a sliver of a size", async () => {
-    const sizes: unknown[] = [];
     serve([done]);
-    server.use(http.post("*/terminals/:id/resize", async ({ request }) => { sizes.push(await request.json()); return HttpResponse.json({}); }));
     await renderPage(<CardTerminal packageId="WP-1" />);
-    await waitFor(() => expect(sizes).toEqual([{ cols: 100, rows: 24 }]));
-    sizes.length = 0;
+    await waitFor(() => expect(sizes()).toEqual([{ cols: 100, rows: 24 }]));
+    sent.length = 0;
     for (const [w, h] of [[39, 400], [800, 19], [0, 0]] as const) {
       Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => w });
       Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => h });
@@ -410,7 +424,7 @@ describe("a screen that is too small to fit", () => {
       observers.forEach((cb) => cb());
     }
     await settle();
-    expect(sizes).toEqual([]);
+    expect(sizes()).toEqual([]);
   });
 });
 

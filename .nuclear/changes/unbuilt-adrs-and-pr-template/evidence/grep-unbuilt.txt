@@ -1,0 +1,42 @@
+Run 2026-12-08 on origin/main 7d88afd8
+
+$ git grep -il -e dbos -- services/api/src daemon kernel/src apps/web/src apps/desktop/src packages sdk '*package.json' Cargo.toml '*go.mod'
+
+hits: 0
+
+$ git grep -il -e in-toto -- services/api/src daemon kernel/src apps/web/src apps/desktop/src packages sdk '*package.json' Cargo.toml '*go.mod'
+
+hits: 0
+
+$ git grep -il -e intoto -- services/api/src daemon kernel/src apps/web/src apps/desktop/src packages sdk '*package.json' Cargo.toml '*go.mod'
+
+hits: 0
+
+$ git grep -il -e dsse -- services/api/src daemon kernel/src apps/web/src apps/desktop/src packages sdk '*package.json' Cargo.toml '*go.mod'
+
+hits: 0
+
+$ git grep -il -e tessera -- services/api/src daemon kernel/src apps/web/src apps/desktop/src packages sdk '*package.json' Cargo.toml '*go.mod'
+
+hits: 0
+
+$ git grep -il -e sigstore -- services/api/src daemon kernel/src apps/web/src apps/desktop/src packages sdk '*package.json' Cargo.toml '*go.mod'
+
+hits: 0
+
+$ git grep -il -e better-auth -- services/api/src daemon kernel/src apps/web/src apps/desktop/src packages sdk '*package.json' Cargo.toml '*go.mod'
+
+hits: 0
+
+$ git grep -il -e betterauth -- services/api/src daemon kernel/src apps/web/src apps/desktop/src packages sdk '*package.json' Cargo.toml '*go.mod'
+
+hits: 0
+
+$ git grep -il -e keycloak -- services/api/src daemon kernel/src apps/web/src apps/desktop/src packages sdk '*package.json' Cargo.toml '*go.mod'
+
+hits: 0
+
+$ git grep -il -e agentgateway -- services/api/src daemon kernel/src apps/web/src apps/desktop/src packages sdk '*package.json' Cargo.toml '*go.mod'
+
+hits: 0
+

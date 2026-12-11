@@ -86,7 +86,23 @@ function fromMakefile(folder: string): RepoCommand[] {
   const name = ["Makefile", "makefile", "GNUmakefile"].find((n) => has(folder, n));
   const text = name ? read(folder, name) : null;
   if (!name || text === null) return [];
-  const targets = new Set([...text.matchAll(/^([A-Za-z][\w-]*)\s*:(?!=)/gm)].map((m) => m[1]!));
+  const targets = new Set<string>();
+  for (const line of text.split("\n")) {
+    // Skip recipe lines (tab-indented) and comments
+    if (line.startsWith("\t") || /^\s*#/.test(line)) continue;
+    const ci = line.indexOf(":");
+    if (ci < 0) continue;
+    // Skip variable assignments := and ::=
+    const after = line.slice(ci + 1);
+    if (after.startsWith("=") || after.startsWith(":")) continue;
+    const lhs = line.slice(0, ci).trim();
+    // A rule may name several targets: `test lint: prereqs`. A `.PHONY: test` line only says a name is
+    // not a file; it gives no recipe, so it names no target here (".PHONY" fails the name pattern) and
+    // `make test` is offered only when a rule for `test` exists.
+    for (const tok of lhs.split(/\s+/).filter(Boolean)) {
+      if (/^[A-Za-z][\w-]*$/.test(tok)) targets.add(tok);
+    }
+  }
   const out: RepoCommand[] = [];
   for (const kind of ORDER) {
     const t = MAKE_TARGETS[kind].find((n) => targets.has(n));

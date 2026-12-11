@@ -13,7 +13,7 @@
 
 Control Rod is a free, open-source app that runs on your own machine. It drives the agent command lines you already sign in to, so there are no API keys to add, no account to make, and no telemetry.
 
-**[Download for Mac](https://github.com/FlyFission/Control-Rod/releases/latest)** · [Try the blind check on any branch](#try-the-blind-checker-in-30-seconds) · [Install from source](#install-the-full-workspace) · [What works today](docs/status.md)
+**[Download for Mac, Ubuntu and Windows](https://flyfission.github.io/Control-Rod/download/)** · [Try the blind check on any branch](#try-the-blind-checker-in-30-seconds) · [Install from source](#install-the-full-workspace) · [What works today](docs/status.md)
 
 - **A council, not one agent.** Seat Claude Code, Codex, Antigravity and Grok (the last two on macOS). Pick who writes and who checks for each project.
 - **No agent grades its own homework.** A different vendor's agent checks only the diff and the test results, without the author's reasoning.
@@ -147,10 +147,7 @@ Switch between **Software**, **Capital Projects**, and **Nuclear-Grade** modes o
 
 ---
 
-## How Control Rod compares
-
-| Capability | Control Rod | Terminal Multiplexers | Single-Vendor IDE Agents | Cloud Agent Boards |
-| --- | --- | --- | --- | --- |
+| --- | --- | --- | --- |
 | **Cross-vendor blind check** | **On by default** (strips reasoning) | Manual copy-paste | Same vendor & context | Optional human gate |
 | **Uses existing CLI sign-ins** | **Yes** ($0 API key markup) | Yes | Single vendor | Often metered SaaS |
 | **5h / 7d subscription gauges** | **Token-free Control Room meters** | Blind until rate-limited | Single vendor only | Dollar estimates |

@@ -51,7 +51,7 @@ export function gateRisk(kind: string, pkg: Json | undefined, outcomeUnknown = f
     case "question":
       return { rank: 15, label: "An agent asked you" };
     case "dispute":
-      return { rank: 30, label: "Dispute" };
+      return { rank: 30, label: "Check that disagreed" };
     case "unfinished":
       return { rank: 30, label: "Did not finish" };
   }
@@ -355,8 +355,8 @@ export async function digestSince(db: Db, since: number | undefined, mine: Json[
   // Every open dispute, whoever must settle it: "none open" is only said when there are none.
   const disputes = openDisputes;
   const disputeLine = disputes === 0 && breaker === 0
-    ? "No disputes are open."
-    : `${plural(disputes, "dispute")} open${breaker > 0 ? `; the breaker stopped ${plural(breaker, "run")}` : ""}.`;
+    ? "No checks that disagreed are open."
+    : `${plural(disputes, "check that disagreed", "checks that disagreed")} open${breaker > 0 ? `; the breaker stopped ${plural(breaker, "run")}` : ""}.`;
   const gates = await openCriteria(db, orgId);
   const gateLine = gates.criteria === 0
     ? "No gate criteria are open."

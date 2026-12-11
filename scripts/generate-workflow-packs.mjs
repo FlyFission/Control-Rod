@@ -10,7 +10,9 @@ const REPO = fileURLToPath(new URL("../", import.meta.url));
 export const DEFAULT_OUT = join(REPO, "packs/workflows");
 const LICENSES = join(REPO, "third_party/licenses");
 const GENERATED_BY = "scripts/generate-workflow-packs.mjs";
-const PACKS = new Set(["pocock", "superpowers"]);
+// Workflow packs carry a stage map; add-on packs (`"addon": true` in pins.json) carry skills only,
+// for a person to place on any workflow's stages in the editor.
+const PACKS = new Set(["pocock", "superpowers", "agent-skills", "cloudflare-security"]);
 const STAGES = new Set(["intake", "author", "pre-check"]);
 
 export const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -187,7 +189,7 @@ export function writeLock(out) {
   writeJson(join(out, "lock.json"), lockOf(out));
 }
 
-export function checkWorkflows(out, manifests) {
+export function checkWorkflows(out, manifests, addons = new Set()) {
   const problems = [];
   const unresolved = [];
   for (const pack of listDirectories(out)) {
@@ -195,6 +197,10 @@ export function checkWorkflows(out, manifests) {
     const path = join(base, "workflow.json");
     const cards = new Set();
     // A pinned pack and the hybrid each need a complete map, or the API refuses them at run time.
+    if (addons.has(pack)) {
+      if (existsSync(path) || existsSync(join(base, "stages"))) problems.push(`${pack}: an add-on pack has no workflow.json or stage cards`);
+      continue;
+    }
     if ((manifests.has(pack) || existsSync(join(base, "stages"))) && !existsSync(path)) problems.push(`${pack}: no workflow.json`);
     if (existsSync(path)) {
       try {
@@ -286,7 +292,8 @@ export function check({ out = DEFAULT_OUT } = {}) {
     const have = Object.keys(record(manifest.excluded) ? manifest.excluded : {}).sort();
     if (want.join() !== have.join()) problems.push(`${pack}: manifest exclusions [${have}] differ from pins.json [${want}]; regenerate`);
   }
-  const stages = checkWorkflows(out, manifests);
+  const addons = new Set(Object.keys(pins).filter((pack) => pins[pack]?.addon === true));
+  const stages = checkWorkflows(out, manifests, addons);
   const lockPath = join(out, "lock.json");
   if (!existsSync(lockPath)) problems.push("lock.json is missing; run --lock and review the diff");
   else {

@@ -13,7 +13,7 @@ export const ATTENTION_LABEL: Record<AttentionItem["kind"], string> = {
   permission: "Waiting agent",
   question: "Agent question",
   lost: "Lost run",
-  dispute: "Dispute",
+  dispute: "Check that disagreed",
   unfinished: "Did not finish",
   accept: "Accept",
   release: "Release",

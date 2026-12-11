@@ -1,6 +1,6 @@
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -50,6 +50,13 @@ async function intake(captureId: string): Promise<string> {
     payload: withClaim(url, { status: "succeeded", outputs: [{ name: "packages/HEALTH.json", content_base64: b64(JSON.stringify(draft)) }] }) });
   expect(done.statusCode, done.body).toBe(200);
   return (await h.db.query<{ id: string }>("select id from packages where capture_id = $1", [captureId])).rows[0]!.id;
+}
+
+/** Opens the terminal's socket as Ben's browser would (his cookie, the app's origin) unless told otherwise. */
+const socket = (id: string, headers: Record<string, string> = { cookie: ben, origin: ORIGIN }) => h.app.injectWS(`/terminals/${id}/socket`, { headers: { host: "localhost:7300", ...headers } });
+async function until(ok: () => boolean) {
+  for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
+  expect(ok()).toBe(true);
 }
 
 let scratch: string;
@@ -115,17 +122,25 @@ describe("card terminal routes", () => {
     const helper = spawned.at(-1)!;
     const lines: string[] = [];
     helper.stdin.on("data", (b: Buffer) => lines.push(...b.toString().split("\n").filter(Boolean)));
-    expect((await post(`/terminals/${id}/input`, { data: "ls\n" })).statusCode).toBe(204);
-    expect((await post(`/terminals/${id}/resize`, { cols: 120, rows: 40 })).statusCode).toBe(204);
-    expect((await post(`/terminals/${id}/resize`, { cols: 0, rows: 40 })).statusCode).toBe(400);
+    const ws = await socket(id);
+    const notes: string[] = [];
+    ws.on("message", (d: Buffer, binary: boolean) => void (binary || notes.push(JSON.parse(d.toString()).note)));
+    ws.send(JSON.stringify({ i: "ls\n" }));
+    ws.send(JSON.stringify({ r: [120, 40] }));
+    ws.send(JSON.stringify({ r: [0, 40] }));
+    ws.send(JSON.stringify({ i: 42 }));
+    await until(() => notes.length === 2);
+    expect(notes[0]).toMatch(/whole columns/);
+    expect(notes[1]).toMatch(/as a string/);
     // The status bar: the card's worktree branch, its agent, and the folder's actions.
     const st = await h.app.inject({ method: "GET", url: `/terminals/${id}/status`, headers: { cookie: ben } });
     expect(st.statusCode, st.body).toBe(200);
     expect(st.json().git?.branch).toBeTruthy();
     expect(st.json()).toHaveProperty("agent");
     expect(Array.isArray(st.json().run) && Array.isArray(st.json().resume)).toBe(true);
-    await new Promise((r) => setImmediate(r));
+    await until(() => lines.length === 2);
     expect(lines.map((l) => JSON.parse(l))).toEqual([{ i: "ls\n" }, { r: [120, 40] }]);
+    ws.terminate();
     const del = await h.app.inject({ method: "DELETE", url: `/terminals/${id}`, headers: { cookie: ben, origin: ORIGIN } });
     expect(del.statusCode).toBe(204);
     expect(helper.stdin.writableEnded).toBe(true);
@@ -133,23 +148,35 @@ describe("card terminal routes", () => {
     expect((await h.app.inject({ method: "GET", url: `/terminals/${id}`, headers: { cookie: ben } })).statusCode).toBe(404);
   });
 
-  it("streams the scrollback and the ending as events", async () => {
+  it("sends the screen, then what the shell prints, then the ending, over one socket", async () => {
     const { id } = (await post(`/packages/${cardPackage}/terminal`, {})).json();
     const helper = spawned.at(-1)!;
     helper.stdout.write("hello from the shell\r\n");
     await new Promise((r) => setImmediate(r));
+    const ws = await socket(id);
+    const got: { out: string; exit?: unknown; closed?: number } = { out: "" };
+    ws.on("message", (d: Buffer, binary: boolean) => {
+      if (binary) got.out += d.toString();
+      else got.exit = JSON.parse(d.toString()).exit;
+    });
+    ws.on("close", (code: number) => void (got.closed = code));
+    await until(() => got.out.includes("hello from the shell"));
+    helper.stdout.write("and then this");
+    await until(() => got.out.includes("and then this"));
     helper.child.emit("close", 0);
-    const s = await h.app.inject({ method: "GET", url: `/terminals/${id}/stream`, headers: { cookie: ben }, payloadAsStream: true });
-    expect(s.statusCode).toBe(200);
-    expect(s.headers["content-type"]).toContain("text/event-stream");
-    let text = "";
-    for await (const chunk of s.stream()) {
-      text += chunk.toString();
-      if (text.includes("event: exit")) break;
-    }
-    const out = /event: out\ndata: (.+)\n/.exec(text)![1]!;
-    expect(Buffer.from(out, "base64").toString()).toBe("hello from the shell\r\n");
-    expect(text).toContain('event: exit\ndata: {"code":0}');
+    await until(() => got.closed !== undefined);
+    expect(got.exit).toBe(0);
+    expect(got.closed).toBe(1000);
+  });
+
+  it("opens the socket only for this app's pages and the terminal's own person", async () => {
+    const { id } = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    // Another site's page: the browser would send the cookie, but its origin gives it away.
+    await expect(socket(id, { cookie: ben, origin: "https://evil.example" })).rejects.toThrow(/403/);
+    await expect(socket(id, { cookie: ben })).rejects.toThrow(/403/);
+    await expect(socket(id, { origin: ORIGIN })).rejects.toThrow(/401/);
+    await expect(socket(id, { origin: ORIGIN, authorization: `Bearer ${DAEMON_TOKEN}` })).rejects.toThrow(/403/);
+    await expect(socket("0".repeat(32))).rejects.toThrow(/404/);
   });
 
   it("says whether a card has a folder, and which terminal is open there", async () => {
@@ -163,6 +190,35 @@ describe("card terminal routes", () => {
     const opened = (await post(`/packages/${cardPackage}/terminal`, {})).json();
     expect((await get(cardPackage)).json().terminal).toMatchObject({ id: opened.id, running: true });
     expect((await get("does-not-exist")).statusCode).toBe(404);
+  });
+
+  it("lists the person's terminals with their cards' titles, and nobody else's", async () => {
+    const opened = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    const list = await h.app.inject({ method: "GET", url: "/terminals", headers: { cookie: ben } });
+    expect(list.statusCode, list.body).toBe(200);
+    const mine = list.json() as { id: string; title: string; running: boolean; started_at: string }[];
+    expect(mine.find((t) => t.id === opened.id)).toMatchObject({ package_id: cardPackage, title: "Health check", running: true });
+    expect(Number.isNaN(Date.parse(mine[0]!.started_at))).toBe(false);
+    expect((await h.app.inject({ method: "GET", url: "/terminals" })).statusCode).toBe(401);
+  });
+
+  it("refuses to open, and shows no Git status, once the folder's .git leads somewhere else", async () => {
+    const gitFile = join(cardFolder, ".git");
+    const real = readFileSync(gitFile, "utf8");
+    const { id } = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    const before = await h.app.inject({ method: "GET", url: `/terminals/${id}/status`, headers: { cookie: ben } });
+    expect(before.json().git, before.body).not.toBeNull();
+    try {
+      writeFileSync(gitFile, "gitdir: evil.git\n");
+      const status = await h.app.inject({ method: "GET", url: `/terminals/${id}/status`, headers: { cookie: ben } });
+      expect(status.json().git).toBeNull();
+      await h.app.inject({ method: "DELETE", url: `/terminals/${id}`, headers: { cookie: ben, origin: ORIGIN } });
+      const r = await post(`/packages/${cardPackage}/terminal`, {});
+      expect(r.statusCode, r.body).toBe(409);
+      expect(r.json().code).toBe("card-git-changed");
+    } finally {
+      writeFileSync(gitFile, real);
+    }
   });
 
   it("refuses a card that has no folder of its own", async () => {
@@ -198,7 +254,7 @@ describe("card terminal routes", () => {
 
   it("answers 404 for a card that does not exist and for someone else's terminal id", async () => {
     expect((await post(`/packages/does-not-exist/terminal`, {})).statusCode).toBe(404);
-    expect((await post(`/terminals/${"0".repeat(32)}/input`, { data: "x" })).statusCode).toBe(404);
+    expect((await h.app.inject({ method: "GET", url: `/terminals/${"0".repeat(32)}`, headers: { cookie: ben } })).statusCode).toBe(404);
   });
 
   it("starts the card prompt unless the person turned it off, and only for the terminal that starts", async () => {

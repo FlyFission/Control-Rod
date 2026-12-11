@@ -1,4 +1,4 @@
-import { agentLabel } from "../../lib/council.js";
+import { seatSwapLines } from "../../lib/seatSwap.js";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { CloseX } from "../../components/CloseX.js";
 import { PanelFullToggle, SidePanel } from "../../components/SidePanel.js";
@@ -14,6 +14,9 @@ import { DrawerOutputs } from "./DrawerOutputs.js";
 import { AcceptanceReceiptAction } from "./AcceptanceReceipt.js";
 import { PanelScreenContext, PanelScreenView, type PanelScreen, usePanelScreen } from "../../components/PanelScreen.js";
 import { CardTerminal } from "../../components/CardTerminal.js";
+import { AnswerQuestion } from "../../components/AnswerQuestion.js";
+
+export { AnswerQuestion };
 import { AgentBadge } from "../../components/AgentBadge.js";
 import { RunCard, canStop, runLogScreen } from "../../components/RunLog.js";
 import { projectContextDefault } from "../../lib/context-profile.js";
@@ -440,62 +443,6 @@ function NextStep({ view, step, d }: { view: PackageView; step: DrawerStep; d: D
   );
 }
 
-/**
- * An agent's question, answered in one press: its options as buttons (the one it recommends first and
- * marked), each with what happens; a note can go with a choice, or instead of one.
- */
-export function AnswerQuestion({ packageId, question, onDone }: { packageId: string; question: AgentQuestion; onDone: () => void }) {
-  const [note, setNote] = useState("");
-  const [writing, setWriting] = useState(false);
-  const answer = useMutation({
-    mutationFn: (choice: number | undefined) => api.answerQuestion(packageId, question.run_id, { ...(choice !== undefined ? { choice } : {}), ...(note.trim() ? { text: note.trim() } : {}) }),
-    onSuccess: onDone,
-  });
-  const order = question.options.map((o, i) => ({ ...o, i })).sort((a, b) => (a.i === question.recommended ? -1 : b.i === question.recommended ? 1 : a.i - b.i));
-  if (answer.isSuccess)
-    return (
-      <p role="status" className="ok small">
-        Answered. The agent picks the work up again with your answer.
-      </p>
-    );
-  return (
-    <div className="bd-answer" role="group" aria-label="Answer the agent">
-      <ul className="bd-answer-options">
-        {order.map((o) => (
-          <li key={o.i}>
-            <button type="button" className={o.i === question.recommended ? "btn primary" : "btn ghost"} disabled={answer.isPending} onClick={() => answer.mutate(o.i)}>
-              {o.label}
-              {o.i === question.recommended && <span className="bd-answer-rec small"> Recommended</span>}
-            </button>
-            {o.consequence && <span className="muted small">{o.consequence}</span>}
-          </li>
-        ))}
-      </ul>
-      {question.reason && <p className="muted small">Why the agent recommends it: {question.reason}</p>}
-      {writing ? (
-        <div className="bd-answer-note">
-          <label className="small" htmlFor="bd-answer-note">
-            Your note (sent with the option you press, or alone)
-          </label>
-          <textarea id="bd-answer-note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
-          <button type="button" className="btn ghost small" disabled={answer.isPending || !note.trim()} onClick={() => answer.mutate(undefined)}>
-            Send the note only
-          </button>
-        </div>
-      ) : (
-        <button type="button" className="bd-link small" onClick={() => setWriting(true)}>
-          Add a note
-        </button>
-      )}
-      {answer.error && (
-        <p role="alert" className="error small">
-          {explain(answer.error, "The answer did not go through.")}
-        </p>
-      )}
-    </div>
-  );
-}
-
 type Section = "asked" | "check" | "outputs" | "runs" | "settings" | "signing";
 
 /** Everything else, folded: one disclosure, then one short row per topic. */
@@ -544,12 +491,12 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
   return (
     <section className="bd-details" aria-label="Details">
       <h3 className="bd-details-title small muted">Details</h3>
-      {view.checker_switch && (
-        // Flagged, never silent: the chosen checker was used up, so another vendor's agent checked.
-        <p className="small bd-checker-switch" role="note">
-          {agentLabel(view.checker_switch.from)}'s usage limit was used up, so {agentLabel(view.checker_switch.to)} checked this instead.
+      {seatSwapLines(view).map((line) => (
+        // Flagged, never silent: the chosen author or checker could not run, so another agent did.
+        <p key={line} className="small bd-checker-switch" role="note">
+          {line}
         </p>
-      )}
+      ))}
       {row(
         "asked",
         "What was asked",
@@ -665,6 +612,7 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
               <dd>
                 {author && <AgentBadge runtime={author} />}
                 {author ? agentName(author) : "Not started yet"}
+                {author && view.author_switch?.to === author ? ` (in place of ${agentName(view.author_switch.from)})` : ""}
               </dd>
             </div>
             <div>
@@ -672,6 +620,7 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
               <dd>
                 {checker && <AgentBadge runtime={checker} />}
                 {checker ? agentName(checker) : "Not checked yet"}
+                {checker && view.checker_switch?.to === checker ? ` (in place of ${agentName(view.checker_switch.from)})` : ""}
                 {needsIndependentCheck(pkg) ? " (a different agent from the author)" : ""}
               </dd>
             </div>

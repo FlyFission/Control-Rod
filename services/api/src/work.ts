@@ -22,10 +22,10 @@ import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScramm
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
 import { bindingSentence } from "./binding.js";
-import { FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
+import { FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, briefPath, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
 import { detectRepoCommands, repoCommandsSection } from "./repo-commands.js";
 import { type NuclearPack, loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
-import { type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
+import { ADDON_PACKS, type AddonPack, type AddonPackId, type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, loadAddonPack, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
 import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, customStageRunRole, diffLaneFromUpstream, mergeLaneUpdate, syncStageSkillsFromLaneUpdate, validateWorkflowSpec } from "./workflow-spec.js";
 import { loadSavedWorkflowSpec } from "./workflow-routes.js";
 import { Refusal } from "./refusal.js";
@@ -33,6 +33,7 @@ import { strictBase64 } from "./base64.js";
 import { captureLimits } from "./schemas.js";
 import { bindCheckout } from "./repos.js";
 import { type PublishResult, publishCheckout, readPullRequestHead } from "./repo-publish.js";
+import { type LandResult, landCheckout, undoLanding } from "./repo-land.js";
 import { environmentSecrets, maskLines, maskSecrets, maskSecretsDeep, openKeyAfter } from "./secret-mask.js";
 import { leftoverPaths, stoppedAttemptBefore, stoppedAttemptSection } from "./stopped-attempt.js";
 import { notifySignOff } from "./sign-off-status.js";
@@ -53,6 +54,7 @@ import { type SigningPolicy, governingPolicy, modeFor, policyReleasesNow, policy
 import { PRACTICE_AUTHOR, PRACTICE_CHECKER, PRACTICE_RUNTIME_HOLD, captureProjectId, guardPracticeCapture, isPracticeProject, isPracticeRuntime, practiceOffer } from "./practice.js";
 import { checkerModelAdmitted, countedProvider, defaultCheckerModel, verifyCountedAttestation } from "./run-attestation.js";
 import { mayBeSameRuntime, vendorFamilies } from "./vendor-families.js";
+import { type SeatFacts, independentCheckHold, readyNotes, unavailablePhrase, whyUnavailable } from "./seat-swaps.js";
 import { type Action, type KernelOutcome, type RuntimeIdentity, type Status, decide, digest } from "./kernel.js";
 import { passkeysOn } from "./passkeys.js";
 import {
@@ -122,6 +124,11 @@ const FENCE = /```attachment name="([^"\n]{1,200})" encoding="base64"\n([A-Za-z0
 /** The page reads the same generated limits, so neither side accepts what the other refuses. */
 export const CAPTURE_LIMITS = captureLimits();
 const CAPTURE_SOURCES = ["web", "cli", "voice", "chat"] as const;
+
+/** A stage skill reference without its pack prefix: "pocock:tdd" is "tdd". */
+function bareSkillName(skill: string): string {
+  return skill.includes(":") ? skill.slice(skill.indexOf(":") + 1) : skill;
+}
 
 function safeName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? "";
@@ -535,7 +542,7 @@ async function wholeChangeSection(c: Tx, captureId: string | null | undefined, d
   const cap = await c.query<{ checkout: boolean }>("select (body ? 'checkout') as checkout from captures where id = $1", [captureId]);
   if (!cap.rows[0]?.checkout) return null;
   const files = [...new Set(patches.flatMap((p) => patchFiles(p.bytes.toString("utf8"))))];
-  const list = files.length ? files.map((f) => `- \`${f}\``).join("\n") : "- (no files)";
+  const list = files.length ? files.map(scopePathItem).join("\n") : "- (no files)";
   const named = patches.map((p) => `inputs/deliverables/${p.name}`).join(" and ");
   return `## The whole change\n\nControl Rod opens the pull request from the checked-out commit plus ${named} and nothing else, so ${patches.length > 1 ? "those patches are" : "that patch is"} the complete change to the repository. Every file and line it does not touch stays exactly as it is. It touches:\n\n${list}\n\nJudge any criterion about other files or lines staying unchanged from this: it is met when the patch touches nothing beyond what the card asked for.\n`;
 }
@@ -653,6 +660,7 @@ export async function packageView(db: Db, id: string, cfg?: WorkConfig) {
     decisions: decisions.rows.map((d) => d.body),
     ...(await openQuestionOf(db, pkg, runs.rows.at(-1)?.body?.id)),
     ...(await checkerSwitchOf(db, runs.rows.filter((r) => r.body?.role === "pre-check").at(-1)?.body?.id)),
+    ...(await authorSwitchOf(db, runs.rows.filter((r) => r.body?.role === "author").at(-1)?.body?.id)),
     ...(await pullRequestOf(db, id, pkg.revision)),
     ...(await worktreeRemovedOf(db, id)),
     subject_digest: { algorithm: "sha256", value: s.digest },
@@ -900,12 +908,18 @@ function runtimeName(provider: unknown): string {
   return p;
 }
 
-/** Picks the runtime an author or intake run should use from what the daemon has, honoring a project preference when offered. */
-function pickRuntime(have: string[], preferred?: string): string | null {
+/**
+ * Picks the runtime an author or intake run should use from what the daemon has, honoring a project
+ * preference when offered. When the pick is not the person's, it avoids the card's chosen checker
+ * (`keepFree`) while another agent can write it, so the author never takes the checker's seat.
+ */
+function pickRuntime(have: string[], preferred?: string, keepFree?: string): string | null {
   const pref = preferred ? runtimeName(preferred) : "";
   if (pref && have.includes(pref)) return pref;
   // The practice author is last: the claim offers it only on the practice project, and only it there.
-  return [...withFake(RUNNABLE), PRACTICE_AUTHOR].find((r) => have.includes(r)) ?? null;
+  const order = [...withFake(RUNNABLE), PRACTICE_AUTHOR].filter((r) => have.includes(r));
+  const free = keepFree ? runtimeName(keepFree) : "";
+  return (free ? order.find((r) => !mayBeSameRuntime(r, free)) : undefined) ?? order[0] ?? null;
 }
 
 /**
@@ -922,9 +936,6 @@ function pickChecker(have: string[], authorRuntime: string, override: boolean, p
   if (other) return other;
   return override && have.includes(authorRuntime) ? authorRuntime : null;
 }
-
-export const WAITING_FOR_INDEPENDENT_RUNTIME =
-  "Waiting for an independent runtime: install Codex, or proceed with a recorded owner override.";
 
 /** Provider and model that ran a run: the model the runtime reported, else the one asked for. */
 function identityOf(run: Json, trace?: Json): RuntimeIdentity {
@@ -1346,6 +1357,7 @@ type WorkflowResolution = {
   skillVersions?: SkillVersionRecord[];
   nuclearLaneModified?: { modified: boolean; diff?: LaneDiff };
   autoUpdatedLanes?: { laneId: string; summary: string }[];
+  addons?: Partial<Record<AddonPackId, AddonPack>>;
 };
 
 export function specStagesForRole(spec: WorkflowSpecV1, role: string) {
@@ -1524,7 +1536,7 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
     const stageSkills = specStagesForRole(spec, String(run.role)).flatMap((s) => s.skills);
     const skillVersions: SkillVersionRecord[] = stageSkills.map((block) => {
       const lane = laneById.get(block.packId);
-      const bare = block.skill.includes(":") ? block.skill.slice(block.skill.indexOf(":") + 1) : block.skill;
+      const bare = bareSkillName(block.skill);
       const entry = lane?.skills.find((e) => e.skill === block.skill || e.skill === bare);
       return {
         lane: block.packId,
@@ -1587,7 +1599,29 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
       }
     }
 
-    return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes };
+    // Load any add-on packs the stage names, verified against lock.json and their manifests.
+    const addons: Partial<Record<AddonPackId, AddonPack>> = {};
+    const isAddon = (id: string): id is AddonPackId => (ADDON_PACKS as readonly string[]).includes(id);
+    for (const packId of new Set(stageSkills.map((b) => b.packId).filter(isAddon))) {
+      try {
+        const loaded = loadAddonPack(join(cfg.root, "packs", "workflows"), packId);
+        if (!loaded) {
+          return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: `the ${packId} add-on pack is not installed on this control plane` };
+        }
+        addons[packId] = loaded;
+        // A block naming a skill the pinned pack does not ship stops the run, as an unresolved base skill does.
+        for (const b of stageSkills.filter((x) => x.packId === packId)) {
+          const bare = bareSkillName(b.skill);
+          if (!loaded.skills[bare]) {
+            return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: `stage skill ${packId}:${bare} is not in the ${packId} add-on pack` };
+          }
+        }
+      } catch (e) {
+        return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: (e as Error).message };
+      }
+    }
+
+    return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, addons };
   }
 
   let resolved: ReturnType<typeof resolveWorkflow>;
@@ -1679,7 +1713,7 @@ function specWorkflowBriefSections(n: WorkflowResolution, role: string): { secti
   };
 
   for (const block of ordered) {
-    const bareSkill = block.skill.includes(":") ? block.skill.slice(block.skill.indexOf(":") + 1) : block.skill;
+    const bareSkill = bareSkillName(block.skill);
     if (block.packId === "superpowers" || block.packId === "pocock") {
       const files = n.packs[block.packId]?.skills[block.skill] ?? n.packs[block.packId]?.skills[bareSkill];
       if (files) {
@@ -1688,6 +1722,11 @@ function specWorkflowBriefSections(n: WorkflowResolution, role: string): { secti
     } else if (block.packId === "nuclear-grade") {
       const bytes = n.nuclearPack?.skills[block.skill] ?? n.nuclearPack?.skills[bareSkill];
       if (bytes) pushInput(`workflow/nuclear-grade/${bareSkill}/SKILL.md`, bytes);
+    } else if (n.addons?.[block.packId as AddonPackId]) {
+      const files = n.addons[block.packId as AddonPackId]!.skills[bareSkill];
+      if (files) {
+        for (const f of files) pushInput(`workflow/${block.packId}/${bareSkill}/${f.name}`, f.bytes);
+      }
     } else {
       const lane = laneById.get(block.packId);
       const entry = lane?.skills.find((e) => e.skill === block.skill || e.skill === bareSkill);
@@ -1817,7 +1856,7 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
     if (drift?.outside.length) {
       inputs.push(file("scope-drift.json", Buffer.from(JSON.stringify(drift, null, 2))));
       extra.push(
-        `## Changes outside the fix scope\n\nThe previous check limited this fix to ${drift.scope_paths.map((p) => `\`${p}\``).join(", ")}. This round also changed ${drift.outside.map((p) => `\`${p}\``).join(", ")} (inputs/scope-drift.json). Check that each of those changes was needed, and say so in a finding if not.\n`,
+        `## Changes outside the fix scope\n\nThe previous check limited this fix to ${drift.scope_paths.map(briefPath).join(", ")}. This round also changed ${drift.outside.map(briefPath).join(", ")} (inputs/scope-drift.json). Check that each of those changes was needed, and say so in a finding if not.\n`,
       );
     }
   } else {
@@ -2149,7 +2188,22 @@ async function claimOnce(
           let runtime: string | null;
           let model: string | undefined;
           let effort: string | undefined;
-          let checkerSwitch: { from: string; to: string; reason: "usage-limit"; until: string } | undefined;
+          let checkerSwitch: { from: string; to: string; reason: "usage-limit" | "unavailable"; until?: string; why?: string } | undefined;
+          let authorSwitch: { from: string; to: string; why: string } | undefined;
+          // The card's chosen checker: the request's, the workflow's, the column's or the project's pick.
+          const preferredChecker =
+            capPrefs.checker?.ecosystem ??
+            specStageAgent(pkgSpec, "pre-check") ??
+            projPrefs?.laneAgents?.["agent-check"] ??
+            projPrefs?.checker;
+          // What the daemon last said about each agent, read only when a seat changes or a check waits.
+          const seatFacts = async (extra: Partial<SeatFacts>): Promise<SeatFacts> => ({
+            status: readyNotes((await c.query<{ value: string }>("select value from settings where key = 'runtime_status'")).rows[0]?.value),
+            benched,
+            offered: offer,
+            daemonOffered: runtimes,
+            ...extra,
+          });
           if (row.role === "pre-check") {
             if (pkg.status !== "in-verification") {
               logWhyWaiting(row, `its package is ${pkg.status}, not in verification`);
@@ -2157,11 +2211,6 @@ async function claimOnce(
             }
             const a = await latestAuthorRun(c, pkg.id, pkg.revision);
             const authorRuntime = runtimeName(a?.body.runtime?.provider);
-            const preferredChecker =
-              capPrefs.checker?.ecosystem ??
-              specStageAgent(pkgSpec, "pre-check") ??
-              projPrefs?.laneAgents?.["agent-check"] ??
-              projPrefs?.checker;
             const samePicked = Boolean(preferredChecker) && runtimeName(preferredChecker) === authorRuntime && (await policySameAgentCheck(c, pkg)) !== null;
             runtime = pickChecker(offer, authorRuntime, verifiedOverride(row.body), preferredChecker, samePicked);
             // Another independent agent only: a spent one is never swapped for the author's own.
@@ -2179,6 +2228,13 @@ async function claimOnce(
                 runtime = other;
               }
             }
+            // The chosen checker could not take the check and another independent agent did: said on the card.
+            const chosenChecker = preferredChecker ? runtimeName(preferredChecker) : "";
+            // An owner-override check on the author's own runtime is not a swap to another agent.
+            if (runtime && !checkerSwitch && chosenChecker && runtime !== chosenChecker && runtime !== authorRuntime) {
+              const why = whyUnavailable(chosenChecker, await seatFacts({ author: authorRuntime }));
+              checkerSwitch = { from: chosenChecker, to: runtime, reason: "unavailable", why: unavailablePhrase(why) };
+            }
             if (runtime) {
               model = resolveRunModel(runtime, capPrefs.checker, projPrefs?.checker, projPrefs?.checkerModel);
               effort = resolveRunEffort(runtime, capPrefs.checker, projPrefs?.checker, projPrefs?.checkerReasoning);
@@ -2186,7 +2242,8 @@ async function claimOnce(
             if (!runtime && offer.length > 0) {
               // Held, not skipped silently: say why on the run and in the office, replacing any older hold.
               // This covers an offer of only the author's runtime, and one of runtimes that cannot check.
-              await holdRun(c, cfg, row, pkg.id, WAITING_FOR_INDEPENDENT_RUNTIME, "independent-runtime");
+              const hold = independentCheckHold(chosenChecker || undefined, await seatFacts({ author: authorRuntime }), CHECKER_ORDER, samePicked);
+              await holdRun(c, cfg, row, pkg.id, hold.slice(0, 300), "independent-runtime");
             } else if (!runtime) {
               logWhyWaiting(row, `no agent was ready to check it (offered: none; the author ran on ${authorRuntime || "an unknown runtime"})`);
             }
@@ -2204,8 +2261,15 @@ async function claimOnce(
               continue;
             }
             if (row.body.waiting_key === CHECKOUT_RUNTIME_KEY) await releaseHold(c, cfg, row, "sandbox");
-            runtime = pickRuntime(authors, preferredAuthor);
-            runtime = spareOf(runtime, Boolean(preferredAuthor) && runtimeName(preferredAuthor) === runtime, (left) => pickRuntime(left), authors);
+            runtime = pickRuntime(authors, preferredAuthor, preferredChecker);
+            runtime = spareOf(runtime, Boolean(preferredAuthor) && runtimeName(preferredAuthor) === runtime, (left) => pickRuntime(left, undefined, preferredChecker), authors);
+            // The chosen author could not take the card and the next ready agent did (ADR 0024 decision 6):
+            // recorded on the run and said on the card, never silent.
+            const chosenAuthor = preferredAuthor ? runtimeName(preferredAuthor) : "";
+            if (row.role === "author" && runtime && chosenAuthor && runtime !== chosenAuthor) {
+              const why = whyUnavailable(chosenAuthor, await seatFacts(row.body.checkout ? { checkoutAuthors: CHECKOUT_AUTHORS } : {}));
+              authorSwitch = { from: chosenAuthor, to: runtime, why: unavailablePhrase(why) };
+            }
             if (runtime) {
               model = resolveRunModel(runtime, capPrefs.author, projPrefs?.author, projPrefs?.authorModel);
               effort = resolveRunEffort(runtime, capPrefs.author, projPrefs?.author, projPrefs?.authorReasoning);
@@ -2271,6 +2335,9 @@ async function claimOnce(
           }
           if (checkerSwitch) {
             await appendEvent(c, "run.checker-switched", row.id, SYSTEM, { package: pkg.id, role: row.role, revision: pkg.revision, ...checkerSwitch });
+          }
+          if (authorSwitch) {
+            await appendEvent(c, "run.author-switched", row.id, SYSTEM, { package: pkg.id, role: row.role, revision: pkg.revision, ...authorSwitch });
           }
           const started = await startRun(c, cfg, row, runtime, baseline, net.hosts, budget.reservedSeconds, ceiling ? minutesUp(ceiling.runSeconds + ceiling.marginSeconds) : null, model,
             // Only a daemon that said it reads the field is sent it: an older one refuses a job with a field it does not know.
@@ -3038,12 +3105,30 @@ export async function sweepLost(db: Db, cfg: WorkConfig): Promise<string[]> {
 }
 
 /** The owner queues a new run in place of a lost, failed or stopped one. Repeating is harmless. */
-/** Whether the latest check went to another vendor because the chosen checker was used up (run.checker-switched). */
+/** Whether the latest check went to another agent than the chosen checker, and why (run.checker-switched). */
 async function checkerSwitchOf(db: Db, runId: unknown) {
   if (typeof runId !== "string") return {};
   const e = (await db.query<{ body: Json }>(
     "select body from events where body->>'subject' = $1 and body->>'type' = 'run.checker-switched' order by seq desc limit 1", [runId])).rows[0]?.body;
-  return e ? { checker_switch: { from: String(e.data.from), to: String(e.data.to), reason: "usage-limit" as const, until: String(e.data.until) } } : {};
+  if (!e) return {};
+  const d = e.data ?? {};
+  return {
+    checker_switch: {
+      from: String(d.from),
+      to: String(d.to),
+      reason: d.reason === "unavailable" ? ("unavailable" as const) : ("usage-limit" as const),
+      ...(d.until ? { until: String(d.until) } : {}),
+      ...(d.why ? { why: String(d.why) } : {}),
+    },
+  };
+}
+
+/** Whether the latest author run went to another agent than the chosen author, and why (run.author-switched). */
+async function authorSwitchOf(db: Db, runId: unknown) {
+  if (typeof runId !== "string") return {};
+  const e = (await db.query<{ body: Json }>(
+    "select body from events where body->>'subject' = $1 and body->>'type' = 'run.author-switched' order by seq desc limit 1", [runId])).rows[0]?.body;
+  return e ? { author_switch: { from: String(e.data.from), to: String(e.data.to), why: String(e.data.why) } } : {};
 }
 
 /** The question the card waits on, for the package view. */
@@ -3421,6 +3506,11 @@ export async function recordRecheckOverride(
     }
     await requireAuthority(c, user, "recheck-override", needsOf(pkg.body));
     if (signed) await requireHardwareKey(c, String(signed.assertion.id ?? ""), needsOf(pkg.body));
+    // Work that needs an attested hardware key is never decided without one: not by a press while
+    // passkeys are off, and not under a signing policy (packageActions refuses the same steps).
+    else if (highConsequence(needsOf(pkg.body))) {
+      throw new Refusal(403, "hardware-key-required", "This work must be signed with an attested hardware key, so a press is not enough. Add one with controlrod passkey add, then sign this step with it.");
+    }
     const current = await currentDeliverable(c, pkg.id, pkg.revision);
     if (!current) throw new Refusal(409, "output-required", "No author deliverable is available to check");
     const subject = { package_id: pkg.id, package_revision: pkg.revision, deliverable_digest: current.digest, act: "recheck-override", reason: why };
@@ -4334,6 +4424,11 @@ async function decideTx(
     if (who.kind === "human") await requireAuthority(c, who.id, req.kind as SignerAction, needsOf(pkg.body));
     if (byPolicy) await requireAuthority(c, policy!.signed_by, req.kind as SignerAction, needsOf(pkg.body));
     if (signed) await requireHardwareKey(c, String(signed.assertion.id ?? ""), needsOf(pkg.body));
+    // Work that needs an attested hardware key is never decided without one: not by a press while
+    // passkeys are off, and not under a signing policy (packageActions refuses the same steps).
+    else if (highConsequence(needsOf(pkg.body))) {
+      throw new Refusal(403, "hardware-key-required", "This work must be signed with an attested hardware key, so a press is not enough. Add one with controlrod passkey add, then sign this step with it.");
+    }
     const s = await subjectOf(c, pkg);
     // A press with no passkey still binds to what the person saw: the digest they were shown.
     if (who.kind === "human" && (byPolicy || pressed) && req.expected_digest === undefined) {
@@ -4738,7 +4833,9 @@ export async function runtimeStatus(db: Db, orgId: string): Promise<{ reported_a
 // "not-github" is tried again when the server starts: a card on a local clone whose origin is on
 // GitHub was refused this way before its origin was read, and the check costs one git call.
 // "secret": the same accepted work would hold the same secret, so trying again cannot help.
-const PR_FINAL = new Set(["no-changes", "lane", "shared", "changed", "no-checkout", "secret"]);
+// "landed" and "conflict" are a local repository's outcomes (repo-land.ts): the work is in the
+// person's branch, or kept on a branch of its own for them to merge. Neither is tried again on its own.
+const PR_FINAL = new Set(["no-changes", "lane", "shared", "changed", "no-checkout", "secret", "landed", "conflict"]);
 /** When this server started: a claim made before it cannot belong to an attempt that is still running. */
 const STARTED_AT = Date.now();
 
@@ -4787,7 +4884,13 @@ export async function publishAccepted(db: Db, id: string, revision: number, atSt
     }
     const claim = randomUUID();
     const started = await appendEvent(c, "package.pr-started", id, SYSTEM, { revision, branch: publishBranchOf(id, revision), claim });
-    return { claim, at: started.at };
+    // A card accepted before local landing existed was told its work stays on its branch; it keeps that.
+    // Any not-github answer for this revision predates landing (landing records its own outcome),
+    // so a retry that failed or was cut short in between does not lose this.
+    const legacy = (await c.query(
+      `select 1 from events where body->>'subject' = $1 and body->>'type' = 'package.pr-not-opened' and body->'data'->>'reason' = 'not-github'
+         and (body->'data'->>'revision')::int = $2 limit 1`, [id, revision])).rowCount !== 0;
+    return { claim, at: started.at, legacy };
   });
   if (!first) return;
   const { claim } = first;
@@ -4796,7 +4899,7 @@ export async function publishAccepted(db: Db, id: string, revision: number, atSt
   // Every attempt ends with an outcome, so the card never stays at "opening": a thrown error or an
   // attempt still going when its claim runs out is recorded as not opened, with the reason in plain words.
   try {
-    await publishClaimed(db, id, revision, row, claim, first.at, routine, notOpened, testing);
+    await publishClaimed(db, id, revision, row, claim, first.at, routine, notOpened, testing, first.legacy);
   } catch (e) {
     const why = oneLineReason(e);
     console.error("[control-rod] pull request:", e);
@@ -4806,7 +4909,7 @@ export async function publishAccepted(db: Db, id: string, revision: number, atSt
 }
 
 /** Test seams for publishAccepted: the publisher, and how long an attempt may take. */
-export type PublishTesting = { publish?: typeof publishCheckout; attemptMs?: number };
+export type PublishTesting = { publish?: typeof publishCheckout; land?: typeof landCheckout; attemptMs?: number };
 
 /** An error's message on one short line, for a person to read. */
 function oneLineReason(e: unknown): string {
@@ -4814,10 +4917,20 @@ function oneLineReason(e: unknown): string {
   return (text.length > 200 ? `${text.slice(0, 200)}…` : text) || "an unexpected error";
 }
 
+/** Where accepted work went: a pull request's outcome, or a local repository's (repo-land.ts). */
+type Outcome =
+  | Extract<PublishResult, { opened: true }>
+  | { opened: false; reason: string; detail: string; landed?: { commit: string; reviewed: string; branch: string; merged: boolean; files: number; kept?: string } };
+
+function landOutcome(r: LandResult): Outcome {
+  if (r.landed) return { opened: false, reason: "landed", detail: "", landed: { commit: r.commit, reviewed: r.reviewed, branch: r.branch, merged: r.merged, files: r.files } };
+  return { opened: false, reason: r.reason, detail: r.detail, ...(r.kept ? { landed: { commit: "", reviewed: "", branch: "", merged: false, files: 0, kept: r.kept } } : {}) };
+}
+
 /** What an attempt does once it holds its claim (publishAccepted). */
 async function publishClaimed(
   db: Db, id: string, revision: number, row: { body: Json; capture_id: string | null; checkout: Json | null }, claim: string, claimedAt: string,
-  routine: () => Promise<{ ok: boolean }>, notOpened: (reason: string, detail: string) => Promise<unknown>, testing: PublishTesting,
+  routine: () => Promise<{ ok: boolean }>, notOpened: (reason: string, detail: string) => Promise<unknown>, testing: PublishTesting, legacy = false,
 ): Promise<void> {
   const checkout = row.checkout!;
   // The send budget counts from the claim's own time, the same clock the barrier measures.
@@ -4865,14 +4978,24 @@ async function publishClaimed(
   const issue = fix ? null : await issueOf(db, row.capture_id, String(checkout.repo ?? ""));
   // The description is the card's summary before merge: what changed, why, who checked it (issue 395).
   const summary = maskSecrets(`${prBody(pkg.body, s.verification ?? undefined, { idea: await ideaOf(db, row.capture_id), files: patch ? patchStats(patch.toString("utf8")) : [] })}${issue ? `\n\nCloses #${issue}` : ""}`);
-  const attempt = (testing.publish ?? publishCheckout)({
+  const published = (testing.publish ?? publishCheckout)({
     repo: String(checkout.repo ?? ""), root: String(checkout.root ?? ""), path: String(checkout.path ?? ""),
     boundHead: String(checkout.head ?? ""), finalHead, patch, publishBranch: fix ? fix.branch : publishBranchOf(id, revision),
     ...(fix ? { update: { prUrl: fix.prUrl } } : {}),
     title: String(pkg.body.title ?? id), body: summary, acceptedAt: String(accepted.decided_at),
     stillAllowed: async () => (await routine()).ok, deadline: sendBy,
   });
-  const record = async (result: PublishResult) => {
+  // A repository with no GitHub origin gets the work in its own branch instead (repo-land.ts). The
+  // not-github answer comes before anything is sent, so nothing reached GitHub first.
+  const attempt: Promise<Outcome> = published.then(async (r): Promise<Outcome> => {
+    if (r.opened || r.reason !== "not-github" || legacy || fix) return r;
+    const landed = await (testing.land ?? landCheckout)({
+      root: String(checkout.root ?? ""), path: String(checkout.path ?? ""), boundHead: String(checkout.head ?? ""), finalHead, patch,
+      title: String(pkg.body.title ?? id), acceptedAt: String(accepted.decided_at), keepBranch: publishBranchOf(id, revision),
+    });
+    return landed.landed || landed.reason !== "not-local" ? landOutcome(landed) : r;
+  });
+  const record = async (result: Outcome) => {
     await command(db, "package.open-pr", async (c) => {
       // A late failure from an overlapping attempt never hides a pull request already opened.
       const opened = await c.query("select 1 from events where body->>'subject' = $1 and body->>'type' = 'package.pr-opened' and (body->'data'->>'revision')::int = $2 limit 1", [id, revision]);
@@ -4880,7 +5003,7 @@ async function publishClaimed(
       if (result.opened) {
         await appendEvent(c, "package.pr-opened", id, SYSTEM, { revision, url: result.url, branch: result.branch, head: result.head, reused: result.reused, claim, summary });
       } else {
-        await appendEvent(c, "package.pr-not-opened", id, SYSTEM, { revision, reason: result.reason, detail: result.detail, claim });
+        await appendEvent(c, "package.pr-not-opened", id, SYSTEM, { revision, reason: result.reason, detail: result.detail, claim, ...(result.landed ?? {}) });
       }
     });
     if (result.opened) void notifySignOff(db, id, revision, "accept", result.head).catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
@@ -4897,7 +5020,8 @@ async function publishClaimed(
   if (result === late) {
     await notOpened("failed", `Opening the pull request took longer than ${Math.round(PR_CLAIM_MS / 60_000)} minutes, so Control Rod stopped waiting for it. It tries again the next time it starts.`);
     // Should the attempt still open it, the card shows the pull request it opened.
-    void attempt.then((r) => (r.opened ? record(r) : undefined)).catch(() => undefined);
+    // Work that still lands late is already in the person's branch or folder, so the card says so.
+    void attempt.then((r) => (r.opened || r.reason === "landed" ? record(r) : undefined)).catch(() => undefined);
     return;
   }
   await record(result);
@@ -4922,6 +5046,40 @@ export async function resumePublishing(db: Db): Promise<void> {
   for (const p of r.rows) await publishAccepted(db, p.id, p.revision, true).catch(() => undefined);
 }
 
+/** Recorded when landed work is taken back out of the person's branch. */
+export const LAND_UNDONE = "package.land-undone";
+const undoing = new Set<string>();
+
+/**
+ * One press: takes the accepted work that landed in the person's own branch back out, with a new
+ * commit on top (repo-land.ts undoLanding). Only the latest revision's landing, and only once.
+ */
+export async function undoLanded(db: Db, user: string, id: string, testing: { undo?: typeof undoLanding } = {}): Promise<{ undone: true; commit: string }> {
+  const pkg = await currentPackage(db, id);
+  if (!pkg || pkg.status !== "accepted") throw new Refusal(409, "nothing-to-undo", "Only accepted work that landed in your repository can be undone.");
+  const e = (await db.query<{ body: Json }>(
+    `select body from events where body->>'subject' = $1 and body->>'type' in ('package.pr-started', 'package.pr-opened', 'package.pr-not-opened')
+       and (body->'data'->>'revision')::int = $2 order by seq desc limit 1`, [id, pkg.revision])).rows[0]?.body;
+  if (e?.type !== "package.pr-not-opened" || e.data?.reason !== "landed" || typeof e.data.commit !== "string" || typeof e.data.branch !== "string") {
+    throw new Refusal(409, "nothing-to-undo", "Only accepted work that landed in your repository can be undone.");
+  }
+  if (undoing.has(id)) throw new Refusal(409, "nothing-to-undo", "This work is being undone already.");
+  undoing.add(id);
+  try {
+    const done = (await db.query<{ n: number }>(
+      `select count(*)::int as n from events where body->>'subject' = $1 and body->>'type' = $2 and (body->'data'->>'revision')::int = $3`, [id, LAND_UNDONE, pkg.revision])).rows[0]?.n ?? 0;
+    if (done > 0) throw new Refusal(409, "nothing-to-undo", "This work was undone already.");
+    const checkout = (await db.query<{ checkout: Json | null }>("select body->'checkout' as checkout from captures where id = $1", [pkg.capture_id])).rows[0]?.checkout;
+    if (!checkout?.path || !checkout?.root) throw new Refusal(409, "nothing-to-undo", "This card did not work in a repository folder.");
+    const r = await (testing.undo ?? undoLanding)({ root: String(checkout.root), path: String(checkout.path), commit: e.data.commit, branch: e.data.branch, title: String(pkg.body.title ?? id) });
+    if (!r.undone) throw new Refusal(409, "undo-refused", r.detail);
+    await command(db, "package.land-undo", (c) => appendEvent(c, LAND_UNDONE, id, { kind: "human", id: user }, { revision: pkg.revision, commit: r.commit, landed: e.data.commit }));
+    return { undone: true, commit: r.commit };
+  } finally {
+    undoing.delete(id);
+  }
+}
+
 /** The latest pull request attempt for this revision, as the card shows it. */
 async function pullRequestOf(db: Db, id: string, revision: number) {
   const r = await db.query<{ body: Json }>(
@@ -4935,6 +5093,13 @@ async function pullRequestOf(db: Db, id: string, revision: number) {
     void notifySignOff(db, id, revision, "accept", "").catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
     return { pull_request: { state: "opened", url: e.data.url, branch: e.data.branch, at: e.at, ...(typeof e.data.summary === "string" ? { summary: e.data.summary } : {}), ...(watch ? { watch } : {}) } };
   }
+  if (e.type === "package.pr-not-opened" && e.data.reason === "landed") {
+    const undone = (await db.query<{ n: number }>(
+      `select count(*)::int as n from events where body->>'subject' = $1 and body->>'type' = $2 and (body->'data'->>'revision')::int = $3`, [id, LAND_UNDONE, revision])).rows[0]?.n ?? 0;
+    // A plain folder has no branch: its work was written into the folder.
+    return { pull_request: { state: "landed", ...(e.data.branch ? { branch: e.data.branch } : {}), commit: e.data.commit, merged: e.data.merged === true, ...(undone > 0 ? { undone: true } : {}), at: e.at } };
+  }
+  if (e.type === "package.pr-not-opened" && e.data.reason === "conflict") return { pull_request: { state: "held", detail: e.data.detail, ...(typeof e.data.kept === "string" ? { branch: e.data.kept } : {}), at: e.at } };
   if (e.type === "package.pr-not-opened") return { pull_request: { state: e.data.reason === "no-changes" ? "no-changes" : "not-opened", detail: e.data.detail, at: e.at } };
   // An attempt whose claim ran out with no outcome stopped without an answer (the server stopped mid-way).
   if (Date.now() - new Date(String(e.at)).getTime() >= PR_CLAIM_MS) {

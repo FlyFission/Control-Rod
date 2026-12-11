@@ -25,4 +25,10 @@ describe("daemonPresence", () => {
     expect(p).toEqual({ state: "no-agent", reasons: ["claude: not signed in"] });
     expect(daemonNoticeText(p)?.detail).toMatch(/Claude Code or Codex/);
   });
+  it("points native Windows at Ubuntu on WSL instead of asking for a sign-in", () => {
+    const reason = "the agent sandbox is qualified on WSL2, native Linux and macOS, not on windows; run the qualification here (spikes/runtime-confinement) before it is offered";
+    const text = daemonNoticeText({ state: "no-agent", reasons: [`claude: ${reason}`] });
+    expect(text?.title).toBe("On Windows, agents run inside Ubuntu (WSL).");
+    expect(text?.guide).toMatch(/install-windows/);
+  });
 });

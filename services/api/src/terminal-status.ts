@@ -9,6 +9,7 @@ import type { Db } from "./db/index.js";
 import { type AgentSession, liveAgentSession } from "./agent-sessions.js";
 import { type RepoCommand, detectRepoCommands } from "./repo-commands.js";
 import { MAX_RUN_EVENTS } from "./run-limits.js";
+import { boundGitDir, gitLinkIntact } from "./card-terminals.js";
 
 const run = promisify(execFile);
 
@@ -82,16 +83,28 @@ export function parseGitStatus(out: string): GitStatus {
   return s;
 }
 
-export async function gitStatus(folder: string, env: NodeJS.ProcessEnv = process.env): Promise<GitStatus | null> {
+/**
+ * The card folder's Git status, read through the Git folder bound at capture (`gitDir`), never through
+ * whatever the folder's `.git` entry names now: the agent can write its folder, and a `.git` it points at a
+ * Git folder of its own would have git run that folder's commands (a clean filter) as the person. Null
+ * when the capture names no Git folder or the folder's `.git` no longer leads to it.
+ */
+export async function gitStatus(folder: string, gitDir: string | null, env: NodeJS.ProcessEnv = process.env): Promise<GitStatus | null> {
+  if (!gitDir || !gitLinkIntact(folder, gitDir)) return null;
   try {
     // The person's environment without Control Rod's own settings; no fsmonitor, no system config,
-    // no index lock taken.
-    const { stdout } = await run("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"], {
-      cwd: folder,
-      timeout: 5000,
-      maxBuffer: 4 * 1024 * 1024,
-      env: { ...env, GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
-    });
+    // no index lock taken. Git's own GIT_DIR-style settings from the environment are dropped too.
+    const clean = Object.fromEntries(Object.entries(env).filter(([k]) => !/^GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|CONFIG.*)$/.test(k)));
+    const { stdout } = await run(
+      "git",
+      ["--git-dir", gitDir, "--work-tree", folder, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"],
+      {
+        cwd: folder,
+        timeout: 5000,
+        maxBuffer: 4 * 1024 * 1024,
+        env: { ...clean, GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
+      },
+    );
     return parseGitStatus(stdout);
   } catch {
     return null;
@@ -274,6 +287,6 @@ export function runActions(folder: string): TerminalAction[] {
 }
 
 export async function terminalStatus(db: Db, packageId: string, folder: string, env: NodeJS.ProcessEnv): Promise<TerminalStatus> {
-  const [git, agent] = await Promise.all([gitStatus(folder, env), cardAgent(db, packageId)]);
+  const [git, agent] = await Promise.all([boundGitDir(db, packageId).then((d) => gitStatus(folder, d, env)), cardAgent(db, packageId)]);
   return { git, agent, live: liveAgentSession(folder, env), run: runActions(folder), resume: resumeActions(agent, env) };
 }

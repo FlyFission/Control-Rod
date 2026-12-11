@@ -2,10 +2,9 @@
 import Page from "../layouts/Page.astro";
 import { facts, href } from "../lib/site";
 import { core7 } from "../lib/core7";
+import Reactor from "../components/Reactor.astro";
 
 const core = core7;
-const b = facts.method.briefs;
-const n = (x: number) => x.toLocaleString("en-US");
 ---
 <Page
   title="The method: nuclear-grade context engineering · Control Rod"
@@ -22,12 +21,23 @@ const n = (x: number) => x.toLocaleString("en-US");
     </div>
   </header>
 
+  <section class="section method-core" aria-labelledby="dial-title">
+    <div class="wrap">
+      <div class="core-head">
+        <p class="eyebrow">In Control Rod</p>
+        <h2 id="dial-title">Light by default. Nuclear when it matters.</h2>
+        <p class="plain">Every card has a context setting. Light keeps routine changes fast. Nuclear drives all seven habits into the work. Cards graded Safety or Material, the two highest-stakes grades, always run Nuclear.</p>
+      </div>
+      <Reactor id="core-method" />
+    </div>
+  </section>
+
   <section class="section" aria-labelledby="idea-title">
     <div class="wrap">
       <div class="section-head">
         <p class="eyebrow">The idea</p>
         <h2 id="idea-title">Agents fail like people do.</h2>
-        <p class="plain">They take things for granted, drift off the goal, and mark their own work as done. The fixes are old and proven. They just had to be written down where an agent will read them.</p>
+        <p class="plain">They take things for granted, drift off the goal, and mark their own work as done. The fixes are old and proven. Here they are written where an agent will read them.</p>
       </div>
       <div class="principles">
         <div>
@@ -36,11 +46,11 @@ const n = (x: number) => x.toLocaleString("en-US");
         </div>
         <div>
           <h3>Evidence over confidence</h3>
-          <p>"Looks good" is not a result. A passing test, a second reviewer or a named gap is.</p>
+          <p>A result is a passing test, a second reviewer or a named gap.</p>
         </div>
         <div>
           <h3>Small enough to carry</h3>
-          <p>Short cards agents can follow every time, instead of a manual nobody reads.</p>
+          <p>Short cards agents follow every time.</p>
         </div>
       </div>
     </div>
@@ -50,7 +60,7 @@ const n = (x: number) => x.toLocaleString("en-US");
     <div class="wrap">
       <div class="section-head">
         <p class="eyebrow">The Core {core.length}</p>
-        <h2 id="core-title">Seven habits every agent gets.</h2>
+        <h2 id="core-title">Seven habits, one per rod.</h2>
         <p class="plain">Each one is a short card with a clear test for done. Open any line to see the original wording.</p>
       </div>
       <ol class="core7">
@@ -74,28 +84,6 @@ const n = (x: number) => x.toLocaleString("en-US");
     </div>
   </section>
 
-  <section class="section" aria-labelledby="dial-title">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">In Control Rod</p>
-        <h2 id="dial-title">Light by default. Nuclear when it matters.</h2>
-        <p class="plain">Every card has a context setting. Light keeps the agent's brief short and cheap. Nuclear adds the method. Safety work always runs Nuclear.</p>
-      </div>
-      <div class="dial">
-        <div>
-          <span class="label">Light</span>
-          <div class="tok">{n(b.lightMax)}<small>tokens or less</small></div>
-          <p>The brief an author agent gets: the task, the rules of the repo, and nothing else.</p>
-        </div>
-        <div class="nuclear">
-          <span class="label">Nuclear</span>
-          <div class="tok">{n(b.nuclearMin)}–{n(b.nuclearMax)}<small>tokens</small></div>
-          <p>The same brief plus the Core {core.length} and any add-on sets the card needs.</p>
-        </div>
-      </div>
-      <p class="small" style="margin-top:1.2rem">Measured on Control Rod's test briefs by <code class="mono">{b.measuredBy}</code>.</p>
-    </div>
-  </section>
 
   <section class="closing" aria-labelledby="use-title">
     <div class="wrap">
@@ -105,7 +93,7 @@ const n = (x: number) => x.toLocaleString("en-US");
         <a class="btn btn-quiet" href={facts.method.upstream}>The method on GitHub</a>
         <a class="link" href={href()}>Back to Control Rod</a>
       </div>
-      <p class="under-cta">This is a way of working, not a certification. It makes no claim of NQA-1, ISO or any other compliance.</p>
+      <p class="under-cta">A way of working, drawn from how nuclear plants run.</p>
     </div>
   </section>
 </Page>

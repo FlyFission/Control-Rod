@@ -64,6 +64,7 @@ export const COMMANDS = {
   "decision.apply": entry("member", "direct", "Release; Verdict", "write"),
   "package.open-pr": entry("system", "none", "Record a draft pull request attempt for accepted work", "read"),
   "capture.from-issue": entry("member", "none", "Bring in a GitHub issue as an unclassified card"),
+  "package.land-undo": entry("member", "none", "Take accepted work that landed in a local repository back out with a new commit"),
   "package.tidy": entry("member", "none", "Remove a finished card's worktree folder after saving its files as a checkpoint"),
   "package.fixup": entry("member", "none", "Start a follow-up card that fixes an accepted card's failing pull request checks or answers its review comments"),
   "verification.record-person": entry("member", "direct", "Record person verification"),

@@ -2540,14 +2540,16 @@
    gets the width. Code blocks and tables inside keep their own frames. */
 .file-screen-body > .preview,
 .file-screen-body > .preview-text,
-.file-screen-body > .markdown {
+.file-screen-body > .markdown,
+.file-screen-body > .markdown-with-outline > .preview {
   margin-top: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: none;
 }
-.file-screen-body > .file-markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4) {
+.file-screen-body > .file-markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4),
+.file-screen-body > .markdown-with-outline > .file-markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4) {
   max-width: 85ch;
 }
 /* In the full view a file is as tall as it needs: the panel scrolls, not a box inside it. */
@@ -2777,6 +2779,10 @@
 .bd-chip-opt-now {
   color: var(--accent);
   white-space: nowrap;
+}
+.bd-chip-opt-kind {
+  white-space: nowrap;
+  margin-left: auto;
 }
 .bd-chip-foot {
   margin: 6px 4px 2px;

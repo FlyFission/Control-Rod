@@ -98,6 +98,33 @@
   padding: 4px 20px;
   flex-wrap: nowrap;
 }
+/* The desktop app on Linux and Windows draws no native frame: the top bar and the brand row are where
+   the window is dragged, and the top bar leaves room on the right for the window buttons drawn over
+   it (apps/desktop/src/main/window-chrome.ts). The titlebar-area values come from the window, with a
+   fixed width where they are missing. */
+:root[data-window-controls] .shell .topbar,
+:root[data-window-controls] .shell .brand-row {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+:root[data-window-controls] .shell .topbar :is(a, button, input, select, textarea, summary, label, [role="button"], [tabindex]),
+:root[data-window-controls] .shell .brand-row :is(a, button, input, select, summary, [role="button"], [tabindex]) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+:root[data-window-controls] .shell .topbar .workspace-options-panel,
+:root[data-window-controls] .shell .topbar [open] > :not(summary) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+/* A drag region takes clicks whatever is drawn over it, so none while a dialog is open. */
+:root[data-window-controls]:has(dialog[open]) .shell :is(.topbar, .brand-row) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+:root[data-window-controls] .shell .topbar {
+  padding-right: max(160px, calc(20px + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
+}
 .shell .crumb {
   font-family: var(--sans);
   font-size: var(--fs-title);
@@ -190,6 +217,13 @@
   color: var(--stuck);
   border-color: var(--stuck);
 }
+.shell .cr-top-pip.is-new {
+  animation: cr-pip-flash 1s steps(1, end) infinite;
+}
+@keyframes cr-pip-flash {
+  0% { opacity: 1; }
+  50% { opacity: 0.2; }
+}
 @keyframes cr-pip-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.86); }
@@ -198,8 +232,12 @@
   animation-play-state: paused;
 }
 @media (prefers-reduced-motion: reduce) {
-  .shell .cr-top-pip {
+  .shell .cr-top-pip,
+  .shell .cr-top-pip.is-new {
     animation: none;
+  }
+  .shell .cr-top-pip.is-new {
+    box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--stuck);
   }
 }
 .shell .topbar .btn.small:focus-visible,

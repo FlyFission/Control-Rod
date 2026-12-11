@@ -117,7 +117,7 @@ export function MembersSection({ view, passkeys = browserPasskeys }: Props) {
     {
       name: "credential.revoke", verb: "revoke", fields: [
         { key: "credential_id", label: "Passkey", kind: "select", required: true, options: registry.credentials.filter((c: Json) => !c.revoked).map((c: Json) => ({
-          value: c.credential_id, label: `${memberName(c.member_id)}, registered ${time(c.registered_at)}${c.hardware ? ", hardware" : ""}`,
+          value: c.credential_id, label: `${memberName(c.member_id)}, registered ${time(c.registered_at)}${String(c.credential_id).startsWith("ssh:") ? ", security key for the terminal" : c.hardware ? ", hardware" : ""}`,
         })) },
         reasonField,
       ],

@@ -8,7 +8,7 @@ import { command } from "../src/commands/executor.js";
 import { appendEvent } from "../src/events.js";
 import { pullRequestWatcher } from "../src/pr-watch.js";
 import { PR_CLAIM_MS } from "../src/publish-claim.js";
-import { publishAccepted } from "../src/work.js";
+import { publishAccepted, undoLanded } from "../src/work.js";
 import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, addOwnPasskey, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 
@@ -223,14 +223,15 @@ describe("signing policy on a project", () => {
       expect(check, JSON.stringify((await view(id)).runs.map((r: Json) => [r.role, r.status, r.waiting_reason, r.failure ?? r.error ?? r.refusal]))).toBeTruthy();
       await asDaemon(`/runner/runs/${check.run.id}/complete`, { status: "succeeded", outputs: [], verification: { outcome: "pass", findings: [] } });
       expect((await view(id)).package.status).toBe("accepted");
-      // The pull request goes out after the accept commits; "demo" is a local repository, so the
-      // card says why there is none instead.
+      // The work goes out after the accept commits; "demo" is a local repository with no GitHub
+      // origin, so it would land on the person's own branch (repo-land.ts). This card handed in a
+      // report and no patch, so there is nothing to apply.
       let pr: Json | undefined;
       for (let i = 0; i < 50 && !(pr && pr.state !== "opening"); i++) {
         pr = (await view(id)).pull_request;
         if (!pr || pr.state === "opening") await new Promise((r) => setTimeout(r, 50));
       }
-      expect(pr).toMatchObject({ state: "not-opened", detail: expect.stringMatching(/Only a GitHub repository/) });
+      expect(pr).toMatchObject({ state: "no-changes", detail: expect.stringMatching(/nothing to apply/) });
       const events = await h.db.query<{ body: Json }>("select body from events where body->>'subject' = $1 and body->>'type' like 'package.pr-%' order by seq", [id]);
       expect(events.rows.map((e) => e.body.type)).toEqual(["package.pr-started", "package.pr-not-opened"]);
     } finally {
@@ -242,6 +243,8 @@ describe("signing policy on a project", () => {
     // The card from the test above: accepted, with a checkout, and a non-final outcome, so it may be tried again.
     const id = (await asOwner("GET", "/packages")).json().find((p: { id: string }) => p.id.endsWith("-PROUT")).id;
     const prEvents = async () => (await h.db.query<{ body: Json }>("select body from events where body->>'subject' = $1 and body->>'type' like 'package.pr-%' order by seq", [id])).rows.map((e) => e.body);
+    // A failed attempt on record lets it be tried again (no-changes above is final).
+    await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM_ACTOR, { revision: 0, reason: "failed", detail: "x", claim: "before" }));
 
     await publishAccepted(h.db, id, 0, false, { publish: async () => { throw new Error("git: index.lock exists\nanother git process is running."); } });
     expect((await view(id)).pull_request).toMatchObject({
@@ -268,6 +271,38 @@ describe("signing policy on a project", () => {
       vi.useRealTimers();
     }
     await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM_ACTOR, { revision: 0, reason: "failed", detail: "x", claim: "left" }));
+  });
+
+  it("lands accepted work in a repository with no GitHub origin, but never a card told before that it stays on its branch (folders-or-repos)", async () => {
+    const id = (await asOwner("GET", "/packages")).json().find((p: { id: string }) => p.id.endsWith("-PROUT")).id;
+    const notGithub = async () => ({ opened: false as const, reason: "not-github" as const, detail: "Only a GitHub repository gets a pull request; the work stays on its local branch." });
+    const landed: unknown[] = [];
+    const land = async (a: unknown) => {
+      landed.push(a);
+      return { landed: true as const, commit: "c".repeat(40), reviewed: "c".repeat(40), branch: "main", merged: false, files: 1, already: false };
+    };
+    // A card with no earlier answer: the work lands on the person's branch, once.
+    await publishAccepted(h.db, id, 0, false, { publish: notGithub, land });
+    expect(landed).toHaveLength(1);
+    expect(landed[0]).toMatchObject({ keepBranch: expect.stringMatching(/^controlrod\/.+-r0$/) });
+    expect((await view(id)).pull_request).toMatchObject({ state: "landed", branch: "main", commit: "c".repeat(40), merged: false });
+    await publishAccepted(h.db, id, 0, true, { publish: notGithub, land });
+    expect(landed).toHaveLength(1);
+    // Undo once; a second press finds nothing to undo.
+    const undo = vi.fn(async () => ({ undone: true as const, commit: "d".repeat(40) }));
+    expect(await undoLanded(h.db, "ben", id, { undo })).toEqual({ undone: true, commit: "d".repeat(40) });
+    expect((await view(id)).pull_request).toMatchObject({ state: "landed", undone: true });
+    await expect(undoLanded(h.db, "ben", id, { undo })).rejects.toMatchObject({ code: "nothing-to-undo" });
+    expect(undo).toHaveBeenCalledTimes(1);
+    // Told before local landing existed that its work stays on its branch: it keeps that answer,
+    // also after a retry that failed in between.
+    await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM_ACTOR, { revision: 0, reason: "not-github", detail: "x", claim: "old" }));
+    await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM_ACTOR, { revision: 0, reason: "failed", detail: "x", claim: "old2" }));
+    await publishAccepted(h.db, id, 0, false, { publish: notGithub, land });
+    expect(landed).toHaveLength(1);
+    expect((await view(id)).pull_request).toMatchObject({ state: "not-opened" });
+    // Leave a retryable outcome for the next test, which opens a pull request for this card.
+    await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM_ACTOR, { revision: 0, reason: "failed", detail: "x", claim: "old3" }));
   });
 
   it("opens the pull request with the card's summary, and the card shows that same text (issue 395)", async () => {

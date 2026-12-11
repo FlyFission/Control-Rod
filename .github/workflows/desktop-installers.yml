@@ -329,7 +329,9 @@ jobs:
           npm init -y > /dev/null
           npm install --no-audit --no-fund playwright@1.65.2
           npx playwright install --with-deps chromium
-          node "$GITHUB_WORKSPACE/src/apps/desktop/verify-places.mjs" http://127.0.0.1:7311 "$CONTROLROD_HOME" "$RUNNER_TEMP/places/shots" \
+          # Beside its playwright install, since Node resolves packages from the script's own folder.
+          cp "$GITHUB_WORKSPACE/src/apps/desktop/verify-places.mjs" .
+          node verify-places.mjs http://127.0.0.1:7311 "$CONTROLROD_HOME" "$RUNNER_TEMP/places/shots" \
             || { tail -80 "$RUNNER_TEMP/stack.log"; exit 1; }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

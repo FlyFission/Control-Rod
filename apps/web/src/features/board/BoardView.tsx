@@ -481,6 +481,8 @@ export function BoardView() {
           target.tagName === "SELECT" ||
           target.isContentEditable);
       if (inField || e.metaKey || e.ctrlKey || e.altKey) return;
+      // Keys typed in the side panel (a card, its terminal) belong to it, not to the board behind.
+      if (target?.closest?.(".side-panel")) return;
       if (document.querySelector(OPEN_MODAL)) return;
       if (!singleKeysOn()) return;
       const key = e.key.toLowerCase();

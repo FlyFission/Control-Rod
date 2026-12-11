@@ -167,6 +167,15 @@ describe("which view opens first", () => {
     expect(screen.getAllByText("Running").length).toBeGreaterThan(0);
   });
 
+  it("takes focus into Run when it opens there, so typing never reaches the page's shortcuts", async () => {
+    serve([done, live]);
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    await waitFor(() => {
+      const panel = document.querySelector(".ct-panel");
+      expect(panel?.contains(document.activeElement)).toBe(true);
+    });
+  });
+
   it("is Shell when the card's agent is not working", async () => {
     serve([done]);
     await renderPage(<CardTerminal packageId="WP-1" />);

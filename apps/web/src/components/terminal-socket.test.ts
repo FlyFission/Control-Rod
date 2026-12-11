@@ -36,13 +36,14 @@ class Sock {
 }
 
 function events() {
-  const got = { opens: [] as boolean[], out: [] as string[], exit: [] as (number | null)[], notes: [] as string[], lost: 0 };
+  const got = { opens: [] as boolean[], out: [] as string[], exit: [] as (number | null)[], notes: [] as string[], lost: 0, stopped: 0 };
   const on: TerminalSocketEvents = {
     open: (again) => void got.opens.push(again),
     output: (b) => void got.out.push(new TextDecoder().decode(b)),
     exit: (c) => void got.exit.push(c),
     note: (t) => void got.notes.push(t),
     lost: () => void got.lost++,
+    stopped: () => void got.stopped++,
   };
   return { on, got };
 }
@@ -90,6 +91,19 @@ describe("the card terminal's connection", () => {
     vi.runAllTimers();
     expect(Sock.all).toHaveLength(1);
     expect(got.lost).toBe(0);
+  });
+
+  it("hears that Control Rod is stopping, then neither reports the shell's exit nor tries again", () => {
+    const { on, got } = events();
+    connectTerminal("t1", on, make);
+    const s = Sock.all[0]!;
+    s.open();
+    s.receive(JSON.stringify({ stopping: true }));
+    s.receive(JSON.stringify({ exit: 143 }));
+    s.drop(1001);
+    vi.runAllTimers();
+    expect(got).toMatchObject({ stopped: 1, exit: [], lost: 0 });
+    expect(Sock.all).toHaveLength(1);
   });
 
   it("connects again after a drop, says so (the screen resets for the new snapshot), and gives up after the last try", () => {

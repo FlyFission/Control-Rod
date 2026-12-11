@@ -68,6 +68,8 @@ export interface TerminalSink {
   output(chunk: Buffer): boolean;
   /** The shell ended. */
   exit(code: number | null): void;
+  /** Control Rod is stopping (a restart, an update) and is about to end the shell. */
+  stopping?(): void;
   /** Calls back once the view's buffer has drained. */
   onceDrain(cb: () => void): void;
 }
@@ -378,6 +380,8 @@ export class CardTerminals {
   /** Ends every terminal (the server is stopping). */
   closeAll(): void {
     for (const [id, s] of this.sessions) {
+      // Views hear why first, so the shell's end reads as the restart it is.
+      for (const sink of [...s.sinks, ...s.starting.keys()]) sink.stopping?.();
       this.end(s);
       this.forget(id, s);
     }

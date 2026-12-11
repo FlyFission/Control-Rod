@@ -110,6 +110,24 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
   }, [auto, settled, pkg.data]);
   const pane = choice ?? auto;
   const inShell = pane === "shell";
+  // When the terminal opens, focus goes into the view it opened on, so typing lands there and not on
+  // the page's shortcuts behind it. The shell takes it once it is live; the Run view as soon as it shows.
+  const runPanel = useRef<HTMLDivElement | null>(null);
+  const openedFocus = useRef(false);
+  useEffect(() => {
+    if (openedFocus.current || auto === null || choice !== null) return;
+    if (auto === "shell") {
+      openedFocus.current = true;
+      focusOnShow.current = true;
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      openedFocus.current = true;
+      const el = runPanel.current;
+      (el?.querySelector<HTMLElement>(".ct-run-scroll") ?? el)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [auto, choice]);
 
   const live = state === "live" && term !== null;
   const status = useQuery({
@@ -287,6 +305,10 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
         note: (text) => setNote(text),
         // The terminal was closed elsewhere, or the server stopped and did not come back.
         lost: () => setState((s) => (s === "live" ? "failed" : s)),
+        stopped: () => {
+          setState("ended");
+          setNote(STOPPED);
+        },
       });
       // The whole logical line through a row: a long command wraps over several rows, above and below.
       const lineAt = (row: number) => {
@@ -639,7 +661,7 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
           data-own-escape=""
         />
         {!inShell && (
-          <div className="ct-panel" id={`${panels}-run`} role="tabpanel" aria-labelledby={`${panels}-tab-run`}>
+          <div ref={runPanel} className="ct-panel" id={`${panels}-run`} role="tabpanel" aria-labelledby={`${panels}-tab-run`} tabIndex={-1}>
             {pane === null ? (
               <p className="ct-run-empty small muted">Loading…</p>
             ) : (
@@ -786,6 +808,7 @@ const PANES = [
 ] as const;
 
 const ENDED_BY_YOU = "Terminal ended. Everything it started has stopped.";
+const STOPPED = "Control Rod restarted, so this shell ended.";
 const PIN_KEY = "controlrod.terminal.pin";
 /** The person's choice of the card prompt, kept in this browser; applied when the next terminal starts. */
 const PROMPT_KEY = "controlrod.terminal.prompt";

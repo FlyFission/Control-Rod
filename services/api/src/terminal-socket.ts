@@ -2,7 +2,8 @@
 // apps/web/src/components/terminal-socket.ts).
 //
 // Server to page: a snapshot of the screen, then what the shell prints, as binary frames; `{"exit": code}`
-// when the shell ends, then the socket closes (1000). Page to server: `{"i": text}` for typing and
+// when the shell ends, then the socket closes (1000); `{"stopping": true}` first when Control Rod is
+// stopping (a restart, an update) and ends every shell. Page to server: `{"i": text}` for typing and
 // `{"r": [cols, rows]}` for the screen's size. A refusal (a paste too large, a busy shell) comes back as
 // `{"note": words}` and the socket stays open. A terminal that is gone closes the socket with 4404.
 import type { WebSocket } from "@fastify/websocket";
@@ -34,6 +35,9 @@ export function serveTerminalSocket(terminals: CardTerminals, user: string, id: 
       if (!open()) return;
       socket.send(JSON.stringify({ exit: code }));
       socket.close(1000, "ended");
+    },
+    stopping: () => {
+      if (open()) socket.send(JSON.stringify({ stopping: true }));
     },
     onceDrain: (cb) => {
       if (!open() || queued < TERMINAL_HIGH_WATER) return cb();

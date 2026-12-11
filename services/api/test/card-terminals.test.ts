@@ -255,6 +255,16 @@ describe.skipIf(process.platform === "win32")("card terminals", () => {
     expect(helpers.every((h) => h.stdin.writableEnded)).toBe(true);
   });
 
+  it("tells each open view that Control Rod is stopping before it ends the shells", () => {
+    const { t } = hub();
+    const { id } = t.open("ben", "a", "/f", size);
+    let told = 0;
+    const { sink } = recorder();
+    t.attach("ben", id, { ...sink, stopping: () => void told++ });
+    t.closeAll();
+    expect(told).toBe(1);
+  });
+
   it("caps how many terminals run at once, counting only running ones", () => {
     const { t, helpers } = hub({ max: 2 });
     t.open("ben", "a", "/f", size);

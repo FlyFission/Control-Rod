@@ -9,15 +9,23 @@ import { platform } from "node:os";
 /** Anthropic's install of Claude Code's native build, the one the daemon can identify by digest. */
 export const CLAUDE_NATIVE_INSTALL = "curl -fsSL https://claude.ai/install.sh | bash";
 
-/** The real machine. */
-export function machine(env = process.env) {
+/**
+ * How Control Rod runs pnpm for its checkout: the `pnpm` on PATH, started in the checkout. Where it
+ * starts matters: pnpm (and Corepack) switch to the version the folder's package.json pins in
+ * "packageManager", so the same `pnpm` can be another version in another folder. `update` installs
+ * with exactly this and `doctor` reports its version, so the two cannot disagree (issue #446).
+ */
+export const checkoutPnpm = (root, env) => ({ cmd: "pnpm", opts: { cwd: root, env } });
+
+/** The real machine. `pnpm` is how update runs pnpm (checkoutPnpm). */
+export function machine(env = process.env, pnpm) {
   const os = platform();
   const which = (cmd) => {
     const r = spawnSync(os === "win32" ? "where" : "which", [cmd], { encoding: "utf8" });
     return r.status === 0 ? r.stdout.trim().split("\n")[0] : null;
   };
-  const version = (cmd, args = ["--version"]) => {
-    const r = spawnSync(cmd, args, { encoding: "utf8" });
+  const version = (cmd, args = ["--version"], opts) => {
+    const r = spawnSync(cmd, args, { encoding: "utf8", ...opts });
     return r.status === 0 ? (r.stdout || r.stderr).trim().split("\n")[0] : null;
   };
   return {
@@ -25,6 +33,7 @@ export function machine(env = process.env) {
     getuid: () => (typeof process.getuid === "function" ? process.getuid() : undefined),
     env,
     node: process.versions.node,
+    pnpm,
     which,
     version,
     run: (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", ...opts }),
@@ -156,7 +165,8 @@ export function checkMachine(d, { me = "controlrod" } = {}) {
     ok = false;
   } else lines.push(`ok    node 22.12+: ${nodeFound}`);
   for (const [name, found, required] of [
-    ["pnpm", d.version("pnpm"), true],
+    // The pnpm update runs, started where update starts it; not whatever `pnpm` is in the current folder.
+    ["pnpm", d.version(d.pnpm.cmd, ["--version"], d.pnpm.opts), true],
     ["go", d.version("go", ["version"]), true],
     // The web build runs tools/check_theme_assets.py, so the first start needs Python 3.
     ["python3 (the web build runs a Python check)", d.version("python3"), true],

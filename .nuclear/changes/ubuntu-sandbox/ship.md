@@ -1,12 +1,13 @@
 # Ship: Control Rod on Ubuntu
 
-Release decision: **owner said yes to building the plan, including the trust-surface edits; merge needs his yes on the reviewed pull request.**
+Release decision: **owner said yes to building the plan, including the trust-surface edits, and yes to merging the reviewed pull request (#421, head e487916, CI green).**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
 | Build plan v3: the 26.04 checker sandbox fix in `daemon/internal/runner/`, `scripts/lib/doctor.mjs`, and the installed-app proof in `.github/workflows/desktop-installers.yml` (sole-maintainer sign-off to edit) | Decision card: "Approve the Ubuntu 26.04 sandbox fix and the protected-file edits?" | "Yes, build it as planned" | 2026-12-10 21:26 America/New_York (2026-12-11 02:26 UTC) | Ben's project thread, decision card | Recorded by the agent; not the maintainer's signature or initials |
+| Merge PR #421 (trust surfaces `daemon/internal/runner/`, `scripts/`, `.github/workflows/desktop-installers.yml`; accepts risk R-04) on the reviewed state e487916 (sole-maintainer sign-off) | Decision card: "Merge the Ubuntu app PR #421 into main?" | "Yes, merge it" | 2026-12-10 23:41 America/New_York (2026-12-11 04:41 UTC) | Ben's project thread, decision card | Recorded by the agent; not the maintainer's signature or initials |
 
 ## Rollback and monitoring
 

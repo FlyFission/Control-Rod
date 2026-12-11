@@ -297,7 +297,7 @@ describe("the pull request's description", () => {
     expect(text).toContain("**Add x** (WP-1 r0)");
     expect(text).toContain("- x is 1");
     expect(text).toContain("Blind check: **pass** by codex (gpt-5), 0 findings.");
-    expect(prBody({ id: "WP-1" }, undefined, { author: "claude (claude-sonnet-5-5)" })).toContain("## Checked by\n\nWritten by claude (claude-sonnet-5-5).\n\nNo blind check on record.");
+    expect(prBody({ id: "WP-1" }, undefined, { author: "claude (claude-sonnet-5-5)" })).toContain("## Checked by\n\nNo blind check on record.\n\nWritten by claude (claude-sonnet-5-5).");
   });
 
   it("leads with what changed and why: the files from the patch and the request in the person's words", () => {

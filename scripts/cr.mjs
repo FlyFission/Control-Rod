@@ -13,7 +13,7 @@ import { homedir, platform } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureApiDist, newer } from "./lib/api-dist.mjs";
-import { checkMachine, machine } from "./lib/doctor.mjs";
+import { checkMachine, checkoutPnpm, machine } from "./lib/doctor.mjs";
 import { commandPath, link, ownerOf, refresh, unlink } from "./lib/link.mjs";
 import { stopLeftoverDatabase } from "./lib/leftover-db.mjs";
 import { daemonRestarts } from "./lib/daemon-restarts.mjs";
@@ -233,7 +233,7 @@ function databaseOk() {
  * that bear on agent runs, which a background start always prints.
  */
 function doctor({ agents = false, fix = false } = {}) {
-  const m = checkMachine(machine(), { me });
+  const m = checkMachine(machine(process.env, checkoutPnpm(root, cleanEnv())), { me });
   for (const l of m.lines) console.log(l);
   let ok = m.ok;
   if (!databaseOk()) ok = false;
@@ -948,7 +948,8 @@ async function updateCommand(flags) {
             console.error(`pnpm was not found. Install it (https://pnpm.io/installation) and run \`${me} update\` again.`);
             return false;
           }
-          return runAsync("pnpm", ["install", "--frozen-lockfile"], { cwd: root, env: cleanEnv() });
+          const pnpm = checkoutPnpm(root, cleanEnv());
+          return runAsync(pnpm.cmd, ["install", "--frozen-lockfile"], pnpm.opts);
         },
         // The updated checkout's own setup builds it, so a new version's build steps are the ones used.
         build: () =>

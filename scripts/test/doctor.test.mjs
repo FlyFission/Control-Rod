@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CLAUDE_NATIVE_INSTALL, agentCliRows, agentRunProblems, checkMachine, projectRepoRows, projectRepoWarningRows } from "../lib/doctor.mjs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { CLAUDE_NATIVE_INSTALL, agentCliRows, agentRunProblems, checkMachine, checkoutPnpm, machine, projectRepoRows, projectRepoWarningRows } from "../lib/doctor.mjs";
 
 const ELF = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
 const SCRIPT = Buffer.from("#!/u");
@@ -14,6 +18,7 @@ function fake({ os = "linux", uid = 1000, env = {}, path = {}, bwrapWorks = true
     getuid: () => uid,
     env,
     node: "22.12.0",
+    pnpm: { cmd: "pnpm" },
     which: (cmd) => (cmd in path ? `/usr/bin/${cmd}` : null),
     version: (cmd) => (cmd in path ? path[cmd] : null),
     run: (cmd, args) => {
@@ -107,6 +112,33 @@ test("on macOS, Antigravity counts as an agent that can run", () => {
   const r = checkMachine(fake({ os: "darwin", path: { ...tools, "sandbox-exec": "", agy: "1.0" } }));
   assert.equal(r.agentsOk, true);
   assert.ok(r.agentLines.includes("ok    agy (Antigravity): 1.0"));
+});
+
+// Issue #446. The stand-in pnpm does what pnpm does: it answers as the version the current folder's
+// package.json pins, and as its own version anywhere else. doctor is run from another folder, as
+// `controlrod doctor` can be, while update always starts pnpm in the checkout.
+test("doctor reports the pnpm update runs, not the pnpm of the folder it is run from (#446)", { skip: process.platform === "win32" }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cr-doctor-pnpm-"));
+  const [bin, checkout, elsewhere] = ["bin", "checkout", "elsewhere"].map((n) => join(dir, n));
+  for (const d of [bin, checkout, elsewhere]) mkdirSync(d);
+  writeFileSync(join(checkout, "package.json"), JSON.stringify({ packageManager: "pnpm@10.99.1" }));
+  writeFileSync(join(bin, "pnpm"), '#!/bin/sh\npinned=$(sed -n \'s/.*"packageManager":"pnpm@\\([^"]*\\)".*/\\1/p\' package.json 2>/dev/null)\necho "${pinned:-9.15.0}"\n');
+  chmodSync(join(bin, "pnpm"), 0o755);
+  const before = { cwd: process.cwd(), path: process.env.PATH };
+  t.after(() => {
+    process.chdir(before.cwd);
+    process.env.PATH = before.path;
+  });
+  process.env.PATH = `${bin}${delimiter}${before.path}`;
+  process.chdir(elsewhere);
+
+  const pnpm = checkoutPnpm(checkout, process.env);
+  const d = machine(process.env, pnpm);
+  assert.equal(d.version("pnpm"), "9.15.0", "the old lookup: pnpm --version in the folder doctor was run from");
+  // What update's install starts (scripts/cr.mjs updateCommand), asked for its version.
+  const updateRuns = spawnSync(pnpm.cmd, ["--version"], { encoding: "utf8", ...pnpm.opts }).stdout.trim();
+  assert.equal(updateRuns, "10.99.1");
+  assert.ok(checkMachine(d).lines.includes(`ok    pnpm: ${updateRuns}`), "doctor reports the version update runs");
 });
 
 test("an old node is MISSING with what was found", () => {

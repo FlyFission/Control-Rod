@@ -5,6 +5,7 @@ import { type Db, type Tx, readTx } from "./db/index.js";
 import { type Actor, type EventRecord, appendEvent, eventDigest, verifyChain } from "./events.js";
 import { digest } from "./kernel.js";
 import { Refusal } from "./refusal.js";
+import { parseSkBlob, verifySkSignature } from "./sshsig.js";
 import { recordObject } from "./workbench.js";
 
 /**
@@ -129,6 +130,21 @@ export async function checkSealSignature(seal: Json, ev: SealEvidence): Promise<
   if (!p || typeof hd !== "string" || typeof sd !== "string" || !seal?.assertion) return "signature-invalid";
   const request: SealRequest = { head_seq: p.head_seq, head_digest: hd, purpose: p.purpose, sealed_at: p.sealed_at };
   if (sealSubject(p.signer_id, p.org_id, request) !== sd) return "subject-mismatch";
+  // A seal signed with a security key from the terminal (`controlrod sign`): the SSHSIG must cover
+  // this seal's challenge, with the key's touch and PIN, from the retained public key.
+  if (typeof seal.assertion.credential_id === "string" && seal.assertion.credential_id.startsWith("ssh:")) {
+    const key = parseSkBlob(Buffer.from(ev.public_key, "base64url"));
+    const challenge = sealChallenge(sd, seal.nonce);
+    let named = "";
+    try {
+      named = String(JSON.parse(Buffer.from(String(seal.assertion.client_data_json), "base64url").toString("utf8"))?.challenge ?? "");
+    } catch {
+      return "signature-invalid";
+    }
+    if (!key || named !== challenge) return "signature-invalid";
+    const armored = Buffer.from(String(seal.assertion.signature), "base64url").toString("utf8");
+    return verifySkSignature(armored, Buffer.from(challenge, "utf8"), key).ok ? "valid" : "signature-invalid";
+  }
   try {
     const r = await verifyAuthenticationResponse({
       response: {

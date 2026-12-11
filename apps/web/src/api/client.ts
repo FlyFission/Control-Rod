@@ -259,6 +259,9 @@ export const api = {
   /** An administrative command that needs no signature (a proposal or a preference). */
   adminUnsigned: <T = Record<string, unknown>>(name: string, payload: Record<string, unknown>) =>
     call<T>("POST", `/admin/commands/${enc(name)}`, { payload }),
+  /** A signature `controlrod sign` made with a security key for this prompt, once; undefined while there is none. */
+  terminalSignature: (challenge: string) =>
+    call<{ assertion: Record<string, unknown> } | undefined>("GET", `/auth/terminal-signatures/${enc(challenge)}`),
   loginOptions: () => call<{ options: Record<string, unknown> }>("POST", "/auth/login/options"),
   loginVerify: (body: unknown) => call<Session>("POST", "/auth/login/verify", body),
   logout: () => call<Session>("POST", "/auth/logout").finally(forgetRunLogs),

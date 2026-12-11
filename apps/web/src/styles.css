@@ -2277,6 +2277,30 @@ select {
   overflow-wrap: anywhere;
 }
 
+/* Signing from a terminal (components/TerminalSignHint.tsx): one line at the bottom while a step
+   waits for a security key signature from `controlrod sign`. */
+.terminal-sign-hint {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: var(--fs-small);
+}
+.terminal-sign-hint p {
+  margin: 0;
+}
+
 /* Agent updates (components/AgentUpdates.tsx): a card over the top right, shown when the daemon's
    startup check found a newer agent CLI. */
 .agent-updates {

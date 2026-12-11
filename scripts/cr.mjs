@@ -1024,6 +1024,27 @@ program.command("status").description("is it running, where, and which version")
 program.command("open").description("open the app in your browser, signed in (starts it in the background if needed)").action(async () => exit(await openCommand()));
 const passkey = program.command("passkey").description("your passkeys");
 passkey.command("add").description("add a passkey from this Mac, for example when the old one is lost").action(async () => exit(await passkeyAddCommand()));
+// A FIDO2 security key signs from the terminal wherever a passkey signs (scripts/lib/security-key.mjs).
+const key = program.command("key").description("your security keys, for signing from the terminal (no Touch ID needed)");
+key.command("add").description("add a security key made with ssh-keygen -t ed25519-sk -O verify-required")
+  .argument("[public-key]", "the key's .pub file (found in ~/.ssh when there is one)")
+  .action(async (named) => exit(await cardsCommand(async (call) => {
+    const sk = await import("./lib/security-key.mjs");
+    const added = await sk.addKey(call, { home, named });
+    console.log(`Added your security key (${added.fingerprint}). When a step needs your signature, run \`${me} sign\`.`);
+  })));
+key.command("list").description("list your security keys").action(async () => exit(await cardsCommand(async (call) => {
+  const sk = await import("./lib/security-key.mjs");
+  const keys = await sk.listKeys(call);
+  if (!keys.length) console.log(`No security keys yet. Add one with \`${me} key add\`.`);
+  for (const k of keys) console.log(`${k.fingerprint}  ${k.type}${k.revoked ? "  (revoked)" : ""}`);
+})));
+program.command("sign").description("sign the step the page is waiting on, with your security key")
+  .argument("[number]", "which step, when several are waiting")
+  .action(async (pick) => exit(await cardsCommand(async (call) => {
+    const sk = await import("./lib/security-key.mjs");
+    await sk.signWaiting(call, { home, pick });
+  })));
 program.command("logs").description("show the log of a background start")
   .option("-f, --follow", "keep printing new lines")
   .action((o) => exit(logsCommand(o.follow)));

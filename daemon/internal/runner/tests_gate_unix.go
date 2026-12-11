@@ -65,7 +65,7 @@ func newTestFence(dir string, p *SandboxPolicy, at SandboxPaths) (TestFence, err
 	if home, err = canonicalPath(home); err != nil {
 		return nil, err
 	}
-	cfg := &grokBridgeConfig{Workspace: ws, RunHome: home, Denied: deny, DeniedPrefixes: prefixes, WriteDirs: []string{ws}, Loopback: true}
+	cfg := &grokBridgeConfig{Workspace: ws, RunHome: home, Denied: deny, DeniedPrefixes: prefixes, WriteDirs: []string{ws}}
 	if err := os.MkdirAll(filepath.Join(cfg.termHome(), "tmp"), 0o700); err != nil {
 		os.RemoveAll(home)
 		return nil, err

@@ -1,0 +1,12 @@
+ok  	github.com/flyfission/control-rod/daemon/cmd/controlrod
+ok  	github.com/flyfission/control-rod/daemon/internal/agentupdate
+ok  	github.com/flyfission/control-rod/daemon/internal/assurance
+ok  	github.com/flyfission/control-rod/daemon/internal/confinement
+ok  	github.com/flyfission/control-rod/daemon/internal/digest
+ok  	github.com/flyfission/control-rod/daemon/internal/governance
+ok  	github.com/flyfission/control-rod/daemon/internal/providermatrix
+ok  	github.com/flyfission/control-rod/daemon/internal/runner
+ok  	github.com/flyfission/control-rod/daemon/internal/terminal
+ok  	github.com/flyfission/control-rod/daemon/internal/tui
+?   	github.com/flyfission/control-rod/daemon/internal/version	[no test files]
+ok  	github.com/flyfission/control-rod/daemon/internal/wire

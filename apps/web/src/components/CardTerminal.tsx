@@ -7,6 +7,7 @@ import { AgentMark } from "./AgentMark.js";
 import { RunPane, Switch, readDetail, writeDetail, type RunDetail } from "./CardTerminalRun.js";
 import { isLive, pickRun } from "./run-tail.js";
 import { AGENT_NAMES, BAR_STEPS, InputTracker, ago, barPieces, contextWords, echoed, liveUsage, modelName, runTokenWords, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
+import { type TerminalSocket, connectTerminal } from "./terminal-socket.js";
 import "./card-terminal.css";
 
 /**
@@ -111,7 +112,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
     const el = host.current;
     if (!el) return;
     let disposed = false;
-    let source: EventSource | undefined;
+    let socket: TerminalSocket | undefined;
     let observer: ResizeObserver | undefined;
     let cleanupTerm: (() => void) | undefined;
     let stopTimers: () => void = () => undefined;
@@ -210,17 +211,22 @@ export function CardTerminal({ packageId }: { packageId: string }) {
       setLast(stored);
       xterm.focus();
 
-      // Typing goes out in order, a few keystrokes at a time.
-      let pending = "";
-      let sending: Promise<void> = Promise.resolve();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const flush = () => {
-        timer = undefined;
-        const data = pending;
-        pending = "";
-        if (!data) return;
-        sending = sending.then(() => api.terminalInput(opened.id, data)).catch((e) => setNote(explain(e, "What you typed did not reach the terminal.")));
-      };
+      // One live connection carries the output here and the typing and size back (terminal-socket.ts).
+      // Each connection starts with a snapshot of the whole screen, so a reconnection starts from a clean screen.
+      socket = connectTerminal(opened.id, {
+        open: (again) => {
+          if (again) xterm.reset();
+          setState((s) => (s === "failed" ? "live" : s));
+        },
+        output: (bytes) => xterm.write(bytes),
+        exit: (code) => {
+          setState("ended");
+          setNote(endedByYou.current ? ENDED_BY_YOU : code === null ? "The shell ended." : `The shell ended (exit code ${code}).`);
+        },
+        note: (text) => setNote(text),
+        // The terminal was closed elsewhere, or the server stopped and did not come back.
+        lost: () => setState((s) => (s === "live" ? "failed" : s)),
+      });
       // The whole logical line through a row: a long command wraps over several rows, above and below.
       const lineAt = (row: number) => {
         const b = xterm.buffer.active;
@@ -253,8 +259,7 @@ export function CardTerminal({ packageId }: { packageId: string }) {
             writeLast(opened.id, v);
           }, 250);
         }
-        pending += d;
-        timer ??= setTimeout(flush, 8);
+        socket?.type(d);
       };
       xterm.onData(send);
       typeRef.current = (text: string, run = true) => {
@@ -277,43 +282,18 @@ export function CardTerminal({ packageId }: { packageId: string }) {
         current = { cols: xterm.cols, rows: xterm.rows };
         setSize(current);
         clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => void api.terminalResize(opened.id, current).catch(() => undefined), 100);
+        resizeTimer = setTimeout(() => socket?.resize(current.cols, current.rows), 100);
       };
       fitRef.current = refit;
       observer = new ResizeObserver(refit);
       observer.observe(el);
-      stopTimers = () => {
-        clearTimeout(timer);
-        clearTimeout(resizeTimer);
-      };
+      stopTimers = () => clearTimeout(resizeTimer);
 
-      // Each connection starts with the whole scrollback, so a reconnect starts from a clean screen.
-      let connections = 0;
-      source = new EventSource(api.terminalStreamUrl(opened.id));
-      source.onopen = () => {
-        if (connections++ > 0) xterm.reset();
-      };
-      source.addEventListener("out", (ev) => {
-        const bin = atob((ev as MessageEvent<string>).data);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        xterm.write(bytes);
-      });
-      source.addEventListener("exit", (ev) => {
-        const { code } = JSON.parse((ev as MessageEvent<string>).data) as { code: number | null };
-        source?.close();
-        setState("ended");
-        setNote(endedByYou.current ? ENDED_BY_YOU : code === null ? "The shell ended." : `The shell ended (exit code ${code}).`);
-      });
-      source.onerror = () => {
-        // The terminal was closed elsewhere, or the server stopped: stop asking.
-        if (source?.readyState === EventSource.CLOSED) setState((s) => (s === "live" ? "failed" : s));
-      };
     })();
     return () => {
       disposed = true;
       stopTimers();
-      source?.close();
+      socket?.close();
       observer?.disconnect();
       cleanupTerm?.();
       searchRef.current = null;

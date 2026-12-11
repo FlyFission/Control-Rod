@@ -60,7 +60,7 @@ export interface TerminalView {
   rows: number;
 }
 
-/** Where a terminal's output goes: one open view (an event stream). */
+/** Where a terminal's output goes: one open view (its WebSocket; terminal-socket.ts). */
 export interface TerminalSink {
   /** Sends output; false when the view's buffer is full and it will call onDrain when it empties. */
   output(chunk: Buffer): boolean;

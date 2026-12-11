@@ -131,22 +131,19 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
     if (m.type() === "error") mock.errors.push(m.text());
   });
   page.on("pageerror", (e) => mock.errors.push(String(e)));
-  await page.addInitScript((shell: string) => {
+  await page.addInitScript(() => {
     window.localStorage.setItem("cr.look", "a");
     window.localStorage.setItem("cr.mode", "capital-projects");
-    // The event stream opens and stays quiet; a card terminal's stream prints a few lines of shell.
+    // The event stream opens and stays quiet.
     class Source {
       listeners = new Map<string, ((e: Event) => void)[]>();
       onopen: (() => void) | null = null;
       onerror: (() => void) | null = null;
       readyState = 1;
-      constructor(url: string) {
+      constructor() {
         setTimeout(() => {
           this.emit(new Event("open"));
           this.onopen?.();
-          if (url.includes("/terminals/")) {
-            this.emit(new MessageEvent("out", { data: btoa(unescape(encodeURIComponent(shell))) }));
-          }
         }, 30);
       }
       emit(e: Event) {
@@ -158,7 +155,7 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
       close() {}
     }
     Object.defineProperty(window, "EventSource", { value: Source, configurable: true });
-  }, shellText);
+  });
   const ok = (json: unknown) => ({ json });
   await page.route("**/workspace/projects", (r) => r.fulfill(ok([])));
   await page.route("**/workspace/projects/archived", (r) => r.fulfill(ok([])));
@@ -185,10 +182,12 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
     return r.fulfill(ok(r.request().method() === "POST" ? { id: `t-${id}`, package_id: id, folder, running: true, exit_code: null } : { folder, terminal: null }));
   });
   await page.route("**/terminals/*/status", (r) => r.fulfill(ok(TERMINAL_STATUS)));
-  await page.route("**/terminals/*/input", (r) => r.fulfill(ok({})));
-  await page.route("**/terminals/*/resize", (r) => {
-    mock.resizes++;
-    return r.fulfill(ok({}));
+  // The card terminal's live connection prints a few lines of shell and counts the sizes it is told.
+  await page.routeWebSocket("**/terminals/*/socket", (ws) => {
+    ws.onMessage((m) => {
+      if (typeof m === "string" && "r" in (JSON.parse(m) as object)) mock.resizes++;
+    });
+    setTimeout(() => ws.send(Buffer.from(shellText)), 30);
   });
   // What the app's own shell asks for on every screen.
   await page.route("**/runtimes", (r) => r.fulfill(ok({ runtimes: [], pins: [] })));

@@ -507,6 +507,9 @@ test("the status bar measures again once its fonts load, and takes back what fit
     await fontsHeld;
     await r.continue();
   });
+  // Room for every piece with any system's fallback glyphs (the branch and change marks are not in
+  // the bundled mono): 1440 px fits here but is a few pixels short on the CI runner.
+  await page.setViewportSize({ width: 1920, height: 1100 });
   await mockApp(page);
   // Fallback text far wider than the bundled mono, as on a machine whose fallback runs wide.
   await page.addInitScript(() => {
@@ -529,6 +532,8 @@ test("the status bar measures again once its fonts load, and takes back what fit
 });
 
 test("the status bar shows the card run's model, tokens and usage wide, and sheds them in order on a phone", async ({ page }) => {
+  // Wide enough for every piece with any system's fallback glyphs (see the test above).
+  await page.setViewportSize({ width: 1920, height: 1100 });
   const mock = await mockApp(page);
   await openTerminal(page, "Controller patch");
   const bar = page.getByLabel("Terminal status");

@@ -118,17 +118,79 @@ type FlightRecorder struct {
 
 // ChainVerification summarizes offline verification of a Flight Recorder JSONL file.
 type ChainVerification struct {
-	Valid              bool          `json:"valid"`
-	Path               string        `json:"path"`
-	EventCount         int           `json:"event_count"`
-	FirstSeq           uint64        `json:"first_seq"`
-	LastSeq            uint64        `json:"last_seq"`
-	HeadHash           string        `json:"head_hash"`
-	SpillageTombstones int           `json:"spillage_tombstones"`
-	FailedLine         int           `json:"failed_line,omitempty"`
-	FailedSeq          uint64        `json:"failed_seq,omitempty"`
-	FailureReason      string        `json:"failure_reason,omitempty"`
-	Events             []FlightEvent `json:"-"`
+	Valid              bool   `json:"valid"`
+	Path               string `json:"path"`
+	EventCount         int    `json:"event_count"`
+	FirstSeq           uint64 `json:"first_seq"`
+	LastSeq            uint64 `json:"last_seq"`
+	HeadHash           string `json:"head_hash"`
+	SpillageTombstones int    `json:"spillage_tombstones"`
+	FailedLine         int    `json:"failed_line,omitempty"`
+	FailedSeq          uint64 `json:"failed_seq,omitempty"`
+	FailureReason      string `json:"failure_reason,omitempty"`
+	// Anchored is true when the log's head file was found and the log reaches the head it records.
+	Anchored bool          `json:"anchored"`
+	Events   []FlightEvent `json:"-"`
+}
+
+// headAnchor is the log's last sequence and hash, kept beside it (<log>.head) and rewritten after every
+// append. Lines cut from the end of the log, or the whole log emptied or deleted, then no longer match
+// it. Someone who can rewrite both files can still cut both; the anchor only stops a cut that leaves
+// the head behind.
+type headAnchor struct {
+	LastSeq  uint64 `json:"last_seq"`
+	HeadHash string `json:"head_hash"`
+}
+
+func anchorPath(logPath string) string { return logPath + ".head" }
+
+// readAnchor returns the head file's record, nil when there is none.
+func readAnchor(logPath string) (*headAnchor, error) {
+	p := anchorPath(logPath)
+	info, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("flight recorder head file %q is not a regular file", p)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	var a headAnchor
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, fmt.Errorf("flight recorder head file %q: %w", p, err)
+	}
+	return &a, nil
+}
+
+// writeAnchor replaces the head file atomically.
+func writeAnchor(logPath string, a headAnchor) error {
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	tmp := anchorPath(logPath) + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(raw, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, anchorPath(logPath))
 }
 
 // SpillagePurgeRequest describes a local spillage containment and cryptographic tombstone operation.
@@ -253,7 +315,8 @@ func OpenFlightRecorder(cfg FlightRecorderConfig) (*FlightRecorder, error) {
 		if err := os.Chmod(absPath, 0o600); err != nil {
 			return nil, fmt.Errorf("governance: chmod flight recorder file: %w", err)
 		}
-		if info.Size() > 0 {
+		anchor, anchorErr := readAnchor(absPath)
+		if info.Size() > 0 || anchorErr != nil || (anchor != nil && anchor.LastSeq > 0) {
 			ver, err := VerifyChain(absPath)
 			if err != nil {
 				return nil, fmt.Errorf("governance: refuse to open tampered flight recorder: %w", err)
@@ -262,6 +325,10 @@ func OpenFlightRecorder(cfg FlightRecorderConfig) (*FlightRecorder, error) {
 			fr.lastHash = ver.HeadHash
 		}
 	} else if errors.Is(err, os.ErrNotExist) {
+		// A missing log whose head file records entries was deleted, not never written.
+		if a, aerr := readAnchor(absPath); aerr != nil || (a != nil && a.LastSeq > 0) {
+			return nil, fmt.Errorf("governance: refuse to open flight recorder %q: the log is gone but its head file records entries", absPath)
+		}
 		f, createErr := os.OpenFile(absPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 		if createErr != nil {
 			return nil, fmt.Errorf("governance: create flight recorder file: %w", createErr)
@@ -350,6 +417,9 @@ func (fr *FlightRecorder) appendLocked(ev FlightEvent) (FlightEvent, error) {
 
 	fr.lastSeq = ev.Seq
 	fr.lastHash = ev.EventHash
+	if err := writeAnchor(fr.path, headAnchor{LastSeq: ev.Seq, HeadHash: ev.EventHash}); err != nil {
+		return FlightEvent{}, fmt.Errorf("governance: write flight recorder head seq %d: %w", ev.Seq, err)
+	}
 	return ev, nil
 }
 
@@ -491,6 +561,25 @@ func VerifyChain(path string) (*ChainVerification, error) {
 
 		expectedSeq++
 		expectedPrev = ev.EventHash
+	}
+
+	// The log must reach the head its head file records (one entry past it is a crash between the
+	// two writes, and fine); the entry at that head must be the one recorded.
+	anchor, err := readAnchor(path)
+	if err != nil {
+		result.FailureReason = err.Error()
+		return result, fmt.Errorf("governance: verify chain %q: %w", path, err)
+	}
+	if anchor != nil {
+		if anchor.LastSeq > result.LastSeq || result.LastSeq > anchor.LastSeq+1 {
+			result.FailureReason = fmt.Sprintf("log ends at seq %d but its head file records seq %d", result.LastSeq, anchor.LastSeq)
+			return result, fmt.Errorf("governance: verify chain %q: %s", path, result.FailureReason)
+		}
+		if anchor.LastSeq > 0 && result.Events[anchor.LastSeq-result.FirstSeq].EventHash != anchor.HeadHash {
+			result.FailureReason = fmt.Sprintf("entry seq %d is not the one its head file records", anchor.LastSeq)
+			return result, fmt.Errorf("governance: verify chain %q: %s", path, result.FailureReason)
+		}
+		result.Anchored = true
 	}
 
 	result.Valid = true

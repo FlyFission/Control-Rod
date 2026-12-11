@@ -356,6 +356,33 @@ func TestFlightRecorderTamperAndTruncationDetection(t *testing.T) {
 		t.Fatal("VerifyChain should fail when seq does not start at 1")
 	}
 
+	// Case E: the log's head file catches lines cut from the end, an emptied log and a deleted log.
+	if ver, err := VerifyChain(logPath); err != nil || !ver.Anchored {
+		t.Fatalf("the intact log should verify against its head file: %+v %v", ver, err)
+	}
+	cut := strings.Join(lines[:2], "\n") + "\n"
+	if err := os.WriteFile(logPath, []byte(cut), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ver, err := VerifyChain(logPath); err == nil || ver.Valid {
+		t.Fatal("VerifyChain should fail when the last line was cut")
+	}
+	if err := os.WriteFile(logPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ver, err := VerifyChain(logPath); err == nil || ver.Valid {
+		t.Fatal("VerifyChain should fail on an emptied log")
+	}
+	if _, err := OpenFlightRecorder(FlightRecorderConfig{Path: logPath}); err == nil {
+		t.Fatal("OpenFlightRecorder should refuse to restart an emptied log")
+	}
+	if err := os.Remove(logPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenFlightRecorder(FlightRecorderConfig{Path: logPath}); err == nil {
+		t.Fatal("OpenFlightRecorder should refuse a deleted log whose head file records entries")
+	}
+
 	// Reopening a tampered chain must fail closed.
 	if _, err := OpenFlightRecorder(FlightRecorderConfig{Path: tamperedPath}); err == nil {
 		t.Fatal("OpenFlightRecorder should refuse to resume a tampered chain")
@@ -522,6 +549,17 @@ func TestInstructionFirewallPathsAndDiffs(t *testing.T) {
 		".gemini/settings.json",
 		"memory/session-notes.md",
 		"../CLAUDE.md",
+		// Paths Control Rod's own runtimes and common agents load (security audit AI-004).
+		".grok/settings.json",
+		".opencode/plugin/x.ts",
+		"opencode.json",
+		"_agents/rules.md",
+		"_agent/hooks.json",
+		"tools/hooks/pre.sh",
+		"AGENT.md",
+		".github/prompts/review.prompt.md",
+		".github/agents/reviewer.md",
+		".github/chatmodes/fast.chatmode.md",
 	}
 	rep := CheckInstructionFirewall(protectedPaths)
 	if !rep.Held {

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 
 	"github.com/creack/pty"
@@ -47,9 +48,13 @@ func runShell(ctx context.Context, dir string, in, out *os.File, keys <-chan []b
 		size = &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)}
 	}
 	// Every key goes to the shell as typed: no echo, no line editing, no signals of our own.
-	raw := exec.Command("stty", "raw", "-echo")
-	raw.Stdin = in
-	_ = raw.Run()
+	// The terminal's whole mode is saved first and put back when the shell ends (or fails to
+	// start): raw also turns off output processing and signal keys, which the control room's own
+	// key mode does not set again.
+	if saved, err := sttyOutput(in, "-g"); err == nil && saved != "" {
+		defer func() { _, _ = sttyOutput(in, saved) }()
+	}
+	_, _ = sttyOutput(in, "raw", "-echo")
 	where := cmd.Dir
 	if where == "" {
 		where, _ = os.Getwd()
@@ -95,4 +100,12 @@ func openBrowser(url string) error {
 		name = "open"
 	}
 	return exec.Command(name, url).Start()
+}
+
+// sttyOutput runs stty on the terminal in and returns what it printed, trimmed.
+func sttyOutput(in *os.File, args ...string) (string, error) {
+	c := exec.Command("stty", args...)
+	c.Stdin = in
+	b, err := c.Output()
+	return strings.TrimSpace(string(b)), err
 }

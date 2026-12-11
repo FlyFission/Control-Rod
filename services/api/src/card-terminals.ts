@@ -60,6 +60,32 @@ export interface TerminalView {
   rows: number;
   /** When the shell started (ISO time). */
   started_at: string;
+  /** A card's terminal, or a repository's shell (no card; opened from the Terminals page). */
+  kind: "card" | "repo";
+}
+
+/** The key a repository's shell is kept under, in place of a card's id. */
+export const repoKey = (path: string): string => `repo:${path}`;
+
+/**
+ * The folder a repository shell may open in: a repository directly inside one of the person's Repo
+ * folders (Setup), as `listed` gives them, reached without a link. Anything else is refused.
+ */
+export function repoShellFolder(listed: readonly string[], typed: unknown): string {
+  const path = typeof typed === "string" ? typed : "";
+  if (!path || !listed.includes(path)) {
+    throw new Refusal(404, "not-a-listed-repo", "That folder is not a repository in your Repo folders, so a shell will not open there.");
+  }
+  let real: string;
+  try {
+    real = resolveWithoutSymlinks(path);
+  } catch {
+    throw new Refusal(409, "repo-folder-gone", "That repository's folder is no longer there.");
+  }
+  if (real !== path || !existsSync(path) || !statSync(path).isDirectory()) {
+    throw new Refusal(409, "repo-folder-moved", "That repository's folder now leads somewhere else through a link, so a shell will not open there.");
+  }
+  return path;
 }
 
 /** Where a terminal's output goes: one open view (its WebSocket; terminal-socket.ts). */
@@ -515,7 +541,8 @@ export function clampedLines(screen: Screen): Screen {
 }
 
 function view(s: Session): TerminalView {
-  return { id: s.id, package_id: s.packageId, folder: s.folder, running: s.running, exit_code: s.exitCode, cols: s.screen.cols, rows: s.screen.rows, started_at: s.startedAt.toISOString() };
+  const kind = s.packageId.startsWith("repo:") ? "repo" : "card";
+  return { id: s.id, package_id: s.packageId, folder: s.folder, running: s.running, exit_code: s.exitCode, cols: s.screen.cols, rows: s.screen.rows, started_at: s.startedAt.toISOString(), kind };
 }
 
 /** Bytes a view may have queued before the shell is paused for it. */

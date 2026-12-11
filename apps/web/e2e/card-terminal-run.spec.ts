@@ -860,3 +860,50 @@ test("shows the last command's exit code from the shell's marks, and offers its 
   await shot(page, "command-marks");
   expect(mock.errors).toEqual([]);
 });
+
+test("Open a shell starts one in a repository with no card, on a page of its own", async ({ page }) => {
+  const mock = await mockApp(page);
+  await page.route("**/terminals", (r) => (r.request().resourceType() === "document" ? r.fallback() : r.fulfill({ json: [] })));
+  await page.route("**/repos/local", (r) =>
+    r.fulfill({ json: [{ name: "app", path: "/work/repos/app", folder: "~/repos", folder_path: "/work/repos", available: true, kind: "git" }] }),
+  );
+  let opened: unknown = null;
+  await page.route("**/repos/terminal", (r) => {
+    opened = r.request().postDataJSON();
+    return r.fulfill({ json: { id: "t-repo", package_id: "repo:/work/repos/app", folder: "/work/repos/app", running: true, exit_code: null, kind: "repo" } });
+  });
+  await page.goto("/terminals");
+  await page.getByRole("button", { name: "Open a shell" }).click();
+  await shot(page, "terminals-open-a-shell");
+  await page.getByRole("group", { name: "Open a shell in a repository" }).getByRole("button", { name: /app/ }).click();
+  await expect(page).toHaveURL(/\/terminals\/repo\?path=/);
+  await expect(page.locator(".xterm-rows")).toContainText("README.md");
+  await expect(page.getByRole("tab", { name: "Run" })).toHaveCount(0);
+  expect(opened).toMatchObject({ path: "/work/repos/app" });
+  await shot(page, "repo-shell");
+  expect(mock.errors).toEqual([]);
+});
+
+test("a full-window terminal fits the window, above the bar at the bottom, at narrow sizes too", async ({ page }) => {
+  const mock = await mockApp(page);
+  await page.route("**/repos/terminal", (r) =>
+    r.fulfill({ json: { id: "t-repo", package_id: "repo:/work/repos/app", folder: "/work/repos/app", running: true, exit_code: null, kind: "repo" } }),
+  );
+  // One page, resized in place: the person drags the window; a reload per size would also cancel
+  // the page's open requests, which WebKit reports as errors.
+  await page.goto(`/terminals/repo?path=${encodeURIComponent("/work/repos/app")}`);
+  await expect(page.locator(".xterm-rows")).toContainText("README.md");
+  for (const [width, height] of [[1440, 900], [1024, 768], [800, 600], [600, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(200);
+    const fit = await page.evaluate(() => {
+      const term = document.querySelector(".card-terminal")!.getBoundingClientRect();
+      const bar = document.querySelector<HTMLElement>(".bottom-bar");
+      const barTop = bar && getComputedStyle(bar).display !== "none" ? bar.getBoundingClientRect().top : window.innerHeight;
+      return { bottom: term.bottom, limit: Math.min(barTop, window.innerHeight) };
+    });
+    expect(fit.bottom, `${width}x${height}`).toBeLessThanOrEqual(fit.limit);
+    if (width === 800) await shot(page, "repo-shell-800");
+  }
+  expect(mock.errors).toEqual([]);
+});

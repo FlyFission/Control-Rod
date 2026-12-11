@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IBufferLine, ILink, Terminal } from "@xterm/xterm";
-import { FONT_DEFAULT, FONT_MAX, FONT_MIN, fileLinks, nextFontSize, readFontSize, rowCells, viewKey, writeFontSize } from "./terminal-keys.js";
+import { FONT_DEFAULT, FONT_MAX, FONT_MIN, fileLinks, keyHint, nextFontSize, readFontSize, rowCells, viewKey, writeFontSize } from "./terminal-keys.js";
 
 const key = (k: string, mods: Partial<Record<"metaKey" | "ctrlKey" | "altKey" | "shiftKey", boolean>> = {}, type = "keydown") => ({
   type,
@@ -24,6 +24,29 @@ describe("viewKey", () => {
     expect(viewKey(key("ArrowDown", { metaKey: true }), false)).toBe("next-command");
     expect(viewKey(key("C", { ctrlKey: true, shiftKey: true }), false)).toBe("copy");
     expect(viewKey(key("V", { ctrlKey: true, shiftKey: true }), false)).toBe("paste");
+  });
+
+  it("gives the same keys with Ctrl+Shift, where Cmd is the system's own (Linux, Windows)", () => {
+    const cs = { ctrlKey: true, shiftKey: true };
+    expect(viewKey(key("F", cs), false)).toBe("search");
+    expect(viewKey(key("K", cs), false)).toBe("clear");
+    expect(viewKey(key("ArrowUp", cs), false)).toBe("prev-command");
+    expect(viewKey(key("ArrowDown", cs), false)).toBe("next-command");
+  });
+
+  it("sizes text with Ctrl+= / Ctrl+- / Ctrl+0 off a Mac only (on a Mac, Ctrl+- is the shell's undo)", () => {
+    expect(viewKey(key("=", { ctrlKey: true }), false, false)).toBe("bigger");
+    expect(viewKey(key("-", { ctrlKey: true }), false, false)).toBe("smaller");
+    expect(viewKey(key("0", { ctrlKey: true }), false, false)).toBe("reset-size");
+    expect(viewKey(key("-", { ctrlKey: true }), false, true)).toBeNull();
+    expect(viewKey(key("=", { ctrlKey: true }), false, true)).toBeNull();
+  });
+
+  it("writes the keys the way this computer has them", () => {
+    expect(keyHint("F", true)).toBe("⌘F");
+    expect(keyHint("Up", true)).toBe("⌘↑");
+    expect(keyHint("F", false)).toBe("Ctrl+Shift+F");
+    expect(keyHint("Down", false)).toBe("Ctrl+Shift+Down");
   });
 
   it("copies on Ctrl+C only with a selection; otherwise the shell gets its interrupt", () => {

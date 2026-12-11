@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RECONNECT_MS, connectTerminal, terminalSocketUrl, type TerminalSocketEvents } from "./terminal-socket.js";
+import { RECONNECT_MS, TOO_LARGE, TYPE_MAX, connectTerminal, terminalSocketUrl, type TerminalSocketEvents } from "./terminal-socket.js";
 
 /** A stand-in WebSocket the test opens, feeds and closes by hand. */
 class Sock {
@@ -76,6 +76,21 @@ describe("the card terminal's connection", () => {
     expect(Sock.all[0]!.sent).toEqual([{ r: [120, 40] }, { i: "l" }, { i: "s\r" }]);
     t.type("x");
     expect(Sock.all[0]!.sent.at(-1)).toEqual({ i: "x" });
+  });
+
+  it("says a paste is too large instead of sending a frame the server would close the socket over", () => {
+    const { on, got } = events();
+    const t = connectTerminal("t1", on, make);
+    const s = Sock.all[0]!;
+    s.open();
+    t.type("a".repeat(TYPE_MAX));
+    expect(s.sent).toEqual([{ i: "a".repeat(TYPE_MAX) }]);
+    t.type("a".repeat(TYPE_MAX + 1));
+    t.type("é".repeat(TYPE_MAX / 2 + 1)); // two bytes each
+    t.type("\u0001".repeat(TYPE_MAX / 2)); // under the limit, but six bytes each once escaped
+    expect(s.sent).toHaveLength(1);
+    expect(got.notes).toEqual([TOO_LARGE, TOO_LARGE, TOO_LARGE]);
+    expect(s.readyState).toBe(1);
   });
 
   it("hands binary frames to the screen, and reads the ending and the server's notes", () => {

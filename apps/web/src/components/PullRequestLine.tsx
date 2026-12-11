@@ -50,6 +50,23 @@ function FixButton({ packageId, kind }: { packageId: string; kind: keyof typeof 
   );
 }
 
+/** One press: the landed work is taken back out of the person's branch with a new commit. */
+function UndoButton({ packageId }: { packageId: string }) {
+  const qc = useQueryClient();
+  const undo = useMutation({
+    mutationFn: () => api.undoLanding(packageId),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["packages"] }),
+  });
+  return (
+    <span className="pr-fix">
+      <button type="button" className="btn small" disabled={undo.isPending || undo.isSuccess} onClick={() => undo.mutate()}>
+        {undo.isPending ? "Undoing…" : "Undo"}
+      </button>
+      {undo.isError && <span className="small error"> {undo.error instanceof Error ? undo.error.message : "Nothing was undone."}</span>}
+    </span>
+  );
+}
+
 /** One line on where accepted work went: the draft pull request, or why there is none. With the card's id, a failing pull request offers a fix. */
 export function PullRequestLine({ pr, packageId }: { pr: PackageView["pull_request"]; packageId?: string }) {
   if (!pr) return null;
@@ -84,6 +101,22 @@ export function PullRequestLine({ pr, packageId }: { pr: PackageView["pull_reque
   }
   if (pr.state === "opening") return <p className="pr-line small muted" role="status">Opening a draft pull request from {pr.branch}…</p>;
   if (pr.state === "no-changes") return <p className="pr-line small muted" role="status">No pull request: the work changed no files in the repository.</p>;
+  if (pr.state === "landed") {
+    const on = pr.branch ?? "your branch";
+    if (pr.undone) return <p className="pr-line small muted" role="status">Undone: taken back out of {on} with a new commit.</p>;
+    return (
+      <p className="pr-line small" role="status">
+        {pr.merged ? `Committed to ${on}, merged with changes made since the card started.` : `Committed to ${on}.`}
+        {packageId && (
+          <>
+            {" "}
+            <UndoButton packageId={packageId} />
+          </>
+        )}
+      </p>
+    );
+  }
+  if (pr.state === "held") return <p className="pr-line small error" role="status">Not applied to your repository. {pr.detail}</p>;
   return (
     <p className="pr-line small error" role="status">
       The pull request was not opened. {pr.detail}

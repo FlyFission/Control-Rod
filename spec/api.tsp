@@ -443,12 +443,28 @@ namespace Practice {
   } | Refused;
 }
 
-/** The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout. */
+/**
+ * Where accepted work on a repository checkout went: the draft pull request Control Rod opened or
+ * tried to open, or, for a repository with no GitHub origin, the commit it landed on the branch the
+ * person has checked out.
+ */
 model PackagePullRequest {
-  /** opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it failed, see detail. */
-  state: "opening" | "opened" | "no-changes" | "not-opened";
+  /**
+   * opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it
+   * failed, see detail; landed: the work is a commit on the person's own branch (a repository with no
+   * GitHub origin); held: it could not land (the same lines changed, unsaved edits, a merge under way),
+   * nothing changed, and branch names where the accepted work is kept.
+   */
+  state: "opening" | "opened" | "no-changes" | "not-opened" | "landed" | "held";
   url?: string;
+  /** The pull request's branch; for landed, the person's branch it landed on; for held, the branch keeping the work. */
   branch?: string;
+  /** landed: the commit now on the branch. */
+  commit?: string;
+  /** landed: true when the branch had moved on since the card started, so the work was merged onto it. */
+  merged?: boolean;
+  /** landed: true once the person pressed Undo and the work was taken back out with a new commit. */
+  undone?: boolean;
   detail?: string;
   at: utcDateTime;
   /** What GitHub says about an opened pull request, read live and read-only. Absent when it could not be read. */
@@ -732,6 +748,18 @@ namespace Packages {
   op fixReview(@path id: string): {
     @statusCode _: 201;
     @body result: { card_id: string };
+  } | Refused;
+
+  /**
+   * Takes accepted work that landed on the person's own branch back out, with a new commit on top
+   * (never by rewriting history). Refused when the branch is not checked out, no longer holds the
+   * work, or changed in the same places since.
+   */
+  @route("/{id}/undo-landing")
+  @post
+  op undoLanding(@path id: string): {
+    @statusCode _: 201;
+    @body result: { undone: boolean; commit: string };
   } | Refused;
 
   /**

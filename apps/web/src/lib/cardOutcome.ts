@@ -309,6 +309,12 @@ export function pullRequestWords(pr: PackageView["pull_request"], hasReport: boo
       return { tone: "wait", text: `Opening a draft pull request${pr.branch ? ` from ${pr.branch}` : ""}. This page updates when it is done.` };
     case "no-changes":
       return { tone: "none", noChanges: true, text: nothingToPush, ...(pr.detail ? { technical: pr.detail } : {}) };
+    case "landed":
+      return pr.undone
+        ? { tone: "none", text: `Undone: the work was taken back out of ${pr.branch ?? "your branch"} with a new commit.` }
+        : { tone: "ok", text: pr.merged ? `Committed to ${pr.branch ?? "your branch"}, merged with changes made since the card started.` : `Committed to ${pr.branch ?? "your branch"}.` };
+    case "held":
+      return { tone: "problem", text: "Not applied to your repository. Nothing in it changed.", todo: pr.detail ?? "Merge the work yourself when you are ready.", ...(pr.detail ? { technical: pr.detail } : {}) };
     case "not-opened": {
       const d = pr.detail ?? "";
       const technical = d || undefined;
@@ -347,6 +353,8 @@ export function boardOutcomeLine(view: Pick<PackageView, "package" | "outputs" |
       const n = pullRequestNumber(pr.url);
       prPart = n ? `Pull request #${n}` : "Pull request opened";
     } else if (pr.state === "opening") prPart = "Opening a pull request";
+    else if (pr.state === "landed") prPart = pr.undone ? "Undone" : `Committed to ${pr.branch ?? "your branch"}`;
+    else if (pr.state === "held") prPart = "Not applied";
     else if (w.tone === "none") prPart = w.noChanges ? "No pull request: no code changes" : "No pull request";
     else prPart = "Pull request not opened";
   }

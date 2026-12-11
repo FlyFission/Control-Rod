@@ -6763,6 +6763,106 @@
         }
       }
     },
+    "/packages/{id}/undo-landing": {
+      "post": {
+        "operationId": "Packages_undoLanding",
+        "description": "Takes accepted work that landed on the person's own branch back out, with a new commit on top\n(never by rewriting history). Refused when the branch is not checked out, no longer holds the\nwork, or changed in the same places since.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The request has succeeded and a new resource has been created as a result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "undone": {
+                      "type": "boolean"
+                    },
+                    "commit": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "undone",
+                    "commit"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/packages/{id}/verification-evidence/{runId}/{name}": {
       "get": {
         "operationId": "Packages_verificationEvidence",
@@ -17936,15 +18036,30 @@
               "opening",
               "opened",
               "no-changes",
-              "not-opened"
+              "not-opened",
+              "landed",
+              "held"
             ],
-            "description": "opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it failed, see detail."
+            "description": "opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it\nfailed, see detail; landed: the work is a commit on the person's own branch (a repository with no\nGitHub origin); held: it could not land (the same lines changed, unsaved edits, a merge under way),\nnothing changed, and branch names where the accepted work is kept."
           },
           "url": {
             "type": "string"
           },
           "branch": {
-            "type": "string"
+            "type": "string",
+            "description": "The pull request's branch; for landed, the person's branch it landed on; for held, the branch keeping the work."
+          },
+          "commit": {
+            "type": "string",
+            "description": "landed: the commit now on the branch."
+          },
+          "merged": {
+            "type": "boolean",
+            "description": "landed: true when the branch had moved on since the card started, so the work was merged onto it."
+          },
+          "undone": {
+            "type": "boolean",
+            "description": "landed: true once the person pressed Undo and the work was taken back out with a new commit."
           },
           "detail": {
             "type": "string"
@@ -17962,7 +18077,7 @@
             "description": "The description Control Rod opened the pull request with, in Markdown: what changed, why, who checked it. The card's summary before merge."
           }
         },
-        "description": "The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout."
+        "description": "Where accepted work on a repository checkout went: the draft pull request Control Rod opened or\ntried to open, or, for a repository with no GitHub origin, the commit it landed on the branch the\nperson has checked out."
       },
       "PackageView": {
         "type": "object",

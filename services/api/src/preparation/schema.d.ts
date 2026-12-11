@@ -1255,6 +1255,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/{id}/undo-landing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Takes accepted work that landed on the person's own branch back out, with a new commit on top
+         *     (never by rewriting history). Refused when the branch is not checked out, no longer holds the
+         *     work, or changed in the same places since.
+         */
+        post: operations["Packages_undoLanding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/{id}/verification-evidence/{runId}/{name}": {
         parameters: {
             query?: never;
@@ -4375,15 +4396,29 @@ export interface components {
             started_at: string;
             finished_at: string;
         };
-        /** @description The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout. */
+        /**
+         * @description Where accepted work on a repository checkout went: the draft pull request Control Rod opened or
+         *     tried to open, or, for a repository with no GitHub origin, the commit it landed on the branch the
+         *     person has checked out.
+         */
         PackagePullRequest: {
             /**
-             * @description opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it failed, see detail.
+             * @description opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it
+             *     failed, see detail; landed: the work is a commit on the person's own branch (a repository with no
+             *     GitHub origin); held: it could not land (the same lines changed, unsaved edits, a merge under way),
+             *     nothing changed, and branch names where the accepted work is kept.
              * @enum {string}
              */
-            state: "opening" | "opened" | "no-changes" | "not-opened";
+            state: "opening" | "opened" | "no-changes" | "not-opened" | "landed" | "held";
             url?: string;
+            /** @description The pull request's branch; for landed, the person's branch it landed on; for held, the branch keeping the work. */
             branch?: string;
+            /** @description landed: the commit now on the branch. */
+            commit?: string;
+            /** @description landed: true when the branch had moved on since the card started, so the work was merged onto it. */
+            merged?: boolean;
+            /** @description landed: true once the person pressed Undo and the work was taken back out with a new commit. */
+            undone?: boolean;
             detail?: string;
             /** Format: date-time */
             at: string;
@@ -10506,6 +10541,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControlRod.Records.Run"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Packages_undoLanding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        undone: boolean;
+                        commit: string;
+                    };
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */

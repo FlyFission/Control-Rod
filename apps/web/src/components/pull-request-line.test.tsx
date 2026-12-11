@@ -93,3 +93,25 @@ describe("PullRequestLine", () => {
     });
   });
 });
+
+describe("PullRequestLine: work landed in a repository with no GitHub origin", () => {
+  const wrap = (ui: React.ReactNode) => render(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+
+  it("names the branch it landed on and offers Undo, which asks once", async () => {
+    const undo = vi.spyOn(api, "undoLanding").mockResolvedValue({ undone: true, commit: "d".repeat(40) });
+    wrap(<PullRequestLine packageId="WP-1" pr={{ state: "landed", branch: "main", commit: "c".repeat(40), merged: false, at: "x" }} />);
+    expect(screen.getByRole("status").textContent).toMatch(/^Committed to main\./);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await vi.waitFor(() => expect(undo).toHaveBeenCalledWith("WP-1"));
+    expect((screen.getByRole("button") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says when it merged onto newer work, when it was undone, and when it could not land", () => {
+    const { rerender } = wrap(<PullRequestLine pr={{ state: "landed", branch: "main", merged: true, at: "x" }} />);
+    expect(screen.getByRole("status").textContent).toBe("Committed to main, merged with changes made since the card started.");
+    rerender(<QueryClientProvider client={new QueryClient()}><PullRequestLine pr={{ state: "landed", branch: "main", undone: true, at: "x" }} /></QueryClientProvider>);
+    expect(screen.getByRole("status").textContent).toBe("Undone: taken back out of main with a new commit.");
+    rerender(<QueryClientProvider client={new QueryClient()}><PullRequestLine pr={{ state: "held", branch: "controlrod/WP-1-r0", detail: "main changed in the same places since this card started, so nothing was applied.", at: "x" }} /></QueryClientProvider>);
+    expect(screen.getByRole("status").textContent).toMatch(/^Not applied to your repository\. main changed/);
+  });
+});

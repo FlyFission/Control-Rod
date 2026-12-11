@@ -33,6 +33,7 @@ import { strictBase64 } from "./base64.js";
 import { captureLimits } from "./schemas.js";
 import { bindCheckout } from "./repos.js";
 import { type PublishResult, publishCheckout, readPullRequestHead } from "./repo-publish.js";
+import { type LandResult, landCheckout, undoLanding } from "./repo-land.js";
 import { environmentSecrets, maskLines, maskSecrets, maskSecretsDeep, openKeyAfter } from "./secret-mask.js";
 import { leftoverPaths, stoppedAttemptBefore, stoppedAttemptSection } from "./stopped-attempt.js";
 import { notifySignOff } from "./sign-off-status.js";
@@ -4822,7 +4823,9 @@ export async function runtimeStatus(db: Db, orgId: string): Promise<{ reported_a
 // "not-github" is tried again when the server starts: a card on a local clone whose origin is on
 // GitHub was refused this way before its origin was read, and the check costs one git call.
 // "secret": the same accepted work would hold the same secret, so trying again cannot help.
-const PR_FINAL = new Set(["no-changes", "lane", "shared", "changed", "no-checkout", "secret"]);
+// "landed" and "conflict" are a local repository's outcomes (repo-land.ts): the work is in the
+// person's branch, or kept on a branch of its own for them to merge. Neither is tried again on its own.
+const PR_FINAL = new Set(["no-changes", "lane", "shared", "changed", "no-checkout", "secret", "landed", "conflict"]);
 /** When this server started: a claim made before it cannot belong to an attempt that is still running. */
 const STARTED_AT = Date.now();
 
@@ -4871,7 +4874,9 @@ export async function publishAccepted(db: Db, id: string, revision: number, atSt
     }
     const claim = randomUUID();
     const started = await appendEvent(c, "package.pr-started", id, SYSTEM, { revision, branch: publishBranchOf(id, revision), claim });
-    return { claim, at: started.at };
+    // A card accepted before local landing existed was told its work stays on its branch; it keeps that.
+    const legacy = last?.type === "package.pr-not-opened" && last.data?.reason === "not-github";
+    return { claim, at: started.at, legacy };
   });
   if (!first) return;
   const { claim } = first;
@@ -4880,7 +4885,7 @@ export async function publishAccepted(db: Db, id: string, revision: number, atSt
   // Every attempt ends with an outcome, so the card never stays at "opening": a thrown error or an
   // attempt still going when its claim runs out is recorded as not opened, with the reason in plain words.
   try {
-    await publishClaimed(db, id, revision, row, claim, first.at, routine, notOpened, testing);
+    await publishClaimed(db, id, revision, row, claim, first.at, routine, notOpened, testing, first.legacy);
   } catch (e) {
     const why = oneLineReason(e);
     console.error("[control-rod] pull request:", e);
@@ -4890,7 +4895,7 @@ export async function publishAccepted(db: Db, id: string, revision: number, atSt
 }
 
 /** Test seams for publishAccepted: the publisher, and how long an attempt may take. */
-export type PublishTesting = { publish?: typeof publishCheckout; attemptMs?: number };
+export type PublishTesting = { publish?: typeof publishCheckout; land?: typeof landCheckout; attemptMs?: number };
 
 /** An error's message on one short line, for a person to read. */
 function oneLineReason(e: unknown): string {
@@ -4898,10 +4903,20 @@ function oneLineReason(e: unknown): string {
   return (text.length > 200 ? `${text.slice(0, 200)}…` : text) || "an unexpected error";
 }
 
+/** Where accepted work went: a pull request's outcome, or a local repository's (repo-land.ts). */
+type Outcome =
+  | Extract<PublishResult, { opened: true }>
+  | { opened: false; reason: string; detail: string; landed?: { commit: string; reviewed: string; branch: string; merged: boolean; files: number; kept?: string } };
+
+function landOutcome(r: LandResult): Outcome {
+  if (r.landed) return { opened: false, reason: "landed", detail: "", landed: { commit: r.commit, reviewed: r.reviewed, branch: r.branch, merged: r.merged, files: r.files } };
+  return { opened: false, reason: r.reason, detail: r.detail, ...(r.kept ? { landed: { commit: "", reviewed: "", branch: "", merged: false, files: 0, kept: r.kept } } : {}) };
+}
+
 /** What an attempt does once it holds its claim (publishAccepted). */
 async function publishClaimed(
   db: Db, id: string, revision: number, row: { body: Json; capture_id: string | null; checkout: Json | null }, claim: string, claimedAt: string,
-  routine: () => Promise<{ ok: boolean }>, notOpened: (reason: string, detail: string) => Promise<unknown>, testing: PublishTesting,
+  routine: () => Promise<{ ok: boolean }>, notOpened: (reason: string, detail: string) => Promise<unknown>, testing: PublishTesting, legacy = false,
 ): Promise<void> {
   const checkout = row.checkout!;
   // The send budget counts from the claim's own time, the same clock the barrier measures.
@@ -4949,14 +4964,24 @@ async function publishClaimed(
   const issue = fix ? null : await issueOf(db, row.capture_id, String(checkout.repo ?? ""));
   // The description is the card's summary before merge: what changed, why, who checked it (issue 395).
   const summary = maskSecrets(`${prBody(pkg.body, s.verification ?? undefined, { idea: await ideaOf(db, row.capture_id), files: patch ? patchStats(patch.toString("utf8")) : [] })}${issue ? `\n\nCloses #${issue}` : ""}`);
-  const attempt = (testing.publish ?? publishCheckout)({
+  const published = (testing.publish ?? publishCheckout)({
     repo: String(checkout.repo ?? ""), root: String(checkout.root ?? ""), path: String(checkout.path ?? ""),
     boundHead: String(checkout.head ?? ""), finalHead, patch, publishBranch: fix ? fix.branch : publishBranchOf(id, revision),
     ...(fix ? { update: { prUrl: fix.prUrl } } : {}),
     title: String(pkg.body.title ?? id), body: summary, acceptedAt: String(accepted.decided_at),
     stillAllowed: async () => (await routine()).ok, deadline: sendBy,
   });
-  const record = async (result: PublishResult) => {
+  // A repository with no GitHub origin gets the work in its own branch instead (repo-land.ts). The
+  // not-github answer comes before anything is sent, so nothing reached GitHub first.
+  const attempt: Promise<Outcome> = published.then(async (r): Promise<Outcome> => {
+    if (r.opened || r.reason !== "not-github" || legacy || fix) return r;
+    const landed = await (testing.land ?? landCheckout)({
+      root: String(checkout.root ?? ""), path: String(checkout.path ?? ""), boundHead: String(checkout.head ?? ""), finalHead, patch,
+      title: String(pkg.body.title ?? id), acceptedAt: String(accepted.decided_at), keepBranch: publishBranchOf(id, revision),
+    });
+    return landOutcome(landed);
+  });
+  const record = async (result: Outcome) => {
     await command(db, "package.open-pr", async (c) => {
       // A late failure from an overlapping attempt never hides a pull request already opened.
       const opened = await c.query("select 1 from events where body->>'subject' = $1 and body->>'type' = 'package.pr-opened' and (body->'data'->>'revision')::int = $2 limit 1", [id, revision]);
@@ -4964,7 +4989,7 @@ async function publishClaimed(
       if (result.opened) {
         await appendEvent(c, "package.pr-opened", id, SYSTEM, { revision, url: result.url, branch: result.branch, head: result.head, reused: result.reused, claim, summary });
       } else {
-        await appendEvent(c, "package.pr-not-opened", id, SYSTEM, { revision, reason: result.reason, detail: result.detail, claim });
+        await appendEvent(c, "package.pr-not-opened", id, SYSTEM, { revision, reason: result.reason, detail: result.detail, claim, ...(result.landed ?? {}) });
       }
     });
     if (result.opened) void notifySignOff(db, id, revision, "accept", result.head).catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
@@ -5006,6 +5031,40 @@ export async function resumePublishing(db: Db): Promise<void> {
   for (const p of r.rows) await publishAccepted(db, p.id, p.revision, true).catch(() => undefined);
 }
 
+/** Recorded when landed work is taken back out of the person's branch. */
+export const LAND_UNDONE = "package.land-undone";
+const undoing = new Set<string>();
+
+/**
+ * One press: takes the accepted work that landed in the person's own branch back out, with a new
+ * commit on top (repo-land.ts undoLanding). Only the latest revision's landing, and only once.
+ */
+export async function undoLanded(db: Db, user: string, id: string, testing: { undo?: typeof undoLanding } = {}): Promise<{ undone: true; commit: string }> {
+  const pkg = await currentPackage(db, id);
+  if (!pkg || pkg.status !== "accepted") throw new Refusal(409, "nothing-to-undo", "Only accepted work that landed in your repository can be undone.");
+  const e = (await db.query<{ body: Json }>(
+    `select body from events where body->>'subject' = $1 and body->>'type' in ('package.pr-started', 'package.pr-opened', 'package.pr-not-opened')
+       and (body->'data'->>'revision')::int = $2 order by seq desc limit 1`, [id, pkg.revision])).rows[0]?.body;
+  if (e?.type !== "package.pr-not-opened" || e.data?.reason !== "landed" || typeof e.data.commit !== "string" || typeof e.data.branch !== "string") {
+    throw new Refusal(409, "nothing-to-undo", "Only accepted work that landed in your repository can be undone.");
+  }
+  if (undoing.has(id)) throw new Refusal(409, "nothing-to-undo", "This work is being undone already.");
+  undoing.add(id);
+  try {
+    const done = (await db.query<{ n: number }>(
+      `select count(*)::int as n from events where body->>'subject' = $1 and body->>'type' = $2 and (body->'data'->>'revision')::int = $3`, [id, LAND_UNDONE, pkg.revision])).rows[0]?.n ?? 0;
+    if (done > 0) throw new Refusal(409, "nothing-to-undo", "This work was undone already.");
+    const checkout = (await db.query<{ checkout: Json | null }>("select body->'checkout' as checkout from captures where id = $1", [pkg.capture_id])).rows[0]?.checkout;
+    if (!checkout?.path || !checkout?.root) throw new Refusal(409, "nothing-to-undo", "This card did not work in a repository folder.");
+    const r = await (testing.undo ?? undoLanding)({ root: String(checkout.root), path: String(checkout.path), commit: e.data.commit, branch: e.data.branch, title: String(pkg.body.title ?? id) });
+    if (!r.undone) throw new Refusal(409, "undo-refused", r.detail);
+    await command(db, "package.land-undo", (c) => appendEvent(c, LAND_UNDONE, id, { kind: "human", id: user }, { revision: pkg.revision, commit: r.commit, landed: e.data.commit }));
+    return { undone: true, commit: r.commit };
+  } finally {
+    undoing.delete(id);
+  }
+}
+
 /** The latest pull request attempt for this revision, as the card shows it. */
 async function pullRequestOf(db: Db, id: string, revision: number) {
   const r = await db.query<{ body: Json }>(
@@ -5019,6 +5078,12 @@ async function pullRequestOf(db: Db, id: string, revision: number) {
     void notifySignOff(db, id, revision, "accept", "").catch((e) => console.error("[control-rod] sign-off status:", e instanceof Error ? e.message : "failed"));
     return { pull_request: { state: "opened", url: e.data.url, branch: e.data.branch, at: e.at, ...(typeof e.data.summary === "string" ? { summary: e.data.summary } : {}), ...(watch ? { watch } : {}) } };
   }
+  if (e.type === "package.pr-not-opened" && e.data.reason === "landed") {
+    const undone = (await db.query<{ n: number }>(
+      `select count(*)::int as n from events where body->>'subject' = $1 and body->>'type' = $2 and (body->'data'->>'revision')::int = $3`, [id, LAND_UNDONE, revision])).rows[0]?.n ?? 0;
+    return { pull_request: { state: "landed", branch: e.data.branch, commit: e.data.commit, merged: e.data.merged === true, ...(undone > 0 ? { undone: true } : {}), at: e.at } };
+  }
+  if (e.type === "package.pr-not-opened" && e.data.reason === "conflict") return { pull_request: { state: "held", detail: e.data.detail, ...(typeof e.data.kept === "string" ? { branch: e.data.kept } : {}), at: e.at } };
   if (e.type === "package.pr-not-opened") return { pull_request: { state: e.data.reason === "no-changes" ? "no-changes" : "not-opened", detail: e.data.detail, at: e.at } };
   // An attempt whose claim ran out with no outcome stopped without an answer (the server stopped mid-way).
   if (Date.now() - new Date(String(e.at)).getTime() >= PR_CLAIM_MS) {

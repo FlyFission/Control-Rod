@@ -66,7 +66,7 @@ export const REASONS: Record<string, Reason> = {
   "own-account-only": r("You can add a passkey only to your own account.", "Ask an administrator to invite the other person; they register their own passkey."),
   "passkey-required": r("Passkeys are on, so the first person must register a passkey.", "Open Control Rod's first screen and continue with Touch ID."),
   "already-set-up": r("Control Rod is already set up.", "Sign in instead."),
-  "setup-code": r("That setup code doesn't match.", "Use the code Control Rod printed when it started, or run cat ~/.controlrod/setup-code."),
+  "setup-code": r("That setup code doesn't match.", "Use the code Control Rod printed when it started, or open the setup-code file in Control Rod's folder."),
   "sign-in-link-expired": r("This sign-in link has expired or was already used.", "Run controlrod open again in a terminal on this computer."),
   "no-passkey": r("Your account has no usable passkey, so a session cannot start.", "Run controlrod passkey add in a terminal on this computer to add one."),
   "step-up-required": r("Adding a passkey needs a signature from a passkey you already hold.", "Sign with your existing passkey first."),

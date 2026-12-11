@@ -278,8 +278,8 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
                   </p>
                 )}
                 <p id="setup-code-help" className="small muted">
-                  A one-time code Control Rod made when it started. It is not a password you choose. To see it, run{" "}
-                  <code>cat ~/.controlrod/setup-code</code> in a terminal (unless you moved Control Rod's folder)
+                  A one-time code Control Rod made when it started. It is not a password you choose. To see it, open the{" "}
+                  <code>setup-code</code> file in Control Rod's folder
                   {bridge ? "." : ", or look in the terminal where you started Control Rod."}
                 </p>
               </>

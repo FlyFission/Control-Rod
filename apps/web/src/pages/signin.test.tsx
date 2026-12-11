@@ -230,7 +230,8 @@ describe("the first passkey on a machine that asks for a setup code", () => {
     expect(screen.getByRole("textbox", { name: "Setup code" }).getAttribute("aria-describedby")).toBe("setup-code-help");
     const help = document.getElementById("setup-code-help")!;
     expect(help.textContent).toContain("It is not a password you choose.");
-    expect(help.querySelector("code")!.textContent).toBe("cat ~/.controlrod/setup-code");
+    expect(help.querySelector("code")!.textContent).toBe("setup-code");
+    expect(help.textContent).not.toContain("~/.controlrod");
     expect(screen.getByText("FIRST-TIME SETUP")).toBeTruthy();
     expect(screen.queryByText(/PASSKEY AUTH/)).toBeNull();
     expect(screen.getByText("Next: your computer asks for your security key, phone or screen lock to create your passkey.")).toBeTruthy();
@@ -270,7 +271,7 @@ describe("the first passkey on a machine that asks for a setup code", () => {
         HttpResponse.json({
           code: "setup-code",
           message: "That setup code doesn't match",
-          change: "Use the code Control Rod printed when it started, or run cat ~/.controlrod/setup-code.",
+          change: "Use the code Control Rod printed when it started, or open the setup-code file in Control Rod's folder.",
         }, { status: 403 })),
     );
     const user = userEvent.setup();
@@ -280,7 +281,7 @@ describe("the first passkey on a machine that asks for a setup code", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() =>
       expect(screen.getByRole("alert").textContent).toBe(
-        "That setup code doesn't match. Use the code Control Rod printed when it started, or run cat ~/.controlrod/setup-code.",
+        "That setup code doesn't match. Use the code Control Rod printed when it started, or open the setup-code file in Control Rod's folder.",
       ));
   });
 });
@@ -456,7 +457,7 @@ describe("first run with passkeys off (name only)", () => {
   });
 
   it("says a refused code once, and shows the field to type it instead", async () => {
-    server.use(http.post("*/auth/setup", () => HttpResponse.json({ code: "setup-code", message: "That setup code doesn't match", change: "Use the code Control Rod printed when it started, or run cat ~/.controlrod/setup-code." }, { status: 403 })));
+    server.use(http.post("*/auth/setup", () => HttpResponse.json({ code: "setup-code", message: "That setup code doesn't match", change: "Use the code Control Rod printed when it started, or open the setup-code file in Control Rod's folder." }, { status: 403 })));
     window.history.replaceState(null, "", `/#setup=${CODE}`);
     try {
       const user = userEvent.setup();

@@ -1,12 +1,11 @@
 ---
 /**
- * A PWR in cutaway: control rod drive mechanisms (CRDMs) stand on the closure head, a drive rod
- * runs down each guide tube to a rod cluster control assembly (RCCA), and the RCCA's rodlets drop
- * into the fuel assembly below. One cluster per Core 7 habit. The core water glows with Cherenkov
- * light, which dims as the rods go in. Light leaves the rods mostly withdrawn, Nuclear drives them
- * deep, and the page's SCRAM drops them all.
+ * The core, drawn as a reactor whose fuel is your code. Seven rods, one per Core 7 habit, drive
+ * down into the work; the blue glow is agent speed, and it calms as the rods go in. Beside it, each
+ * rod's habit lights what you get from it. Light leaves the rods out, Nuclear drives them in, and
+ * the page's SCRAM drops them all.
  *
- * The token readout comes from the measured budgets (facts.json), never a typed number.
+ * Brief sizes come from the measured budgets (facts.json), never a typed number.
  */
 import { facts } from "../lib/site";
 import { core7 } from "../lib/core7";
@@ -29,13 +28,14 @@ const travel = coreH - 4;                     // rod travel from fully out to fu
 const spiderOut = coreTop - rodLen - 8;       // fully withdrawn: rodlets wait in the guide tubes above the core
 const vesselL = 96, vesselR = W - 96, wall = 16;
 const flangeY = 262, bodyBottom = 676;
-// Light: mostly withdrawn, a little staggered. Nuclear: driven deep, in banks.
-const light = [0.14, 0.08, 0.18, 0.1, 0.16, 0.06, 0.12];
+// Light: rods out (the Light brief carries no habits). Nuclear: all seven driven deep, in banks.
+const light = [0, 0, 0, 0, 0, 0, 0];
 const nuclear = [0.74, 0.62, 0.8, 0.68, 0.78, 0.58, 0.7];
 ---
-<figure class="reactor-fig" id={id} data-mode="light">
+<div class="core-grid" id={id}>
+<figure class="reactor-fig" data-mode="light">
   <svg class="pwr" viewBox={`0 0 ${W} 800`} role="img" aria-labelledby={`${id}-title`}>
-    <title id={`${id}-title`}>Cutaway of a pressurized water reactor. Seven control rod clusters, one per habit, drive down into the fuel; the core water glows blue.</title>
+    <title id={`${id}-title`}>A reactor whose fuel is lines of code. Seven control rods, one per habit, drive down into the code; the blue glow calms as they go in.</title>
     <defs>
       <pattern id={`${id}-hatch`} width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
         <rect width="7" height="7" fill="#1a2533" /><line x1="0" y1="0" x2="0" y2="7" stroke="#2f4258" stroke-width="2" />
@@ -113,16 +113,20 @@ const nuclear = [0.74, 0.62, 0.8, 0.68, 0.78, 0.58, 0.7];
       ))}
       <rect x={x0 - 20} y={coreTop - 12} width={coreW + 40} height="7" fill="#2a3a4d" />
 
-      <!-- Fuel assemblies: nozzles, grids and fuel rods -->
+      <!-- The fuel is your code: one file per rod, lines lit like an editor -->
       {core7.map((_, i) => {
         const x = cx(i) - AW / 2;
         return (
           <g class="fa">
-            <rect x={x} y={coreTop - 4} width={AW} height="8" fill="#4b5d72" />
-            <rect x={x} y={coreTop + 4} width={AW} height={coreH - 8} fill={`url(#${id}-fuel)`} opacity=".55" />
-            {[0, 1, 2, 3, 4, 5, 6].map((k) => <line x1={x + 4 + k * ((AW - 8) / 6)} x2={x + 4 + k * ((AW - 8) / 6)} y1={coreTop + 4} y2={coreTop + coreH - 4} stroke="#cfefff" stroke-width="1.4" opacity=".55" />)}
-            {[0, 1, 2, 3].map((k) => <rect x={x - 1} y={coreTop + 18 + k * 42} width={AW + 2} height="5" fill="#8ea2b8" opacity=".8" />)}
-            <rect x={x} y={coreTop + coreH - 4} width={AW} height="10" fill="#4b5d72" />
+            <rect x={x} y={coreTop - 4} width={AW} height="8" rx="2" fill="#4b5d72" />
+            <rect x={x} y={coreTop + 4} width={AW} height={coreH - 8} rx="3" fill="#06192a" stroke="#2f4258" />
+            {Array.from({ length: 15 }, (_, k) => {
+              const indent = [0, 4, 8, 8, 4, 0, 4, 8, 12, 8, 4, 0, 4, 4, 0][(k + i * 3) % 15];
+              const len = [22, 16, 26, 12, 20, 18, 24, 10, 14, 22, 18, 26, 12, 20, 16][(k * 7 + i * 5) % 15];
+              const w = Math.min(len, AW - 8 - indent);
+              return <rect class={`code c${(k + i) % 3}`} x={x + 4 + indent} y={coreTop + 12 + k * 10.4} width={w} height="3.2" rx="1.6" />;
+            })}
+            <rect x={x} y={coreTop + coreH - 4} width={AW} height="10" rx="2" fill="#4b5d72" />
           </g>
         );
       })}
@@ -141,17 +145,7 @@ const nuclear = [0.74, 0.62, 0.8, 0.68, 0.78, 0.58, 0.7];
       ))}
     </g>
 
-    <!-- Callouts, the way a drawing labels a section -->
-    <g class="callouts">
-      <line x1={cx(N - 1) + 10} y1="84" x2="560" y2="84" /><text x="562" y="80" text-anchor="end">CRDM</text>
-      <line x1={vesselR - 6} y1="216" x2="560" y2="200" /><text x="562" y="196" text-anchor="end">Closure head</text>
-      <line x1={cx(N - 1) + 15} y1={coreTop + 40} x2="560" y2={coreTop + 10} /><text x="562" y={coreTop + 6} text-anchor="end">RCCA</text>
-      <line x1={cx(N - 1)} y1={coreTop + 150} x2="560" y2={coreTop + 150} /><text x="562" y={coreTop + 146} text-anchor="end">Fuel</text>
-      <line x1={vesselL + 4} y1="560" x2="40" y2="580" /><text x="38" y="598">Vessel</text>
-      <line x1={vesselL - 30} y1="323" x2="40" y2="370" /><text x="38" y="388">Inlet</text>
-    </g>
-
-    <text class="readout" x={W / 2} y="790" text-anchor="middle"><tspan class="ins">Rods 13% in</tspan></text>
+    <text class="readout" x={W / 2} y="790" text-anchor="middle"><tspan class="ins">Rods out</tspan></text>
   </svg>
 
   <figcaption class="reactor-controls">
@@ -160,12 +154,21 @@ const nuclear = [0.74, 0.62, 0.8, 0.68, 0.78, 0.58, 0.7];
       <button type="button" data-mode="nuclear" aria-pressed="false">Nuclear</button>
     </div>
     <p class="readout-line" data-mode="light" aria-live="polite">
-      <span data-show="light">Light brief: up to <b>{fmt(b.lightMax)}</b> tokens</span>
-      <span data-show="nuclear">Nuclear brief: <b>{fmt(b.nuclearMin)}–{fmt(b.nuclearMax)}</b> tokens</span>
+      <span data-show="light"><b>Light:</b> fast and lean, for low-stakes changes.</span>
+      <span data-show="nuclear"><b>Nuclear:</b> all seven habits in. A change you can defend.</span>
     </p>
-    <p class="small">Measured on sample author briefs. Each rod is one habit; Nuclear drives them in.</p>
   </figcaption>
 </figure>
+<div class="payoffs">
+  <p class="payoffs-head">What each rod gives you</p>
+  <ol>
+    {core7.map((c, i) => (
+      <li data-rod={i}><span class="lamp" aria-hidden="true"></span><span><b>{c.short}</b>{c.gets}</span></li>
+    ))}
+  </ol>
+  <p class="small">Light still gets the blind check and a receipt. Brief size: Light up to {fmt(b.lightMax)} tokens, Nuclear {fmt(b.nuclearMin)}–{fmt(b.nuclearMax)}.</p>
+</div>
+</div>
 
 <script>
   // Each reactor on the page: the switch sets the rods, the readout follows, SCRAM drops them all.
@@ -174,7 +177,10 @@ const nuclear = [0.74, 0.62, 0.8, 0.68, 0.78, 0.58, 0.7];
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
   const drop = (t: number) => t * t;
-  document.querySelectorAll<HTMLElement>(".reactor-fig").forEach((fig) => {
+  document.querySelectorAll<HTMLElement>(".core-grid").forEach((grid) => {
+    const fig = grid.querySelector<HTMLElement>(".reactor-fig")!;
+    const lamps = [...grid.querySelectorAll<HTMLElement>(".payoffs li")];
+    const heads = [...grid.querySelectorAll<SVGElement>(".crdm-lamp")];
     const rods = [...fig.querySelectorAll<SVGGElement>(".rcca")].map((el) => ({
       el,
       light: Number(el.dataset.light),
@@ -191,7 +197,7 @@ const nuclear = [0.74, 0.62, 0.8, 0.68, 0.78, 0.58, 0.7];
       const levels = rods.map((r) => (scram ? 1 : r[mode]));
       const a = levels.reduce((s, x) => s + x, 0) / levels.length;
       fig.style.setProperty("--glow", String(Math.max(0.06, 1 - a * 1.05)));
-      ins.textContent = scram ? "SCRAM: all rods in" : `Rods ${Math.round(a * 100)}% in`;
+      ins.textContent = scram ? "SCRAM: all rods in" : a === 0 ? "Rods out" : `${levels.filter((x) => x > 0).length} of 7 habits in`;
       const from = rods.map((r) => r.y);
       const to = rods.map((r, i) => levels[i] * r.travel);
       const dur = scram ? 450 : 1400, stagger = scram ? 0 : 90;
@@ -204,6 +210,9 @@ const nuclear = [0.74, 0.62, 0.8, 0.68, 0.78, 0.58, 0.7];
           if (t < 1) running = true;
           r.y = from[i] + (to[i] - from[i]) * (scram ? drop(t) : ease(t));
           r.el.setAttribute("transform", `translate(0 ${r.y.toFixed(2)})`);
+          const lit = !scram && r.y > 0.3 * r.travel;
+          lamps[i]?.classList.toggle("lit", lit);
+          heads[i]?.classList.toggle("on", lit);
         });
         if (running) frame = requestAnimationFrame(tick);
       };

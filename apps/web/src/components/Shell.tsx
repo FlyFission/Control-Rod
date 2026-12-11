@@ -597,7 +597,9 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
     ro?.observe(bar);
     return () => ro?.disconnect();
   }, [phone]);
-  const activePlace = PLACES.find((p) => (p.to === "/" ? path === "/" : path.startsWith(p.to)));
+  // A card's terminal on a page of its own belongs to Terminals, not to Packages.
+  const placePath = /^\/packages\/[^/]+\/terminal\/?$/.test(path) ? "/terminals" : path;
+  const activePlace = PLACES.find((p) => (p.to === "/" ? placePath === "/" : placePath.startsWith(p.to)));
   const onControlRoom = path === "/control-room" || path.startsWith("/control-room/");
   const lastWorkPath = useRef<string>("/");
   if (!onControlRoom) lastWorkPath.current = path || "/";

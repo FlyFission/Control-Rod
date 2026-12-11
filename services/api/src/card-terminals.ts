@@ -58,6 +58,8 @@ export interface TerminalView {
   /** The terminal's size now: a view that could not measure itself starts at this size. */
   cols: number;
   rows: number;
+  /** When the shell started (ISO time). */
+  started_at: string;
 }
 
 /** Where a terminal's output goes: one open view (its WebSocket; terminal-socket.ts). */
@@ -89,6 +91,7 @@ interface Session {
   blocked: Set<TerminalSink>;
   running: boolean;
   exitCode: number | null;
+  startedAt: Date;
   /** Set once the terminal was asked to end: kills the helper if it has not finished in time. */
   killTimer?: NodeJS.Timeout;
 }
@@ -257,6 +260,7 @@ export class CardTerminals {
       blocked: new Set(),
       running: true,
       exitCode: null,
+      startedAt: new Date(),
     };
     this.sessions.set(s.id, s);
     child.stdout?.on("data", (chunk: Buffer) => this.output(s, chunk));
@@ -301,6 +305,14 @@ export class CardTerminals {
     let found: Session | undefined;
     for (const s of this.sessions.values()) if (s.owner === owner && s.packageId === packageId && (!found || s.running)) found = s;
     return found ? view(found) : null;
+  }
+
+  /** Every terminal this person has, running first, then newest first. */
+  list(owner: string): TerminalView[] {
+    return [...this.sessions.values()]
+      .filter((s) => s.owner === owner)
+      .sort((a, b) => Number(b.running) - Number(a.running) || b.startedAt.getTime() - a.startedAt.getTime())
+      .map(view);
   }
 
   view(owner: string, id: string): TerminalView {
@@ -432,7 +444,7 @@ export function clampedLines(screen: Screen): Screen {
 }
 
 function view(s: Session): TerminalView {
-  return { id: s.id, package_id: s.packageId, folder: s.folder, running: s.running, exit_code: s.exitCode, cols: s.screen.cols, rows: s.screen.rows };
+  return { id: s.id, package_id: s.packageId, folder: s.folder, running: s.running, exit_code: s.exitCode, cols: s.screen.cols, rows: s.screen.rows, started_at: s.startedAt.toISOString() };
 }
 
 /** Bytes a view may have queued before the shell is paused for it. */

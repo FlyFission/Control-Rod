@@ -1242,6 +1242,23 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     reply.header("cache-control", "no-store");
     return readFolderFile(folder, req.query.path);
   });
+  /** The person's terminals, each with its card's title, for the Terminals page. */
+  app.get("/terminals", async (req) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    const list = terminals.list(user);
+    if (list.length === 0) return [];
+    const ids = [...new Set(list.map((t) => t.package_id))];
+    const r = await db.query<{ id: string; title: string }>(
+      `select distinct on (p.id) p.id, p.body->>'title' as title
+         from packages p join object_owners o on o.object_kind = 'package' and o.object_id = p.id
+        where o.org_id = $1 and p.id = any($2) order by p.id, p.revision desc`,
+      [caller.orgId, ids],
+    );
+    const titles = new Map(r.rows.map((x) => [x.id, x.title]));
+    // A card the person can no longer see (another organization) leaves its terminal out.
+    return list.filter((t) => titles.has(t.package_id)).map((t) => ({ ...t, title: titles.get(t.package_id)! }));
+  });
   app.get<{ Params: { id: string } }>("/terminals/:id", async (req) => terminals.view(await person(req), req.params.id));
   /** The status bar: branch and changes, the card's agent and model, and the one-press actions for this folder. */
   app.get<{ Params: { id: string } }>("/terminals/:id/status", async (req) => {

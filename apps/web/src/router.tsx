@@ -32,6 +32,8 @@ const Today = lazyRouteComponent(() => import("./pages/Today.js"), "Today");
 const Usage = lazyRouteComponent(() => import("./pages/Usage.js"), "Usage");
 const Setup = lazyRouteComponent(() => import("./pages/Setup.js"), "Setup");
 const Workflow = lazyRouteComponent(() => import("./pages/Workflow.js"), "Workflow");
+const Terminals = lazyRouteComponent(() => import("./pages/Terminals.js"), "Terminals");
+const TerminalPage = lazyRouteComponent(() => import("./pages/Terminals.js"), "TerminalPage");
 const CasePage = lazyRouteComponent(() => import("./features/case/CasePage.js"), "CasePage");
 const PlantPlace = lazyRouteComponent(() => import("./pages/OfficePlace.js").then((m) => ({ PlantPlace: () => <m.OfficePlace view="office" /> })), "PlantPlace");
 const FloorPlace = lazyRouteComponent(() => import("./pages/OfficePlace.js").then((m) => ({ FloorPlace: () => <m.OfficePlace view="floor" /> })), "FloorPlace");
@@ -110,6 +112,7 @@ const routes = [
   createRoute({ getParentRoute: () => rootRoute, path: "/roster", beforeLoad: () => { throw redirect({ to: "/agents" }); } }),
   createRoute({ getParentRoute: () => rootRoute, path: "/usage", component: Usage }),
   createRoute({ getParentRoute: () => rootRoute, path: "/control-room", component: ControlRoom }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/terminals", component: Terminals }),
   createRoute({ getParentRoute: () => rootRoute, path: "/records", component: Records }),
   createRoute({ getParentRoute: () => rootRoute, path: "/policies", component: Policies }),
   createRoute({ getParentRoute: () => rootRoute, path: "/settings/subscriptions", beforeLoad: () => { throw redirect({ to: "/agents" }); } }),
@@ -134,7 +137,17 @@ const caseRoute = createRoute({
   },
 });
 
-const routeTree = rootRoute.addChildren([...routes, packageRoute, caseRoute]);
+/** A card's terminal on a page of its own (the full window). */
+const terminalRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/packages/$id/terminal",
+  component: function TerminalRoute() {
+    const { id } = terminalRoute.useParams();
+    return <TerminalPage id={id} />;
+  },
+});
+
+const routeTree = rootRoute.addChildren([...routes, packageRoute, caseRoute, terminalRoute]);
 
 /** A place that fails to render says so inside the shell; navigation and the palette keep working. */
 export function PlaceError({ error, reset }: { error: unknown; reset: () => void }) {

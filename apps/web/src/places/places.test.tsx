@@ -134,7 +134,7 @@ describe("shell and palette", () => {
     await renderShell("/today");
     const nav = screen.getByRole("navigation", { name: "Places" });
     const shown = within(nav).getAllByRole("link").map((a) => a.textContent?.trim());
-    expect(shown).toEqual(["Today", "Board", "Inbox", "Plant", "Control room", "Setup", "Workflow", "Agents roster"]);
+    expect(shown).toEqual(["Today", "Board", "Inbox", "Plant", "Terminals", "Control room", "Setup", "Workflow", "Agents roster"]);
     const more = within(nav).getByRole("button", { name: "More" });
     expect(more.getAttribute("aria-expanded")).toBe("false");
     await userEvent.setup().click(more);

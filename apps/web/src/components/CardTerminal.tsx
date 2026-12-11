@@ -39,7 +39,7 @@ import "./card-terminal.css";
  * (the server keeps a copy of the screen and sends a snapshot at this view's size, full-screen programs
  * included). Escape stays with the shell (vim, less and agents need it).
  */
-export function CardTerminal({ packageId }: { packageId: string }) {
+export function CardTerminal({ packageId, page = false }: { packageId: string; page?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const [term, setTerm] = useState<CardTerminalView | null>(null);
   const [state, setState] = useState<"opening" | "live" | "ended" | "failed">("opening");
@@ -542,6 +542,11 @@ export function CardTerminal({ packageId }: { packageId: string }) {
               <button type="button" role="menuitem" onClick={() => { setMenu(null); setSearching(true); }}>
                 Search <kbd>⌘F</kbd>
               </button>
+              {!page && (
+                <button type="button" role="menuitem" onClick={() => { setMenu(null); void navigate({ to: "/packages/$id/terminal", params: { id: packageId } }); }}>
+                  Open full window
+                </button>
+              )}
               <button type="button" role="menuitem" onClick={() => { setMenu(null); togglePin(); }}>
                 {pinShown ? "Hide the last-sent line" : "Show the last-sent line"}
               </button>

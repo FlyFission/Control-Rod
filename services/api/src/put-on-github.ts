@@ -2,11 +2,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Db } from "./db/index.js";
-import { FOLDER_EXCLUDES, isPlainFolder } from "./folder-history.js";
+import { FOLDER_EXCLUDES, isPlainFolder, withFolderLock } from "./folder-history.js";
 import { Refusal } from "./refusal.js";
 import { getOriginRemoteUrl, gh, git } from "./repo-git.js";
 import { assertValidBranch, isContainedIn, parseGithubOwnerRepoFromUrl, resolveSafeWorkspaceRoot, resolveWithoutSymlinks } from "./repo-paths.js";
 import { secretInChange } from "./repo-publish.js";
+import { environmentSecrets, findSecrets } from "./secret-mask.js";
 import { localRepoName } from "./repos.js";
 import { listWorkspaceProjects } from "./workspace-projects.js";
 
@@ -92,8 +93,20 @@ async function emptyTree(path: string, root: string): Promise<string> {
 
 /** The first secret in any commit reachable from head, named with its short commit id. */
 async function secretInHistory(path: string, root: string, head: string): Promise<string | null> {
-  const opts = { cwd: path, workspaceRoot: root, timeout: 120_000 };
+  // The real parents, as the push sends them: never a replaced or grafted history.
+  const common = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: path, workspaceRoot: root });
+  if (existsSync(join(common, "info", "grafts")) || existsSync(join(common, "shallow"))) {
+    return `This repository's history is grafted or shallow, so Control Rod cannot check all of it. ${FRESH}`;
+  }
+  const opts = { cwd: path, workspaceRoot: root, timeout: 120_000, extraEnv: { GIT_NO_REPLACE_OBJECTS: "1" } };
   const empty = await emptyTree(path, root);
+  // Commit messages go to GitHub too.
+  const known = environmentSecrets();
+  for (const entry of (await git(["log", "--format=%H%x00%B%x1e", head], opts)).split("\x1e")) {
+    const [c, message] = entry.trim().split("\0");
+    const found = c && message ? findSecrets(message, { known })[0] : undefined;
+    if (found) return `In commit ${c!.slice(0, 7)}: its message has ${found.kind} in it. ${NEXT}`;
+  }
   const lines = (await git(["rev-list", "--parents", head], opts)).split("\n").filter(Boolean);
   for (const line of lines) {
     const [c, first] = line.split(" ");
@@ -125,6 +138,11 @@ export async function putOnGithub(db: Db, orgId: string, projectId: string, body
 }
 
 export async function putFolderOnGithub(at0: ProjectFolder, body: Record<string, unknown>, deps: PutOnGithubDeps = {}): Promise<PutOnGithubResult> {
+  // One press at a time per folder: a second waits, then finds the folder already on GitHub.
+  return withFolderLock(at0.root, `.put:${at0.name}`, () => putLocked(at0, body, deps));
+}
+
+async function putLocked(at0: ProjectFolder, body: Record<string, unknown>, deps: PutOnGithubDeps): Promise<PutOnGithubResult> {
   const fresh = body.fresh === true;
   const visibility = body.visibility === "public" ? "public" : "private";
   const where = await whereIs(at0);
@@ -140,6 +158,7 @@ export async function putFolderOnGithub(at0: ProjectFolder, body: Record<string,
   let commit: string;
   let branch: string;
   let before: string | null = null;
+  let originSet = false;
   try {
     if (made) {
       // Git in the folder, with Control Rod's usual leave-outs, and one commit of today's files.
@@ -175,27 +194,36 @@ export async function putFolderOnGithub(at0: ProjectFolder, body: Record<string,
     }
     const github = await (deps.create ?? createRepo)(githubNameFor(name), visibility, root);
     await (deps.push ?? pushTo)({ path, root, github, commit, branch, url: deps.pushUrl?.(github) ?? `https://github.com/${github}.git` });
-    // The folder now sends to GitHub: origin, and the branch at what was sent.
-    await git(["config", "remote.origin.url", `https://github.com/${github}.git`], at);
-    await git(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], at);
+    // The branch moves to what was sent before origin is set: a folder that reads as GitHub never
+    // holds an unchecked history that the next pull request would carry.
     if (before) {
       await git(["update-ref", `refs/heads/${KEPT_BRANCH}`, before, ""], at).catch(() => undefined);
-      await git(["update-ref", `refs/heads/${branch}`, commit, before], at);
+      await git(["update-ref", `refs/heads/${branch}`, commit, before], at).catch(() => {
+        throw new Refusal(409, "not-movable", `${branch} changed while it was being sent, so ${name} was not switched to GitHub. Its files are on GitHub as ${github}; to finish, delete that repository there and try again.`);
+      });
     }
+    originSet = true;
+    await git(["config", "remote.origin.url", `https://github.com/${github}.git`], at);
+    await git(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], at);
     await git(["update-ref", `refs/remotes/origin/${branch}`, commit], at);
     await git(["config", `branch.${branch}.remote`, "origin"], at);
     await git(["config", `branch.${branch}.merge`, `refs/heads/${branch}`], at);
     return { github, branch, commit, fresh: made || fresh, url: `https://github.com/${github}` };
   } catch (e) {
     // A folder that was plain before stays plain when nothing reached GitHub.
-    if (made && !(await remoteUrls(path, root)).trim()) rmSync(join(path, ".git"), { recursive: true, force: true });
+    if (made) rmSync(join(path, ".git"), { recursive: true, force: true });
+    else if (originSet) await git(["config", "--remove-section", "remote.origin"], at).catch(() => undefined);
     if (e instanceof Refusal) throw e;
     throw new Refusal(409, "github-create-failed", `Could not put ${name} on GitHub. ${githubProblem(e)}`);
   }
 }
 
 async function createRepo(name: string, visibility: "private" | "public", root: string): Promise<string> {
-  const out = await gh(["repo", "create", name, `--${visibility}`], { timeout: 60_000, ceilingDir: root, host: "github.com" });
+  const opts = { timeout: 60_000, ceilingDir: root, host: "github.com" };
+  // An empty repository of this name in the person's account (an earlier try whose push failed) is used again.
+  const there = await gh(["repo", "view", name, "--json", "nameWithOwner,isEmpty", "--jq", "select(.isEmpty) | .nameWithOwner"], opts).catch(() => "");
+  if (there.trim()) return there.trim();
+  const out = await gh(["repo", "create", name, `--${visibility}`], opts);
   const made = parseGithubOwnerRepoFromUrl(out.split("\n").map((l) => l.trim()).find((l) => l.startsWith("https://github.com/")) ?? "");
   if (!made) throw new Error("GitHub did not say where the new repository is.");
   return made.replace(/\.git$/i, "");

@@ -108,6 +108,36 @@ describe("Put on GitHub", () => {
     expect(readFileSync(join(path, "drafts", "notes.txt"), "utf8")).toBe("first\n");
   });
 
+  it("checks the real history, not a grafted one, and commit messages too", async () => {
+    makeRepo();
+    writeFileSync(join(path, "drafts", "notes.txt"), `token ${TOKEN}\n`);
+    git(path, "commit", "-q", "-am", "oops");
+    writeFileSync(join(path, "drafts", "notes.txt"), "first\n");
+    git(path, "commit", "-q", "-am", "take it out");
+    // A replace graft hides the key's commit from a plain walk; the push would still send it.
+    git(path, "replace", "--graft", "HEAD");
+    const e = await refused(putFolderOnGithub(loc(), {}, deps()));
+    expect(e.code).toBe("secret-found");
+    expect(created).toEqual([]);
+    rmSync(path, { recursive: true });
+    mkdirSync(join(path, "drafts"), { recursive: true });
+    writeFileSync(join(path, "scope.md"), "# Scope\n");
+    writeFileSync(join(path, "drafts", "notes.txt"), "first\n");
+    makeRepo();
+    git(path, "commit", "-q", "--allow-empty", "-m", `use ${TOKEN}`);
+    const m = await refused(putFolderOnGithub(loc(), {}, deps()));
+    expect(m.message).toMatch(/its message has/);
+    expect(created).toEqual([]);
+  });
+
+  it("takes one press at a time: a second finds the folder already on GitHub", async () => {
+    const [a, b] = await Promise.allSettled([putFolderOnGithub(loc(), {}, deps()), putFolderOnGithub(loc(), {}, deps())]);
+    expect(a.status).toBe("fulfilled");
+    expect(b.status).toBe("rejected");
+    expect((b as PromiseRejectedResult).reason).toMatchObject({ code: "not-movable", message: expect.stringMatching(/already on GitHub/) });
+    expect(created).toEqual(["proposal"]);
+  });
+
   it("sends a clean local repository's whole history as it is", async () => {
     makeRepo();
     writeFileSync(join(path, "scope.md"), "# Scope\n\nPhase two.\n");

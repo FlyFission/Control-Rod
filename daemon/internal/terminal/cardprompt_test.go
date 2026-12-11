@@ -496,8 +496,9 @@ echo "@@HOOK=$PROMPT_COMMAND@@"`, promptShows("●"))
 	if got := shows(out, "LEAK"); got != "0" {
 		t.Errorf("Control Rod's settings reached the shell: %q", got)
 	}
-	if got := shows(out, "HOOK"); !strings.HasPrefix(got, "_cr_prompt") {
-		t.Errorf("the prompt must be first in PROMPT_COMMAND (it reads the exit code): %q", got)
+	// The command marks come first, then the prompt: both read the exit code, and the marks hand it on.
+	if got := shows(out, "HOOK"); !strings.HasPrefix(got, "_cr_mark;_cr_prompt") {
+		t.Errorf("the marks and then the prompt must be first in PROMPT_COMMAND (they read the exit code): %q", got)
 	}
 }
 
@@ -734,5 +735,72 @@ print -r -- "@""@NEXT=$PROMPT@@"`, startupWait(0))
 	got := shows(out, "NEXT")
 	if !strings.Contains(got, "slow-answer-c5845a") || !strings.Contains(got, "●") {
 		t.Errorf("the prompt after a slow command lacks the branch and marker: %q\n%s", got, out)
+	}
+}
+
+// marks pulls the OSC 133 marks out of what a shell printed, in order: "A", "C", "D;1".
+func marks(out string) []string {
+	var got []string
+	for _, m := range regexp.MustCompile("\x1b\\]133;([^\x07\x1b]*)\x07").FindAllStringSubmatch(out, -1) {
+		got = append(got, m[1])
+	}
+	return got
+}
+
+// The marks for the commands of a session: after the first prompt, each command is C ... D;<code> A.
+func wantMarks(t *testing.T, shell string, got []string, codes ...string) {
+	t.Helper()
+	joined := strings.Join(got, " ")
+	want := "A"
+	for _, c := range codes {
+		want += " C D;" + c + " A"
+	}
+	if !strings.Contains(joined, want) {
+		t.Errorf("%s marks %q do not hold %q", shell, joined, want)
+	}
+}
+
+func TestZshMarksEachCommandWithItsExitCode(t *testing.T) {
+	zsh := needShell(t, "zsh")
+	dir := repo(t, "main", false)
+	for name, rc := range map[string]string{"card prompt": "", "a prompt of their own": "PROMPT='mine> '\n"} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			if rc != "" {
+				mustWrite(t, filepath.Join(home, ".zshrc"), rc)
+			}
+			out := shellSession(t, zsh, dir, home, true, nil, "true\nfalse\n(exit 7)\n\necho done", startupWait(1500*time.Millisecond))
+			wantMarks(t, "zsh", marks(out), "0", "1", "7")
+			if rc != "" && strings.Contains(out, "❯") {
+				t.Errorf("the marks brought the card prompt with them")
+			}
+		})
+	}
+}
+
+func TestBashMarksEachCommandWithItsExitCode(t *testing.T) {
+	bash := needShell(t, "bash")
+	dir := repo(t, "main", false)
+	for name, rc := range map[string]string{"card prompt": "", "a prompt of their own": "PS1='mine> '\n"} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			if rc != "" {
+				mustWrite(t, filepath.Join(home, ".bash_profile"), rc)
+			}
+			out := shellSession(t, bash, dir, home, true, nil, "true\nfalse\n(exit 7)\necho done", startupWait(1500*time.Millisecond))
+			// bash 3.2 has no PS0, so no C: the terminal then counts no commands, and nothing is wrong.
+			if !strings.Contains(strings.Join(marks(out), " "), "C") {
+				t.Skip("this bash has no PS0")
+			}
+			wantMarks(t, "bash", marks(out), "0", "1", "7")
+		})
+	}
+}
+
+func TestNoMarksWithoutTheCardShell(t *testing.T) {
+	bash := needShell(t, "bash")
+	out := shellSession(t, bash, repo(t, "main", false), t.TempDir(), false, nil, "true")
+	if got := marks(out); len(got) != 0 {
+		t.Errorf("a shell started without the card shell files printed marks: %q", got)
 	}
 }

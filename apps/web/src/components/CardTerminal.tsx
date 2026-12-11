@@ -9,6 +9,7 @@ import { RunPane, Switch, readDetail, writeDetail, type RunDetail } from "./Card
 import { isLive, pickRun } from "./run-tail.js";
 import { AGENT_NAMES, BAR_STEPS, InputTracker, ago, barPieces, contextWords, echoed, liveUsage, modelName, runTokenWords, runWords, usageFor, withoutPrompt } from "./card-terminal-model.js";
 import { type TerminalSocket, connectTerminal } from "./terminal-socket.js";
+import { CommandMarks, type Finished, finishedWords } from "./terminal-marks.js";
 import { allowProgramCopy, drawFast, fileLinks, nextFontSize, readFontSize, viewKey, writeFontSize } from "./terminal-keys.js";
 import { folderFileScreen } from "./FolderFileView.js";
 import { usePanelBack, usePanelScreen } from "./PanelScreen.js";
@@ -76,6 +77,8 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
   const [acked, setAcked] = useState<ReadonlySet<string>>(() => new Set());
   const [shelved, setShelved] = useState<Record<string, number>>(() => readShelved());
   const [answering, setAnswering] = useState(false);
+  const [lastCmd, setLastCmd] = useState<Finished | null>(null);
+  const marksRef = useRef<CommandMarks | null>(null);
   // When a condition was first seen, for those with no time of their own: it keeps its place and its
   // acknowledgement from one look to the next.
   const firstSeen = useRef<Record<string, number>>({});
@@ -165,6 +168,8 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
         fontSize: readFontSize(),
         lineHeight: 1.15,
         scrollback: 10000,
+        // A thin ruler at the right edge: failed commands and search matches, where they are in the scrollback.
+        overviewRuler: { width: 8 },
         // Option acts as Meta, as in macOS Terminal with that setting: Alt-based shortcuts work on a
         // Windows-layout keyboard.
         macOptionIsMeta: true,
@@ -175,6 +180,7 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
           foreground: token("--text", "#edf4fc"),
           cursor: token("--accent", "#00f2ff"),
           selectionBackground: "#2a4a6a",
+          overviewRulerBorder: token("--line", "#1a2739"),
         },
       });
       const fit = new FitAddon();
@@ -194,7 +200,11 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
       } catch {
         /* not laid out yet */
       }
-      cleanupTerm = () => xterm.dispose();
+      cleanupTerm = () => {
+        marks.dispose();
+        marksRef.current = null;
+        xterm.dispose();
+      };
       focusRef.current = () => xterm.focus();
       const opts = { decorations: { matchOverviewRuler: "#888", activeMatchColorOverviewRuler: "#00f2ff", matchBackground: "#2a4a6a", activeMatchBackground: "#00727a" } };
       searchRef.current = {
@@ -205,6 +215,10 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
       // Drawn with WebGL where the browser can; xterm's own drawing otherwise (terminal-keys.ts).
       void drawFast(xterm, () => fitRef.current());
       void allowProgramCopy(xterm);
+      // Each command's exit code and time, jumps between commands, the last output (terminal-marks.ts).
+      setLastCmd(null);
+      const marks = new CommandMarks(xterm, setLastCmd, Date.now, token("--stuck", "#ff6b6b"));
+      marksRef.current = marks;
       xterm.registerLinkProvider(
         fileLinks(xterm, (path, line) => openRef.current?.(folderFileScreen(packageId, path, line))),
       );
@@ -218,6 +232,8 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
         e.stopPropagation();
         if (key === "search") setSearching(true);
         else if (key === "clear") xterm.clear();
+        else if (key === "prev-command") marks.previous();
+        else if (key === "next-command") marks.next();
         else if (key === "copy") {
           void navigator.clipboard?.writeText(xterm.getSelection()).catch(() => undefined);
           xterm.clearSelection();
@@ -408,6 +424,15 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
     }
   };
 
+  const copyLastOutput = () => {
+    const text = marksRef.current?.lastOutput();
+    if (text === null || text === undefined) return;
+    void navigator.clipboard?.writeText(text).then(
+      () => setNote("Copied the last command's output."),
+      () => setNote("The output could not be copied."),
+    );
+  };
+
   const runAction = (a: CardTerminalAction) => {
     setMenu(null);
     typeRef.current(a.command);
@@ -542,6 +567,11 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
               <button type="button" role="menuitem" onClick={() => { setMenu(null); setSearching(true); }}>
                 Search <kbd>⌘F</kbd>
               </button>
+              {lastCmd && (
+                <button type="button" role="menuitem" onClick={() => { setMenu(null); copyLastOutput(); }}>
+                  Copy last output
+                </button>
+              )}
               {!page && (
                 <button type="button" role="menuitem" onClick={() => { setMenu(null); void navigate({ to: "/packages/$id/terminal", params: { id: packageId } }); }}>
                   Open full window
@@ -636,6 +666,14 @@ export function CardTerminal({ packageId, page = false }: { packageId: string; p
             {s.git.behind > 0 && <span> ↓{s.git.behind}</span>}
           </span>
         )}
+        {lastCmd && inShell && (() => {
+          const w = finishedWords(lastCmd);
+          return (
+            <span className="ct-seg ct-last" data-level={w.failed ? "full" : undefined} title="The last command: how it ended and how long it ran. Cmd+Up and Cmd+Down jump between commands.">
+              {w.text}
+            </span>
+          );
+        })()}
         {liveAgent && (
           <span className="ct-seg ct-live" title={`${name(liveAgent.runtime)} is running in this folder (its own session record, updated ${ago(Date.parse(liveAgent.updated_at))})`}>
             <AgentMark id={liveAgent.runtime} name={name(liveAgent.runtime)} size={14} /> {name(liveAgent.runtime)}

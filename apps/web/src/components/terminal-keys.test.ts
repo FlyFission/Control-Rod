@@ -20,6 +20,8 @@ describe("viewKey", () => {
     expect(viewKey(key("+", { metaKey: true }), false)).toBe("bigger");
     expect(viewKey(key("-", { metaKey: true }), false)).toBe("smaller");
     expect(viewKey(key("0", { metaKey: true }), false)).toBe("reset-size");
+    expect(viewKey(key("ArrowUp", { metaKey: true }), false)).toBe("prev-command");
+    expect(viewKey(key("ArrowDown", { metaKey: true }), false)).toBe("next-command");
     expect(viewKey(key("C", { ctrlKey: true, shiftKey: true }), false)).toBe("copy");
     expect(viewKey(key("V", { ctrlKey: true, shiftKey: true }), false)).toBe("paste");
   });
@@ -40,6 +42,8 @@ describe("viewKey", () => {
       key("c", { metaKey: true }), // the browser's own copy
       key("v", { metaKey: true }), // the browser's own paste
       key("a"),
+      key("ArrowUp"), // history
+      key("ArrowUp", { ctrlKey: true }),
       key("f", { metaKey: true }, "keyup"),
     ]) {
       expect(viewKey(k, true)).toBeNull();

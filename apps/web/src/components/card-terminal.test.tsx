@@ -39,6 +39,10 @@ vi.mock("@xterm/xterm", () => ({
     registerLinkProvider() {
       return { dispose() {} };
     }
+    parser = { registerOscHandler: () => ({ dispose() {} }) };
+    registerMarker() {
+      return undefined;
+    }
     dispose() {
       made.disposed++;
     }

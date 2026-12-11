@@ -12,5 +12,6 @@ unset _cr_f
 _cr_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$_cr_dir/../card-prompt.bash"
 _cr_install
-unset -f _cr_install _cr_has_own_prompt
+_cr_marks_install
+unset -f _cr_install _cr_marks_install _cr_has_own_prompt
 unset _cr_dir _cr_base_ps1 _cr_base_pc

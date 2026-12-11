@@ -650,8 +650,8 @@ export function BoardView() {
           {c.id === "drafting" && draftingAgent && agentNow(draftingAgent, "author") && (
             <p className="bd-col-note small" role="note">{agentNow(draftingAgent, "author")}</p>
           )}
-          {c.id === "agent-check" && checkAgent && agentNow(checkAgent, "checker") && (
-            <p className="bd-col-note small" role="note">{agentNow(checkAgent, "checker")}</p>
+          {c.id === "agent-check" && checkAgent && agentNow(checkAgent, "checker", draftingAgent) && (
+            <p className="bd-col-note small" role="note">{agentNow(checkAgent, "checker", draftingAgent)}</p>
           )}
           {laneSkills.length > 0 && (
             <details className="bd-col-skills-wrap" aria-label={`Wired PRO skills for ${copy.boardColumns[c.id]}`}>

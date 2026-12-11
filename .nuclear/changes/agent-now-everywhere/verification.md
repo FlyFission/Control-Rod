@@ -1,6 +1,7 @@
 # Verification: Every place that names the chosen agent tells the same truth
 
 - E-01: API usage-limits.test.ts and runs.test.ts (76 passed); whole web suite (1918 passed); both typechecks; pnpm spec with no drift.
+- E-03: blind review round 1 (independent reviewer; the repo's Codex review was out of usage): four findings, all fixed: notes now say checks or cards wait when no other agent can stand in; a not-ready author reads as stood in for even when also used up; both the writer's and checker's notes show.
 - E-02: live proof is the next board on the owner's machine with a used-up checker.
 
 ## Evidence custody and coupling

@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { useAgentNow } from "../lib/agentNow.js";
+import { pairNowNote, useAgentNow } from "../lib/agentNow.js";
 import { CloseX } from "./CloseX.js";
 import { backdropClose } from "../lib/dismiss.js";
 import { useActionLock } from "../lib/scramLock.js";
@@ -332,9 +332,9 @@ export function ProjectModal({ open, defaultMode, onClose }: ProjectModalProps) 
           </label>
         </div>
 
-        {(agentNow(authorEco, "author") ?? agentNow(checkerEco, "checker")) && (
+        {pairNowNote(agentNow, authorEco, checkerEco) && (
           <p className="small muted" role="status">
-            {agentNow(authorEco, "author") ?? agentNow(checkerEco, "checker")}
+            {pairNowNote(agentNow, authorEco, checkerEco)}
           </p>
         )}
 

@@ -40,6 +40,32 @@ func hostEnv() agentupdate.Env {
 	}
 }
 
+// execUpdater runs an updater with no input (one that asks a question reads end of file and
+// stops) and keeps the last 16 KiB of what it printed.
+func execUpdater(ctx context.Context, argv []string) (string, error) {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdin = nil
+	out := &tailBuffer{max: 16 << 10}
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.WaitDelay = 5 * time.Second
+	err := cmd.Run()
+	return string(out.b), err
+}
+
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	b   []byte
+	max int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if len(t.b) > t.max {
+		t.b = append([]byte(nil), t.b[len(t.b)-t.max:]...)
+	}
+	return len(p), nil
+}
+
 // updateCheckOff reports whether the person turned the startup check off.
 func updateCheckOff(getenv func(string) string) bool {
 	v := strings.ToLower(strings.TrimSpace(getenv("CONTROLROD_UPDATE_CHECK")))
@@ -180,12 +206,10 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 		if s.Agent.ID == "claude" || s.Agent.ID == "codex" {
 			fmt.Fprintln(w, "  If this runtime is pinned, runs keep refusing the new build until an administrator pins it.")
 		}
-		if s.Command == nil && s.SelfUpdate != nil {
-			fmt.Fprintln(w, "  the agent's own updater chose the version; run controlrod agents to see what is installed now.")
+		if s.Command == nil {
+			fmt.Fprintln(w, "  the updater chose the version; run controlrod agents to see what is installed now.")
 		}
-		if s.Agent.ID == "codex" {
-			fmt.Fprintln(w, "  Then run controlrod doctor: a newer Codex can turn on features Control Rod has not qualified, and Codex is not offered for work until it has.")
-		}
+		fmt.Fprintln(w, "  Control Rod notices the new build and checks it again before its next run.")
 	}
 	if failed > 0 {
 		return 1
@@ -193,13 +217,8 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 	return 0
 }
 
-// commandOf is the command an update would run: npm's, or the agent's own updater; nil for neither.
-func commandOf(s agentupdate.Status) []string {
-	if s.Command != nil {
-		return s.Command
-	}
-	return s.SelfUpdate
-}
+// commandOf is the command an update would run: npm's, Homebrew's or the agent's own updater; nil for none.
+func commandOf(s agentupdate.Status) []string { return s.Updater() }
 
 func confirm(w io.Writer, r *bufio.Reader, prompt string) bool {
 	fmt.Fprint(w, prompt)

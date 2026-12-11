@@ -76,3 +76,19 @@ export function useNoAgentReady(): boolean {
   const otherReady = (runtimes.data?.runtimes ?? []).some((r) => r.ready && !known.has(r.runtime));
   return !otherReady && !agents.rows.some((r) => r.seated && r.state === "ready");
 }
+
+/**
+ * Words after an agent's name in a picker when this machine's daemon found it installed but not
+ * ready for work, or "" (one-button-agent-updates). An agent older than Control Rod can sandbox
+ * reads "update needed": the Update button in Agent updates fixes it. The option stays choosable;
+ * the full reason goes in its tooltip.
+ */
+export function useRuntimeHolds(): (id: string) => { note: string; reason?: string | undefined } {
+  const runtimes = useQuery({ queryKey: ["runtimes"], queryFn: api.runtimes });
+  return (id) => {
+    const s = runtimes.data?.runtimes.find((r) => r.runtime === id);
+    if (!s || s.ready) return { note: "" };
+    const reason = s.reason ?? undefined;
+    return { note: /older than|update/i.test(reason ?? "") ? ": update needed" : ": not ready here", reason };
+  };
+}

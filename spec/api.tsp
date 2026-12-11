@@ -1138,11 +1138,42 @@ op runtimes(): {
   pins: RuntimePin[];
 
   /**
-   * Agent CLIs with a newer version, as the daemon found when it started. The app shows the npm
-   * command, built from fixed parts, for the person to run in a terminal; nothing installs from the browser.
+   * Agent CLIs with a newer version, as the daemon last found. An entry with `can_update` gets an
+   * Update button: the daemon runs the updater it picks for the copy it found, between runs.
    */
   agent_updates?: Runner.AgentUpdate[];
+
+  /** The latest agent update the person asked for, while it waits or runs, and its result after. */
+  agent_update_request?: AgentUpdateRequest;
 };
+
+/**
+ * An agent update the person asked for in the app. It waits until the daemon is between runs (new
+ * runs are not handed out meanwhile), then the daemon updates each agent and reports the results.
+ */
+@extension("unevaluatedProperties", false)
+model AgentUpdateRequest {
+  id: string;
+  @minItems(1) @maxItems(5) agents: Runner.AgentId[];
+  state: "waiting" | "running" | "done";
+  requested_at: utcDateTime;
+  started_at?: utcDateTime;
+  finished_at?: utcDateTime;
+  @maxItems(5) results?: Runner.AgentUpdateResult[];
+}
+
+/**
+ * Ask the daemon to update agents now (an administrator only). Names agents only: the daemon picks
+ * each command itself. A request already waiting or running is answered with 409 update-in-progress.
+ */
+@route("/runtimes/agent-updates")
+@post
+op requestAgentUpdate(@body body: { @minItems(1) @maxItems(5) agents: Runner.AgentId[] }): AgentUpdateRequest | Refused;
+
+/** Withdraw an agent update that is still waiting. One that is running finishes. */
+@route("/runtimes/agent-updates/{id}")
+@delete
+op cancelAgentUpdate(@path id: string): { @statusCode _: 204 } | Refused;
 
 /**
  * Settings > Subscriptions. The daemon's probe of registered provider CLIs.
@@ -2164,9 +2195,9 @@ namespace Runner {
   union AgentId { "claude", "codex", "agy", "opencode", "grok" }
 
   /**
-   * An agent CLI with a newer published version, as the daemon's startup check found it. The check
-   * runs when the daemon starts, never on a timer. The app shows the npm command for the person to run
-   * in a terminal (`controlrod agents update` runs the same one after asking); the daemon never runs it.
+   * An agent CLI with a newer published version, as the daemon's check found it. The check runs
+   * when the daemon starts and again when an agent CLI changes, never on a timer. The daemon runs
+   * an update only when the person asks for it in the app (or runs `controlrod agents update`).
    */
   @extension("unevaluatedProperties", false)
   model AgentUpdate {
@@ -2184,10 +2215,51 @@ namespace Runner {
      */
     npm_global?: boolean;
 
+    /**
+     * True when the daemon has an updater it can run for the copy it found: npm's for npm's global
+     * copy, Homebrew's for a Homebrew copy, or the agent's own (`claude update`, `codex update`,
+     * `grok update`, `opencode upgrade`). The app then offers an Update button.
+     */
+    can_update?: boolean;
+
     /** Why no command is offered, in a sentence. */
     @maxLength(300) note?: string;
     ...Record<never>;
   }
+
+  /** What updating one agent did. */
+  union AgentUpdateOutcome { "updated", "current", "failed", "manual" }
+
+  /** One agent's update result: what happened, the version installed now, and one plain sentence. */
+  @extension("unevaluatedProperties", false)
+  model AgentUpdateResult {
+    agent: AgentId;
+    outcome: AgentUpdateOutcome;
+    @maxLength(64) @pattern("^(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})(-(0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?$") installed?: string;
+    @maxLength(300) message?: string;
+  }
+
+  /** An agent update the daemon takes: agents by ID only; the daemon picks each command. */
+  @extension("unevaluatedProperties", false)
+  model AgentUpdateTask {
+    @maxLength(64) @pattern("^[A-Za-z0-9_-]+$") id: string;
+    @minItems(1) @maxItems(5) agents: AgentId[];
+  }
+
+  /**
+   * Take the agent update the person asked for. The daemon asks only when it holds no run, after a
+   * claim answer carried `X-Controlrod-Agent-Update: pending`. 204 when none waits.
+   */
+  @route("/agent-updates/take") @post op takeAgentUpdate(@body body: {}): AgentUpdateTask | {
+    @statusCode _: 204;
+  } | Refused;
+
+  /** What the update did, agent by agent. Each agent was probed again before this is sent. */
+  @route("/agent-updates/{id}/result") @post op agentUpdateResult(@path id: string, @body body: {
+    @maxItems(5) results: AgentUpdateResult[];
+  }): {
+    @statusCode _: 204;
+  } | Refused;
 
   /**
    * An agent found whose update check could not finish, with the installed version the daemon read
@@ -2261,8 +2333,17 @@ namespace Runner {
      * only while the installed version is unchanged.
      */
     @maxItems(10) agent_updates_unchecked?: UncheckedAgent[];
+
+    /**
+     * The daemon runs agent updates the person asks for in the app. Only then does the control
+     * plane hold new runs while an update waits, and say so on its 204 answer.
+     */
+    supports_agent_update?: boolean;
   }): Job | {
     @statusCode _: 204;
+
+    /** "pending" when an agent update waits for this daemon to be between runs. */
+    @header("X-Controlrod-Agent-Update") agentUpdate?: "pending";
   } | Refused;
 
   @route("/runs/{id}/log") @post op log(@path id: string, @body body: {

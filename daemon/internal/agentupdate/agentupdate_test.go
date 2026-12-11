@@ -348,8 +348,9 @@ func TestCheckOffersTheAgentsOwnUpdaterOutsideNpm(t *testing.T) {
 	if !strings.Contains(c.Note, "installed outside npm ("+codex+")") || c.Note != OutsideNpmNote+codex+")" {
 		t.Fatalf("note: %q", c.Note)
 	}
-	if g := by["grok"]; g.Command != nil || g.SelfUpdate != nil || !strings.HasPrefix(g.Note, OutsideNpmNote) || !strings.Contains(g.Note, "update it with the tool you installed it with") {
-		t.Fatalf("grok has no updater of its own: %+v", g)
+	// Grok's installer keeps it under ~/.grok, whatever installed it: `grok update` is its updater.
+	if g := by["grok"]; g.Command != nil || strings.Join(g.SelfUpdate, " ") != grok+" update" || g.Note != OutsideNpmNote+grok+")" {
+		t.Fatalf("grok updates itself: %+v", g)
 	}
 	if a := by["agy"]; a.Command != nil || a.SelfUpdate != nil {
 		t.Fatalf("agy: %+v", a)

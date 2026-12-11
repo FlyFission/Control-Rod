@@ -143,14 +143,18 @@ func daemon(args []string) int {
 		// A fresh install creates its key here, so its checks can count with no extra step.
 		SigningKey: runner.InitSigningKey,
 	}
-	// Once, at startup, never on a timer: the daemon says which agent CLIs have a newer version.
-	// It never installs; the person runs `controlrod agents update` or the command the app shows.
+	// At startup, never on a timer: the daemon says which agent CLIs have a newer version. It
+	// installs only when the person presses Update in the app, between runs, with the updater it
+	// picks for the copy it finds (agentupdate.Update).
 	if !*noUpdateCheck && !updateCheckOff(os.Getenv) {
 		cfg.UpdateCheck = func(ctx context.Context) []agentupdate.Status {
 			return agentupdate.Check(ctx, hostEnv(), agentupdate.Catalog)
 		}
 		env := hostEnv()
 		cfg.UpdateStamp = func(binary string) string { return agentupdate.Stamp(env, binary) }
+		cfg.UpdateRun = func(ctx context.Context, agents []string) []agentupdate.Result {
+			return agentupdate.Update(ctx, hostEnv(), agentupdate.Catalog, agents, execUpdater)
+		}
 	} else {
 		cfg.UpdateCheckOff = true
 	}

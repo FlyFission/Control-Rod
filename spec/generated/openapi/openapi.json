@@ -8053,6 +8053,201 @@
         }
       }
     },
+    "/runner/agent-updates/take": {
+      "post": {
+        "operationId": "Runner_takeAgentUpdate",
+        "description": "Take the agent update the person asked for. The daemon asks only when it holds no run, after a\nclaim answer carried `X-Controlrod-Agent-Update: pending`. 204 when none waits.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Runner.AgentUpdateTask"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "There is no content to send for this request, but the headers may be useful. "
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runner/agent-updates/{id}/result": {
+      "post": {
+        "operationId": "Runner_agentUpdateResult",
+        "description": "What the update did, agent by agent. Each agent was probed again before this is sent.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "There is no content to send for this request, but the headers may be useful. "
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "results": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Runner.AgentUpdateResult"
+                    },
+                    "maxItems": 5
+                  }
+                },
+                "required": [
+                  "results"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/runner/claim": {
       "post": {
         "operationId": "Runner_claim",
@@ -8069,7 +8264,19 @@
             }
           },
           "204": {
-            "description": "There is no content to send for this request, but the headers may be useful. "
+            "description": "There is no content to send for this request, but the headers may be useful. ",
+            "headers": {
+              "X-Controlrod-Agent-Update": {
+                "required": false,
+                "description": "\"pending\" when an agent update waits for this daemon to be between runs.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "pending"
+                  ]
+                }
+              }
+            }
           },
           "400": {
             "description": "The server could not understand the request due to invalid syntax.",
@@ -8195,6 +8402,10 @@
                     },
                     "maxItems": 10,
                     "description": "Agents found whose check could not finish (the registry did not answer, or the CLI gave no\nstrict version). Sent with `agent_updates`; the control plane keeps its earlier row for each\nonly while the installed version is unchanged."
+                  },
+                  "supports_agent_update": {
+                    "type": "boolean",
+                    "description": "The daemon runs agent updates the person asks for in the app. Only then does the control\nplane hold new runs while an update waits, and say so on its 204 answer."
                   }
                 },
                 "required": [
@@ -8915,13 +9126,200 @@
                       "items": {
                         "$ref": "#/components/schemas/Runner.AgentUpdate"
                       },
-                      "description": "Agent CLIs with a newer version, as the daemon found when it started. The app shows the npm\ncommand, built from fixed parts, for the person to run in a terminal; nothing installs from the browser."
+                      "description": "Agent CLIs with a newer version, as the daemon last found. An entry with `can_update` gets an\nUpdate button: the daemon runs the updater it picks for the copy it found, between runs."
+                    },
+                    "agent_update_request": {
+                      "$ref": "#/components/schemas/AgentUpdateRequest",
+                      "description": "The latest agent update the person asked for, while it waits or runs, and its result after."
                     }
                   },
                   "required": [
                     "runtimes",
                     "pins"
                   ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runtimes/agent-updates": {
+      "post": {
+        "operationId": "requestAgentUpdate",
+        "description": "Ask the daemon to update agents now (an administrator only). Names agents only: the daemon picks\neach command itself. A request already waiting or running is answered with 409 update-in-progress.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentUpdateRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "agents": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Runner.AgentId"
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
+                  }
+                },
+                "required": [
+                  "agents"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runtimes/agent-updates/{id}": {
+      "delete": {
+        "operationId": "cancelAgentUpdate",
+        "description": "Withdraw an agent update that is still waiting. One that is running finishes.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "There is no content to send for this request, but the headers may be useful. "
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -11094,6 +11492,56 @@
             "description": "How agents write to the person. Focus unless the person chose Standard."
           }
         }
+      },
+      "AgentUpdateRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "agents",
+          "state",
+          "requested_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Runner.AgentId"
+            },
+            "minItems": 1,
+            "maxItems": 5
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "running",
+              "done"
+            ]
+          },
+          "requested_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Runner.AgentUpdateResult"
+            },
+            "maxItems": 5
+          }
+        },
+        "description": "An agent update the person asked for in the app. It waits until the daemon is between runs (new\nruns are not handed out meanwhile), then the daemon updates each agent and reports the results."
       },
       "ApiError": {
         "type": "object",
@@ -18829,6 +19277,10 @@
             "type": "boolean",
             "description": "True when the installed executable is npm's global copy of the agent's package, so\n`npm install --global <package>@<latest>` updates it. The app builds that command itself from\na fixed package per agent and `latest`; no command text is reported or shown from the daemon."
           },
+          "can_update": {
+            "type": "boolean",
+            "description": "True when the daemon has an updater it can run for the copy it found: npm's for npm's global\ncopy, Homebrew's for a Homebrew copy, or the agent's own (`claude update`, `codex update`,\n`grok update`, `opencode upgrade`). The app then offers an Update button."
+          },
           "note": {
             "type": "string",
             "maxLength": 300,
@@ -18838,7 +19290,65 @@
         "unevaluatedProperties": {
           "not": {}
         },
-        "description": "An agent CLI with a newer published version, as the daemon's startup check found it. The check\nruns when the daemon starts, never on a timer. The app shows the npm command for the person to run\nin a terminal (`controlrod agents update` runs the same one after asking); the daemon never runs it."
+        "description": "An agent CLI with a newer published version, as the daemon's check found it. The check runs\nwhen the daemon starts and again when an agent CLI changes, never on a timer. The daemon runs\nan update only when the person asks for it in the app (or runs `controlrod agents update`)."
+      },
+      "Runner.AgentUpdateOutcome": {
+        "type": "string",
+        "enum": [
+          "updated",
+          "current",
+          "failed",
+          "manual"
+        ],
+        "description": "What updating one agent did."
+      },
+      "Runner.AgentUpdateResult": {
+        "type": "object",
+        "required": [
+          "agent",
+          "outcome"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/Runner.AgentId"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Runner.AgentUpdateOutcome"
+          },
+          "installed": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})(-(0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "description": "One agent's update result: what happened, the version installed now, and one plain sentence."
+      },
+      "Runner.AgentUpdateTask": {
+        "type": "object",
+        "required": [
+          "id",
+          "agents"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Runner.AgentId"
+            },
+            "minItems": 1,
+            "maxItems": 5
+          }
+        },
+        "description": "An agent update the daemon takes: agents by ID only; the daemon picks each command."
       },
       "Runner.Completion": {
         "type": "object",

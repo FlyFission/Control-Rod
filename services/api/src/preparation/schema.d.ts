@@ -1502,6 +1502,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runner/agent-updates/take": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Take the agent update the person asked for. The daemon asks only when it holds no run, after a
+         *     claim answer carried `X-Controlrod-Agent-Update: pending`. 204 when none waits.
+         */
+        post: operations["Runner_takeAgentUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runner/agent-updates/{id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description What the update did, agent by agent. Each agent was probed again before this is sent. */
+        post: operations["Runner_agentUpdateResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runner/claim": {
         parameters: {
             query?: never;
@@ -1647,6 +1684,43 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runtimes/agent-updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Ask the daemon to update agents now (an administrator only). Names agents only: the daemon picks
+         *     each command itself. A request already waiting or running is answered with 409 update-in-progress.
+         */
+        post: operations["requestAgentUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runtimes/agent-updates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Withdraw an agent update that is still waiting. One that is running finishes. */
+        delete: operations["cancelAgentUpdate"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2156,6 +2230,23 @@ export interface components {
             check_in: components["schemas"]["CheckIn"];
             /** @description How agents write to the person. Focus unless the person chose Standard. */
             writing: components["schemas"]["Writing"];
+        };
+        /**
+         * @description An agent update the person asked for in the app. It waits until the daemon is between runs (new
+         *     runs are not handed out meanwhile), then the daemon updates each agent and reports the results.
+         */
+        AgentUpdateRequest: {
+            id: string;
+            agents: components["schemas"]["Runner.AgentId"][];
+            /** @enum {string} */
+            state: "waiting" | "running" | "done";
+            /** Format: date-time */
+            requested_at: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+            results?: components["schemas"]["Runner.AgentUpdateResult"][];
         };
         ApiError: {
             /** @description A stable reason code (services/api/src/refusals.ts lists every one). */
@@ -4669,9 +4760,9 @@ export interface components {
          */
         "Runner.AgentId": "claude" | "codex" | "agy" | "opencode" | "grok";
         /**
-         * @description An agent CLI with a newer published version, as the daemon's startup check found it. The check
-         *     runs when the daemon starts, never on a timer. The app shows the npm command for the person to run
-         *     in a terminal (`controlrod agents update` runs the same one after asking); the daemon never runs it.
+         * @description An agent CLI with a newer published version, as the daemon's check found it. The check runs
+         *     when the daemon starts and again when an agent CLI changes, never on a timer. The daemon runs
+         *     an update only when the person asks for it in the app (or runs `controlrod agents update`).
          */
         "Runner.AgentUpdate": {
             agent: components["schemas"]["Runner.AgentId"];
@@ -4686,8 +4777,31 @@ export interface components {
              *     a fixed package per agent and `latest`; no command text is reported or shown from the daemon.
              */
             npm_global?: boolean;
+            /**
+             * @description True when the daemon has an updater it can run for the copy it found: npm's for npm's global
+             *     copy, Homebrew's for a Homebrew copy, or the agent's own (`claude update`, `codex update`,
+             *     `grok update`, `opencode upgrade`). The app then offers an Update button.
+             */
+            can_update?: boolean;
             /** @description Why no command is offered, in a sentence. */
             note?: string;
+        };
+        /**
+         * @description What updating one agent did.
+         * @enum {string}
+         */
+        "Runner.AgentUpdateOutcome": "updated" | "current" | "failed" | "manual";
+        /** @description One agent's update result: what happened, the version installed now, and one plain sentence. */
+        "Runner.AgentUpdateResult": {
+            agent: components["schemas"]["Runner.AgentId"];
+            outcome: components["schemas"]["Runner.AgentUpdateOutcome"];
+            installed?: string;
+            message?: string;
+        };
+        /** @description An agent update the daemon takes: agents by ID only; the daemon picks each command. */
+        "Runner.AgentUpdateTask": {
+            id: string;
+            agents: components["schemas"]["Runner.AgentId"][];
         };
         "Runner.Completion": {
             claim_token: string;
@@ -11352,6 +11466,171 @@ export interface operations {
             };
         };
     };
+    Runner_takeAgentUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Runner.AgentUpdateTask"];
+                };
+            };
+            /** @description There is no content to send for this request, but the headers may be useful. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Runner_agentUpdateResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    results: components["schemas"]["Runner.AgentUpdateResult"][];
+                };
+            };
+        };
+        responses: {
+            /** @description There is no content to send for this request, but the headers may be useful. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     Runner_claim: {
         parameters: {
             query?: never;
@@ -11392,6 +11671,11 @@ export interface operations {
                      *     only while the installed version is unchanged.
                      */
                     agent_updates_unchecked?: components["schemas"]["Runner.UncheckedAgent"][];
+                    /**
+                     * @description The daemon runs agent updates the person asks for in the app. Only then does the control
+                     *     plane hold new runs while an update waits, and say so on its 204 answer.
+                     */
+                    supports_agent_update?: boolean;
                 };
             };
         };
@@ -11408,6 +11692,8 @@ export interface operations {
             /** @description There is no content to send for this request, but the headers may be useful. */
             204: {
                 headers: {
+                    /** @description "pending" when an agent update waits for this daemon to be between runs. */
+                    "X-Controlrod-Agent-Update"?: "pending";
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -12014,11 +12300,167 @@ export interface operations {
                         /** @description The active pins, per runtime and role. */
                         pins: components["schemas"]["ControlRod.Records.RuntimePin"][];
                         /**
-                         * @description Agent CLIs with a newer version, as the daemon found when it started. The app shows the npm
-                         *     command, built from fixed parts, for the person to run in a terminal; nothing installs from the browser.
+                         * @description Agent CLIs with a newer version, as the daemon last found. An entry with `can_update` gets an
+                         *     Update button: the daemon runs the updater it picks for the copy it found, between runs.
                          */
                         agent_updates?: components["schemas"]["Runner.AgentUpdate"][];
+                        /** @description The latest agent update the person asked for, while it waits or runs, and its result after. */
+                        agent_update_request?: components["schemas"]["AgentUpdateRequest"];
                     };
+                };
+            };
+        };
+    };
+    requestAgentUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    agents: components["schemas"]["Runner.AgentId"][];
+                };
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentUpdateRequest"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    cancelAgentUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description There is no content to send for this request, but the headers may be useful. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };

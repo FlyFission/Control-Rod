@@ -74,10 +74,109 @@
   gap: 8px;
 }
 
-.terminal-page .card-terminal {
-  /* Set by the page to the room left in the window (Terminals.tsx useRestOfWindow). */
-  height: var(--terminal-fill, max(360px, calc(100dvh - 140px)));
+.terminal-back,
+.terminal-split-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
+
+/* Tabs: one quiet tab per running terminal; the ones on screen are underlined, numbered when split. */
+.terminal-tabs {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  scrollbar-width: thin;
+}
+
+.terminal-tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 6px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.terminal-tab:hover {
+  color: var(--text);
+}
+
+.terminal-tab[aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.terminal-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.terminal-tab[data-running] .terminal-lamp {
+  background: var(--muted);
+}
+
+.terminal-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-tab-pane {
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+/* One terminal, or two side by side or stacked, filling the room left in the window. */
+.terminal-panes {
+  display: grid;
+  gap: 8px;
+  /* Set by the page to the room left in the window (Terminals.tsx useRestOfWindow). */
+  height: var(--terminal-fill, max(360px, calc(100dvh - 180px)));
+  min-height: 0;
+}
+
+.terminal-panes[data-dir="side"] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.terminal-panes[data-dir="stack"] {
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.terminal-pane {
+  min-width: 0;
+  min-height: 0;
+  border-radius: 10px;
+}
+
+/* The pane that has the keyboard, when there are two: a thin ring, nothing louder. */
+.terminal-pane[data-focused] {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.terminal-page .terminal-pane .card-terminal {
+  height: 100%;
+}
+
+/* Too narrow for two columns of a terminal: stacked instead. */
+@media (max-width: 900px) {
+  .terminal-panes[data-dir="side"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
 
 @media (max-width: 640px) {
   .terminal-row {

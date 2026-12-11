@@ -182,6 +182,8 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
     return r.fulfill(ok(r.request().method() === "POST" ? { id: `t-${id}`, package_id: id, folder, running: true, exit_code: null } : { folder, terminal: null }));
   });
   await page.route("**/terminals/*/status", (r) => r.fulfill(ok(TERMINAL_STATUS)));
+  // The list the full window's tabs read; a test that needs terminals in it routes its own.
+  await page.route("**/terminals", (r) => (r.request().resourceType() === "document" ? r.fallback() : r.fulfill(ok([]))));
   // The card terminal's live connection prints a few lines of shell and counts the sizes it is told.
   await page.routeWebSocket("**/terminals/*/socket", (ws) => {
     ws.onMessage((m) => {
@@ -835,7 +837,7 @@ test("Terminals lists every shell, and Open shows one full window", async ({ pag
   await expect(page.getByText("1 running.")).toBeVisible();
   await shot(page, "terminals");
   await list.getByRole("listitem").first().getByRole("link", { name: "Open" }).click();
-  await expect(page).toHaveURL(/\/packages\/WP-1\/terminal$/);
+  await expect(page).toHaveURL(/\/terminals\/work\?a=WP-1$/);
   await page.getByRole("tab", { name: "Shell" }).click();
   await expect(page.locator(".xterm-rows")).toContainText("README.md");
   // The full window gives the shell most of the page.
@@ -905,5 +907,64 @@ test("a full-window terminal fits the window, above the bar at the bottom, at na
     expect(fit.bottom, `${width}x${height}`).toBeLessThanOrEqual(fit.limit);
     if (width === 800) await shot(page, "repo-shell-800");
   }
+  expect(mock.errors).toEqual([]);
+});
+
+test("tabs show every running terminal, and Split puts two side by side or stacked", async ({ page }) => {
+  const mock = await mockApp(page);
+  const started = new Date(Date.now() - 6 * 60_000).toISOString();
+  await page.route("**/terminals", (r) =>
+    r.request().resourceType() === "document"
+      ? r.fallback()
+      : r.fulfill({
+          json: [
+            { id: "t-WP-1", package_id: "WP-1", title: "Controller patch", folder: "/work/.worktrees/app/cr-wp-1", running: true, exit_code: null, cols: 100, rows: 30, started_at: started, kind: "card" },
+            { id: "t-repo", package_id: "repo:/work/repos/app", title: "app", folder: "/work/repos/app", running: true, exit_code: null, cols: 100, rows: 30, started_at: started, kind: "repo" },
+          ],
+        }),
+  );
+  await page.route("**/repos/terminal", (r) =>
+    r.fulfill({ json: { id: "t-repo", package_id: "repo:/work/repos/app", folder: "/work/repos/app", running: true, exit_code: null, kind: "repo" } }),
+  );
+  await page.goto("/terminals/work?a=WP-1");
+  const tabs = page.getByRole("tablist", { name: "Your terminals" });
+  await expect(tabs.getByRole("tab")).toHaveCount(2);
+  await expect(tabs.getByRole("tab", { name: /Controller patch/ })).toHaveAttribute("aria-selected", "true");
+  // A tab shows its terminal in place of the one on screen.
+  await tabs.getByRole("tab", { name: /app/ }).click();
+  await expect(page).toHaveURL(/a=repo%3A%2Fwork%2Frepos%2Fapp$/);
+  await expect(page.locator(".card-terminal")).toHaveCount(1);
+  // Split: the other running terminal beside it.
+  await page.getByRole("button", { name: "Split" }).click();
+  await expect(page).toHaveURL(/b=WP-1/);
+  const panes = page.locator(".terminal-pane");
+  await expect(panes).toHaveCount(2);
+  await expect(panes.nth(0).locator(".xterm-rows")).toContainText("README.md");
+  await panes.nth(1).getByRole("tab", { name: "Shell" }).click();
+  await expect(panes.nth(1).locator(".xterm-rows")).toContainText("README.md");
+  let [one, two] = [(await panes.nth(0).boundingBox())!, (await panes.nth(1).boundingBox())!];
+  expect(two.x).toBeGreaterThan(one.x + one.width - 1);
+  expect(Math.abs(two.y - one.y)).toBeLessThan(2);
+  await shot(page, "terminals-split-side");
+  // Stacked: one above the other, both inside the window.
+  await page.getByRole("button", { name: "Stack" }).click();
+  await expect(page).toHaveURL(/dir=stack/);
+  await expect(page.locator(".terminal-panes")).toHaveAttribute("data-dir", "stack");
+  [one, two] = [(await panes.nth(0).boundingBox())!, (await panes.nth(1).boundingBox())!];
+  expect(two.y).toBeGreaterThan(one.y + one.height - 1);
+  expect(two.y + two.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  await shot(page, "terminals-split-stack");
+  // A tab for the terminal in the other pane swaps the two rather than showing one twice.
+  await panes.nth(0).locator(".xterm").click();
+  await tabs.getByRole("tab", { name: /Controller patch/ }).click();
+  await expect(page).toHaveURL(/a=WP-1&b=repo/);
+  // One terminal keeps the pane last typed in.
+  await page.getByRole("button", { name: "One terminal" }).click();
+  await expect(page.locator(".terminal-pane")).toHaveCount(1);
+  await expect(page).toHaveURL(/\?a=WP-1$/);
+  // Left and right move between the tabs.
+  await tabs.getByRole("tab", { name: /Controller patch/ }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.getByRole("tab", { name: /app/ })).toBeFocused();
   expect(mock.errors).toEqual([]);
 });

@@ -35,6 +35,7 @@ const Workflow = lazyRouteComponent(() => import("./pages/Workflow.js"), "Workfl
 const Terminals = lazyRouteComponent(() => import("./pages/Terminals.js"), "Terminals");
 const TerminalPage = lazyRouteComponent(() => import("./pages/Terminals.js"), "TerminalPage");
 const RepoTerminalPage = lazyRouteComponent(() => import("./pages/Terminals.js"), "RepoTerminalPage");
+const TerminalWorkPage = lazyRouteComponent(() => import("./pages/Terminals.js"), "TerminalWorkPage");
 const CasePage = lazyRouteComponent(() => import("./features/case/CasePage.js"), "CasePage");
 const PlantPlace = lazyRouteComponent(() => import("./pages/OfficePlace.js").then((m) => ({ PlantPlace: () => <m.OfficePlace view="office" /> })), "PlantPlace");
 const FloorPlace = lazyRouteComponent(() => import("./pages/OfficePlace.js").then((m) => ({ FloorPlace: () => <m.OfficePlace view="floor" /> })), "FloorPlace");
@@ -159,7 +160,22 @@ const repoTerminalRoute = createRoute({
   },
 });
 
-const routeTree = rootRoute.addChildren([...routes, packageRoute, caseRoute, terminalRoute, repoTerminalRoute]);
+/** The full window with tabs and an optional second terminal: `a` and `b` name terminals (a card's id, or "repo:" and a path). */
+const terminalWorkRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/terminals/work",
+  validateSearch: (search: Record<string, unknown>): { a: string; b?: string; dir?: "stack" } => ({
+    a: typeof search["a"] === "string" ? search["a"] : "",
+    ...(typeof search["b"] === "string" && search["b"] ? { b: search["b"] } : {}),
+    ...(search["dir"] === "stack" ? { dir: "stack" as const } : {}),
+  }),
+  component: function TerminalWorkRoute() {
+    const { a, b, dir } = terminalWorkRoute.useSearch();
+    return <TerminalWorkPage a={a} b={b ?? ""} dir={dir ?? "side"} />;
+  },
+});
+
+const routeTree = rootRoute.addChildren([...routes, packageRoute, caseRoute, terminalRoute, repoTerminalRoute, terminalWorkRoute]);
 
 /**
  * A place's code arrives the first time it opens (the lazy chunks above). When that fetch fails, the

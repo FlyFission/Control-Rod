@@ -126,6 +126,7 @@ import {
   checkoutsHeld,
   publishAccepted,
   resumePublishing,
+  undoLanded,
 } from "./work.js";
 import { decisionChallenge, overrideChallenge, recheckChallenge } from "./work-contracts.js";
 import { notifySignOff } from "./sign-off-status.js";
@@ -1031,6 +1032,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       return reply.code(201).send(done);
     });
   }
+
+  /** One press: accepted work that landed on the person's own branch is taken back out with a new commit (repo-land.ts). */
+  app.post<{ Params: { id: string } }>("/packages/:id/undo-landing", async (req, reply) => {
+    const user = await packageUser(req, req.params.id);
+    return reply.code(201).send(await undoLanded(db, user, req.params.id));
+  });
 
   /** One press on a finished card: its worktree folder is saved as a checkpoint, then removed (tidy.ts). */
   app.post<{ Params: { id: string } }>("/packages/:id/remove-folder", async (req, reply) => {

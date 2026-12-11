@@ -351,6 +351,7 @@ export const api = {
   fixChecks: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/fix-checks`),
   /** Starts a follow-up card that answers the review comments on an accepted card's pull request. */
   /** Removes a finished card's worktree folder after saving its files as a checkpoint. */
+  undoLanding: (id: string) => call<{ undone: boolean; commit: string }>("POST", `/packages/${enc(id)}/undo-landing`),
   removeFolder: (id: string) => call<{ removed: string; saved?: string }>("POST", `/packages/${enc(id)}/remove-folder`),
   fixReview: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/fix-review`),
   requeueRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/requeue`),

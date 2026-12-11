@@ -86,6 +86,16 @@ Project ⋯ menu, one item **Where work lands**, offered only while no card in t
 - Chip heading "Where new tasks run"; groups Set up · On this computer · On GitHub; each row has a small kind word (Folder, Git, GitHub).
 - "Add a folder…" row: typed path; if its parent is not a Repo folder, the press is the existing Repo-folder press and says so plainly: "This lets Control Rod set up any folder inside Documents."
 
+## As built (landing and plain folders)
+
+Three choices differ from the design above, each simpler and checked by tests:
+
+- **No `checkout.kind` field.** The checkout binding is a strict schema shared with the daemon, so the kind is read at accept time instead: a card whose copy came from a folder's history repo lands into the folder, any other card with no GitHub origin lands as a commit. Cards whose last outcome was "not on GitHub" before this change are never landed, so an upgrade replays nothing.
+- **History repo is non-bare** at `<root>/.worktrees/.history/<name>` (common dir `.../.git`). Its own working tree is never used: every command sets `GIT_DIR` and `GIT_WORK_TREE`, and `core.worktree` is never set. Non-bare keeps the daemon's existing refusal of `core.bare` repos intact.
+- **Per-folder lock is in-process.** One API process serves a machine, so landings and snapshots for one folder are serialized by an in-process lock and every write ends in a compare-and-swap `update-ref`; a second process loses the swap and holds the work instead of overwriting.
+
+Built: `services/api/src/repo-land.ts`, `folder-history.ts`, `folder-land.ts`, `work.ts` (`publishClaimed`, `undoLanded`), `repos.ts` (`bindCheckout`, `materializeFolder`), `prompt.ts` (folders listed with kind `folder`), web `PullRequestLine.tsx` (Committed / Applied / Undo / held words).
+
 ## Guarantee, stated plainly
 
 A pull request still holds exactly the checked commit. A landing holds the checked commit too; when the folder moved on since the card started it is merged on top, the card says so, and a conflict changes nothing.

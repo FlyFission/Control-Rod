@@ -287,14 +287,14 @@ function secretInTitle(title: string): string | null {
  * read (too large, or git fails) is refused rather than passed unchecked. The secret itself is never
  * repeated in the answer, only its kind and where it is.
  */
-async function secretInChange(from: string, to: string, opts: Parameters<typeof git>[1]): Promise<string | null> {
+export async function secretInChange(from: string, to: string, opts: Parameters<typeof git>[1], next = SECRET_NEXT): Promise<string | null> {
   const changed = (await git(["diff-tree", "-r", "-z", "--no-renames", "--diff-filter=AMT", "--name-only", from, to], opts)).split("\0").filter(Boolean);
   const named = changed.find((p) => secretFileName(p));
-  if (named) return `${named} is a kind of file that usually holds passwords or keys. ${SECRET_NEXT}`;
+  if (named) return `${named} is a kind of file that usually holds passwords or keys. ${next}`;
   const known = environmentSecrets();
   const check = (path: string, added: string[]): string | null => {
     const found = findSecrets(added.join("\n"), { known })[0];
-    return found ? `${path} has ${found.kind} in it. ${SECRET_NEXT}` : null;
+    return found ? `${path} has ${found.kind} in it. ${next}` : null;
   };
   // --text: a file git counts as binary (one NUL byte is enough) is still read line by line.
   const diffArgs = ["diff-tree", "-p", "-U0", "-r", "--text", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--diff-filter=AMT", "--src-prefix=a/", "--dst-prefix=b/"];
@@ -316,7 +316,7 @@ async function secretInChange(from: string, to: string, opts: Parameters<typeof 
   }
   for (const path of changed) {
     const one = await git(["--literal-pathspecs", ...diffArgs, from, to, "--", path], opts).catch(() => null);
-    if (one === null) return `${path} is too large for Control Rod to check for passwords or keys. ${SECRET_NEXT}`;
+    if (one === null) return `${path} is too large for Control Rod to check for passwords or keys. ${next}`;
     for (const [, added] of addedLinesByFile(one, [path, path])) {
       const why = check(path, added);
       if (why) return why;

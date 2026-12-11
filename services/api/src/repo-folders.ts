@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Db, Tx } from "./db/index.js";
 import { afterCommit } from "./events.js";
 import { Refusal } from "./refusal.js";
@@ -215,6 +215,11 @@ export async function saveRepoFolders(c: Tx, typedList: unknown): Promise<RepoFo
   for (const typed of typedList as unknown[]) {
     const real = checkRepoFolderEntry(typed as string);
     if (next.some((f) => f.real === real)) continue;
+    // Each project lives one level inside a Repo folder, with its cards' copies beside it, so a
+    // repository itself cannot be one. A folder saved before keeps working as it did.
+    if (existsSync(join(real, ".git")) && !saved.some((f) => f.real === real)) {
+      refuse(`${(typed as string).trim()} is itself a repository. Add the folder that holds it, ${dirname(real)}, and ${basename(real)} is listed there; or move it into a folder such as ~/projects first.`);
+    }
     next.push({ typed: (typed as string).trim(), real });
   }
   await c.query("insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value", [KEY, JSON.stringify(next)]);

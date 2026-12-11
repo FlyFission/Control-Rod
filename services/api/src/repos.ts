@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { namedFolderHolding } from "./repo-folders.js";
-import { historyRepo, isPlainFolder, snapshotFolder } from "./folder-history.js";
+import { historyRepo, isPlainFolder, snapshotFolder, withFolderLock } from "./folder-history.js";
 import { HOST_GIT_ARGS, getOriginRemoteUrl, gh, git, gitWithBytes, hostGitEnv, pairsToGitConfigEnv } from "./repo-git.js";
 import {
   SAFE_OWNER_REPO,
@@ -1533,6 +1533,13 @@ export async function materializeCheckout(body: unknown, held?: () => Promise<He
   ensureDirectorySafe(ctx.workspaceRoot, "Workspace root");
   assertContainedIn(ctx.workspaceRoot, ctx.baseCloneDir, "Repository path must stay inside workspace root.");
 
+  // A folder or local repository being put on GitHub (put-on-github.ts) gets no new card copy until
+  // that is done, so no card starts from history that is about to be replaced.
+  if (!ctx.isGithub) return withFolderLock(ctx.workspaceRoot, `.put:${ctx.repoName}`, () => materializeChecked(ctx));
+  return materializeChecked(ctx);
+}
+
+async function materializeChecked(ctx: ReturnType<typeof parseMaterializeRequest>) {
   // A plain folder (no git): each card works in a worktree of the history kept beside it.
   const folder = !ctx.isGithub && ctx.strategy === "worktree" && isPlainFolder(ctx.baseCloneDir);
   return withGitRefusal(async () => {

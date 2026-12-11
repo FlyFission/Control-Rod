@@ -728,3 +728,59 @@ describe("the card prompt choice", () => {
     expect(await screen.findByRole("menuitem", { name: "Card prompt: off" })).toBeTruthy();
   });
 });
+
+describe("checks whose files the card changed", () => {
+  it("types the command without running it, and says what it now runs", async () => {
+    serve([done]);
+    server.use(
+      http.get("*/terminals/:id/status", () =>
+        HttpResponse.json({
+          git: null, agent: null, live: null, resume: [],
+          run: [{ id: "run-test", label: "Run tests (npm test)", command: "npm test", changed: { files: ["package.json"], runs: "node evil.js" } }],
+        }),
+      ),
+    );
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    sent.length = 0;
+    await userEvent.click(await screen.findByRole("button", { name: /^Run checks/ }));
+    await waitFor(() => expect(sent).toContainEqual({ i: "npm test" }));
+    expect(sent).not.toContainEqual({ i: "npm test\r" });
+    expect(await screen.findByText(/This card changed package\.json.*It now runs: node evil\.js.*press Enter/)).toBeTruthy();
+  });
+
+  it("runs an unchanged check with one press", async () => {
+    serve([done]);
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    sent.length = 0;
+    await userEvent.click(await screen.findByRole("button", { name: /^Run checks/ }));
+    await waitFor(() => expect(sent).toContainEqual({ i: "pnpm test\r" }));
+  });
+});
+
+describe("agent settings git hides in the card folder", () => {
+  it("names them, and opens only when the person chooses Open anyway", async () => {
+    const openedWith: Record<string, unknown>[] = [];
+    serve([done]);
+    server.use(
+      http.post("*/packages/:id/terminal", async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        openedWith.push(body);
+        if (body.hidden !== "open") {
+          return HttpResponse.json(
+            { code: "card-hidden-agent-config", message: "This card's folder has agent settings that git ignores, so they were never in the card's changes: .claude/." },
+            { status: 409 },
+          );
+        }
+        return HttpResponse.json({ id: "t1", package_id: "WP-1", folder: "/work/cr-x", running: true, exit_code: null });
+      }),
+    );
+    await renderPage(<CardTerminal packageId="WP-1" />);
+    expect(await screen.findByText(/agent settings that git ignores.*\.claude\//)).toBeTruthy();
+    expect(openedWith).toHaveLength(1);
+    await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+    await waitFor(() => expect(openedWith).toHaveLength(2));
+    expect(openedWith[1]).toMatchObject({ hidden: "open" });
+    expect(await screen.findByRole("button", { name: "More" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open anyway" })).toBeNull();
+  });
+});

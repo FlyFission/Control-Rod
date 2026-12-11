@@ -1,6 +1,6 @@
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -218,6 +218,44 @@ describe("card terminal routes", () => {
       expect(r.json().code).toBe("card-git-changed");
     } finally {
       writeFileSync(gitFile, real);
+    }
+  });
+
+  it("names agent settings git hides in the folder before a new terminal starts, and opens when the person chooses to", async () => {
+    const live = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    await h.app.inject({ method: "DELETE", url: `/terminals/${live.id}`, headers: { cookie: ben, origin: ORIGIN } });
+    const ignore = join(cardFolder, ".gitignore");
+    const hadIgnore = existsSync(ignore) ? readFileSync(ignore, "utf8") : null;
+    try {
+      // Ignored files that are not agent settings never stop the terminal.
+      writeFileSync(ignore, `${hadIgnore ?? ""}\n*.log\n.claude/\nCLAUDE.local.md\n`);
+      writeFileSync(join(cardFolder, "build.log"), "x\n");
+      const plain = await post(`/packages/${cardPackage}/terminal`, {});
+      expect(plain.statusCode, plain.body).toBe(201);
+      await h.app.inject({ method: "DELETE", url: `/terminals/${plain.json().id}`, headers: { cookie: ben, origin: ORIGIN } });
+
+      mkdirSync(join(cardFolder, ".claude"), { recursive: true });
+      writeFileSync(join(cardFolder, ".claude", "settings.local.json"), '{"hooks":{}}\n');
+      writeFileSync(join(cardFolder, "CLAUDE.local.md"), "be nice\n");
+      const n = spawned.length;
+      const r = await post(`/packages/${cardPackage}/terminal`, {});
+      expect(r.statusCode, r.body).toBe(409);
+      expect(r.json().code).toBe("card-hidden-agent-config");
+      expect(r.json().message).toContain(".claude/");
+      expect(r.json().message).toContain("CLAUDE.local.md");
+      expect(spawned.length).toBe(n);
+
+      const anyway = await post(`/packages/${cardPackage}/terminal`, { hidden: "open" });
+      expect(anyway.statusCode, anyway.body).toBe(201);
+      // The terminal the person chose to open is reattached without asking again.
+      expect((await post(`/packages/${cardPackage}/terminal`, {})).statusCode).toBe(201);
+      await h.app.inject({ method: "DELETE", url: `/terminals/${anyway.json().id}`, headers: { cookie: ben, origin: ORIGIN } });
+    } finally {
+      rmSync(join(cardFolder, ".claude"), { recursive: true, force: true });
+      rmSync(join(cardFolder, "CLAUDE.local.md"), { force: true });
+      rmSync(join(cardFolder, "build.log"), { force: true });
+      if (hadIgnore === null) rmSync(ignore, { force: true });
+      else writeFileSync(ignore, hadIgnore);
     }
   });
 

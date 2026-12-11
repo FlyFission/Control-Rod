@@ -75,6 +75,8 @@ export interface CardTerminalAction {
   id: string;
   label: string;
   command: string;
+  /** The card changed a file that decides what the command runs: it is typed, not run. */
+  changed?: { files: string[]; runs?: string };
 }
 export interface CardTerminalStatus {
   git: { branch: string | null; changed: number; ahead: number; behind: number; upstream: string | null } | null;
@@ -459,7 +461,7 @@ export const api = {
   /** The card terminal (a live shell in the card's own folder): opens it, or returns the one already running. */
   /** Whether the card has a folder a terminal can open in, and the person's terminal there. */
   terminalFor: (packageId: string) => call<{ folder: string | null; terminal: CardTerminalView | null; reason?: string }>("GET", `/packages/${enc(packageId)}/terminal`),
-  openTerminal: (packageId: string, size: { cols?: number; rows?: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
+  openTerminal: (packageId: string, size: { cols?: number; rows?: number; prompt?: "on" | "off"; hidden?: "open" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
   terminals: () => call<TerminalListItem[]>("GET", "/terminals"),
   closeTerminal: (id: string) => call<void>("DELETE", `/terminals/${enc(id)}`),
   terminalStatus: (id: string) => call<CardTerminalStatus>("GET", `/terminals/${enc(id)}/status`),

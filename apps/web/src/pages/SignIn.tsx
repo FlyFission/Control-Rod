@@ -84,7 +84,7 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
         if (fresh !== null) {
           await adopt(fresh);
           if (!fresh.signed_in)
-            setError(fresh.registered ? "This machine is already set up. Sign in with your passkey." : "Set up this machine to continue.");
+            setError(fresh.registered ? `This machine is already set up. ${(fresh as { passkeys?: string }).passkeys === "off" ? "Run controlrod open in a terminal to sign in." : "Sign in with your passkey."}` : "Set up this machine to continue.");
           return;
         }
       }

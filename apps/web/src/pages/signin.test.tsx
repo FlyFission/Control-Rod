@@ -42,6 +42,18 @@ describe("a sign-in page drawn from an out-of-date session", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("does not name a passkey to sign in with when passkeys are off", async () => {
+    server.use(
+      http.post("*/auth/register/options", () => HttpResponse.json({ code: "forbidden", message: "A passkey exists; sign in to add another, or use an invitation" }, { status: 403 })),
+      http.get("*/auth/session", () => HttpResponse.json({ registered: true, signed_in: false, passkeys: "off" })),
+    );
+    const user = userEvent.setup();
+    await renderPage(<SignIn session={firstRun} passkeys={passkeys} />);
+    await user.type(screen.getByRole("textbox", { name: "Your name" }), "Ben");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("This machine is already set up. Run controlrod open in a terminal to sign in."));
+  });
+
   it("asks a browser that is not signed in to sign in once the machine is already set up", async () => {
     server.use(
       http.post("*/auth/register/options", () =>

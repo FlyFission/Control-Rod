@@ -408,7 +408,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       return owner;
     }
     const user = await sessionUser(db, req);
-    if (!user) throw new Refusal(401, "signed-out", "Sign in with your passkey");
+    if (!user) throw new Refusal(401, "signed-out", passkeysOn() ? "Sign in with your passkey" : "Sign in to Control Rod: run controlrod open in a terminal");
     return user;
   };
   const packageUser = async (req: FastifyRequest, id: string) => {

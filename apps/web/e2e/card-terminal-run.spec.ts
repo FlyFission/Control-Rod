@@ -123,7 +123,7 @@ interface Mock {
  * output of a real shell with the card prompt (see the research folder's capture script); without it the
  * screen shows a stand-in with the plain stock prompt.
  */
-const STOCK_SHELL = "\u001b[32mben@studio\u001b[0m cr-controller-patch % ls\r\nREADME.md  package.json  src  tests\r\n\u001b[32mben@studio\u001b[0m cr-controller-patch % git status -sb\r\n## cr-controller-patch...origin/main [ahead 1]\r\n M src/controller.ts\r\n\u001b[32mben@studio\u001b[0m cr-controller-patch % ";
+const STOCK_SHELL = "\u001b[32myou@laptop\u001b[0m cr-controller-patch % ls\r\nREADME.md  package.json  src  tests\r\n\u001b[32myou@laptop\u001b[0m cr-controller-patch % git status -sb\r\n## cr-controller-patch...origin/main [ahead 1]\r\n M src/controller.ts\r\n\u001b[32myou@laptop\u001b[0m cr-controller-patch % ";
 
 async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
   const mock: Mock = { ...script(), resizes: 0, errors: [] };
@@ -714,7 +714,7 @@ test("Condensed reads on a phone", async ({ page }) => {
  */
 for (const width of [1280, 1600, 1920]) {
   test(`at ${width} px the status bar fits and search covers nothing (${width})`, async ({ page }) => {
-    const mock = await mockApp(page, `${"\u001b[32mben@studio\u001b[0m ".repeat(1)}${"cr-docs-desktop-md-add-a-short-troubles-268c1c".repeat(3)} % git status\r\nOn branch cr/docs\r\n`);
+    const mock = await mockApp(page, `${"\u001b[32myou@laptop\u001b[0m ".repeat(1)}${"cr-docs-desktop-md-add-a-short-troubles-268c1c".repeat(3)} % git status\r\nOn branch cr/docs\r\n`);
     await page.setViewportSize({ width, height: 1000 });
     await openTerminal(page, "Lighting layout");
     await expect(page.locator(".xterm-rows")).toContainText("git status");

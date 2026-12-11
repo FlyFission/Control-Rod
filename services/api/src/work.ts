@@ -22,7 +22,7 @@ import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScramm
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
 import { bindingSentence } from "./binding.js";
-import { FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
+import { FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, briefPath, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
 import { detectRepoCommands, repoCommandsSection } from "./repo-commands.js";
 import { type NuclearPack, loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
 import { ADDON_PACKS, type AddonPack, type AddonPackId, type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, loadAddonPack, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
@@ -540,7 +540,7 @@ async function wholeChangeSection(c: Tx, captureId: string | null | undefined, d
   const cap = await c.query<{ checkout: boolean }>("select (body ? 'checkout') as checkout from captures where id = $1", [captureId]);
   if (!cap.rows[0]?.checkout) return null;
   const files = [...new Set(patches.flatMap((p) => patchFiles(p.bytes.toString("utf8"))))];
-  const list = files.length ? files.map((f) => `- \`${f}\``).join("\n") : "- (no files)";
+  const list = files.length ? files.map(scopePathItem).join("\n") : "- (no files)";
   const named = patches.map((p) => `inputs/deliverables/${p.name}`).join(" and ");
   return `## The whole change\n\nControl Rod opens the pull request from the checked-out commit plus ${named} and nothing else, so ${patches.length > 1 ? "those patches are" : "that patch is"} the complete change to the repository. Every file and line it does not touch stays exactly as it is. It touches:\n\n${list}\n\nJudge any criterion about other files or lines staying unchanged from this: it is met when the patch touches nothing beyond what the card asked for.\n`;
 }
@@ -1850,7 +1850,7 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
     if (drift?.outside.length) {
       inputs.push(file("scope-drift.json", Buffer.from(JSON.stringify(drift, null, 2))));
       extra.push(
-        `## Changes outside the fix scope\n\nThe previous check limited this fix to ${drift.scope_paths.map((p) => `\`${p}\``).join(", ")}. This round also changed ${drift.outside.map((p) => `\`${p}\``).join(", ")} (inputs/scope-drift.json). Check that each of those changes was needed, and say so in a finding if not.\n`,
+        `## Changes outside the fix scope\n\nThe previous check limited this fix to ${drift.scope_paths.map(briefPath).join(", ")}. This round also changed ${drift.outside.map(briefPath).join(", ")} (inputs/scope-drift.json). Check that each of those changes was needed, and say so in a finding if not.\n`,
       );
     }
   } else {

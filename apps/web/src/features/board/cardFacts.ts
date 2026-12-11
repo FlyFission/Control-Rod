@@ -13,6 +13,8 @@ export type CardFacts = {
   outcome?: { text: string };
   /** Another agent took the chosen author's or checker's seat, and why ("Claude wrote this because Codex needs an update."). */
   swap?: { text: string };
+  /** Who stood in for whom, so the agent icons say it too. */
+  standIns?: { author?: { from: string; to: string }; checker?: { from: string; to: string } };
 };
 
 /** Shortens a long name in the middle, so both the start and the end still read. */
@@ -57,6 +59,12 @@ export function cardFactsOf(view: PackageView | undefined, revision: number): Ca
   const outcome = boardOutcomeLine(view);
   if (outcome) out.outcome = { text: outcome };
   const swaps = seatSwapLines(view);
-  if (swaps.length) out.swap = { text: swaps.join(" ") };
+  if (swaps.length) {
+    out.swap = { text: swaps.join(" ") };
+    out.standIns = {
+      ...(view.author_switch ? { author: { from: view.author_switch.from, to: view.author_switch.to } } : {}),
+      ...(view.checker_switch ? { checker: { from: view.checker_switch.from, to: view.checker_switch.to } } : {}),
+    };
+  }
   return out.where || out.checks || out.outcome || out.swap ? out : undefined;
 }

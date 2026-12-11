@@ -612,6 +612,7 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
               <dd>
                 {author && <AgentBadge runtime={author} />}
                 {author ? agentName(author) : "Not started yet"}
+                {author && view.author_switch?.to === author ? ` (in place of ${agentName(view.author_switch.from)})` : ""}
               </dd>
             </div>
             <div>
@@ -619,6 +620,7 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
               <dd>
                 {checker && <AgentBadge runtime={checker} />}
                 {checker ? agentName(checker) : "Not checked yet"}
+                {checker && view.checker_switch?.to === checker ? ` (in place of ${agentName(view.checker_switch.from)})` : ""}
                 {needsIndependentCheck(pkg) ? " (a different agent from the author)" : ""}
               </dd>
             </div>

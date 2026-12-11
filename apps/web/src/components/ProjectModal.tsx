@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
+import { pairNowNote, useAgentNow } from "../lib/agentNow.js";
 import { CloseX } from "./CloseX.js";
 import { backdropClose } from "../lib/dismiss.js";
 import { useActionLock } from "../lib/scramLock.js";
@@ -50,6 +51,7 @@ export function ProjectModal({ open, defaultMode, onClose }: ProjectModalProps) 
   const [bays, setBays] = useState<"" | "software" | "capital-project">("");
   const [authorEco, setAuthorEco] = useState<CliEcosystemId>(defaultAuthorSelection().ecosystem);
   const [checkerEco, setCheckerEco] = useState<CliEcosystemId>(defaultCheckerSelection().ecosystem);
+  const agentNow = useAgentNow();
   const [error, setError] = useState<string | null>(null);
   const platform = useAgentPlatform();
 
@@ -329,6 +331,12 @@ export function ProjectModal({ open, defaultMode, onClose }: ProjectModalProps) 
             </select>
           </label>
         </div>
+
+        {pairNowNote(agentNow, authorEco, checkerEco) && (
+          <p className="small muted" role="status">
+            {pairNowNote(agentNow, authorEco, checkerEco)}
+          </p>
+        )}
 
         {authorEco === checkerEco && (
           <p className="cr-warn-text small" role="status">

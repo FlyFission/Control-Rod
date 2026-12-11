@@ -1615,12 +1615,27 @@ model UsageLimitSnapshotPoint {
 
 model UsageLimitsView {
   reported: boolean;
+  /**
+   * Agents whose whole-subscription limit is used up now, by the same rule a claim uses: new work
+   * for one goes to another ready agent, or waits until it resets. Lets every screen that names a
+   * chosen agent say who takes its place.
+   */
+  @maxItems(32)
+  used_up?: UsedUpAgent[];
   read_at?: utcDateTime;
   engine?: UsageEngine;
   providers: UsageProvider[];
   cost_summary?: UsageCostSummary;
   local_inference?: LocalInferenceReport;
   paused_providers?: ProviderPause[];
+}
+
+/** An agent whose usage limit is used up, and when it resets. */
+@extension("unevaluatedProperties", false)
+model UsedUpAgent {
+  /** The runtime, as the board names agents (claude, codex, agy, grok, opencode). */
+  agent: string;
+  until: utcDateTime;
 }
 
 /** Historical usage-limit snapshot series for burndown charts (1..720 hours, default 24). */

@@ -5144,6 +5144,12 @@ export interface components {
         };
         UsageLimitsView: {
             reported: boolean;
+            /**
+             * @description Agents whose whole-subscription limit is used up now, by the same rule a claim uses: new work
+             *     for one goes to another ready agent, or waits until it resets. Lets every screen that names a
+             *     chosen agent say who takes its place.
+             */
+            used_up?: components["schemas"]["UsedUpAgent"][];
             /** Format: date-time */
             read_at?: string;
             engine?: components["schemas"]["UsageEngine"];
@@ -5189,6 +5195,13 @@ export interface components {
             observed_at?: string;
             /** @enum {string} */
             status?: "allowed" | "warning" | "rejected";
+        };
+        /** @description An agent whose usage limit is used up, and when it resets. */
+        UsedUpAgent: {
+            /** @description The runtime, as the board names agents (claude, codex, agy, grok, opencode). */
+            agent: string;
+            /** Format: date-time */
+            until: string;
         };
         "WorkspaceProjects.ArchiveProjectPayload": {
             project_id: string;

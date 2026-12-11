@@ -15,7 +15,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -47,10 +46,11 @@ type SetupStep struct {
 	// only ever installs into a folder that is not there. Deleting the folder gets a fresh install,
 	// which the commit comparison in PrepareCheckout guards like any other.
 	Done string
-	// gitRule marks a JavaScript step: its lockfile, when it is not as committed, must not fetch a
-	// package from Git or pack a local folder (npm runs such a package's prepare script even with
-	// --ignore-scripts).
-	gitRule bool
+	// Inputs are the file names, anywhere in the checkout, that decide what the step fetches and from
+	// where. The step runs on the host with network while the agent's own runs have none, so when an
+	// earlier round changed any of them (a module path or a tarball URL can carry workspace data to an
+	// address the agent chose) the step does not run.
+	Inputs []string
 }
 
 func (s SetupStep) command() string { return s.Bin + " " + strings.Join(s.Args, " ") }
@@ -68,24 +68,24 @@ func SetupSteps(dir string) []SetupStep {
 	var steps []SetupStep
 	switch {
 	case has("pnpm-lock.yaml"):
-		steps = append(steps, SetupStep{Lockfile: "pnpm-lock.yaml", Bin: "pnpm", Args: []string{"install", "--frozen-lockfile", "--prefer-offline", "--ignore-scripts", "--config.ignore-pnpmfile=true"}, Done: "node_modules", gitRule: true})
+		steps = append(steps, SetupStep{Lockfile: "pnpm-lock.yaml", Bin: "pnpm", Args: []string{"install", "--frozen-lockfile", "--prefer-offline", "--ignore-scripts", "--config.ignore-pnpmfile=true"}, Done: "node_modules", Inputs: []string{"pnpm-lock.yaml", "package.json"}})
 	case has("bun.lock") || has("bun.lockb"):
 		lock := "bun.lock"
 		if !has(lock) {
 			lock = "bun.lockb"
 		}
-		steps = append(steps, SetupStep{Lockfile: lock, Bin: "bun", Args: []string{"install", "--frozen-lockfile", "--ignore-scripts", "--no-env-file"}, Done: "node_modules", gitRule: true})
+		steps = append(steps, SetupStep{Lockfile: lock, Bin: "bun", Args: []string{"install", "--frozen-lockfile", "--ignore-scripts", "--no-env-file"}, Done: "node_modules", Inputs: []string{"bun.lock", "bun.lockb", "package.json"}})
 	case has("package-lock.json"):
-		steps = append(steps, SetupStep{Lockfile: "package-lock.json", Bin: "npm", Args: []string{"ci", "--prefer-offline", "--ignore-scripts", "--install-links=false", "--no-audit", "--no-fund"}, Done: "node_modules", gitRule: true})
+		steps = append(steps, SetupStep{Lockfile: "package-lock.json", Bin: "npm", Args: []string{"ci", "--prefer-offline", "--ignore-scripts", "--install-links=false", "--no-audit", "--no-fund"}, Done: "node_modules", Inputs: []string{"package-lock.json", "npm-shrinkwrap.json", "package.json"}})
 	}
 	if has("uv.lock") {
-		steps = append(steps, SetupStep{Lockfile: "uv.lock", Bin: "uv", Args: []string{"sync", "--frozen", "--no-build", "--no-install-project", "--no-install-workspace", "--no-install-local"}, Done: ".venv"})
+		steps = append(steps, SetupStep{Lockfile: "uv.lock", Bin: "uv", Args: []string{"sync", "--frozen", "--no-build", "--no-install-project", "--no-install-workspace", "--no-install-local"}, Done: ".venv", Inputs: []string{"uv.lock", "pyproject.toml"}})
 	}
 	if has("go.sum") {
-		steps = append(steps, SetupStep{Lockfile: "go.sum", Bin: "go", Args: []string{"mod", "download"}})
+		steps = append(steps, SetupStep{Lockfile: "go.sum", Bin: "go", Args: []string{"mod", "download"}, Inputs: []string{"go.mod", "go.sum", "go.work", "go.work.sum"}})
 	}
 	if has("Cargo.lock") {
-		steps = append(steps, SetupStep{Lockfile: "Cargo.lock", Bin: "cargo", Args: []string{"fetch", "--locked"}})
+		steps = append(steps, SetupStep{Lockfile: "Cargo.lock", Bin: "cargo", Args: []string{"fetch", "--locked"}, Inputs: []string{"Cargo.toml", "Cargo.lock"}})
 	}
 	return steps
 }
@@ -328,6 +328,66 @@ func worktreeFilesUnder(dir, rel string) []string {
 	return out
 }
 
+// maxSetupInputWalk bounds how many entries setupInputChanges looks at in the checkout; past it every
+// input counts as changed.
+const maxSetupInputWalk = 200_000
+
+// setupInputChanges lists the files named one of names, anywhere in the commit or the checkout, that
+// are not as committed: added, removed, changed, or reached through a link. Folders a step installs
+// into or builds in (node_modules, target, .venv) and .git are not searched; a manifest only there is
+// not one a step reads unless a manifest outside them names it, and that one is compared.
+func setupInputChanges(dir string, cv *CommitView, names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	want := map[string]bool{}
+	for _, n := range names {
+		want[n] = true
+	}
+	paths := map[string]bool{}
+	for rel := range cv.Entries {
+		if want[path.Base(rel)] {
+			paths[rel] = true
+		}
+	}
+	seen := 0
+	tooMany := false
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if seen++; seen > maxSetupInputWalk {
+			tooMany = true
+			return filepath.SkipAll
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "node_modules", "target", ".venv":
+				if p != dir {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		if want[d.Name()] {
+			r, _ := filepath.Rel(dir, p)
+			paths[filepath.ToSlash(r)] = true
+		}
+		return nil
+	})
+	if tooMany {
+		return []string{"the checkout (too many files to compare)"}
+	}
+	var changed []string
+	for rel := range paths {
+		if !fileMatchesCommit(dir, rel, cv) {
+			changed = append(changed, rel)
+		}
+	}
+	sort.Strings(changed)
+	return changed
+}
+
 // readCheckoutFile reads the regular file at rel in the checkout without following a link in any
 // component. ok is false for a missing path; an error means something is there but it is not a
 // plain, readable regular file within the size bound.
@@ -503,65 +563,6 @@ func checkoutGitRaw(dir string, args ...string) ([]byte, error) {
 	return b, nil
 }
 
-var (
-	pnpmGitSource = regexp.MustCompile(`\btype:\s*['"]?git\b`)
-	bunGitSource  = regexp.MustCompile(`git\+|git://|github:|gitlab:|bitbucket:|gist:`)
-)
-
-// namesUnsafeSource reports whether a JavaScript lockfile fetches a package from Git or packs a
-// local folder: npm prepares such a package by running its scripts, --ignore-scripts or not. A
-// lockfile that cannot be read counts as unsafe.
-func namesUnsafeSource(lockfile string, b []byte) bool {
-	switch lockfile {
-	case "pnpm-lock.yaml":
-		return pnpmGitSource.Match(b)
-	case "bun.lock", "bun.lockb":
-		return bunGitSource.Match(b)
-	case "package-lock.json":
-		var lock struct {
-			Packages     map[string]npmLockEntry `json:"packages"`
-			Dependencies map[string]npmLockEntry `json:"dependencies"`
-		}
-		if json.Unmarshal(b, &lock) != nil {
-			return true
-		}
-		for name, e := range lock.Packages {
-			if name != "" && !e.Link && e.Resolved != "" && !remoteTarball(e.Resolved) {
-				return true
-			}
-		}
-		return npmV1Unsafe(lock.Dependencies)
-	}
-	return true
-}
-
-type npmLockEntry struct {
-	Resolved     string                  `json:"resolved"`
-	Version      string                  `json:"version"`
-	Link         bool                    `json:"link"`
-	Dependencies map[string]npmLockEntry `json:"dependencies"`
-}
-
-func remoteTarball(s string) bool {
-	return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")
-}
-
-// npmV1Unsafe checks a lockfile version 1 tree, where a Git or folder package shows as a version
-// or resolved value with a scheme (git+ssh:, github:, file:).
-func npmV1Unsafe(deps map[string]npmLockEntry) bool {
-	for _, e := range deps {
-		for _, v := range []string{e.Resolved, e.Version} {
-			if strings.Contains(v, ":") && !remoteTarball(v) && !strings.HasPrefix(v, "npm:") {
-				return true
-			}
-		}
-		if npmV1Unsafe(e.Dependencies) {
-			return true
-		}
-	}
-	return false
-}
-
 // PrepareCheckout runs the checkout's setup steps and returns one plain notice per step for the run
 // log. It never fails the run: a step that cannot run, fails or times out is said in plain words and
 // the agent starts anyway, so the person sees why tests may not run instead of a stuck card.
@@ -569,8 +570,8 @@ func npmV1Unsafe(deps map[string]npmLockEntry) bool {
 // The install runs on the host, outside the agent's sandbox, in a folder an earlier round's agent
 // could write. So nothing runs unless every file that can make a package manager start a program is
 // exactly as committed (a nil baseline counts as not comparable); no step installs into a folder
-// that is already there; and a JavaScript lockfile that is not as committed may not name a Git or
-// local-folder package.
+// that is already there; and no step runs when the files that decide what it fetches, and from where,
+// changed since the commit (the agent's runs have no network; this step does).
 func PrepareCheckout(ctx context.Context, dir string, baseline SetupBaseline, run SetupRunner, now func() time.Time) []Event {
 	if run == nil {
 		run = runSetupStep
@@ -606,11 +607,12 @@ func PrepareCheckout(ctx context.Context, dir string, baseline SetupBaseline, ru
 				continue
 			}
 		}
-		if s.gitRule && !fileMatchesCommit(dir, s.Lockfile, cv) {
-			if b, _, err := readCheckoutFile(dir, s.Lockfile); err != nil || namesUnsafeSource(s.Lockfile, b) {
-				note(fmt.Sprintf("Setup: skipped %q, because %s is not as committed and names a package from Git or a local folder, whose own scripts the install could run. The agent starts without those packages.", s.command(), s.Lockfile))
-				continue
+		if changed := setupInputChanges(dir, cv, s.Inputs); len(changed) > 0 {
+			if len(changed) > 8 {
+				changed = append(changed[:8], fmt.Sprintf("and %d more", len(changed)-8))
 			}
+			note(fmt.Sprintf("Setup: skipped %q, because %s changed since the commit, and this step downloads on this computer from the addresses those files name. The agent starts without installing them; it installs again once the change is committed.", s.command(), strings.Join(changed, ", ")))
+			continue
 		}
 		stepCtx, cancel := context.WithTimeout(ctx, SetupTimeout)
 		start := now()

@@ -3505,6 +3505,11 @@ export async function recordRecheckOverride(
     }
     await requireAuthority(c, user, "recheck-override", needsOf(pkg.body));
     if (signed) await requireHardwareKey(c, String(signed.assertion.id ?? ""), needsOf(pkg.body));
+    // Work that needs an attested hardware key is never decided without one: not by a press while
+    // passkeys are off, and not under a signing policy (packageActions refuses the same steps).
+    else if (highConsequence(needsOf(pkg.body))) {
+      throw new Refusal(403, "hardware-key-required", "This work must be signed with an attested hardware key, so a press is not enough. Add one with controlrod passkey add, then sign this step with it.");
+    }
     const current = await currentDeliverable(c, pkg.id, pkg.revision);
     if (!current) throw new Refusal(409, "output-required", "No author deliverable is available to check");
     const subject = { package_id: pkg.id, package_revision: pkg.revision, deliverable_digest: current.digest, act: "recheck-override", reason: why };
@@ -4418,6 +4423,11 @@ async function decideTx(
     if (who.kind === "human") await requireAuthority(c, who.id, req.kind as SignerAction, needsOf(pkg.body));
     if (byPolicy) await requireAuthority(c, policy!.signed_by, req.kind as SignerAction, needsOf(pkg.body));
     if (signed) await requireHardwareKey(c, String(signed.assertion.id ?? ""), needsOf(pkg.body));
+    // Work that needs an attested hardware key is never decided without one: not by a press while
+    // passkeys are off, and not under a signing policy (packageActions refuses the same steps).
+    else if (highConsequence(needsOf(pkg.body))) {
+      throw new Refusal(403, "hardware-key-required", "This work must be signed with an attested hardware key, so a press is not enough. Add one with controlrod passkey add, then sign this step with it.");
+    }
     const s = await subjectOf(c, pkg);
     // A press with no passkey still binds to what the person saw: the digest they were shown.
     if (who.kind === "human" && (byPolicy || pressed) && req.expected_digest === undefined) {

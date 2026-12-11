@@ -18,6 +18,12 @@ import (
 
 func checkoutFixture(t *testing.T) *CheckoutBinding {
 	t.Helper()
+	return checkoutFixtureWith(t, nil)
+}
+
+// checkoutFixtureWith is checkoutFixture with these extra files in the bound commit.
+func checkoutFixtureWith(t *testing.T, files map[string]string) *CheckoutBinding {
+	t.Helper()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +56,12 @@ func checkoutFixture(t *testing.T) *CheckoutBinding {
 		t.Fatal(err)
 	}
 	git(base, "add", "project.txt")
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(base, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git(base, "add", name)
+	}
 	git(base, "-c", "commit.gpgsign=false", "-c", "core.hooksPath="+os.DevNull, "commit", "-m", "fixture")
 	path := filepath.Join(root, "selected-checkout")
 	git(base, "worktree", "add", "-b", "cr/task", path)
@@ -225,10 +237,7 @@ func TestDaemonRunsInBoundCheckout(t *testing.T) {
 // A checkout author run installs what the lockfile pins before the agent starts, in the checkout,
 // and a failed install still lets the agent run.
 func TestCheckoutAuthorRunInstallsFromTheLockfileFirst(t *testing.T) {
-	b := checkoutFixture(t)
-	if err := os.WriteFile(filepath.Join(b.Path, "go.sum"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	b := checkoutFixtureWith(t, map[string]string{"go.sum": ""})
 	d := New(Config{Home: t.TempDir(), Runtimes: []string{"fake"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	var dirs []string
 	edited := false

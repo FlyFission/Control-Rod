@@ -125,6 +125,25 @@ describe.each(["with a passkey", "with no passkey at all"] as const)("passkeys d
     expect(r.json().name).toBe("Pressed again");
   });
 
+  it("never takes a press for Material (or Safety) work, which needs an attested hardware key", async () => {
+    const id = await drafted("MATERIAL", { grade: "material" });
+    // Give the owner the qualification, so only the missing hardware key is left to refuse.
+    await h.admin.query(
+      `insert into signer_qualifications (body, digest)
+       select jsonb_set(jsonb_set(body, '{grades}', coalesce(body->'grades', '[]'::jsonb) || '["material"]'::jsonb), '{version}', to_jsonb(version + 1)), digest || '-material'
+         from signer_qualifications q
+        where member_id = (select id from members where user_name = 'ben')
+          and version = (select max(version) from signer_qualifications where id = q.id)`,
+    );
+    const release = (await actions(id)).find((a) => a.command === "release")!;
+    expect(release).toMatchObject({ allowed: false, reason_code: "hardware-key-required" });
+    const v = await view(id);
+    const r = await asOwner("POST", `/packages/${id}/decisions`, { kind: "release", package_revision: 0, expected_subject_digest: v.subject_digest });
+    expect(r.statusCode, r.body).toBe(403);
+    expect(r.json().code).toBe("hardware-key-required");
+    expect((await view(id)).package.status).toBe("draft");
+  });
+
   it("releases a card on a press, bound to the version the person saw", async () => {
     const id = await drafted("PRESSED");
     const release = (await actions(id)).find((a) => a.command === "release")!;

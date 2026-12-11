@@ -26,6 +26,8 @@ export interface LandInput {
   root: string;
   /** The card's linked worktree, used only to find its repository. */
   path: string;
+  /** The repository's Git folder recorded when the card started (its binding's common_dir). */
+  commonDir?: string;
   boundHead: string;
   finalHead: string;
   patch: Buffer | null;
@@ -50,8 +52,13 @@ function identity(when: Date): Record<string, string> {
 }
 
 /** The main repository a linked worktree belongs to: the folder holding its common `.git`. */
-async function repositoryOf(root: string, path: string): Promise<{ repo: string; common: string; folder?: string }> {
+async function repositoryOf(root: string, path: string, bound?: string): Promise<{ repo: string; common: string; folder?: string }> {
   const common = resolveWithoutSymlinks(await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: path, workspaceRoot: root }));
+  // The card's folder, .git entry included, is the agent's to write, so it must still lead to the
+  // repository recorded when the card started; another repository in the Repo folder never receives it.
+  if (bound !== undefined && bound !== "" && resolveWithoutSymlinks(bound) !== common) {
+    throw new Error("the card's folder no longer leads to the repository it started in");
+  }
   if (basename(common) !== ".git") throw new Error("the card's repository keeps its Git folder somewhere unusual");
   const repo = dirname(common);
   if (!isContainedIn(root, repo) || repo === root) throw new Error("the card's repository is not inside its Repo folder");
@@ -128,7 +135,7 @@ export async function landCheckout(input: LandInput): Promise<LandResult> {
 
   // Only a card's own linked copy under .worktrees lands; any other checkout keeps its branch.
   if (!isContainedIn(join(root, ".worktrees"), path)) return { landed: false, reason: "not-local", detail: "The card did not work in its own copy, so its work stays on its branch." };
-  const { repo, common, folder } = await repositoryOf(root, path);
+  const { repo, common, folder } = await repositoryOf(root, path, input.commonDir);
   const own = resolveWithoutSymlinks(await git(["rev-parse", "--path-format=absolute", "--git-dir"], { cwd: path, workspaceRoot: root }));
   if (own === common) return { landed: false, reason: "not-local", detail: "The card did not work in its own copy, so its work stays on its branch." };
   // A repository with any remote may be GitHub under another name (an SSH alias, Enterprise):
@@ -222,11 +229,11 @@ export type UndoResult = { undone: true; commit: string } | { undone: false; det
  * Takes landed work back out with a new commit on top (a revert), never by rewriting history. The
  * branch must still hold the landing; anything changed since in the same places refuses.
  */
-export async function undoLanding(input: { root: string; path: string; commit: string; branch: string; title: string }): Promise<UndoResult> {
+export async function undoLanding(input: { root: string; path: string; commonDir?: string; commit: string; branch: string; title: string }): Promise<UndoResult> {
   const root = resolveSafeWorkspaceRoot(input.root);
   const path = resolveWithoutSymlinks(input.path);
   if (!OID.test(input.commit)) return { undone: false, detail: "The landing on record is not a commit id." };
-  const { repo, common, folder } = await repositoryOf(root, path);
+  const { repo, common, folder } = await repositoryOf(root, path, input.commonDir);
   if (folder !== undefined) {
     const scratch = mkdtempSync(join(tmpdir(), "controlrod-undo-"));
     try {

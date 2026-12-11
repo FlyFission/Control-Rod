@@ -919,22 +919,29 @@ function readPrompt(): boolean {
   }
 }
 
-/** The last line sent in a terminal, kept for this browser tab so reopening the drawer keeps it. */
+/**
+ * The last line sent in a terminal, kept in this page's memory so reopening the drawer keeps it. Never
+ * written to browser storage: a command line can hold a password or token typed as an argument.
+ */
+const lastSent = new Map<string, { text: string; at: number }>();
+
 function readLast(id: string): { text: string; at: number } | null {
-  try {
-    const v = JSON.parse(sessionStorage.getItem(`controlrod.terminal.last.${id}`) ?? "null") as { text?: unknown; at?: unknown } | null;
-    return v && typeof v.text === "string" && typeof v.at === "number" ? { text: v.text, at: v.at } : null;
-  } catch {
-    return null;
-  }
+  return lastSent.get(id) ?? null;
 }
 
 function writeLast(id: string, v: { text: string; at: number } | null) {
-  try {
-    if (v) sessionStorage.setItem(`controlrod.terminal.last.${id}`, JSON.stringify(v));
-  } catch {
-    /* storage full or off */
+  if (v) lastSent.set(id, v);
+  else lastSent.delete(id);
+}
+
+/** Clears what earlier versions kept in browser storage. */
+try {
+  for (let i = sessionStorage.length - 1; i >= 0; i--) {
+    const k = sessionStorage.key(i);
+    if (k?.startsWith("controlrod.terminal.last.")) sessionStorage.removeItem(k);
   }
+} catch {
+  /* storage off */
 }
 
 /** The last three parts of a folder path, so the card's own folder name stays readable in a narrow bar. */

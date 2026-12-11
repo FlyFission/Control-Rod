@@ -14,12 +14,12 @@ Monitoring after merge: cards that wait for a person because of instruction file
 
 | Field | Entry |
 |---|---|
-| Decision | Pending: merge to main |
-| Question | deferred: filled when the owner answers the merge card |
-| Answer | deferred: filled when the owner answers the merge card |
-| Head when asked | deferred: filled when the owner answers the merge card |
-| Later changes | deferred: filled when the owner answers the merge card |
-| Recorded by | Claude, from the owner's own choice on a card. No signature or initials are typed for him |
+| Decision | Merge #451 to main |
+| Question | The coordinator's project chat update listing the pull requests in flight on 2026-12-11, PR #451 among them |
+| Answer | Ben Huffer wrote "Keep pushing these and expediting these. You have my merge permission on all of them." at 2026-12-11T16:04:50Z (UTC) in the project chat |
+| Head when asked | `99052836` |
+| Later changes | merges of main (conflicts in the card terminal and command list), the repository shell made owner-only, bot screenshot refreshes, and this Signature table |
+| Recorded by | Claude, from the owner's own words in the project chat. No signature or initials are typed for him |
 
 ## Required links
 

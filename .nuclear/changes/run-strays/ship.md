@@ -3,17 +3,18 @@
 Release decision: **merge to main once the owner's sign-off is recorded below.**
 
 - **Decided:** merge the pull request that carries this record.
-- **Not claimed:** independent review; a run on a real Mac.
+- **Not claimed:** independent review (the Codex review hit its usage limit); a run on a real Mac. With strays ended at the run's end, `TestUncontainedRunKeepsCheckoutCustody` now skips where it used to see an escaped process, as it was written to.
 
 ## Signature
 
 | Field | Entry |
 |---|---|
-| Decision | Pending |
-| Question | Pending |
-| Answer | Pending |
-| Given | Pending |
-| Head when asked | Pending |
+| Decision | Merge #453 to main |
+| Question | "Merge PR 453 (all the QA fixes, including protected runner, scripts and CI files)?" (decision card in the owner's project thread "Test Control Rod end to end", 2026-12-11) |
+| Answer | Ben Huffer chose "Yes, merge PR 453" |
+| Given | 2026-12-11T14:57:15Z (UTC) |
+| Head when asked | `bcb0429` |
+| Later changes | this Signature table only |
 | Limit | Covers the pull request as it stands when asked |
 | Recorded by | The agent, from the owner's answer. No signature or initials are typed for the owner |
 

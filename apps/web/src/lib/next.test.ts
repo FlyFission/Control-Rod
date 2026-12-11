@@ -192,18 +192,18 @@ describe("an accepted card's pull request (change record pr-watch)", () => {
   it("asks for the person only when there is something to do", () => {
     expect(line(opened({ state: "open", checks: "passing" }))).toEqual({ tone: "needs", text: "Pull request ready for you to merge" });
     expect(line(opened({ state: "open", checks: "none" })).tone).toBe("needs");
-    expect(line(opened({ state: "open", checks: "failing" }))).toEqual({ tone: "needs", text: "Checks failing on the pull request" });
+    expect(line(opened({ state: "open", checks: "failing" }))).toEqual({ tone: "wait", text: "Pull request checks are failing" });
     expect(line(opened({ state: "open", checks: "pending" }))).toEqual({ tone: "wait", text: "Checks running on the pull request" });
-    expect(line(opened({ state: "open", checks: "passing", changes_requested: true }))).toEqual({ tone: "needs", text: "A reviewer asked for changes" });
+    expect(line(opened({ state: "open", checks: "passing", changes_requested: true }))).toEqual({ tone: "wait", text: "A reviewer asked for changes" });
     expect(line(opened({ state: "open", checks: "pending", changes_requested: true })).text).toBe("A reviewer asked for changes");
     expect(line(opened({ state: "merged", checks: "passing" }))).toEqual({ tone: "ok", text: "Merged" });
     expect(line(opened({ state: "closed", checks: "failing" }))).toEqual({ tone: "ok", text: "Pull request closed" });
   });
 
   it("names the failing check, and says a conflict instead of ready to merge", () => {
-    expect(line(opened({ state: "open", checks: "failing", failing_checks: ["api tests"] }))).toEqual({ tone: "needs", text: "Check failing: api tests" });
-    expect(line(opened({ state: "open", checks: "failing", failing_checks: ["api tests", "lint", "web"] })).text).toBe("Checks failing: api tests and 2 more");
-    expect(line(opened({ state: "open", checks: "passing", conflicts: true }))).toEqual({ tone: "needs", text: "Pull request conflicts with its base" });
+    expect(line(opened({ state: "open", checks: "failing", failing_checks: ["api tests"] }))).toEqual({ tone: "wait", text: "Pull request check failing: api tests" });
+    expect(line(opened({ state: "open", checks: "failing", failing_checks: ["api tests", "lint", "web"] })).text).toBe("Pull request checks failing: api tests and 2 more");
+    expect(line(opened({ state: "open", checks: "passing", conflicts: true }))).toEqual({ tone: "wait", text: "Pull request conflicts with its base" });
   });
 });
 

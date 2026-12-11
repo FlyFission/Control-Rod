@@ -112,7 +112,7 @@ test("on Linux without bubblewrap or socat, doctor says how to install each", ()
 
 test("when bubblewrap cannot make a sandbox, doctor points to the Linux setup notes", () => {
   const r = doctor({ env: { BWRAP_STATUS: "1" } });
-  assert.match(r.out, /bubblewrap cannot create a sandbox here/);
+  assert.match(r.out, /bubblewrap cannot create a sandbox from this terminal/);
   assert.match(r.out, /"Linux setup" in docs\/daemon\.md/);
 });
 

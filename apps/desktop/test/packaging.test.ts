@@ -24,13 +24,16 @@ describe("desktop packaging config", () => {
     // Windows: a per-user NSIS installer for x64, no administrator prompt, work kept on uninstall.
     expect(config.win?.target).toEqual([{ target: "nsis", arch: ["x64"] }]);
     expect(config.nsis).toMatchObject({ oneClick: false, perMachine: false, deleteAppDataOnUninstall: false });
-    // Linux: AppImage and .deb for the build machine's arch; the .deb recommends the agent sandbox tools.
+    // Linux: AppImage and .deb for the build machine's arch; the .deb depends on the agent sandbox tools, on top of Electron's own.
     const host = process.arch === "x64" ? "x64" : "arm64";
     expect(config.linux?.target).toEqual([
       { target: "AppImage", arch: [host] },
       { target: "deb", arch: [host] },
     ]);
-    expect(config.deb?.recommends).toEqual(["bubblewrap", "socat"]);
+    expect(config.deb?.depends).toEqual([
+      "libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0",
+      "bubblewrap", "socat",
+    ]);
     // The .deb needs a maintainer and homepage; neither names a person's private address.
     expect(config.linux?.maintainer).toMatch(/users\.noreply\.github\.com/);
     const pkg = JSON.parse(readFileSync(join(desktopDir, "package.json"), "utf8")) as { homepage?: string; desktopName?: string };
@@ -64,5 +67,16 @@ describe("desktop packaging config", () => {
     for (const key of ["allow-jit", "allow-unsigned-executable-memory", "disable-library-validation"]) {
       expect(plist).toContain(`com.apple.security.cs.${key}`);
     }
+  });
+});
+
+describe("the .deb's Electron dependencies", () => {
+  it("match electron-builder's own default list, so adding ours drops none", async () => {
+    const { ELECTRON_DEB_DEPENDS } = await import("../electron-builder.config.mjs");
+    const { createRequire } = await import("node:module");
+    const require = createRequire(import.meta.url);
+    const fpm = require("app-builder-lib/out/targets/FpmTarget.js");
+    const defaults = fpm.default.prototype.getDefaultDepends.call({}, "deb");
+    expect(ELECTRON_DEB_DEPENDS).toEqual(defaults);
   });
 });

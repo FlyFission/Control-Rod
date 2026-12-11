@@ -38,6 +38,10 @@ export function hostArch(arch = process.arch) {
 }
 
 /** @type {import("electron-builder").Configuration} */
+
+/** electron-builder 26's default .deb dependencies (FpmTarget getDefaultDepends), kept when adding ours. */
+export const ELECTRON_DEB_DEPENDS = ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0"];
+
 const config = {
   // License notices for everything bundled, generated from the packed app itself (notices.mjs).
   afterPack: async (context) => (await import("./notices.mjs")).writeNotices(context),
@@ -123,7 +127,7 @@ const config = {
     deleteAppDataOnUninstall: false,
   },
   // Linux: AppImage (any distribution, no install) and .deb (Debian, Ubuntu), for the build machine's
-  // architecture. Agent runs need bubblewrap and socat, which the .deb recommends.
+  // architecture. Agent runs need bubblewrap and socat, which the .deb depends on.
   linux: {
     executableName: "control-rod",
     icon: "assets/icon.png",
@@ -137,7 +141,11 @@ const config = {
     artifactName: "Control-Rod-${version}-${arch}.${ext}",
   },
   deb: {
-    recommends: ["bubblewrap", "socat"],
+    // Setting `depends` replaces electron-builder's own list, so its default for deb
+    // (app-builder-lib FpmTarget getDefaultDepends) is repeated here, then the agent sandbox's two
+    // programs. Ubuntu 26.04's renamed t64 libraries provide these names.
+    depends: [...ELECTRON_DEB_DEPENDS, "bubblewrap", "socat"],
+    recommends: [],
   },
   appImage: {
     compression: "gzip",

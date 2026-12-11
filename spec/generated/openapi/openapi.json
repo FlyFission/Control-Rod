@@ -7689,6 +7689,114 @@
         }
       }
     },
+    "/repos/clone": {
+      "post": {
+        "operationId": "cloneRepo",
+        "description": "Gets a GitHub repository onto this computer: clones it into the first Repo folder that can be read\n(the default folder is made if missing) and returns it as a local repository. A folder of that\nname that already is the repository is returned as it is; any other folder of that name is refused.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalRepo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloneRepoRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/repos/github": {
+      "get": {
+        "operationId": "githubRepos",
+        "description": "The person's GitHub repositories that no Repo folder holds a folder of the same name for.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubRepoList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/repos/local": {
       "get": {
         "operationId": "localRepos",
@@ -11535,6 +11643,18 @@
           "every-step"
         ],
         "description": "When Control Rod should stop and check with the person (ADR 0024 decision 7). The middle answer is\nthe default and matches today's stops: a passkey to release and to accept."
+      },
+      "CloneRepoRequest": {
+        "type": "object",
+        "required": [
+          "github"
+        ],
+        "properties": {
+          "github": {
+            "type": "string",
+            "description": "owner/name on github.com."
+          }
+        }
       },
       "ControlFreshness": {
         "type": "string",
@@ -16319,6 +16439,49 @@
           }
         },
         "description": "One open issue in a repository, as the issue picker lists it."
+      },
+      "GithubRepoChoice": {
+        "type": "object",
+        "required": [
+          "name_with_owner",
+          "is_private",
+          "updated_at"
+        ],
+        "properties": {
+          "name_with_owner": {
+            "type": "string",
+            "description": "owner/name on github.com."
+          },
+          "is_private": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "description": "A GitHub repository the person's GitHub CLI can see, not yet in a Repo folder."
+      },
+      "GithubRepoList": {
+        "type": "object",
+        "required": [
+          "repos"
+        ],
+        "properties": {
+          "repos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GithubRepoChoice"
+            }
+          },
+          "error": {
+            "type": "string",
+            "description": "Why the list is empty when GitHub could not be asked (gh missing, signed out, offline), in plain words."
+          },
+          "folder": {
+            "type": "string",
+            "description": "The Repo folder a picked repository is cloned into, as the owner typed it."
+          }
+        }
       },
       "GovernanceControl": {
         "type": "object",

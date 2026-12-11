@@ -175,6 +175,7 @@ export type AgentUpdate = S["Runner.AgentUpdate"];
 export type WorkspaceProject = S["WorkspaceProjects.WorkspaceProject"];
 export type RepoFolder = S["RepoFolder"];
 export type LocalRepo = S["LocalRepo"];
+export type GithubRepoList = S["GithubRepoList"];
 export type PromptRequest = S["PromptRequest"];
 export type PromptResult = S["PromptResult"];
 export type ProjectRepair = S["WorkspaceProjects.ProjectRepair"];

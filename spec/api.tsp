@@ -1286,6 +1286,41 @@ model LocalRepo {
 @get
 op localRepos(): LocalRepo[];
 
+/** A GitHub repository the person's GitHub CLI can see, not yet in a Repo folder. */
+model GithubRepoChoice {
+  /** owner/name on github.com. */
+  name_with_owner: string;
+  is_private: boolean;
+  updated_at: string;
+}
+
+model GithubRepoList {
+  repos: GithubRepoChoice[];
+  /** Why the list is empty when GitHub could not be asked (gh missing, signed out, offline), in plain words. */
+  error?: string;
+  /** The Repo folder a picked repository is cloned into, as the owner typed it. */
+  folder?: string;
+}
+
+/** The person's GitHub repositories that no Repo folder holds a folder of the same name for. */
+@route("/repos/github")
+@get
+op githubRepos(): GithubRepoList;
+
+model CloneRepoRequest {
+  /** owner/name on github.com. */
+  github: string;
+}
+
+/**
+ * Gets a GitHub repository onto this computer: clones it into the first Repo folder that can be read
+ * (the default folder is made if missing) and returns it as a local repository. A folder of that
+ * name that already is the repository is returned as it is; any other folder of that name is refused.
+ */
+@route("/repos/clone")
+@post
+op cloneRepo(@body body: CloneRepoRequest): LocalRepo | Refused;
+
 /** The project the first prompt in a repository makes, when it has none: the owner's saved choices. */
 model PromptNewProject {
   mode?: string;

@@ -1,6 +1,6 @@
 // Typed calls to the control plane. Paths match spec/generated/openapi/openapi.json exactly;
 // the API serves this app at the same origin, so every path is relative to it.
-import type { GithubIssue, IssueImport, LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
+import type { GithubIssue, GithubRepoList, IssueImport, LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
   RequirementsConfirmation,
   PreparationView,
   PreparationContent,
@@ -383,6 +383,8 @@ export const api = {
   workspaceProjects: () => call<WorkspaceProject[]>("GET", "/workspace/projects"),
   /** Git repositories under the Repo folders, most recently used first. */
   localRepos: () => call<LocalRepo[]>("GET", "/repos/local"),
+  githubRepos: () => call<GithubRepoList>("GET", "/repos/github"),
+  cloneRepo: (github: string) => call<LocalRepo>("POST", "/repos/clone", { github }),
   /** One task in one repository. A repo with no project answers 409 project-needs-passkey (see ApiError.detail). */
   prompt: (body: PromptRequest) => call<PromptResult>("POST", "/prompt", body),
   repoFolders: () => call<RepoFolder[]>("GET", "/repo-folders"),

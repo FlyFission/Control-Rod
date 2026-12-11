@@ -543,7 +543,7 @@ async function scanLocalRepos(root: string): Promise<LocalRepoInfo[]> {
   return repos.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function listGithubRepos(ceilingDir?: string): Promise<{ repos: GithubRepoInfo[]; error: string | null }> {
+export async function listGithubRepos(ceilingDir?: string): Promise<{ repos: GithubRepoInfo[]; error: string | null }> {
   try {
     const raw = await gh(
       [

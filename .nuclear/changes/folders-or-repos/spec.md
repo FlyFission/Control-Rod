@@ -1,4 +1,6 @@
-# Folders or repos: spec v2
+# Folders or repos: spec v3
+
+v3 folds in Codex round 1 on PR #428: no autostash on landing; Put on GitHub checks the whole history it pushes.
 
 v2 folds in the first blind review (independent Claude, 6/10): bare-repo binding, tidy, upgrade replay, kind switches with open cards, history leak on push, nested repos, symlinks, locks, merge-tree, PR order.
 
@@ -49,7 +51,7 @@ New `landAccepted` beside `publishAccepted`, chosen by the card's `checkout.kind
 2. Read where the target is now: H = the folder's branch head (git) or a fresh snapshot S (folder). Refuse with a plain line if the repo is detached or mid-merge/rebase.
 3. If H is the bound commit, the result is C itself. Otherwise `git merge-tree --write-tree H C` (git 2.38+, checked at start with a plain line if older). Clean → a merge commit M (parents H, C, message "Land <card title>"); the card line says "Merged with changes made since the card started". Conflict → nothing changes; line: "The same lines changed in your folder since this card started. Nothing was applied." The one button, **Save as a copy**, writes the card's changed files to `<folder>/.controlrod-conflicts/<card>/` (excluded from snapshots).
 4. Move the target:
-   - git repo: `git merge --ff-only <C or M>` in the person's repo, with their own config and filters (it is their merge, like Vibe Kanban's local merge). Git refuses when a touched file has unsaved edits; that refusal becomes the conflict line.
+   - git repo: `git merge --ff-only --no-autostash <C or M>` in the person's repo (a person's `merge.autostash=true` would otherwise stash, move and pop with conflict markers and still succeed), with their own config and filters (it is their merge, like Vibe Kanban's local merge). Git refuses when a touched file has unsaved edits; that refusal becomes the conflict line.
    - folder: temp index from S, `update-index --refresh` against the folder, then `read-tree -m -u S <new>` with that temp index, so only touched files are written and any touched file edited since S is refused. Then `update-ref <branch> <new> S` (compare-and-swap).
 5. Every landing and snapshot for one folder holds a per-folder lock file under the history repo (or `.git/controlrod-land.lock`), created with O_EXCL, so two API processes cannot interleave. No shared index anywhere: each operation uses its own temp index.
 6. Record `package.landed` (final outcome, with commit, branch or "folder", files, and whether it merged). `PR_FINAL` gains `landed`. `resumePublishing` only lands cards whose checkout has `kind` set, so cards accepted before this ships are never landed after an upgrade.
@@ -75,7 +77,7 @@ New `landAccepted` beside `publishAccepted`, chosen by the card's `checkout.kind
 ### Switching without losing cards
 
 Project ⋯ menu, one item **Where work lands**, offered only while no card in the project is open (every card accepted and landed, or closed); otherwise the item says which card to finish first. That removes every open-card mismatch.
-- Folder or local git → **Put on GitHub**: secret gate (`secretInChange`) over the current files, then if needed `git init` with **one** commit of the current files (folder history is never pushed; it stays in the history repo for Undo of older cards), then `gh repo create <name> --private --source <folder> --remote origin --push`. Private by default; public behind Advanced.
+- Folder or local git → **Put on GitHub**: secret gate over everything that will be pushed: for a local git repo every commit on the branch (`git log -p` added lines and file names, the same rules as `secretInChange`), for a folder the current files; a hit refuses and names the file and commit, with **Start GitHub from today's files** (one fresh commit, old history stays local) as the way through; then if needed `git init` with **one** commit of the current files (folder history is never pushed; it stays in the history repo for Undo of older cards), then `gh repo create <name> --private --source <folder> --remote origin --push`. Private by default; public behind Advanced.
 - "Track with Git" alone is left out of v1 (a person who wants git without GitHub runs `git init`; the next card starts as a local git repo).
 
 ### Words (calm, one status line)

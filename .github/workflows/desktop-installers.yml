@@ -8,15 +8,25 @@ name: desktop-installers
 # - Windows .exe (NSIS, per-user, x64), unsigned
 # - Linux AppImage and .deb on x64 and arm64
 #
-# - Pull request touching the desktop build: installers kept as run artifacts (.dmg ad-hoc signed). No secret.
-# - Published release (or a run by hand with a tag): built from the tag, the .dmg Developer ID signed
-#   and notarized when the secrets are set (ad-hoc otherwise), and every installer attached to the release.
+# - Pull request touching what ships inside the app: installers kept as run artifacts (.dmg ad-hoc
+#   signed), and the .deb installed and proven on stock Ubuntu. No secret.
+# - Release: create it as a draft, then run this workflow by hand with its tag. It builds the draft's
+#   commit, proves the .deb on stock Ubuntu, tags that commit, and attaches every installer and
+#   SHA256SUMS to the draft. Publish once the assets are there; publishing rebuilds the website.
+#   Publishing a release that has no installers yet builds and attaches them the same way.
+# - The .dmg is Developer ID signed and notarized when the secrets are set (ad-hoc otherwise).
 # No schedule: it runs only on these events.
 on:
   pull_request:
+    # Everything the app bundles, so a change that breaks the installed app is caught here.
     paths:
       - apps/desktop/**
-      - scripts/build-desktop.mjs
+      - apps/web/**
+      - services/api/**
+      - daemon/**
+      - scripts/**
+      - package.json
+      - pnpm-lock.yaml
       - .github/workflows/desktop-installers.yml
   release:
     types: [published]
@@ -34,7 +44,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  resolve:
+    # Which commit to build and which release to attach to. Draft releases are visible only to a
+    # token that can write; this job checks nothing out and runs no repository code.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.r.outputs.sha }}
+      tag: ${{ steps.r.outputs.tag }}
+      skip: ${{ steps.r.outputs.skip }}
+    steps:
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            echo "sha=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          release="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name == \"$TAG\")][0]")"
+          if [ -z "$release" ] || [ "$release" = null ]; then
+            echo "No release has the tag $TAG. Create it (as a draft) first." >&2
+            exit 1
+          fi
+          assets="$(jq '[.assets[].name | select(startswith("Control-Rod-"))] | length' <<<"$release")"
+          if [ "$EVENT" = release ] && [ "$assets" != 0 ]; then
+            echo "The release already has its installers, built from the draft. Nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$assets" != 0 ]; then
+            echo "Release $TAG already has installers; remove them before building again." >&2
+            exit 1
+          fi
+          if sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha 2>/dev/null)"; then
+            echo "Building the existing tag $TAG at $sha."
+          else
+            target="$(jq -r .target_commitish <<<"$release")"
+            sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$target" --jq .sha)"
+            echo "Tag $TAG does not exist yet: building the draft's target $target at $sha."
+          fi
+          { echo "sha=$sha"; echo "tag=$TAG"; } >> "$GITHUB_OUTPUT"
+
   build:
+    needs: resolve
+    if: needs.resolve.outputs.skip != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -53,7 +111,7 @@ jobs:
         # Git Bash on Windows, so every step reads the same on every runner.
         shell: bash
     env:
-      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
     steps:
       # Git on Windows turns LF into CRLF on checkout; the web build compares generated files byte for byte.
       - name: Keep line endings as committed
@@ -62,7 +120,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.event.release.tag_name || inputs.tag || '' }}
+          ref: ${{ needs.resolve.outputs.sha }}
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install_args: go node pnpm
@@ -133,16 +191,117 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  installed-linux:
+    # The .deb on a stock Ubuntu runner with Ubuntu's user-namespace restriction on: apt installs it
+    # with nothing else, and the installed app can start the sandboxes a check needs, including the
+    # nested one that Ubuntu 26.04 refuses from anywhere else (.nuclear/changes/ubuntu-sandbox/).
+    # No credentials: it only reads the build's artifacts.
+    needs: [resolve, build]
+    if: needs.resolve.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # arm64 on releases and runs by hand; pull requests prove x64 on both Ubuntu releases.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04", "ubuntu-26.04"]' || '["ubuntu-24.04", "ubuntu-26.04", "ubuntu-24.04-arm"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      APP: /opt/Control Rod/control-rod
+      DAEMON: /opt/Control Rod/resources/app-runtime/bin/controlrod
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: control-rod-installers-${{ matrix.os == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+          path: installers
+
+      - name: Ubuntu's user-namespace restriction is on
+        # So the proof can't pass by testing a machine without the restriction.
+        run: |
+          . /etc/os-release && echo "$PRETTY_NAME"
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" != 1 ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          fi
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+          sudo aa-status --enabled && echo "AppArmor is enabled"
+
+      - name: apt installs the .deb with nothing else
+        run: |
+          deb="installers/$(cd installers && ls Control-Rod-*-"$(dpkg --print-architecture)".deb)"
+          depends="$(dpkg-deb -f "$deb" Depends)"
+          echo "Depends: $depends"
+          for p in bubblewrap socat; do
+            grep -Eq "(^|, )$p( |,|$)" <<<"$depends" || { echo "The .deb does not depend on $p" >&2; exit 1; }
+          done
+          sudo apt-get update -q || echo "apt-get update reported errors; installing from the lists it has"
+          sudo apt-get install -y -q "./$deb"
+          test -x "$APP" && test -x "$DAEMON"
+          sudo aa-status | grep -F "control-rod" && echo "The app's AppArmor profile is loaded"
+
+      - name: Negative control, from a plain shell
+        # The case the app fixes: from outside the app's profile Ubuntu refuses it (24.04 refuses any
+        # sandbox, 26.04 a sandbox inside the checker's). If this passed, the next step would prove nothing.
+        run: |
+          set +e
+          out="$("$DAEMON" checker-nest-check)"
+          status=$?
+          set -e
+          echo "$out"
+          if [ "$status" = 0 ]; then
+            echo "A plain shell started the nested sandbox: the restriction is not in effect here" >&2
+            exit 1
+          fi
+
+      - name: Pinned Codex CLI, installed the way a user installs it
+        run: |
+          npm install -g --no-audit --no-fund --prefix "$HOME/.npm-global" "@openai/codex@0.166.0"
+          echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
+
+      - name: A check's nested sandboxes, started through the installed app
+        # The app starts the daemon from its own executable with ELECTRON_RUN_AS_NODE=1
+        # (apps/desktop/src/lifecycle.ts), so the daemon runs in the app's AppArmor profile.
+        # checker-nest-check runs each command inside the real checker mount.
+        env:
+          ELECTRON_RUN_AS_NODE: "1"
+        run: |
+          run_in_app() {
+            ARGS="$(jq -cn '$ARGS.positional' --args checker-nest-check -- "$@")" "$APP" -e '
+              const r = require("child_process").spawnSync(process.env.DAEMON, JSON.parse(process.env.ARGS), { encoding: "utf8" });
+              process.stdout.write(r.stdout || ""); process.stderr.write(r.stderr || "");
+              process.exit(r.status ?? 1);'
+          }
+          check() {
+            local name="$1"; shift
+            local out
+            out="$(run_in_app "$@")" || { echo "$name: $out" >&2; exit 1; }
+            jq -e '.ok and (.apparmor | startswith("control-rod"))' <<<"$out" > /dev/null \
+              || { echo "$name did not run in the app's profile" >&2; exit 1; }
+            echo "$out"
+          }
+          check "Nested bubblewrap" sh -c 'cat /proc/self/attr/current; bwrap --unshare-user --unshare-net --ro-bind / / --dev /dev sh -c "cat /proc/self/attr/current; echo nested-ran"' \
+            | tee nested.txt
+          grep -q nested-ran nested.txt
+          codex="$(ls "$HOME"/.npm-global/lib/node_modules/@openai/codex/node_modules/@openai/codex-*/vendor/*/bin/codex | head -n 1)"
+          # Inside the checker mount the home folder is read-only and /tmp is the sandbox's own.
+          check "Codex sandbox" env CODEX_HOME=/tmp/codex-home sh -c \
+            'mkdir -p "$CODEX_HOME" && exec "$0" sandbox -- sh -c "echo codex-sandbox-ran; if touch /codex-denied 2>/dev/null; then echo wrote-root; fi"' "$codex" \
+            | tee codex.txt
+          grep -q codex-sandbox-ran codex.txt
+          if grep -q wrote-root codex.txt; then echo "Codex's sandbox wrote to /" >&2; exit 1; fi
+          jq -r '"\(env.ImageOS // "ubuntu"): outer bubblewrap \(.outer), private copy \(.private_copy)"' nested.txt | tee -a "$GITHUB_STEP_SUMMARY"
+
   attach:
     # A separate job so only this one can write to the release, and it never runs on a pull request.
-    needs: build
-    if: github.event_name != 'pull_request'
+    needs: [resolve, build, installed-linux]
+    if: github.event_name != 'pull_request' && needs.resolve.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     env:
-      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      SHA: ${{ needs.resolve.outputs.sha }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -154,5 +313,18 @@ jobs:
         run: |
           cd installers
           files=(*.dmg *.exe *.AppImage *.deb)
+          if [ "${#files[@]}" != 7 ]; then
+            echo "Expected 7 installers, found ${#files[@]}: ${files[*]}" >&2
+            exit 1
+          fi
           sha256sum "${files[@]}" > SHA256SUMS
-          gh release upload "$RELEASE_TAG" "${files[@]}" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          # Tag the commit that was built, so publishing the draft releases exactly these installers.
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" > /dev/null 2>&1; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$SHA" > /dev/null
+          fi
+          # No --clobber: a release's installers are never replaced in place.
+          gh release upload "$RELEASE_TAG" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY"
+          attached="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq "[.[] | select(.tag_name == \"$RELEASE_TAG\")][0].assets | length")"
+          echo "The release has $attached assets."
+          test "$attached" -ge 8

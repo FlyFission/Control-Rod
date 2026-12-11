@@ -440,7 +440,7 @@ func runAIBOMCLI(args []string, out, errOut io.Writer) int {
 	instructionFiles, more := instructionFilesAt(absRepo, headSHA)
 	input.InstructionFiles = instructionFiles
 	if more {
-		fmt.Fprintf(os.Stderr, "controlrod aibom: lists the first %d instruction files; this commit has more.\n", maxInstructionFiles)
+		fmt.Fprintf(errOut, "controlrod aibom: lists the first %d instruction files; this commit has more.\n", maxInstructionFiles)
 	}
 
 	if chk := strings.TrimSpace(*checkerName); chk != "" {

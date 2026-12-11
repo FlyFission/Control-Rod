@@ -134,8 +134,37 @@ func TestScanPatchReadsEachManifestLayout(t *testing.T) {
 		{"pyproject hunk inside an unseen array", fileDiff("pyproject.toml", "@@ -9,2 +9,4 @@",
 			`   "numpy>=2",`,
 			`+  "pandas>=2.2",`,
-			`+  "keywords",`,
-		), "pypi:pandas"},
+			`+  "reqeusts",`,
+		), "pypi:pandas,pypi:reqeusts"},
+		{"pyproject hunk inside an unseen list of words", fileDiff("pyproject.toml", "@@ -9,2 +9,3 @@",
+			`   "cli",`,
+			`+  "terminal",`,
+		), ""},
+		{"poetry table whose header is out of view", fileDiff("pyproject.toml", "@@ -10,3 +10,5 @@",
+			` requests = "^2.31"`,
+			`+reqeusts = "^1.0"`,
+			`+black = { version = "^24" }`,
+			`+line-length = 100`,
+			`+target = "py311"`,
+		), "pypi:black,pypi:reqeusts"},
+		{"cargo table whose header is out of view", fileDiff("Cargo.toml", "@@ -5,3 +5,7 @@",
+			` license = "MIT"`,
+			`+repository = "https://example.com/x"`,
+			`+readme = "README.md"`,
+			`+opt-level = "z"`,
+			`+rand = "0.8"`,
+		), "cargo:rand"},
+		{"moved pyproject is not new", strings.Join([]string{
+			"diff --git a/pyproject.toml b/pyproject.toml", "deleted file mode 100644", "--- a/pyproject.toml", "+++ /dev/null", "@@ -1,6 +0,0 @@",
+			`-[project]`, `-dependencies = [`, `-  "requests",`, `-]`, `-[tool.poetry.dependencies]`, `-httpx = "^0.27"`,
+			"diff --git a/svc/pyproject.toml b/svc/pyproject.toml", "new file mode 100644", "--- /dev/null", "+++ b/svc/pyproject.toml", "@@ -0,0 +1,6 @@",
+			`+[project]`, `+dependencies = [`, `+  "requests",`, `+]`, `+[tool.poetry.dependencies]`, `+httpx = "^0.27"`, "",
+		}, "\n"), ""},
+		{"go module turning direct is not new", fileDiff("go.mod", "@@ -3,3 +3,3 @@",
+			` require (`,
+			`-	golang.org/x/text v0.14.0 // indirect`,
+			`+	golang.org/x/text v0.14.0`,
+		), ""},
 		{"cargo forms", fileDiff("Cargo.toml", "@@ -1,2 +1,16 @@",
 			` [package]`,
 			`+version = "0.2.0"`,
@@ -211,10 +240,12 @@ func TestScanPatchReadsEachManifestLayout(t *testing.T) {
 func TestHiddenKindLeavesOrdinaryTextQuiet(t *testing.T) {
 	quiet := []string{
 		"family 👨‍👩‍👧 and ❤️‍🔥",
-		"می‌خواهم",          // Persian ZWNJ
-		"क्‍ष",               // Devanagari ZWJ
+		"می‌خواهم",    // Persian ZWNJ
+		"क्‍ष",        // Devanagari ZWJ
 		"❤️ ❤️ ❤️ ❤️", // one selector per heart
-		"葛\U000E0100",            // ideographic variation selector
+		"葛\U000E0100",
+		"Stra\u00ADße",
+		"한\u3164글", // ideographic variation selector
 		"🏴\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", // England flag
 	}
 	for _, s := range quiet {
@@ -226,12 +257,15 @@ func TestHiddenKindLeavesOrdinaryTextQuiet(t *testing.T) {
 		t.Errorf("byte order mark at file start flagged as %s", k)
 	}
 	loud := map[string]string{
-		"\uFEFFpackage main":                        "zero-width character",
-		"admin‍user":                           "zero-width character",
-		"ok​":                                  "zero-width character",
+		"\uFEFFpackage main": "zero-width character",
+		"admin‍user":         "zero-width character",
+		"ok​":                "zero-width character",
 		"A\U000E0100\U000E0101\U000E0102\U000E0103": "variation selectors",
-		"text ️":                               "variation selectors",
-		"hi\U000E0041\U000E0042":                    "tag character",
+		"text ️":                      "variation selectors",
+		"hi\U000E0041\U000E0042":      "tag character",
+		"x\u2061y":                    "zero-width character",
+		"const {timeout, \u3164} = q": "invisible letter",
+		"soft\u00AD":                  "zero-width character",
 	}
 	for s, want := range loud {
 		if k := hiddenKind(s, false); k != want {

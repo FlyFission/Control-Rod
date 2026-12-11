@@ -205,3 +205,50 @@ func TestQuitEndsATerminalWhoseInputIsBackedUp(t *testing.T) {
 	}
 	_ = inW.Close()
 }
+
+// End, then Start again at once: the system may give the new terminal the old one's name, and
+// the end of the old shell must not take the new shell for one of its own.
+func TestANewShellOnAReusedTerminalOutlivesTheOldOnesEnd(t *testing.T) {
+	old := Grace
+	Grace = 500 * time.Millisecond
+	t.Cleanup(func() { Grace = old })
+	for round := 0; round < 3; round++ {
+		inA, inAW := io.Pipe()
+		outA := &syncBuffer{}
+		doneA := make(chan struct{})
+		go func() {
+			_, _ = Run(shCommand(t), 80, 24, inA, outA, nil)
+			close(doneA)
+		}()
+		send(inAW, "echo fir''st\n")
+		waitFor(t, outA, "first")
+		_ = inAW.Close()
+		// Start the second just after the first's terminal closes, while the first is still ending.
+		time.Sleep(50 * time.Millisecond)
+		inB, inBW := io.Pipe()
+		outB := &syncBuffer{}
+		doneB := make(chan struct{})
+		go func() {
+			_, _ = Run(shCommand(t), 80, 24, inB, outB, nil)
+			close(doneB)
+		}()
+		send(inBW, "echo seco''nd\n")
+		waitFor(t, outB, "second")
+		select {
+		case <-doneA:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the first terminal did not end")
+		}
+		// Past the first one's grace, the second still answers.
+		time.Sleep(2 * Grace)
+		select {
+		case <-doneB:
+			t.Fatalf("round %d: the second shell ended with the first; output:\n%s", round, outB.String())
+		default:
+		}
+		send(inBW, "echo sti''ll\n")
+		waitFor(t, outB, "still")
+		_ = inBW.Close()
+		<-doneB
+	}
+}

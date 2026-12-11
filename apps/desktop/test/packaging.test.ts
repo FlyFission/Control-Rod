@@ -34,6 +34,13 @@ describe("desktop packaging config", () => {
       "libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0",
       "bubblewrap", "socat",
     ]);
+    // The .deb's `controlrod` command runs the app's own launcher under the app executable.
+    const cli = join(desktopDir, "linux", "controlrod");
+    expect(config.deb?.fpm).toEqual([`${cli}=/usr/bin/controlrod`]);
+    const script = readFileSync(cli, "utf8");
+    expect(script.startsWith("#!/bin/sh\n")).toBe(true);
+    expect(script).toContain('export CONTROLROD_DAEMON_BIN="$app/resources/app-runtime/bin/controlrod"');
+    expect(script).toContain('exec "$app/control-rod" "$app/resources/app-runtime/scripts/cr.mjs" "$@"');
     // The .deb needs a maintainer and homepage; neither names a person's private address.
     expect(config.linux?.maintainer).toMatch(/users\.noreply\.github\.com/);
     const pkg = JSON.parse(readFileSync(join(desktopDir, "package.json"), "utf8")) as { homepage?: string; desktopName?: string };

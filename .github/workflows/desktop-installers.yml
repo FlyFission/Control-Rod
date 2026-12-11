@@ -239,6 +239,18 @@ jobs:
           test -x "$APP" && test -x "$DAEMON"
           sudo aa-status | grep -F "control-rod" && echo "The app's AppArmor profile is loaded"
 
+      - name: The controlrod terminal command uses the app's own daemon
+        # Go is off the PATH, so a command that tried to build the daemon would fail here.
+        run: |
+          test -x /usr/bin/controlrod
+          env PATH=/usr/bin:/bin controlrod --version
+          out="$(env PATH=/usr/bin:/bin CONTROLROD_HOME="$RUNNER_TEMP/cli-home" controlrod agents check 2>&1 || true)"
+          echo "$out"
+          if grep -Eiq "go: not found|go build|spawnSync go" <<<"$out"; then
+            echo "controlrod tried to build the daemon instead of using the app's" >&2
+            exit 1
+          fi
+
       - name: Negative control, from a plain shell
         # The case the app fixes: from outside the app's profile Ubuntu refuses it (24.04 refuses any
         # sandbox, 26.04 a sandbox inside the checker's). If this passed, the next step would prove nothing.

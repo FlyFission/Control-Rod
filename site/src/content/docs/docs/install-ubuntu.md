@@ -41,6 +41,8 @@ Control Rod uses the coding agents already signed in on your computer. Install a
 
 The first screen is **Set up Control Rod**. Type your name and press **Start**. Your workspace data stays in `~/.controlrod`.
 
+The package also adds the `controlrod` command for the terminal. It uses the same app and the same workspace: `controlrod "fix the login typo"` inside a repository adds a card, `controlrod cards` lists them, and `controlrod doctor` checks the computer.
+
 ## Remove it
 
 ```sh

@@ -5,11 +5,11 @@
 | Field | Entry |
 |---|---|
 | Decision | Merge this pull request to main (it changes `scripts/`, a trust surface) |
-| Question | pending: asked on a decision card once CI is green |
-| Answer | pending |
-| Given | pending |
-| Head when asked | pending |
-| Later changes | none yet |
+| Question | "Merge PR 455 (save the team address; changes the launcher in scripts/)?" (decision card in the owner's project thread "Add team sign-in and roles", 2026-12-11) |
+| Answer | Ben Huffer chose "Yes, merge PR 455" |
+| Given | 2026-12-11T14:43:03Z (UTC) |
+| Head when asked | `0a6fd5a` |
+| Later changes | this Signature table only |
 | Limit | Covers the pull request as it stands when asked |
 | Recorded by | The agent, from the owner's answer. No signature or initials are typed for the owner |
 

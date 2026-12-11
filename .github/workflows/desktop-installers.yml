@@ -314,7 +314,8 @@ jobs:
       - name: Every place opens in the installed app
         # Started the way the app starts it (apps/desktop/src/main/lifecycle.ts): the bundled launcher
         # under the app's executable, on a fresh Control Rod home. Then a fresh first run and every
-        # place in Chromium: no uncaught error, console error, failed request or error panel.
+        # place in Chromium: no uncaught error, console error, failed request or error panel. The page
+        # uses localhost, the app's own origin; the server refuses other origins.
         env:
           ELECTRON_RUN_AS_NODE: "1"
           CONTROLROD_DESKTOP: "1"
@@ -331,7 +332,7 @@ jobs:
           npx playwright install --with-deps chromium
           # Beside its playwright install, since Node resolves packages from the script's own folder.
           cp "$GITHUB_WORKSPACE/src/apps/desktop/verify-places.mjs" .
-          node verify-places.mjs http://127.0.0.1:7311 "$CONTROLROD_HOME" "$RUNNER_TEMP/places/shots" \
+          node verify-places.mjs http://localhost:7311 "$CONTROLROD_HOME" "$RUNNER_TEMP/places/shots" \
             || { tail -80 "$RUNNER_TEMP/stack.log"; exit 1; }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

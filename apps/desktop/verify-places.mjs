@@ -32,14 +32,15 @@ async function main([base, home, shots]) {
   page.on("requestfailed", (r) => problems.push(`${where}: failed ${r.method()} ${r.url()} ${r.failure()?.errorText ?? ""}`));
   if (shots) mkdirSync(shots, { recursive: true });
 
-  // First run: a name and the setup code the first start wrote to Control Rod's folder.
-  await page.goto(base + "/");
-  await page.getByRole("heading", { name: "Set up Control Rod" }).waitFor({ timeout: 60000 });
-  await page.getByRole("textbox", { name: "Your name" }).fill("Release check");
-  const code = page.getByRole("textbox", { name: "Setup code" });
-  if (await code.isVisible().catch(() => false)) await code.fill(readFileSync(join(home, "setup-code"), "utf8").trim());
-  await page.getByRole("button", { name: /^(Start|Continue)$/ }).click();
-  await page.getByRole("heading", { name: "Set up Control Rod" }).waitFor({ state: "hidden", timeout: 60000 });
+  try {
+    await firstRun(page, base, home);
+  } catch (e) {
+    if (shots) await page.screenshot({ path: join(shots, "first-run-failed.png") });
+    console.error(`First run did not finish. The page said:\n${(await page.locator("body").innerText()).slice(0, 2000)}`);
+    for (const p of problems) console.error(p);
+    await browser.close();
+    throw e;
+  }
 
   for (const path of PLACES) {
     where = path;
@@ -53,6 +54,17 @@ async function main([base, home, shots]) {
   for (const p of problems) console.error(p);
   console.log(problems.length === 0 ? `All ${PLACES.length} places open.` : `${problems.length} problem(s).`);
   return problems.length === 0 ? 0 : 1;
+}
+
+/** First run: a name and the setup code the first start wrote to Control Rod's folder. */
+async function firstRun(page, base, home) {
+  await page.goto(base + "/");
+  await page.getByRole("heading", { name: "Set up Control Rod" }).waitFor({ timeout: 60000 });
+  await page.getByRole("textbox", { name: "Your name" }).fill("Release check");
+  const code = page.getByRole("textbox", { name: "Setup code" });
+  if (await code.isVisible().catch(() => false)) await code.fill(readFileSync(join(home, "setup-code"), "utf8").trim());
+  await page.getByRole("button", { name: /^(Start|Continue)$/ }).click();
+  await page.getByRole("heading", { name: "Set up Control Rod" }).waitFor({ state: "hidden", timeout: 60000 });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

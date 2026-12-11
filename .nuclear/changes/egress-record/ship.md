@@ -1,18 +1,34 @@
 # Ship: egress record for author runs
 
-Release decision: **pending. Nothing here is approved by the owner.**
+Release decision: **approved for merge on the sole maintainer's recorded yes (see Signature), once CI is green on the final head.**
 
 ## Signature
 
-Each row is pending until the owner answers in their own words. The agent does not type a signature, a name or a sign-off date.
+Recorded under [sole-maintainer sign-off](../../../docs/collaboration.md#sole-maintainer-sign-off). The agent does not type a signature, a name or initials for the owner.
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 |---|---|---|---|---|---|
-| approve merge: `daemon/internal/runner/` | pending | pending | pending | pending | pending |
-| approve merge: `spec/` | pending | pending | pending | pending | pending |
-| approve merge: `tests/redteam/` | pending | pending | pending | pending | pending |
+| approve merge: `daemon/internal/runner/` | Asked by the agent (omp) in the owner's omp session on 2026-12-10, after the review of #361, #332, #331 and #316: the paragraph quoted word for word below, at head `0196e53d` | "Yes, I approve merging #330. Record it, merge main into the branch, then merge once CI is green.", Ben Huffer, project owner and sole maintainer | 2026-12-10, in the owner's omp session, answered after the question and before 00:53 UTC on 2026-12-11 (19:53 America/New_York on 2026-12-10); the chat has no finer timestamp | The owner's omp session on 2026-12-10 | An agent (omp) working for the owner, from the owner's answer. Ben Huffer did not write this entry |
+| approve merge: `spec/` | Asked by the agent (omp) in the owner's omp session on 2026-12-10, after the review of #361, #332, #331 and #316: the paragraph quoted word for word below, at head `0196e53d` | "Yes, I approve merging #330. Record it, merge main into the branch, then merge once CI is green.", Ben Huffer, project owner and sole maintainer | 2026-12-10, in the owner's omp session, answered after the question and before 00:53 UTC on 2026-12-11 (19:53 America/New_York on 2026-12-10); the chat has no finer timestamp | The owner's omp session on 2026-12-10 | An agent (omp) working for the owner, from the owner's answer. Ben Huffer did not write this entry |
+| approve merge: `tests/redteam/` | Asked by the agent (omp) in the owner's omp session on 2026-12-10, after the review of #361, #332, #331 and #316: the paragraph quoted word for word below, at head `0196e53d` | "Yes, I approve merging #330. Record it, merge main into the branch, then merge once CI is green.", Ben Huffer, project owner and sole maintainer | 2026-12-10, in the owner's omp session, answered after the question and before 00:53 UTC on 2026-12-11 (19:53 America/New_York on 2026-12-10); the chat has no finer timestamp | The owner's omp session on 2026-12-10 | An agent (omp) working for the owner, from the owner's answer. Ben Huffer did not write this entry |
 
-Question to ask the maintainer: "Merge PR #330 once CI is green? It changes three trust surfaces: daemon/internal/runner/ (the proxy keeps a ledger and the daemon sends an egress record), spec/ (new egress record types, an optional egress field on the run log post, a read route), and tests/redteam/catalog.yaml (RT-027 added as active, RT-028 added as pending; RT-009 is left pending)."
+The question covered all three surfaces at once. Head when asked: `0196e53d`. Later changes after the yes: this record, and a merge of `main` into the branch (no change to the three surfaces by the pull request itself).
+
+The question, word for word:
+
+> #330 (egress record for author runs, head `0196e53d`) changes three trust surfaces.
+>
+> - **`daemon/internal/runner/`:** the egress proxy keeps a per-connection ledger of hosts, ports, counts and times, with no content. The daemon sends an egress record for each author run that started a process, before the run completes. The package's lane decides whether the allowlist is empty: only the `restricted` lane gets an empty list, and every connection it sees is refused and recorded.
+> - **`spec/`:** three new record types (`EgressConnection`, `RunEgress` and `RunEgressEvent`), an optional egress field on the run log post, and a new read route, `GET /packages/:id/runs/:runId/egress`.
+> - **`tests/redteam/catalog.yaml`:** RT-027 added as active and RT-028 added as pending. RT-009 stays pending.
+>
+> Four behaviour changes come with it:
+> 1. Every author run's end now waits for open proxy connections to finish and then for the record to be sent.
+> 2. A control-plane outage at the end of a run now fails an otherwise good author run. Its outputs are still captured.
+> 3. An author package with a missing or unknown `data_lane` is read as `restricted`.
+> 4. A `restricted` author run on a runtime that needs the sandbox is refused before it starts when `CONTROLROD_EGRESS_FILTER=0`. `docs/daemon.md` suggests that setting for hosts behind a corporate proxy, so on such hosts these runs will no longer start.
+>
+> Do you approve merging #330?
 
 ## What this change does not claim
 

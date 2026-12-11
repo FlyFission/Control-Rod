@@ -2780,6 +2780,10 @@
   color: var(--accent);
   white-space: nowrap;
 }
+.bd-chip-opt-kind {
+  white-space: nowrap;
+  margin-left: auto;
+}
 .bd-chip-foot {
   margin: 6px 4px 2px;
   padding-top: 6px;

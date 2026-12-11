@@ -448,6 +448,115 @@
         }
       }
     },
+    "/auth/cli/sign": {
+      "post": {
+        "operationId": "Auth_cliSign",
+        "description": "`controlrod sign`: a security key's SSHSIG over one waiting prompt, checked and held for the page\nthat asked. Nothing is recorded here. Command-line token only.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "what": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "what"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challenge": {
+                    "type": "string"
+                  },
+                  "signature": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "challenge",
+                  "signature"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/cli/sign-in-link": {
       "post": {
         "operationId": "Auth_cliSignInLink",
@@ -460,6 +569,346 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TerminalLink"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/cli/sign-requests": {
+      "get": {
+        "operationId": "Auth_cliSignRequests",
+        "description": "`controlrod sign`: the steps waiting for the owner's signature. Command-line token only.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignRequests"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/cli/ssh-keys": {
+      "post": {
+        "operationId": "Auth_cliSshKeyAdd",
+        "description": "`controlrod key add`, step two: a FIDO2 security key's public key line and its SSHSIG over the\nchallenge, made with touch and PIN. Command-line token only.",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "The request has succeeded and a new resource has been created as a result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshKeyAdded"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "public_key": {
+                    "type": "string"
+                  },
+                  "challenge": {
+                    "type": "string"
+                  },
+                  "signature": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "public_key",
+                  "challenge",
+                  "signature"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "Auth_cliSshKeys",
+        "description": "`controlrod key list`: the owner's security keys. Command-line token only.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshKeyList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/cli/ssh-keys/options": {
+      "post": {
+        "operationId": "Auth_cliSshKeyOptions",
+        "description": "`controlrod key add`, step one: a challenge the new security key signs. Command-line token only.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshKeyChallenge"
                 }
               }
             }
@@ -1188,6 +1637,106 @@
                 "required": [
                   "code"
                 ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/terminal-signatures/{challenge}": {
+      "get": {
+        "operationId": "Auth_terminalSignature",
+        "description": "The page waiting on a prompt picks up the terminal's signature, once, and sends it as the step's\nassertion. No content while there is none.",
+        "parameters": [
+          {
+            "name": "challenge",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "assertion": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    }
+                  },
+                  "required": [
+                    "assertion"
+                  ]
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "There is no content to send for this request, but the headers may be useful. "
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
               }
             }
           }
@@ -6214,6 +6763,106 @@
         }
       }
     },
+    "/packages/{id}/undo-landing": {
+      "post": {
+        "operationId": "Packages_undoLanding",
+        "description": "Takes accepted work that landed on the person's own branch back out, with a new commit on top\n(never by rewriting history). Refused when the branch is not checked out, no longer holds the\nwork, or changed in the same places since.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The request has succeeded and a new resource has been created as a result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "undone": {
+                      "type": "boolean"
+                    },
+                    "commit": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "undone",
+                    "commit"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/packages/{id}/verification-evidence/{runId}/{name}": {
       "get": {
         "operationId": "Packages_verificationEvidence",
@@ -7140,10 +7789,118 @@
         }
       }
     },
+    "/repos/clone": {
+      "post": {
+        "operationId": "cloneRepo",
+        "description": "Gets a GitHub repository onto this computer: clones it into the first Repo folder that can be read\n(the default folder is made if missing) and returns it as a local repository. A folder of that\nname that already is the repository is returned as it is; any other folder of that name is refused.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalRepo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloneRepoRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/repos/github": {
+      "get": {
+        "operationId": "githubRepos",
+        "description": "The person's GitHub repositories that no Repo folder holds a folder of the same name for.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubRepoList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/repos/local": {
       "get": {
         "operationId": "localRepos",
-        "description": "Git repositories one level under each Repo folder, most recently used first. A folder that cannot be read gives none.",
+        "description": "Git repositories and plain folders one level under each Repo folder, most recently used first. A folder that cannot be read gives none.",
         "parameters": [],
         "responses": {
           "200": {
@@ -10987,6 +11744,18 @@
         ],
         "description": "When Control Rod should stop and check with the person (ADR 0024 decision 7). The middle answer is\nthe default and matches today's stops: a passkey to release and to accept."
       },
+      "CloneRepoRequest": {
+        "type": "object",
+        "required": [
+          "github"
+        ],
+        "properties": {
+          "github": {
+            "type": "string",
+            "description": "owner/name on github.com."
+          }
+        }
+      },
       "ControlFreshness": {
         "type": "string",
         "enum": [
@@ -12497,6 +13266,29 @@
         ],
         "description": "The attestation statement format a registration returned. \"none\" means no attestation."
       },
+      "ControlRod.Records.AuthorSwitch": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "why"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "The author that was chosen (the request's, the workflow's, the column's or the project's pick)."
+          },
+          "to": {
+            "type": "string",
+            "description": "The agent that wrote the card instead."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why the chosen author could not run, in plain words (\"needs an update\")."
+          }
+        },
+        "description": "An author seat that moved to the next ready agent because the chosen author could not run (ADR 0024 decision 6)."
+      },
       "ControlRod.Records.Budget": {
         "type": "object",
         "required": [
@@ -12878,8 +13670,7 @@
         "required": [
           "from",
           "to",
-          "reason",
-          "until"
+          "reason"
         ],
         "properties": {
           "from": {
@@ -12893,13 +13684,19 @@
           "reason": {
             "type": "string",
             "enum": [
-              "usage-limit"
-            ]
+              "usage-limit",
+              "unavailable"
+            ],
+            "description": "usage-limit: the chosen checker's limit was used up. unavailable: it could not run (see why)."
           },
           "until": {
             "type": "string",
             "format": "date-time",
-            "description": "When the chosen checker's limit resets."
+            "description": "When the chosen checker's limit resets, for usage-limit."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why the chosen checker could not run, in plain words (\"needs an update\"), for unavailable."
           }
         },
         "description": "A check handed to another vendor's agent because the chosen checker could not run it."
@@ -15771,6 +16568,49 @@
         },
         "description": "One open issue in a repository, as the issue picker lists it."
       },
+      "GithubRepoChoice": {
+        "type": "object",
+        "required": [
+          "name_with_owner",
+          "is_private",
+          "updated_at"
+        ],
+        "properties": {
+          "name_with_owner": {
+            "type": "string",
+            "description": "owner/name on github.com."
+          },
+          "is_private": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "description": "A GitHub repository the person's GitHub CLI can see, not yet in a Repo folder."
+      },
+      "GithubRepoList": {
+        "type": "object",
+        "required": [
+          "repos"
+        ],
+        "properties": {
+          "repos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GithubRepoChoice"
+            }
+          },
+          "error": {
+            "type": "string",
+            "description": "Why the list is empty when GitHub could not be asked (gh missing, signed out, offline), in plain words."
+          },
+          "folder": {
+            "type": "string",
+            "description": "The Repo folder a picked repository is cloned into, as the owner typed it."
+          }
+        }
+      },
       "GovernanceControl": {
         "type": "object",
         "required": [
@@ -16669,6 +17509,14 @@
           "checker": {
             "type": "string",
             "description": "The runtime that checks it."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "git",
+              "folder"
+            ],
+            "description": "git: a git repository (on GitHub or not); folder: a plain folder, whose history Control Rod keeps beside it."
           }
         },
         "description": "A git repository under a Repo folder, with the project last used for it."
@@ -17196,15 +18044,30 @@
               "opening",
               "opened",
               "no-changes",
-              "not-opened"
+              "not-opened",
+              "landed",
+              "held"
             ],
-            "description": "opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it failed, see detail."
+            "description": "opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it\nfailed, see detail; landed: the work is a commit on the person's own branch (a repository with no\nGitHub origin); held: it could not land (the same lines changed, unsaved edits, a merge under way),\nnothing changed, and branch names where the accepted work is kept."
           },
           "url": {
             "type": "string"
           },
           "branch": {
-            "type": "string"
+            "type": "string",
+            "description": "The pull request's branch; for landed, the person's branch it landed on; for held, the branch keeping the work."
+          },
+          "commit": {
+            "type": "string",
+            "description": "landed: the commit now on the branch."
+          },
+          "merged": {
+            "type": "boolean",
+            "description": "landed: true when the branch had moved on since the card started, so the work was merged onto it."
+          },
+          "undone": {
+            "type": "boolean",
+            "description": "landed: true once the person pressed Undo and the work was taken back out with a new commit."
           },
           "detail": {
             "type": "string"
@@ -17222,7 +18085,7 @@
             "description": "The description Control Rod opened the pull request with, in Markdown: what changed, why, who checked it. The card's summary before merge."
           }
         },
-        "description": "The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout."
+        "description": "Where accepted work on a repository checkout went: the draft pull request Control Rod opened or\ntried to open, or, for a repository with no GitHub origin, the commit it landed on the branch the\nperson has checked out."
       },
       "PackageView": {
         "type": "object",
@@ -17245,7 +18108,11 @@
           },
           "checker_switch": {
             "$ref": "#/components/schemas/ControlRod.Records.CheckerSwitch",
-            "description": "The latest check of this revision went to another vendor's agent because the chosen checker's\nusage limit was used up (the owner's choice, Dec 2026, amending ADR 0024). Shown on the card."
+            "description": "The latest check of this revision went to another vendor's agent than the chosen checker:\nits usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024), or it could not\nrun. Shown on the card."
+          },
+          "author_switch": {
+            "$ref": "#/components/schemas/ControlRod.Records.AuthorSwitch",
+            "description": "The latest author run went to another agent than the chosen author, because it could not run (ADR 0024 decision 6). Shown on the card."
           },
           "question": {
             "$ref": "#/components/schemas/AgentQuestion",
@@ -18793,6 +19660,122 @@
         },
         "description": "One seal as verification found it."
       },
+      "SignRequest": {
+        "type": "object",
+        "required": [
+          "challenge",
+          "what",
+          "expires_at",
+          "answered"
+        ],
+        "properties": {
+          "challenge": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string",
+            "description": "What the step is, in a few words, shown before the key is touched."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "answered": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SignRequests": {
+        "type": "object",
+        "required": [
+          "namespace",
+          "requests"
+        ],
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignRequest"
+            }
+          }
+        }
+      },
+      "SshKeyAdded": {
+        "type": "object",
+        "required": [
+          "credential_id",
+          "fingerprint",
+          "type"
+        ],
+        "properties": {
+          "credential_id": {
+            "type": "string",
+            "description": "\"ssh:\" and the key's SHA256 fingerprint."
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        }
+      },
+      "SshKeyChallenge": {
+        "type": "object",
+        "required": [
+          "challenge",
+          "namespace"
+        ],
+        "properties": {
+          "challenge": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string",
+            "description": "The namespace `ssh-keygen -Y sign -n` must name."
+          }
+        }
+      },
+      "SshKeyInfo": {
+        "type": "object",
+        "required": [
+          "credential_id",
+          "fingerprint",
+          "type",
+          "revoked"
+        ],
+        "properties": {
+          "credential_id": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "revoked": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SshKeyList": {
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SshKeyInfo"
+            }
+          }
+        }
+      },
       "SubscriptionChecker": {
         "type": "object",
         "required": [
@@ -19203,6 +20186,14 @@
           "reported": {
             "type": "boolean"
           },
+          "used_up": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsedUpAgent"
+            },
+            "maxItems": 32,
+            "description": "Agents whose whole-subscription limit is used up now, by the same rule a claim uses: new work\nfor one goes to another ready agent, or waits until it resets. Lets every screen that names a\nchosen agent say who takes its place."
+          },
           "read_at": {
             "type": "string",
             "format": "date-time"
@@ -19335,6 +20326,24 @@
           }
         },
         "description": "One limit window of one subscription."
+      },
+      "UsedUpAgent": {
+        "type": "object",
+        "required": [
+          "agent",
+          "until"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "The runtime, as the board names agents (claude, codex, agy, grok, opencode)."
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "description": "An agent whose usage limit is used up, and when it resets."
       },
       "WorkspaceProjects.ArchiveProjectPayload": {
         "type": "object",

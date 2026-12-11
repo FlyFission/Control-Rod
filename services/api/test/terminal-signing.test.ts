@@ -1,0 +1,188 @@
+import { readFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import { sshAssertion } from "../src/auth.js";
+import { checkSealSignature, sealChallenge, sealSubject } from "../src/seals.js";
+import { CLI_TOKEN, type Harness, ORIGIN, VirtualAuthenticator, signIn, startHarness } from "./harness.js";
+import { type FakeSecurityKey, fakeSecurityKey } from "./sk-fixture.js";
+
+/**
+ * Wave 5: a security key signs from the terminal wherever a passkey signs. `controlrod key add`
+ * adds it (with proof it signs with touch and PIN), `controlrod sign` signs the step the page is
+ * waiting on, and the page sends that answer like a passkey answer, checked again in full.
+ */
+const before = process.env.CONTROLROD_PASSKEYS;
+let h: Harness;
+let ben: string;
+const benKey = new VirtualAuthenticator();
+const key = fakeSecurityKey("ed25519");
+const cli = { authorization: `Bearer ${CLI_TOKEN}` };
+const example = parse(readFileSync(new URL("../../../spec/examples/work-package.hvac-load-calc.yaml", import.meta.url), "utf8"));
+
+const post = (headers: Record<string, string>, url: string, payload: object = {}) => h.app.inject({ method: "POST", url, headers, payload });
+const get = (headers: Record<string, string>, url: string) => h.app.inject({ method: "GET", url, headers });
+const browser = () => ({ cookie: ben, origin: ORIGIN });
+
+async function addKey(k: FakeSecurityKey, flags?: number) {
+  const o = await post(cli, "/auth/cli/ssh-keys/options");
+  expect(o.statusCode, o.body).toBe(200);
+  const { challenge } = o.json() as { challenge: string };
+  return post(cli, "/auth/cli/ssh-keys", { public_key: k.line, challenge, signature: k.sign(challenge, flags === undefined ? {} : { flags }) });
+}
+
+async function releasePrompt(id: string) {
+  const o = await post(browser(), `/packages/${id}/decisions/options`, { kind: "release", package_revision: 0 });
+  expect(o.statusCode, o.body).toBe(200);
+  return o.json().options as { challenge: string; controlrod: { passkey: boolean; terminal_key: boolean } };
+}
+
+beforeAll(async () => {
+  process.env.CONTROLROD_PASSKEYS = "on";
+  h = await startHarness();
+  ben = await signIn(h.app, benKey);
+  for (const id of ["WP-T1", "WP-T2", "WP-T3"])
+    await h.admin.query("insert into packages (id, revision, status, body) values ($1, 0, 'draft', $2)", [id, { ...example, id, revision: 0, status: "draft", title: `Terminal ${id}` }]);
+}, 120_000);
+afterAll(async () => {
+  await h?.stop();
+  if (before === undefined) delete process.env.CONTROLROD_PASSKEYS;
+  else process.env.CONTROLROD_PASSKEYS = before;
+});
+
+describe("adding a security key from the terminal", () => {
+  it("refuses a key that is not a hardware security key, and one that signs without its PIN", async () => {
+    const o = (await post(cli, "/auth/cli/ssh-keys/options")).json() as { challenge: string };
+    const plain = await post(cli, "/auth/cli/ssh-keys", { public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGv5n7b5o2m8m4XlB8ZQw2s1jJYg3n6Yw6h1zQ0bS9Qx me", challenge: o.challenge, signature: "" });
+    expect(plain.statusCode).toBe(400);
+    expect(plain.json().code).toBe("not-a-security-key");
+    const nopin = await addKey(fakeSecurityKey(), 0x01);
+    expect(nopin.statusCode).toBe(403);
+    expect(nopin.json().code).toBe("key-no-pin");
+  });
+
+  it("only the terminal token adds or lists keys", async () => {
+    expect((await post(browser(), "/auth/cli/ssh-keys/options")).statusCode).toBe(401);
+    expect((await get({ cookie: ben }, "/auth/cli/ssh-keys")).statusCode).toBe(401);
+  });
+
+  it("adds the owner's key once, proven by a touched, PIN-verified signature", async () => {
+    const r = await addKey(key);
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json()).toMatchObject({ type: "sk-ssh-ed25519@openssh.com" });
+    expect((await addKey(key)).json().code).toBe("key-already-added");
+    const list = (await get(cli, "/auth/cli/ssh-keys")).json() as { keys: { credential_id: string; revoked: boolean }[] };
+    expect(list.keys).toEqual([expect.objectContaining({ credential_id: r.json().credential_id, revoked: false })]);
+  });
+});
+
+describe("signing a step from the terminal", () => {
+  it("signs a release the page asked for, and the page sends it like a passkey answer", async () => {
+    const options = await releasePrompt("WP-T1");
+    expect(options.controlrod).toEqual({ passkey: true, terminal_key: true });
+    // Nothing yet for the page.
+    expect((await get({ cookie: ben }, `/auth/terminal-signatures/${options.challenge}`)).statusCode).toBe(204);
+
+    const pending = (await get(cli, "/auth/cli/sign-requests")).json() as { requests: { challenge: string; what: string }[] };
+    const mine = pending.requests.find((p) => p.challenge === options.challenge)!;
+    expect(mine.what).toBe('release "Terminal WP-T1" (revision 0)');
+
+    const signed = await post(cli, "/auth/cli/sign", { challenge: options.challenge, signature: key.sign(options.challenge) });
+    expect(signed.statusCode, signed.body).toBe(200);
+
+    const picked = await get({ cookie: ben }, `/auth/terminal-signatures/${options.challenge}`);
+    expect(picked.statusCode).toBe(200);
+    const { assertion } = picked.json() as { assertion: Record<string, unknown> };
+    // Handed over once.
+    expect((await get({ cookie: ben }, `/auth/terminal-signatures/${options.challenge}`)).statusCode).toBe(204);
+
+    const d = await post(browser(), "/packages/WP-T1/decisions", { kind: "release", package_revision: 0, assertion });
+    expect(d.statusCode, d.body).toBe(201);
+    // A replay finds its prompt used up.
+    const again = await post(browser(), "/packages/WP-T1/decisions", { kind: "release", package_revision: 0, assertion });
+    expect(again.statusCode).toBe(403);
+  });
+
+  it("refuses a key that was never added, a missing PIN, and a counter that went back", async () => {
+    const options = await releasePrompt("WP-T2");
+    const stranger = await post(cli, "/auth/cli/sign", { challenge: options.challenge, signature: fakeSecurityKey().sign(options.challenge) });
+    expect(stranger.json().code).toBe("passkey-unknown");
+    const nopin = await post(cli, "/auth/cli/sign", { challenge: options.challenge, signature: key.sign(options.challenge, { flags: 0x01 }) });
+    expect(nopin.json().code).toBe("key-no-pin");
+    // The same count as the last one recorded (a copied key would do this) passes the terminal's
+    // early check but not the full one when the page sends it.
+    const last = Number((await h.db.query("select counter from credentials where id like 'ssh:%'")).rows[0].counter);
+    expect((await post(cli, "/auth/cli/sign", { challenge: options.challenge, signature: key.sign(options.challenge, { counter: last }) })).statusCode).toBe(200);
+    const { assertion } = (await get({ cookie: ben }, `/auth/terminal-signatures/${options.challenge}`)).json() as { assertion: Record<string, unknown> };
+    const d = await post(browser(), "/packages/WP-T2/decisions", { kind: "release", package_revision: 0, assertion });
+    expect(d.statusCode).toBe(403);
+    expect(d.json().code).toBe("passkey-counter");
+  });
+
+  it("a signature over one prompt does not answer another", async () => {
+    const first = await releasePrompt("WP-T3");
+    const second = await releasePrompt("WP-T3");
+    const forged = sshAssertion((await get(cli, "/auth/cli/ssh-keys")).json().keys[0].credential_id, second.challenge, key.sign(first.challenge, { counter: 100 }));
+    const d = await post(browser(), "/packages/WP-T3/decisions", { kind: "release", package_revision: 0, assertion: forged });
+    expect(d.statusCode).toBe(403);
+    expect(d.json().code).toBe("passkey-bad-signature");
+  });
+
+  it("lists only prompts a page is waiting on", async () => {
+    const abandoned = await releasePrompt("WP-T3");
+    const listed = (await get(cli, "/auth/cli/sign-requests")).json() as { requests: { challenge: string }[] };
+    expect(listed.requests.map((r) => r.challenge)).not.toContain(abandoned.challenge);
+    await get({ cookie: ben }, `/auth/terminal-signatures/${abandoned.challenge}`);
+    const now = (await get(cli, "/auth/cli/sign-requests")).json() as { requests: { challenge: string }[] };
+    expect(now.requests.map((r) => r.challenge)).toContain(abandoned.challenge);
+  });
+
+  it("the terminal cannot answer a sign-in prompt, and the browser cannot hand in a signature", async () => {
+    const login = (await post({ origin: ORIGIN }, "/auth/login/options")).json().options as { challenge: string; controlrod: { terminal_key: boolean } };
+    // Signing in offers no terminal key, and a terminal answer to it is refused by the server itself.
+    expect(login.controlrod.terminal_key).toBe(false);
+    const r = await post(cli, "/auth/cli/sign", { challenge: login.challenge, signature: key.sign(login.challenge) });
+    expect(r.statusCode).toBe(404);
+    const credentialId = (await get(cli, "/auth/cli/ssh-keys")).json().keys[0].credential_id;
+    const direct = await post({ origin: ORIGIN }, "/auth/login/verify", sshAssertion(credentialId, login.challenge, key.sign(login.challenge, { counter: 900 })));
+    expect(direct.statusCode).toBe(401);
+    expect(direct.json().code).toBe("passkey-bad-signature");
+    expect(direct.cookies.find((c) => c.name === "cr_session")).toBeUndefined();
+    const options = await releasePrompt("WP-T3");
+    expect((await post(browser(), "/auth/cli/sign", { challenge: options.challenge, signature: key.sign(options.challenge) })).statusCode).toBe(401);
+  });
+});
+
+describe("revoking a security key", () => {
+  it("revokes it like a passkey, and the same key cannot be added again", async () => {
+    const credentialId = (await get(cli, "/auth/cli/ssh-keys")).json().keys[0].credential_id as string;
+    const payload = { credential_id: credentialId, reason: "lost" };
+    const o = await post(browser(), "/admin/commands/credential.revoke/options", { payload });
+    expect(o.statusCode, o.body).toBe(200);
+    const r = await post(browser(), "/admin/commands/credential.revoke", { payload, assertion: benKey.assert(o.json().options) });
+    expect(r.statusCode, r.body).toBe(200);
+    expect((await get(cli, "/auth/cli/ssh-keys")).json().keys[0].revoked).toBe(true);
+    const again = await addKey(key);
+    expect(again.statusCode).toBe(409);
+    expect(again.json().code).toBe("key-revoked");
+  });
+});
+
+describe("seals signed with a security key", () => {
+  it("check from the seal and the retained public key alone", async () => {
+    const req = { head_seq: 3, head_digest: "ab".repeat(32), purpose: "test", sealed_at: "2026-12-11T00:00:00Z" };
+    const sd = sealSubject("mem_x", "org_local", req);
+    const nonce = "n1";
+    const challenge = sealChallenge(sd, nonce);
+    const a = sshAssertion("ssh:SHA256:x", challenge, key.sign(challenge, { counter: 500 }));
+    const seal = {
+      payload: { ...req, head_digest: { algorithm: "sha256", value: req.head_digest }, signer_id: "mem_x", org_id: "org_local" }, subject_digest: { algorithm: "sha256", value: sd }, nonce,
+      assertion: { credential_id: a.id, authenticator_data: "", client_data_json: a.response.clientDataJSON, signature: a.response.signature },
+    };
+    const ev = { public_key: key.blob.toString("base64url"), rp_id: "localhost", origins: [ORIGIN] };
+    expect(await checkSealSignature(seal, ev)).toBe("valid");
+    const other = { ...seal, nonce: "n2" };
+    // Another nonce is another challenge, which this signature does not cover.
+    expect(await checkSealSignature(other, ev)).toBe("signature-invalid");
+    expect(await checkSealSignature(seal, { ...ev, public_key: fakeSecurityKey().blob.toString("base64url") })).toBe("signature-invalid");
+  });
+});

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -332,6 +332,38 @@ describe("publishCheckout refuses to push secrets", () => {
     addNew("b.md", `x ${token}\n`);
     addNew("c.md", "fine\n");
     expect(await publishCheckout(accepted(), t())).toMatchObject({ reason: "secret", detail: expect.stringContaining("b.md has") });
+  });
+
+  it("reads a file git counts as binary, one NUL byte is enough", async () => {
+    const token = "ghp_" + "Bn34".repeat(9);
+    mkdirSync(join(worktree, "assets"), { recursive: true });
+    writeFileSync(join(worktree, "assets", "blob.bin"), Buffer.concat([Buffer.from([0, 1, 2, 10]), Buffer.from(`k=${token}\n`)]));
+    g(worktree, "add", "-N", "assets/blob.bin");
+    const r = await publishCheckout(accepted(), t());
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("assets/blob.bin has a GitHub token") });
+    expect(remoteBranches()).toBe("");
+  });
+
+  it("reads a file that was a link before the change", async () => {
+    const main = join(root, "app");
+    const token = "ghp_" + "Ln56".repeat(9);
+    symlinkSync("README.md", join(main, "config.txt"));
+    g(main, "add", "config.txt");
+    g(main, "commit", "-q", "-m", "link");
+    g(worktree, "reset", "-q", "--hard", g(main, "rev-parse", "HEAD"));
+    const head = g(worktree, "rev-parse", "HEAD");
+    rmSync(join(worktree, "config.txt"));
+    writeFileSync(join(worktree, "config.txt"), `token ${token}\n`);
+    const r = await publishCheckout(accepted({ boundHead: head, finalHead: head }), t());
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("config.txt has a GitHub token") });
+  });
+
+  it("checks the title that becomes the commit message and the pull request's title", async () => {
+    const token = "ghp_" + "Tt78".repeat(9);
+    writeFileSync(join(worktree, "README.md"), "# app\nfine\n");
+    const r = await publishCheckout(accepted({ title: `Rotate ${token}` }), t());
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("title") });
+    expect((r as { detail: string }).detail).not.toContain(token);
   });
 
   it("refuses this computer's own secret values, such as the GitHub sign-in", async () => {

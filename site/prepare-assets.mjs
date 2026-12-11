@@ -8,6 +8,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pickInstallers } from "./release-assets.mjs";
 
 const SITE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(SITE, "..");
@@ -73,17 +74,14 @@ async function stars() {
 }
 
 async function latestRelease() {
-  const fallback = { tag: null, name: null, page: `https://github.com/${REPO}/releases/latest`, arm64: null, x64: null, sums: null };
+  const fallback = { tag: null, name: null, page: `https://github.com/${REPO}/releases/latest`, files: pickInstallers([]) };
   try {
     const rel = await githubJson(`repos/${REPO}/releases/latest`);
-    const pick = (re) => rel.assets?.find((a) => re.test(a.name))?.browser_download_url ?? null;
     return {
       tag: rel.tag_name ?? null,
       name: rel.name ?? null,
       page: rel.html_url ?? fallback.page,
-      arm64: pick(/arm64\.dmg$/),
-      x64: pick(/x64\.dmg$/),
-      sums: pick(/^SHA256SUMS$/),
+      files: pickInstallers(rel.assets ?? []),
     };
   } catch (err) {
     console.warn(`prepare-assets: could not read the latest release (${err.message}); download buttons link to the releases page.`);

@@ -1,14 +1,14 @@
 /**
  * The Control room says what is true of the room: one tile per seat (one agent CLI), a count in the
  * top-bar chip, and plain words in the FUEL tile and the Usage limits headline. Mocked API, no daemon.
- * Pictures go to SEAT_SHOTS_DIR (default /Volumes/P7/dev/scratch/seat-strip-shots).
+ * Pictures go to SEAT_SHOTS_DIR (default: test-results/seat-strip-shots, which works on any machine).
  *   THEME_TEST_RELEASE=true pnpm exec playwright test e2e/seat-strip.spec.ts --project=chromium
  */
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { json, mockApi } from "./mock-api.js";
 
-const OUT = process.env["SEAT_SHOTS_DIR"] ?? "/Volumes/P7/dev/scratch/seat-strip-shots";
+const OUT = process.env["SEAT_SHOTS_DIR"] ?? "test-results/seat-strip-shots";
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;

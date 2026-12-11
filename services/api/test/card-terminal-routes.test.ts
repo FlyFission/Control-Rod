@@ -1,6 +1,6 @@
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -200,6 +200,25 @@ describe("card terminal routes", () => {
     expect(mine.find((t) => t.id === opened.id)).toMatchObject({ package_id: cardPackage, title: "Health check", running: true });
     expect(Number.isNaN(Date.parse(mine[0]!.started_at))).toBe(false);
     expect((await h.app.inject({ method: "GET", url: "/terminals" })).statusCode).toBe(401);
+  });
+
+  it("refuses to open, and shows no Git status, once the folder's .git leads somewhere else", async () => {
+    const gitFile = join(cardFolder, ".git");
+    const real = readFileSync(gitFile, "utf8");
+    const { id } = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    const before = await h.app.inject({ method: "GET", url: `/terminals/${id}/status`, headers: { cookie: ben } });
+    expect(before.json().git, before.body).not.toBeNull();
+    try {
+      writeFileSync(gitFile, "gitdir: evil.git\n");
+      const status = await h.app.inject({ method: "GET", url: `/terminals/${id}/status`, headers: { cookie: ben } });
+      expect(status.json().git).toBeNull();
+      await h.app.inject({ method: "DELETE", url: `/terminals/${id}`, headers: { cookie: ben, origin: ORIGIN } });
+      const r = await post(`/packages/${cardPackage}/terminal`, {});
+      expect(r.statusCode, r.body).toBe(409);
+      expect(r.json().code).toBe("card-git-changed");
+    } finally {
+      writeFileSync(gitFile, real);
+    }
   });
 
   it("refuses a card that has no folder of its own", async () => {

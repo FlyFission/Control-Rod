@@ -14,6 +14,7 @@ import { command } from "./commands/executor.js";
 import { LOCAL_ORG, addMember, grantFoundingAuthorities, memberIdFor, recordRegistration } from "./tenancy.js";
 import { passkeysOn } from "./passkeys.js";
 import { Refusal } from "./refusal.js";
+import { parseSkBlob, verifySkSignature, type SshsigFailure } from "./sshsig.js";
 
 export interface AuthConfig {
   rpID: string;
@@ -84,6 +85,28 @@ async function storeChallenge(db: Db, challenge: string, purpose: string, data: 
       [challenge, purpose, issuedTo === undefined ? data : { ...data, issued_to: issuedTo }],
     );
   });
+}
+
+/** A fresh random challenge for a terminal step (adding a security key), kept like every other. */
+export async function issueChallenge(db: Db, purpose: string, data: object, issuedTo: string): Promise<string> {
+  const challenge = b64url(randomBytes(32));
+  await storeChallenge(db, challenge, purpose, data, issuedTo);
+  return challenge;
+}
+
+/** The live prompts issued to one person, newest first, without taking any. */
+export async function openChallengesFor(db: Db, user: string): Promise<{ challenge: string; purpose: string; data: Record<string, unknown>; expires_at: Date }[]> {
+  const r = await db.query<{ challenge: string; purpose: string; data: Record<string, unknown>; expires_at: Date }>(
+    "select challenge, purpose, data, expires_at from challenges where expires_at > now() and data->>'issued_to' = $1 order by expires_at desc",
+    [user]);
+  return r.rows;
+}
+
+/** One live prompt by its challenge, without taking it. */
+export async function openChallenge(db: Db, challenge: string): Promise<{ purpose: string; data: Record<string, unknown> } | null> {
+  const r = await db.query<{ purpose: string; data: Record<string, unknown> }>(
+    "select purpose, data from challenges where challenge = $1 and expires_at > now()", [challenge]);
+  return r.rows[0] ?? null;
 }
 
 /** Takes a challenge exactly once. A replayed or expired challenge returns nothing. */
@@ -202,7 +225,7 @@ export async function registrationVerify(db: Db, cfg: AuthConfig, body: Registra
 
 async function allowCredentials(db: Db) {
   // A revoked passkey is never offered.
-  const r = await db.query<{ id: string; transports: string[] }>("select id, transports from credentials where not exists (select 1 from authenticator_credentials a where a.credential_id = credentials.id and (a.body->>'revoked')::boolean is true and a.version = (select max(version) from authenticator_credentials b where b.credential_id = credentials.id))");
+  const r = await db.query<{ id: string; transports: string[] }>("select id, transports from credentials where id not like 'ssh:%' and not exists (select 1 from authenticator_credentials a where a.credential_id = credentials.id and (a.body->>'revoked')::boolean is true and a.version = (select max(version) from authenticator_credentials b where b.credential_id = credentials.id))");
   return r.rows.map((x) => ({
     id: x.id,
     transports: x.transports as AuthenticatorTransportFuture[],
@@ -223,9 +246,12 @@ export async function assertionOptions(
   issuedTo?: string,
 ) {
   const allowed = await allowCredentials(db);
+  const held = await signingKeysOf(db, issuedTo);
+  // A terminal key answers only a prompt issued to one person, and never signing in or registering.
+  const terminalKey = held.terminalKey && issuedTo !== undefined && !NOT_FROM_TERMINAL.has(purpose);
   // Nothing to sign with: say so now, instead of opening a passkey prompt that can never finish.
-  if (allowed.length === 0 || (issuedTo !== undefined && !(await db.query("select 1 from credentials where user_name = $1 limit 1", [issuedTo])).rowCount))
-    throw new Refusal(409, "no-passkey", NO_PASSKEY);
+  // A security key added from the terminal counts where it can answer: it signs through `controlrod sign`.
+  if (!held.passkey && !terminalKey) throw new Refusal(409, "no-passkey", NO_PASSKEY);
   const options = await generateAuthenticationOptions({
     rpID: cfg.rpID,
     allowCredentials: allowed,
@@ -233,7 +259,53 @@ export async function assertionOptions(
     ...(challenge ? { challenge: challenge as Uint8Array<ArrayBuffer> } : {}),
   });
   await storeChallenge(db, options.challenge, purpose, data, issuedTo);
-  return options;
+  // Tells the page which ways to sign this person has: the browser's passkey window, and a security
+  // key through `controlrod sign` in a terminal (the page strips this before the browser sees it).
+  return { ...options, controlrod: { passkey: held.passkey, terminal_key: terminalKey } };
+}
+
+/** Whether a person (or, with no one named, anyone here) holds a usable passkey and a usable terminal security key. */
+async function signingKeysOf(db: Db, user: string | undefined): Promise<{ passkey: boolean; terminalKey: boolean }> {
+  const r = await db.query<{ passkey: boolean; terminal_key: boolean }>(
+    `select coalesce(bool_or(id not like 'ssh:%'), false) as passkey, coalesce(bool_or(id like 'ssh:%'), false) as terminal_key
+       from credentials where ($1::text is null or user_name = $1)
+        and not exists (select 1 from authenticator_credentials a where a.credential_id = credentials.id and (a.body->>'revoked')::boolean is true
+          and a.version = (select max(version) from authenticator_credentials b where b.credential_id = credentials.id))`,
+    [user ?? null]);
+  return { passkey: Boolean(r.rows[0]?.passkey), terminalKey: Boolean(r.rows[0]?.terminal_key) };
+}
+
+/**
+ * Prompts a terminal security key never answers: signing in and registering stay with the browser
+ * (a session comes from a passkey or `controlrod open`), and adding a key is its own proof.
+ */
+export const NOT_FROM_TERMINAL: ReadonlySet<string> = new Set(["login", "register", "ssh-key-add"]);
+
+/** Security keys added from the terminal are credentials whose id is "ssh:" and the key's SHA256 fingerprint. */
+export const SSH_CREDENTIAL_PREFIX = "ssh:";
+export const isSshCredential = (id: unknown): id is string => typeof id === "string" && id.startsWith(SSH_CREDENTIAL_PREFIX);
+
+/**
+ * A terminal security key signature in the shape a passkey answer has, so every signing route takes
+ * it unchanged: the signed challenge travels in clientDataJSON and the armored SSHSIG in signature.
+ */
+export function sshAssertion(credentialId: string, challenge: string, armored: string) {
+  return {
+    id: credentialId,
+    rawId: credentialId,
+    type: "controlrod-sshsig",
+    clientExtensionResults: {},
+    response: {
+      authenticatorData: "",
+      clientDataJSON: Buffer.from(JSON.stringify({ type: "controlrod.sshsig", challenge }), "utf8").toString("base64url"),
+      signature: Buffer.from(armored, "utf8").toString("base64url"),
+    },
+  };
+}
+
+/** The armored signature inside a terminal security key answer, or "" when there is none. */
+export function armoredOf(signature: unknown): string {
+  return typeof signature === "string" ? Buffer.from(signature, "base64url").toString("utf8") : "";
 }
 
 /**
@@ -251,7 +323,7 @@ export async function assertionOptions(
  * - not-verified: the authenticator did not confirm the person (fingerprint, face or PIN).
  * - bad-signature: anything else that failed verification, including a malformed response.
  */
-export type AssertionFailure = "expired" | "unknown-passkey" | "other-person" | "inactive" | "origin" | "counter" | "overtaken" | "not-verified" | "bad-signature";
+export type AssertionFailure = "expired" | "unknown-passkey" | "other-person" | "inactive" | "origin" | "counter" | "overtaken" | "not-verified" | "bad-signature" | "key-no-pin";
 
 export type AssertionCheck =
   | { ok: true; user: string; credentialId: string; data: Record<string, unknown> }
@@ -281,6 +353,7 @@ export async function checkAssertion(
   const challenge = clientChallenge(body);
   // A response that names no challenge at all is malformed; no stored challenge is ever empty.
   if (!challenge) return { ok: false, reason: "bad-signature" };
+  if (isSshCredential(body.id)) return checkSshAssertion(db, purpose, challenge, body);
   const taken = await takeChallengeFor(db, challenge, purpose);
   if (taken === null) return { ok: false, reason: "expired" };
   const { data, issuedTo } = taken;
@@ -330,6 +403,46 @@ export async function checkAssertion(
   return { ok: true, user: row.user_name, credentialId: row.id, data };
 }
 
+const SSH_FAILURE: Record<SshsigFailure, AssertionFailure> = {
+  malformed: "bad-signature", "software-key": "bad-signature", namespace: "bad-signature", "other-key": "bad-signature",
+  "bad-signature": "bad-signature", "no-touch": "not-verified", "no-pin": "key-no-pin",
+};
+
+/**
+ * The same checks as a passkey answer, for a security key that signed through `ssh-keygen -Y sign`:
+ * the challenge is taken once, the key must be the person's own and not revoked, the person active,
+ * the signature must cover this challenge with touch and PIN, and the use counter only moves forward.
+ */
+async function checkSshAssertion(db: Db, purpose: string, challenge: string, body: AuthenticationResponseJSON): Promise<AssertionCheck> {
+  // Refused before the challenge is taken, so a stray terminal answer cannot use up a sign-in prompt.
+  if (NOT_FROM_TERMINAL.has(purpose)) return { ok: false, reason: "bad-signature" };
+  const taken = await takeChallengeFor(db, challenge, purpose);
+  if (taken === null) return { ok: false, reason: "expired" };
+  const { data, issuedTo } = taken;
+  const r = await db.query<{ id: string; user_name: string; public_key: Buffer }>(
+    "select id, user_name, public_key from credentials where id = $1 and not exists (select 1 from authenticator_credentials a where a.credential_id = credentials.id and (a.body->>'revoked')::boolean is true and a.version = (select max(version) from authenticator_credentials b where b.credential_id = credentials.id))",
+    [body.id],
+  );
+  const row = r.rows[0];
+  if (!row) return { ok: false, reason: "unknown-passkey" };
+  if (issuedTo !== undefined && issuedTo !== row.user_name) return { ok: false, reason: "other-person" };
+  const active = await db.query("select 1 from members where user_name = $1 and body->>'status' = 'active'", [row.user_name]);
+  if (!active.rowCount) return { ok: false, reason: "inactive" };
+  const key = parseSkBlob(Buffer.from(row.public_key));
+  if (!key) return { ok: false, reason: "bad-signature" };
+  const checked = verifySkSignature(armoredOf(body.response?.signature), Buffer.from(challenge, "utf8"), key);
+  if (!checked.ok) return { ok: false, reason: SSH_FAILURE[checked.reason] };
+  const next = checked.counter;
+  const outcome = await command(db, "auth.record-assertion", async (c) => {
+    const moved = await c.query("update credentials set counter = $2 where id = $1 and (counter < $2 or (counter = 0 and $2 = 0))", [row.id, next]);
+    if (moved.rowCount) return "moved" as const;
+    const now = await c.query<{ counter: string }>("select counter from credentials where id = $1", [row.id]);
+    return Number(now.rows[0]?.counter ?? 0) > next ? ("overtaken" as const) : ("counter" as const);
+  });
+  if (outcome !== "moved") return { ok: false, reason: outcome };
+  return { ok: true, user: row.user_name, credentialId: row.id, data };
+}
+
 /** The refusal for a passkey signature that came and was not accepted, said for the person. */
 const FAILURE_REFUSAL: Record<AssertionFailure, [code: string, message: string]> = {
   expired: ["passkey-expired", "This passkey prompt has expired or was already used, so the signature was not accepted"],
@@ -341,6 +454,7 @@ const FAILURE_REFUSAL: Record<AssertionFailure, [code: string, message: string]>
   overtaken: ["passkey-overtaken", "Another signature from this passkey was accepted at the same moment, so this one was not used. Sign again if you still need to"],
   "not-verified": ["passkey-not-verified", "Your passkey did not confirm it was you with a fingerprint, face or PIN"],
   "bad-signature": ["passkey-bad-signature", "The passkey signature did not check out"],
+  "key-no-pin": ["key-no-pin", "Your security key signed without its PIN. Set a PIN on the key and add it again with: ssh-keygen -t ed25519-sk -O verify-required"],
 };
 
 export function passkeyRefused(reason: AssertionFailure, status: 401 | 403 = 403): Refusal {
@@ -506,7 +620,9 @@ export function isDaemon(cfg: AuthConfig, request: FastifyRequest): boolean {
  * board's quick add does (find the workspace root, make the card's worktree, send the capture),
  * or put a prompt into a repo that already has a project (it never makes a project), and ask for a
  * one-time code that signs this Mac's browser in or lets it add a passkey (whoever runs the terminal
- * here is the owner). Nothing that signs, accepts, releases or changes settings.
+ * here is the owner). It also adds the owner's security key and hands over a security key signature
+ * (`controlrod key add`, `controlrod sign`): the key's touch and PIN make the signature, never the
+ * token. Nothing the token alone can sign, accept, release or change.
  */
 export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /workspace/projects",
@@ -520,6 +636,11 @@ export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "POST /prompt",
   "POST /auth/cli/sign-in-link",
   "POST /auth/cli/passkey-code",
+  "POST /auth/cli/ssh-keys/options",
+  "POST /auth/cli/ssh-keys",
+  "GET /auth/cli/ssh-keys",
+  "GET /auth/cli/sign-requests",
+  "POST /auth/cli/sign",
 ]);
 
 /** True when the request carries the command-line token and asks for a route it opens. */

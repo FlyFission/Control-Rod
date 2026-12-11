@@ -173,7 +173,7 @@ export async function publishCheckout(input: PublishInput, testing: { pushUrl?: 
     const touched = await git(["diff-tree", "-r", "-z", "--no-renames", "--name-only", input.boundHead, tree], opts);
     if (touched.split("\0").some((l) => RUN_DIR_PATH.test(l))) return { opened: false, reason: "failed", detail: "The accepted patch touches a .controlrod-run-* folder; nothing was pushed." };
     // Nothing that holds a secret may leave: a file named like one, or added text with one in it.
-    const secret = await secretInChange(input.boundHead, tree, opts);
+    const secret = (await secretInChange(input.boundHead, tree, opts)) ?? secretInTitle(input.title);
     if (secret) return { opened: false, reason: "secret", detail: secret };
     // A fixed identity and the accept time make the commit depend only on what was accepted.
     const date = `${Math.floor(when.getTime() / 1000)} +0000`;
@@ -274,13 +274,21 @@ async function pushToPullRequest(
 /** The words that end every secret refusal: what is safe, and what the person can do. */
 const SECRET_NEXT = "Nothing was pushed, and the work is still on the card's local branch. Take it out, or open the pull request yourself if it is safe to share.";
 
+/** The card's title becomes the commit message and the pull request's title: it is checked too. */
+function secretInTitle(title: string): string | null {
+  const found = findSecrets(title, { known: environmentSecrets() })[0];
+  return found ? `The card's title has ${found.kind} in it, and it would become the commit message and the pull request's title. ${SECRET_NEXT}` : null;
+}
+
 /**
- * Why this change must not be pushed, or null. Looks only at files the change adds or edits
- * (removing a secret file is fine), and at the lines it adds. Paths are read NUL-separated. The
- * secret itself is never repeated in the answer, only its kind and where it is.
+ * Why this change must not be pushed, or null. Looks only at files the change adds, edits or turns
+ * into another type (a link or submodule made a file; removing a secret file is fine), and at the
+ * lines it adds, binary files read as text. Paths are read NUL-separated. A file whose change cannot be
+ * read (too large, or git fails) is refused rather than passed unchecked. The secret itself is never
+ * repeated in the answer, only its kind and where it is.
  */
 async function secretInChange(from: string, to: string, opts: Parameters<typeof git>[1]): Promise<string | null> {
-  const changed = (await git(["diff-tree", "-r", "-z", "--no-renames", "--diff-filter=AM", "--name-only", from, to], opts)).split("\0").filter(Boolean);
+  const changed = (await git(["diff-tree", "-r", "-z", "--no-renames", "--diff-filter=AMT", "--name-only", from, to], opts)).split("\0").filter(Boolean);
   const named = changed.find((p) => secretFileName(p));
   if (named) return `${named} is a kind of file that usually holds passwords or keys. ${SECRET_NEXT}`;
   const known = environmentSecrets();
@@ -288,15 +296,19 @@ async function secretInChange(from: string, to: string, opts: Parameters<typeof 
     const found = findSecrets(added.join("\n"), { known })[0];
     return found ? `${path} has ${found.kind} in it. ${SECRET_NEXT}` : null;
   };
-  const diffArgs = ["diff-tree", "-p", "-U0", "-r", "--no-renames", "--no-color", "--no-ext-diff", "--diff-filter=AM", "--src-prefix=a/", "--dst-prefix=b/"];
+  // --text: a file git counts as binary (one NUL byte is enough) is still read line by line.
+  const diffArgs = ["diff-tree", "-p", "-U0", "-r", "--text", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--diff-filter=AMT", "--src-prefix=a/", "--dst-prefix=b/"];
   let whole: string | null = null;
   try {
     whole = await git([...diffArgs, from, to], opts);
   } catch {
-    // Past git's output limit: each file on its own, and a file too large to read is left to its name check.
+    // Past git's output limit: each file on its own.
   }
   if (whole !== null) {
-    for (const [path, added] of addedLinesByFile(whole, changed)) {
+    // A type change (a link made a file) is printed as two diffs of the same path: removed, then added.
+    const retyped = new Set((await git(["diff-tree", "-r", "-z", "--no-renames", "--diff-filter=T", "--name-only", from, to], opts)).split("\0").filter(Boolean));
+    const inOrder = changed.flatMap((p) => (retyped.has(p) ? [p, p] : [p]));
+    for (const [path, added] of addedLinesByFile(whole, inOrder)) {
       const why = check(path, added);
       if (why) return why;
     }
@@ -304,8 +316,8 @@ async function secretInChange(from: string, to: string, opts: Parameters<typeof 
   }
   for (const path of changed) {
     const one = await git(["--literal-pathspecs", ...diffArgs, from, to, "--", path], opts).catch(() => null);
-    if (one === null) continue;
-    for (const [, added] of addedLinesByFile(one, [path])) {
+    if (one === null) return `${path} is too large for Control Rod to check for passwords or keys. ${SECRET_NEXT}`;
+    for (const [, added] of addedLinesByFile(one, [path, path])) {
       const why = check(path, added);
       if (why) return why;
     }

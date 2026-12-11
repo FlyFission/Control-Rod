@@ -2,6 +2,7 @@ import { BrowserPanel, BrowserPanelContext } from "./BrowserPanel.js";
 import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CloseX } from "./CloseX.js";
 import { AgentUpdates } from "./AgentUpdates.js";
+import { TerminalSignHint } from "./TerminalSignHint.js";
 import { UpdateNotice } from "./UpdateNotice.js";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -318,6 +319,7 @@ export function Shell({ session, children }: { session: Session; children: React
   return (
     <WorkspaceProjectUser value={session.signed_in ? session.user : undefined}>
       <WorkspaceShell session={session}>{children}</WorkspaceShell>
+      <TerminalSignHint />
     </WorkspaceProjectUser>
   );
 }

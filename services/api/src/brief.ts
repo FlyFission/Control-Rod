@@ -151,7 +151,16 @@ export function findingsSection(findings: readonly unknown[]): string {
   ].join("\n");
 }
 
-/** One scope path as a list item: inline code when that is safe, otherwise a JSON string, so a path can never end its line or its code span. */
+/**
+ * A repository path for a brief: inline code when that is safe, otherwise a JSON string, so a path (an
+ * agent picks its own file names, newlines included) can never end its line or its code span and start
+ * text that reads as Control Rod's own.
+ */
+export function briefPath(path: string): string {
+  return /^[^`\u0000-\u001f\u007f\u2028\u2029]+$/.test(path) ? `\`${path}\`` : JSON.stringify(path).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+}
+
+/** One scope path as a list item (see briefPath). */
 export function scopePathItem(path: string): string {
-  return /^[^`\u0000-\u001f\u007f\u2028\u2029]+$/.test(path) ? `- \`${path}\`` : `- ${JSON.stringify(path).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029")}`;
+  return `- ${briefPath(path)}`;
 }

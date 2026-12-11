@@ -120,6 +120,77 @@ namespace Auth {
 
   /** The browser exchanges a terminal sign-in code for a session; the code works once. */
   @route("/sign-in-link") @post op signInLink(@body body: { code: string }): Session | Refused;
+
+  /** `controlrod key add`, step one: a challenge the new security key signs. Command-line token only. */
+  @route("/cli/ssh-keys/options") @post op cliSshKeyOptions(): SshKeyChallenge | Refused;
+
+  /**
+   * `controlrod key add`, step two: a FIDO2 security key's public key line and its SSHSIG over the
+   * challenge, made with touch and PIN. Command-line token only.
+   */
+  @route("/cli/ssh-keys") @post op cliSshKeyAdd(@body body: { public_key: string; challenge: string; signature: string }): {
+    @statusCode _: 201;
+    @body body: SshKeyAdded;
+  } | Refused;
+
+  /** `controlrod key list`: the owner's security keys. Command-line token only. */
+  @route("/cli/ssh-keys") @get op cliSshKeys(): SshKeyList | Refused;
+
+  /** `controlrod sign`: the steps waiting for the owner's signature. Command-line token only. */
+  @route("/cli/sign-requests") @get op cliSignRequests(): SignRequests | Refused;
+
+  /**
+   * `controlrod sign`: a security key's SSHSIG over one waiting prompt, checked and held for the page
+   * that asked. Nothing is recorded here. Command-line token only.
+   */
+  @route("/cli/sign") @post op cliSign(@body body: { challenge: string; signature: string }): { what: string } | Refused;
+
+  /**
+   * The page waiting on a prompt picks up the terminal's signature, once, and sends it as the step's
+   * assertion. No content while there is none.
+   */
+  @route("/terminal-signatures/{challenge}") @get op terminalSignature(@path challenge: string): { assertion: Record<unknown> } | {
+    @statusCode _: 204;
+  } | Refused;
+}
+
+model SshKeyChallenge {
+  challenge: string;
+  /** The namespace `ssh-keygen -Y sign -n` must name. */
+  `namespace`: string;
+}
+
+model SshKeyAdded {
+  /** "ssh:" and the key's SHA256 fingerprint. */
+  credential_id: string;
+  fingerprint: string;
+  type: string;
+}
+
+model SshKeyInfo {
+  credential_id: string;
+  fingerprint: string;
+  type: string;
+  revoked: boolean;
+}
+
+model SshKeyList {
+  keys: SshKeyInfo[];
+}
+
+model SignRequest {
+  challenge: string;
+
+  /** What the step is, in a few words, shown before the key is touched. */
+  what: string;
+
+  expires_at: utcDateTime;
+  answered: boolean;
+}
+
+model SignRequests {
+  `namespace`: string;
+  requests: SignRequest[];
 }
 
 model TerminalLink {
@@ -372,12 +443,28 @@ namespace Practice {
   } | Refused;
 }
 
-/** The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout. */
+/**
+ * Where accepted work on a repository checkout went: the draft pull request Control Rod opened or
+ * tried to open, or, for a repository with no GitHub origin, the commit it landed on the branch the
+ * person has checked out.
+ */
 model PackagePullRequest {
-  /** opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it failed, see detail. */
-  state: "opening" | "opened" | "no-changes" | "not-opened";
+  /**
+   * opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it
+   * failed, see detail; landed: the work is a commit on the person's own branch (a repository with no
+   * GitHub origin); held: it could not land (the same lines changed, unsaved edits, a merge under way),
+   * nothing changed, and branch names where the accepted work is kept.
+   */
+  state: "opening" | "opened" | "no-changes" | "not-opened" | "landed" | "held";
   url?: string;
+  /** The pull request's branch; for landed, the person's branch it landed on; for held, the branch keeping the work. */
   branch?: string;
+  /** landed: the commit now on the branch. */
+  commit?: string;
+  /** landed: true when the branch had moved on since the card started, so the work was merged onto it. */
+  merged?: boolean;
+  /** landed: true once the person pressed Undo and the work was taken back out with a new commit. */
+  undone?: boolean;
   detail?: string;
   at: utcDateTime;
   /** What GitHub says about an opened pull request, read live and read-only. Absent when it could not be read. */
@@ -436,10 +523,14 @@ model PackageView {
   worktree_removed_at?: utcDateTime;
 
   /**
-   * The latest check of this revision went to another vendor's agent because the chosen checker's
-   * usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024). Shown on the card.
+   * The latest check of this revision went to another vendor's agent than the chosen checker:
+   * its usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024), or it could not
+   * run. Shown on the card.
    */
   checker_switch?: CheckerSwitch;
+
+  /** The latest author run went to another agent than the chosen author, because it could not run (ADR 0024 decision 6). Shown on the card. */
+  author_switch?: AuthorSwitch;
 
   /** The question the work waits on: its author stopped to ask the owner. */
   question?: AgentQuestion;
@@ -657,6 +748,18 @@ namespace Packages {
   op fixReview(@path id: string): {
     @statusCode _: 201;
     @body result: { card_id: string };
+  } | Refused;
+
+  /**
+   * Takes accepted work that landed on the person's own branch back out, with a new commit on top
+   * (never by rewriting history). Refused when the branch is not checked out, no longer holds the
+   * work, or changed in the same places since.
+   */
+  @route("/{id}/undo-landing")
+  @post
+  op undoLanding(@path id: string): {
+    @statusCode _: 201;
+    @body result: { undone: boolean; commit: string };
   } | Refused;
 
   /**
@@ -1208,12 +1311,49 @@ model LocalRepo {
   author?: string;
   /** The runtime that checks it. */
   checker?: string;
+  /** git: a git repository (on GitHub or not); folder: a plain folder, whose history Control Rod keeps beside it. */
+  kind?: "git" | "folder";
 }
 
-/** Git repositories one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
+/** Git repositories and plain folders one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
 @route("/repos/local")
 @get
 op localRepos(): LocalRepo[];
+
+/** A GitHub repository the person's GitHub CLI can see, not yet in a Repo folder. */
+model GithubRepoChoice {
+  /** owner/name on github.com. */
+  name_with_owner: string;
+  is_private: boolean;
+  updated_at: string;
+}
+
+model GithubRepoList {
+  repos: GithubRepoChoice[];
+  /** Why the list is empty when GitHub could not be asked (gh missing, signed out, offline), in plain words. */
+  error?: string;
+  /** The Repo folder a picked repository is cloned into, as the owner typed it. */
+  folder?: string;
+}
+
+/** The person's GitHub repositories that no Repo folder holds a folder of the same name for. */
+@route("/repos/github")
+@get
+op githubRepos(): GithubRepoList;
+
+model CloneRepoRequest {
+  /** owner/name on github.com. */
+  github: string;
+}
+
+/**
+ * Gets a GitHub repository onto this computer: clones it into the first Repo folder that can be read
+ * (the default folder is made if missing) and returns it as a local repository. A folder of that
+ * name that already is the repository is returned as it is; any other folder of that name is refused.
+ */
+@route("/repos/clone")
+@post
+op cloneRepo(@body body: CloneRepoRequest): LocalRepo | Refused;
 
 /** The project the first prompt in a repository makes, when it has none: the owner's saved choices. */
 model PromptNewProject {
@@ -1475,12 +1615,27 @@ model UsageLimitSnapshotPoint {
 
 model UsageLimitsView {
   reported: boolean;
+  /**
+   * Agents whose whole-subscription limit is used up now, by the same rule a claim uses: new work
+   * for one goes to another ready agent, or waits until it resets. Lets every screen that names a
+   * chosen agent say who takes its place.
+   */
+  @maxItems(32)
+  used_up?: UsedUpAgent[];
   read_at?: utcDateTime;
   engine?: UsageEngine;
   providers: UsageProvider[];
   cost_summary?: UsageCostSummary;
   local_inference?: LocalInferenceReport;
   paused_providers?: ProviderPause[];
+}
+
+/** An agent whose usage limit is used up, and when it resets. */
+@extension("unevaluatedProperties", false)
+model UsedUpAgent {
+  /** The runtime, as the board names agents (claude, codex, agy, grok, opencode). */
+  agent: string;
+  until: utcDateTime;
 }
 
 /** Historical usage-limit snapshot series for burndown charts (1..720 hours, default 24). */

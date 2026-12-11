@@ -27,7 +27,7 @@ export default defineConfig({
         {
           label: "Start here",
           items: [
-            { label: "Download", link: `${base.replace(/\/?$/, "/")}download/`, attrs: { class: "sb-download" } },
+            { label: "Download", link: "/download/", attrs: { class: "sb-download" } },
             { label: "Install on a Mac", slug: "docs/install" },
             { label: "Install on Ubuntu", slug: "docs/install-ubuntu" },
             { label: "Install on Windows", slug: "docs/install-windows" },

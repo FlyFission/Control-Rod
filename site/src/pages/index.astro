@@ -200,18 +200,14 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
     </section>
 
     <section class="area" aria-labelledby="method-title">
-      <div class="wrap split">
-        <div>
+      <div class="wrap">
+        <div class="core-head">
           <p class="tag"><b>Area 06</b> The core</p>
           <h2 id="method-title">Rigor you can dial in.</h2>
-          <p class="plain">Seven habits from how nuclear plants handle risk, written for agents. Each rod is one habit.</p>
-          <dl class="modes">
-            <div><dt>Light</dt><dd>A short brief: the task and your repo's rules. Routine fixes move fast and cheap.</dd></div>
-            <div><dt>Nuclear</dt><dd>The agent states its assumptions, matches care to the stakes, backs every claim with a test or review, checks before risky commands, and names what's still open. You get a change you can defend.</dd></div>
-          </dl>
-          <div class="actions"><a class="btn btn-quiet" href={href("method/")}>Read the method</a></div>
+          <p class="plain">Seven habits from how nuclear plants handle risk, written for agents. Light keeps a card fast for routine changes. Nuclear drives every habit into the work, so you get a change you can defend.</p>
         </div>
         <Reactor id="core-home" />
+        <div class="actions"><a class="btn btn-quiet" href={href("method/")}>Read the method</a></div>
       </div>
     </section>
 
@@ -244,22 +240,16 @@ const apple = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><
   // SCRAM: the hero switch trips the whole page, as the real one stops every agent.
   const btn = document.querySelector<HTMLButtonElement>(".scram button");
   const text = document.querySelector(".scram-text");
-  // The demo trip clears itself after a few seconds, so a stray press never leaves the page stopped.
-  const RESET_S = 8;
+  // The demo trip clears itself quietly after a few seconds, so a stray press never leaves the page stopped.
+  const RESET_MS = 8000;
   let timer = 0;
   const setTrip = (trip: boolean) => {
-    clearInterval(timer);
+    clearTimeout(timer);
     root.dataset.state = trip ? "scram" : "normal";
     btn!.setAttribute("aria-pressed", String(trip));
     btn!.textContent = trip ? "RESTART" : "SCRAM";
-    text!.textContent = trip ? `Demo: SCRAM. Restarting in ${RESET_S}s.` : "Demo: agents are working.";
-    if (!trip) return;
-    let left = RESET_S;
-    timer = window.setInterval(() => {
-      left -= 1;
-      if (left <= 0) setTrip(false);
-      else text!.textContent = `Demo: SCRAM. Restarting in ${left}s.`;
-    }, 1000);
+    text!.textContent = trip ? "Demo: SCRAM. Agents stopped." : "Demo: agents are working.";
+    if (trip) timer = window.setTimeout(() => setTrip(false), RESET_MS);
   };
   btn?.addEventListener("click", () => setTrip(!scrammed()));
   // Choosing Light or Nuclear restarts the demo too, so the switch always answers.

@@ -2,7 +2,7 @@
 
 | Need | Code | Test |
 | --- | --- | --- |
-| Every run recorded, metadata only, chain valid, file 0600 | runner/flight.go recordRunStart/recordRunEnd, daemon.go Execute | flight_test.go TestFlightRecorderRecordsARunAndItsInstructionEdits |
+| Every run recorded, metadata only, chain valid, file 0600 | runner/flight.go recordRunStart/recordRunEnd, daemon.go execute (shared by Handle and Execute) | flight_test.go TestFlightRecorderRecordsARunAndItsInstructionEdits; runner_test.go TestDaemonRunsAFakeJobEndToEnd (a run claimed by the daemon loop) |
 | Chain resumes across daemon restarts | governance.OpenFlightRecorder | flight_test.go TestFlightRecorderResumesTheChainAcrossDaemons |
 | Recorder failure never fails a run | runner/flight.go recordFlight | flight_test.go TestABrokenFlightRecorderNeverFailsTheRun |
 | Firewall line on instruction edits only | runner/flight.go firewallNotice, daemon.go after worktreePatch | TestFirewallNoticeNamesInstructionFilesOnly, TestRedTeamFirewallPathTricks (RT-027) |

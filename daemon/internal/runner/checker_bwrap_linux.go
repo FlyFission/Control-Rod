@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // The checker mount is a sandbox around a CLI that starts a sandbox of its own (Claude Code's and
@@ -150,4 +151,49 @@ func privateDir(dir string) error {
 		return fmt.Errorf("%s belongs to another user", dir)
 	}
 	return nil
+}
+
+// CheckerNestCheck runs inner inside the real checker mount (checkerMountArgv: the same
+// bubblewrap, seccomp filter and mounts a check gets) on a throwaway workspace, and reports which
+// outer bubblewrap carried it. With no inner it runs the system bubblewrap nested, the way the
+// checked CLIs do. The release proof calls it through the installed app (`controlrod
+// checker-nest-check`), so it sees the app's AppArmor profile.
+func CheckerNestCheck(inner []string) (outer string, usedCopy bool, output string, err error) {
+	system, err := exec.LookPath("bwrap")
+	if err != nil {
+		return "", false, "", errors.New("bubblewrap is not installed")
+	}
+	if len(inner) == 0 {
+		inner = []string{system, "--unshare-user", "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev", "true"}
+	}
+	root, err := os.MkdirTemp("", "controlrod-nest-")
+	if err != nil {
+		return "", false, "", err
+	}
+	defer os.RemoveAll(root)
+	ws := &Workspace{Dir: filepath.Join(root, "work"), Scratch: filepath.Join(root, "scratch"), Deliverables: filepath.Join(root, "deliverables")}
+	for _, d := range []string{ws.Dir, ws.Deliverables} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return "", false, "", err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	c := exec.CommandContext(ctx, inner[0], inner[1:]...)
+	c.WaitDelay = probeWaitDelay
+	argv, err := checkerMountArgv(c, ws)
+	if ws.Seccomp != nil {
+		defer ws.Seccomp.Close()
+	}
+	if err != nil {
+		return "", false, "", err
+	}
+	outer = argv[0]
+	c.Path, c.Args, c.Dir = argv[0], argv, ws.Dir
+	out, err := c.CombinedOutput()
+	output = strings.TrimSpace(string(out))
+	if err != nil {
+		return outer, outer != system, output, fmt.Errorf("%s inside the checker sandbox failed: %v", inner[0], err)
+	}
+	return outer, outer != system, output, nil
 }

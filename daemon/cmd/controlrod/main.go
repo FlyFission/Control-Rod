@@ -32,6 +32,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -83,6 +84,9 @@ func main() {
 	case "opencode-bridge":
 		// Hidden: the daemon starts it for an OpenCode run (change record opencode-seat).
 		os.Exit(runner.OpencodeBridgeMain(os.Args[2:], os.Stdout, os.Stderr))
+	case "checker-nest-check":
+		// Hidden: the release proof runs it from the installed app (change record ubuntu-sandbox).
+		os.Exit(checkerNestCheck(os.Args[2:]))
 	case "grok-bridge-relay":
 		// Hidden: runs inside Grok's Linux sandbox and joins its proxy port to the bridge (change
 		// record grok-seat-linux).
@@ -91,6 +95,29 @@ func main() {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
+}
+
+// checkerNestCheck prints which bubblewrap a check would use here and whether the command after
+// "--" runs inside it: exit 0 and one JSON line, or exit 1 with the reason.
+func checkerNestCheck(args []string) int {
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	outer, usedCopy, output, err := runner.CheckerNestCheck(args)
+	label, _ := os.ReadFile("/proc/self/attr/apparmor/current")
+	out, _ := json.Marshal(map[string]any{"outer": outer, "private_copy": usedCopy, "apparmor": strings.TrimSpace(string(label)), "output": output, "ok": err == nil, "error": errString(err)})
+	fmt.Println(string(out))
+	if err != nil {
+		return 1
+	}
+	return 0
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 func attestationPublic() int {

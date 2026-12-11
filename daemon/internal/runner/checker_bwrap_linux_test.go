@@ -125,3 +125,20 @@ func TestBwrapCopyRefusesAFolderOthersCanWrite(t *testing.T) {
 		t.Fatalf("err = %v; want a refusal", err)
 	}
 }
+
+// The release proof's entry point runs a command inside the real checker mount: it runs, it can't
+// write to the read-only root, and it can start the nested sandbox the checked CLIs start.
+func TestCheckerNestCheckRunsInsideTheRealCheckerMount(t *testing.T) {
+	requireBwrap(t)
+	t.Setenv("CONTROLROD_HOME", t.TempDir())
+	_, _, out, err := CheckerNestCheck([]string{"/bin/sh", "-c", "echo inside; if touch /cr-nest-denied 2>/dev/null; then echo wrote; fi"})
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if out != "inside" {
+		t.Fatalf("the command did not run, or wrote to the read-only root: %q", out)
+	}
+	if _, _, out, err := CheckerNestCheck(nil); err != nil {
+		t.Fatalf("a nested sandbox inside the checker mount failed: %v: %s", err, out)
+	}
+}

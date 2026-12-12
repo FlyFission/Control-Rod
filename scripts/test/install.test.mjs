@@ -41,7 +41,7 @@ function fixture(releases) {
 }
 
 function install(fx, env = {}) {
-  return spawnSync("sh", [SCRIPT], {
+  return spawnSync(process.env.INSTALL_TEST_SH ?? "sh", [SCRIPT], {
     encoding: "utf8",
     env: { PATH: `${fx.bin}:/usr/bin:/bin`, HOME: fx.dir, CONTROLROD_RELEASES_API: `file://${fx.dir}/releases.json`, ...env },
   });

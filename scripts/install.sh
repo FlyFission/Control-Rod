@@ -84,10 +84,10 @@ say "Looking for the newest Control Rod for this machine..."
 list="$(fetch "$RELEASES" -)" || fail "GitHub could not be reached." "Check your internet connection and try again."
 urls="$(printf '%s' "$list" | grep -o '"browser_download_url": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')"
 # A release counts once its SHA256SUMS is up too: installers can appear a moment before it.
-complete="$(printf '%s\n' "$urls" | sed -n 's#/SHA256SUMS$#/#p')"
-urls="$(printf '%s\n' "$urls" | while IFS= read -r u; do
-  case "$complete" in *"${u%/*}/"*) printf '%s\n' "$u" ;; esac
-done)"
+urls="$(printf '%s\n' "$urls" | awk '
+  /\/SHA256SUMS$/ { d = $0; sub(/SHA256SUMS$/, "", d); ok[d] = 1; next }
+  { keep[NR] = $0 }
+  END { for (i = 1; i <= NR; i++) if (i in keep) { d = keep[i]; sub(/[^\/]*$/, "", d); if (d in ok) print keep[i] } }')"
 if [ -n "$WANT" ]; then
   url="$(printf '%s\n' "$urls" | grep "/download/$WANT/[^/]*$suffix\$" | head -n 1 || true)"
   [ -n "$url" ] || fail "release $WANT has no installer ending in $suffix." "Releases: https://github.com/$REPO/releases"

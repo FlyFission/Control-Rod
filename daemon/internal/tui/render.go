@@ -10,13 +10,61 @@ import (
 )
 
 const (
-	minRenderWidth = 80
-	maxRenderWidth = 220
+	minRenderWidth  = 80
+	maxRenderWidth  = 220
+	minRenderHeight = 20
 )
 
 // Render converts AppState into a complete, deterministic ISA-101 Control Room
 // frame string. It performs zero I/O and is safe for snapshot/golden testing.
+//
+// A frame fits the window: Height (0 = no limit) bounds the lines, the work list scrolls
+// to keep the selection in view, and a window too small to draw honestly gets a card that
+// says so instead of clipped instruments.
 func Render(state AppState) string {
+	if (state.Width > 0 && state.Width < minRenderWidth) || (state.Height > 0 && state.Height < minRenderHeight) {
+		return renderTooSmall(state)
+	}
+	frame := renderFrame(state)
+	if state.Height <= 0 {
+		return frame
+	}
+	n := strings.Count(frame, "\n")
+	if over := n - state.Height; over > 0 {
+		if state.Level == Level2Fleet {
+			rows, _ := state.VisibleRows()
+			state.rowBudget = max(1, len(rows)-over)
+			frame = renderFrame(state)
+			n = strings.Count(frame, "\n")
+		}
+		if n > state.Height {
+			// Still too tall (a level without its own scrolling yet): keep the top, say so.
+			lines := strings.Split(strings.TrimSuffix(frame, "\n"), "\n")
+			lines = append(lines[:state.Height-1], state.Palette.Muted(" … more below: make the window taller"))
+			frame = strings.Join(lines, "\n") + "\n"
+		}
+	}
+	return frame
+}
+
+// renderTooSmall is the whole frame when the window cannot hold the room.
+func renderTooSmall(state AppState) string {
+	p := state.Palette
+	msg := []string{
+		"Control Rod needs a window of at least " + strconv.Itoa(minRenderWidth) + " × " + strconv.Itoa(minRenderHeight) + ".",
+		"This one is " + strconv.Itoa(state.Width) + " × " + strconv.Itoa(state.Height) + ". Make it bigger to see the room.",
+	}
+	if state.QuitConfirm {
+		msg = append(msg, "Quit? Enter quits · Esc stays")
+	}
+	var b strings.Builder
+	for _, m := range msg {
+		b.WriteString(p.Slate(TruncatePlain(m, max(10, state.Width-1))) + "\n")
+	}
+	return b.String()
+}
+
+func renderFrame(state AppState) string {
 	w := state.Width
 	if w < minRenderWidth {
 		w = minRenderWidth
@@ -660,6 +708,10 @@ func renderL2Fleet(state AppState, w int) string {
 		selected, _ := state.SelectedFleetItem()
 		selectedID := selected.ID
 
+		visible, above, below := scrollWindow(visible, selectedID, state.rowBudget)
+		if above > 0 {
+			lines = append(lines, frameRow("│", p.Linework, p.Muted(fmt.Sprintf("  ↑ %d more above", above)), inner))
+		}
 		for _, item := range visible {
 			isSel := item.ID == selectedID
 			cursor := " "
@@ -680,6 +732,9 @@ func renderL2Fleet(state AppState, w int) string {
 				rowText = p.Selected(StripANSI(rowText))
 			}
 			lines = append(lines, frameRow("│", p.Linework, rowText, inner))
+		}
+		if below > 0 {
+			lines = append(lines, frameRow("│", p.Linework, p.Muted(fmt.Sprintf("  ↓ %d more below", below)), inner))
 		}
 		if foldedHealthy > 0 {
 			foldMsg := fmt.Sprintf("  %s +%d healthy running folded (press [f] to expand all)", GlyphActive, foldedHealthy)
@@ -1397,7 +1452,7 @@ func composeLines(state AppState, inner int) []string {
 	default:
 		out = append(out, " "+p.Muted("› Tab to type a task for "+repoLabel))
 	}
-	out = append(out, " "+p.Muted(footerKeys(state)))
+	out = append(out, " "+p.Muted(fitKeys(footerKeys(state), inner-2)))
 	return out
 }
 
@@ -1409,18 +1464,33 @@ func enterLabel(state AppState) string {
 	return "details"
 }
 
-// footerKeys is the one row that says what works right now.
-func footerKeys(state AppState) string {
+// footerKeys is the one row that says what works right now, most important first.
+func footerKeys(state AppState) []string {
 	switch {
 	case state.FilterMode:
-		return "type to filter · Enter keep · Esc clear"
+		return []string{"type to filter", "Enter keep", "Esc clear"}
 	case state.PromptMode && IsCommandDraft(state.PromptBuffer):
-		return "Enter run the command · // starts a task with a slash · Esc work list"
+		return []string{"Enter run the command", "Esc work list", "// starts a task with a slash"}
 	case state.PromptMode:
-		return "Enter send · Esc work list · / commands · Ctrl+R past tasks · F1 keys · F2 SCRAM"
+		return []string{"Enter send", "Esc work list", "/ commands", "Ctrl+R past tasks", "F2 SCRAM", "F1 keys"}
 	}
-	q := "q " + strings.ToLower(quitLabel(state))
-	return "Enter " + enterLabel(state) + " · ↑↓ pick · ] next needing you · / filter · Tab type a task · ? keys · S SCRAM · " + q
+	return []string{"Enter " + enterLabel(state), "↑↓ pick", "Tab type a task", "q " + strings.ToLower(quitLabel(state)),
+		"] next needing you", "/ filter", "S SCRAM", "? keys"}
+}
+
+// fitKeys joins as many keys as fit in width, ending with "? more" when some are left out.
+func fitKeys(keys []string, width int) string {
+	all := strings.Join(keys, " · ")
+	if VisibleWidth(all) <= width {
+		return all
+	}
+	for n := len(keys) - 1; n > 0; n-- {
+		s := strings.Join(keys[:n], " · ") + " · ? more"
+		if VisibleWidth(s) <= width {
+			return s
+		}
+	}
+	return TruncatePlain(keys[0], width)
 }
 
 // helpKeys lists the keys for the current focus.
@@ -1451,4 +1521,25 @@ func helpKeys(state AppState) [][2]string {
 		{"S or F2", "SCRAM confirmation (starts on Cancel)"},
 		{"q", "quit (says what keeps running first)"},
 	}
+}
+
+// scrollWindow keeps at most budget rows (0 = all), the selection always in view. The
+// "more above/below" lines come out of the budget.
+func scrollWindow(rows []FleetItem, selectedID string, budget int) (shown []FleetItem, above, below int) {
+	if budget <= 0 || len(rows) <= budget {
+		return rows, 0, 0
+	}
+	sel := 0
+	for i, it := range rows {
+		if it.ID == selectedID {
+			sel = i
+		}
+	}
+	n := max(1, budget-2) // room for both markers
+	start := 0
+	if sel >= n {
+		start = sel - n + 1
+	}
+	end := min(len(rows), start+n)
+	return rows[start:end], start, len(rows) - end
 }

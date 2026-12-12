@@ -362,6 +362,8 @@ type AppState struct {
 	Palette        Palette
 	Now            time.Time
 	ReviewOpenedAt time.Time
+
+	rowBudget int // set by Render to fit the window: how many work rows fit (0 = all)
 }
 
 // NewAppState builds a default AppState centered on L2 Quiet Fleet.
@@ -374,7 +376,7 @@ func NewAppState(snap PlantSnapshot, pal Palette) AppState {
 		Level:      Level2Fleet,
 		PromptMode: true, // compose is the first focus: type a task and press Enter
 		Width:      120,
-		Height:     36,
+		Height:     0, // no limit until the runner knows the window
 		Palette:    pal,
 		Now:        now,
 	}

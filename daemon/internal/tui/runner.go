@@ -62,10 +62,8 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	if width <= 0 {
 		width = 120
 	}
+	// Height 0 draws every line (a one-shot print); an interactive room fits its window.
 	height := cfg.Height
-	if height <= 0 {
-		height = 36
-	}
 	refresh := cfg.RefreshInterval
 	if refresh <= 0 {
 		refresh = DefaultRefreshInterval
@@ -186,10 +184,18 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 
 	// The terminal's own width when none was asked for, followed as the window is resized.
 	fitWidth := func() {
-		if cfg.Width <= 0 && outTTY {
-			if cols, _, ok := terminalSize(outFile); ok && cols >= 60 {
-				state.Width = cols
-			}
+		if !outTTY {
+			return
+		}
+		cols, rows, ok := terminalSize(outFile)
+		if !ok {
+			return
+		}
+		if cfg.Width <= 0 && cols > 0 {
+			state.Width = cols
+		}
+		if cfg.Height <= 0 && rows > 0 {
+			state.Height = rows
 		}
 	}
 	fitWidth()

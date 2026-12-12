@@ -170,3 +170,38 @@ func TestWorkListFilterAndLabeledEnter(t *testing.T) {
 		t.Fatal("next Esc goes back to typing")
 	}
 }
+
+// A frame always fits its window: the list scrolls with the selection in view, the bottom
+// row shortens, and a window too small says so.
+func TestFrameFitsTheWindow(t *testing.T) {
+	snap := DemoSnapshot(fixedTime())
+	for i := 0; i < 30; i++ {
+		snap.Fleet = append(snap.Fleet, FleetItem{ID: "WP-X" + strings.Repeat("x", i%3) + string(rune('A'+i)), Summary: "Task " + string(rune('A'+i)), State: "working"})
+	}
+	st := NewAppState(snap, NewPalette(ColorNone))
+	st.Width, st.Height = 80, 24
+	st.PromptMode = false
+	for i := 0; i < 25; i++ {
+		st, _ = Update(st, KeyEvent{Kind: KeyDown})
+	}
+	out := Render(st)
+	if n := strings.Count(out, "\n"); n > 24 {
+		t.Fatalf("frame is %d lines for a 24-line window:\n%s", n, out)
+	}
+	sel, _ := st.SelectedFleetItem()
+	if !strings.Contains(out, sel.Summary) || !strings.Contains(out, "more above") {
+		t.Fatalf("the selection stays in view, with what is above counted:\n%s", out)
+	}
+	if !strings.Contains(out, "? more") || !strings.Contains(out, "Enter details") {
+		t.Fatalf("the bottom row shortens but keeps Enter first:\n%s", out)
+	}
+	st.Width, st.Height = 60, 15
+	if out := Render(st); !strings.Contains(out, "at least 80 × 20") || !strings.Contains(out, "60 × 15") {
+		t.Fatalf("a small window gets the size card:\n%s", out)
+	}
+	st.Height = 0 // a one-shot print draws every line
+	st.Width = 120
+	if out := Render(st); strings.Contains(out, "more above") {
+		t.Fatal("no height limit means no scrolling")
+	}
+}

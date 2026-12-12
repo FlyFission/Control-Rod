@@ -269,6 +269,8 @@ Engineers live in the terminal; engineering managers, QA reviewers, and auditors
 
 ### 3.2 Symmetric 4-Level Navigation & Interaction Model
 
+> **Terminal amended 2026-12-12 by §3.8** (type-first room). Where this table and §3.8 differ for `controlrod`, §3.8 governs: SCRAM, `!`, Enter, the L1 strip height and L2 ordering.
+
 | ISA-101 Level | Purpose | Terminal (`controlrod tui`) | Web (`apps/web/`) | Shared Keyboard Controls |
 | --- | --- | --- | --- | --- |
 | **L1 — Site Overview** | 5-second plant health, rod position, 4 annunciator tiles, reserves, oversight health | Persistent machined top strip (5 lines) | Persistent Shell top bar + `InstrumentFrame` (`ShiftAnnunciator`, `RodGauge`, `UsageLimits`) | `1` focus L1; `w`/`s`/`i`/`!` jump to annunciator window |
@@ -427,10 +429,49 @@ Designed so a qualified reviewer verifies custody, deterministic checks, blind o
 
 ### 3.7 Terminal Architecture & Parity Verification
 
-- **Package location:** `daemon/internal/tui/` and `daemon/cmd/controlrod/tui.go` (outside `.github/CODEOWNERS` trust surfaces, so UI iteration does not require trust-surface sign-off).
+- **Package location:** `daemon/internal/tui/` (outside `.github/CODEOWNERS` trust surfaces, so UI iteration does not require trust-surface sign-off) and `daemon/cmd/controlrod/tui.go` (inside the protected `daemon/cmd/controlrod/` directory: changes there need the owner's signature).
 - **License discipline (`AGENTS.md` Rule 4):** Built with permissive-licensed Go dependencies only (for example, MIT-licensed Bubble Tea / Lip Gloss).
 - **Single source of truth:** `controlrod tui` consumes the exact same Control Plane REST + live event stream as `apps/web/` (30 s poll fallback + 10 s staleness check) and shares a local daemon Unix socket for hardware `ssh-sk` / `piv-cac` signing.
 - **Cross-surface parity test suite:** Shared deterministic JSON fixtures (`healthy`, `needs-you`, `busy-40`, `scram-org`, `scram-project`, `spillage`, `drill`, `stale`) drive both Web Playwright tests (`apps/web/e2e/visual-bar.spec.ts`) and Go TUI golden snapshot tests at `80x24`, `120x40`, and `NO_COLOR=1`, asserting identical rod states, annunciator counts, staleness strings, and CRGO 5-state rollups.
+
+### 3.8 Terminal Interaction Contract (amendment, 2026-12-12)
+
+The owner's first use of `controlrod` (Dec 12) was overwhelming, and leaving for a shell looked like the app had quit. This section settles focus, keys and session words for the terminal, agreed with an independent review (two rounds). The web keeps §3.2.
+
+**Focus.** The room has three focus states: *compose* (the task prompt, the initial focus), *navigate* (the work list or the current level), and *overlay* (help, the command menu, history, confirmations). Every footer is generated from the key table of the current focus, and names what Enter does.
+
+**Compose (initial focus).**
+- Printable characters, including `j k a r x o 1-4 ? ! S`, insert text. Bracketed paste inserts without sending.
+- `Enter` sends a non-empty draft. An empty Enter does nothing.
+- `Esc` or `Tab` moves to navigate and keeps the draft.
+- `Up`/`Down` with an empty draft and no history browsing in progress move into the work list. Once history browsing starts, they stay in history (through the empty draft) until an explicit focus change or cancel, and the original draft is restored on cancel.
+- A leading `/` opens the command menu: `/code`, `/shell`, `/quit`, `/help`, `/scram`. `//` types a literal leading slash.
+- `Ctrl+R` opens task history; choosing inserts text and never sends.
+- `F1` opens help. `Ctrl+C` cancels the active operation or clears the draft; it never quits on its own.
+
+**Navigate.**
+- `j`/`k` or arrows move; `1`-`4` select levels; `3` opens review of the selected work.
+- `Enter` in the work list: review when the work needs the owner, else resume its session when one exists, else details. The footer names which.
+- `/` filters the current list (`Esc` clears the filter first, then leaves).
+- `]`/`[` jump to the next/previous work needing the owner, with a message at the end of the list.
+- On L1, `w`, `s`, `i`, `!` focus WAITING ON YOU, STUCK, INPUT CHANGED and SCRAM. `!` only focuses; it never requests a trip.
+- `q` or `/quit` opens a summary naming what keeps running and what ends; `Enter` confirms, `Esc` cancels.
+
+**L3.** `a`/`r`/`x`/`o` start accept/return/reject/override; `Tab` switches evidence and diff; arrows and paging scroll the focused pane; `Ctrl+G` opens its full content; `Esc` leaves without deciding. No numbered decision shortcuts (they collide with level keys).
+
+**L4.** `j`/`k` move; `Enter` opens evidence; `v` verifies; `e` opens export choices; `Tab` changes section.
+
+**Emergency.** `S` opens the SCRAM confirmation in navigate focus. `F2` opens it from any room-owned screen, including compose. The confirmation starts on Cancel and needs a deliberate choice of scope. While a child session (shell or agent) has the terminal, keys belong to the child; reaching SCRAM from there waits on the session contract (below).
+
+**Child sessions (`/code`, `/shell`).** All input goes to the child except `Ctrl+]`, which returns to the room while the session keeps running. In the room, `Ctrl+]` `Ctrl+]` resumes the last session; inside a session `Ctrl+]` `]` sends one literal `Ctrl+]`. An unmatched prefix is resolved on the next key, also across keyboard-read boundaries; the escape key is configurable. The words are fixed: *back to the room* (session keeps running), *resume*, *end* (the session exits). `CONTROLROD_SESSION` marks a child as inside Control Rod, and `controlrod` refuses to nest within it.
+
+**L1 strip (amends §3.3 height).** When all is clear, L1 is one line with real values (project, freshness, work count, reserves with provider and window), dashes when unknown. It grows to show only the lit tiles. Stale, unknown, disconnected and active-trip states always stay explicit, even with no tile lit. The tiles are the canonical four: WAITING ON YOU, STUCK, INPUT CHANGED, SCRAM. Audit trips and lane/egress blocks count once in STUCK, with the cause on the row. Rod, SCRAM and oversight detail stay one key away in L1 focus. "First-out" is used only when the event record proves order; otherwise the line says "first observed".
+
+**L2 order (amends §3.4 attention-first).** Rows keep their place once shown, and new work (including work that needs the owner) is appended at the bottom. Selection follows the work's package ID across refreshes; folding never hides the selected row. Attention is found with the count, the row glyphs and `]`/`[`.
+
+**Freshness.** Each API source keeps its own last good reading and time. Past the refresh interval plus 10 s grace a source reads unknown; live work stays visible marked `NOT LIVE · as of HH:MM:SS`. Losing the sign-in drops kept readings. Reads never block keys, and collection continues while a child session has the terminal.
+
+**L3 pinning.** Opening review pins the package ID, revision and evidence digests, findings, checks and diff. Background refreshes never replace reviewed content. If the revision or evidence changes, the work disappears, or the reading loses freshness, the review stays visible, marked, with decisions disabled until an explicit reload.
 
 ---
 

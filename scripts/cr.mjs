@@ -676,21 +676,25 @@ async function startBackground({ open = false } = {}) {
   if (await alreadyRunning({ open })) return 0;
   // The checks print in full only when something the app needs is missing; the full list is in
   // `doctor`. The rows that bear on agent runs always print, so a missing sandbox is seen now and not
-  // when the first run is refused.
-  const said = [];
-  const print = console.log;
-  console.log = (...a) => said.push(a.join(" "));
-  let checked;
-  try {
-    checked = doctor();
-  } finally {
-    console.log = print;
+  // when the first run is refused. The installed app carries its own Node, server and run daemon and
+  // builds nothing, so it skips the source checks (Node, pnpm, Go, Python), as `start` in the
+  // foreground does: on a clean machine with only the installer, `controlrod` refused to start.
+  if (process.env.CONTROLROD_PACKAGED !== "1") {
+    const said = [];
+    const print = console.log;
+    console.log = (...a) => said.push(a.join(" "));
+    let checked;
+    try {
+      checked = doctor();
+    } finally {
+      console.log = print;
+    }
+    if (!checked.ok) {
+      console.log(said.join("\n"));
+      return 1;
+    }
+    console.log(checked.agentLines.join("\n"));
   }
-  if (!checked.ok) {
-    console.log(said.join("\n"));
-    return 1;
-  }
-  console.log(checked.agentLines.join("\n"));
   setup();
   if (!databaseOk()) return 1;
   freeDeadDatabaseMemory();
@@ -839,6 +843,12 @@ async function openCommand() {
  * your cards, a line for a new task, your shell one key away. Help is `controlrod help`.
  */
 async function sessionCommand() {
+  // A shell or agent opened from the control room carries CONTROLROD_SESSION: going back is one
+  // exit away, so a second control room is not stacked inside the first.
+  if (process.env.CONTROLROD_SESSION) {
+    console.log("You're already inside Control Rod. Type exit (or quit your agent) to go back to the control room.");
+    return 0;
+  }
   const running = await findRunning(home, port, root);
   if (running?.foreign) {
     console.error(`Port ${port} is in use by something else${running.command ? `: ${running.command}` : ""}.`);

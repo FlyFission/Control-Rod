@@ -7,6 +7,7 @@ Evidence status: **pass** locally (Linux, bubblewrap fence). Not yet run on macO
 | E-01 | pass | FR-01 to FR-05: command choice, recording, no shell, the real fence with no network (an unfenced control run of the same test reaches the host listener and fails; fenced, it passes), the daemon hook. Whole Go suite, and race on the runner and wire packages. | `evidence/go-tests.txt` |
 | E-02 | pass | FR-06 to FR-09 through the API with a real database: failed back to the author as a counted round and a dispute after round 3; not run never Ready to accept; passed reaches the checker; no record unchanged; a bad record refused. Whole API suite. The claim protocol pin was repinned for the new optional Run field, protocol 1 kept (see [plan](plan.md)). | `evidence/api-tests.txt` |
 | E-03 | pass | FR-10: the tests line; whole web suite and typecheck. | `evidence/web-tests.txt` |
+| E-04 | pass | Follow-up R-07/R-08, Linux bubblewrap, real fence, home folder denied: before, `npm` from mise in the home folder was "not run" and a Go module test "failed" (proxy.golang.org unreachable); after, npm (mise), `go test` (module cache in home), `cargo test --offline` (rustup and Cargo in home) and `uv run pytest` (uv in home) all pass. Unit tests for the folder choice (never a folder with a denied path or token file; Cargo's home never shown), mise shims, environment failures, no record without a command, reason length. Whole Go suite. | `evidence/toolchain-tests.txt` |
 
 ## Evidence custody and coupling
 

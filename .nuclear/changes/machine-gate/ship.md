@@ -3,7 +3,7 @@
 Release decision: **merge to main once the owner's sign-off is recorded below.**
 
 - **Decided:** build it (D1 in [basis](basis.md#owner-decisions), 2026-12-11T18:59:38Z, "Yes, build it"). The design follows that decision; merging is a separate yes.
-- **Not claimed:** independent review; a run on a real Mac with a real agent; that this repository's own `pnpm test` passes in the sandbox (on 2026-12-11 it did not, for turbo and initdb shared memory reasons, so cards in this repository will show "Tests failed" and go back to the author until that is fixed or the owner chooses a per-project command; risk R-03).
+- **Not claimed:** independent review; a run on a real Mac with a real agent; that this repository's own `pnpm test` passes in the sandbox on macOS. On Linux it does as of 2026-12-12 (after the Turborepo cache fix and the toolchain follow-up): all six turbo tasks, 1,851 API tests, in 2 min 44 s ([evidence](evidence/self-tests-in-fence.txt)). On 2026-12-11 it did not (turbo and initdb shared memory); risk R-03 stays open for macOS until a card run there shows it.
 
 ## Signature
 
@@ -17,6 +17,23 @@ Release decision: **merge to main once the owner's sign-off is recorded below.**
 | Later changes | `490a607` Turborepo gets a cache it can write in the test fence (every card is a worktree; without it this repository's tests never start); `be049a2` macOS loopback for card tests, on its own yes above; this Signature table |
 | Limit | Covers the pull request as it stands when asked |
 | Recorded by | The agent, from the owner's answer. No signature or initials are typed for the owner |
+
+### Follow-up sign-off (R-07, R-08)
+
+| Field | Entry |
+|---|---|
+| Decision | Merge the follow-up pull request (card tests see the toolchain; no tests means no record) |
+| Question | "Merge PR 481 (daemon/internal/runner/ and scripts/cr.mjs) once CI is green?" (decision card in the thread "Hunt bugs in today's rushed changes") |
+| Answer | Ben Huffer tapped "Yes, merge when green" |
+| Given | 2026-12-12T02:15:07Z |
+| Head when asked | `6d6f901` |
+| Later changes | this Signature row; a tightening from the automatic Codex review: only Go's and Cargo's own "could not fetch a dependency offline" messages count as not run, never general network errors a failing test may print; from the second Codex review: a folder inside any denied path other than the home folder itself stays hidden, and version-manager lookups run from the home folder (never the checkout) and never follow a program inside the checkout |
+| Limit | Covers PR 481 as it stands when asked; merged only on green CI |
+| Recorded by | The agent, from the owner's answer |
+
+### Follow-up: a check cannot repeat a not-run result
+
+Asking for a new check of a card whose tests did not run is refused with the reason and what helps (Send back, or accept with findings): the check reads the author run's record, so it could only give the same result. Merged under the owner's standing permission of 2026-12-12T03:47:33Z: "Im going to bed you have my full permission to get all of this done and merge permissions for the next 12 hours" (Ben Huffer, project chat), on green CI.
 
 Rollback: revert the merge. No migration: the record lives in the run body, and older daemons send none, which behaves as before.
 

@@ -83,6 +83,11 @@ esac
 say "Looking for the newest Control Rod for this machine..."
 list="$(fetch "$RELEASES" -)" || fail "GitHub could not be reached." "Check your internet connection and try again."
 urls="$(printf '%s' "$list" | grep -o '"browser_download_url": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')"
+# A release counts once its SHA256SUMS is up too: installers can appear a moment before it.
+urls="$(printf '%s\n' "$urls" | awk '
+  /\/SHA256SUMS$/ { d = $0; sub(/SHA256SUMS$/, "", d); ok[d] = 1; next }
+  { keep[NR] = $0 }
+  END { for (i = 1; i <= NR; i++) if (i in keep) { d = keep[i]; sub(/[^\/]*$/, "", d); if (d in ok) print keep[i] } }')"
 if [ -n "$WANT" ]; then
   url="$(printf '%s\n' "$urls" | grep "/download/$WANT/[^/]*$suffix\$" | head -n 1 || true)"
   [ -n "$url" ] || fail "release $WANT has no installer ending in $suffix." "Releases: https://github.com/$REPO/releases"
@@ -108,7 +113,9 @@ if [ "${CONTROLROD_CHECK:-}" = 1 ]; then
   say "Installed: ${installed:-none}. Newest: $version."
   exit 0
 fi
-if [ "$installed" = "$version" ] && controlrod --version >/dev/null 2>&1; then
+if [ "$os" = Darwin ]; then own="${CONTROLROD_BIN_DIR:-$HOME/.local/bin}/controlrod"; else own=/usr/bin/controlrod; fi
+if [ "$installed" = "$version" ] && grep -q "controlrod command, written by Control Rod's installer\|/opt/Control Rod" "$own" 2>/dev/null \
+  && "$own" --version >/dev/null 2>&1; then
   say "Control Rod $version is installed and up to date."
   exit 0
 fi
@@ -154,6 +161,15 @@ else
   mnt="$tmp/mnt"
   mkdir -p "$mnt"
   hdiutil attach -nobrowse -readonly -quiet -mountpoint "$mnt" "$tmp/$file" || fail "macOS could not open the .dmg."
+  # Copied next to the app first, so a full disk or a failed copy leaves the old app working.
+  new="$apps/.Control Rod.app.installing"
+  rm -rf "$new"
+  if ! ditto "$mnt/Control Rod.app" "$new"; then
+    rm -rf "$new"
+    hdiutil detach -quiet "$mnt" || true
+    fail "could not copy Control Rod.app to $apps (is the disk full?). The app you had is unchanged."
+  fi
+  hdiutil detach -quiet "$mnt" || true
   if [ -d "$app" ]; then
     say "Closing the running Control Rod to replace it..."
     command -v controlrod >/dev/null 2>&1 && controlrod stop >/dev/null 2>&1 || true
@@ -161,8 +177,7 @@ else
     sleep 2
     rm -rf "$app"
   fi
-  ditto "$mnt/Control Rod.app" "$app" || { hdiutil detach -quiet "$mnt" || true; fail "could not copy Control Rod.app to $apps."; }
-  hdiutil detach -quiet "$mnt" || true
+  mv "$new" "$app"
   xattr -dr com.apple.quarantine "$app" 2>/dev/null || true
 
   # The controlrod command: a small script that runs the app's own launcher, as the .deb's does.
@@ -223,6 +238,10 @@ say ""
 say "Control Rod $version is installed."
 say "$open_hint"
 if [ -n "${path_hint:-}" ]; then say "$path_hint"; fi
+first="$(command -v controlrod 2>/dev/null || true)"
+if [ -n "$first" ] && [ "$first" != "$cmd" ]; then
+  say "Note: $first comes first on your PATH, so typing controlrod runs that one. Remove it, or run $cmd."
+fi
 say "Next: sign in at least one coding agent (claude or codex). controlrod doctor checks this computer."
 }
 

@@ -7,6 +7,7 @@ Release decision: **owner said yes to merging PR #478 once CI is green (trust su
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
 | Merge PR #478 when CI is green (sole-maintainer sign-off on the trust surfaces above) | Decision card: "Merge the one-line installer (PR 478) once CI is green?" | "Yes, merge when green" | 2026-12-11 20:16 America/New_York (2026-12-12 01:16 UTC) | Ben's project thread, decision card | Recorded by the agent; not the maintainer's signature or initials |
+| Merge PR #482 (installer follow-up, `scripts/`) when CI is green (sole-maintainer sign-off) | Decision card: "Merge the installer fixes (PR 482) once CI is green?" | "Yes, merge when green" | 2026-12-11 21:15 America/New_York (2026-12-12 02:15 UTC) | Ben's project thread, decision card | Recorded by the agent; not the maintainer's signature or initials |
 
 ## Rollback and monitoring
 

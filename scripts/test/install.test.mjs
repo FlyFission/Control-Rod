@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { ownerOf } from "../lib/link.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -26,7 +26,8 @@ function fixture(releases) {
       lines.push(`${createHash("sha256").update(`installer ${tag} ${name}\n`).digest("hex")}  ${name}`);
     }
     if (sums) writeFileSync(join(at, "SHA256SUMS"), `${lines.join("\n")}\n`);
-    return { tag_name: tag, assets: files.map((name) => ({ name, browser_download_url: `file://${at}/${name}` })) };
+    const names = sums && files.length ? [...files, "SHA256SUMS"] : files;
+    return { tag_name: tag, assets: names.map((name) => ({ name, browser_download_url: `file://${at}/${name}` })) };
   });
   writeFileSync(join(dir, "releases.json"), JSON.stringify(list, null, 2));
   // A stand-in dpkg: an amd64 machine with nothing installed. apt-get is never reached in these tests.
@@ -40,7 +41,7 @@ function fixture(releases) {
 }
 
 function install(fx, env = {}) {
-  return spawnSync("sh", [SCRIPT], {
+  return spawnSync(process.env.INSTALL_TEST_SH ?? "sh", [SCRIPT], {
     encoding: "utf8",
     env: { PATH: `${fx.bin}:/usr/bin:/bin`, HOME: fx.dir, CONTROLROD_RELEASES_API: `file://${fx.dir}/releases.json`, ...env },
   });
@@ -82,11 +83,16 @@ test("refuses a download that does not match the release's SHA256SUMS", { skip: 
   assert.doesNotMatch(r.stderr, /apt-get must not run/);
 });
 
-test("refuses a release without SHA256SUMS", { skip: !linux }, () => {
-  const fx = fixture([{ tag: "v0.3.0", files: ["Control-Rod-0.3.0-amd64.deb"], sums: false }]);
-  const r = install(fx);
+test("passes over a release whose SHA256SUMS is not up yet", { skip: !linux }, () => {
+  const fx = fixture([
+    { tag: "v0.4.0", files: ["Control-Rod-0.4.0-amd64.deb"], sums: false },
+    { tag: "v0.3.0", files: ["Control-Rod-0.3.0-amd64.deb"] },
+  ]);
+  assert.match(install(fx, { CONTROLROD_CHECK: "1" }).stdout, /Newest: 0\.3\.0\./);
+  const only = fixture([{ tag: "v0.4.0", files: ["Control-Rod-0.4.0-amd64.deb"], sums: false }]);
+  const r = install(only);
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /has no SHA256SUMS file/);
+  assert.match(r.stderr, /no release has an installer ending in -amd64\.deb yet/);
 });
 
 test("the website serves the same installer the repository holds", () => {
@@ -135,6 +141,8 @@ test("Mac: installs the app and a controlrod command that runs the app's own lau
   install(fx, env);
   const zshrc = readFileSync(join(fx.dir, ".zshrc"), "utf8");
   assert.equal(zshrc.split('export PATH="$HOME/.local/bin:$PATH"').length - 1, 1);
+  assert.equal(existsSync(join(fx.dir, "Applications", ".Control Rod.app.installing")), false);
+  assert.equal(existsSync(join(fx.dir, "Applications", "Control Rod.app", "Contents", "MacOS", "Control Rod")), true);
   // `pnpm cr link` may later replace the installer's command.
   assert.equal(ownerOf(cmd), "ours");
 });

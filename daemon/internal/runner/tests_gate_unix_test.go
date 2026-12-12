@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,7 @@ func TestRunTestsInTheRealFenceHasNoNetwork(t *testing.T) {
 import (
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -80,14 +82,17 @@ func TestNoNetwork(t *testing.T) {
 	}
 }
 
+// Only the folders that lead to a toolchain shown again (Go's own module cache) may appear.
 func TestNoHome(t *testing.T) {
-	if _, err := os.ReadDir(%q); err == nil {
-		if ents, _ := os.ReadDir(%q); len(ents) > 0 {
-			t.Fatal("read the home folder")
+	if ents, err := os.ReadDir(%q); err == nil {
+		for _, e := range ents {
+			if !strings.Contains(%q, "|"+e.Name()+"|") {
+				t.Fatal("read the home folder: " + e.Name())
+			}
 		}
 	}
 }
-`, ln.Addr().String(), home, home),
+`, ln.Addr().String(), home, shownTop(home)),
 	})
 	for _, k := range []string{"GOCACHE", "GOPATH", "GOMODCACHE", "GOFLAGS"} {
 		t.Setenv(k, "")
@@ -134,4 +139,59 @@ func TestTestFenceGivesTurborepoItsOwnCache(t *testing.T) {
 	if got == "" || !within(got, home) {
 		t.Fatalf("TURBO_CACHE_DIR = %q, want a folder in the fence's home %q", got, home)
 	}
+}
+
+// A tool installed in the home folder (the usual place for nvm, mise, rustup or uv) runs in the
+// real fence, and the rest of the home folder stays hidden.
+func TestRunTestsInTheRealFenceFindsToolsInTheHomeFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	secret := filepath.Join(home, ".ssh", "id")
+	if err := os.MkdirAll(filepath.Dir(secret), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secret, []byte("key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(home, ".volta", "tools", "node", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// "npm test" reads the secret: the fence must hide it while still running npm.
+	script := "#!/bin/sh\nif cat " + secret + " 2>/dev/null; then echo READ-SECRET; exit 3; fi\necho tests-ran\n"
+	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ws := jsCheckout(t)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	f, err := newTestFence(ws, &SandboxPolicy{DeniedRead: []string{"~"}}, SandboxPaths{Home: home, Workspace: ws})
+	if err != nil {
+		t.Skipf("no command fence on this host: %v", err)
+	}
+	defer f.Close()
+	if probe, err := f.Command([]string{"/usr/bin/true"}, ws); err != nil {
+		t.Skip(err)
+	} else if _, err := runFenced(context.Background(), probe, nil); err != nil {
+		t.Skipf("the command fence does not start on this host: %v", err)
+	}
+	got := RunTests(context.Background(), ws, f, nil, time.Minute, time.Now)
+	if got.Outcome != TestsPassed || !strings.Contains(got.OutputTail, "tests-ran") {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// shownTop is "|a|b|": the names directly in home of the Go toolchain folders the fence shows again.
+func shownTop(home string) string {
+	out := "|"
+	for _, k := range []string{"GOROOT", "GOMODCACHE"} {
+		v, err := exec.Command("go", "env", k).Output()
+		if err != nil {
+			continue
+		}
+		p := strings.TrimSpace(string(v))
+		if rel, err := filepath.Rel(home, p); err == nil && !strings.HasPrefix(rel, "..") {
+			out += strings.Split(rel, string(filepath.Separator))[0] + "|"
+		}
+	}
+	return out
 }

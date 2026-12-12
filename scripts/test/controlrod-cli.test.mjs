@@ -724,3 +724,21 @@ test("verify and receipt name the command they were run as", () => {
   const r = spawnSync(process.execPath, [cr, "receipt"], { encoding: "utf8", env });
   assert.match(r.stderr, /Usage: controlrod receipt/);
 });
+
+// ---------- the installed app ----------
+
+test("the installed app starts in the background without the source toolchain (no pnpm, Go)", () => {
+  const home = tmp("home");
+  const bin = tmp("bin");
+  symlinkSync(process.execPath, join(bin, "node"));
+  const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin`, CONTROLROD_HOME: join(home, "cr"), CONTROLROD_PORT: "7397" };
+  const run = (extra) =>
+    spawnSync(process.execPath, [join(repoRoot, "scripts", "cr.mjs"), "start", "--background"], { encoding: "utf8", env: { ...env, ...extra }, timeout: 60000 });
+  // A checkout with no pnpm or Go is told what is missing...
+  if (!spawnSync("which", ["pnpm"], { env }).status) return; // pnpm in /usr/bin: nothing to show here
+  const source = run({});
+  assert.match(source.stdout + source.stderr, /MISSING  pnpm/);
+  // ...the installed app, which carries its own runtime, is not.
+  const installed = run({ CONTROLROD_PACKAGED: "1" });
+  assert.doesNotMatch(installed.stdout + installed.stderr, /MISSING  (pnpm|go)/);
+});

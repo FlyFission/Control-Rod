@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -80,11 +81,15 @@ func TestTUICLI(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// The room reads its sources in parallel, so guard the first header seen.
+		var authMu sync.Mutex
 		var gotAuth string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			authMu.Lock()
 			if gotAuth == "" {
 				gotAuth = r.Header.Get("Authorization")
 			}
+			authMu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			switch r.URL.Path {
 			case "/office/figures":

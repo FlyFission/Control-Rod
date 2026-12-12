@@ -52,7 +52,8 @@ func NewLiveFetcher(baseURL, token string, staleAfter time.Duration) func(contex
 			return unavailableSnapshot(now, "API base URL not configured")
 		}
 		kept.Merge(ReadAll(ctx, hc, base, token, now))
-		return BuildSnapshot(base, kept, now, staleAfter)
+		// Judge freshness when the reads come back, not when they started.
+		return BuildSnapshot(base, kept, time.Now().UTC(), staleAfter)
 	}
 }
 
@@ -108,7 +109,7 @@ type Readings struct {
 // Merge folds a new set of reads into the kept ones, source by source. Losing the sign-in
 // drops everything kept: privileged readings are not shown to a signed-out terminal.
 func (r *Readings) Merge(n Readings) {
-	if errors.Is(n.Figures.Err, errSignedOut) && errors.Is(n.Packages.Err, errSignedOut) {
+	if lostSignIn(n.Figures.Err, n.Packages.Err) {
 		*r = n
 		return
 	}
@@ -119,6 +120,13 @@ func (r *Readings) Merge(n Readings) {
 	r.Matrix.merge(n.Matrix)
 	r.Oversight.merge(n.Oversight)
 	r.Scrams.merge(n.Scrams)
+}
+
+// lostSignIn: the card list refused the token, or the figures refused it while the card
+// list did not answer (it may just be slow). Figures refused alongside a good card list is
+// an older control plane that does not let the terminal read figures, not a sign-out.
+func lostSignIn(figuresErr, packagesErr error) bool {
+	return errors.Is(packagesErr, errSignedOut) || (errors.Is(figuresErr, errSignedOut) && packagesErr != nil)
 }
 
 // ReadAll runs the seven reads side by side: the slowest one, not their sum, bounds a refresh.
@@ -158,9 +166,11 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 	figuresRaw, packagesRaw := r.Figures.Val, r.Packages.Val
 	usageRaw, limitsRaw := r.Usage.Val, r.Limits.Val
 	matrixRaw, oversightRaw, scramsRaw := r.Matrix.Val, r.Oversight.Val, r.Scrams.Val
-	// Live work keeps showing past its freshness; everything else turns unknown.
+	// Live work keeps showing past its freshness (marked NOT LIVE); everything else, the
+	// work's evidence included, turns unknown.
 	errFigures := r.Figures.effectiveErr(now, 0)
 	errPackages := r.Packages.effectiveErr(now, 0)
+	errEvidence := r.Packages.effectiveErr(now, staleAfter)
 	errUsage := r.Usage.effectiveErr(now, staleAfter)
 	errLimits := r.Limits.effectiveErr(now, staleAfter)
 	errMatrix := r.Matrix.effectiveErr(now, staleAfter)
@@ -174,7 +184,7 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 	}
 
 	// Running, but nobody is signed in yet (a new install): say so, and how, rather than "offline".
-	if errors.Is(errPackages, errSignedOut) && errors.Is(errFigures, errSignedOut) {
+	if lostSignIn(r.Figures.Err, r.Packages.Err) {
 		snap := unavailableSnapshot(now, "not signed in")
 		snap.SiteName = "not signed in"
 		snap.SignedOut = true
@@ -195,7 +205,7 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 
 	// Build package lookup to enrich figures with repo/branch/mode/audit details.
 	pkgByID := make(map[string]apiPackage, len(packagesRaw))
-	if errPackages == nil {
+	if errEvidence == nil {
 		for _, pkg := range packagesRaw {
 			if pkg.ID != "" {
 				pkgByID[pkg.ID] = pkg
@@ -243,6 +253,9 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 				snap.Stale = true
 			}
 		}
+		if staleAfter > 0 && now.Sub(r.Figures.At) > staleAfter {
+			snap.Stale, snap.AsOf = true, r.Figures.At
+		}
 		snap.Annunciator.NeedsYou = AnnunciatorTile{
 			Label: "NEEDS YOU",
 			Count: figuresRaw.NeedsMe,
@@ -253,8 +266,8 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 		inputChanged := 0
 		// A tile is known only when every live card has its reading (Law 2).
 		// A counted trip is still shown: a real alarm is never hidden.
-		auditKnown := errPackages == nil
-		egressKnown := errPackages == nil
+		auditKnown := errEvidence == nil
+		egressKnown := errEvidence == nil
 
 		for _, f := range figuresRaw.Figures {
 			id := f.PackageID
@@ -267,8 +280,9 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 			needsYou := f.State == "needs" || f.Place == "your-office"
 			// Unknown is never zero (Law 2): an age that cannot be read shows as unknown.
 			age := time.Duration(-1)
+			// Measured at the reading, so a kept reading's age does not keep counting.
 			if since, err := time.Parse(time.RFC3339, f.Since); err == nil {
-				age = max(0, now.Sub(since))
+				age = max(0, r.Figures.At.Sub(since))
 			}
 
 			auditStatus := inferAuditStatus(f, pkg)
@@ -339,6 +353,9 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 		snap.Annunciator.InputChanged = inputChanged
 	} else if errPackages == nil {
 		// /office/figures failed, but /packages succeeded — show partial fleet and keep unknown lamps honest.
+		if errEvidence != nil {
+			snap.Stale, snap.AsOf = true, r.Packages.At
+		}
 		for _, pkg := range packagesRaw {
 			// The fleet is live work: accepted and closed cards are done (as /office/figures leaves them out).
 			if seenPkg[pkg.ID] || pkg.Status == "accepted" || pkg.Status == "closed" {
@@ -902,10 +919,27 @@ func KeepLastGood(prev, next PlantSnapshot) PlantSnapshot {
 	if !next.Unavailable || next.SignedOut || prev.Unavailable || prev.Loading || prev.SampleData {
 		return next
 	}
-	kept := prev
-	kept.Stale = true
+	kept := expireInstruments(prev)
 	kept.ErrorDetail = next.ErrorDetail
 	return kept
+}
+
+// expireInstruments marks a kept snapshot not live: the work stays listed, but every
+// instrument reads unknown (an active SCRAM stays shown: a real alarm is never hidden).
+func expireInstruments(s PlantSnapshot) PlantSnapshot {
+	s.Stale = true
+	a := &s.Annunciator
+	a.NeedsYou.Known, a.AuditTrip.Known, a.LaneEgress.Known = false, false, false
+	if !s.ScramActive {
+		a.Scram.Known = false
+	}
+	reserves := make([]ReserveMeter, len(s.Reserves))
+	for i, m := range s.Reserves {
+		reserves[i] = ReserveMeter{Provider: m.Provider, Status: "not reported"}
+	}
+	s.Reserves = reserves
+	s.Oversight = OversightHealth{Status: "UNAVAILABLE"}
+	return s
 }
 
 // MarkStale flags a reading older than the refresh interval plus grace as not live,
@@ -915,7 +949,7 @@ func MarkStale(snap PlantSnapshot, now time.Time, refresh time.Duration) PlantSn
 		return snap
 	}
 	if now.Sub(snap.AsOf) > refresh+10*time.Second {
-		snap.Stale = true
+		return expireInstruments(snap)
 	}
 	return snap
 }

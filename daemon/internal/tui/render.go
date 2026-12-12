@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -197,6 +198,11 @@ func formatFreshnessTag(snap PlantSnapshot, p Palette) string {
 	}
 	if snap.Drill {
 		return p.Drill(fmt.Sprintf("[ %s DRILL %s · as of %s UTC ]", GlyphDrill, GlyphDrill, ts))
+	}
+	a := snap.Annunciator
+	if !a.NeedsYou.Known && !a.AuditTrip.Known && !a.LaneEgress.Known && !a.Scram.Known {
+		// The work list is live, but no instrument could be read: say so, never plain LIVE.
+		return p.Dim(fmt.Sprintf("[ WORK LIVE · READINGS NOT REPORTED · as of %s UTC ]", ts))
 	}
 	return p.Slate(fmt.Sprintf("[ LIVE · as of %s UTC ]", ts))
 }
@@ -601,7 +607,14 @@ func renderL2Fleet(state AppState, w int) string {
 		}
 	}
 
-	headerTitle := fmt.Sprintf("[ L2 · QUIET FLEET (%d ACTIVE · %d NEEDS YOU · %d TRIP) ]", workingCount, needsCount, tripCount)
+	needsTxt, tripTxt := strconv.Itoa(needsCount), strconv.Itoa(tripCount)
+	if !snap.Annunciator.NeedsYou.Known && needsCount == 0 {
+		needsTxt = "—" // not read: unknown, never 0
+	}
+	if !snap.Annunciator.AuditTrip.Known && tripCount == 0 {
+		tripTxt = "—"
+	}
+	headerTitle := fmt.Sprintf("[ L2 · QUIET FLEET (%d ACTIVE · %s NEEDS YOU · %s TRIP) ]", workingCount, needsTxt, tripTxt)
 	if snap.Unavailable {
 		headerTitle = fmt.Sprintf("[ L2 · QUIET FLEET (%s UNAVAILABLE) ]", GlyphUnknown)
 	}
@@ -791,7 +804,7 @@ func renderL3Decision(state AppState, w int) string {
 	case "gone":
 		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldAmber(GlyphNeedsYou+" This work left the list since you opened it. Deciding is held; Esc goes back."), inner))
 	case "not live":
-		lines = append(lines, frameRow("│", p.Linework, " "+p.Dim(GlyphUnknown+" Readings are not live: this is the work as you opened it."), inner))
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Dim(GlyphUnknown+" Readings stopped being live: this is the work as you opened it. Deciding is held until u reloads it."), inner))
 	}
 
 	// Custody & Audit Manifest Header

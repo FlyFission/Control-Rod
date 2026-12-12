@@ -284,6 +284,7 @@ const (
 	KeyF2
 	KeyCtrl  // Ctrl with the letter in Rune (Ctrl+A is Rune 'a')
 	KeyPaste // a bracketed paste, its text in Text
+	KeyAlt   // Alt/Option with the key in Rune (0x7f for Alt+Backspace)
 )
 
 // KeyEvent is a normalized terminal key press.
@@ -345,6 +346,7 @@ type AppState struct {
 	PromptRepoName string // name of the repository PromptRepo is in (what `c` opens)
 	QuitLabel      string
 	ScramConfirm   bool
+	Unsent         []string // tasks that failed to send while another draft was in the prompt
 	TraceModal     bool
 	StatusToast    string
 	Width          int
@@ -382,8 +384,8 @@ type PinnedReview struct {
 // Pinned reports whether a review is open.
 func (r PinnedReview) Pinned() bool { return r.Item.ID != "" }
 
-// Blocked reports whether deciding is held until the review is reloaded.
-func (r PinnedReview) Blocked() bool { return r.Condition == "changed" || r.Condition == "gone" }
+// Blocked reports whether deciding is held until the review is reloaded from a live reading.
+func (r PinnedReview) Blocked() bool { return r.Condition != "" }
 
 // ApplySnapshot takes a new reading without moving the person: rows keep their order,
 // the cursor stays on the same work, and an open review stays pinned (marked if the work
@@ -432,11 +434,19 @@ func ApplySnapshot(state AppState, snap PlantSnapshot) AppState {
 		state.SelectedID = order[0]
 	}
 
+	if snap.SignedOut && state.Review.Pinned() {
+		// Losing the sign-in drops the reviewed evidence too.
+		state.Review = PinnedReview{}
+		if state.Level == Level3Decision {
+			state.Level = Level2Fleet
+		}
+		state.StatusToast = "Signed out: the review was closed"
+	}
 	if state.Review.Pinned() {
 		live, ok := findItem(snap.Fleet, state.Review.Item.ID)
 		switch {
 		case state.Review.Blocked():
-			// Stays held until the person reloads it.
+			// Stays held until the person reloads it from a live reading.
 		case snap.Unavailable || snap.Stale:
 			state.Review.Condition = "not live"
 		case !ok:
@@ -756,8 +766,12 @@ func updateDecisionLevel(state AppState, key KeyEvent) (AppState, Action) {
 	}
 	item, ok := state.Review.Item, state.Review.Pinned()
 	if key.Kind == KeyRune && (key.Rune == 'a' || key.Rune == 'r') && state.Review.Blocked() {
-		state.StatusToast = "This work " + map[string]string{"changed": "changed", "gone": "left the list"}[state.Review.Condition] +
-			" since you opened it. Press u to reload the review before deciding"
+		why := map[string]string{
+			"changed":  "This work changed since you opened it",
+			"gone":     "This work left the list since you opened it",
+			"not live": "The readings stopped being live while you reviewed",
+		}[state.Review.Condition]
+		state.StatusToast = why + ". Press u to reload the review before deciding"
 		return state, Action{Kind: ActionNone}
 	}
 	switch {
@@ -770,6 +784,10 @@ func updateDecisionLevel(state AppState, key KeyEvent) (AppState, Action) {
 		state.Review = PinnedReview{}
 		return state, Action{Kind: ActionNone}
 	case key.Kind == KeyRune && key.Rune == 'u':
+		if state.Snapshot.Unavailable || state.Snapshot.Stale {
+			state.StatusToast = "The readings are not live yet; reload once they are"
+			return state, Action{Kind: ActionNone}
+		}
 		live, found := findItem(state.Snapshot.Fleet, state.Review.Item.ID)
 		if !found {
 			state.StatusToast = "This work is no longer in the list; press Esc to go back"
@@ -846,8 +864,40 @@ func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
 		r := append(append(append([]rune{}, runes[:cur]...), ins...), runes[cur:]...)
 		set(r, cur+len(ins))
 	}
+	wordLeft := func() int {
+		i := cur
+		for i > 0 && runes[i-1] == ' ' {
+			i--
+		}
+		for i > 0 && runes[i-1] != ' ' {
+			i--
+		}
+		return i
+	}
+	wordRight := func() int {
+		i := cur
+		for i < len(runes) && runes[i] == ' ' {
+			i++
+		}
+		for i < len(runes) && runes[i] != ' ' {
+			i++
+		}
+		return i
+	}
 	switch key.Kind {
-	case KeyEsc:
+	case KeyAlt:
+		switch key.Rune {
+		case 'b':
+			set(runes, wordLeft())
+		case 'f':
+			set(runes, wordRight())
+		case 'd':
+			set(append(append([]rune{}, runes[:cur]...), runes[wordRight():]...), cur)
+		case 0x7f:
+			i := wordLeft()
+			set(append(append([]rune{}, runes[:i]...), runes[cur:]...), i)
+		}
+	case KeyEsc, KeyTab:
 		state.PromptMode = false
 		if strings.TrimSpace(state.PromptBuffer) != "" {
 			state.StatusToast = "Draft kept: press / to go back to it"
@@ -865,6 +915,13 @@ func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
 		}
 		state.PromptMode = false
 		set(nil, 0)
+		if len(state.Unsent) > 0 {
+			// A task that failed to send earlier comes back now that the prompt is free.
+			next := state.Unsent[0]
+			state.Unsent = state.Unsent[1:]
+			state.PromptMode = true
+			set([]rune(next), len([]rune(next)))
+		}
 		repo := state.PromptRepo
 		if repo == "" {
 			if item, ok := state.SelectedFleetItem(); ok {
@@ -903,13 +960,7 @@ func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
 		case 'k': // delete to the end
 			set(append([]rune{}, runes[:cur]...), cur)
 		case 'w': // delete the word before the cursor
-			i := cur
-			for i > 0 && runes[i-1] == ' ' {
-				i--
-			}
-			for i > 0 && runes[i-1] != ' ' {
-				i--
-			}
+			i := wordLeft()
 			set(append(append([]rune{}, runes[:i]...), runes[cur:]...), i)
 		case 'd':
 			if cur < len(runes) {

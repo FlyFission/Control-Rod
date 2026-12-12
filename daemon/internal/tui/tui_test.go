@@ -1263,3 +1263,114 @@ func TestReviewStaysPinned(t *testing.T) {
 		t.Fatal("a digest that was unknown when opened cannot prove a change")
 	}
 }
+
+// Codex round 1 on Stage A: evidence and sign-in honesty.
+func TestExpiredEvidenceAndLostSignIn(t *testing.T) {
+	t0 := fixedTime()
+	base := func(at time.Time) Readings {
+		var r Readings
+		r.Figures = reading[apiFiguresResponse]{At: at, Val: apiFiguresResponse{
+			GeneratedAt: at.Format(time.RFC3339),
+			Figures:     []apiFigure{{ID: "P-1", Title: "Fix the login typo", State: "working", Since: t0.Add(-time.Minute).Format(time.RFC3339)}},
+		}}
+		r.Packages = reading[[]apiPackage]{At: at, Val: []apiPackage{{ID: "P-1", Title: "Fix the login typo", Status: "in-work", BlindVerdict: "PASS"}}}
+		r.Scrams = reading[apiScramsResponse]{At: at}
+		return r
+	}
+	// Fresh figures never freshen expired card evidence.
+	kept := base(t0)
+	later := t0.Add(time.Minute)
+	kept.Figures = base(later).Figures
+	snap := BuildSnapshot("http://127.0.0.1:7300", kept, later, 20*time.Second)
+	if len(snap.Fleet) != 1 || snap.Fleet[0].BlindVerdict != "" || snap.Annunciator.AuditTrip.Known {
+		t.Fatalf("expired evidence must read unknown, got %+v / %+v", snap.Fleet, snap.Annunciator.AuditTrip)
+	}
+	// A kept reading's age is the age when it was read, not a clock that keeps running.
+	old := BuildSnapshot("http://127.0.0.1:7300", base(t0), t0.Add(5*time.Minute), 0)
+	if old.Fleet[0].Age != time.Minute {
+		t.Fatalf("age must be measured at the reading, got %v", old.Fleet[0].Age)
+	}
+
+	// The card list refusing the token is a lost sign-in even while the figures are slow.
+	var r Readings
+	r.Merge(base(t0))
+	n := Readings{}
+	n.Figures.Err, n.Packages.Err = errors.New("timeout"), errSignedOut
+	r.Merge(n)
+	if s := BuildSnapshot("http://127.0.0.1:7300", r, t0, 20*time.Second); !s.SignedOut || len(s.Fleet) != 0 {
+		t.Fatalf("lost sign-in must drop kept readings, got signedOut=%v fleet=%d", s.SignedOut, len(s.Fleet))
+	}
+	// Figures refused next to a good card list is an older control plane, not a sign-out.
+	r = Readings{}
+	r.Merge(base(t0))
+	n = base(t0)
+	n.Figures = reading[apiFiguresResponse]{Err: errSignedOut}
+	r.Merge(n)
+	if s := BuildSnapshot("http://127.0.0.1:7300", r, t0, 20*time.Second); s.SignedOut {
+		t.Fatal("figures refused with a good card list is not a sign-out")
+	}
+}
+
+// A review whose readings stop being live stays held until it is reloaded from a live reading;
+// a sign-out closes it.
+func TestReviewHeldWhenNotLiveAndClosedOnSignOut(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.PromptMode = false
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: '3'})
+	if !st.Review.Pinned() {
+		t.Fatal("review should be open")
+	}
+	stale := st.Snapshot
+	stale.Stale = true
+	st = ApplySnapshot(st, stale)
+	if _, act := Update(st, KeyEvent{Kind: KeyRune, Rune: 'a'}); act.Kind != ActionNone {
+		t.Fatalf("a not-live review must not decide, got %v", act.Kind)
+	}
+	fresh := stale
+	fresh.Stale = false
+	st = ApplySnapshot(st, fresh)
+	if st.Review.Condition != "not live" {
+		t.Fatalf("recovery must not silently clear the hold, got %q", st.Review.Condition)
+	}
+	st = ApplySnapshot(st, stale)
+	if st2, _ := Update(st, KeyEvent{Kind: KeyRune, Rune: 'u'}); st2.Review.Condition == "" {
+		t.Fatal("u must not reload from a reading that is not live")
+	}
+	st = ApplySnapshot(st, fresh)
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'u'})
+	if st.Review.Condition != "" {
+		t.Fatalf("u from a live reading reloads, got %q", st.Review.Condition)
+	}
+	st = ApplySnapshot(st, PlantSnapshot{Unavailable: true, SignedOut: true})
+	if st.Review.Pinned() || st.Level == Level3Decision {
+		t.Fatal("signing out must close the review and its evidence")
+	}
+}
+
+// When a reading goes past its time on the room's own clock, every instrument reads unknown
+// and counts it cannot know show a dash.
+func TestStaleInstrumentsReadUnknown(t *testing.T) {
+	snap := DemoSnapshot(fixedTime())
+	snap.SampleData = false
+	snap.ScramActive = false
+	s := MarkStale(snap, fixedTime().Add(5*time.Minute), 10*time.Second)
+	if !s.Stale || s.Annunciator.NeedsYou.Known || s.Annunciator.Scram.Known || s.Oversight.Known {
+		t.Fatalf("instruments past their time must read unknown: %+v", s.Annunciator)
+	}
+	for _, m := range s.Reserves {
+		if m.Window5h != nil || m.Status != "not reported" {
+			t.Fatalf("reserve past its time must read not reported: %+v", m)
+		}
+	}
+	st := NewAppState(s, NewPalette(ColorNone))
+	out := Render(st)
+	if strings.Contains(out, " 0 NEEDS YOU") || !strings.Contains(out, "NOT LIVE") {
+		t.Fatalf("unknown counts must not read 0:\n%s", out)
+	}
+	// All instruments unknown while the work list is fresh: never plain LIVE.
+	s2 := snap
+	s2.Annunciator = Annunciator{}
+	if tag := formatFreshnessTag(s2, NewPalette(ColorNone)); !strings.Contains(tag, "READINGS NOT REPORTED") {
+		t.Fatalf("got %q", tag)
+	}
+}

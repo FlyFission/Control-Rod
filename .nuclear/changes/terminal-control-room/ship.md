@@ -1,11 +1,12 @@
 # Ship: The terminal control room reads true and opens a coding session
 
-Release decision: **pending the owner's yes.**
+Release decision: **merge on green, after the Mac run and Codex check (owner's yes, 2026-12-12).**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
+| Merge PR 483 with its trust surfaces `services/api/src/auth.ts`, `scripts/cr.mjs` and `daemon/cmd/controlrod/governance_cmd_test.go` | "Merge PR 483 once green and checked on your Mac, including its three protected files?" (option text: "PR 483 merges after the Mac run and Codex check, with services/api/src/auth.ts, scripts/cr.mjs and daemon/cmd/controlrod/governance_cmd_test.go.") | "Yes, merge PR 483 on green" | 2026-12-12 03:48 UTC | Owner's decision card in the project thread (tapped in the app) | Recorded by the agent |
 
 - Rollback: revert; the CLI token loses the six reads and the view goes back to the card list.
 - Monitoring: the owner's next `controlrod` after `controlrod update`.

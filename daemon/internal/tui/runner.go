@@ -143,6 +143,14 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		return err
 	}
 
+	// Runs after the terminal is restored (registered before the restores, so it runs last).
+	var afterRestore func()
+	defer func() {
+		if afterRestore != nil {
+			afterRestore()
+		}
+	}()
+
 	// Interactive TTY setup: put terminal into raw single-key mode and always restore on exit.
 	if inTTY {
 		restore, err := enableRawTTY(inFile)
@@ -246,16 +254,29 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	dispatchCh := make(chan dispatchDone, 1)
 	sending := 0
 	// finishSending waits for a task still being sent, so quitting never drops one silently.
-	finishSending := func() {
+	// It runs after the terminal is back to normal and prints what did not go.
+	afterRestore = func() {
+		unsent := append([]string(nil), state.Unsent...)
+		if draft := strings.TrimSpace(state.PromptBuffer); draft != "" {
+			unsent = append([]string{draft}, unsent...)
+		}
 		for ; sending > 0; sending-- {
 			select {
-			case <-dispatchCh:
+			case d := <-dispatchCh:
+				if d.err != nil {
+					unsent = append(unsent, d.text)
+				} else {
+					_, _ = fmt.Fprintf(out, "Sent: %s (%s)\n", d.text, d.res.CardID)
+				}
 			case <-time.After(2 * DefaultClientTimeout):
-				return
+				_, _ = io.WriteString(out, "A task was still being sent when the room closed; check the board in the app.\n")
+				sending = 0
 			}
 		}
+		for _, text := range unsent {
+			_, _ = fmt.Fprintf(out, "Not sent: %s\n", text)
+		}
 	}
-	defer finishSending()
 
 	winch := make(chan os.Signal, 1)
 	notifyResize(winch)
@@ -371,6 +392,9 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			for _, later := range evs[i+1:] {
 				rest = append(rest, later.Raw...)
 			}
+			if ev.Kind == KeyNone {
+				continue // bytes that mean nothing here (kept in rest for a hand-off)
+			}
 			unread, handedOff = rest, false
 			quit, err := apply(ev)
 			consumed := handedOff
@@ -414,7 +438,9 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 					state.PromptCursor = len([]rune(d.text))
 					state.StatusToast = "The task could not be sent (" + d.err.Error() + "). Your text is back in the prompt: press / then Enter to try again"
 				} else {
-					state.StatusToast = "The task could not be sent (" + d.err.Error() + "): " + d.text
+					// Kept, not just shown: it returns to the prompt after the draft there is sent.
+					state.Unsent = append(state.Unsent, d.text)
+					state.StatusToast = "The task could not be sent (" + d.err.Error() + "). It comes back to the prompt after this draft"
 				}
 			} else {
 				state.StatusToast = fmt.Sprintf("Started %s (project %s)", d.res.CardID, d.res.ProjectID)

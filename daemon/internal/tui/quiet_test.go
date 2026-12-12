@@ -22,8 +22,8 @@ func TestQuietTopLine(t *testing.T) {
 	if !strings.Contains(top, "WAITING ON YOU 2") || !strings.Contains(top, "STUCK 1 (audit trip") || strings.Contains(top, "INPUT CHANGED 0") {
 		t.Fatalf("only lit tiles show, with the cause on STUCK:\n%s", top)
 	}
-	if !strings.Contains(top, "first observed:") || strings.Contains(top, "first-out") {
-		t.Fatalf("the line says first observed, never first-out:\n%s", top)
+	if strings.Contains(top, "first observed") || strings.Contains(top, "first-out") {
+		t.Fatalf("no alarm order is claimed from a reading that cannot prove it:\n%s", top)
 	}
 	// Nothing lit but unread: said plainly, never a silent all clear.
 	s := nominalSnapshot()
@@ -56,4 +56,40 @@ func TestL1TileFocus(t *testing.T) {
 func selSummary(st AppState) string {
 	it, _ := st.SelectedFleetItem()
 	return it.Summary
+}
+
+// SCRAM is never pushed off the edge: it comes first and every line fits the width.
+func TestNarrowTopLineKeepsScram(t *testing.T) {
+	s := DemoSnapshot(fixedTime())
+	s.ScramActive, s.ScramScope = true, "organization"
+	for i := range s.Fleet {
+		s.Fleet[i].AuditStatus, s.Fleet[i].FirewallHeld, s.Fleet[i].EgressSummary = "TRIP", true, "BLOCKED"
+	}
+	st := NewAppState(s, NewPalette(ColorNone))
+	st.Width = 80
+	top := strings.SplitN(Render(st), "┌", 2)[0]
+	if !strings.Contains(top, "SCRAM IN FORCE") || !strings.Contains(top, "reserves") {
+		t.Fatalf("SCRAM and reserves stay in view:\n%s", top)
+	}
+	for _, l := range strings.Split(top, "\n") {
+		if VisibleWidth(l) > 80 {
+			t.Fatalf("line wider than the window: %q", l)
+		}
+	}
+}
+
+// A drill is a drill, and rows kept from an expired reading do not make STUCK known.
+func TestDrillAndStaleStuck(t *testing.T) {
+	s := DemoSnapshot(fixedTime())
+	s.Drill = true
+	s.Annunciator.Scram.Count, s.Annunciator.Scram.Known = 1, true
+	if CanonicalTiles(s)[QuietScram].Lit {
+		t.Fatal("a drill never lights SCRAM IN FORCE")
+	}
+	s = DemoSnapshot(fixedTime())
+	s.Stale = true
+	s.Annunciator.AuditTrip.Known, s.Annunciator.LaneEgress.Known = false, false
+	if tl := CanonicalTiles(s)[QuietStuck]; tl.Known || tl.Lit {
+		t.Fatalf("expired STUCK reads unknown, got %+v", tl)
+	}
 }

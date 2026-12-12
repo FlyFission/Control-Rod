@@ -205,3 +205,103 @@ func TestFrameFitsTheWindow(t *testing.T) {
 		t.Fatal("no height limit means no scrolling")
 	}
 }
+
+// A recalled or restored task that starts with a slash sends the task again; it never
+// runs as a command.
+func TestRecalledSlashTaskStaysATask(t *testing.T) {
+	st := composeState()
+	st.History = []string{"/shell is broken"}
+	st, _ = Update(st, KeyEvent{Kind: KeyCtrl, Rune: 'r'})
+	st, _ = Update(st, KeyEvent{Kind: KeyEnter})
+	if st.PromptBuffer != "//shell is broken" {
+		t.Fatalf("recall keeps it a task, got %q", st.PromptBuffer)
+	}
+	st, act := Update(st, KeyEvent{Kind: KeyEnter})
+	if act.Kind != ActionDispatchPrompt || act.PromptText != "/shell is broken" {
+		t.Fatalf("Enter resends the task, got %v %q", act.Kind, act.PromptText)
+	}
+	st = ApplyDispatch(composeState(), "/shell", DispatchResult{}, errors.New("down"))
+	if st.PromptBuffer != "//shell" {
+		t.Fatalf("a failed send comes back as a task, got %q", st.PromptBuffer)
+	}
+}
+
+// F2 reaches SCRAM over any other box, and the history box scrolls with the choice.
+func TestF2OverBoxesAndHistoryScroll(t *testing.T) {
+	for name, open := range map[string]func(AppState) AppState{
+		"quit":    func(s AppState) AppState { s.QuitConfirm = true; return s },
+		"help":    func(s AppState) AppState { s.Help = true; return s },
+		"history": func(s AppState) AppState { s, _ = Update(s, KeyEvent{Kind: KeyCtrl, Rune: 'r'}); return s },
+	} {
+		st, _ := Update(open(composeState()), KeyEvent{Kind: KeyF2})
+		if !st.ScramConfirm || st.ScramChoice != 0 || st.QuitConfirm || st.Help || st.Hist.Open {
+			t.Fatalf("%s: F2 opens SCRAM on Cancel", name)
+		}
+	}
+	st := composeState()
+	for i := 0; i < 12; i++ {
+		st.History = AddHistory(st.History, "task "+string(rune('a'+i)))
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyCtrl, Rune: 'r'})
+	for i := 0; i < 10; i++ {
+		st, _ = Update(st, KeyEvent{Kind: KeyDown})
+	}
+	if out := Render(st); !strings.Contains(out, "▸ task b") {
+		t.Fatalf("the chosen task is on screen:\n%s", out)
+	}
+}
+
+// A box always stays in view, however tall what is behind it; a window too small takes
+// no keys but q.
+func TestBoxesStayInViewAndSmallWindowsWait(t *testing.T) {
+	st := composeState()
+	st.Width, st.Height = 100, 20
+	st.PromptMode = false
+	st, _ = Update(st, KeyEvent{Kind: KeyEnter}) // a review, taller than 20 lines
+	st.QuitConfirm = true
+	out := Render(st)
+	if !strings.Contains(out, "QUIT THE CONTROL ROOM?") || strings.Count(out, "\n") > 20 {
+		t.Fatalf("the quit box stays in view within 20 lines:\n%s", out)
+	}
+	st = composeState()
+	st.Width, st.Height = 70, 20
+	st, act := Update(st, KeyEvent{Kind: KeyF2})
+	st, act2 := Update(st, KeyEvent{Kind: KeyRune, Rune: 'x'})
+	if st.ScramConfirm || st.PromptBuffer != "" || act.Kind != ActionNone || act2.Kind != ActionNone {
+		t.Fatal("a window too small takes no keys")
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'q'})
+	if _, act = Update(st, KeyEvent{Kind: KeyEnter}); act.Kind != ActionQuit {
+		t.Fatal("q then Enter quits from the size card")
+	}
+}
+
+// Esc clears a filter, then a second Esc goes back to typing.
+func TestEscLeavesTheFilterThenTheList(t *testing.T) {
+	st := composeState()
+	st, _ = Update(st, KeyEvent{Kind: KeyEsc})
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: '/'})
+	st = typeKeys(st, runes("webhook")...)
+	st, _ = Update(st, KeyEvent{Kind: KeyEsc})
+	if st.Filter != "" || st.PromptMode {
+		t.Fatal("first Esc clears the filter")
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyEsc})
+	if !st.PromptMode {
+		t.Fatal("second Esc goes back to typing")
+	}
+}
+
+// The history file is private, written fresh each time.
+func TestHistoryFileIsPrivate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "task-history")
+	saveHistory(path, []string{"secret task"})
+	fi, err := os.Stat(path)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("want 0600, got %v %v", fi, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".task-history-*")); len(left) != 0 {
+		t.Fatalf("no temp files left: %v", left)
+	}
+}

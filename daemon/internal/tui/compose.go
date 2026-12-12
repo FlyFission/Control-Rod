@@ -102,14 +102,23 @@ func AddHistory(hist []string, text string) []string {
 }
 
 // ApplyDispatch takes the answer to a task you sent.
+// DraftOf turns a sent task back into prompt text that sends the same task: a task that
+// starts with a slash gets its second slash back, so Enter never runs it as a command.
+func DraftOf(task string) string {
+	if strings.HasPrefix(task, "/") {
+		return "/" + task
+	}
+	return task
+}
+
 func ApplyDispatch(state AppState, text string, res DispatchResult, err error) AppState {
 	if err != nil {
 		state.Receipt = Receipt{Text: text, Stage: "failed", Err: err.Error()}
 		// Never lose what was typed: it goes back in the prompt, or, when a new draft is
 		// there, it comes back after that draft is sent.
 		if strings.TrimSpace(state.PromptBuffer) == "" {
-			state.PromptBuffer = text
-			state.PromptCursor = len([]rune(text))
+			state.PromptBuffer = DraftOf(text)
+			state.PromptCursor = len([]rune(state.PromptBuffer))
 		} else {
 			state.Unsent = append(state.Unsent, text)
 			state.Receipt.Err += "; it comes back to the prompt after this draft"
@@ -257,9 +266,16 @@ func saveHistory(path string, hist []string) {
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(path), 0o700)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(strings.Join(hist, "\n")+"\n"), 0o600); err != nil {
+	// A fresh private file each time (CreateTemp makes it 0600 and never reuses or follows
+	// an existing name), then renamed over the history.
+	f, err := os.CreateTemp(filepath.Dir(path), ".task-history-*")
+	if err != nil {
 		return
 	}
-	_ = os.Rename(tmp, path)
+	tmp := f.Name()
+	_, werr := f.WriteString(strings.Join(hist, "\n") + "\n")
+	cerr := f.Close()
+	if werr != nil || cerr != nil || os.Rename(tmp, path) != nil {
+		_ = os.Remove(tmp)
+	}
 }

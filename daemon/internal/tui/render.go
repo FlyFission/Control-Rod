@@ -21,11 +21,17 @@ const (
 // A frame fits the window: Height (0 = no limit) bounds the lines, the work list scrolls
 // to keep the selection in view, and a window too small to draw honestly gets a card that
 // says so instead of clipped instruments.
+// tooSmall: the window cannot hold the room, so the size card shows and keys wait.
+func tooSmall(state AppState) bool {
+	return (state.Width > 0 && state.Width < minRenderWidth) || (state.Height > 0 && state.Height < minRenderHeight)
+}
+
 func Render(state AppState) string {
-	if (state.Width > 0 && state.Width < minRenderWidth) || (state.Height > 0 && state.Height < minRenderHeight) {
+	if tooSmall(state) {
 		return renderTooSmall(state)
 	}
-	frame := renderFrame(state)
+	body, box := renderFrameParts(state)
+	frame := joinFrame(body, box)
 	if state.Height <= 0 {
 		return frame
 	}
@@ -34,15 +40,25 @@ func Render(state AppState) string {
 		if state.Level == Level2Fleet {
 			rows, _ := state.VisibleRows()
 			state.rowBudget = max(1, len(rows)-over)
-			frame = renderFrame(state)
+			body, box = renderFrameParts(state)
+			frame = joinFrame(body, box)
 			n = strings.Count(frame, "\n")
 		}
-		if n > state.Height {
-			// Still too tall (a level without its own scrolling yet): keep the top, say so.
-			lines := strings.Split(strings.TrimSuffix(frame, "\n"), "\n")
-			lines = append(lines[:state.Height-1], state.Palette.Muted(" … more below: make the window taller"))
-			frame = strings.Join(lines, "\n") + "\n"
+	}
+	if n > state.Height {
+		// Still too tall. A box (SCRAM, quit, help, history, a toast) always stays in view:
+		// what is behind it gives way, and says so.
+		boxLines := splitLines(box)
+		if len(boxLines) > state.Height-1 {
+			boxLines = append(boxLines[:state.Height-2], state.Palette.Muted(" … more in this box: make the window taller"))
 		}
+		keep := max(0, state.Height-len(boxLines)-1)
+		bodyLines := splitLines(body)
+		if keep < len(bodyLines) {
+			bodyLines = bodyLines[:keep]
+		}
+		bodyLines = append(bodyLines, state.Palette.Muted(" … more below: make the window taller"))
+		frame = strings.Join(append(bodyLines, boxLines...), "\n") + "\n"
 	}
 	return frame
 }
@@ -54,8 +70,13 @@ func renderTooSmall(state AppState) string {
 		"Control Rod needs a window of at least " + strconv.Itoa(minRenderWidth) + " × " + strconv.Itoa(minRenderHeight) + ".",
 		"This one is " + strconv.Itoa(state.Width) + " × " + strconv.Itoa(state.Height) + ". Make it bigger to see the room.",
 	}
-	if state.QuitConfirm {
+	switch {
+	case state.QuitConfirm:
 		msg = append(msg, "Quit? Enter quits · Esc stays")
+	case state.ScramConfirm:
+		msg = append(msg, "The SCRAM box is open: make the window bigger to answer it. Keys wait until then.")
+	default:
+		msg = append(msg, "Keys wait until it fits. q quits.")
 	}
 	var b strings.Builder
 	for _, m := range msg {
@@ -65,6 +86,27 @@ func renderTooSmall(state AppState) string {
 }
 
 func renderFrame(state AppState) string {
+	body, box := renderFrameParts(state)
+	return joinFrame(body, box)
+}
+
+func joinFrame(body, box string) string {
+	if box == "" {
+		return body + "\n"
+	}
+	return body + "\n" + box + "\n"
+}
+
+func splitLines(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
+}
+
+// renderFrameParts is the level (body) and anything drawn over it (box): an open overlay
+// and the toast.
+func renderFrameParts(state AppState) (string, string) {
 	w := state.Width
 	if w < minRenderWidth {
 		w = minRenderWidth
@@ -90,21 +132,21 @@ func renderFrame(state AppState) string {
 		sections = append(sections, renderL2Fleet(state, w))
 	}
 
+	var box []string
 	switch {
 	case state.ScramConfirm:
-		sections = append(sections, renderScramConfirm(state, w))
+		box = append(box, renderScramConfirm(state, w))
 	case state.QuitConfirm:
-		sections = append(sections, renderQuitConfirm(state, w))
+		box = append(box, renderQuitConfirm(state, w))
 	case state.Help:
-		sections = append(sections, renderHelp(state, w))
+		box = append(box, renderHelp(state, w))
 	case state.Hist.Open:
-		sections = append(sections, renderHistory(state, w))
+		box = append(box, renderHistory(state, w))
 	}
 	if strings.TrimSpace(state.StatusToast) != "" {
-		sections = append(sections, renderToast(state, w))
+		box = append(box, renderToast(state, w))
 	}
-
-	return strings.Join(sections, "\n") + "\n"
+	return strings.Join(sections, "\n"), strings.Join(box, "\n")
 }
 
 // ---------------------------------------------------------------------------
@@ -248,7 +290,7 @@ func renderL1Detail(state AppState, w int) string {
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
 	lines = append(lines, frameRow("│", p.Linework, " "+renderOversightLine(snap, p), inner))
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(fitKeys([]string{"w s i ! focus a tile", "Enter go to its work", "2 work list", "Tab type a task", "S SCRAM", "q " + strings.ToLower(quitLabel(state)), "? keys"}, inner-2)), inner))
+	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(fitKeys([]string{"w s i ! focus a tile", "Enter go to its work", "2 work list", "Tab type a task", "S SCRAM", "q " + strings.ToLower(quitLabel(state)), "? keys"}, inner-2, "? more")), inner))
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
 
 	return strings.Join(lines, "\n")
@@ -1247,7 +1289,7 @@ func formatCRGOControlBadge(ctrl GovernanceControl, unavailable bool, p Palette)
 func renderScramConfirm(state AppState, w int) string {
 	p := state.Palette
 	inner := w - 2
-	cancel, scram := "[ Cancel ]", "[ SCRAM: drop all rods ]"
+	cancel, scram := "[ Cancel ]", "[ Open SCRAM in the app ]"
 	if state.ScramChoice == 1 {
 		scram = p.BoldRed("▸" + scram)
 		cancel = p.Muted(" " + cancel)
@@ -1257,7 +1299,8 @@ func renderScramConfirm(state AppState, w int) string {
 	}
 	lines := []string{
 		buildTopBorder("╔", "╗", "═", "[ "+GlyphTrip+" CONFIRM EMERGENCY SCRAM ]", "[Esc] Cancel", w, p.BoldRed, p.BoldRed),
-		frameRow("║", p.BoldRed, " "+p.BoldRed("Dropping control rods halts active agent runs and quarantines uncommitted worktrees."), inner),
+		frameRow("║", p.BoldRed, " "+p.BoldRed("SCRAM halts active agent runs and quarantines uncommitted worktrees."), inner),
+		frameRow("║", p.BoldRed, " "+p.Slate("You pull it in the app, where you choose its scope: this project or the whole organization."), inner),
 		frameRow("║", p.BoldRed, " "+cancel+"   "+scram, inner),
 		frameRow("║", p.BoldRed, " "+p.Muted("← → choose · Enter does the chosen one · Esc cancels"), inner),
 		p.BoldRed("╚" + strings.Repeat("═", inner) + "╝"),
@@ -1297,16 +1340,23 @@ func renderHistory(state AppState, w int) string {
 	if len(matches) == 0 {
 		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("Nothing matches"), inner))
 	}
-	for i, m := range matches {
-		if i >= 8 {
-			lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(fmt.Sprintf("%d more: type to narrow", len(matches)-8)), inner))
-			break
-		}
+	// Eight at a time, scrolled so the chosen one is always on screen.
+	sel := clampIndex(state.Hist.Index, len(matches))
+	from := max(0, sel-7)
+	to := min(len(matches), from+8)
+	if from > 0 {
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(fmt.Sprintf("↑ %d newer", from)), inner))
+	}
+	for i := from; i < to; i++ {
+		m := matches[i]
 		mark, style := "  ", p.Slate
-		if i == clampIndex(state.Hist.Index, len(matches)) {
+		if i == sel {
 			mark, style = "▸ ", p.BoldSlate
 		}
 		lines = append(lines, frameRow("│", p.Linework, " "+mark+style(TruncatePlain(m, inner-4)), inner))
+	}
+	if to < len(matches) {
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(fmt.Sprintf("↓ %d older: type to narrow", len(matches)-to)), inner))
 	}
 	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("↑↓ choose · Enter puts it in the prompt (it does not send) · Esc goes back"), inner))
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
@@ -1315,8 +1365,7 @@ func renderHistory(state AppState, w int) string {
 
 func renderToast(state AppState, w int) string {
 	p := state.Palette
-	inner := w - 2
-	return p.Linework("│") + " " + PadRight(p.Screen(TruncatePlain(state.StatusToast, inner-2)), inner-1) + p.Linework("│")
+	return " " + p.Screen(TruncatePlain(state.StatusToast, w-2))
 }
 
 func buildTopBorder(tl, tr, hz, leftPlain, rightStyled string, w int, borderStyle, titleStyle func(string) string) string {
@@ -1435,11 +1484,20 @@ func filterTag(state AppState) string {
 	p := state.Palette
 	switch {
 	case state.FilterMode:
-		return p.Cyan("[ filter › ") + p.BoldSlate(state.Filter) + p.Cyan("▏]")
+		return p.Cyan("[ filter › ") + p.BoldSlate(lastRunes(state.Filter, 40)) + p.Cyan("▏]")
 	case state.Filter != "":
-		return p.Cyan("[ filter: " + state.Filter + " · Esc clears ]")
+		return p.Cyan("[ filter: " + TruncatePlain(state.Filter, 40) + " · Esc clears ]")
 	}
 	return ""
+}
+
+// lastRunes keeps the end of s (where you are typing), marked when cut.
+func lastRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return "…" + string(r[len(r)-n+1:])
 }
 
 // composeLines draws the bottom of the work list: the / menu while a command is typed,
@@ -1474,7 +1532,11 @@ func composeLines(state AppState, inner int) []string {
 	default:
 		out = append(out, " "+p.Muted("› Tab to type a task for "+repoLabel))
 	}
-	out = append(out, " "+p.Muted(fitKeys(footerKeys(state), inner-2)))
+	more := "? more"
+	if state.PromptMode || state.FilterMode {
+		more = "F1 more" // ? is a letter while typing
+	}
+	out = append(out, " "+p.Muted(fitKeys(footerKeys(state), inner-2, more)))
 	return out
 }
 
@@ -1489,6 +1551,14 @@ func enterLabel(state AppState) string {
 // footerKeys is the one row that says what works right now, most important first.
 func footerKeys(state AppState) []string {
 	switch {
+	case state.ScramConfirm:
+		return []string{"← → choose", "Enter does the chosen one", "Esc cancels"}
+	case state.QuitConfirm:
+		return []string{"Enter quits", "Esc stays"}
+	case state.Help:
+		return []string{"Esc closes the keys"}
+	case state.Hist.Open:
+		return []string{"↑↓ choose", "Enter puts it in the prompt", "Esc back to your draft"}
 	case state.FilterMode:
 		return []string{"type to filter", "Enter keep", "Esc clear"}
 	case state.PromptMode && IsCommandDraft(state.PromptBuffer):
@@ -1501,13 +1571,13 @@ func footerKeys(state AppState) []string {
 }
 
 // fitKeys joins as many keys as fit in width, ending with "? more" when some are left out.
-func fitKeys(keys []string, width int) string {
+func fitKeys(keys []string, width int, more string) string {
 	all := strings.Join(keys, " · ")
 	if VisibleWidth(all) <= width {
 		return all
 	}
 	for n := len(keys) - 1; n > 0; n-- {
-		s := strings.Join(keys[:n], " · ") + " · ? more"
+		s := strings.Join(keys[:n], " · ") + " · " + more
 		if VisibleWidth(s) <= width {
 			return s
 		}

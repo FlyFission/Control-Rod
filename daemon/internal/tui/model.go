@@ -659,6 +659,29 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 	if key.Kind == KeyNone {
 		return state, none
 	}
+	// A window too small to draw the room takes no keys but q, so nothing acts unseen.
+	if tooSmall(state) {
+		switch {
+		case state.QuitConfirm && key.Kind == KeyEnter:
+			state.QuitConfirm = false
+			return state, Action{Kind: ActionQuit}
+		case state.QuitConfirm && (key.Kind == KeyEsc || key.Kind == KeyCtrlC):
+			state.QuitConfirm = false
+		case !state.ScramConfirm && key.Kind == KeyRune && (key.Rune == 'q' || key.Rune == 'Q'):
+			state.QuitConfirm = true
+		}
+		return state, none
+	}
+	// F2 reaches SCRAM from every room screen, over any other box (spec §3.8).
+	if key.Kind == KeyF2 && !state.ScramConfirm {
+		if state.Hist.Open {
+			state.PromptBuffer = state.Hist.Draft
+			state.PromptCursor = len([]rune(state.PromptBuffer))
+			state.Hist = HistoryView{}
+		}
+		state.QuitConfirm, state.Help = false, false
+		return openScramConfirm(state), none
+	}
 	// Overlays take every key until they close, so nothing behind them acts by accident.
 	switch {
 	case state.ScramConfirm:
@@ -684,8 +707,6 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 	}
 
 	switch key.Kind {
-	case KeyF2: // SCRAM from any room screen, typing included
-		return openScramConfirm(state), none
 	case KeyF1:
 		state.Help = true
 		return state, none
@@ -799,7 +820,7 @@ func updateScramConfirm(state AppState, key KeyEvent) (AppState, Action) {
 			return state, Action{Kind: ActionNone}
 		}
 		state.ScramChoice = 0
-		state.StatusToast = "SCRAM requested — awaiting control-plane confirmation"
+		state.StatusToast = "Opening SCRAM in the app, where you choose its scope…"
 		return state, Action{Kind: ActionTriggerScram, Reason: "operator-tui-scram"}
 	}
 	return state, Action{Kind: ActionNone}
@@ -814,19 +835,22 @@ func updateHistory(state AppState, key KeyEvent) (AppState, Action) {
 		state.PromptBuffer = state.Hist.Draft
 		state.PromptCursor = len([]rune(state.PromptBuffer))
 		state.Hist = HistoryView{}
-	case KeyUp, KeyCtrl:
-		if key.Kind == KeyCtrl && key.Rune != 'r' && key.Rune != 'p' {
-			if key.Rune == 'n' {
-				state.Hist.Index = max(0, state.Hist.Index-1)
-			}
-			break
-		}
-		state.Hist.Index = min(state.Hist.Index+1, max(0, len(matches)-1))
+	// The list shows newest at the top: Down (and Ctrl+R, Ctrl+N) moves to older tasks,
+	// Up (and Ctrl+P) back to newer ones, as drawn.
 	case KeyDown:
+		state.Hist.Index = min(state.Hist.Index+1, max(0, len(matches)-1))
+	case KeyUp:
 		state.Hist.Index = max(0, state.Hist.Index-1)
+	case KeyCtrl:
+		switch key.Rune {
+		case 'r', 'n':
+			state.Hist.Index = min(state.Hist.Index+1, max(0, len(matches)-1))
+		case 'p':
+			state.Hist.Index = max(0, state.Hist.Index-1)
+		}
 	case KeyEnter:
 		if len(matches) > 0 {
-			state.PromptBuffer = matches[clampIndex(state.Hist.Index, len(matches))]
+			state.PromptBuffer = DraftOf(matches[clampIndex(state.Hist.Index, len(matches))])
 			state.PromptCursor = len([]rune(state.PromptBuffer))
 		} else {
 			state.PromptBuffer = state.Hist.Draft
@@ -1136,7 +1160,7 @@ func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
 		set(nil, 0)
 		if len(state.Unsent) > 0 {
 			// A task that failed to send earlier comes back now that the prompt is free.
-			next := state.Unsent[0]
+			next := DraftOf(state.Unsent[0])
 			state.Unsent = state.Unsent[1:]
 			set([]rune(next), len([]rune(next)))
 		}

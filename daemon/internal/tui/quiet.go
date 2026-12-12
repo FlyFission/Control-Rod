@@ -68,7 +68,8 @@ func CanonicalTiles(snap PlantSnapshot) [4]Tile {
 			}
 		}
 	}
-	t[QuietStuck].Known = (a.AuditTrip.Known && a.LaneEgress.Known) || t[QuietStuck].Count > 0
+	// Rows kept from an expired reading do not make a count known again.
+	t[QuietStuck].Known = (a.AuditTrip.Known && a.LaneEgress.Known) || (t[QuietStuck].Count > 0 && !snap.Stale)
 	if snap.Unavailable {
 		for i := range t {
 			t[i].Known, t[i].Count = false, 0
@@ -77,6 +78,10 @@ func CanonicalTiles(snap PlantSnapshot) [4]Tile {
 	}
 	for i := range t {
 		t[i].Lit = t[i].Known && t[i].Count > 0
+	}
+	if snap.Drill {
+		// A drill is shown as a drill (in the freshness tag), never as a trip in force.
+		t[QuietScram].Lit = false
 	}
 	if snap.ScramActive && !snap.Drill && !snap.Unavailable {
 		t[QuietScram].Lit, t[QuietScram].Known = true, true
@@ -107,13 +112,30 @@ func renderQuietStrip(state AppState, w int) string {
 			}
 		}
 		parts = append(parts, p.Slate(fmt.Sprintf("%d running", running)))
-		parts = append(parts, quietReserves(snap, p))
 	}
-	lines := []string{" " + strings.Join(parts, p.Muted(" · "))}
+	// Line 1 holds the core reading; the reserves join it when they fit, or take their own line.
+	head := " " + strings.Join(parts, p.Muted(" · "))
+	var lines []string
+	if !snap.Unavailable {
+		res, short := quietReserves(snap, p, false), quietReserves(snap, p, true)
+		switch {
+		case VisibleWidth(head)+3+VisibleWidth(res) <= w:
+			lines = []string{head + p.Muted(" · ") + res}
+		case VisibleWidth(head)+3+VisibleWidth(short) <= w:
+			lines = []string{head + p.Muted(" · ") + short}
+		default:
+			lines = []string{head, " " + p.Muted("reserves: ") + res}
+		}
+	} else {
+		lines = []string{head}
+	}
 
-	// Only lit tiles, then anything that could not be read: never a silent all-clear.
-	var lit, unknown []string
-	for i, t := range tiles {
+	// Only lit tiles, SCRAM first, then anything that could not be read: never a silent
+	// all-clear, and never an alarm pushed off the edge (each lit tile keeps its whole name).
+	var lit []string
+	var unknown []string
+	for _, i := range []int{QuietScram, QuietWaiting, QuietStuck, QuietChanged} {
+		t := tiles[i]
 		switch {
 		case t.Lit:
 			style := p.BoldAmber
@@ -139,28 +161,41 @@ func renderQuietStrip(state AppState, w int) string {
 			if state.Level == Level1Overview && state.L1Focus == i+1 {
 				label = "[" + label + "]"
 			}
-			lit = append(lit, style(label))
+			lit = append(lit, style(TruncatePlain(label, w-2)))
 		case !t.Known && !snap.Loading:
 			unknown = append(unknown, strings.ToLower(t.Name))
 		}
 	}
-	if len(lit) > 0 || len(unknown) > 0 {
-		row := strings.Join(lit, "   ")
-		if len(unknown) > 0 {
-			if row != "" {
-				row += "   "
-			}
-			row += p.Dim(GlyphUnknown + " not reported: " + strings.Join(unknown, ", "))
-		}
-		lines = append(lines, " "+row)
+	items := lit
+	if len(unknown) > 0 {
+		items = append(items, p.Dim(TruncatePlain(GlyphUnknown+" not reported: "+strings.Join(unknown, ", "), w-2)))
 	}
-	if first := firstObserved(snap, tiles); first != "" {
-		lines = append(lines, " "+p.Muted(first))
-	}
+	lines = append(lines, packLine(items, w, "   ")...)
 	for i := range lines {
 		lines[i] = clipStyled(lines[i], w)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// packLine lays styled items left to right, starting a new line rather than clipping one.
+func packLine(items []string, w int, sep string) []string {
+	var out []string
+	cur := ""
+	for _, it := range items {
+		switch {
+		case cur == "":
+			cur = " " + it
+		case VisibleWidth(cur)+len(sep)+VisibleWidth(it) <= w:
+			cur += sep + it
+		default:
+			out = append(out, cur)
+			cur = " " + it
+		}
+	}
+	if cur != "" {
+		out = append(out, cur)
+	}
+	return out
 }
 
 func quietFreshness(snap PlantSnapshot, tiles [4]Tile, p Palette) string {
@@ -189,46 +224,27 @@ func quietFreshness(snap PlantSnapshot, tiles [4]Tile, p Palette) string {
 }
 
 // quietReserves: each provider's 5-hour use, or a dash when not reported.
-func quietReserves(snap PlantSnapshot, p Palette) string {
+func quietReserves(snap PlantSnapshot, p Palette, short bool) string {
 	if len(snap.Reserves) == 0 {
 		return p.Muted("reserves —")
+	}
+	of5h := " of 5h"
+	if short {
+		of5h = ""
 	}
 	var out []string
 	for _, r := range snap.Reserves {
 		switch {
 		case r.Window5h != nil && *r.Window5h >= 80:
-			out = append(out, p.Slate(fmt.Sprintf("%s %s %.0f%% of 5h", r.Provider, GlyphNear, *r.Window5h)))
+			out = append(out, p.Slate(fmt.Sprintf("%s %s %.0f%%%s", r.Provider, GlyphNear, *r.Window5h, of5h)))
 		case r.Window5h != nil:
-			out = append(out, p.Slate(fmt.Sprintf("%s %.0f%% of 5h", r.Provider, *r.Window5h)))
+			out = append(out, p.Slate(fmt.Sprintf("%s %.0f%%%s", r.Provider, *r.Window5h, of5h)))
 		default:
 			out = append(out, p.Muted(r.Provider+" —"))
 		}
 	}
+	if short {
+		return p.Muted("5h: ") + strings.Join(out, p.Muted(", "))
+	}
 	return strings.Join(out, p.Muted(", "))
-}
-
-// firstObserved names the oldest stuck work in this reading. It says "first observed",
-// not first-out: the event record does not prove the order (spec §3.8).
-func firstObserved(snap PlantSnapshot, tiles [4]Tile) string {
-	if !tiles[QuietStuck].Lit {
-		return ""
-	}
-	var first FleetItem
-	found := false
-	for _, it := range snap.Fleet {
-		if len(stuckCauses(it)) == 0 {
-			continue
-		}
-		if !found || it.Age > first.Age {
-			first, found = it, true
-		}
-	}
-	if !found {
-		return ""
-	}
-	age := ""
-	if first.Age >= 0 {
-		age = ", stuck " + formatAge(first.Age)
-	}
-	return "first observed: " + TruncatePlain(fallbackText(first.Summary, first.ID), 60) + " (" + strings.Join(stuckCauses(first), ", ") + age + ")"
 }

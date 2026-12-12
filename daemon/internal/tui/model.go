@@ -337,8 +337,10 @@ type AppState struct {
 	Order          []string // the order rows were first shown in; newcomers are appended
 	Review         PinnedReview
 	L4FamilyIndex  int
-	L1Focus        int // 0 none, else 1+ the focused tile (WAITING ON YOU, STUCK, INPUT CHANGED, SCRAM)
-	L3FocusDiff    bool
+	L1Focus        int    // 0 none, else 1+ the focused tile (WAITING ON YOU, STUCK, INPUT CHANGED, SCRAM)
+	L3Pane         string // the decision card's open detail: "", "diff", "evidence" or "trace"
+	L3Scroll       int    // first line shown in that detail
+	l3Measure      bool   // render the decision card without its detail body, to measure it
 	ShowAllHealthy bool
 	PromptMode     bool
 	PromptBuffer   string
@@ -356,7 +358,6 @@ type AppState struct {
 	Receipt        Receipt
 	History        []string // tasks sent, oldest first
 	Hist           HistoryView
-	TraceModal     bool
 	StatusToast    string
 	Width          int
 	Height         int
@@ -538,7 +539,7 @@ func openReview(state AppState) (AppState, bool) {
 	}
 	state.ReviewOpenedAt = state.Now
 	state.Level = Level3Decision
-	state.TraceModal = false
+	state.L3Pane, state.L3Scroll = "", 0
 	return state, true
 }
 
@@ -740,11 +741,11 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 			return state, none
 		case '1':
 			state.Level = Level1Overview
-			state.TraceModal = false
+			state.L3Pane, state.L3Scroll = "", 0
 			return state, none
 		case '2':
 			state.Level = Level2Fleet
-			state.TraceModal = false
+			state.L3Pane, state.L3Scroll = "", 0
 			return state, none
 		case '3':
 			if st, ok := openReview(state); ok {
@@ -755,7 +756,7 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 			return state, none
 		case '4':
 			state.Level = Level4Governance
-			state.TraceModal = false
+			state.L3Pane, state.L3Scroll = "", 0
 			return state, none
 		case 'S':
 			return openScramConfirm(state), none
@@ -1016,8 +1017,8 @@ func updateDecisionLevel(state AppState, key KeyEvent) (AppState, Action) {
 	}
 	switch {
 	case key.Kind == KeyEsc:
-		if state.TraceModal {
-			state.TraceModal = false
+		if state.L3Pane != "" {
+			state.L3Pane, state.L3Scroll = "", 0
 			return state, Action{Kind: ActionNone}
 		}
 		state.Level = Level2Fleet
@@ -1037,27 +1038,61 @@ func updateDecisionLevel(state AppState, key KeyEvent) (AppState, Action) {
 		state.ReviewOpenedAt = state.Now
 		state.StatusToast = "Review reloaded"
 		return state, Action{Kind: ActionNone}
-	case key.Kind == KeyTab:
-		state.L3FocusDiff = !state.L3FocusDiff
+	case key.Kind == KeyRune && (key.Rune == 'd' || key.Rune == 'e' || key.Rune == 't' || key.Rune == 'l'):
+		pane := map[rune]string{'d': "diff", 'e': "evidence", 't': "trace", 'l': "trace"}[key.Rune]
+		if state.L3Pane == pane {
+			state.L3Pane = ""
+		} else {
+			state.L3Pane = pane
+		}
+		state.L3Scroll = 0
+		if pane == "trace" && ok && state.L3Pane == "trace" {
+			return state, Action{Kind: ActionShowTrace, PackageID: item.ID}
+		}
 		return state, Action{Kind: ActionNone}
+	case key.Kind == KeyTab || key.Kind == KeyBackTab:
+		order := []string{"", "diff", "evidence", "trace"}
+		i := 0
+		for j, o := range order {
+			if o == state.L3Pane {
+				i = j
+			}
+		}
+		step := 1
+		if key.Kind == KeyBackTab {
+			step = len(order) - 1
+		}
+		state.L3Pane, state.L3Scroll = order[(i+step)%len(order)], 0
+		return state, Action{Kind: ActionNone}
+	case state.L3Pane != "" && (key.Kind == KeyDown || (key.Kind == KeyRune && key.Rune == 'j')):
+		state.L3Scroll = min(state.L3Scroll+1, l3MaxScroll(state, item))
+	case state.L3Pane != "" && (key.Kind == KeyUp || (key.Kind == KeyRune && key.Rune == 'k')):
+		// After a resize the stored offset can sit past the end: start from what is shown.
+		state.L3Scroll = max(0, min(state.L3Scroll, l3MaxScroll(state, item))-1)
+	case state.L3Pane != "" && key.Kind == KeyPageDown:
+		state.L3Scroll = min(state.L3Scroll+10, l3MaxScroll(state, item))
+	case state.L3Pane != "" && key.Kind == KeyPageUp:
+		state.L3Scroll = max(0, min(state.L3Scroll, l3MaxScroll(state, item))-10)
 	case key.Kind == KeyRune && key.Rune == 'a':
 		if ok {
-			state.StatusToast = fmt.Sprintf("Approve requested for %s (requires bound signature)", item.ID)
+			state.StatusToast = "Opening " + item.ID + " in the app to accept it there" + versionNote(item)
 			return state, Action{Kind: ActionDecisionApprove, PackageID: item.ID}
 		}
 	case key.Kind == KeyRune && key.Rune == 'r':
 		if ok {
-			state.StatusToast = fmt.Sprintf("Return requested for %s", item.ID)
+			state.StatusToast = "Opening " + item.ID + " in the app to return it there" + versionNote(item)
 			return state, Action{Kind: ActionDecisionReturn, PackageID: item.ID}
-		}
-	case key.Kind == KeyRune && key.Rune == 'l':
-		if ok {
-			state.TraceModal = !state.TraceModal
-			state.StatusToast = fmt.Sprintf("Trace view for %s", item.ID)
-			return state, Action{Kind: ActionShowTrace, PackageID: item.ID}
 		}
 	}
 	return state, Action{Kind: ActionNone}
+}
+
+// versionNote asks you to check the app shows the version you reviewed here.
+func versionNote(item FleetItem) string {
+	if item.RevisionDigest == "" {
+		return ": check it is the version you reviewed"
+	}
+	return ": check it shows version " + TruncatePlain(item.RevisionDigest, 14)
 }
 
 func updateGovernanceLevel(state AppState, key KeyEvent) (AppState, Action) {

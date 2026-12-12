@@ -93,3 +93,156 @@ func TestDrillAndStaleStuck(t *testing.T) {
 		t.Fatalf("expired STUCK reads unknown, got %+v", tl)
 	}
 }
+
+// The decision card: each detail is one key away, scrolls in place, and fits the window.
+func TestDecisionCardDetails(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.PromptMode, st.Width, st.Height = false, 100, 20
+	st.Snapshot.Fleet[0].DiffPreview = nil
+	for i := 0; i < 40; i++ {
+		st.Snapshot.Fleet[0].DiffPreview = append(st.Snapshot.Fleet[0].DiffPreview, "+ line "+strings.Repeat("x", i%3))
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyEnter})
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'd'})
+	out := Render(st)
+	if !strings.Contains(out, "THE CHANGE") || !strings.Contains(out, "of 40") || strings.Count(out, "\n") > 20 {
+		t.Fatalf("the change opens in place, scrolls and fits:\n%s", out)
+	}
+	for i := 0; i < 100; i++ {
+		st, _ = Update(st, KeyEvent{Kind: KeyDown})
+	}
+	if !strings.Contains(Render(st), "of 40") || !strings.Contains(Render(st), "–40 of 40") {
+		t.Fatalf("scrolling stops at the end:\n%s", Render(st))
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyTab})
+	if st.L3Pane != "evidence" {
+		t.Fatalf("Tab goes to the next detail, got %q", st.L3Pane)
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyEsc})
+	st, _ = Update(st, KeyEvent{Kind: KeyEsc})
+	if st.Level != Level2Fleet {
+		t.Fatal("Esc closes the detail, then goes back")
+	}
+}
+
+func TestDecisionScrollComesBackAtOnce(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.PromptMode, st.Width, st.Height = false, 100, 24
+	st.Snapshot.Fleet[0].DiffPreview = make([]string, 40)
+	st, _ = Update(st, KeyEvent{Kind: KeyEnter})
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'd'})
+	for i := 0; i < 100; i++ {
+		st, _ = Update(st, KeyEvent{Kind: KeyDown})
+	}
+	before := Render(st)
+	st, _ = Update(st, KeyEvent{Kind: KeyUp})
+	if Render(st) == before {
+		t.Fatal("one Up moves the view at once after scrolling to the end")
+	}
+}
+
+func TestDecisionCardFitsTheWidth(t *testing.T) {
+	for _, w := range []int{80, 100, 160} {
+		st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+		st.PromptMode, st.Width = false, w
+		st, _ = Update(st, KeyEvent{Kind: KeyEnter})
+		st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'e'})
+		for _, l := range strings.Split(Render(st), "\n") {
+			if VisibleWidth(l) > w {
+				t.Fatalf("width %d: line is %d wide: %q", w, VisibleWidth(l), l)
+			}
+		}
+	}
+}
+
+func TestEveryLevelFitsTheWidth(t *testing.T) {
+	for _, lv := range []ViewLevel{Level1Overview, Level2Fleet, Level3Decision, Level4Governance} {
+		for _, w := range []int{80, 100, 140} {
+			st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+			st.PromptMode, st.Width, st.Level = false, w, lv
+			for _, l := range strings.Split(Render(st), "\n") {
+				if VisibleWidth(l) > w {
+					t.Errorf("level %v width %d: line is %d wide: %q", lv, w, VisibleWidth(l), l)
+				}
+			}
+		}
+	}
+}
+
+// "Nothing blocks it" only when every reading is in; a checker without a verdict is named as
+// the checker, not as having checked; long lines wrap instead of being cut.
+func TestDecisionCardHonesty(t *testing.T) {
+	p := NewPalette(ColorNone)
+	it := FleetItem{FirewallKnown: true, Runtime: "claude", CheckerRuntime: "codex"}
+	if got := decisionBlocks(it, p)[0]; !strings.Contains(got, "not reported yet: checks, blind check") {
+		t.Fatalf("unread checks are said, got %q", got)
+	}
+	if got := decisionChecked(it, p); !strings.Contains(got, "codex is its checker · no verdict recorded yet") {
+		t.Fatalf("got %q", got)
+	}
+	it.BlindVerdict = "HOLD for review"
+	if got := decisionBlocks(it, p)[0]; !strings.Contains(got, "on hold") {
+		t.Fatalf("a held blind check blocks, got %q", got)
+	}
+	it.DiffPreview = []string{"+ " + strings.Repeat("long ", 60) + "END"}
+	body := paneBody(it, "diff", p, 60)
+	if len(body) < 2 || !strings.Contains(strings.Join(body, ""), "END") {
+		t.Fatalf("a long line wraps and ends in view: %q", body)
+	}
+}
+
+func TestDecisionDetailRoomInAShortWindow(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.PromptMode, st.Width, st.Height = false, 80, 20
+	it := &st.Snapshot.Fleet[1]
+	for i := 0; i < 8; i++ {
+		it.Checks = append(it.Checks, DeterministicCheck{Name: "c" + string(rune('a'+i)), Known: true, Detail: "broke"})
+	}
+	it.DiffPreview = nil
+	for i := 0; i < 30; i++ {
+		it.DiffPreview = append(it.DiffPreview, "+ row "+string(rune('A'+i)))
+	}
+	st.SelectedID = it.ID
+	st, _ = Update(st, KeyEvent{Kind: KeyEnter})
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'd'})
+	for i := 0; i < 50; i++ {
+		st, _ = Update(st, KeyEvent{Kind: KeyDown})
+	}
+	out := Render(st)
+	if strings.Count(out, "\n") > 20 || !strings.Contains(out, "+ row ^") || strings.Contains(out, "more here") {
+		t.Fatalf("the detail fits and reaches its last line:\n%s", out)
+	}
+}
+
+func TestBlindVerdictRound2(t *testing.T) {
+	p := NewPalette(ColorNone)
+	it := FleetItem{FirewallKnown: true, Checks: []DeterministicCheck{{Name: "x", Known: true, Passed: true}}, BlindVerdict: "NOT PASSED yet"}
+	if got := decisionBlocks(it, p)[0]; strings.Contains(got, "nothing blocks it") && !strings.Contains(got, "not reported") {
+		t.Fatalf("NOT PASSED is no pass: %q", got)
+	}
+	it.BlindVerdict = "PASS (blind cross-vendor)"
+	if got := decisionBlocks(it, p)[0]; !strings.Contains(got, "nothing blocks it") || strings.Contains(got, "not reported") {
+		t.Fatalf("PASS passes: %q", got)
+	}
+	it.BlindVerdict = "HOLD " + strings.Repeat("reason ", 40) + "TAIL"
+	if !strings.Contains(strings.Join(paneBody(it, "evidence", p, 70), " "), "TAIL") {
+		t.Fatal("the whole verdict is in the evidence")
+	}
+}
+
+func TestScrollUpAfterGrowingTheWindow(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.PromptMode, st.Width, st.Height = false, 100, 20
+	st.Snapshot.Fleet[0].DiffPreview = make([]string, 40)
+	st, _ = Update(st, KeyEvent{Kind: KeyEnter})
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'd'})
+	for i := 0; i < 60; i++ {
+		st, _ = Update(st, KeyEvent{Kind: KeyDown})
+	}
+	st.Height = 40
+	before := Render(st)
+	st, _ = Update(st, KeyEvent{Kind: KeyUp})
+	if Render(st) == before {
+		t.Fatal("Up moves at once after the window grew")
+	}
+}

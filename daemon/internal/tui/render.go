@@ -908,17 +908,13 @@ func renderL3Decision(state AppState, w int) string {
 		}, "\n")
 	}
 
-	dwell := time.Duration(0)
+	open := time.Duration(0)
 	if !state.ReviewOpenedAt.IsZero() && state.Now.After(state.ReviewOpenedAt) {
-		dwell = state.Now.Sub(state.ReviewOpenedAt)
+		open = state.Now.Sub(state.ReviewOpenedAt)
 	}
-	tier := fallbackText(item.StakesTier, "Tier 1")
-	topLeft := fmt.Sprintf("[ L3 · DECISION INSTRUMENT · %s · %s ]", item.ID, tier)
-	topRight := fmt.Sprintf("[ Dwell: %02d:%02d ]", int(dwell.Minutes()), int(dwell.Seconds())%60)
-
-	lines := []string{
-		buildTopBorder("┌", "┐", "─", topLeft, topRight, w, p.Linework, p.BoldSlate),
-	}
+	right := fmt.Sprintf("[ as you opened it · %d:%02d ago · Esc back ]", int(open.Minutes()), int(open.Seconds())%60)
+	title := "[ DECIDE · " + TruncatePlain(fallbackText(item.Summary, item.ID), max(12, inner-VisibleWidth(right)-17)) + " ]"
+	lines := []string{buildTopBorder("┌", "┐", "─", title, p.Muted(right), w, p.Linework, p.BoldSlate)}
 	switch state.Review.Condition {
 	case "changed":
 		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldAmber(GlyphNeedsYou+" This work changed since you opened it. Deciding is held: press u to reload the review."), inner))
@@ -928,148 +924,396 @@ func renderL3Decision(state AppState, w int) string {
 		lines = append(lines, frameRow("│", p.Linework, " "+p.Dim(GlyphUnknown+" Readings stopped being live: this is the work as you opened it. Deciding is held until u reloads it."), inner))
 	}
 
-	// Custody & Audit Manifest Header
-	author := fallbackText(item.Runtime, "unknown")
-	checker := fallbackText(item.CheckerRuntime, "pending")
-	sep := "≠"
-	if strings.EqualFold(author, checker) {
-		sep = "="
-	}
-	priv := fallbackText(item.PrivacyMode, "metadata-only")
-	custodyLine := fmt.Sprintf(" CUSTODY   Repo: %s (%s) · Author: %s %s Checker: %s · LANE: %s · REC: %s",
-		p.BoldSlate(item.Repo),
-		p.Muted(fallbackText(item.Branch, "main")),
-		p.Slate(author), sep, p.Slate(checker),
-		p.BoldSlate(fallbackText(item.DataLane, "internal")),
-		p.Muted(priv),
-	)
-	lines = append(lines, frameRow("│", p.Linework, custodyLine, inner))
-
-	// Egress summary (what left the machine)
-	egress := fallbackText(item.EgressSummary, "endpoint not enforced — recorded")
-	egressStyled := p.Slate(egress)
-	if strings.Contains(strings.ToUpper(egress), "BLOCKED") || strings.Contains(strings.ToUpper(egress), "DENIED") {
-		egressStyled = p.BoldRed(GlyphTrip + " " + egress)
-	} else if strings.Contains(strings.ToLower(egress), "not enforced") {
-		egressStyled = p.Muted(GlyphUnknown + " " + egress)
-	} else {
-		egressStyled = p.Cyan(GlyphEvidenced + " " + egress)
-	}
-	lines = append(lines, frameRow("│", p.Linework, " EGRESS    "+egressStyled, inner))
-
-	// Instruction / Memory Firewall status
-	if item.FirewallHeld {
-		fwText := fallbackText(item.FirewallDetail, "Standing instruction / memory file modified — human clearance required")
-		lines = append(lines, frameRow("│", p.Linework, " FIREWALL  "+p.BoldRed(GlyphTrip+" HELD · "+fwText), inner))
-	} else if item.FirewallKnown {
-		lines = append(lines, frameRow("│", p.Linework, " FIREWALL  "+p.Cyan(GlyphEvidenced+" CLEAR · Standing instructions & memory pinned"), inner))
-	} else {
-		// No firewall reading for this card: unknown, never CLEAR (Law 2).
-		lines = append(lines, frameRow("│", p.Linework, " FIREWALL  "+p.Dim(GlyphUnknown+" not reported for this card"), inner))
-	}
-
-	// Blind Cross-Vendor Verdict
-	verdict := fallbackText(item.BlindVerdict, "— blind cross-vendor check not recorded")
-	verdictStyled := p.Muted(verdict)
-	upV := strings.ToUpper(verdict)
-	switch {
-	case strings.Contains(upV, "FAIL") || strings.Contains(upV, "TRIP") || strings.Contains(upV, "REJECT"):
-		verdictStyled = p.BoldRed(GlyphTrip + " " + verdict)
-	case strings.Contains(upV, "PASS"):
-		verdictStyled = p.Cyan(GlyphEvidenced + " " + verdict)
-	case strings.Contains(upV, "OVERRIDE") || strings.Contains(upV, "HOLD"):
-		verdictStyled = p.Amber(GlyphNeedsYou + " " + verdict)
-	}
-	lines = append(lines, frameRow("│", p.Linework, " BLIND CHK "+verdictStyled, inner))
-
-	// Mapped CRGO controls
-	crgoText := "none mapped"
-	if len(item.CRGOControls) > 0 {
-		crgoText = strings.Join(item.CRGOControls, ", ")
-	}
-	lines = append(lines, frameRow("│", p.Linework, " CRGO IDs  "+p.Screen(crgoText), inner))
-
-	// Split / Stacked Manifest + Diff Pane
-	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-
-	leftPaneTitle := "DETERMINISTIC CHECKS & OVERLAY FINDINGS"
-	rightPaneTitle := "RISK-ORDERED DIFF PREVIEW"
-	if state.L3FocusDiff {
-		rightPaneTitle += " [FOCUSED]"
-	} else {
-		leftPaneTitle += " [FOCUSED]"
-	}
-
-	leftRows := buildL3EvidenceLines(item, p)
-	rightRows := buildL3DiffLines(item, p)
-
-	if w >= 100 {
-		// Side-by-side split cockpit
-		leftW := (inner - 1) / 2
-		rightW := inner - 1 - leftW
-		hdr := PadRight(" "+p.BoldSlate(leftPaneTitle), leftW) + p.Linework("│") + PadRight(" "+p.BoldSlate(rightPaneTitle), rightW)
-		lines = append(lines, frameRow("│", p.Linework, hdr, inner))
-
-		maxRows := len(leftRows)
-		if len(rightRows) > maxRows {
-			maxRows = len(rightRows)
+	// The 30-second read: why you, what changed, what blocks it, who checked it, where.
+	label := func(name string) string { return " " + p.Muted(PadRight(name, 13)) }
+	// A row wraps once at its " · " joins; past two lines the detail keys show the rest.
+	row := func(name, text string) {
+		parts := wrapStyled(text, inner-15)
+		if len(parts) > 2 {
+			parts = append(parts[:1], p.Muted("… e shows all of it"))
 		}
-		if maxRows < 6 {
-			maxRows = 6
-		}
-		for i := 0; i < maxRows; i++ {
-			l := ""
-			if i < len(leftRows) {
-				l = leftRows[i]
+		for i, part := range parts {
+			n := name
+			if i > 0 {
+				n = ""
 			}
-			r := ""
-			if i < len(rightRows) {
-				r = rightRows[i]
-			}
-			row := PadRight(" "+clipStyled(l, leftW-2), leftW) + p.Linework("│") + PadRight(" "+clipStyled(r, rightW-2), rightW)
-			lines = append(lines, frameRow("│", p.Linework, row, inner))
+			lines = append(lines, frameRow("│", p.Linework, label(n)+clipStyled(part, inner-15), inner))
 		}
-	} else {
-		// Stacked cockpit for compact 80-col terminals
-		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate(leftPaneTitle), inner))
-		for _, l := range leftRows {
-			lines = append(lines, frameRow("│", p.Linework, " "+clipStyled(l, inner-2), inner))
+	}
+	row("WHY YOU", decisionWhy(item, p))
+	// A detail open in a short window keeps the card to why you and the first blocker,
+	// so the detail has room to scroll (Esc brings the whole card back).
+	if state.L3Pane != "" && state.Height > 0 && state.Height < 36 {
+		blocks := decisionBlocks(item, p)
+		more := ""
+		if len(blocks) > 1 {
+			more = fmt.Sprintf(" (+%d)", len(blocks)-1)
 		}
+		row("WHAT BLOCKS", blocks[0]+p.Muted(more))
+		return renderL3Rest(state, item, lines, w)
+	}
+	changed := decisionChanged(item, p, 3)
+	for i, c := range changed {
+		name := ""
+		if i == 0 {
+			name = "WHAT CHANGED"
+		}
+		row(name, c)
+	}
+	blocks := decisionBlocks(item, p)
+	if len(blocks) > 3 {
+		blocks = append(blocks[:2], p.Muted(fmt.Sprintf("… %d more: e shows the evidence", len(blocks)-2)))
+	}
+	for i, b := range blocks {
+		name := ""
+		if i == 0 {
+			name = "WHAT BLOCKS"
+		}
+		row(name, b)
+	}
+	row("CHECKED", decisionChecked(item, p))
+	where := fmt.Sprintf("%s (%s) · %s lane · %s · %s",
+		item.Repo, fallbackText(item.Branch, "branch —"), fallbackText(item.DataLane, "—"), fallbackText(item.Mode, "—"), item.ID)
+	row("WHERE", p.Slate(where))
+	return renderL3Rest(state, item, lines, w)
+}
+
+// renderL3Rest adds the open detail and the key row under the card's summary lines.
+func renderL3Rest(state AppState, item FleetItem, lines []string, w int) string {
+	p := state.Palette
+	inner := w - 2
+	// One detail at a time, scrolled in place, bound to the version you opened.
+	if state.L3Pane != "" {
+		head := map[string]string{"diff": "THE CHANGE", "evidence": "EVIDENCE", "trace": "RECORD"}[state.L3Pane]
+		body := paneBody(item, state.L3Pane, p, inner-3)
+		budget := 0
+		if !state.l3Measure {
+			budget = l3Budget(state, w)
+		}
+		from := min(state.L3Scroll, max(0, len(body)-budget))
+		to := min(len(body), from+budget)
 		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate(rightPaneTitle), inner))
-		for _, r := range rightRows {
-			lines = append(lines, frameRow("│", p.Linework, " "+clipStyled(r, inner-2), inner))
+		pos := ""
+		if len(body) > budget {
+			pos = fmt.Sprintf("lines %d–%d of %d · ↑↓ PgUp PgDn scroll", from+1, to, len(body))
+		}
+		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate(head)+"  "+p.Muted(pos), inner))
+		for _, l := range body[from:to] {
+			lines = append(lines, frameRow("│", p.Linework, "  "+clipStyled(l, inner-3), inner))
 		}
 	}
 
-	if state.TraceModal {
-		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldCyan("FLIGHT RECORDER TRACE (agent-unwritable):"), inner))
-		lines = append(lines, frameRow("│", p.Linework, fmt.Sprintf("  privacy=%s  revision=%s  evidence=%s  aibom=%s",
-			priv,
-			fallbackText(item.RevisionDigest, "unrecorded"),
-			fallbackText(item.EvidenceDigest, "unrecorded"),
-			fallbackText(item.AIBOMDigest, "unrecorded"),
-		), inner))
-	}
-
-	// Bound digests + Action bar
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-	digests := fmt.Sprintf(" BOUND DIGESTS  Rev: %s  Evid: %s  AIBOM: %s",
-		p.Muted(fallbackText(item.RevisionDigest, "not recorded")),
-		p.Muted(fallbackText(item.EvidenceDigest, "not recorded")),
-		p.Muted(fallbackText(item.AIBOMDigest, "not recorded")),
-	)
-	lines = append(lines, frameRow("│", p.Linework, digests, inner))
-	if item.AssuranceHint != "" {
-		lines = append(lines, frameRow("│", p.Linework, " ASSURANCE  "+p.Amber(GlyphNeedsYou+" "+item.AssuranceHint), inner))
+	keys := []string{"a accept in the app", "r return in the app", "d the change", "e evidence", "t record", "u reload", "Esc back"}
+	if state.L3Pane != "" {
+		keys = append([]string{"↑↓ scroll", "Esc close " + state.L3Pane}, keys[:5]...)
 	}
-	actions := " [a] Approve   [r] Return   [l] Trace   [!] SCRAM   [Tab] Switch Pane   [Esc] Back"
-	lines = append(lines, frameRow("│", p.Linework, p.BoldSlate(actions), inner))
-	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("Note: Runtime technical evidence only; Control Rod makes no compliance claim."), inner))
+	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(fitKeys(keys, inner-2, "? more")), inner))
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
-
 	return strings.Join(lines, "\n")
+}
+
+// l3Budget is how many detail lines fit: the window less the card without its detail,
+// the detail's own two lines, and a line for a toast.
+func l3Budget(state AppState, w int) int {
+	if state.Height <= 0 {
+		return 12
+	}
+	m := state
+	m.l3Measure = true
+	n := strings.Count(renderL3Decision(m, w), "\n") + 1
+	if state.L3Pane == "" {
+		n += 2 // the detail's rule and title line
+	}
+	return max(3, state.Height-n-1)
+}
+
+// l3MaxScroll is the last first-line a detail can scroll to.
+func l3MaxScroll(state AppState, item FleetItem) int {
+	w := min(max(state.Width, minRenderWidth), maxRenderWidth)
+	return max(0, len(paneBody(item, state.L3Pane, NewPalette(ColorNone), w-5))-l3Budget(state, w))
+}
+
+// paneBody is a decision-card detail, every line wrapped to width so nothing is cut off.
+func paneBody(item FleetItem, pane string, p Palette, width int) []string {
+	var raw []string
+	switch pane {
+	case "diff":
+		raw = buildL3DiffLines(item, p)
+	case "evidence":
+		raw = decisionEvidence(item, p)
+	case "trace":
+		raw = decisionTrace(item, p)
+	}
+	var out []string
+	for _, l := range raw {
+		out = append(out, hardWrapStyled(l, width)...)
+	}
+	return out
+}
+
+// leadingStyle is the style codes a styled line opens with.
+func leadingStyle(s string) string {
+	pre := ""
+	for strings.HasPrefix(s[len(pre):], "\x1b[") {
+		end := strings.IndexByte(s[len(pre):], 'm')
+		if end < 0 {
+			break
+		}
+		pre += s[len(pre) : len(pre)+end+1]
+	}
+	return pre
+}
+
+// wrapStyled breaks a styled line at its " · " joins to fit width (a piece still too long
+// is broken by columns), carrying its leading style to each piece.
+func wrapStyled(s string, width int) []string {
+	if VisibleWidth(s) <= width {
+		return []string{s}
+	}
+	pre, post := leadingStyle(s), ""
+	if pre != "" {
+		post = "\x1b[0m"
+	}
+	var out []string
+	cur := ""
+	flush := func() {
+		if cur != "" {
+			out = append(out, cur)
+			cur = ""
+		}
+	}
+	for _, part := range strings.Split(StripANSI(s), " · ") {
+		switch {
+		case cur == "" && VisibleWidth(part) <= width:
+			cur = part
+		case cur != "" && VisibleWidth(cur)+3+VisibleWidth(part) <= width:
+			cur += " · " + part
+		default:
+			flush()
+			if VisibleWidth(part) <= width {
+				cur = part
+				break
+			}
+			out = append(out, hardWrapStyled(part, width)...)
+		}
+	}
+	flush()
+	for i := range out {
+		out[i] = pre + out[i] + post
+	}
+	return out
+}
+
+// hardWrapStyled breaks one styled line into pieces of at most width columns, the
+// continuation indented, each piece carrying the line's leading style.
+func hardWrapStyled(s string, width int) []string {
+	if width < 8 || VisibleWidth(s) <= width {
+		return []string{s}
+	}
+	plain := []rune(StripANSI(s))
+	pre := leadingStyle(s)
+	post := ""
+	if pre != "" {
+		post = "\x1b[0m"
+	}
+	var out []string
+	first := true
+	for len(plain) > 0 {
+		lim := width
+		lead := ""
+		if !first {
+			lim, lead = width-2, "  "
+		}
+		n := min(lim, len(plain))
+		if n < len(plain) {
+			// Break at the last space that fits, when there is one.
+			for i := n; i > lim/2; i-- {
+				if plain[i] == ' ' {
+					n = i + 1
+					break
+				}
+			}
+		}
+		out = append(out, pre+lead+strings.TrimRight(string(plain[:n]), " ")+post)
+		plain = plain[n:]
+		first = false
+	}
+	return out
+}
+
+// decisionWhy says in one line why this card is in front of you.
+func decisionWhy(item FleetItem, p Palette) string {
+	switch {
+	case item.NeedsYou && item.AssuranceHint != "":
+		return p.BoldAmber(GlyphNeedsYou + " It waits on your decision · " + item.AssuranceHint)
+	case item.NeedsYou:
+		return p.BoldAmber(GlyphNeedsYou + " It waits on your decision")
+	case item.State == "changed":
+		return p.Slate(GlyphInputChanged + " Its input changed after it was checked")
+	case len(stuckCauses(item)) > 0:
+		return p.BoldRed(GlyphTrip + " It is stuck: " + strings.Join(stuckCauses(item), ", "))
+	}
+	return p.Slate("Nothing needs you here; this is for reading")
+}
+
+// decisionChanged is the first lines of the change, with how much more there is.
+func decisionChanged(item FleetItem, p Palette, n int) []string {
+	var files []string
+	for _, l := range item.DiffPreview {
+		if strings.HasPrefix(l, "+++ ") {
+			files = append(files, strings.TrimPrefix(strings.TrimPrefix(l, "+++ "), "b/"))
+		}
+	}
+	if len(item.DiffPreview) == 0 {
+		return []string{p.Dim(GlyphUnknown + " no change attached to this card")}
+	}
+	var out []string
+	if len(files) > 0 {
+		out = append(out, p.Slate(fmt.Sprintf("%d file(s): %s", len(files), strings.Join(files, ", "))))
+	}
+	shown := 0
+	for _, l := range buildL3DiffLines(item, p) {
+		plain := StripANSI(l)
+		if strings.HasPrefix(plain, "+++") || strings.HasPrefix(plain, "---") || strings.HasPrefix(plain, "diff ") || strings.HasPrefix(plain, "index ") {
+			continue
+		}
+		if shown == n {
+			break
+		}
+		out = append(out, l)
+		shown++
+	}
+	if len(item.DiffPreview) > shown {
+		out = append(out, p.Muted(fmt.Sprintf("… d shows the whole change (%d lines)", len(item.DiffPreview))))
+	}
+	return out
+}
+
+// decisionBlocks lists what stops the work, each in its own words; unread is said, never clear.
+func decisionBlocks(item FleetItem, p Palette) []string {
+	var out []string
+	if item.FirewallHeld {
+		out = append(out, p.BoldRed(GlyphTrip+" held at the firewall: "+fallbackText(item.FirewallDetail, "a standing instruction or memory file changed")))
+	}
+	for _, c := range stuckCauses(item) {
+		if c != "held at the firewall" {
+			out = append(out, p.BoldRed(GlyphTrip+" "+c))
+		}
+	}
+	for _, c := range item.Checks {
+		if c.Known && !c.Passed {
+			out = append(out, p.BoldRed(GlyphTrip+" check failed: "+c.Name+" "+c.Detail))
+		}
+	}
+	up := strings.ToUpper(item.BlindVerdict)
+	switch {
+	case strings.Contains(up, "FAIL") || strings.Contains(up, "REJECT"):
+		out = append(out, p.BoldRed(GlyphTrip+" the blind check did not pass"))
+	case strings.Contains(up, "HOLD"):
+		out = append(out, p.BoldAmber(GlyphNeedsYou+" the blind check is on hold"))
+	}
+	for _, f := range item.OverlayFindings {
+		if sev := strings.ToLower(f.Severity); f.Stage1Verified && (sev == "critical" || sev == "high") {
+			out = append(out, p.BoldRed(GlyphTrip+" "+f.Overlay+" finding: "+f.Message))
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	// Nothing recorded blocks it. Say "nothing blocks it" only when every reading is in.
+	var unread []string
+	if !item.FirewallKnown {
+		unread = append(unread, "firewall")
+	}
+	if len(item.Checks) == 0 {
+		unread = append(unread, "checks")
+	} else {
+		for _, c := range item.Checks {
+			if !c.Known {
+				unread = append(unread, "checks")
+				break
+			}
+		}
+	}
+	if !blindPassed(item.BlindVerdict) {
+		unread = append(unread, "blind check")
+	}
+	if len(unread) > 0 {
+		return []string{p.Dim(GlyphUnknown + " nothing recorded blocks it · not reported yet: " + strings.Join(unread, ", "))}
+	}
+	return []string{p.Cyan(GlyphEvidenced + " nothing blocks it")}
+}
+
+// blindPassed is true only for a verdict that says it passed ("PASS…" or "PASSED…").
+func blindPassed(v string) bool {
+	up := strings.ToUpper(strings.TrimSpace(v))
+	return up == "PASS" || up == "PASSED" || strings.HasPrefix(up, "PASS ") || strings.HasPrefix(up, "PASS(") ||
+		strings.HasPrefix(up, "PASS:") || strings.HasPrefix(up, "PASSED ") || strings.HasPrefix(up, "PASS ·")
+}
+
+// decisionChecked names who wrote and who checked, and how the checks came out.
+func decisionChecked(item FleetItem, p Palette) string {
+	author := fallbackText(item.Runtime, "an unknown agent")
+	parts := []string{author + " wrote it"}
+	switch {
+	case item.CheckerRuntime == "":
+		parts = append(parts, "no checker recorded")
+	case item.BlindVerdict == "":
+		parts = append(parts, item.CheckerRuntime+" is its checker · no verdict recorded yet")
+	case strings.EqualFold(item.CheckerRuntime, item.Runtime):
+		parts = append(parts, item.CheckerRuntime+" checked its own work: "+item.BlindVerdict)
+	default:
+		parts = append(parts, item.CheckerRuntime+" checked it blind: "+item.BlindVerdict)
+	}
+	if len(item.Checks) > 0 {
+		passed, known := 0, 0
+		for _, c := range item.Checks {
+			if c.Known {
+				known++
+				if c.Passed {
+					passed++
+				}
+			}
+		}
+		parts = append(parts, fmt.Sprintf("%d of %d checks passed", passed, len(item.Checks)))
+		if known < len(item.Checks) {
+			parts[len(parts)-1] += fmt.Sprintf(" (%d not run)", len(item.Checks)-known)
+		}
+	}
+	return p.Slate(strings.Join(parts, " · "))
+}
+
+// decisionEvidence is the full evidence: checks, findings, what left the machine, the firewall
+// and the mapped controls.
+func decisionEvidence(item FleetItem, p Palette) []string {
+	out := []string{p.Slate("Blind check: " + fallbackText(item.BlindVerdict, "no verdict recorded"))}
+	out = append(out, buildL3EvidenceLines(item, p)...)
+	egress := fallbackText(item.EgressSummary, "not reported")
+	out = append(out, p.Slate("What left the machine: "+egress))
+	switch {
+	case item.FirewallHeld:
+		out = append(out, p.BoldRed(GlyphTrip+" Firewall held: "+fallbackText(item.FirewallDetail, "standing instruction or memory file changed")))
+	case item.FirewallKnown:
+		out = append(out, p.Cyan(GlyphEvidenced+" Firewall clear: standing instructions and memory pinned"))
+	default:
+		out = append(out, p.Dim(GlyphUnknown+" Firewall not reported for this card"))
+	}
+	if len(item.CRGOControls) > 0 {
+		out = append(out, p.Muted("Controls: "+strings.Join(item.CRGOControls, ", ")))
+	}
+	return out
+}
+
+// decisionTrace is the record the decision is bound to.
+func decisionTrace(item FleetItem, p Palette) []string {
+	return []string{
+		p.Slate("Version: " + fallbackText(item.RevisionDigest, "not recorded")),
+		p.Slate("Evidence: " + fallbackText(item.EvidenceDigest, "not recorded")),
+		p.Slate("Bill of materials: " + fallbackText(item.AIBOMDigest, "not recorded")),
+		p.Slate("Record kept: " + fallbackText(item.PrivacyMode, "not reported")),
+		p.Muted("a and r open the card in the app as it is then: check it shows this version."),
+	}
 }
 
 func buildL3EvidenceLines(item FleetItem, p Palette) []string {
@@ -1373,8 +1617,12 @@ func renderToast(state AppState, w int) string {
 
 func buildTopBorder(tl, tr, hz, leftPlain, rightStyled string, w int, borderStyle, titleStyle func(string) string) string {
 	inner := w - 2
-	leftW := VisibleWidth(leftPlain)
 	rightW := VisibleWidth(rightStyled)
+	if room := inner - rightW - 3; VisibleWidth(leftPlain) > room {
+		// The title gives way so the border never runs past the window.
+		leftPlain = TruncatePlain(leftPlain, max(1, room-1)) + "]"
+	}
+	leftW := VisibleWidth(leftPlain)
 	fill := inner - leftW - rightW - 2
 	if fill < 1 {
 		fill = 1
@@ -1591,6 +1839,18 @@ func fitKeys(keys []string, width int, more string) string {
 
 // helpKeys lists the keys for the current focus.
 func helpKeys(state AppState) [][2]string {
+	if state.Level == Level3Decision {
+		return [][2]string{
+			{"a", "accept: opens this card in the app, where you sign"},
+			{"r", "return: opens it in the app to send it back with a note"},
+			{"d e t", "the whole change, the evidence, the record it is bound to"},
+			{"Tab", "next of those"},
+			{"↑↓ PgUp PgDn", "scroll the open one"},
+			{"u", "reload the review when the work changed"},
+			{"Esc", "close the open one, then back to the work list"},
+			{"S or F2", "SCRAM confirmation (starts on Cancel)"},
+		}
+	}
 	if state.PromptMode {
 		return [][2]string{
 			{"letters", "type the task (q, s, c are letters here)"},

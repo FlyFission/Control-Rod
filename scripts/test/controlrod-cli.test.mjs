@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { claimRecord, clearRecord, findRunning, parseSegments, readRecord, releaseClaim, startedOf, stopLauncher, writeRecord } from "../lib/instance.mjs";
+import { claimRecord, clearRecord, commandOf, findRunning, parseSegments, readRecord, releaseClaim, startedOf, stopLauncher, writeRecord } from "../lib/instance.mjs";
 import { link, MARK, shellProfile, shim, unlink } from "../lib/link.mjs";
 import { gitRunner, update, UpdateError, writeUpdateNotice } from "../lib/update.mjs";
 
@@ -578,6 +578,33 @@ test("finds the running launcher from its record and stops it with a signal", as
   assert.equal(await stopLauncher(child.pid, { timeoutMs: 5000, started: found.started }), true);
   clearRecord(home, child.pid);
   assert.equal(readRecord(home), null);
+});
+
+test("a record from an older launcher (ps's start time) is still found, keeps its mode, and can be stopped", { skip: process.platform !== "linux" }, async () => {
+  const home = tmp("home");
+  const child = fakeLauncher();
+  await settle();
+  const lstart = spawnSync("ps", ["-o", "lstart=", "-p", String(child.pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }).stdout.trim();
+  writeRecord(home, { pid: child.pid, mode: "background", started: lstart });
+  const found = await findRunning(home, 1);
+  assert.equal(found?.pid, child.pid);
+  assert.equal(found.mode, "background", "an update restarts it the way it ran");
+  assert.match(found.started, /^boot \S+ tick \d+$/, "stopping uses the start tick, which no clock jump changes");
+  assert.equal(await stopLauncher(child.pid, { timeoutMs: 5000, started: found.started }), true);
+});
+
+test("the launcher's command line is read whole, whatever the terminal's width", async () => {
+  const child = fakeLauncher();
+  await settle();
+  const before = process.env.COLUMNS;
+  process.env.COLUMNS = "20";
+  try {
+    assert.match(commandOf(child.pid), /scripts\/cr\.mjs start$/);
+  } finally {
+    if (before === undefined) delete process.env.COLUMNS;
+    else process.env.COLUMNS = before;
+    child.kill("SIGKILL");
+  }
 });
 
 test("a stale record is dropped and never signalled: not a launcher, a look-alike name, or a reused pid", async () => {

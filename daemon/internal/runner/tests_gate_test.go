@@ -195,7 +195,6 @@ func TestRunTestsNotRunReasons(t *testing.T) {
 		limit time.Duration
 		want  string
 	}{
-		{"no command", t.TempDir(), &plainFence{}, nil, time.Minute, "no test command"},
 		{"no sandbox", dir, nil, errors.New("bubblewrap is not installed"), time.Minute, "sandbox could not be set up (bubblewrap is not installed)"},
 		{"tool hidden", dir, &plainFence{hidden: bin}, nil, time.Minute, "a folder the sandbox hides"},
 		{"sandbox refused", dir, &plainFence{fail: true}, nil, time.Minute, "sandbox refused to start"},

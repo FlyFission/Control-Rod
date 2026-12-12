@@ -2247,8 +2247,12 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	// checkout under a sandbox (the fake runtime has none) and did not stop to ask a question.
 	if comp.Status == "succeeded" && ws.Checkout != nil && job.Run.Role == "author" && !ws.Checker && (sandbox != nil || d.tests != nil) && !asked(ws) {
 		tr := d.runProjectTests(ctx, held, job, lease, ws, sandbox, started)
-		comp.Tests = &tr
-		finalEvents = append(finalEvents, Event{Kind: EvNotice, At: time.Now().UTC().Format(time.RFC3339Nano), Text: clipText(tr.Summary())})
+		text := "This project names no test command (a test script in package.json, go.mod, Cargo.toml or pytest settings), so there were no tests to run."
+		if tr.Outcome != "" {
+			comp.Tests = &tr
+			text = tr.Summary()
+		}
+		finalEvents = append(finalEvents, Event{Kind: EvNotice, At: time.Now().UTC().Format(time.RFC3339Nano), Text: clipText(text)})
 	}
 	// A bound checkout is read again now that the run's processes are gone. The trace carries what
 	// was found; a checkout that is not the bound one (other than by commits on the bound branch)

@@ -8,8 +8,8 @@
 // Starts the control plane (with an embedded Postgres unless CONTROLROD_DATABASE_URL is set),
 // the run daemon, and serves the web app at http://localhost:7300.
 import { spawn, spawnSync } from "node:child_process";
-import { accessSync, closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
-import { homedir, platform } from "node:os";
+import { accessSync, closeSync, constants as fsConstants, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir, platform, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureApiDist, newer } from "./lib/api-dist.mjs";
@@ -947,11 +947,48 @@ async function promptCommand(text) {
   });
 }
 
-async function updateCommand(flags) {
-  if (process.env.CONTROLROD_PACKAGED === "1") {
-    console.log((await import("./lib/packaged-update.mjs")).packagedUpdateText(process.platform));
-    return 0;
+/** The one-line installer (scripts/install.sh, served by the website). */
+const INSTALL_URL = process.env.CONTROLROD_INSTALL_URL || "https://flyfission.github.io/Control-Rod/install.sh";
+
+/**
+ * An installed app (the .deb, or the Mac app with the installer's command) is not a git clone: it
+ * updates by running the installer again, which fetches the newest release for this machine.
+ */
+async function packagedUpdate(flags) {
+  const env = { ...process.env };
+  for (const k of ["ELECTRON_RUN_AS_NODE", "CONTROLROD_PACKAGED", "CONTROLROD_DAEMON_BIN", "CONTROLROD_CLI"]) delete env[k];
+  const get = which("curl") ? ["curl", ["-fsSL", INSTALL_URL]] : which("wget") ? ["wget", ["-qO-", INSTALL_URL]] : null;
+  if (!get) {
+    console.error("Updating needs curl. On Ubuntu: sudo apt install curl");
+    return 1;
   }
+  const got = spawnSync(get[0], get[1], { encoding: "utf8", env });
+  if (got.status !== 0 || !got.stdout.startsWith("#!/bin/sh")) {
+    console.error(`Could not download the installer from ${INSTALL_URL}. Check your connection and try again.`);
+    return 1;
+  }
+  // Run from a file, so the installer's password prompt and output use this terminal.
+  const dir = mkdtempSync(join(tmpdir(), "controlrod-update-"));
+  const script = join(dir, "install.sh");
+  writeFileSync(script, got.stdout);
+  const install = (extra = {}) => spawnSync("sh", [script], { stdio: "inherit", env: { ...env, ...extra } }).status ?? 1;
+  try {
+    if (flags.check) return install({ CONTROLROD_CHECK: "1" });
+    // The running copy holds the old files open; stop it, install, then start the new one.
+    const stopped = await stopCommand({ quiet: true });
+    if (stopped.code !== 0) return stopped.code;
+    const code = install();
+    if (code === 0 && stopped.wasRunning && flags.restart !== false) {
+      spawnSync("controlrod", ["start", "--background", "--no-open"], { stdio: "inherit", env });
+    }
+    return code;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function updateCommand(flags) {
+  if (process.env.CONTROLROD_PACKAGED === "1") return packagedUpdate(flags);
   const pnpmCmd = which("pnpm");
   try {
     return await update(

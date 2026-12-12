@@ -1,6 +1,6 @@
 ---
 import Page from "../layouts/Page.astro";
-import { download, href } from "../lib/site";
+import { download, href, installLine } from "../lib/site";
 
 // Every installer the newest release carries, named for the machine it runs on. A file the release
 // does not carry yet links to the release page instead.
@@ -40,9 +40,17 @@ const groups = [
     <div class="wrap">
       <p class="eyebrow">Download{download.version ? ` · ${download.version}` : ""}</p>
       <h1 style="max-width:18ch">Control Rod for your machine.</h1>
-      <p class="lede">Free and open source. Pick your computer below; each one has a short install guide.</p>
+      <p class="lede">Free and open source. One line installs it on a Mac or on Ubuntu, and gives you the app and the <code>controlrod</code> command.</p>
     </div>
   </header>
+  <section class="section" aria-labelledby="one-line-title">
+    <div class="wrap one-line">
+      <h2 id="one-line-title">Install in one line</h2>
+      <p>Open Terminal (on Windows, the Ubuntu window from <a href={download.windows.guide}>these two steps</a>) and paste:</p>
+      <pre class="mono"><code>{installLine}</code></pre>
+      <p class="small">It picks the right file for your computer, checks it against the release's checksums, and installs it. Run it again any time to update.</p>
+    </div>
+  </section>
 
   <section class="section" aria-label="Downloads">
     <div class="wrap downloads">
@@ -59,6 +67,9 @@ const groups = [
         </section>
       ))}
       <p class="small dl-foot">
+        Prefer to download the file yourself? The buttons above get it; each guide says how to open it.
+      </p>
+      <p class="small dl-foot">
         Other Linux: AppImage for <a href={download.otherLinux.x64}>x64</a> and <a href={download.otherLinux.arm64}>Arm</a>, early.
         Every release has a <a href={download.sums}>SHA256SUMS</a> file. <a href={download.page}>All releases</a>.
       </p>
@@ -73,4 +84,6 @@ const groups = [
   .dl-group ul { list-style: none; padding: 0; margin: 0 0 .75rem; display: grid; gap: .5rem; }
   .dl-group .btn { width: 100%; justify-content: space-between; }
   .dl-foot { grid-column: 1 / -1; }
+  .one-line { display: grid; gap: .75rem; }
+  .one-line pre { margin: 0; padding: 1rem 1.25rem; border-radius: .75rem; overflow-x: auto; box-shadow: inset 0 0 0 1px var(--rule-hi); user-select: all; }
 </style>

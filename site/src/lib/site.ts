@@ -31,6 +31,9 @@ export const download = {
   hasLinux: Boolean(files.debAmd64),
 };
 
+/** The one-line installer (scripts/install.sh, copied to the site root by prepare-assets.mjs). */
+export const installLine = "curl -fsSL https://flyfission.github.io/Control-Rod/install.sh | sh";
+
 /** The star count, shown only once it means something. */
 export const starLabel = typeof facts.stars === "number" && facts.stars >= 100
   ? new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(facts.stars)

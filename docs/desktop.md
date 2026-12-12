@@ -19,6 +19,14 @@ Control Rod ships an Electron desktop shell (`apps/desktop/`) around the existin
 
 ## Installers
 
+The usual way in is one line, on a Mac or on Ubuntu/Debian (Windows: inside Ubuntu on WSL):
+
+```sh
+curl -fsSL https://flyfission.github.io/Control-Rod/install.sh | sh
+```
+
+[`scripts/install.sh`](../scripts/install.sh) picks the newest release that has this machine's installer, checks it against the release's `SHA256SUMS`, and installs it. On a Mac the app goes to `/Applications` (or `~/Applications`) without the quarantine flag a browser download gets, so there is no Open Anyway step, and `~/.local/bin/controlrod` runs the app's own launcher, as the `.deb`'s `/usr/bin/controlrod` does. On Ubuntu it runs `apt-get install` on the `.deb`. `controlrod update` in an installed app runs the same installer again; `CONTROLROD_VERSION=v0.3.0` picks a release and `CONTROLROD_CHECK=1` only compares versions. CI installs every built `.dmg` and `.deb` this way, including on a bare Ubuntu container, before a release gets them.
+
 | OS | Installer | Architectures | Notes |
 | --- | --- | --- | --- |
 | macOS | `.dmg` | Apple Silicon, Intel | Ad-hoc signed unless the release has the signing secrets below |

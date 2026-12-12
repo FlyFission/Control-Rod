@@ -26,7 +26,13 @@ Control Rod is a free, open-source app for your own computer. It drives the codi
 
 ## Start in three steps
 
-1. **Download** the app for your computer: [Mac](https://flyfission.github.io/Control-Rod/docs/install/), [Ubuntu 24.04 or 26.04](https://flyfission.github.io/Control-Rod/docs/install-ubuntu/), or [Windows 11 through Ubuntu on WSL](https://flyfission.github.io/Control-Rod/docs/install-windows/).
+1. **Install** with one line in a terminal, on a Mac or Ubuntu 24.04/26.04:
+
+   ```sh
+   curl -fsSL https://flyfission.github.io/Control-Rod/install.sh | sh
+   ```
+
+   It picks the build for your computer, checks it, installs the app and the `controlrod` command. Run it again any time to update. On **Windows 11**, run `wsl --install -d Ubuntu-24.04` in PowerShell first, then paste the line in the Ubuntu window. Guides: [Mac](https://flyfission.github.io/Control-Rod/docs/install/), [Ubuntu](https://flyfission.github.io/Control-Rod/docs/install-ubuntu/), [Windows](https://flyfission.github.io/Control-Rod/docs/install-windows/), or [download the files](https://flyfission.github.io/Control-Rod/download/).
 2. **Sign in two or more agents** from different companies: Claude Code, Codex, Antigravity, Grok or OpenCode. Setup shows which ones it found.
 3. **Type a task** on the Board, such as "fix the login redirect loop". The card goes from plan to build to blind check to your accept.
 
@@ -186,7 +192,7 @@ Type your name, confirm your agents, and you land on the Board. Your data stays 
 | `controlrod start` / `stop` / `restart` / `status` / `open` | runs the app; `stop` lets running work finish first |
 | `controlrod "fix the login typo"` | adds a card for the repo you are in |
 | `controlrod cards` | lists your cards |
-| `controlrod update` | gets the latest version, rebuilds and restarts; goes back if anything fails |
+| `controlrod update` | gets the newest version and restarts it if it was running (from source it rebuilds, and goes back if anything fails) |
 | `controlrod agents update` | updates every agent command line you have |
 | `controlrod doctor` | lists anything missing on this machine |
 | `controlrod help` | everything else |

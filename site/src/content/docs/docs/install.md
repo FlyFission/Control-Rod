@@ -5,28 +5,29 @@ description: Download Control Rod, open it the first time, and sign in your agen
 
 Control Rod runs on Mac, [Ubuntu](../install-ubuntu/) and [Windows](../install-windows/). This page is for Mac.
 
-## 1. Download
+## 1. Install
 
-Get the `.dmg` from the [latest release](https://github.com/FlyFission/Control-Rod/releases/latest).
+Open **Terminal** and paste this line:
 
-- **Apple silicon** (M1 and newer): the file ending in `arm64.dmg`.
-- **Intel Mac**: the file ending in `x64.dmg`.
+```sh
+curl -fsSL https://flyfission.github.io/Control-Rod/install.sh | sh
+```
 
-Open the `.dmg` and drag Control Rod into Applications.
+It picks the build for your Mac (Apple silicon or Intel), checks the download against the release's checksums, puts **Control Rod** in Applications, and adds the `controlrod` command. Open a new Terminal window afterwards so it finds the command. Run the same line again any time to update.
 
-## 2. Open it the first time
+### Or download the file yourself
 
-macOS asks once before the first open:
+Get the `.dmg` from the [download page](../../download/): **Apple silicon** (M1 and newer) or **Intel**. Open it and drag Control Rod into Applications. A file downloaded in a browser asks once before the first open:
 
 1. Open Control Rod. macOS says it can't check it. Press **Done**.
 2. Open **System Settings**, then **Privacy & Security**.
 3. Scroll down and press **Open Anyway** next to Control Rod.
 
-After that it opens like any other app.
+To add the `controlrod` command to a copy installed this way, run the line above; it replaces the app with the same version and adds the command.
 
-:::tip[Want to check the file first?]
-Each release has a `SHA256SUMS` file. In Terminal, run `shasum -a 256 ~/Downloads/Control-Rod-*.dmg` and compare.
-:::
+## 2. Open it
+
+Open **Control Rod** from Applications, or type `controlrod start` in Terminal.
 
 ## 3. Sign in your agents
 

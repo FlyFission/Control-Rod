@@ -914,6 +914,15 @@ const runAsync = (cmd, args, opts) =>
     child.on("error", () => done(false));
     child.on("exit", (code) => done(code === 0));
   });
+// The same, for a step whose output is read: resolves like spawnSync ({ status, stdout }).
+const spawnAsync = (cmd, args, opts = {}) =>
+  new Promise((done) => {
+    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "inherit"], ...opts });
+    let stdout = "";
+    child.stdout?.on("data", (d) => (stdout += d));
+    child.on("error", () => done({ status: 1, stdout }));
+    child.on("close", (code) => done({ status: code ?? 1, stdout }));
+  });
 
 async function cardsCommand(run) {
   const m = await import("./lib/cards.mjs");
@@ -1030,14 +1039,14 @@ async function updateCommand(flags) {
           if (s.code !== 0) throw new UpdateError("Could not stop what is using Control Rod's port; nothing was changed.");
           return { wasRunning: s.wasRunning, mode: s.mode };
         },
-        prepare: (read) => {
-          const chosen = chooseNode({
+        prepare: async (read) => {
+          const chosen = await chooseNode({
             read,
             have: process.versions.node,
             node: process.execPath,
             env: cleanEnv(),
             mise: findMise(),
-            run: spawnSync,
+            run: spawnAsync,
             log: (m) => console.log(m),
             me,
           });

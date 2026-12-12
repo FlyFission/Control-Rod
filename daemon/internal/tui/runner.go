@@ -188,6 +188,8 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	ticker := time.NewTicker(refresh)
 	defer ticker.Stop()
 
+	// unread is the rest of the keyboard read that the key being applied came from.
+	var unread []byte
 	apply := func(key KeyEvent) (bool, error) {
 		state.Now = nowFn()
 		var act Action
@@ -212,7 +214,10 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				break
 			}
 			leaveScreen()
-			err := runShell(ctx, act.RepoPath, inFile, outFile, rawCh, winch)
+			// Keys that arrived in the same read as s (a paste, fast typing) belong to the shell.
+			typed := append([]byte(nil), unread...)
+			unread = nil
+			err := runShell(ctx, act.RepoPath, inFile, outFile, typed, rawCh, winch)
 			if inTTY {
 				_ = setKeyMode(inFile)
 			}
@@ -268,7 +273,9 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				if ev.Kind == KeyNone {
 					continue
 				}
+				unread = chunk
 				quit, err := apply(ev)
+				chunk, unread = unread, nil
 				if quit || err != nil {
 					return err
 				}

@@ -5,13 +5,14 @@ package tui
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/creack/pty"
 )
@@ -31,7 +32,7 @@ func stopResize(ch chan os.Signal)   { signal.Stop(ch) }
 // runShell opens the person's own shell ($SHELL, else /bin/sh) in dir on a terminal of its own and
 // passes the keyboard through to it untouched, Ctrl+C included, until it exits. The control room's
 // keyboard reader keeps reading (it cannot be paused mid-read), so its bytes arrive on keys.
-func runShell(ctx context.Context, dir string, in, out *os.File, keys <-chan []byte, winch <-chan os.Signal) error {
+func runShell(ctx context.Context, dir string, in, out *os.File, typed []byte, keys <-chan []byte, winch <-chan os.Signal) error {
 	sh := os.Getenv("SHELL")
 	if sh == "" {
 		sh = "/bin/sh"
@@ -64,8 +65,43 @@ func runShell(ctx context.Context, dir string, in, out *os.File, keys <-chan []b
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	go func() { _, _ = io.Copy(out, f) }()
+	if len(typed) > 0 {
+		_, _ = f.Write(typed)
+	}
+	// The shell's output goes to the screen until the shell ends and its last output is drained;
+	// after that nothing more is written, so a late write cannot land on the redrawn control room.
+	var mu sync.Mutex
+	stopped := false
+	copied := make(chan struct{})
+	go func() {
+		defer close(copied)
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := f.Read(buf)
+			if n > 0 {
+				mu.Lock()
+				if !stopped {
+					_, _ = out.Write(buf[:n])
+				}
+				mu.Unlock()
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	finish := func() {
+		// The read ends once the shell's side closes and its output is read. A child left running
+		// in the background can hold it open, so the wait is short.
+		select {
+		case <-copied:
+		case <-time.After(500 * time.Millisecond):
+		}
+		mu.Lock()
+		stopped = true
+		mu.Unlock()
+		_ = f.Close()
+	}
 	done := make(chan struct{})
 	go func() {
 		_ = cmd.Wait()
@@ -74,11 +110,13 @@ func runShell(ctx context.Context, dir string, in, out *os.File, keys <-chan []b
 	for {
 		select {
 		case <-done:
+			finish()
 			return nil
 		case b, ok := <-keys:
 			if !ok {
 				_ = cmd.Process.Signal(syscall.SIGHUP)
 				<-done
+				finish()
 				return nil
 			}
 			_, _ = f.Write(b)

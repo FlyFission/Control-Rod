@@ -44,10 +44,11 @@ export function findMise(env = process.env, exists = existsSync) {
 /**
  * The Node (and PATH) to run the checkout with.
  * read(path): a checkout file's text, or "" when missing. have: the running Node's version.
- * run(cmd, args, opts): spawnSync-like ({ status, stdout }). log: progress lines for the person.
+ * run(cmd, args, opts): resolves like spawnSync ({ status, stdout }); asynchronous, so the update lock
+ * keeps being refreshed through a slow mise download. log: progress lines for the person.
  * Returns { ok: true, node, env } or { ok: false, message }.
  */
-export function chooseNode({ read, have, node, env, mise, run, log = () => undefined, me = "controlrod" }) {
+export async function chooseNode({ read, have, node, env, mise, run, log = () => undefined, me = "controlrod" }) {
   const floor = nodeFloor(read("package.json"));
   if (atLeast(have, floor)) return { ok: true, node, env };
   const pins = misePins(read("mise.toml"));
@@ -68,10 +69,10 @@ export function chooseNode({ read, have, node, env, mise, run, log = () => undef
     ok: false,
     message: `${tooOld}\nmise could not ${what}. Install Node.js ${want} yourself, then run \`${me} update\` again.`,
   });
-  if (run(mise, ["install", ...tools], { ...opts, stdio: ["ignore", "inherit", "inherit"] }).status !== 0) return failed(`install ${tools.join(" and ")}`);
-  const got = run(mise, ["exec", ...tools, "--", "node", "-e", "process.stdout.write(process.execPath + '\\n' + process.env.PATH)"], opts);
+  if ((await run(mise, ["install", ...tools], { ...opts, stdio: ["ignore", "inherit", "inherit"] })).status !== 0) return failed(`install ${tools.join(" and ")}`);
+  const got = await run(mise, ["exec", ...tools, "--", "node", "-e", "process.stdout.write(process.execPath + '\\n' + process.env.PATH)"], opts);
   const [path, PATH] = (got.status === 0 ? got.stdout : "").split("\n");
-  const version = path ? run(path, ["-p", "process.versions.node"], opts) : null;
+  const version = path ? await run(path, ["-p", "process.versions.node"], opts) : null;
   if (!version || version.status !== 0 || !atLeast(version.stdout.trim(), floor)) return failed(`provide Node.js ${floor} or later`);
   return { ok: true, node: path, env: { ...env, PATH } };
 }

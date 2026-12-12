@@ -42,8 +42,15 @@ func Render(state AppState) string {
 		sections = append(sections, renderL2Fleet(state, w))
 	}
 
-	if state.ScramConfirm {
+	switch {
+	case state.ScramConfirm:
 		sections = append(sections, renderScramConfirm(state, w))
+	case state.QuitConfirm:
+		sections = append(sections, renderQuitConfirm(state, w))
+	case state.Help:
+		sections = append(sections, renderHelp(state, w))
+	case state.Hist.Open:
+		sections = append(sections, renderHistory(state, w))
 	}
 	if strings.TrimSpace(state.StatusToast) != "" {
 		sections = append(sections, renderToast(state, w))
@@ -173,7 +180,7 @@ func renderL1Detail(state AppState, w int) string {
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
 	lines = append(lines, frameRow("│", p.Linework, " "+renderOversightLine(snap, p), inner))
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] New task  [c] Code here  [s] Shell  [o] App  [2] Fleet  [3] Decision  [4] Governance  [!] SCRAM  [q] "+quitLabel(state)), inner))
+	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("2 work list · Tab type a task · 3 review · 4 audit · ? keys · S SCRAM · q "+strings.ToLower(quitLabel(state))), inner))
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
 
 	return strings.Join(lines, "\n")
@@ -619,7 +626,7 @@ func renderL2Fleet(state AppState, w int) string {
 		headerTitle = fmt.Sprintf("[ L2 · QUIET FLEET (%s UNAVAILABLE) ]", GlyphUnknown)
 	}
 	lines := []string{
-		buildTopBorder("┌", "┐", "─", headerTitle, "[/] Quick Dispatch", w, p.Linework, p.BoldSlate),
+		buildTopBorder("┌", "┐", "─", headerTitle, filterTag(state), w, p.Linework, p.BoldSlate),
 	}
 
 	// Columns: what the work is (its title) first, then where it stands. Lane, mode, audit and the
@@ -642,7 +649,11 @@ func renderL2Fleet(state AppState, w int) string {
 			lines = append(lines, frameRow("│", p.Linework, "  "+p.Dim(GlyphUnknown+GlyphUnknown+GlyphUnknown+" Control plane offline — fleet state UNAVAILABLE (never faking zero)"), inner))
 		}
 	} else if len(sorted) == 0 {
-		lines = append(lines, frameRow("│", p.Linework, "  "+p.Muted("No active work packages. Press [/] to dispatch a task."), inner))
+		if state.Filter != "" {
+			lines = append(lines, frameRow("│", p.Linework, "  "+p.Muted("Nothing matches the filter. Esc clears it."), inner))
+		} else {
+			lines = append(lines, frameRow("│", p.Linework, "  "+p.Muted("No work running. Type a task below and press Enter."), inner))
+		}
 	} else {
 		// Law 3 exception folding above ExceptThreshold (40), in the stable row order.
 		visible, foldedHealthy := state.VisibleRows()
@@ -702,23 +713,11 @@ func renderL2Fleet(state AppState, w int) string {
 		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("No item selected."), inner))
 	}
 
-	// Inline prompt bar
+	// The prompt: where the room opens, ready to type a task (spec §3.8).
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-	if state.PromptMode {
-		repoLabel := fallbackText(state.PromptRepoName, filepath.Base(fallbackText(state.PromptRepo, "active-repo")))
-		promptLine := fmt.Sprintf(" %s [%s] > %s",
-			p.BoldCyan("PROMPT"),
-			p.Slate(repoLabel),
-			promptWithCursor(state, inner-len([]rune(repoLabel))-14),
-		)
-		lines = append(lines, frameRow("│", p.Linework, promptLine, inner))
-	} else {
-		// The prompt bar is always in view, so there is a visible place to say what you want done.
-		repoLabel := fallbackText(state.PromptRepoName, filepath.Base(fallbackText(state.PromptRepo, "this folder")))
-		lines = append(lines, frameRow("│", p.Linework, " "+p.Cyan("›")+" "+p.Muted("Press / and type what you want done in "+repoLabel), inner))
-		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] New task  [c] Code here  [Enter] Open  [s] Shell  [o] App  [4] Governance  [!] SCRAM  [q] "+quitLabel(state)), inner))
+	for _, l := range composeLines(state, inner) {
+		lines = append(lines, frameRow("│", p.Linework, l, inner))
 	}
-
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
 	return strings.Join(lines, "\n")
 }
@@ -1171,12 +1170,69 @@ func formatCRGOControlBadge(ctrl GovernanceControl, unavailable bool, p Palette)
 func renderScramConfirm(state AppState, w int) string {
 	p := state.Palette
 	inner := w - 2
+	cancel, scram := "[ Cancel ]", "[ SCRAM: drop all rods ]"
+	if state.ScramChoice == 1 {
+		scram = p.BoldRed("▸" + scram)
+		cancel = p.Muted(" " + cancel)
+	} else {
+		cancel = p.BoldSlate("▸" + cancel)
+		scram = p.Muted(" " + scram)
+	}
 	lines := []string{
-		buildTopBorder("╔", "╗", "═", "[ "+GlyphTrip+" CONFIRM EMERGENCY SCRAM ]", "[Esc/n] Cancel", w, p.BoldRed, p.BoldRed),
-		frameRow("║", p.BoldRed, " "+p.BoldRed("Dropping control rods will halt active agent runs and quarantine uncommitted worktrees."), inner),
-		frameRow("║", p.BoldRed, " "+p.BoldSlate("Press [y] or [Enter] to confirm SCRAM, or [n] / [Esc] to abort."), inner),
+		buildTopBorder("╔", "╗", "═", "[ "+GlyphTrip+" CONFIRM EMERGENCY SCRAM ]", "[Esc] Cancel", w, p.BoldRed, p.BoldRed),
+		frameRow("║", p.BoldRed, " "+p.BoldRed("Dropping control rods halts active agent runs and quarantines uncommitted worktrees."), inner),
+		frameRow("║", p.BoldRed, " "+cancel+"   "+scram, inner),
+		frameRow("║", p.BoldRed, " "+p.Muted("← → choose · Enter does the chosen one · Esc cancels"), inner),
 		p.BoldRed("╚" + strings.Repeat("═", inner) + "╝"),
 	}
+	return strings.Join(lines, "\n")
+}
+
+func renderQuitConfirm(state AppState, w int) string {
+	p := state.Palette
+	inner := w - 2
+	lines := []string{
+		buildTopBorder("┌", "┐", "─", "[ QUIT THE CONTROL ROOM? ]", "[Esc] Stay", w, p.Linework, p.BoldSlate),
+		frameRow("│", p.Linework, " "+p.Slate(quitSummary(state)), inner),
+		frameRow("│", p.Linework, " "+p.Muted("Enter quits · Esc stays"), inner),
+		p.Linework("└" + strings.Repeat("─", inner) + "┘"),
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderHelp(state AppState, w int) string {
+	p := state.Palette
+	inner := w - 2
+	lines := []string{buildTopBorder("┌", "┐", "─", "[ KEYS THAT WORK NOW ]", "[Esc] Close", w, p.Linework, p.BoldSlate)}
+	for _, k := range helpKeys(state) {
+		lines = append(lines, frameRow("│", p.Linework, fmt.Sprintf(" %-14s %s", p.BoldSlate(k[0]), p.Slate(k[1])), inner))
+	}
+	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
+	return strings.Join(lines, "\n")
+}
+
+func renderHistory(state AppState, w int) string {
+	p := state.Palette
+	inner := w - 2
+	lines := []string{buildTopBorder("┌", "┐", "─", "[ TASKS YOU SENT ]", "[Esc] Back to your draft", w, p.Linework, p.BoldSlate)}
+	lines = append(lines, frameRow("│", p.Linework, " "+p.Cyan("search ›")+" "+p.BoldSlate(state.Hist.Query), inner))
+	matches := state.HistoryMatches()
+	if len(matches) == 0 {
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("Nothing matches"), inner))
+	}
+	for i, m := range matches {
+		if i >= 8 {
+			lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(fmt.Sprintf("%d more: type to narrow", len(matches)-8)), inner))
+			break
+		}
+		mark, style := "  ", p.Slate
+		if i == clampIndex(state.Hist.Index, len(matches)) {
+			mark, style = "▸ ", p.BoldSlate
+		}
+		lines = append(lines, frameRow("│", p.Linework, " "+mark+style(TruncatePlain(m, inner-4)), inner))
+	}
+	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("↑↓ choose · Enter puts it in the prompt (it does not send) · Esc goes back"), inner))
+	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
 	return strings.Join(lines, "\n")
 }
 
@@ -1296,4 +1352,103 @@ func promptWithCursor(state AppState, width int) string {
 		cursor = ansiRev + at + ansiReset
 	}
 	return p.BoldSlate(before) + cursor + p.BoldSlate(after)
+}
+
+func filterTag(state AppState) string {
+	p := state.Palette
+	switch {
+	case state.FilterMode:
+		return p.Cyan("[ filter › ") + p.BoldSlate(state.Filter) + p.Cyan("▏]")
+	case state.Filter != "":
+		return p.Cyan("[ filter: " + state.Filter + " · Esc clears ]")
+	}
+	return ""
+}
+
+// composeLines draws the bottom of the work list: the / menu while a command is typed,
+// the receipt for the last task sent, the prompt, and one row naming the keys that work now.
+func composeLines(state AppState, inner int) []string {
+	p := state.Palette
+	var out []string
+	if state.PromptMode && IsCommandDraft(state.PromptBuffer) {
+		for _, c := range MatchCommands(state.PromptBuffer) {
+			out = append(out, "   "+p.BoldSlate(fmt.Sprintf("%-8s", c.Name))+" "+p.Muted(c.Doc))
+		}
+	}
+	if line := state.Receipt.Line(); line != "" {
+		style := p.Slate
+		if state.Receipt.Stage == "failed" {
+			style = p.Amber
+		}
+		out = append(out, " "+style(line))
+	}
+	repoLabel := fallbackText(state.PromptRepoName, filepath.Base(fallbackText(state.PromptRepo, "this folder")))
+	switch {
+	case state.PromptMode && state.PromptBuffer == "":
+		cursor := "▏"
+		if p.Mode != ColorNone {
+			cursor = ansiRev + " " + ansiReset
+		}
+		out = append(out, " "+p.BoldCyan("›")+" "+cursor+p.Muted("type a task for "+repoLabel))
+	case state.PromptMode:
+		out = append(out, " "+p.BoldCyan("›")+" "+promptWithCursor(state, inner-4))
+	case state.PromptBuffer != "":
+		out = append(out, " "+p.Muted("› "+TruncatePlain(state.PromptBuffer, inner-14)+"  (draft)"))
+	default:
+		out = append(out, " "+p.Muted("› Tab to type a task for "+repoLabel))
+	}
+	out = append(out, " "+p.Muted(footerKeys(state)))
+	return out
+}
+
+// enterLabel names what Enter does on the selected work (spec §3.8: one key, always labeled).
+func enterLabel(state AppState) string {
+	if item, ok := state.SelectedFleetItem(); ok && item.NeedsYou {
+		return "decide"
+	}
+	return "details"
+}
+
+// footerKeys is the one row that says what works right now.
+func footerKeys(state AppState) string {
+	switch {
+	case state.FilterMode:
+		return "type to filter · Enter keep · Esc clear"
+	case state.PromptMode && IsCommandDraft(state.PromptBuffer):
+		return "Enter run the command · // starts a task with a slash · Esc work list"
+	case state.PromptMode:
+		return "Enter send · Esc work list · / commands · Ctrl+R past tasks · F1 keys · F2 SCRAM"
+	}
+	q := "q " + strings.ToLower(quitLabel(state))
+	return "Enter " + enterLabel(state) + " · ↑↓ pick · ] next needing you · / filter · Tab type a task · ? keys · S SCRAM · " + q
+}
+
+// helpKeys lists the keys for the current focus.
+func helpKeys(state AppState) [][2]string {
+	if state.PromptMode {
+		return [][2]string{
+			{"letters", "type the task (q, s, c are letters here)"},
+			{"Enter", "send it; a receipt follows the new work"},
+			{"/code /shell", "your coding agent or shell, here"},
+			{"/quit /scram", "leave the room, or open the SCRAM confirmation"},
+			{"//", "start a task with a slash"},
+			{"Ctrl+R", "past tasks (puts one in the prompt, never sends)"},
+			{"←→ Home End", "move; Option-←→ by word; Ctrl+A/E/U/K/W edit"},
+			{"Esc or Tab", "the work list (your draft stays)"},
+			{"↑↓", "the work list, when the prompt is empty"},
+			{"Ctrl+C", "clear the draft (never quits)"},
+			{"F2", "SCRAM confirmation (starts on Cancel)"},
+		}
+	}
+	return [][2]string{
+		{"↑↓ j k", "pick work"},
+		{"Enter", "decide when it needs you, else details"},
+		{"] [", "next or previous work needing you"},
+		{"/", "filter the list (Esc clears)"},
+		{"Tab or Esc", "back to typing a task"},
+		{"1 2 3 4", "glance, work, review, audit"},
+		{"o", "open the app"},
+		{"S or F2", "SCRAM confirmation (starts on Cancel)"},
+		{"q", "quit (says what keeps running first)"},
+	}
 }

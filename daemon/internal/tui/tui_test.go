@@ -202,6 +202,7 @@ func TestL2ExceptionFoldingAboveFortyItems(t *testing.T) {
 	}
 	state := NewAppState(snap, NewPalette(ColorNone))
 	state.Level = Level2Fleet
+	state.PromptMode = false
 
 	foldedOut := Render(state)
 	if !strings.Contains(foldedOut, "WP-ATTN") {
@@ -230,6 +231,12 @@ func TestUpdateKeyboardNavigationAndModals(t *testing.T) {
 	if state.Level != Level2Fleet || selPos(state) != 0 {
 		t.Fatalf("unexpected initial state: level=%v idx=%d", state.Level, selPos(state))
 	}
+
+	// The room opens ready to type; Esc goes to the work list.
+	if !state.PromptMode {
+		t.Fatal("the room opens in compose focus")
+	}
+	state, _ = Update(state, KeyEvent{Kind: KeyEsc})
 
 	// Move down with 'j', up with 'k'.
 	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: 'j'})
@@ -282,10 +289,10 @@ func TestUpdateKeyboardNavigationAndModals(t *testing.T) {
 		t.Fatalf("second Esc should return to L2, got %v", state.Level)
 	}
 
-	// '/' enters inline prompt input mode, supports backspace, Enter dispatches.
-	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: '/'})
+	// Tab goes back to typing; backspace edits; Enter sends and stays ready for the next task.
+	state, _ = Update(state, KeyEvent{Kind: KeyTab})
 	if !state.PromptMode {
-		t.Fatalf("expected PromptMode=true after '/'")
+		t.Fatalf("expected PromptMode=true after Tab")
 	}
 	for _, r := range "fix authx" {
 		state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: r})
@@ -295,26 +302,42 @@ func TestUpdateKeyboardNavigationAndModals(t *testing.T) {
 		t.Fatalf("expected buffer 'fix auth', got %q", state.PromptBuffer)
 	}
 	state, act = Update(state, KeyEvent{Kind: KeyEnter})
-	if state.PromptMode {
-		t.Fatalf("PromptMode should close after Enter")
+	if !state.PromptMode || state.Receipt.Stage != "sending" {
+		t.Fatalf("after Enter the prompt stays ready and a receipt follows: mode=%v receipt=%+v", state.PromptMode, state.Receipt)
 	}
 	if act.Kind != ActionDispatchPrompt || act.PromptText != "fix auth" || act.RepoPath != "/workspace/acme/payments-api" {
 		t.Fatalf("unexpected dispatch action: %+v", act)
 	}
 
-	// '!' opens SCRAM confirmation modal; 'n' cancels; '!' + 'y' triggers ActionTriggerScram.
-	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: '!'})
-	if !state.ScramConfirm || act.Kind != ActionNone {
-		t.Fatalf("expected ScramConfirm modal without immediate SCRAM firing")
+	// In the prompt, '!' and 'S' are letters. F2 opens the SCRAM confirmation from anywhere,
+	// starting on Cancel: Enter there cancels; tripping takes moving to SCRAM, then Enter.
+	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: 'S'})
+	if state.ScramConfirm || state.PromptBuffer != "S" {
+		t.Fatalf("S in the prompt is a letter: %q", state.PromptBuffer)
 	}
-	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: 'n'})
+	state, act = Update(state, KeyEvent{Kind: KeyF2})
+	if !state.ScramConfirm || act.Kind != ActionNone || state.ScramChoice != 0 {
+		t.Fatalf("F2 opens the confirmation on Cancel")
+	}
+	state, act = Update(state, KeyEvent{Kind: KeyEnter})
 	if state.ScramConfirm || act.Kind != ActionNone {
-		t.Fatalf("expected 'n' to cancel SCRAM modal")
+		t.Fatalf("Enter on Cancel cancels, got %+v", act)
 	}
-	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: '!'})
+	// In the work list: '!' only focuses (never trips); S opens the confirmation.
+	state, _ = Update(state, KeyEvent{Kind: KeyEsc})
+	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: '!'})
+	if state.ScramConfirm || act.Kind != ActionNone || state.Level != Level1Overview {
+		t.Fatalf("! only focuses the SCRAM tile")
+	}
+	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: 'S'})
 	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: 'y'})
+	if !state.ScramConfirm || act.Kind != ActionNone {
+		t.Fatalf("y is not a shortcut: the choice is deliberate")
+	}
+	state, _ = Update(state, KeyEvent{Kind: KeyRight})
+	state, act = Update(state, KeyEvent{Kind: KeyEnter})
 	if state.ScramConfirm || act.Kind != ActionTriggerScram {
-		t.Fatalf("expected 'y' to confirm SCRAM, got modal=%v act=%+v", state.ScramConfirm, act)
+		t.Fatalf("choosing SCRAM then Enter trips, got modal=%v act=%+v", state.ScramConfirm, act)
 	}
 }
 
@@ -698,7 +721,7 @@ func TestRunnerOnceAndInteractiveLoop(t *testing.T) {
 	// 2. Interactive key loop with prompt dispatch & quit
 	var dispatchedText string
 	buf.Reset()
-	keys := strings.NewReader("42/ship tests\rq")
+	keys := strings.NewReader("ship tests\r\t4q\r")
 	err = Run(context.Background(), Config{
 		Demo:            true,
 		Once:            false,
@@ -857,7 +880,7 @@ func TestCardListOnlyIsHonest(t *testing.T) {
 	st := NewAppState(snap, NewPalette(ColorNone))
 	st.Width = 120
 	out := Render(st)
-	for _, want := range []string{"Fix the login typo", "RODS [", "UNKNOWN", "Press / and type what you want done"} {
+	for _, want := range []string{"Fix the login typo", "RODS [", "UNKNOWN", "type a task for"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("frame should contain %q:\n%s", want, out)
 		}
@@ -963,7 +986,7 @@ func TestRoomDrawsAndQuitsWhileReadIsSlow(t *testing.T) {
 			},
 		}, strings.NewReader(""), &buf)
 	}()
-	keys <- []byte("q")
+	keys <- []byte("\tq\r")
 	select {
 	case err := <-done:
 		if err != nil {
@@ -1096,7 +1119,7 @@ func TestReaderPollsOnItsOwnClock(t *testing.T) {
 		}, strings.NewReader(""), io.Discard)
 	}()
 	time.Sleep(200 * time.Millisecond)
-	keys <- []byte("q")
+	keys <- []byte("\tq\r")
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
@@ -1203,6 +1226,7 @@ func TestReviewStaysPinned(t *testing.T) {
 	w := FleetItem{ID: "P", NeedsYou: true, Summary: "Old title", RevisionDigest: "sha256:aaa", EvidenceDigest: "sha256:e1"}
 	st := NewAppState(fleetOf(w), NewPalette(ColorNone))
 	st.Now = fixedTime()
+	st.PromptMode = false
 	st, _ = Update(st, KeyEvent{Kind: KeyEnter})
 	if st.Level != Level3Decision || !st.Review.Pinned() {
 		t.Fatal("Enter should open a pinned review")

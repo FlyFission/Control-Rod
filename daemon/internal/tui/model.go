@@ -347,6 +347,14 @@ type AppState struct {
 	QuitLabel      string
 	ScramConfirm   bool
 	Unsent         []string // tasks that failed to send while another draft was in the prompt
+	ScramChoice    int      // 0 = Cancel (where the confirmation starts), 1 = SCRAM
+	QuitConfirm    bool
+	Help           bool
+	Filter         string // work-list filter (navigate focus, /)
+	FilterMode     bool   // typing the filter
+	Receipt        Receipt
+	History        []string // tasks sent, oldest first
+	Hist           HistoryView
 	TraceModal     bool
 	StatusToast    string
 	Width          int
@@ -363,11 +371,12 @@ func NewAppState(snap PlantSnapshot, pal Palette) AppState {
 		now = time.Now().UTC()
 	}
 	state := AppState{
-		Level:   Level2Fleet,
-		Width:   120,
-		Height:  36,
-		Palette: pal,
-		Now:     now,
+		Level:      Level2Fleet,
+		PromptMode: true, // compose is the first focus: type a task and press Enter
+		Width:      120,
+		Height:     36,
+		Palette:    pal,
+		Now:        now,
 	}
 	return ApplySnapshot(state, snap)
 }
@@ -458,7 +467,7 @@ func ApplySnapshot(state AppState, snap PlantSnapshot) AppState {
 			state.Review.Condition = ""
 		}
 	}
-	return state
+	return noteListed(state)
 }
 
 // changedBinding: a digest that was known and now reads differently (unknown stays unknown).
@@ -484,12 +493,14 @@ func (s AppState) Rows() []FleetItem {
 	out := make([]FleetItem, 0, len(byID))
 	for _, id := range s.Order {
 		if it, ok := byID[id]; ok {
-			out = append(out, it)
+			if matchesFilter(it, s.Filter) {
+				out = append(out, it)
+			}
 			delete(byID, id)
 		}
 	}
 	for _, it := range SortedFleet(s.Snapshot.Fleet) {
-		if _, ok := byID[it.ID]; ok {
+		if _, ok := byID[it.ID]; ok && matchesFilter(it, s.Filter) {
 			out = append(out, it)
 		}
 	}
@@ -637,63 +648,93 @@ func clampIndex(idx, n int) int {
 
 // Update is the pure, deterministic state reducer for the Control Room TUI.
 // It performs no I/O and is 100% unit-testable without a TTY.
+//
+// Focus (spec §3.8): compose (the task prompt, where the room opens), navigate (the work
+// list or a level), or an overlay (SCRAM or quit confirmation, help, task history).
 func Update(state AppState, key KeyEvent) (AppState, Action) {
-	// Ctrl+C never quits on its own (spec 3.8): in the prompt it clears the draft.
-	if key.Kind == KeyCtrlC && !state.PromptMode {
-		state.StatusToast = "Ctrl+C doesn't quit here: press q to quit"
-		return state, Action{Kind: ActionNone}
+	none := Action{Kind: ActionNone}
+	if key.Kind == KeyNone {
+		return state, none
 	}
-
-	// SCRAM confirmation modal takes priority so an operator can never accidentally
-	// fire a SCRAM or lose focus while confirming.
-	if state.ScramConfirm {
+	// Overlays take every key until they close, so nothing behind them acts by accident.
+	switch {
+	case state.ScramConfirm:
+		return updateScramConfirm(state, key)
+	case state.QuitConfirm:
 		switch {
-		case key.Kind == KeyEsc || (key.Kind == KeyRune && (key.Rune == 'n' || key.Rune == 'N')):
-			state.ScramConfirm = false
-			state.StatusToast = "SCRAM canceled — no rods dropped"
-			return state, Action{Kind: ActionNone}
-		case key.Kind == KeyEnter || (key.Kind == KeyRune && (key.Rune == 'y' || key.Rune == 'Y')):
-			state.ScramConfirm = false
-			state.StatusToast = "SCRAM requested — awaiting control-plane confirmation"
-			return state, Action{Kind: ActionTriggerScram, Reason: "operator-tui-scram"}
-		default:
-			return state, Action{Kind: ActionNone}
+		case key.Kind == KeyEnter:
+			state.QuitConfirm = false
+			return state, Action{Kind: ActionQuit}
+		case key.Kind == KeyEsc || key.Kind == KeyCtrlC || (key.Kind == KeyRune && (key.Rune == 'n' || key.Rune == 'N')):
+			state.QuitConfirm = false
+			state.StatusToast = "Still here"
 		}
+		return state, none
+	case state.Help:
+		if key.Kind == KeyEsc || key.Kind == KeyF1 || key.Kind == KeyEnter || key.Kind == KeyCtrlC ||
+			(key.Kind == KeyRune && (key.Rune == 'q' || key.Rune == '?')) {
+			state.Help = false
+		}
+		return state, none
+	case state.Hist.Open:
+		return updateHistory(state, key)
 	}
 
-	// Inline prompt input mode (activated via '/' on L1/L2).
+	switch key.Kind {
+	case KeyF2: // SCRAM from any room screen, typing included
+		return openScramConfirm(state), none
+	case KeyF1:
+		state.Help = true
+		return state, none
+	}
+
 	if state.PromptMode {
 		return updatePrompt(state, key)
 	}
+	if state.FilterMode {
+		return updateFilter(state, key)
+	}
 
-	// Global navigation and emergency keys across all 4 ISA-101 levels.
+	// Ctrl+C never quits on its own (spec §3.8).
+	if key.Kind == KeyCtrlC {
+		state.StatusToast = "Ctrl+C doesn't quit here: press q to quit"
+		return state, none
+	}
+
+	// Navigate: level and emergency keys across all four levels.
 	if key.Kind == KeyRune {
 		switch key.Rune {
 		case 'q':
-			return state, Action{Kind: ActionQuit}
+			return askQuit(state)
+		case '?':
+			state.Help = true
+			return state, none
 		case '1':
 			state.Level = Level1Overview
 			state.TraceModal = false
-			return state, Action{Kind: ActionNone}
+			return state, none
 		case '2':
 			state.Level = Level2Fleet
 			state.TraceModal = false
-			return state, Action{Kind: ActionNone}
+			return state, none
 		case '3':
 			if st, ok := openReview(state); ok {
 				state = st
 			} else {
-				state.StatusToast = "No fleet item selected for L3 Decision Instrument"
+				state.StatusToast = "No work selected to review"
 			}
-			return state, Action{Kind: ActionNone}
+			return state, none
 		case '4':
 			state.Level = Level4Governance
 			state.TraceModal = false
-			return state, Action{Kind: ActionNone}
-		case '!', 'S':
-			state.ScramConfirm = true
-			state.StatusToast = "Confirm SCRAM: press [y] or [Enter] to drop rods, [n]/[Esc] to cancel"
-			return state, Action{Kind: ActionNone}
+			return state, none
+		case 'S':
+			return openScramConfirm(state), none
+		case '!':
+			// Focus only: no single key ever requests a trip.
+			state.Level = Level1Overview
+			state.StatusToast = "SCRAM is on the top strip: press S to open its confirmation"
+			return state, none
 		case 'R':
 			state.StatusToast = "Refreshing telemetry…"
 			return state, Action{Kind: ActionRefresh}
@@ -709,8 +750,127 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 	case Level4Governance:
 		return updateGovernanceLevel(state, key)
 	default:
-		return state, Action{Kind: ActionNone}
+		return state, none
 	}
+}
+
+// compose puts the cursor back in the task prompt on the work list.
+func compose(state AppState) AppState {
+	state.PromptMode = true
+	state.FilterMode = false
+	state.Level = Level2Fleet
+	state.PromptCursor = len([]rune(state.PromptBuffer))
+	return state
+}
+
+func openScramConfirm(state AppState) AppState {
+	state.ScramConfirm = true
+	state.ScramChoice = 0 // starts on Cancel
+	return state
+}
+
+// askQuit opens the quit summary; opened from a coding session, q just goes back to it.
+func askQuit(state AppState) (AppState, Action) {
+	if state.QuitLabel != "" {
+		return state, Action{Kind: ActionQuit}
+	}
+	state.QuitConfirm = true
+	return state, Action{Kind: ActionNone}
+}
+
+// updateScramConfirm: the confirmation starts on Cancel; tripping takes moving to SCRAM
+// and pressing Enter.
+func updateScramConfirm(state AppState, key KeyEvent) (AppState, Action) {
+	switch {
+	case key.Kind == KeyEsc || key.Kind == KeyCtrlC || (key.Kind == KeyRune && (key.Rune == 'n' || key.Rune == 'N')):
+		state.ScramConfirm = false
+		state.StatusToast = "SCRAM canceled — no rods dropped"
+	case key.Kind == KeyLeft || key.Kind == KeyUp || key.Kind == KeyBackTab:
+		state.ScramChoice = 0
+	case key.Kind == KeyRight || key.Kind == KeyDown || key.Kind == KeyTab:
+		state.ScramChoice = 1
+	case key.Kind == KeyEnter:
+		state.ScramConfirm = false
+		if state.ScramChoice != 1 {
+			state.StatusToast = "SCRAM canceled — no rods dropped"
+			return state, Action{Kind: ActionNone}
+		}
+		state.ScramChoice = 0
+		state.StatusToast = "SCRAM requested — awaiting control-plane confirmation"
+		return state, Action{Kind: ActionTriggerScram, Reason: "operator-tui-scram"}
+	}
+	return state, Action{Kind: ActionNone}
+}
+
+// updateHistory is the Ctrl+R list: typing narrows it, Enter puts the task in the prompt
+// (never sends), Esc puts your draft back.
+func updateHistory(state AppState, key KeyEvent) (AppState, Action) {
+	matches := state.HistoryMatches()
+	switch key.Kind {
+	case KeyEsc, KeyCtrlC:
+		state.PromptBuffer = state.Hist.Draft
+		state.PromptCursor = len([]rune(state.PromptBuffer))
+		state.Hist = HistoryView{}
+	case KeyUp, KeyCtrl:
+		if key.Kind == KeyCtrl && key.Rune != 'r' && key.Rune != 'p' {
+			if key.Rune == 'n' {
+				state.Hist.Index = max(0, state.Hist.Index-1)
+			}
+			break
+		}
+		state.Hist.Index = min(state.Hist.Index+1, max(0, len(matches)-1))
+	case KeyDown:
+		state.Hist.Index = max(0, state.Hist.Index-1)
+	case KeyEnter:
+		if len(matches) > 0 {
+			state.PromptBuffer = matches[clampIndex(state.Hist.Index, len(matches))]
+			state.PromptCursor = len([]rune(state.PromptBuffer))
+		} else {
+			state.PromptBuffer = state.Hist.Draft
+		}
+		state.Hist = HistoryView{}
+		state.PromptMode = true
+	case KeyBackspace:
+		if r := []rune(state.Hist.Query); len(r) > 0 {
+			state.Hist.Query = string(r[:len(r)-1])
+			state.Hist.Index = 0
+		}
+	case KeyRune:
+		state.Hist.Query += string(key.Rune)
+		state.Hist.Index = 0
+	case KeyPaste:
+		state.Hist.Query += cleanPaste(key.Text)
+		state.Hist.Index = 0
+	}
+	return state, Action{Kind: ActionNone}
+}
+
+// updateFilter types the work-list filter: Enter keeps it, Esc clears it.
+func updateFilter(state AppState, key KeyEvent) (AppState, Action) {
+	switch key.Kind {
+	case KeyEnter:
+		state.FilterMode = false
+	case KeyEsc, KeyCtrlC:
+		state.FilterMode = false
+		state.Filter = ""
+	case KeyBackspace:
+		if r := []rune(state.Filter); len(r) > 0 {
+			state.Filter = string(r[:len(r)-1])
+		}
+	case KeyRune:
+		state.Filter += string(key.Rune)
+	case KeyPaste:
+		state.Filter += cleanPaste(key.Text)
+	case KeyUp, KeyDown:
+		state.FilterMode = false
+		return updateFleetLevel(state, key)
+	}
+	if rows := state.Rows(); len(rows) > 0 {
+		if _, ok := findItem(rows, state.SelectedID); !ok {
+			state.SelectedID = rows[0].ID
+		}
+	}
+	return state, Action{Kind: ActionNone}
 }
 
 func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
@@ -727,26 +887,29 @@ func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
 		if st, ok := openReview(state); ok {
 			state = st
 		} else {
-			state.StatusToast = "No work packages in fleet"
+			state.StatusToast = "No work in the list yet"
 		}
+	case key.Kind == KeyEsc:
+		if state.Filter != "" {
+			state.Filter = ""
+			state.StatusToast = "Filter cleared"
+			break
+		}
+		state = compose(state)
+	case key.Kind == KeyTab:
+		state = compose(state)
 	case key.Kind == KeyRune && key.Rune == '/':
-		state.PromptMode = true
-		state.PromptCursor = len([]rune(state.PromptBuffer)) // a kept draft comes back as it was
 		state.Level = Level2Fleet
-		state.StatusToast = "Type the task and press Enter (Esc keeps the draft)"
-	case key.Kind == KeyRune && key.Rune == 's':
-		return state, Action{Kind: ActionShell, RepoPath: state.PromptRepo}
-	case key.Kind == KeyRune && key.Rune == 'c':
-		return state, Action{Kind: ActionCode, RepoPath: state.PromptRepo}
+		state.FilterMode = true
 	case key.Kind == KeyRune && key.Rune == 'o':
 		state.StatusToast = "Opening the app in your browser…"
 		return state, Action{Kind: ActionOpenApp}
 	case key.Kind == KeyRune && key.Rune == 'f':
 		state.ShowAllHealthy = !state.ShowAllHealthy
 		if state.ShowAllHealthy {
-			state.StatusToast = "Expanded all healthy running rows"
+			state.StatusToast = "Showing every running row"
 		} else {
-			state.StatusToast = "Exception folding active (>40 items)"
+			state.StatusToast = "Folding healthy running rows (over 40)"
 		}
 	case key.Kind == KeyRune && key.Rune == 'w':
 		// Jump to the first work needing the person.
@@ -754,7 +917,6 @@ func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
 			if item.NeedsYou {
 				state.SelectedID = item.ID
 				state.Level = Level2Fleet
-				state.StatusToast = fmt.Sprintf("Focused Needs-You item %s", item.ID)
 				break
 			}
 		}
@@ -904,11 +1066,16 @@ func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
 	case KeyEsc, KeyTab:
 		state.PromptMode = false
 		if strings.TrimSpace(state.PromptBuffer) != "" {
-			state.StatusToast = "Draft kept: press / to go back to it"
+			state.StatusToast = "Draft kept: Tab goes back to it"
+		}
+	case KeyUp, KeyDown:
+		if len(runes) == 0 {
+			state.PromptMode = false // into the work list
 		}
 	case KeyCtrlC:
 		if len(runes) == 0 {
-			state.PromptMode = false
+			state.StatusToast = "Ctrl+C doesn't quit here: type /quit"
+			break
 		}
 		set(nil, 0)
 		state.StatusToast = "Draft cleared"
@@ -917,15 +1084,18 @@ func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
 		if text == "" {
 			return state, Action{Kind: ActionNone}
 		}
-		state.PromptMode = false
+		if IsCommandDraft(text) {
+			return runCommand(state, text)
+		}
+		text = strings.TrimPrefix(text, "/") // "//" types a task starting with a slash
 		set(nil, 0)
 		if len(state.Unsent) > 0 {
 			// A task that failed to send earlier comes back now that the prompt is free.
 			next := state.Unsent[0]
 			state.Unsent = state.Unsent[1:]
-			state.PromptMode = true
 			set([]rune(next), len([]rune(next)))
 		}
+		state.Receipt = Receipt{Text: text, Stage: "sending"}
 		repo := state.PromptRepo
 		if repo == "" {
 			if item, ok := state.SelectedFleetItem(); ok {
@@ -951,6 +1121,11 @@ func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
 		set(runes, len(runes))
 	case KeyCtrl:
 		switch key.Rune {
+		case 'r':
+			state.Hist = HistoryView{Open: true, Draft: state.PromptBuffer}
+			if len(state.History) == 0 {
+				state.StatusToast = "No tasks sent yet"
+			}
 		case 'a':
 			set(runes, 0)
 		case 'e':

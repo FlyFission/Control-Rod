@@ -35,6 +35,7 @@ export const REASONS: Record<string, Reason> = {
   unsigned: r("This needs a verified passkey signature over the exact digest on record, and none was given.", "Sign the request with your passkey over the version you reviewed. If you have none yet, run controlrod passkey add in a terminal on this computer."),
   "wrong-state": r("The work is not in a state this action applies to.", "Wait for the work to reach the step this action belongs to, or choose the action for its current step."),
   "missing-pre-check": r("Acceptance was asked for before any pre-check exists.", "Let the agent pre-check finish, then decide."),
+  "tests-not-run": r("The tests could not run in the sandbox, and a new check would see the same result.", "Send the card back to run the author and the tests again, or accept it with findings."),
   "reason-required": r("This action needs a written reason.", "Write why, then try again."),
 
   // The card terminal (card-terminals.ts).

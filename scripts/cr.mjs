@@ -925,6 +925,10 @@ async function promptCommand(text) {
 }
 
 async function updateCommand(flags) {
+  if (process.env.CONTROLROD_PACKAGED === "1") {
+    console.log((await import("./lib/packaged-update.mjs")).packagedUpdateText(process.platform));
+    return 0;
+  }
   const pnpmCmd = which("pnpm");
   try {
     return await update(

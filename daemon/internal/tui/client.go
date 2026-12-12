@@ -452,6 +452,7 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 
 	// Parse CRGO Governance Matrix from /governance/matrix (supports both nested families[].controls and top-level controls[] from services/api/src/governance.ts).
 	if errMatrix == nil && len(matrixRaw.Families) > 0 {
+		snap.MatrixKnown = true
 		if matrixRaw.ComplianceDisclaimer != "" {
 			snap.ComplianceDisclaimer = matrixRaw.ComplianceDisclaimer
 		} else if matrixRaw.ComplianceDisclaimerCamel != "" {
@@ -628,6 +629,7 @@ func DemoSnapshot(now time.Time) PlantSnapshot {
 		Drill:              false,
 		ChainIntact:        true,
 		ChainKnown:         true,
+		MatrixKnown:        true,
 		SealNumber:         48,
 		FlightRecorderMode: "metadata-only",
 		Annunciator: Annunciator{
@@ -948,7 +950,7 @@ func expireInstruments(s PlantSnapshot) PlantSnapshot {
 	}
 	s.Reserves = reserves
 	s.Oversight = OversightHealth{Status: "UNAVAILABLE"}
-	s.ChainKnown, s.ChainIntact = false, false
+	s.ChainKnown, s.ChainIntact, s.MatrixKnown = false, false, false
 	s.GovernanceRows = CanonicalCRGOFamilies(false)
 	return s
 }

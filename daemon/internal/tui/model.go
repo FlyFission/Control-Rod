@@ -157,6 +157,27 @@ func (f FleetItem) IsHealthyWorking() bool {
 	return upper != "TRIP" && upper != "HOLD" && upper != "FAILED"
 }
 
+// AuditCheck is the last check of the flight record on this machine (v on the audit level).
+type AuditCheck struct {
+	Running  bool
+	Done     bool
+	At       time.Time
+	NoLog    bool // no flight record on this machine yet
+	Valid    bool
+	Anchored bool
+	Events   int
+	Problem  string
+}
+
+// AuditExport is the last audit bundle written (e on the audit level).
+type AuditExport struct {
+	Note    string // said beside a bundle that was written, e.g. what it leaves out
+	Running bool
+	Done    bool
+	Dir     string
+	Err     string
+}
+
 // OversightHealth tracks Law 4 anti-rubber-stamp and human oversight telemetry.
 type OversightHealth struct {
 	Known                bool
@@ -250,6 +271,7 @@ type PlantSnapshot struct {
 	Drill                bool
 	ChainIntact          bool
 	ChainKnown           bool
+	MatrixKnown          bool // the live control matrix was read; otherwise the rows are the catalog only
 	SealNumber           int
 	FlightRecorderMode   string
 	Reserves             []ReserveMeter
@@ -312,7 +334,7 @@ const (
 	// ActionShell opens the person's own shell in the folder the session started in; the control
 	// room comes back when it exits.
 	ActionShell
-	// ActionOpenApp opens the Control Rod app in the browser.
+	// ActionOpenApp opens the Control Rod app in the browser, at Action.Path when set.
 	ActionOpenApp
 	// ActionCode starts the person's coding agent (Claude Code, Codex, ...) in this terminal, in the
 	// repository the session started in: the single-agent "build fast" session, inside the control
@@ -322,6 +344,7 @@ const (
 
 // Action is returned by Update when a key triggers an external side-effect.
 type Action struct {
+	Path       string // ActionOpenApp: the app page to open, such as /records
 	Kind       ActionKind
 	PackageID  string
 	RepoPath   string
@@ -340,7 +363,14 @@ type AppState struct {
 	L1Focus        int    // 0 none, else 1+ the focused tile (WAITING ON YOU, STUCK, INPUT CHANGED, SCRAM)
 	L3Pane         string // the decision card's open detail: "", "diff", "evidence" or "trace"
 	L3Scroll       int    // first line shown in that detail
+	l4Measure      bool   // render the audit level without the family's controls, to measure it
 	l3Measure      bool   // render the decision card without its detail body, to measure it
+	L4Controls     bool   // the audit level's controls section is open (Tab)
+	L4Family       bool   // Enter: the selected family's controls and their evidence
+	L4Scroll       int    // first line shown of that family
+	L4Export       int    // 0 closed, else 1+ the chosen export (e)
+	Audit          AuditCheck
+	Export         AuditExport
 	ShowAllHealthy bool
 	PromptMode     bool
 	PromptBuffer   string
@@ -1097,22 +1127,75 @@ func versionNote(item FleetItem) string {
 
 func updateGovernanceLevel(state AppState, key KeyEvent) (AppState, Action) {
 	n := len(state.Snapshot.GovernanceRows)
+	// e: export choices, starting on the first; Enter does the chosen one, Esc closes.
+	if state.L4Export > 0 {
+		switch key.Kind {
+		case KeyEsc, KeyCtrlC:
+			state.L4Export = 0
+		case KeyUp, KeyLeft, KeyBackTab:
+			state.L4Export = 1
+		case KeyDown, KeyRight, KeyTab:
+			state.L4Export = 2
+		case KeyEnter:
+			choice := state.L4Export
+			state.L4Export = 0
+			if choice == 2 {
+				state.StatusToast = "Opening the app's record, where you export a signed window bundle…"
+				return state, Action{Kind: ActionOpenApp, Path: "/records"}
+			}
+			if state.Export.Running {
+				state.StatusToast = "Still writing the audit bundle…"
+				break
+			}
+			state.Export = AuditExport{Running: true}
+			state.StatusToast = "Writing an audit bundle…"
+			return state, Action{Kind: ActionExportAuditBundle}
+		}
+		return state, Action{Kind: ActionNone}
+	}
 	switch {
 	case key.Kind == KeyEsc:
-		state.Level = Level2Fleet
-	case key.Kind == KeyDown || (key.Kind == KeyRune && key.Rune == 'j'):
+		switch {
+		case state.L4Family:
+			state.L4Family, state.L4Scroll = false, 0
+		case state.L4Controls:
+			state.L4Controls = false
+		default:
+			state.Level = Level2Fleet
+		}
+	case key.Kind == KeyTab || key.Kind == KeyBackTab || (key.Kind == KeyRune && key.Rune == 'c'):
+		state.L4Controls, state.L4Family, state.L4Scroll = !state.L4Controls, false, 0
+	case key.Kind == KeyEnter:
+		if !state.L4Controls {
+			state.L4Controls = true
+		} else if n > 0 {
+			state.L4Family, state.L4Scroll = true, 0
+		}
+	case state.L4Family && (key.Kind == KeyDown || (key.Kind == KeyRune && key.Rune == 'j')):
+		state.L4Scroll = min(state.L4Scroll+1, l4MaxScroll(state))
+	case state.L4Family && (key.Kind == KeyUp || (key.Kind == KeyRune && key.Rune == 'k')):
+		state.L4Scroll = max(0, min(state.L4Scroll, l4MaxScroll(state))-1)
+	case state.L4Family && key.Kind == KeyPageDown:
+		state.L4Scroll = min(state.L4Scroll+10, l4MaxScroll(state))
+	case state.L4Family && key.Kind == KeyPageUp:
+		state.L4Scroll = max(0, min(state.L4Scroll, l4MaxScroll(state))-10)
+	case state.L4Controls && (key.Kind == KeyDown || (key.Kind == KeyRune && key.Rune == 'j')):
 		if n > 0 {
 			state.L4FamilyIndex = clampIndex(state.L4FamilyIndex+1, n)
 		}
-	case key.Kind == KeyUp || (key.Kind == KeyRune && key.Rune == 'k'):
+	case state.L4Controls && (key.Kind == KeyUp || (key.Kind == KeyRune && key.Rune == 'k')):
 		if n > 0 {
 			state.L4FamilyIndex = clampIndex(state.L4FamilyIndex-1, n)
 		}
 	case key.Kind == KeyRune && key.Rune == 'e':
-		state.StatusToast = "Export Audit Bundle: GET /records/export -> verify offline via pnpm cr verify"
-		return state, Action{Kind: ActionExportAuditBundle}
+		state.L4Export = 1
 	case key.Kind == KeyRune && key.Rune == 'v':
-		state.StatusToast = "Chain verification requested (GET /records/verify)"
+		if state.Audit.Running {
+			state.StatusToast = "Still checking the flight record…"
+			break
+		}
+		state.Audit = AuditCheck{Running: true}
+		state.StatusToast = "Checking the flight record on this machine…"
 		return state, Action{Kind: ActionVerifyChain}
 	}
 	return state, Action{Kind: ActionNone}

@@ -41,6 +41,10 @@ type Config struct {
 	Fetcher    func(ctx context.Context) PlantSnapshot
 	Dispatcher func(ctx context.Context, repoPath, text string) (DispatchResult, error)
 	Now        func() time.Time
+	// VerifyRecord checks the flight record on this machine (v on the audit level);
+	// ExportAudit writes an audit bundle and returns what happened (e).
+	VerifyRecord func() AuditCheck
+	ExportAudit  func(ctx context.Context) AuditExport
 }
 
 // Run executes either a single-shot snapshot (--once or non-TTY file fallback)
@@ -267,6 +271,20 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		text string
 	}
 	dispatchCh := make(chan dispatchDone, 1)
+	type auditDone struct {
+		check  AuditCheck
+		export *AuditExport
+	}
+	auditCh := make(chan auditDone, 2)
+	verifyRecord, exportAudit := cfg.VerifyRecord, cfg.ExportAudit
+	if verifyRecord == nil {
+		verifyRecord = func() AuditCheck { return VerifyLocalRecord(nowFn()) }
+	}
+	if exportAudit == nil {
+		exportAudit = func(ctx context.Context) AuditExport {
+			return ExportAuditBundle(ctx, cfg.APIURL, cfg.Token, cfg.Demo, nowFn())
+		}
+	}
 	sending := 0
 	// finishSending waits for a task still being sent, so quitting never drops one silently.
 	// It runs after the terminal is back to normal and prints what did not go.
@@ -368,10 +386,14 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				state.StatusToast = "Back from " + agent.Name
 			}
 		case ActionOpenApp:
-			if err := openBrowser(cfg.AppURL); err != nil {
-				state.StatusToast = "Open " + cfg.AppURL + " in your browser"
+			url := cfg.AppURL
+			if act.Path != "" {
+				url = strings.TrimRight(cfg.AppURL, "/") + act.Path
+			}
+			if err := openBrowser(url); err != nil {
+				state.StatusToast = "Open " + url + " in your browser"
 			} else {
-				state.StatusToast = "Opened " + cfg.AppURL
+				state.StatusToast = "Opened " + url
 			}
 		case ActionDecisionApprove, ActionDecisionReturn:
 			// Accepting or returning needs the person's signature, which the app takes: open the card
@@ -388,9 +410,12 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				state.StatusToast = "Opened the app: press SCRAM there"
 			}
 		case ActionExportAuditBundle:
-			state.StatusToast = "Run controlrod audit export to write the audit bundle"
+			go func() {
+				e := exportAudit(ctx)
+				auditCh <- auditDone{export: &e}
+			}()
 		case ActionVerifyChain:
-			state.StatusToast = "Run controlrod verify to check the record chain"
+			go func() { auditCh <- auditDone{check: verifyRecord()} }()
 		}
 		return false, nil
 	}
@@ -440,6 +465,25 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		case <-ticker.C:
 			state.Now = nowFn()
 			state = ApplySnapshot(state, MarkStale(state.Snapshot, state.Now, refresh))
+			if err := draw(state); err != nil {
+				return err
+			}
+		case a := <-auditCh:
+			if a.export != nil {
+				state.Export = *a.export
+				state.Export.Running, state.Export.Done = false, true
+				switch {
+				case state.Export.Err != "" && state.Export.Dir != "":
+					state.StatusToast = "Audit bundle written, with a warning"
+				case state.Export.Err != "":
+					state.StatusToast = "The audit bundle was not written"
+				default:
+					state.StatusToast = "Audit bundle written"
+				}
+			} else {
+				state.Audit = a.check
+				state.StatusToast = "Flight record checked"
+			}
 			if err := draw(state); err != nil {
 				return err
 			}

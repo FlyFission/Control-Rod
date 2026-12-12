@@ -59,6 +59,10 @@ func Render(state AppState) string {
 		if keep < len(bodyLines) {
 			tail := min(3, keep/2)
 			cut := state.Palette.Muted(" … more here: make the window taller")
+			// Inside a box, the note stays inside its border.
+			if next := StripANSI(bodyLines[len(bodyLines)-tail-1+min(1, tail)]); strings.HasPrefix(next, "│") && VisibleWidth(next) > 2 {
+				cut = frameRow("│", state.Palette.Linework, cut, VisibleWidth(next)-2)
+			}
 			bodyLines = append(append(append([]string{}, bodyLines[:keep-tail]...), cut), bodyLines[len(bodyLines)-tail:]...)
 		}
 		frame = strings.Join(append(bodyLines, boxLines...), "\n") + "\n"
@@ -649,37 +653,30 @@ func renderOversightCompact(snap PlantSnapshot, p Palette) string {
 
 func renderOversightLine(snap PlantSnapshot, p Palette) string {
 	if snap.Unavailable || !snap.Oversight.Known {
-		return p.Dim("OVERSIGHT HEALTH: " + GlyphUnknown + " UNAVAILABLE (no recorded oversight telemetry)")
+		return p.Dim(GlyphUnknown + " not reported")
 	}
 	o := snap.Oversight
 	st := o.EffectiveStatus()
 	win := fallbackText(o.WindowLabel, "30d")
-
-	if strings.HasPrefix(st, "INSUFFICIENT") {
-		return p.Muted(fmt.Sprintf("OVERSIGHT HEALTH (%s): %s · Overrides %d/%d · Blind Catch %d/%d · Median Dwell %s",
-			win, st, o.Overrides, o.TotalDecisions, o.BlindCatches, o.BlindPackagesChecked, dwellText(o)))
-	}
-
-	ovrPct := 0.0
-	if o.TotalDecisions > 0 {
-		ovrPct = 100.0 * float64(o.Overrides) / float64(o.TotalDecisions)
-	}
-	catchText := "not reported"
+	caught := "blind checks not reported"
 	if o.BlindPackagesChecked > 0 {
-		catchPct := 100.0 * float64(o.BlindCatches) / float64(o.BlindPackagesChecked)
-		catchText = fmt.Sprintf("%d/%d (%.0f%%)", o.BlindCatches, o.BlindPackagesChecked, catchPct)
+		caught = fmt.Sprintf("blind checks caught %d of %d", o.BlindCatches, o.BlindPackagesChecked)
 	}
-
-	summary := fmt.Sprintf("OVERSIGHT HEALTH (%s): Override %d/%d (%.1f%%) · Blind Catch %s · Median Dwell %s",
-		win, o.Overrides, o.TotalDecisions, ovrPct, catchText, dwellText(o))
-
-	if st == "DEGRADED" {
-		return p.BoldAmber(fmt.Sprintf("%s RUBBER-STAMP WARNING · %s", GlyphNeedsYou, summary))
+	overrides := fmt.Sprintf("%d overrides", o.Overrides)
+	if o.Overrides == 1 {
+		overrides = "1 override"
 	}
-	if st != "OK" {
-		return p.Muted(st + " · " + summary)
+	summary := fmt.Sprintf("median review %s · %s in %d decisions · %s (%s)",
+		dwellText(o), overrides, o.TotalDecisions, caught, win)
+	switch {
+	case strings.HasPrefix(st, "INSUFFICIENT"):
+		return p.Muted(fmt.Sprintf("too few decisions to judge (%d) · ", o.TotalDecisions) + summary)
+	case st == "DEGRADED":
+		return p.BoldAmber(GlyphNeedsYou + " reviews look rushed · " + summary)
+	case st != "OK":
+		return p.Muted(summary)
 	}
-	return p.Cyan(GlyphActive+" OK · ") + p.Slate(summary)
+	return p.Cyan(GlyphEvidenced+" ") + p.Slate(summary)
 }
 
 // dwellText is the median dwell, or a dash when it was not recorded (Law 2).
@@ -1397,37 +1394,70 @@ func renderL4Governance(state AppState, w int) string {
 	p := state.Palette
 	snap := state.Snapshot
 	inner := w - 2
-
-	chainTag := p.Dim("[ CHAIN: " + GlyphUnknown + " UNAVAILABLE ]")
-	if !snap.Unavailable && snap.ChainKnown {
-		if snap.ChainIntact {
-			chainTag = p.Cyan(fmt.Sprintf("[ CHAIN: %s INTACT · SEAL #%d ]", GlyphActive, snap.SealNumber))
-		} else {
-			chainTag = p.BoldRed(fmt.Sprintf("[ CHAIN: %s BROKEN ]", GlyphTrip))
-		}
-	}
-
-	title := "[ L4 · FORENSIC VAULT & LIVING CRGO MATRIX ]"
+	title := "[ AUDIT ]"
 	if snap.SampleData {
 		title += " [SAMPLE DATA]"
 	}
-
-	lines := []string{
-		buildTopBorder("┌", "┐", "─", title, chainTag, w, p.Linework, p.BoldSlate),
+	lines := []string{buildTopBorder("┌", "┐", "─", title, p.Muted("[ Esc back ]"), w, p.Linework, p.BoldSlate)}
+	// A row wraps at its " · " joins rather than clip: each answer is read whole.
+	row := func(name, text string) {
+		avail := inner - 19
+		first := true
+		for _, l := range wrapStyled(text, avail) {
+			label := ""
+			if first {
+				label, first = name, false
+			}
+			lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(PadRight(label, 17))+clipStyled(l, avail), inner))
+		}
 	}
 
-	// Oversight Health Gauge (Law 4)
-	lines = append(lines, frameRow("│", p.Linework, " "+renderOversightLine(snap, p), inner))
-	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-
-	// CRGO 9-Family 5-State Matrix
-	hdr := fmt.Sprintf("  %-7s %-34s %5s %5s %5s %5s %5s %6s",
-		"FAMILY", "NAME", "EVID", "PART", "GAP", "PROV", "YOURS", "TOTAL")
-	lines = append(lines, frameRow("│", p.Linework, p.Muted(hdr), inner))
-
-	if len(snap.GovernanceRows) == 0 {
-		lines = append(lines, frameRow("│", p.Linework, "  "+p.Dim(GlyphUnknown+" CRGO matrix unavailable"), inner))
+	// Plain questions first. The controls take the whole box while they are open, so a
+	// family is never pushed out of an 80 × 24 window; Esc brings the questions back.
+	if !state.L4Controls {
+		row("CAN I CHECK IT?", auditCheckLine(state.Audit, p))
+		row("THE APP'S RECORD", appRecordLine(snap, p))
+		row("WHAT'S MISSING", auditMissingLine(snap, p))
+		row("HUMAN OVERSIGHT", renderOversightLine(snap, p))
+		row("AUDIT BUNDLE", auditExportLine(state.Export, p))
 	} else {
+		row("THE CONTROLS", p.Slate("runtime technical evidence, family by family"))
+	}
+
+	switch {
+	case state.L4Controls && state.L4Family && len(snap.GovernanceRows) > 0:
+		fam := snap.GovernanceRows[clampIndex(state.L4FamilyIndex, len(snap.GovernanceRows))]
+		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+		head := fmt.Sprintf("CONTROLS IN %s (%s)", fam.ID, fam.Name)
+		if !snap.MatrixKnown {
+			head += " · catalog only, not reported live"
+		}
+		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate(TruncatePlain(head, inner-2)), inner))
+		if !state.l4Measure {
+			body := l4FamilyBody(fam, snap, p, inner-2)
+			budget := l4Budget(state, w)
+			start := min(state.L4Scroll, max(0, len(body)-budget))
+			end := min(len(body), start+budget)
+			for _, l := range body[start:end] {
+				lines = append(lines, frameRow("│", p.Linework, " "+l, inner))
+			}
+			if len(body) > budget {
+				lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(fmt.Sprintf("lines %d-%d of %d · j/k scroll", start+1, end, len(body))), inner))
+			}
+		}
+	case state.L4Controls:
+		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+		nameW := min(36, max(10, inner-48))
+		if !snap.MatrixKnown && len(snap.GovernanceRows) > 0 {
+			lines = append(lines, frameRow("│", p.Linework, "  "+p.Dim(GlyphUnknown+" the live matrix is not reported: these are the catalog's families"), inner))
+		}
+		hdr := fmt.Sprintf("  %-7s %-*s %5s %5s %5s %5s %5s %6s",
+			"FAMILY", nameW, "NAME", "EVID", "PART", "GAP", "PROV", "YOURS", "TOTAL")
+		lines = append(lines, frameRow("│", p.Linework, p.Muted(hdr), inner))
+		if len(snap.GovernanceRows) == 0 {
+			lines = append(lines, frameRow("│", p.Linework, "  "+p.Dim(GlyphUnknown+" CRGO matrix unavailable"), inner))
+			break
+		}
 		selIdx := clampIndex(state.L4FamilyIndex, len(snap.GovernanceRows))
 		totEvid, totPart, totGap, totProv, totYours := 0, 0, 0, 0, 0
 		for i, fam := range snap.GovernanceRows {
@@ -1436,67 +1466,187 @@ func renderL4Governance(state AppState, w int) string {
 			totGap += fam.Gap
 			totProv += fam.InheritedProvider
 			totYours += fam.YoursOrganizational
-
 			cursor := " "
 			if i == selIdx {
 				cursor = ">"
 			}
-			row := fmt.Sprintf("%s %-7s %-34s %5d %5d %5d %5d %5d %6d",
-				cursor,
-				fam.ID,
-				TruncatePlain(fam.Name, 34),
-				fam.EvidencedRuntime,
-				fam.Partial,
-				fam.Gap,
-				fam.InheritedProvider,
-				fam.YoursOrganizational,
-				fam.Total(),
-			)
+			r := fmt.Sprintf("%s %-7s %-*s %5d %5d %5d %5d %5d %6d",
+				cursor, fam.ID, nameW, TruncatePlain(fam.Name, nameW),
+				fam.EvidencedRuntime, fam.Partial, fam.Gap, fam.InheritedProvider, fam.YoursOrganizational, fam.Total())
 			if i == selIdx {
-				row = p.Selected(row)
+				r = p.Selected(r)
 			} else {
-				row = p.Slate(row)
+				r = p.Slate(r)
 			}
-			lines = append(lines, frameRow("│", p.Linework, row, inner))
+			lines = append(lines, frameRow("│", p.Linework, r, inner))
 		}
-		totRow := fmt.Sprintf("  %-7s %-34s %5d %5d %5d %5d %5d %6d",
-			"TOTAL", "9 CRGO Families (5-State Taxonomy)",
+		totRow := fmt.Sprintf("  %-7s %-*s %5d %5d %5d %5d %5d %6d",
+			"TOTAL", nameW, TruncatePlain("9 CRGO Families (5-State Taxonomy)", nameW),
 			totEvid, totPart, totGap, totProv, totYours,
-			totEvid+totPart+totGap+totProv+totYours,
-		)
-		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+			totEvid+totPart+totGap+totProv+totYours)
 		lines = append(lines, frameRow("│", p.Linework, p.BoldSlate(totRow), inner))
+	}
 
-		// Selected family control breakdown
-		fam := snap.GovernanceRows[selIdx]
-		if len(fam.Controls) > 0 {
-			lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-			lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate(fmt.Sprintf("CONTROLS IN %s (%s)", fam.ID, fam.Name)), inner))
-			for _, ctrl := range fam.Controls {
-				badge := formatCRGOControlBadge(ctrl, snap.Unavailable, p)
-				line := fmt.Sprintf("  %-10s %-32s %-21s %s",
-					p.Slate(ctrl.ID),
-					p.Slate(TruncatePlain(ctrl.Title, 32)),
-					PadRight(badge, 21),
-					p.Muted(TruncatePlain(ctrl.Evidence, max(10, inner-68))),
-				)
-				lines = append(lines, frameRow("│", p.Linework, line, inner))
+	if !state.L4Controls && state.L4Export == 0 {
+		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+		disclaimer := fallbackText(snap.ComplianceDisclaimer, DefaultComplianceDisclaimer)
+		for _, dl := range wrapText(disclaimer, inner-2) {
+			lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(dl), inner))
+		}
+	}
+	keys := []string{"v check the flight record", "e export", "Tab controls", "Esc back"}
+	switch {
+	case state.L4Family:
+		keys = []string{"j/k scroll", "Esc back to families", "v check", "e export"}
+	case state.L4Controls:
+		keys = []string{"j/k pick a family", "Enter its controls", "Esc close", "e export"}
+	}
+	if state.L4Export > 0 {
+		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate("EXPORT"), inner))
+		for i, c := range []string{
+			"An audit bundle from this machine (controlrod audit export)",
+			"A signed window bundle in the app (opens the app's record)",
+		} {
+			mark, style := "  ", p.Slate
+			if state.L4Export == i+1 {
+				mark, style = "> ", p.Selected
+			}
+			lines = append(lines, frameRow("│", p.Linework, " "+style(mark+TruncatePlain(c, inner-4)), inner))
+		}
+		keys = []string{"↑↓ choose", "Enter do it", "Esc cancel"}
+	}
+	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(fitKeys(keys, inner-2, "? more")), inner))
+	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
+	return strings.Join(lines, "\n")
+}
+
+// l4FamilyBody is one family's controls, each with its evidence wrapped below it.
+func l4FamilyBody(fam GovernanceFamilyRow, snap PlantSnapshot, p Palette, width int) []string {
+	if len(fam.Controls) == 0 {
+		return []string{p.Dim(GlyphUnknown + " no controls listed for this family")}
+	}
+	var out []string
+	for _, ctrl := range fam.Controls {
+		badge := formatCRGOControlBadge(ctrl, snap.Unavailable || !snap.MatrixKnown, p)
+		head := PadRight(p.Slate(ctrl.ID), 11) + PadRight(badge, 21) + " " + p.Slate(ctrl.Title)
+		out = append(out, clipStyled(head, width))
+		if ev := strings.TrimSpace(ctrl.Evidence); ev != "" {
+			for _, l := range wrapText(ev, width-4) {
+				out = append(out, "    "+p.Muted(l))
 			}
 		}
 	}
+	return out
+}
 
-	// Explicit Non-Compliance Disclaimer (mandatory per governance/ontology.json & boundary.md)
-	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-	disclaimer := fallbackText(snap.ComplianceDisclaimer, DefaultComplianceDisclaimer)
-	for _, dl := range wrapText("BOUNDARY NOTICE: "+disclaimer, inner-2) {
-		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(dl), inner))
+// l4Budget is how many lines of a family's controls fit in the window.
+func l4Budget(state AppState, w int) int {
+	if state.Height <= 0 {
+		return 12
 	}
+	m := state
+	m.l4Measure = true
+	body, box := renderFrameParts(m)
+	n := strings.Count(joinFrame(body, box), "\n")
+	return max(3, state.Height-n-1) // one line for "lines a-b of n"
+}
 
-	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-	lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate("[j/k] Select Family   [v] Verify Chain   [e] Export Audit Bundle (pnpm cr verify)   [Esc] Back"), inner))
-	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
+func l4MaxScroll(state AppState) int {
+	rows := state.Snapshot.GovernanceRows
+	if len(rows) == 0 {
+		return 0
+	}
+	w := min(max(state.Width, minRenderWidth), maxRenderWidth)
+	fam := rows[clampIndex(state.L4FamilyIndex, len(rows))]
+	return max(0, len(l4FamilyBody(fam, state.Snapshot, NewPalette(ColorNone), w-4))-l4Budget(state, w))
+}
 
-	return strings.Join(lines, "\n")
+// auditCheckLine answers "can I check this?" from the last check of the flight record here.
+func auditCheckLine(a AuditCheck, p Palette) string {
+	switch {
+	case a.Running:
+		return p.Dim(GlyphUnknown + " checking the flight record on this machine…")
+	case !a.Done:
+		return p.Slate("Yes: v checks the flight record on this machine now")
+	case a.NoLog:
+		return p.Muted(GlyphUnknown + " no flight record on this machine yet (it starts with the first run here)")
+	case a.Problem != "" || !a.Valid:
+		return p.BoldRed(GlyphTrip + " the flight record does not check out: " + fallbackText(a.Problem, "chain broken"))
+	}
+	anchor := "head file not found, so a cut end would not show"
+	if a.Anchored {
+		anchor = "reaches its recorded head"
+	}
+	return p.Cyan(fmt.Sprintf("%s it checks out: %d entries, chain intact, %s · %s", GlyphEvidenced, a.Events, anchor, a.At.UTC().Format("15:04 UTC")))
+}
+
+// appRecordLine is the app's signed record, as the matrix reading reports it.
+func appRecordLine(snap PlantSnapshot, p Palette) string {
+	switch {
+	case snap.Unavailable || !snap.ChainKnown:
+		return p.Dim(GlyphUnknown + " not reported")
+	case !snap.ChainIntact:
+		return p.BoldRed(GlyphTrip + " broken: open the app's record view")
+	case snap.SealNumber > 0:
+		return p.Cyan(fmt.Sprintf("%s intact · last seal #%d", GlyphEvidenced, snap.SealNumber))
+	}
+	return p.Cyan(GlyphEvidenced + " intact · not sealed yet")
+}
+
+// auditMissingLine says what the evidence does not cover yet, by family.
+func auditMissingLine(snap PlantSnapshot, p Palette) string {
+	if snap.Unavailable || len(snap.GovernanceRows) == 0 || !snap.MatrixKnown {
+		return p.Dim(GlyphUnknown + " not reported")
+	}
+	var gaps, yours, partial []string
+	nGap, nYours, nPart := 0, 0, 0
+	for _, f := range snap.GovernanceRows {
+		if f.Gap > 0 {
+			nGap += f.Gap
+			gaps = append(gaps, f.ID)
+		}
+		if f.YoursOrganizational > 0 {
+			nYours += f.YoursOrganizational
+			yours = append(yours, f.ID)
+		}
+		if f.Partial > 0 {
+			nPart += f.Partial
+			partial = append(partial, f.ID)
+		}
+	}
+	if nGap+nYours+nPart == 0 {
+		return p.Cyan(GlyphEvidenced + " nothing: every control has runtime evidence or a provider")
+	}
+	var parts []string
+	if nGap > 0 {
+		parts = append(parts, fmt.Sprintf("%d with no evidence (%s)", nGap, strings.Join(gaps, ", ")))
+	}
+	if nYours > 0 {
+		parts = append(parts, fmt.Sprintf("%d your organization shows (%s)", nYours, strings.Join(yours, ", ")))
+	}
+	if nPart > 0 {
+		parts = append(parts, fmt.Sprintf("%d partly evidenced (%s)", nPart, strings.Join(partial, ", ")))
+	}
+	return p.Slate(strings.Join(parts, " · ") + " · Tab lists them")
+}
+
+// auditExportLine is the last audit bundle written.
+func auditExportLine(e AuditExport, p Palette) string {
+	switch {
+	case e.Running:
+		return p.Dim(GlyphUnknown + " writing…")
+	case e.Err != "" && e.Dir != "":
+		return p.Amber(GlyphNeedsYou + " written to " + e.Dir + ", with a warning: " + e.Err)
+	case e.Err != "":
+		return p.BoldRed(GlyphTrip + " not written: " + e.Err)
+	case e.Done && e.Note != "":
+		return p.Cyan(GlyphEvidenced + " written to " + e.Dir + " · " + e.Note)
+	case e.Done:
+		return p.Cyan(GlyphEvidenced + " written to " + e.Dir)
+	}
+	return p.Slate("e writes one you can check away from this machine")
 }
 
 func formatCRGOControlBadge(ctrl GovernanceControl, unavailable bool, p Palette) string {
@@ -1839,6 +1989,16 @@ func fitKeys(keys []string, width int, more string) string {
 
 // helpKeys lists the keys for the current focus.
 func helpKeys(state AppState) [][2]string {
+	if state.Level == Level4Governance {
+		return [][2]string{
+			{"v", "check the flight record on this machine now"},
+			{"e", "export: a bundle from this machine, or the app's signed bundle"},
+			{"Tab", "the control families"},
+			{"j/k", "pick a family; Enter opens its controls and evidence"},
+			{"Esc", "one step back, then to the work list"},
+			{"S or F2", "SCRAM confirmation (starts on Cancel)"},
+		}
+	}
 	if state.Level == Level3Decision {
 		return [][2]string{
 			{"a", "accept: opens this card in the app, where you sign"},

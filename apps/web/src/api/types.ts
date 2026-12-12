@@ -15,6 +15,8 @@ export type PackageView = S["PackageView"];
 /** A recorded person verification with the package revision it verified. */
 export type PersonVerificationEntry = S["PersonVerificationEntry"];
 export type Run = S["ControlRod.Records.Run"];
+/** The project's tests as the daemon ran them after an author run (change record machine-gate). */
+export type TestRun = S["ControlRod.Records.TestRun"];
 export type ActiveRunSummary = S["ActiveRunSummary"];
 export type RunOutput = S["RunOutput"];
 export type RunOutputPreview = S["RunOutputPreview"];

@@ -33,7 +33,10 @@ const PINNED: Record<number, string> = {
   // Repinned after main added reasoning_effort and the practice fields to the Job. Version 1 stays:
   // reasoning_effort goes only to a daemon that sends supports_reasoning_effort, and practice work
   // only to a daemon that offers a practice runtime, so a version 1 daemon never sees either.
-  1: "b92fcebcd8a5121bfc2d7f8a15fa7c877336f98bfcf0169ae852f4423bb46a25",
+  // Repinned again when Run gained the optional tests record (change record machine-gate). Version 1
+  // stays: the server writes tests onto a run at its completion, and a Job carries only a queued run,
+  // so no daemon is handed a Job with it.
+  1: "755daf30397e63b87ca1a5308141bd7b744adb202cf98b7f95af3ffa8c2da7b1",
 };
 
 describe("claim protocol", () => {

@@ -2539,6 +2539,9 @@ namespace Runner {
     /** Why a failed or stopped run ended, from the daemon's own error values. Absent when it could not place it. */
     failure_kind?: ControlRod.Records.FailureKind;
 
+    /** The project's tests as the daemon ran them after a successful author run in a checkout. */
+    tests?: ControlRod.Records.TestRun;
+
     /**
      * Events no log post delivered (the last upload failed), carried by the completion, which the
      * daemon retries until it is recorded. Indexed from events_from like a log batch.

@@ -93,6 +93,54 @@ export function inconclusiveDetail(record: Json): string {
 const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const now = () => new Date().toISOString();
 
+/**
+ * The project's tests as the daemon ran them after an author run (spec TestRun; change record
+ * machine-gate). A checker gets the deliverables and no repository, so this is the only run of them
+ * nobody had to take on an agent's word.
+ */
+export interface TestRun {
+  outcome: "passed" | "failed" | "not-run";
+  reason?: string;
+  command?: string[];
+  chosen_by?: string;
+  exit_code?: number;
+  duration_ms?: number;
+  output_digest?: { algorithm: string; value: string };
+  output_tail?: string;
+}
+
+/** The test record on an author run's body, or null when the run has none (no checkout, an older daemon). */
+export function testsOf(run: Json): TestRun | null {
+  const t = run?.tests;
+  return t && typeof t === "object" && ["passed", "failed", "not-run"].includes(t.outcome) ? (t as TestRun) : null;
+}
+
+const testSeconds = (t: TestRun) => {
+  const ms = Number(t.duration_ms ?? 0);
+  return ms < 1000 ? "under 1 s" : ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
+};
+
+/** The record in one plain line, as the daemon's run log and the card say it. */
+export function testsSentence(t: TestRun): string {
+  const cmd = (t.command ?? []).join(" ");
+  if (t.outcome === "passed") return `Tests passed (${cmd}, ${testSeconds(t)}).`;
+  if (t.outcome === "failed") return `Tests failed (${cmd} exited with ${t.exit_code !== undefined ? `status ${t.exit_code}` : "an error"} after ${testSeconds(t)}).`;
+  return `Tests did not run: ${t.reason ?? "no reason was given."}`;
+}
+
+/** The finding a test record that is not a pass makes: for the author's next round, or the person. */
+export function testsFinding(t: TestRun): Json {
+  const tail = String(t.output_tail ?? "").trim();
+  return {
+    id: "TESTS",
+    severity: "major",
+    text: t.outcome === "failed"
+      ? `${testsSentence(t)} Control Rod ran them after your round, in the same sandbox with no network. Make them pass.`
+      : `${testsSentence(t)} Nobody ran the project's tests on this work, so it cannot pass the check on its own.`,
+    ...(tail ? { evidence: tail.length > 4000 ? `…${tail.slice(-3990)}` : tail } : {}),
+  };
+}
+
 function validate(cfg: WorkConfig, schema: string, value: unknown): void {
   const v = cfg.ajv.getSchema(schema);
   if (!v) throw new Error(`schema ${schema} not loaded`);
@@ -1780,6 +1828,16 @@ async function workflowContext(c: Tx, cfg: WorkConfig, run: Json, body: Json | u
   return workflowBriefSections(n.packs, n.resolved.workflow as Workflow, run.role);
 }
 
+/** What the checker is told about the daemon's run of the project's tests (inputs/TESTS.json). */
+export function testsSection(t: TestRun): string {
+  const said = t.outcome === "passed"
+    ? `They passed: \`${(t.command ?? []).join(" ")}\` exited 0.`
+    : t.outcome === "failed"
+      ? `They failed: \`${(t.command ?? []).join(" ")}\` exited with status ${t.exit_code ?? "unknown"}.`
+      : `They did not run: ${t.reason ?? ""}`;
+  return `## The project's tests\n\nControl Rod ran the project's tests once after the author finished, outside the agent, in the author's sandbox with no network. ${said} The record, with the command, exit status, output digest and the end of the output, is inputs/TESTS.json. Cite it for what it shows and nothing more: it covers that one command. Do not say any other test ran, and do not claim tests passed unless this record says so.\n`;
+}
+
 /** The TOOLS.txt line that tells the daemon not to install from the lockfile (runner.SetupDirective). */
 export const SETUP_OFF = "setup: off";
 
@@ -1869,6 +1927,11 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
     if (whole) extra.push(whole);
     const reviewed = reviewedCommitSection(author?.body.checkout);
     if (reviewed) extra.push(reviewed);
+    const tests = testsOf(author?.body);
+    if (tests) {
+      inputs.push(file("TESTS.json", Buffer.from(JSON.stringify(tests, null, 2))));
+      extra.push(testsSection(tests));
+    }
     const drift = author && author.status === "succeeded" ? await scopeDrift(c, pkg.id, pkg.revision, Number(author.round), author.id) : null;
     if (drift?.outside.length) {
       inputs.push(file("scope-drift.json", Buffer.from(JSON.stringify(drift, null, 2))));
@@ -1879,7 +1942,11 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
   } else {
     if (run.round > 1) {
       const prevVer = await latestVerification(c, pkg.id, pkg.revision, run.round - 1);
-      findings = prevVer?.body.findings ?? [];
+      // A round whose tests failed had no check: its finding is the tests' own.
+      const prevTests = prevVer ? null : testsOf((await c.query<{ body: Json }>(
+        "select body from runs where package_id = $1 and package_revision = $2 and role = 'author' and round = $3 and status = 'succeeded' order by created_at desc, id desc limit 1",
+        [pkg.id, pkg.revision, run.round - 1])).rows[0]?.body);
+      findings = prevVer?.body.findings ?? (prevTests?.outcome === "failed" ? [testsFinding(prevTests)] : []);
       inputs.push(file("findings.json", Buffer.from(JSON.stringify(findings, null, 2))));
       extra.push(findingsSection(findings ?? []));
       const scope = fixScope(findings);
@@ -3810,6 +3877,13 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
     finished.error = "The author run ended without writing anything to out/, so the package does not move. Requeue the run, or return or reject the package.";
   }
   if (body.trace) finished.trace = body.trace;
+  // The daemon's run of the project's tests, after a successful author run in a checkout. Any other
+  // run's is dropped: only an author's work is tested.
+  if (body.tests !== undefined && row.role === "author" && row.body.checkout && finished.status === "succeeded") {
+    const tests = maskSecretsDeep(withoutNul(body.tests));
+    validate(cfg, "TestRun.json", tests);
+    finished.tests = tests;
+  }
   takeReceipt(cfg, row, finished, body);
   const counting = body.verification != null || body.criterion_results !== undefined;
   if (row.role === "pre-check" && countedProvider(row.body?.runtime?.provider) && counting && !row.body.stop_requested_at) {
@@ -3888,7 +3962,7 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
   if (mismatch) await appendEvent(c, "run.model-mismatch", runId, SYSTEM, { package: row.package_id, ...mismatch });
   if (finished.status === "succeeded") {
     if (row.role === "intake") await finishIntake(c, cfg, row, outputs, body, agent);
-    else if (row.role === "author") await finishAuthor(c, cfg, row, agent, outputs);
+    else if (row.role === "author") await finishAuthor(c, cfg, row, agent, outputs, testsOf(finished));
     else if(row.role === "pre-check") await finishPreCheck(c, cfg, row, body, outputs, agent);
     else throw new Refusal(409,"unsupported-run-role","Unsupported completion role");
   }
@@ -4099,7 +4173,7 @@ async function finishIntake(c: Tx, cfg: WorkConfig, row: Json, outputs: { name: 
   for (const id of created) await autoDecide(c, cfg, id, 0, "release");
 }
 
-async function finishAuthor(c: Tx, cfg: WorkConfig, row: Json, agent: Actor, outputs: { name: string; bytes: Buffer }[] = []) {
+async function finishAuthor(c: Tx, cfg: WorkConfig, row: Json, agent: Actor, outputs: { name: string; bytes: Buffer }[] = [], tests: TestRun | null = null) {
   const pkg = await currentPackage(c, row.package_id, true);
   if (!pkg || pkg.revision !== row.package_revision) return;
   // The author stopped to ask the owner (park and resume): the card stays in work and waits on the
@@ -4119,6 +4193,22 @@ async function finishAuthor(c: Tx, cfg: WorkConfig, row: Json, agent: Actor, out
   await appendEvent(c, "package.output", pkg.id, agent, { revision: pkg.revision, round: row.round, status: next });
   const drift = await scopeDrift(c, pkg.id, pkg.revision, Number(row.round), row.id);
   if (drift?.outside.length) await appendEvent(c, "package.scope-drift", pkg.id, agent, { revision: pkg.revision, ...drift });
+  if (tests) await appendEvent(c, "package.tests", pkg.id, SYSTEM, { revision: pkg.revision, round: row.round, outcome: tests.outcome, ...(tests.exit_code !== undefined ? { exit_code: tests.exit_code } : {}) });
+  // Tests that failed are a failed round with no model check spent on it: the author gets them as a
+  // finding, under the same three-round rule as a checker's fail. On the last round the card waits
+  // on the person (the office shows it as a dispute).
+  if (tests?.outcome === "failed") {
+    if (row.round < MAX_ROUNDS) {
+      const back = kernel(
+        decide({ status: next, action: "revise", actor_kind: "agent", actor_id: agent.id, claimed_by: agent.id, pre_check: "fail", ...(preparation ? { preparation } : {}) }),
+        "revise",
+      );
+      await c.query("update packages set status = $3, updated_at = now() where id = $1 and revision = $2", [pkg.id, pkg.revision, back]);
+      await appendEvent(c, "package.revising", pkg.id, SYSTEM, { revision: pkg.revision, round: row.round + 1, reason: "tests-failed" });
+      await queueRun(c, cfg, pkg.id, pkg.revision, "author", row.round + 1);
+    }
+    return;
+  }
   await queueRun(c, cfg, pkg.id, pkg.revision, "pre-check", row.round);
 }
 
@@ -4204,6 +4294,13 @@ async function finishPreCheck(c: Tx, cfg: WorkConfig, row: Json, body: Json, out
     },
   };
   if (row.body.attestation_verified === true) record.attestation_verified = true;
+  // Tests that did not run can never make a pass: the card waits on the person with the reason as
+  // its first finding, instead of going to Ready to accept.
+  const tests = testsOf(author?.body);
+  if (tests && tests.outcome !== "passed") {
+    record.findings = [testsFinding(tests), ...record.findings].slice(0, 200);
+    if (record.outcome === "pass") record.outcome = "inconclusive";
+  }
   const admitted=preparation?await prepareCriterionResults(c,cfg,row,record,body,outputs,sharedRuntime):null;
   if(admitted) record.evidence=admitted.evidence;
   validate(cfg, "VerificationRecord.json", record);
@@ -4597,8 +4694,8 @@ export async function office(db: Db, orgId: string) {
   const latestFailed = byPackage((await db.query<{ package_id: string; body: Json }>(
     `select distinct on (r.package_id) r.package_id, r.body from runs r join ${current} c on c.id = r.package_id and c.revision = r.package_revision
       where r.status = 'failed' order by r.package_id, r.created_at desc`, [orgId])).rows);
-  const latestAuthors = byPackage((await db.query<{ package_id: string; round: number }>(
-    `select distinct on (r.package_id) r.package_id, r.round from runs r join ${current} c on c.id = r.package_id and c.revision = r.package_revision
+  const latestAuthors = byPackage((await db.query<{ package_id: string; round: number; tests: Json }>(
+    `select distinct on (r.package_id) r.package_id, r.round, r.body->'tests' as tests from runs r join ${current} c on c.id = r.package_id and c.revision = r.package_revision
       where r.role = 'author' order by r.package_id, r.round desc, r.created_at desc`, [orgId])).rows);
   // A later inconclusive check does not replace a pass or fail of the same round, as the package view has it.
   const verifications = new Map((await db.query<{ package_id: string; round: number; body: Json; created_at: Date }>(
@@ -4622,7 +4719,18 @@ export async function office(db: Db, orgId: string) {
       const author = latestAuthors.get(p.id) ?? null;
       const last = latestRuns.get(p.id);
       const ver = author ? verifications.get(`${p.id}#${author.round}`) ?? null : null;
-      if (!ver) {
+      const tests = testsOf({ tests: author?.tests });
+      if (!ver && tests?.outcome === "failed" && author && author.round >= MAX_ROUNDS && last?.body.role === "author" && last.status === "succeeded") {
+        // The last round's tests failed, so no check was spent on it: only the person can move it.
+        items.push({
+          kind: "dispute",
+          package_id: p.id,
+          package_revision: p.revision,
+          title,
+          detail: `${testsSentence(tests)} That was round ${author.round} of ${MAX_ROUNDS}, so no agent check ran and no new round started. Look at the test output under Agent runs, then Return it or check it again.`,
+          since,
+        });
+      } else if (!ver) {
         // No pre-check yet: nothing to accept, but a held, lost or failed pre-check still shows below.
       } else if (ver.body.outcome === "pass") {
         items.push({ kind: "accept", package_id: p.id, package_revision: p.revision, title, detail: "Pre-check passed. Review and accept.", since: ver.created_at.toISOString() });

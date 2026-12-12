@@ -7,6 +7,7 @@ import { CheckerHistory } from "../../components/CheckerHistory.js";
 import { DaemonNotice } from "../../components/DaemonNotice.js";
 import { DecisionBar } from "../../components/DecisionBar.js";
 import { ScopeDriftNote } from "../../components/FindingDetail";
+import { TestsLine } from "../../components/TestsLine.js";
 import { OutputItem } from "../../components/OutputPreview.js";
 import { PackageLoadError } from "../../components/PackageLoadError.js";
 import { PullRequestLine } from "../../components/PullRequestLine.js";
@@ -228,6 +229,7 @@ function ReviewTab({ view }: { view: PackageView }) {
         <Decisions view={view} />
       </div>
       <div className="pkg-col">
+        <TestsLine runs={view.runs} />
         <PreCheck record={view.pre_check} />
         <ScopeDriftNote drift={view.scope_drift} />
         <CriterionCoverage view={view} />

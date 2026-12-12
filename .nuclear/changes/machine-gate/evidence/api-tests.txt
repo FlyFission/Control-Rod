@@ -1,0 +1,8 @@
+$ PATH=<postgresql 16 bin>:$PATH node ../../tools/test-api.mjs   (services/api, whole suite)
+[test-api] No PostgreSQL 17 pg_dump and pg_restore found, so the backup and restore rehearsal (test/preparation-recovery.test.ts) is skipped. Every other test runs. To run it, install the PostgreSQL 17 client tools or set CONTROLROD_TEST_PG_BIN to their folder.
+ Test Files  155 passed | 2 skipped (157)
+      Tests  1851 passed | 4 skipped (1855)
+
+$ node ../../tools/test-api.mjs test/tests-gate.test.ts
+ Test Files  1 passed (1)
+      Tests  5 passed (5)

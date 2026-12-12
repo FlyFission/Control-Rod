@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -171,7 +172,7 @@ func renderL1Detail(state AppState, w int) string {
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
 	lines = append(lines, frameRow("│", p.Linework, " "+renderOversightLine(snap, p), inner))
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] New task  [s] Shell here  [o] Open the app  [2] Fleet  [3] Decision  [4] Governance  [!] SCRAM  [q] Quit"), inner))
+	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] New task  [c] Code here  [s] Shell  [o] App  [2] Fleet  [3] Decision  [4] Governance  [!] SCRAM  [q] "+quitLabel(state)), inner))
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
 
 	return strings.Join(lines, "\n")
@@ -201,7 +202,8 @@ func renderRodGauge(snap PlantSnapshot, p Palette) string {
 	if snap.Unavailable {
 		return p.Dim(fmt.Sprintf("RODS [%s] UNAVAILABLE", strings.Repeat(GlyphUnknown, 5)))
 	}
-	if snap.Stale && !snap.ScramActive {
+	// Rods drawn withdrawn only when the SCRAM state was read (Law 2): an unread state is unknown.
+	if (snap.Stale || !snap.Annunciator.Scram.Known) && !snap.ScramActive {
 		return p.Dim(fmt.Sprintf("RODS [%s] UNKNOWN", strings.Repeat(GlyphUnknown, 5)))
 	}
 	if snap.Drill {
@@ -593,16 +595,15 @@ func renderL2Fleet(state AppState, w int) string {
 		buildTopBorder("┌", "┐", "─", headerTitle, "[/] Quick Dispatch", w, p.Linework, p.BoldSlate),
 	}
 
-	// Column widths adapt smoothly between 80-col and 120-col.
-	idW, repoW, laneW, modeW, stageW, auditW, ageW := 9, 16, 11, 7, 13, 10, 6
+	// Columns: what the work is (its title) first, then where it stands. Lane, mode, audit and the
+	// card id are on the selected line below and in L3, so the table stays quiet (Law 1).
+	repoW, stageW, agentW, ageW := 14, 13, 8, 5
 	if w >= 110 {
-		repoW = 20
-		laneW = 14
-		stageW = 15
-		auditW = 12
+		repoW, stageW, agentW = 18, 15, 13
 	}
-	hdr := fmt.Sprintf("  %-2s %-*s %-*s %-*s %-*s %-*s %-*s %-*s",
-		"ST", idW, "ID", repoW, "REPO", laneW, "LANE", modeW, "MODE", stageW, "STAGE", auditW, "AUDIT", ageW, "AGE")
+	titleW := max(12, inner-(2+2+1+repoW+1+stageW+1+agentW+1+ageW+1))
+	hdr := fmt.Sprintf("  %-2s %-*s %-*s %-*s %-*s %*s",
+		"ST", titleW, "WORK", repoW, "REPO", stageW, "STAGE", agentW, "AGENT", ageW, "AGE")
 	lines = append(lines, frameRow("│", p.Linework, p.Muted(hdr), inner))
 
 	if snap.Unavailable {
@@ -639,16 +640,13 @@ func renderL2Fleet(state AppState, w int) string {
 				cursor = ">"
 			}
 			glyph := fleetGlyph(item, p)
-			auditCell := formatAuditCell(item, auditW, p)
-			rowText := fmt.Sprintf("%s %s %-*s %-*s %-*s %-*s %-*s %s %-*s",
+			rowText := fmt.Sprintf("%s %s %-*s %-*s %-*s %-*s %*s",
 				cursor,
 				glyph,
-				idW, TruncatePlain(item.ID, idW),
+				titleW, TruncatePlain(fallbackText(item.Summary, item.ID), titleW),
 				repoW, TruncatePlain(item.Repo, repoW),
-				laneW, TruncatePlain(fallbackText(item.DataLane, "internal"), laneW),
-				modeW, TruncatePlain(fallbackText(item.Mode, "Fast"), modeW),
 				stageW, TruncatePlain(fallbackText(item.Stage, "WORK BAY"), stageW),
-				PadRight(auditCell, auditW),
+				agentW, TruncatePlain(fallbackText(item.Runtime, "—"), agentW),
 				ageW, formatAge(item.Age),
 			)
 			if isSel {
@@ -666,17 +664,22 @@ func renderL2Fleet(state AppState, w int) string {
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
 	if item, ok := state.SelectedFleetItem(); ok && !snap.Unavailable {
 		chk := fallbackText(item.CheckerRuntime, "—")
-		fw := "FW: CLEAR"
+		fw := "FW: —"
+		if item.FirewallKnown {
+			fw = "FW: CLEAR"
+		}
 		if item.FirewallHeld {
 			fw = p.BoldRed(GlyphTrip + " FW: HELD")
 		} else {
 			fw = p.Muted(fw)
 		}
-		selLine := fmt.Sprintf(" Selected: %s (%s/%s) · %s · %s",
-			p.BoldSlate(item.ID),
+		selLine := fmt.Sprintf(" %s · %s/%s · %s · %s · audit %s · %s",
+			p.BoldSlate(TruncatePlain(item.ID, 18)),
 			fallbackText(item.Runtime, "—"), chk,
+			fallbackText(item.DataLane, "—"),
+			fallbackText(item.Mode, "—"),
+			formatAuditCell(item, 12, p),
 			fw,
-			p.Slate(TruncatePlain(item.Summary, max(16, inner-48))),
 		)
 		lines = append(lines, frameRow("│", p.Linework, selLine, inner))
 	} else {
@@ -694,7 +697,10 @@ func renderL2Fleet(state AppState, w int) string {
 		)
 		lines = append(lines, frameRow("│", p.Linework, promptLine, inner))
 	} else {
-		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] New task  [Enter] Open  [s] Shell here  [o] Open the app  [4] Governance  [!] SCRAM  [q] Quit"), inner))
+		// The prompt bar is always in view, so there is a visible place to say what you want done.
+		repoLabel := filepath.Base(fallbackText(state.PromptRepo, "this folder"))
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Cyan("›")+" "+p.Muted("Press / and type what you want done in "+repoLabel), inner))
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] New task  [c] Code here  [Enter] Open  [s] Shell  [o] App  [4] Governance  [!] SCRAM  [q] "+quitLabel(state)), inner))
 	}
 
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
@@ -734,8 +740,11 @@ func formatAuditCell(item FleetItem, width int, p Palette) string {
 		return p.Dim(TruncatePlain(GlyphUnknown+" "+status, width))
 	case "PASSING":
 		return p.Cyan(TruncatePlain(GlyphEvidenced+" PASSING", width))
-	case "PENDING", "":
+	case "PENDING":
 		return p.Muted(TruncatePlain("PENDING", width))
+	case "":
+		// Nothing recorded yet: unknown, never a made-up state.
+		return p.Dim("—")
 	default:
 		return p.Muted(TruncatePlain(status, width))
 	}
@@ -803,8 +812,11 @@ func renderL3Decision(state AppState, w int) string {
 	if item.FirewallHeld {
 		fwText := fallbackText(item.FirewallDetail, "Standing instruction / memory file modified — human clearance required")
 		lines = append(lines, frameRow("│", p.Linework, " FIREWALL  "+p.BoldRed(GlyphTrip+" HELD · "+fwText), inner))
-	} else {
+	} else if item.FirewallKnown {
 		lines = append(lines, frameRow("│", p.Linework, " FIREWALL  "+p.Cyan(GlyphEvidenced+" CLEAR · Standing instructions & memory pinned"), inner))
+	} else {
+		// No firewall reading for this card: unknown, never CLEAR (Law 2).
+		lines = append(lines, frameRow("│", p.Linework, " FIREWALL  "+p.Dim(GlyphUnknown+" not reported for this card"), inner))
 	}
 
 	// Blind Cross-Vendor Verdict
@@ -1183,7 +1195,8 @@ func clipStyled(s string, maxW int) string {
 
 func formatAge(d time.Duration) string {
 	if d < 0 {
-		d = 0
+		// Unknown (Law 2): never shown as 0s.
+		return "—"
 	}
 	if d < time.Minute {
 		return fmt.Sprintf("%ds", int(d.Seconds()))
@@ -1222,4 +1235,12 @@ func wrapText(s string, width int) []string {
 		lines = append(lines, cur.String())
 	}
 	return lines
+}
+
+// quitLabel is what [q] says: Quit, or where it goes back to when opened from a coding session.
+func quitLabel(st AppState) string {
+	if st.QuitLabel != "" {
+		return st.QuitLabel
+	}
+	return "Quit"
 }

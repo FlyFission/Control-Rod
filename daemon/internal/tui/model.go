@@ -125,6 +125,7 @@ type FleetItem struct {
 	State           string // "working", "needs", "waiting", "stuck", "changed"
 	AuditStatus     string // "PASSING", "TRIP", "HOLD", "PENDING", "UNVERIFIED", "STALE"
 	FirewallHeld    bool
+	FirewallKnown   bool // the API reported the firewall state; otherwise it is unknown, never CLEAR
 	FirewallDetail  string
 	EgressSummary   string
 	PrivacyMode     string // "metadata-only" or "content-masked"
@@ -292,6 +293,10 @@ const (
 	ActionShell
 	// ActionOpenApp opens the Control Rod app in the browser.
 	ActionOpenApp
+	// ActionCode starts the person's coding agent (Claude Code, Codex, ...) in this terminal, in the
+	// repository the session started in: the single-agent "build fast" session, inside the control
+	// room. The control room comes back when the agent exits.
+	ActionCode
 )
 
 // Action is returned by Update when a key triggers an external side-effect.
@@ -314,6 +319,7 @@ type AppState struct {
 	PromptMode     bool
 	PromptBuffer   string
 	PromptRepo     string
+	QuitLabel      string
 	ScramConfirm   bool
 	TraceModal     bool
 	StatusToast    string
@@ -545,6 +551,8 @@ func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
 		state.StatusToast = "Inline quick-dispatch: type task and press Enter (Esc cancels)"
 	case key.Kind == KeyRune && key.Rune == 's':
 		return state, Action{Kind: ActionShell, RepoPath: state.PromptRepo}
+	case key.Kind == KeyRune && key.Rune == 'c':
+		return state, Action{Kind: ActionCode, RepoPath: state.PromptRepo}
 	case key.Kind == KeyRune && key.Rune == 'o':
 		state.StatusToast = "Opening the app in your browser…"
 		return state, Action{Kind: ActionOpenApp}

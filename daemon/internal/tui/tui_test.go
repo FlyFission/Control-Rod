@@ -832,3 +832,33 @@ func TestSignedOutSaysHowToSignIn(t *testing.T) {
 		t.Fatalf("signed out is not offline:\n%s", out)
 	}
 }
+
+// With only the card list readable (the terminal's key before it could read the live figures),
+// the fleet holds live work only, by title, and nothing unread is shown as known (Law 2).
+func TestCardListOnlyIsHonest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/packages" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"id":"P-LIVE","title":"Fix the login typo","status":"in-work"},{"id":"P-DONE","title":"Old finished work","status":"accepted"},{"id":"P-CLOSED","title":"Closed work","status":"closed"}]`))
+	}))
+	defer srv.Close()
+	snap := FetchSnapshot(context.Background(), srv.URL, "")
+	if len(snap.Fleet) != 1 || snap.Fleet[0].ID != "P-LIVE" {
+		t.Fatalf("fleet should hold only the live card, got %+v", snap.Fleet)
+	}
+	st := NewAppState(snap, NewPalette(ColorNone))
+	st.Width = 120
+	out := Render(st)
+	for _, want := range []string{"Fix the login typo", "RODS [", "UNKNOWN", "Press / and type what you want done"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("frame should contain %q:\n%s", want, out)
+		}
+	}
+	for _, bad := range []string{"Old finished work", "Closed work", " 0s", "PENDING", "FW: CLEAR", "WITHDRAWN"} {
+		if strings.Contains(out, bad) {
+			t.Fatalf("frame should not contain %q:\n%s", bad, out)
+		}
+	}
+}

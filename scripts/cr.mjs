@@ -836,6 +836,12 @@ async function openCommand() {
  * your cards, a line for a new task, your shell one key away. Help is `controlrod help`.
  */
 async function sessionCommand() {
+  // A shell or agent opened from the control room carries CONTROLROD_SESSION: going back is one
+  // exit away, so a second control room is not stacked inside the first.
+  if (process.env.CONTROLROD_SESSION) {
+    console.log("You're already inside Control Rod. Type exit (or quit your agent) to go back to the control room.");
+    return 0;
+  }
   const running = await findRunning(home, port, root);
   if (running?.foreign) {
     console.error(`Port ${port} is in use by something else${running.command ? `: ${running.command}` : ""}.`);

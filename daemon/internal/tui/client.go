@@ -146,13 +146,14 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 			pkg := pkgByID[id]
 
 			needsYou := f.State == "needs" || f.Place == "your-office"
-			age := time.Duration(0)
-			if since, err := time.Parse(time.RFC3339, f.Since); err == nil && now.After(since) {
-				age = now.Sub(since)
+			// Unknown is never zero (Law 2): an age that cannot be read shows as unknown.
+			age := time.Duration(-1)
+			if since, err := time.Parse(time.RFC3339, f.Since); err == nil {
+				age = max(0, now.Sub(since))
 			}
 
 			auditStatus := inferAuditStatus(f, pkg)
-			if auditStatus == "TRIP" || f.State == "stuck" || pkg.FirewallHeld {
+			if auditStatus == "TRIP" || f.State == "stuck" || (pkg.FirewallHeld != nil && *pkg.FirewallHeld) {
 				auditTrips++
 			}
 			if strings.Contains(strings.ToUpper(pkg.EgressSummary), "BLOCKED") || strings.Contains(strings.ToUpper(pkg.EgressSummary), "DENIED") {
@@ -173,7 +174,8 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 				Stage:           stageFromPlace(f.Place, f.GateStage),
 				State:           f.State,
 				AuditStatus:     auditStatus,
-				FirewallHeld:    pkg.FirewallHeld,
+				FirewallHeld:    pkg.FirewallHeld != nil && *pkg.FirewallHeld,
+				FirewallKnown:   pkg.FirewallHeld != nil,
 				FirewallDetail:  pkg.FirewallDetail,
 				EgressSummary:   fallbackText(pkg.EgressSummary, "endpoint not enforced — recorded"),
 				PrivacyMode:     fallbackText(pkg.PrivacyMode, snap.FlightRecorderMode),
@@ -213,7 +215,8 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 	} else if errPackages == nil {
 		// /office/figures failed, but /packages succeeded — show partial fleet and keep unknown lamps honest.
 		for _, pkg := range packagesRaw {
-			if seenPkg[pkg.ID] {
+			// The fleet is live work: accepted and closed cards are done (as /office/figures leaves them out).
+			if seenPkg[pkg.ID] || pkg.Status == "accepted" || pkg.Status == "closed" {
 				continue
 			}
 			snap.Fleet = append(snap.Fleet, FleetItem{
@@ -226,8 +229,10 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 				CheckerRuntime:  pkg.CheckerRuntime,
 				Stage:           strings.ToUpper(fallbackText(pkg.Status, "ACTIVE")),
 				State:           stateFromPackageStatus(pkg.Status),
-				AuditStatus:     fallbackText(pkg.AuditStatus, "PENDING"),
-				FirewallHeld:    pkg.FirewallHeld,
+				AuditStatus:     pkg.AuditStatus,
+				Age:             -1, // /packages carries no time: unknown, never 0s.
+				FirewallHeld:    pkg.FirewallHeld != nil && *pkg.FirewallHeld,
+				FirewallKnown:   pkg.FirewallHeld != nil,
 				FirewallDetail:  pkg.FirewallDetail,
 				EgressSummary:   fallbackText(pkg.EgressSummary, "endpoint not enforced — recorded"),
 				BlindVerdict:    pkg.BlindVerdict,
@@ -484,6 +489,7 @@ func DemoSnapshot(now time.Time) PlantSnapshot {
 				State:          "needs",
 				AuditStatus:    "PASSING",
 				FirewallHeld:   false,
+				FirewallKnown:  true,
 				EgressSummary:  "enforced (internal allow-list: api.anthropic.com, api.openai.com)",
 				PrivacyMode:    "metadata-only",
 				StakesTier:     "Tier 2",
@@ -526,6 +532,7 @@ func DemoSnapshot(now time.Time) PlantSnapshot {
 				State:          "stuck",
 				AuditStatus:    "TRIP",
 				FirewallHeld:   true,
+				FirewallKnown:  true,
 				FirewallDetail: "Author run touched standing instruction file AGENTS.md — held by Instruction/Memory Firewall",
 				EgressSummary:  "enforced (confidential allow-list)",
 				PrivacyMode:    "metadata-only",
@@ -878,7 +885,7 @@ func inferAuditStatus(f apiFigure, pkg apiPackage) string {
 	if pkg.AuditStatus != "" {
 		return strings.ToUpper(pkg.AuditStatus)
 	}
-	if pkg.FirewallHeld || f.State == "stuck" {
+	if (pkg.FirewallHeld != nil && *pkg.FirewallHeld) || f.State == "stuck" {
 		return "TRIP"
 	}
 	if f.State == "changed" {
@@ -887,7 +894,8 @@ func inferAuditStatus(f apiFigure, pkg apiPackage) string {
 	if f.State == "needs" {
 		return "HOLD"
 	}
-	return "PENDING"
+	// Nothing recorded says how the audit stands: unknown, not PENDING (Law 2).
+	return ""
 }
 
 func modeForGrade(safety bool) string {
@@ -983,7 +991,7 @@ type apiPackage struct {
 	Runtime         string           `json:"runtime"`
 	CheckerRuntime  string           `json:"checker_runtime"`
 	AuditStatus     string           `json:"audit_status"`
-	FirewallHeld    bool             `json:"firewall_held"`
+	FirewallHeld    *bool            `json:"firewall_held"`
 	FirewallDetail  string           `json:"firewall_detail"`
 	EgressSummary   string           `json:"egress_summary"`
 	PrivacyMode     string           `json:"privacy_mode"`

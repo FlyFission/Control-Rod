@@ -28,6 +28,11 @@ type Config struct {
 	DefaultRepo     string
 	// AppURL is the address the [o] key opens in the browser (the web app).
 	AppURL string
+	// Keys, when set, is where the keyboard's bytes come from instead of reading in: the coding
+	// session (session_unix.go) owns the keyboard and hands it over while the control room is open.
+	Keys <-chan []byte
+	// QuitLabel names what [q] does; empty means "Quit". Opened from a coding session, q goes back to the agent.
+	QuitLabel string
 
 	// Optional hooks for dependency injection in tests and custom embeds.
 	Fetcher    func(ctx context.Context) PlantSnapshot
@@ -121,6 +126,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	state.Width = width
 	state.Height = height
 	state.PromptRepo = cfg.DefaultRepo
+	state.QuitLabel = cfg.QuitLabel
 	state.Now = nowFn()
 
 	// Graceful non-TTY snapshot mode: --once, nil input, or a non-TTY *os.File stdin (e.g. pipe / CI).
@@ -136,7 +142,9 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			defer restore()
 		}
 	}
-	screen := outTTY && pal.Mode != ColorNone
+	// The alternate screen and the clear before each frame are cursor control, not color: with
+	// NO_COLOR (or --no-color) every redraw used to print a whole new frame below the last.
+	screen := outTTY && os.Getenv("TERM") != "dumb"
 	enterScreen := func() {
 		if screen {
 			// Alternate screen, cursor hidden.
@@ -176,10 +184,14 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 
 	// Raw bytes from the keyboard: parsed into keys for the control room, or passed through
 	// untouched to the shell while one is open ([s]).
-	rawCh := make(chan []byte, 64)
-	stopRead := make(chan struct{})
-	defer close(stopRead)
-	go readRaw(in, rawCh, stopRead)
+	var rawCh <-chan []byte = cfg.Keys
+	if rawCh == nil {
+		ch := make(chan []byte, 64)
+		stopRead := make(chan struct{})
+		defer close(stopRead)
+		go readRaw(in, ch, stopRead)
+		rawCh = ch
+	}
 
 	winch := make(chan os.Signal, 1)
 	notifyResize(winch)
@@ -229,18 +241,55 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			} else {
 				state.StatusToast = "Back from the shell"
 			}
+		case ActionCode:
+			if !inTTY || !outTTY {
+				state.StatusToast = "Coding needs a terminal"
+				break
+			}
+			agent, ok := PickAgent(ctx, cfg.APIURL, cfg.Token, act.RepoPath, os.Getenv, exec.LookPath)
+			if !ok {
+				state.StatusToast = "No coding agent found. Install Claude Code, Codex or another, then press c"
+				break
+			}
+			leaveScreen()
+			typed := append([]byte(nil), unread...)
+			unread = nil
+			err := runInTerminal(ctx, []string{agent.Bin}, gitTop(act.RepoPath), agent.Name, inFile, outFile, typed, rawCh, winch)
+			if inTTY {
+				_ = setKeyMode(inFile)
+			}
+			enterScreen()
+			fitWidth()
+			state.Snapshot = fetcher(ctx)
+			if err != nil {
+				state.StatusToast = agent.Name + " could not start: " + err.Error()
+			} else {
+				state.StatusToast = "Back from " + agent.Name
+			}
 		case ActionOpenApp:
 			if err := openBrowser(cfg.AppURL); err != nil {
 				state.StatusToast = "Open " + cfg.AppURL + " in your browser"
 			} else {
 				state.StatusToast = "Opened " + cfg.AppURL
 			}
-		case ActionDecisionApprove:
-			state.StatusToast = fmt.Sprintf("Approval for %s requires bound cryptographic signature (WebAuthn / SSH-SK)", act.PackageID)
-		case ActionDecisionReturn:
-			state.StatusToast = fmt.Sprintf("Return queued for %s", act.PackageID)
+		case ActionDecisionApprove, ActionDecisionReturn:
+			// Accepting or returning needs the person's signature, which the app takes: open the card
+			// there rather than say something happened here that did not.
+			if err := openBrowser(strings.TrimRight(cfg.AppURL, "/") + "/packages/" + act.PackageID); err != nil {
+				state.StatusToast = "Open " + act.PackageID + " in the app to accept or return it"
+			} else {
+				state.StatusToast = "Opened " + act.PackageID + " in the app: accept or return it there"
+			}
 		case ActionTriggerScram:
-			state.StatusToast = "SCRAM requires authenticated control-plane action — use Web or signed CLI"
+			if err := openBrowser(cfg.AppURL); err != nil {
+				state.StatusToast = "SCRAM is in the app: open " + cfg.AppURL
+			} else {
+				state.StatusToast = "Opened the app: press SCRAM there"
+			}
+		case ActionExportAuditBundle:
+			state.StatusToast = "Run controlrod audit export to write the audit bundle"
+		case ActionVerifyChain:
+			state.StatusToast = "Run controlrod verify to check the record chain"
 		}
 		return false, nil
 	}
@@ -353,9 +402,12 @@ func isTTY(f *os.File) bool {
 
 // enableRawTTY configures single-key, non-echoing input using standard POSIX stty
 // with zero external Go dependencies, returning a restore closure.
-// setKeyMode is the control room's own mode: one key at a time, no echo.
+// setKeyMode is the control room's own mode: one key at a time, no echo, and Ctrl+C, Ctrl+Z and
+// Ctrl+\ arrive as keys rather than signals. As signals they reached the `controlrod` launcher too
+// (it shares the terminal), and Ctrl+Z stopped both with the terminal still in this mode and on the
+// alternate screen; as keys, Ctrl+C quits through the same path as q and the terminal is restored.
 func setKeyMode(f *os.File) error {
-	cmd := exec.Command("stty", "-echo", "-icanon", "min", "1", "time", "0")
+	cmd := exec.Command("stty", "-echo", "-icanon", "-isig", "min", "1", "time", "0")
 	cmd.Stdin = f
 	return cmd.Run()
 }

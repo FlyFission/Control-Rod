@@ -1067,11 +1067,12 @@ func updateDecisionLevel(state AppState, key KeyEvent) (AppState, Action) {
 	case state.L3Pane != "" && (key.Kind == KeyDown || (key.Kind == KeyRune && key.Rune == 'j')):
 		state.L3Scroll = min(state.L3Scroll+1, l3MaxScroll(state, item))
 	case state.L3Pane != "" && (key.Kind == KeyUp || (key.Kind == KeyRune && key.Rune == 'k')):
-		state.L3Scroll = max(0, state.L3Scroll-1)
+		// After a resize the stored offset can sit past the end: start from what is shown.
+		state.L3Scroll = max(0, min(state.L3Scroll, l3MaxScroll(state, item))-1)
 	case state.L3Pane != "" && key.Kind == KeyPageDown:
 		state.L3Scroll = min(state.L3Scroll+10, l3MaxScroll(state, item))
 	case state.L3Pane != "" && key.Kind == KeyPageUp:
-		state.L3Scroll = max(0, state.L3Scroll-10)
+		state.L3Scroll = max(0, min(state.L3Scroll, l3MaxScroll(state, item))-10)
 	case key.Kind == KeyRune && key.Rune == 'a':
 		if ok {
 			state.StatusToast = "Opening " + item.ID + " in the app to accept it there" + versionNote(item)

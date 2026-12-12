@@ -213,3 +213,36 @@ func TestDecisionDetailRoomInAShortWindow(t *testing.T) {
 		t.Fatalf("the detail fits and reaches its last line:\n%s", out)
 	}
 }
+
+func TestBlindVerdictRound2(t *testing.T) {
+	p := NewPalette(ColorNone)
+	it := FleetItem{FirewallKnown: true, Checks: []DeterministicCheck{{Name: "x", Known: true, Passed: true}}, BlindVerdict: "NOT PASSED yet"}
+	if got := decisionBlocks(it, p)[0]; strings.Contains(got, "nothing blocks it") && !strings.Contains(got, "not reported") {
+		t.Fatalf("NOT PASSED is no pass: %q", got)
+	}
+	it.BlindVerdict = "PASS (blind cross-vendor)"
+	if got := decisionBlocks(it, p)[0]; !strings.Contains(got, "nothing blocks it") || strings.Contains(got, "not reported") {
+		t.Fatalf("PASS passes: %q", got)
+	}
+	it.BlindVerdict = "HOLD " + strings.Repeat("reason ", 40) + "TAIL"
+	if !strings.Contains(strings.Join(paneBody(it, "evidence", p, 70), " "), "TAIL") {
+		t.Fatal("the whole verdict is in the evidence")
+	}
+}
+
+func TestScrollUpAfterGrowingTheWindow(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.PromptMode, st.Width, st.Height = false, 100, 20
+	st.Snapshot.Fleet[0].DiffPreview = make([]string, 40)
+	st, _ = Update(st, KeyEvent{Kind: KeyEnter})
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'd'})
+	for i := 0; i < 60; i++ {
+		st, _ = Update(st, KeyEvent{Kind: KeyDown})
+	}
+	st.Height = 40
+	before := Render(st)
+	st, _ = Update(st, KeyEvent{Kind: KeyUp})
+	if Render(st) == before {
+		t.Fatal("Up moves at once after the window grew")
+	}
+}

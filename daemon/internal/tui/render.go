@@ -930,7 +930,7 @@ func renderL3Decision(state AppState, w int) string {
 	row := func(name, text string) {
 		parts := wrapStyled(text, inner-15)
 		if len(parts) > 2 {
-			parts = parts[:2]
+			parts = append(parts[:1], p.Muted("… e shows all of it"))
 		}
 		for i, part := range parts {
 			n := name
@@ -1126,7 +1126,16 @@ func hardWrapStyled(s string, width int) []string {
 			lim, lead = width-2, "  "
 		}
 		n := min(lim, len(plain))
-		out = append(out, pre+lead+string(plain[:n])+post)
+		if n < len(plain) {
+			// Break at the last space that fits, when there is one.
+			for i := n; i > lim/2; i-- {
+				if plain[i] == ' ' {
+					n = i + 1
+					break
+				}
+			}
+		}
+		out = append(out, pre+lead+strings.TrimRight(string(plain[:n]), " ")+post)
 		plain = plain[n:]
 		first = false
 	}
@@ -1227,13 +1236,20 @@ func decisionBlocks(item FleetItem, p Palette) []string {
 			}
 		}
 	}
-	if !strings.Contains(up, "PASS") {
+	if !blindPassed(item.BlindVerdict) {
 		unread = append(unread, "blind check")
 	}
 	if len(unread) > 0 {
 		return []string{p.Dim(GlyphUnknown + " nothing recorded blocks it · not reported yet: " + strings.Join(unread, ", "))}
 	}
 	return []string{p.Cyan(GlyphEvidenced + " nothing blocks it")}
+}
+
+// blindPassed is true only for a verdict that says it passed ("PASS…" or "PASSED…").
+func blindPassed(v string) bool {
+	up := strings.ToUpper(strings.TrimSpace(v))
+	return up == "PASS" || up == "PASSED" || strings.HasPrefix(up, "PASS ") || strings.HasPrefix(up, "PASS(") ||
+		strings.HasPrefix(up, "PASS:") || strings.HasPrefix(up, "PASSED ") || strings.HasPrefix(up, "PASS ·")
 }
 
 // decisionChecked names who wrote and who checked, and how the checks came out.
@@ -1271,7 +1287,8 @@ func decisionChecked(item FleetItem, p Palette) string {
 // decisionEvidence is the full evidence: checks, findings, what left the machine, the firewall
 // and the mapped controls.
 func decisionEvidence(item FleetItem, p Palette) []string {
-	out := buildL3EvidenceLines(item, p)
+	out := []string{p.Slate("Blind check: " + fallbackText(item.BlindVerdict, "no verdict recorded"))}
+	out = append(out, buildL3EvidenceLines(item, p)...)
 	egress := fallbackText(item.EgressSummary, "not reported")
 	out = append(out, p.Slate("What left the machine: "+egress))
 	switch {

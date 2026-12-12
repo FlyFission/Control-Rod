@@ -623,7 +623,9 @@ export function isDaemon(cfg: AuthConfig, request: FastifyRequest): boolean {
  * one-time code that signs this Mac's browser in or lets it add a passkey (whoever runs the terminal
  * here is the owner). It also adds the owner's security key and hands over a security key signature
  * (`controlrod key add`, `controlrod sign`): the key's touch and PIN make the signature, never the
- * token. Nothing the token alone can sign, accept, release or change.
+ * token. It also reads what the terminal control room (`controlrod`, daemon/internal/tui) shows: the
+ * office figures, active SCRAMs, usage and limits, and the governance matrix and oversight readouts.
+ * Nothing the token alone can sign, accept, release or change.
  */
 export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /workspace/projects",
@@ -634,6 +636,13 @@ export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /repos",
   "POST /repos/materialize",
   "GET /control-room/summary",
+  // Read-only views for the terminal control room's instruments (daemon/internal/tui/client.go).
+  "GET /office/figures",
+  "GET /scrams",
+  "GET /usage",
+  "GET /usage/limits",
+  "GET /governance/matrix",
+  "GET /governance/oversight",
   "GET /repos/local",
   "POST /prompt",
   "POST /auth/cli/sign-in-link",

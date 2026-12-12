@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -36,30 +37,154 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 	if base == "" {
 		return unavailableSnapshot(now, "API base URL not configured")
 	}
+	return BuildSnapshot(base, ReadAll(ctx, hc, base, token, now), now, 0)
+}
+
+// NewLiveFetcher returns a fetcher that keeps each source's last good reading between calls.
+// It must be called from one goroutine at a time (the room's single reader).
+func NewLiveFetcher(baseURL, token string, staleAfter time.Duration) func(context.Context) PlantSnapshot {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	hc := &http.Client{Timeout: DefaultClientTimeout}
+	var kept Readings
+	return func(ctx context.Context) PlantSnapshot {
+		now := time.Now().UTC()
+		if base == "" {
+			return unavailableSnapshot(now, "API base URL not configured")
+		}
+		kept.Merge(ReadAll(ctx, hc, base, token, now))
+		// Judge freshness when the reads come back, not when they started.
+		return BuildSnapshot(base, kept, time.Now().UTC(), staleAfter)
+	}
+}
+
+// reading is one API source's last result: its value, the error of the latest try, and
+// when it last succeeded (zero when it never has).
+type reading[T any] struct {
+	Val T
+	Err error
+	At  time.Time
+}
+
+func (r *reading[T]) merge(n reading[T]) {
+	if n.Err == nil {
+		*r = n
+		return
+	}
+	// A failed try keeps the last good value and its time; the error says why it is old.
+	r.Err = n.Err
+}
+
+// effectiveErr is the error the snapshot builder sees for this source: nil when there is a
+// value young enough to show, otherwise the latest error (or a stale marker).
+func (r reading[T]) effectiveErr(now time.Time, staleAfter time.Duration) error {
+	if r.At.IsZero() {
+		if r.Err == nil {
+			return errNotRead
+		}
+		return r.Err
+	}
+	if staleAfter > 0 && now.Sub(r.At) > staleAfter {
+		return errStaleReading
+	}
+	return nil
+}
+
+var (
+	errNotRead      = errors.New("not read yet")
+	errStaleReading = errors.New("reading is not live")
+)
+
+// Readings holds every source the room reads, each with its own last good value and time,
+// so a good usage read can never freshen a failed SCRAM read.
+type Readings struct {
+	Figures   reading[apiFiguresResponse]
+	Packages  reading[[]apiPackage]
+	Usage     reading[apiUsageResponse]
+	Limits    reading[apiUsageLimitsResponse]
+	Matrix    reading[apiGovernanceMatrixResponse]
+	Oversight reading[apiOversightResponse]
+	Scrams    reading[apiScramsResponse]
+}
+
+// Merge folds a new set of reads into the kept ones, source by source. Losing the sign-in
+// drops everything kept: privileged readings are not shown to a signed-out terminal.
+func (r *Readings) Merge(n Readings) {
+	if lostSignIn(n.Figures.Err, n.Packages.Err) {
+		*r = n
+		return
+	}
+	r.Figures.merge(n.Figures)
+	r.Packages.merge(n.Packages)
+	r.Usage.merge(n.Usage)
+	r.Limits.merge(n.Limits)
+	r.Matrix.merge(n.Matrix)
+	r.Oversight.merge(n.Oversight)
+	r.Scrams.merge(n.Scrams)
+}
+
+// lostSignIn: the card list refused the token, or the figures refused it while the card
+// list did not answer (it may just be slow). Figures refused alongside a good card list is
+// an older control plane that does not let the terminal read figures, not a sign-out.
+func lostSignIn(figuresErr, packagesErr error) bool {
+	return errors.Is(packagesErr, errSignedOut) || (errors.Is(figuresErr, errSignedOut) && packagesErr != nil)
+}
+
+// ReadAll runs the seven reads side by side: the slowest one, not their sum, bounds a refresh.
+func ReadAll(ctx context.Context, hc *http.Client, base, token string, now time.Time) Readings {
 	if hc == nil {
 		hc = &http.Client{Timeout: DefaultClientTimeout}
 	}
-
 	var (
-		figuresRaw   apiFiguresResponse
-		packagesRaw  []apiPackage
-		usageRaw     apiUsageResponse
-		limitsRaw    apiUsageLimitsResponse
-		matrixRaw    apiGovernanceMatrixResponse
-		oversightRaw apiOversightResponse
-		scramsRaw    apiScramsResponse
+		r  Readings
+		wg sync.WaitGroup
 	)
+	read := func(path string, dst any, errp *error, at *time.Time) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			*errp = getJSON(ctx, hc, base+path, token, dst)
+			if *errp == nil {
+				*at = now
+			}
+		}()
+	}
+	read("/office/figures", &r.Figures.Val, &r.Figures.Err, &r.Figures.At)
+	read("/packages", &r.Packages.Val, &r.Packages.Err, &r.Packages.At)
+	read("/usage", &r.Usage.Val, &r.Usage.Err, &r.Usage.At)
+	read("/usage/limits", &r.Limits.Val, &r.Limits.Err, &r.Limits.At)
+	read("/governance/matrix", &r.Matrix.Val, &r.Matrix.Err, &r.Matrix.At)
+	read("/governance/oversight", &r.Oversight.Val, &r.Oversight.Err, &r.Oversight.At)
+	read("/scrams", &r.Scrams.Val, &r.Scrams.Err, &r.Scrams.At)
+	wg.Wait()
+	return r
+}
 
-	errFigures := getJSON(ctx, hc, base+"/office/figures", token, &figuresRaw)
-	errPackages := getJSON(ctx, hc, base+"/packages", token, &packagesRaw)
-	errUsage := getJSON(ctx, hc, base+"/usage", token, &usageRaw)
-	errLimits := getJSON(ctx, hc, base+"/usage/limits", token, &limitsRaw)
-	errMatrix := getJSON(ctx, hc, base+"/governance/matrix", token, &matrixRaw)
-	errOversight := getJSON(ctx, hc, base+"/governance/oversight", token, &oversightRaw)
-	errScrams := getJSON(ctx, hc, base+"/scrams", token, &scramsRaw)
+// BuildSnapshot turns the kept readings into what the room shows. A source older than
+// staleAfter (0 = no limit) reads as unknown, except live work, which stays on screen
+// marked NOT LIVE with the time it was read (Law 2).
+func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Duration) PlantSnapshot {
+	figuresRaw, packagesRaw := r.Figures.Val, r.Packages.Val
+	usageRaw, limitsRaw := r.Usage.Val, r.Limits.Val
+	matrixRaw, oversightRaw, scramsRaw := r.Matrix.Val, r.Oversight.Val, r.Scrams.Val
+	// Live work keeps showing past its freshness (marked NOT LIVE); everything else, the
+	// work's evidence included, turns unknown.
+	errFigures := r.Figures.effectiveErr(now, 0)
+	errPackages := r.Packages.effectiveErr(now, 0)
+	errEvidence := r.Packages.effectiveErr(now, staleAfter)
+	errUsage := r.Usage.effectiveErr(now, staleAfter)
+	errLimits := r.Limits.effectiveErr(now, staleAfter)
+	errMatrix := r.Matrix.effectiveErr(now, staleAfter)
+	errOversight := r.Oversight.effectiveErr(now, staleAfter)
+	errScrams := r.Scrams.effectiveErr(now, staleAfter)
+	if r.Figures.At.IsZero() {
+		errFigures = firstErr(r.Figures.Err, errFigures)
+	}
+	if r.Packages.At.IsZero() {
+		errPackages = firstErr(r.Packages.Err, errPackages)
+	}
 
 	// Running, but nobody is signed in yet (a new install): say so, and how, rather than "offline".
-	if errors.Is(errPackages, errSignedOut) && errors.Is(errFigures, errSignedOut) {
+	if lostSignIn(r.Figures.Err, r.Packages.Err) {
 		snap := unavailableSnapshot(now, "not signed in")
 		snap.SiteName = "not signed in"
 		snap.SignedOut = true
@@ -80,7 +205,7 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 
 	// Build package lookup to enrich figures with repo/branch/mode/audit details.
 	pkgByID := make(map[string]apiPackage, len(packagesRaw))
-	if errPackages == nil {
+	if errEvidence == nil {
 		for _, pkg := range packagesRaw {
 			if pkg.ID != "" {
 				pkgByID[pkg.ID] = pkg
@@ -128,6 +253,9 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 				snap.Stale = true
 			}
 		}
+		if staleAfter > 0 && now.Sub(r.Figures.At) > staleAfter {
+			snap.Stale, snap.AsOf = true, r.Figures.At
+		}
 		snap.Annunciator.NeedsYou = AnnunciatorTile{
 			Label: "NEEDS YOU",
 			Count: figuresRaw.NeedsMe,
@@ -136,6 +264,10 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 		auditTrips := 0
 		egressTrips := 0
 		inputChanged := 0
+		// A tile is known only when every live card has its reading (Law 2).
+		// A counted trip is still shown: a real alarm is never hidden.
+		auditKnown := errEvidence == nil
+		egressKnown := errEvidence == nil
 
 		for _, f := range figuresRaw.Figures {
 			id := f.PackageID
@@ -146,13 +278,21 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 			pkg := pkgByID[id]
 
 			needsYou := f.State == "needs" || f.Place == "your-office"
-			age := time.Duration(0)
-			if since, err := time.Parse(time.RFC3339, f.Since); err == nil && now.After(since) {
-				age = now.Sub(since)
+			// Unknown is never zero (Law 2): an age that cannot be read shows as unknown.
+			age := time.Duration(-1)
+			// Measured at the reading, so a kept reading's age does not keep counting.
+			if since, err := time.Parse(time.RFC3339, f.Since); err == nil {
+				age = max(0, r.Figures.At.Sub(since))
 			}
 
 			auditStatus := inferAuditStatus(f, pkg)
-			if auditStatus == "TRIP" || f.State == "stuck" || pkg.FirewallHeld {
+			if auditStatus == "" && f.State != "stuck" {
+				auditKnown = false
+			}
+			if pkg.EgressSummary == "" {
+				egressKnown = false
+			}
+			if auditStatus == "TRIP" || f.State == "stuck" || (pkg.FirewallHeld != nil && *pkg.FirewallHeld) {
 				auditTrips++
 			}
 			if strings.Contains(strings.ToUpper(pkg.EgressSummary), "BLOCKED") || strings.Contains(strings.ToUpper(pkg.EgressSummary), "DENIED") {
@@ -173,7 +313,8 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 				Stage:           stageFromPlace(f.Place, f.GateStage),
 				State:           f.State,
 				AuditStatus:     auditStatus,
-				FirewallHeld:    pkg.FirewallHeld,
+				FirewallHeld:    pkg.FirewallHeld != nil && *pkg.FirewallHeld,
+				FirewallKnown:   pkg.FirewallHeld != nil,
 				FirewallDetail:  pkg.FirewallDetail,
 				EgressSummary:   fallbackText(pkg.EgressSummary, "endpoint not enforced — recorded"),
 				PrivacyMode:     fallbackText(pkg.PrivacyMode, snap.FlightRecorderMode),
@@ -202,41 +343,56 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 		snap.Annunciator.AuditTrip = AnnunciatorTile{
 			Label: "AUDIT TRIP",
 			Count: auditTrips,
-			Known: true,
+			Known: auditKnown || auditTrips > 0,
 		}
 		snap.Annunciator.LaneEgress = AnnunciatorTile{
 			Label: "LANE/EGRESS",
 			Count: egressTrips,
-			Known: true,
+			Known: egressKnown || egressTrips > 0,
 		}
 		snap.Annunciator.InputChanged = inputChanged
+		if snap.Stale {
+			// Counts drawn from a reading that is no longer live are unknown, not last known.
+			a := &snap.Annunciator
+			a.NeedsYou.Known, a.AuditTrip.Known, a.LaneEgress.Known = false, false, false
+		}
 	} else if errPackages == nil {
 		// /office/figures failed, but /packages succeeded — show partial fleet and keep unknown lamps honest.
+		if errEvidence != nil {
+			snap.Stale, snap.AsOf = true, r.Packages.At
+		}
 		for _, pkg := range packagesRaw {
-			if seenPkg[pkg.ID] {
+			// The fleet is live work: accepted and closed cards are done (as /office/figures leaves them out).
+			if seenPkg[pkg.ID] || pkg.Status == "accepted" || pkg.Status == "closed" {
 				continue
 			}
-			snap.Fleet = append(snap.Fleet, FleetItem{
-				ID:              pkg.ID,
-				Repo:            fallbackText(pkg.Repo, "workspace"),
-				Branch:          pkg.Branch,
-				DataLane:        fallbackText(pkg.DataLane, "internal"),
-				Mode:            fallbackText(pkg.Mode, "Audited"),
-				Runtime:         pkg.Runtime,
-				CheckerRuntime:  pkg.CheckerRuntime,
-				Stage:           strings.ToUpper(fallbackText(pkg.Status, "ACTIVE")),
-				State:           stateFromPackageStatus(pkg.Status),
-				AuditStatus:     fallbackText(pkg.AuditStatus, "PENDING"),
-				FirewallHeld:    pkg.FirewallHeld,
-				FirewallDetail:  pkg.FirewallDetail,
-				EgressSummary:   fallbackText(pkg.EgressSummary, "endpoint not enforced — recorded"),
-				BlindVerdict:    pkg.BlindVerdict,
-				OverlayFindings: pkg.OverlayFindings,
-				DiffPreview:     pkg.DiffPreview,
-				NeedsYou:        pkg.NeedsYou,
-				Summary:         pkg.Title,
-				CRGOControls:    pkg.CRGOControls,
-			})
+			item := FleetItem{
+				ID:       pkg.ID,
+				Repo:     fallbackText(pkg.Repo, "workspace"),
+				Branch:   pkg.Branch,
+				DataLane: fallbackText(pkg.DataLane, "internal"),
+				Mode:     fallbackText(pkg.Mode, "Audited"),
+				Runtime:  pkg.Runtime,
+				Stage:    strings.ToUpper(fallbackText(pkg.Status, "ACTIVE")),
+				State:    stateFromPackageStatus(pkg.Status),
+				Age:      -1, // /packages carries no time: unknown, never 0s.
+				Summary:  pkg.Title,
+				NeedsYou: pkg.NeedsYou,
+			}
+			if errEvidence == nil {
+				// Evidence only from a live reading: an expired one reads unknown.
+				item.CheckerRuntime = pkg.CheckerRuntime
+				item.AuditStatus = pkg.AuditStatus
+				item.FirewallHeld = pkg.FirewallHeld != nil && *pkg.FirewallHeld
+				item.FirewallKnown = pkg.FirewallHeld != nil
+				item.FirewallDetail = pkg.FirewallDetail
+				item.EgressSummary = fallbackText(pkg.EgressSummary, "endpoint not enforced — recorded")
+				item.BlindVerdict = pkg.BlindVerdict
+				item.OverlayFindings = pkg.OverlayFindings
+				item.DiffPreview = pkg.DiffPreview
+				item.CRGOControls = pkg.CRGOControls
+			}
+			snap.Fleet = append(snap.Fleet, item)
 		}
 	}
 
@@ -261,9 +417,12 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 		if blindCatches == 0 && oversightRaw.BlindCheckCaughtCount > 0 {
 			blindCatches = oversightRaw.BlindCheckCaughtCount
 		}
-		dwellSec := oversightRaw.MedianDwellSeconds
-		if dwellSec == 0 && oversightRaw.MeanDwellSeconds != nil {
-			dwellSec = *oversightRaw.MeanDwellSeconds
+		// Dwell is known only when the API reports it; null stays unknown (Law 2).
+		dwellSec, dwellKnown := 0.0, false
+		if oversightRaw.MedianDwellSeconds != nil {
+			dwellSec, dwellKnown = *oversightRaw.MedianDwellSeconds, true
+		} else if oversightRaw.MeanDwellSeconds != nil {
+			dwellSec, dwellKnown = *oversightRaw.MeanDwellSeconds, true
 		}
 		rubberWarn := oversightRaw.RubberStampWarning || oversightRaw.RubberStampAlert
 
@@ -282,6 +441,7 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 			BlindPackagesChecked: blindChecked,
 			BlindCatches:         blindCatches,
 			MedianDwellSeconds:   dwellSec,
+			DwellKnown:           dwellKnown,
 			MinSampleThreshold:   minN,
 			DwellFloorSeconds:    floor,
 			RubberStampWarning:   rubberWarn,
@@ -377,6 +537,17 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 		snap.GovernanceRows = CanonicalCRGOFamilies(false)
 	}
 
+	// Live work read longer ago than the freshness limit: still shown, marked NOT LIVE as of then.
+	workAt := r.Figures.At
+	if workAt.IsZero() {
+		workAt = r.Packages.At
+	}
+	if staleAfter > 0 && !workAt.IsZero() && now.Sub(workAt) > staleAfter {
+		snap.Stale = true
+		if snap.AsOf.IsZero() || snap.AsOf.After(workAt) {
+			snap.AsOf = workAt
+		}
+	}
 	return snap
 }
 
@@ -484,6 +655,7 @@ func DemoSnapshot(now time.Time) PlantSnapshot {
 				State:          "needs",
 				AuditStatus:    "PASSING",
 				FirewallHeld:   false,
+				FirewallKnown:  true,
 				EgressSummary:  "enforced (internal allow-list: api.anthropic.com, api.openai.com)",
 				PrivacyMode:    "metadata-only",
 				StakesTier:     "Tier 2",
@@ -526,6 +698,7 @@ func DemoSnapshot(now time.Time) PlantSnapshot {
 				State:          "stuck",
 				AuditStatus:    "TRIP",
 				FirewallHeld:   true,
+				FirewallKnown:  true,
 				FirewallDetail: "Author run touched standing instruction file AGENTS.md — held by Instruction/Memory Firewall",
 				EgressSummary:  "enforced (confidential allow-list)",
 				PrivacyMode:    "metadata-only",
@@ -616,6 +789,7 @@ func DemoSnapshot(now time.Time) PlantSnapshot {
 			BlindPackagesChecked: 24,
 			BlindCatches:         5,
 			MedianDwellSeconds:   42,
+			DwellKnown:           true,
 			MinSampleThreshold:   10,
 			DwellFloorSeconds:    5,
 			RubberStampWarning:   false,
@@ -737,6 +911,68 @@ func CanonicalCRGOFamilies(liveDemo bool) []GovernanceFamilyRow {
 
 // errSignedOut is the API's 401: Control Rod is running, and nobody has signed in on this machine yet.
 var errSignedOut = errors.New("not signed in")
+
+// loadingSnapshot is what the room shows before its first reading arrives: every
+// instrument unknown, and the screen says it is reading rather than offline.
+func loadingSnapshot(now time.Time) PlantSnapshot {
+	snap := unavailableSnapshot(now, "reading")
+	snap.SiteName = "reading"
+	snap.Loading = true
+	return snap
+}
+
+// KeepLastGood decides what the room shows after a refresh. A failed read never replaces
+// a good reading with "offline": the last good reading stays, marked not live, with the
+// time it was taken (Law 2). Signed-out and first readings pass through.
+func KeepLastGood(prev, next PlantSnapshot) PlantSnapshot {
+	if !next.Unavailable || next.SignedOut || prev.Unavailable || prev.Loading || prev.SampleData {
+		return next
+	}
+	kept := expireInstruments(prev)
+	kept.ErrorDetail = next.ErrorDetail
+	return kept
+}
+
+// expireInstruments marks a kept snapshot not live: the work stays listed, but every
+// instrument reads unknown (an active SCRAM stays shown: a real alarm is never hidden).
+func expireInstruments(s PlantSnapshot) PlantSnapshot {
+	s.Stale = true
+	a := &s.Annunciator
+	a.NeedsYou.Known, a.AuditTrip.Known, a.LaneEgress.Known = false, false, false
+	if !s.ScramActive {
+		a.Scram.Known = false
+	}
+	reserves := make([]ReserveMeter, len(s.Reserves))
+	for i, m := range s.Reserves {
+		reserves[i] = ReserveMeter{Provider: m.Provider, Status: "not reported"}
+	}
+	s.Reserves = reserves
+	s.Oversight = OversightHealth{Status: "UNAVAILABLE"}
+	s.ChainKnown, s.ChainIntact = false, false
+	s.GovernanceRows = CanonicalCRGOFamilies(false)
+	return s
+}
+
+// MarkStale flags a reading older than the refresh interval plus grace as not live,
+// even while no new read has come back to say so (Law 2: checked on every tick).
+func MarkStale(snap PlantSnapshot, now time.Time, refresh time.Duration) PlantSnapshot {
+	if snap.Unavailable || snap.SampleData || snap.AsOf.IsZero() {
+		return snap
+	}
+	if now.Sub(snap.AsOf) > refresh+10*time.Second {
+		return expireInstruments(snap)
+	}
+	return snap
+}
+
+func firstErr(errs ...error) error {
+	for _, e := range errs {
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
 
 func unavailableSnapshot(now time.Time, detail string) PlantSnapshot {
 	return PlantSnapshot{
@@ -878,7 +1114,7 @@ func inferAuditStatus(f apiFigure, pkg apiPackage) string {
 	if pkg.AuditStatus != "" {
 		return strings.ToUpper(pkg.AuditStatus)
 	}
-	if pkg.FirewallHeld || f.State == "stuck" {
+	if (pkg.FirewallHeld != nil && *pkg.FirewallHeld) || f.State == "stuck" {
 		return "TRIP"
 	}
 	if f.State == "changed" {
@@ -887,7 +1123,8 @@ func inferAuditStatus(f apiFigure, pkg apiPackage) string {
 	if f.State == "needs" {
 		return "HOLD"
 	}
-	return "PENDING"
+	// Nothing recorded says how the audit stands: unknown, not PENDING (Law 2).
+	return ""
 }
 
 func modeForGrade(safety bool) string {
@@ -983,7 +1220,7 @@ type apiPackage struct {
 	Runtime         string           `json:"runtime"`
 	CheckerRuntime  string           `json:"checker_runtime"`
 	AuditStatus     string           `json:"audit_status"`
-	FirewallHeld    bool             `json:"firewall_held"`
+	FirewallHeld    *bool            `json:"firewall_held"`
 	FirewallDetail  string           `json:"firewall_detail"`
 	EgressSummary   string           `json:"egress_summary"`
 	PrivacyMode     string           `json:"privacy_mode"`
@@ -1051,7 +1288,7 @@ type apiOversightResponse struct {
 	Overrides             int      `json:"overrides"`
 	BlindPackagesChecked  int      `json:"blind_packages_checked"`
 	BlindCatches          int      `json:"blind_catches"`
-	MedianDwellSeconds    float64  `json:"median_dwell_seconds"`
+	MedianDwellSeconds    *float64 `json:"median_dwell_seconds"`
 	MinSampleThreshold    int      `json:"min_sample_threshold"`
 	DwellFloorSeconds     float64  `json:"dwell_floor_seconds"`
 	RubberStampWarning    bool     `json:"rubber_stamp_warning"`

@@ -50,14 +50,31 @@ func TestProgressMarkOnlyWhereKnown(t *testing.T) {
 	if ProgressMarkSupported(env(map[string]string{"TERM_PROGRAM": "Apple_Terminal"})) {
 		t.Fatal("Terminal.app gets no mark")
 	}
-	if ProgressMarkSupported(env(map[string]string{"TERM_PROGRAM": "iTerm.app", "TERM_PROGRAM_VERSION": "3.5.4"})) {
+	if ProgressMarkSupported(env(map[string]string{"TERM_PROGRAM": "iTerm.app", "TERM_PROGRAM_VERSION": "3.5.4"})) ||
+		ProgressMarkSupported(env(map[string]string{"TERM_PROGRAM": "iTerm.app", "TERM_PROGRAM_VERSION": "3.6.5"})) {
 		t.Fatal("older iTerm2 shows OSC 9 as a notification")
 	}
-	if !ProgressMarkSupported(env(map[string]string{"TERM_PROGRAM": "iTerm.app", "TERM_PROGRAM_VERSION": "3.6.1"})) ||
+	if !ProgressMarkSupported(env(map[string]string{"TERM_PROGRAM": "iTerm.app", "TERM_PROGRAM_VERSION": "3.6.6"})) ||
 		!ProgressMarkSupported(env(map[string]string{"WT_SESSION": "x"})) || !ProgressMarkSupported(env(map[string]string{"TERM_PROGRAM": "ghostty"})) {
 		t.Fatal("known terminals get the mark")
 	}
 	if s := SignalChange(Attention{Known: true}, Attention{Known: true, NeedsYou: 1}, "", false, false); strings.Contains(s, "9;4") || !strings.Contains(s, "need you") {
 		t.Fatalf("without the mark, the title still says it: %q", s)
+	}
+}
+
+// A reading that is not in keeps what was shown: no clear, and no second bell when it returns.
+func TestUnknownReadingKeepsAttention(t *testing.T) {
+	two := Attention{Known: true, NeedsYou: 2}
+	shown := two
+	next := Carry(shown, Attention{})
+	if next != two || SignalChange(shown, next, "", false, true) != "" {
+		t.Fatalf("an unknown reading changes nothing: %+v", next)
+	}
+	if s := SignalChange(next, Carry(next, two), "", false, true); s != "" {
+		t.Fatalf("the same count coming back never rings: %q", s)
+	}
+	if got := Carry(Attention{}, Attention{Scram: true}); got.Known || !got.Scram {
+		t.Fatalf("SCRAM still shows: %+v", got)
 	}
 }

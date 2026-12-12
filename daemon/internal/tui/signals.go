@@ -25,6 +25,15 @@ func AttentionOf(snap PlantSnapshot) Attention {
 	return Attention{Known: true, NeedsYou: t[QuietWaiting].Count, Scram: t[QuietScram].Lit}
 }
 
+// Carry keeps the last confirmed attention through a reading that is not in: an unknown
+// reading neither clears what needs you nor rings again when it comes back.
+func Carry(shown, next Attention) Attention {
+	if !next.Known && shown.Known {
+		next.Known, next.NeedsYou = true, shown.NeedsYou
+	}
+	return next
+}
+
 // SignalChange is the escape text that moves the window's signals from prev to next: empty
 // when nothing a person would notice changed. force redraws them (after a shell or agent had
 // the window, which may have set its own title) without ringing again.
@@ -64,6 +73,10 @@ func SignalChange(prev, next Attention, project string, force, mark bool) string
 // SignalsClear is written on the way out: no mark left behind.
 const SignalsClear = "\x1b]9;4;0;0\x07"
 
+// TitleRestore gives the window its title back: a blank title first, so a terminal without
+// a title stack is not left saying "need you", then the saved title where there is one.
+const TitleRestore = "\x1b]2;\x07\x1b[23;0t"
+
 // ProgressMarkSupported says whether this terminal shows the OSC 9;4 tab mark. Elsewhere the
 // same sequence can show as a notification, so it is sent only where it is known to work.
 func ProgressMarkSupported(getenv func(string) string) bool {
@@ -76,7 +89,10 @@ func ProgressMarkSupported(getenv func(string) string) bool {
 	case "iTerm.app":
 		var major, minor int
 		_, _ = fmt.Sscanf(getenv("TERM_PROGRAM_VERSION"), "%d.%d", &major, &minor)
-		return major > 3 || (major == 3 && minor >= 6)
+		var patch int
+		_, _ = fmt.Sscanf(getenv("TERM_PROGRAM_VERSION"), "%d.%d.%d", &major, &minor, &patch)
+		// The tab mark arrived in 3.6.6; before it OSC 9 posts a desktop notification.
+		return major > 3 || (major == 3 && (minor > 6 || (minor == 6 && patch >= 6)))
 	}
 	return false
 }

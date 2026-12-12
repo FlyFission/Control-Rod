@@ -197,14 +197,14 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			if mark {
 				_, _ = io.WriteString(out, SignalsClear)
 			}
-			_, _ = io.WriteString(out, "\x1b[23;0t")
+			_, _ = io.WriteString(out, TitleRestore)
 		}()
 	}
 	signal := func(force bool) {
 		if !signals {
 			return
 		}
-		next := AttentionOf(state.Snapshot)
+		next := Carry(shown, AttentionOf(state.Snapshot))
 		if change := SignalChange(shown, next, state.PromptRepoName, force, mark); change != "" {
 			_, _ = io.WriteString(out, change)
 		}

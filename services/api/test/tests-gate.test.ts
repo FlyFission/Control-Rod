@@ -188,6 +188,12 @@ describe("the daemon's run of the project's tests", () => {
     expect(items.find((i) => i.kind === "dispute")?.detail).toContain("Tests did not run");
     // An inconclusive check starts no new round.
     expect(await claim(["fake", "codex"])).toBeNull();
+    // Asking for another check says why it cannot help, instead of repeating the same result.
+    const again = await asOwner("POST", `/packages/${id}/checks`);
+    expect(again.statusCode, again.body).toBe(409);
+    expect(again.json()).toMatchObject({ code: "tests-not-run" });
+    expect(again.json().message).toContain("Tests did not run: pnpm is not installed on this computer.");
+    expect(await claim(["fake", "codex"])).toBeNull();
   });
 
   it("gives passed tests to the checker as an input, and a pass is Ready to accept", async () => {

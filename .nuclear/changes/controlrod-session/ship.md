@@ -7,6 +7,7 @@ Release decision: **approved by the owner; merge on green.**
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
 | Merge PR #477 once CI is green; it changes scripts/cr.mjs and daemon/cmd/controlrod/tui_cmd.go (sole-maintainer sign-off) | Decision card: "Merge PR 477 so typing controlrod starts your terminal session?" (option text named both trust-surface files) | "Yes, merge PR 477 on green" (tapped option) | 2026-12-11 20:16 America/New_York (2026-12-12 01:16 UTC) | Ben's tap on that card in the project thread | Recorded by the agent; not the maintainer's signature or initials |
+| Merge PR #479 once CI is green; it changes scripts/cr.mjs so the session uses the local API address (sole-maintainer sign-off) | Decision card: "Merge PR 479 so the terminal session works in Codespaces too?" (option text named scripts/cr.mjs) | "Yes, merge PR 479 on green" (tapped option) | 2026-12-11 20:45 America/New_York (2026-12-12 01:45 UTC) | Ben's tap on that card in the project thread | Recorded by the agent; not the maintainer's signature or initials |
 
 - Rollback: revert; bare `controlrod` prints the help again.
 - Monitoring: the owner's next `controlrod` after `controlrod update`.

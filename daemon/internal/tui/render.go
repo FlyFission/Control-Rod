@@ -179,6 +179,9 @@ func renderL1Detail(state AppState, w int) string {
 }
 
 func formatFreshnessTag(snap PlantSnapshot, p Palette) string {
+	if snap.Loading {
+		return p.Dim(fmt.Sprintf("[ %s READING… ]", GlyphUnknown))
+	}
 	if snap.Unavailable {
 		return p.Dim(fmt.Sprintf("[ %s UNAVAILABLE ]", GlyphUnknown))
 	}
@@ -187,7 +190,7 @@ func formatFreshnessTag(snap PlantSnapshot, p Palette) string {
 		ts = snap.AsOf.UTC().Format("15:04:05")
 	}
 	if snap.Stale {
-		return p.Dim(fmt.Sprintf("[ %s STALE · as of %s UTC ]", GlyphUnknown, ts))
+		return p.Dim(fmt.Sprintf("[ %s NOT LIVE · as of %s UTC ]", GlyphUnknown, ts))
 	}
 	if snap.ScramActive && !snap.Drill {
 		return p.BoldRed(fmt.Sprintf("[ STOPPED · as of %s UTC ]", ts))
@@ -618,7 +621,9 @@ func renderL2Fleet(state AppState, w int) string {
 	lines = append(lines, frameRow("│", p.Linework, p.Muted(hdr), inner))
 
 	if snap.Unavailable {
-		if snap.SignedOut {
+		if snap.Loading {
+			lines = append(lines, frameRow("│", p.Linework, "  "+p.Dim(GlyphUnknown+" Reading live work…"), inner))
+		} else if snap.SignedOut {
 			lines = append(lines, frameRow("│", p.Linework, "  "+p.BoldAmber("Not signed in yet.")+p.Slate(" Press o to open Control Rod in your browser and sign in; your cards appear here after."), inner))
 		} else {
 			lines = append(lines, frameRow("│", p.Linework, "  "+p.Dim(GlyphUnknown+GlyphUnknown+GlyphUnknown+" Control plane offline — fleet state UNAVAILABLE (never faking zero)"), inner))

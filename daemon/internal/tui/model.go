@@ -239,6 +239,7 @@ type PlantSnapshot struct {
 	AsOf                 time.Time
 	Stale                bool
 	Unavailable          bool
+	Loading              bool // first reading not back yet: "reading", never "offline"
 	SignedOut            bool // running, but nobody is signed in yet: [o] opens the app to sign in
 	ErrorDetail          string
 	Annunciator          Annunciator

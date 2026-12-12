@@ -79,10 +79,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			if apiURL == "" {
 				apiURL = "http://localhost:7300"
 			}
-			token := cfg.Token
-			fetcher = func(fctx context.Context) PlantSnapshot {
-				return FetchSnapshot(fctx, apiURL, token)
-			}
+			fetcher = NewLiveFetcher(apiURL, cfg.Token, refresh+10*time.Second)
 		}
 	}
 
@@ -120,7 +117,15 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	}
 	pal := NewPalette(colorMode)
 
-	snap := fetcher(ctx)
+	// An interactive room draws at once and reads in the background; a one-shot render
+	// (--once, a pipe, CI) reads first so it prints real figures.
+	interactive := !(cfg.Once || in == nil || (inIsFile && !inTTY))
+	var snap PlantSnapshot
+	if interactive {
+		snap = loadingSnapshot(nowFn())
+	} else {
+		snap = fetcher(ctx)
+	}
 	state := NewAppState(snap, pal)
 	state.Level = level
 	state.Width = width
@@ -133,7 +138,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	state.Now = nowFn()
 
 	// Graceful non-TTY snapshot mode: --once, nil input, or a non-TTY *os.File stdin (e.g. pipe / CI).
-	if cfg.Once || in == nil || (inIsFile && !inTTY) {
+	if !interactive {
 		_, err := io.WriteString(out, Render(state))
 		return err
 	}
@@ -196,6 +201,61 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		rawCh = ch
 	}
 
+	// One background reader polls on its own clock and keeps going while a shell or agent
+	// has the terminal; the room only ever takes the latest reading, so keys are never held
+	// up by the network and an old result never overwrites a newer one.
+	pollCtx, stopPoll := context.WithCancel(ctx)
+	defer stopPoll()
+	snapCh := make(chan PlantSnapshot, 1)
+	refreshNow := make(chan struct{}, 1)
+	go func() {
+		for {
+			s := fetcher(pollCtx)
+			if pollCtx.Err() != nil {
+				return
+			}
+			select { // keep only the newest unread reading
+			case <-snapCh:
+			default:
+			}
+			snapCh <- s
+			select {
+			case <-pollCtx.Done():
+				return
+			case <-time.After(refresh):
+			case <-refreshNow:
+			}
+		}
+	}()
+	startFetch := func() {
+		select {
+		case refreshNow <- struct{}{}:
+		default:
+		}
+	}
+	receive := func(s PlantSnapshot) {
+		state.Snapshot = KeepLastGood(state.Snapshot, s)
+		state.Now = nowFn()
+	}
+	// Sending a task runs off the loop too; its result comes back on dispatchCh.
+	type dispatchDone struct {
+		res DispatchResult
+		err error
+	}
+	dispatchCh := make(chan dispatchDone, 1)
+	sending := 0
+	// finishSending waits for a task still being sent, so quitting never drops one silently.
+	finishSending := func() {
+		for ; sending > 0; sending-- {
+			select {
+			case <-dispatchCh:
+			case <-time.After(2 * DefaultClientTimeout):
+				return
+			}
+		}
+	}
+	defer finishSending()
+
 	winch := make(chan os.Signal, 1)
 	notifyResize(winch)
 	defer stopResize(winch)
@@ -213,16 +273,15 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		case ActionQuit:
 			return true, nil
 		case ActionRefresh:
-			state.Snapshot = fetcher(ctx)
-			state.StatusToast = "Telemetry refreshed"
+			startFetch()
+			state.StatusToast = "Refreshing…"
 		case ActionDispatchPrompt:
-			res, err := dispatcher(ctx, act.RepoPath, act.PromptText)
-			if err != nil {
-				state.StatusToast = "The task could not start: " + err.Error()
-			} else {
-				state.StatusToast = fmt.Sprintf("Started %s (project %s)", res.CardID, res.ProjectID)
-				state.Snapshot = fetcher(ctx)
-			}
+			state.StatusToast = "Sending the task…"
+			sending++
+			go func(repo, text string) {
+				res, err := dispatcher(ctx, repo, text)
+				dispatchCh <- dispatchDone{res, err}
+			}(act.RepoPath, act.PromptText)
 		case ActionShell:
 			if !inTTY || !outTTY {
 				state.StatusToast = "A shell needs a terminal"
@@ -238,7 +297,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 			enterScreen()
 			fitWidth()
-			state.Snapshot = fetcher(ctx)
+			startFetch()
 			if err != nil {
 				state.StatusToast = "The shell could not start: " + err.Error()
 			} else {
@@ -263,7 +322,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 			enterScreen()
 			fitWidth()
-			state.Snapshot = fetcher(ctx)
+			startFetch()
 			if err != nil {
 				state.StatusToast = agent.Name + " could not start: " + err.Error()
 			} else {
@@ -308,7 +367,23 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 		case <-ticker.C:
 			state.Now = nowFn()
-			state.Snapshot = fetcher(ctx)
+			state.Snapshot = MarkStale(state.Snapshot, state.Now, refresh)
+			if err := draw(state); err != nil {
+				return err
+			}
+		case d := <-dispatchCh:
+			sending--
+			if d.err != nil {
+				state.StatusToast = "The task could not start: " + d.err.Error()
+			} else {
+				state.StatusToast = fmt.Sprintf("Started %s (project %s)", d.res.CardID, d.res.ProjectID)
+				startFetch()
+			}
+			if err := draw(state); err != nil {
+				return err
+			}
+		case s := <-snapCh:
+			receive(s)
 			if err := draw(state); err != nil {
 				return err
 			}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -36,27 +37,141 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 	if base == "" {
 		return unavailableSnapshot(now, "API base URL not configured")
 	}
+	return BuildSnapshot(base, ReadAll(ctx, hc, base, token, now), now, 0)
+}
+
+// NewLiveFetcher returns a fetcher that keeps each source's last good reading between calls.
+// It must be called from one goroutine at a time (the room's single reader).
+func NewLiveFetcher(baseURL, token string, staleAfter time.Duration) func(context.Context) PlantSnapshot {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	hc := &http.Client{Timeout: DefaultClientTimeout}
+	var kept Readings
+	return func(ctx context.Context) PlantSnapshot {
+		now := time.Now().UTC()
+		if base == "" {
+			return unavailableSnapshot(now, "API base URL not configured")
+		}
+		kept.Merge(ReadAll(ctx, hc, base, token, now))
+		return BuildSnapshot(base, kept, now, staleAfter)
+	}
+}
+
+// reading is one API source's last result: its value, the error of the latest try, and
+// when it last succeeded (zero when it never has).
+type reading[T any] struct {
+	Val T
+	Err error
+	At  time.Time
+}
+
+func (r *reading[T]) merge(n reading[T]) {
+	if n.Err == nil {
+		*r = n
+		return
+	}
+	// A failed try keeps the last good value and its time; the error says why it is old.
+	r.Err = n.Err
+}
+
+// effectiveErr is the error the snapshot builder sees for this source: nil when there is a
+// value young enough to show, otherwise the latest error (or a stale marker).
+func (r reading[T]) effectiveErr(now time.Time, staleAfter time.Duration) error {
+	if r.At.IsZero() {
+		if r.Err == nil {
+			return errNotRead
+		}
+		return r.Err
+	}
+	if staleAfter > 0 && now.Sub(r.At) > staleAfter {
+		return errStaleReading
+	}
+	return nil
+}
+
+var (
+	errNotRead      = errors.New("not read yet")
+	errStaleReading = errors.New("reading is not live")
+)
+
+// Readings holds every source the room reads, each with its own last good value and time,
+// so a good usage read can never freshen a failed SCRAM read.
+type Readings struct {
+	Figures   reading[apiFiguresResponse]
+	Packages  reading[[]apiPackage]
+	Usage     reading[apiUsageResponse]
+	Limits    reading[apiUsageLimitsResponse]
+	Matrix    reading[apiGovernanceMatrixResponse]
+	Oversight reading[apiOversightResponse]
+	Scrams    reading[apiScramsResponse]
+}
+
+// Merge folds a new set of reads into the kept ones, source by source. Losing the sign-in
+// drops everything kept: privileged readings are not shown to a signed-out terminal.
+func (r *Readings) Merge(n Readings) {
+	if errors.Is(n.Figures.Err, errSignedOut) && errors.Is(n.Packages.Err, errSignedOut) {
+		*r = n
+		return
+	}
+	r.Figures.merge(n.Figures)
+	r.Packages.merge(n.Packages)
+	r.Usage.merge(n.Usage)
+	r.Limits.merge(n.Limits)
+	r.Matrix.merge(n.Matrix)
+	r.Oversight.merge(n.Oversight)
+	r.Scrams.merge(n.Scrams)
+}
+
+// ReadAll runs the seven reads side by side: the slowest one, not their sum, bounds a refresh.
+func ReadAll(ctx context.Context, hc *http.Client, base, token string, now time.Time) Readings {
 	if hc == nil {
 		hc = &http.Client{Timeout: DefaultClientTimeout}
 	}
-
 	var (
-		figuresRaw   apiFiguresResponse
-		packagesRaw  []apiPackage
-		usageRaw     apiUsageResponse
-		limitsRaw    apiUsageLimitsResponse
-		matrixRaw    apiGovernanceMatrixResponse
-		oversightRaw apiOversightResponse
-		scramsRaw    apiScramsResponse
+		r  Readings
+		wg sync.WaitGroup
 	)
+	read := func(path string, dst any, errp *error, at *time.Time) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			*errp = getJSON(ctx, hc, base+path, token, dst)
+			if *errp == nil {
+				*at = now
+			}
+		}()
+	}
+	read("/office/figures", &r.Figures.Val, &r.Figures.Err, &r.Figures.At)
+	read("/packages", &r.Packages.Val, &r.Packages.Err, &r.Packages.At)
+	read("/usage", &r.Usage.Val, &r.Usage.Err, &r.Usage.At)
+	read("/usage/limits", &r.Limits.Val, &r.Limits.Err, &r.Limits.At)
+	read("/governance/matrix", &r.Matrix.Val, &r.Matrix.Err, &r.Matrix.At)
+	read("/governance/oversight", &r.Oversight.Val, &r.Oversight.Err, &r.Oversight.At)
+	read("/scrams", &r.Scrams.Val, &r.Scrams.Err, &r.Scrams.At)
+	wg.Wait()
+	return r
+}
 
-	errFigures := getJSON(ctx, hc, base+"/office/figures", token, &figuresRaw)
-	errPackages := getJSON(ctx, hc, base+"/packages", token, &packagesRaw)
-	errUsage := getJSON(ctx, hc, base+"/usage", token, &usageRaw)
-	errLimits := getJSON(ctx, hc, base+"/usage/limits", token, &limitsRaw)
-	errMatrix := getJSON(ctx, hc, base+"/governance/matrix", token, &matrixRaw)
-	errOversight := getJSON(ctx, hc, base+"/governance/oversight", token, &oversightRaw)
-	errScrams := getJSON(ctx, hc, base+"/scrams", token, &scramsRaw)
+// BuildSnapshot turns the kept readings into what the room shows. A source older than
+// staleAfter (0 = no limit) reads as unknown, except live work, which stays on screen
+// marked NOT LIVE with the time it was read (Law 2).
+func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Duration) PlantSnapshot {
+	figuresRaw, packagesRaw := r.Figures.Val, r.Packages.Val
+	usageRaw, limitsRaw := r.Usage.Val, r.Limits.Val
+	matrixRaw, oversightRaw, scramsRaw := r.Matrix.Val, r.Oversight.Val, r.Scrams.Val
+	// Live work keeps showing past its freshness; everything else turns unknown.
+	errFigures := r.Figures.effectiveErr(now, 0)
+	errPackages := r.Packages.effectiveErr(now, 0)
+	errUsage := r.Usage.effectiveErr(now, staleAfter)
+	errLimits := r.Limits.effectiveErr(now, staleAfter)
+	errMatrix := r.Matrix.effectiveErr(now, staleAfter)
+	errOversight := r.Oversight.effectiveErr(now, staleAfter)
+	errScrams := r.Scrams.effectiveErr(now, staleAfter)
+	if r.Figures.At.IsZero() {
+		errFigures = firstErr(r.Figures.Err, errFigures)
+	}
+	if r.Packages.At.IsZero() {
+		errPackages = firstErr(r.Packages.Err, errPackages)
+	}
 
 	// Running, but nobody is signed in yet (a new install): say so, and how, rather than "offline".
 	if errors.Is(errPackages, errSignedOut) && errors.Is(errFigures, errSignedOut) {
@@ -396,6 +511,17 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 		snap.GovernanceRows = CanonicalCRGOFamilies(false)
 	}
 
+	// Live work read longer ago than the freshness limit: still shown, marked NOT LIVE as of then.
+	workAt := r.Figures.At
+	if workAt.IsZero() {
+		workAt = r.Packages.At
+	}
+	if staleAfter > 0 && !workAt.IsZero() && now.Sub(workAt) > staleAfter {
+		snap.Stale = true
+		if snap.AsOf.IsZero() || snap.AsOf.After(workAt) {
+			snap.AsOf = workAt
+		}
+	}
 	return snap
 }
 
@@ -759,6 +885,49 @@ func CanonicalCRGOFamilies(liveDemo bool) []GovernanceFamilyRow {
 
 // errSignedOut is the API's 401: Control Rod is running, and nobody has signed in on this machine yet.
 var errSignedOut = errors.New("not signed in")
+
+// loadingSnapshot is what the room shows before its first reading arrives: every
+// instrument unknown, and the screen says it is reading rather than offline.
+func loadingSnapshot(now time.Time) PlantSnapshot {
+	snap := unavailableSnapshot(now, "reading")
+	snap.SiteName = "reading"
+	snap.Loading = true
+	return snap
+}
+
+// KeepLastGood decides what the room shows after a refresh. A failed read never replaces
+// a good reading with "offline": the last good reading stays, marked not live, with the
+// time it was taken (Law 2). Signed-out and first readings pass through.
+func KeepLastGood(prev, next PlantSnapshot) PlantSnapshot {
+	if !next.Unavailable || next.SignedOut || prev.Unavailable || prev.Loading || prev.SampleData {
+		return next
+	}
+	kept := prev
+	kept.Stale = true
+	kept.ErrorDetail = next.ErrorDetail
+	return kept
+}
+
+// MarkStale flags a reading older than the refresh interval plus grace as not live,
+// even while no new read has come back to say so (Law 2: checked on every tick).
+func MarkStale(snap PlantSnapshot, now time.Time, refresh time.Duration) PlantSnapshot {
+	if snap.Unavailable || snap.SampleData || snap.AsOf.IsZero() {
+		return snap
+	}
+	if now.Sub(snap.AsOf) > refresh+10*time.Second {
+		snap.Stale = true
+	}
+	return snap
+}
+
+func firstErr(errs ...error) error {
+	for _, e := range errs {
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
 
 func unavailableSnapshot(now time.Time, detail string) PlantSnapshot {
 	return PlantSnapshot{

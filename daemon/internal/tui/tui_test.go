@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -160,8 +162,8 @@ func TestL1StaleDisplaysAsOfTimestampAndHatchedRods(t *testing.T) {
 	state.Level = Level1Overview
 
 	plain := StripANSI(Render(state))
-	if !strings.Contains(plain, "STALE · as of 14:32:08 UTC") {
-		t.Fatalf("expected STALE timestamp in header:\n%s", plain)
+	if !strings.Contains(plain, "NOT LIVE · as of 14:32:08 UTC") {
+		t.Fatalf("expected NOT LIVE timestamp in header:\n%s", plain)
 	}
 	if !strings.Contains(plain, "RODS [░░░░░] UNKNOWN") {
 		t.Fatalf("expected hatched UNKNOWN rods when stale:\n%s", plain)
@@ -933,5 +935,171 @@ func TestRepoNameMatchesWorktree(t *testing.T) {
 		if got := repoName(dir); got != "payments-api" {
 			t.Fatalf("repoName(%s) = %q, want payments-api", dir, got)
 		}
+	}
+}
+
+// A slow API never holds up the keyboard: the room draws "reading" at once, and q
+// quits while the first read is still out (Law 2: reading, never offline or zero).
+func TestRoomDrawsAndQuitsWhileReadIsSlow(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	keys := make(chan []byte, 1)
+	var buf bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(context.Background(), Config{
+			NoColor:         true,
+			Width:           100,
+			RefreshInterval: time.Hour,
+			Now:             fixedTime,
+			Keys:            keys,
+			Fetcher: func(ctx context.Context) PlantSnapshot {
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return DemoSnapshot(fixedTime())
+			},
+		}, strings.NewReader(""), &buf)
+	}()
+	keys <- []byte("q")
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("q did not quit while the first read was still out")
+	}
+	out := buf.String()
+	if !strings.Contains(out, "READING") || !strings.Contains(out, "Reading live work") {
+		t.Fatalf("first frame should say it is reading:\n%s", out)
+	}
+	if strings.Contains(out, "offline") {
+		t.Fatalf("a first read still out is not offline:\n%s", out)
+	}
+}
+
+func TestKeepLastGoodAndMarkStale(t *testing.T) {
+	now := fixedTime()
+	good := DemoSnapshot(now)
+	good.SampleData = false
+	good.AsOf = now
+	down := unavailableSnapshot(now.Add(time.Minute), "connection refused")
+
+	kept := KeepLastGood(good, down)
+	if kept.Unavailable || !kept.Stale || !kept.AsOf.Equal(now) || len(kept.Fleet) != len(good.Fleet) {
+		t.Fatalf("a failed read must keep the last good reading, marked not live: %+v", kept)
+	}
+	st := NewAppState(kept, NewPalette(ColorNone))
+	st.Width = 120
+	if out := Render(st); !strings.Contains(out, "NOT LIVE · as of") {
+		t.Fatalf("kept reading should say NOT LIVE with its time:\n%s", out)
+	}
+	signedOut := down
+	signedOut.SignedOut = true
+	if got := KeepLastGood(good, signedOut); !got.SignedOut {
+		t.Fatal("signed out must pass through, not hide behind an old reading")
+	}
+	if got := KeepLastGood(loadingSnapshot(now), down); !got.Unavailable || got.Loading {
+		t.Fatal("with no good reading yet, offline shows as offline")
+	}
+	if MarkStale(good, now.Add(15*time.Second), 10*time.Second).Stale {
+		t.Fatal("15 s old with a 10 s refresh is within grace")
+	}
+	if !MarkStale(good, now.Add(25*time.Second), 10*time.Second).Stale {
+		t.Fatal("25 s old with a 10 s refresh is past grace and must read not live")
+	}
+}
+
+// Each source keeps its own last good reading and time: a later good usage read never
+// freshens a failed SCRAM read, and live work stays shown, marked NOT LIVE, past grace.
+func TestReadingsArePerSource(t *testing.T) {
+	t0 := fixedTime()
+	ok := func(at time.Time) Readings {
+		var r Readings
+		r.Figures = reading[apiFiguresResponse]{At: at, Val: apiFiguresResponse{
+			GeneratedAt: at.Format(time.RFC3339),
+			Figures:     []apiFigure{{ID: "P-1", Title: "Fix the login typo", State: "working", Since: at.Format(time.RFC3339)}},
+		}}
+		r.Packages = reading[[]apiPackage]{At: at, Val: []apiPackage{{ID: "P-1", Title: "Fix the login typo", Status: "in-work"}}}
+		r.Scrams = reading[apiScramsResponse]{At: at}
+		r.Usage = reading[apiUsageResponse]{At: at}
+		return r
+	}
+	down := errors.New("connection refused")
+	var kept Readings
+	kept.Merge(ok(t0))
+
+	// Only usage comes back later; SCRAM and work fail.
+	later := t0.Add(30 * time.Second)
+	n := Readings{}
+	n.Figures.Err, n.Packages.Err, n.Scrams.Err = down, down, down
+	n.Usage = reading[apiUsageResponse]{At: later}
+	kept.Merge(n)
+
+	snap := BuildSnapshot("http://127.0.0.1:7300", kept, later, 20*time.Second)
+	if snap.Unavailable {
+		t.Fatal("kept work must stay on screen")
+	}
+	if snap.Annunciator.Scram.Known {
+		t.Fatal("a SCRAM reading past grace must read unknown, whatever usage did")
+	}
+	if !snap.Stale || !snap.AsOf.Equal(t0) {
+		t.Fatalf("work past grace must be NOT LIVE as of its read time, got stale=%v asOf=%v", snap.Stale, snap.AsOf)
+	}
+	if len(snap.Fleet) != 1 {
+		t.Fatalf("kept work should still list P-1, got %+v", snap.Fleet)
+	}
+
+	// Within grace, the SCRAM reading still counts.
+	if s := BuildSnapshot("http://127.0.0.1:7300", kept, t0.Add(5*time.Second), 20*time.Second); !s.Annunciator.Scram.Known {
+		t.Fatal("a SCRAM reading inside grace is still known")
+	}
+
+	// A good empty list replaces the old one.
+	empty := ok(later)
+	empty.Figures.Val.Figures = nil
+	empty.Packages.Val = []apiPackage{}
+	kept.Merge(empty)
+	if s := BuildSnapshot("http://127.0.0.1:7300", kept, later, 20*time.Second); len(s.Fleet) != 0 {
+		t.Fatalf("a good empty read must clear old work, got %+v", s.Fleet)
+	}
+
+	// Losing the sign-in drops everything kept.
+	gone := Readings{}
+	gone.Figures.Err, gone.Packages.Err = errSignedOut, errSignedOut
+	kept.Merge(gone)
+	if s := BuildSnapshot("http://127.0.0.1:7300", kept, later, 20*time.Second); !s.SignedOut || len(s.Fleet) != 0 {
+		t.Fatalf("signed out must show no kept work: %+v", s)
+	}
+}
+
+// The reader polls on its own clock, not on keys: readings keep coming while nothing is typed
+// (as while a shell or agent has the terminal).
+func TestReaderPollsOnItsOwnClock(t *testing.T) {
+	var calls atomic.Int32
+	keys := make(chan []byte, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(context.Background(), Config{
+			NoColor:         true,
+			Width:           100,
+			RefreshInterval: 10 * time.Millisecond,
+			Now:             fixedTime,
+			Keys:            keys,
+			Fetcher: func(context.Context) PlantSnapshot {
+				calls.Add(1)
+				return DemoSnapshot(fixedTime())
+			},
+		}, strings.NewReader(""), io.Discard)
+	}()
+	time.Sleep(200 * time.Millisecond)
+	keys <- []byte("q")
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() < 5 {
+		t.Fatalf("expected the reader to keep polling, got %d reads", calls.Load())
 	}
 }

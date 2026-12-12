@@ -665,9 +665,14 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 		case state.QuitConfirm && key.Kind == KeyEnter:
 			state.QuitConfirm = false
 			return state, Action{Kind: ActionQuit}
-		case state.QuitConfirm && (key.Kind == KeyEsc || key.Kind == KeyCtrlC):
+		case key.Kind == KeyEsc || key.Kind == KeyCtrlC:
+			// Closes whichever box is open; SCRAM's choice waits for a window that shows it.
+			state.QuitConfirm, state.ScramConfirm = false, false
+		case key.Kind == KeyF2:
 			state.QuitConfirm = false
-		case !state.ScramConfirm && key.Kind == KeyRune && (key.Rune == 'q' || key.Rune == 'Q'):
+			state = openScramConfirm(state)
+		case key.Kind == KeyRune && (key.Rune == 'q' || key.Rune == 'Q'):
+			state.ScramConfirm = false
 			state.QuitConfirm = true
 		}
 		return state, none

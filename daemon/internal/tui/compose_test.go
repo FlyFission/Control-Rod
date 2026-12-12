@@ -265,14 +265,45 @@ func TestBoxesStayInViewAndSmallWindowsWait(t *testing.T) {
 	}
 	st = composeState()
 	st.Width, st.Height = 70, 20
-	st, act := Update(st, KeyEvent{Kind: KeyF2})
-	st, act2 := Update(st, KeyEvent{Kind: KeyRune, Rune: 'x'})
-	if st.ScramConfirm || st.PromptBuffer != "" || act.Kind != ActionNone || act2.Kind != ActionNone {
-		t.Fatal("a window too small takes no keys")
+	st, act := Update(st, KeyEvent{Kind: KeyRune, Rune: 'x'})
+	if st.PromptBuffer != "" || act.Kind != ActionNone {
+		t.Fatal("a window too small takes no typing")
 	}
+	st, _ = Update(st, KeyEvent{Kind: KeyF2})
+	if !st.ScramConfirm || !strings.Contains(Render(st), "Esc closes it") {
+		t.Fatal("F2 still opens SCRAM, and the card says how to close it")
+	}
+	if _, act = Update(st, KeyEvent{Kind: KeyEnter}); act.Kind != ActionNone {
+		t.Fatal("SCRAM's choice waits for a window that shows it")
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyEsc})
+	if st.ScramConfirm {
+		t.Fatal("Esc closes the SCRAM box at the size card")
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyF2})
 	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'q'})
 	if _, act = Update(st, KeyEvent{Kind: KeyEnter}); act.Kind != ActionQuit {
-		t.Fatal("q then Enter quits from the size card")
+		t.Fatal("q then Enter quits from the size card, even with SCRAM open")
+	}
+}
+
+// Squeezed by a box, the frame keeps the prompt and its keys in view; a long filter fits.
+func TestSqueezedFrameKeepsThePrompt(t *testing.T) {
+	st := composeState()
+	st.Width, st.Height = 80, 20
+	st = typeKeys(st, runes("/")...)
+	st.Receipt = Receipt{Text: "earlier", Stage: "accepted"}
+	st.StatusToast = "a toast"
+	out := Render(st)
+	if strings.Count(out, "\n") > 20 || !strings.Contains(out, "Enter run the command") || !strings.Contains(out, "› /") {
+		t.Fatalf("the prompt and keys stay in view:\n%s", out)
+	}
+	st = composeState()
+	st.Width, st.PromptMode, st.Filter = 80, false, strings.Repeat("webhook ", 6)
+	for _, l := range strings.Split(Render(st), "\n") {
+		if VisibleWidth(l) > 80 {
+			t.Fatalf("line wider than the window: %q", l)
+		}
 	}
 }
 

@@ -52,12 +52,15 @@ func Render(state AppState) string {
 		if len(boxLines) > state.Height-1 {
 			boxLines = append(boxLines[:state.Height-2], state.Palette.Muted(" … more in this box: make the window taller"))
 		}
+		// The body gives way in its middle: its top (the readings) and its last lines (the
+		// prompt and the keys that work now) stay, so nothing you type goes somewhere unseen.
 		keep := max(0, state.Height-len(boxLines)-1)
 		bodyLines := splitLines(body)
 		if keep < len(bodyLines) {
-			bodyLines = bodyLines[:keep]
+			tail := min(3, keep/2)
+			cut := state.Palette.Muted(" … more here: make the window taller")
+			bodyLines = append(append(append([]string{}, bodyLines[:keep-tail]...), cut), bodyLines[len(bodyLines)-tail:]...)
 		}
-		bodyLines = append(bodyLines, state.Palette.Muted(" … more below: make the window taller"))
 		frame = strings.Join(append(bodyLines, boxLines...), "\n") + "\n"
 	}
 	return frame
@@ -74,9 +77,9 @@ func renderTooSmall(state AppState) string {
 	case state.QuitConfirm:
 		msg = append(msg, "Quit? Enter quits · Esc stays")
 	case state.ScramConfirm:
-		msg = append(msg, "The SCRAM box is open: make the window bigger to answer it. Keys wait until then.")
+		msg = append(msg, "SCRAM box open: make the window bigger to choose. Esc closes it.")
 	default:
-		msg = append(msg, "Keys wait until it fits. q quits.")
+		msg = append(msg, "Keys wait until it fits. F2 opens SCRAM · q quits.")
 	}
 	var b strings.Builder
 	for _, m := range msg {
@@ -738,7 +741,7 @@ func renderL2Fleet(state AppState, w int) string {
 		headerTitle = "[ WORK ]"
 	}
 	lines := []string{
-		buildTopBorder("┌", "┐", "─", headerTitle, filterTag(state), w, p.Linework, p.BoldSlate),
+		buildTopBorder("┌", "┐", "─", headerTitle, filterTag(state, inner-VisibleWidth(headerTitle)-6), w, p.Linework, p.BoldSlate),
 	}
 
 	// Columns: what the work is (its title) first, then where it stands. Lane, mode, audit and the
@@ -1480,13 +1483,14 @@ func promptWithCursor(state AppState, width int) string {
 	return p.BoldSlate(before) + cursor + p.BoldSlate(after)
 }
 
-func filterTag(state AppState) string {
+// filterTag fits in room columns (what the border has left beside the title).
+func filterTag(state AppState, room int) string {
 	p := state.Palette
 	switch {
 	case state.FilterMode:
-		return p.Cyan("[ filter › ") + p.BoldSlate(lastRunes(state.Filter, 40)) + p.Cyan("▏]")
+		return p.Cyan("[ filter › ") + p.BoldSlate(lastRunes(state.Filter, max(4, min(40, room-14)))) + p.Cyan("▏]")
 	case state.Filter != "":
-		return p.Cyan("[ filter: " + TruncatePlain(state.Filter, 40) + " · Esc clears ]")
+		return p.Cyan("[ filter: " + TruncatePlain(state.Filter, max(4, min(40, room-25))) + " · Esc clears ]")
 	}
 	return ""
 }

@@ -272,12 +272,26 @@ const (
 	KeyTab
 	KeyBackspace
 	KeyCtrlC
+	KeyLeft
+	KeyRight
+	KeyHome
+	KeyEnd
+	KeyDelete
+	KeyPageUp
+	KeyPageDown
+	KeyBackTab
+	KeyF1
+	KeyF2
+	KeyCtrl  // Ctrl with the letter in Rune (Ctrl+A is Rune 'a')
+	KeyPaste // a bracketed paste, its text in Text
 )
 
 // KeyEvent is a normalized terminal key press.
 type KeyEvent struct {
 	Kind KeyKind
 	Rune rune
+	Text string // KeyPaste only
+	Raw  []byte // the bytes it came from (for passing on at a hand-off)
 }
 
 // ActionKind describes a side-effect requested by Update for the runner to execute.
@@ -326,6 +340,7 @@ type AppState struct {
 	ShowAllHealthy bool
 	PromptMode     bool
 	PromptBuffer   string
+	PromptCursor   int // rune position of the cursor in PromptBuffer
 	PromptRepo     string
 	PromptRepoName string // name of the repository PromptRepo is in (what `c` opens)
 	QuitLabel      string
@@ -609,8 +624,10 @@ func clampIndex(idx, n int) int {
 // Update is the pure, deterministic state reducer for the Control Room TUI.
 // It performs no I/O and is 100% unit-testable without a TTY.
 func Update(state AppState, key KeyEvent) (AppState, Action) {
-	if key.Kind == KeyCtrlC {
-		return state, Action{Kind: ActionQuit}
+	// Ctrl+C never quits on its own (spec 3.8): in the prompt it clears the draft.
+	if key.Kind == KeyCtrlC && !state.PromptMode {
+		state.StatusToast = "Ctrl+C doesn't quit here: press q to quit"
+		return state, Action{Kind: ActionNone}
 	}
 
 	// SCRAM confirmation modal takes priority so an operator can never accidentally
@@ -632,46 +649,7 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 
 	// Inline prompt input mode (activated via '/' on L1/L2).
 	if state.PromptMode {
-		switch key.Kind {
-		case KeyEsc:
-			state.PromptMode = false
-			state.PromptBuffer = ""
-			state.StatusToast = "Prompt canceled"
-			return state, Action{Kind: ActionNone}
-		case KeyBackspace:
-			runes := []rune(state.PromptBuffer)
-			if len(runes) > 0 {
-				state.PromptBuffer = string(runes[:len(runes)-1])
-			}
-			return state, Action{Kind: ActionNone}
-		case KeyEnter:
-			text := strings.TrimSpace(state.PromptBuffer)
-			state.PromptMode = false
-			state.PromptBuffer = ""
-			if text == "" {
-				state.StatusToast = "Empty prompt ignored"
-				return state, Action{Kind: ActionNone}
-			}
-			repo := state.PromptRepo
-			if repo == "" {
-				if item, ok := state.SelectedFleetItem(); ok {
-					repo = item.Repo
-				}
-			}
-			state.StatusToast = fmt.Sprintf("Dispatching task to %s…", fallbackText(repo, "default repo"))
-			return state, Action{
-				Kind:       ActionDispatchPrompt,
-				RepoPath:   repo,
-				PromptText: text,
-			}
-		case KeyRune:
-			if key.Rune >= 32 {
-				state.PromptBuffer += string(key.Rune)
-			}
-			return state, Action{Kind: ActionNone}
-		default:
-			return state, Action{Kind: ActionNone}
-		}
+		return updatePrompt(state, key)
 	}
 
 	// Global navigation and emergency keys across all 4 ISA-101 levels.
@@ -739,9 +717,9 @@ func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
 		}
 	case key.Kind == KeyRune && key.Rune == '/':
 		state.PromptMode = true
-		state.PromptBuffer = ""
+		state.PromptCursor = len([]rune(state.PromptBuffer)) // a kept draft comes back as it was
 		state.Level = Level2Fleet
-		state.StatusToast = "Inline quick-dispatch: type task and press Enter (Esc cancels)"
+		state.StatusToast = "Type the task and press Enter (Esc keeps the draft)"
 	case key.Kind == KeyRune && key.Rune == 's':
 		return state, Action{Kind: ActionShell, RepoPath: state.PromptRepo}
 	case key.Kind == KeyRune && key.Rune == 'c':
@@ -852,4 +830,108 @@ func fallbackText(s, def string) string {
 		return def
 	}
 	return s
+}
+
+// updatePrompt edits the one-line task prompt: cursor keys, word and line deletes, safe
+// paste (never sends), Esc keeps the draft, Ctrl+C clears it.
+func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
+	runes := []rune(state.PromptBuffer)
+	cur := clampCursor(state.PromptCursor, len(runes))
+	set := func(r []rune, c int) {
+		state.PromptBuffer = string(r)
+		state.PromptCursor = clampCursor(c, len(r))
+	}
+	insert := func(text string) {
+		ins := []rune(text)
+		r := append(append(append([]rune{}, runes[:cur]...), ins...), runes[cur:]...)
+		set(r, cur+len(ins))
+	}
+	switch key.Kind {
+	case KeyEsc:
+		state.PromptMode = false
+		if strings.TrimSpace(state.PromptBuffer) != "" {
+			state.StatusToast = "Draft kept: press / to go back to it"
+		}
+	case KeyCtrlC:
+		if len(runes) == 0 {
+			state.PromptMode = false
+		}
+		set(nil, 0)
+		state.StatusToast = "Draft cleared"
+	case KeyEnter:
+		text := strings.TrimSpace(state.PromptBuffer)
+		if text == "" {
+			return state, Action{Kind: ActionNone}
+		}
+		state.PromptMode = false
+		set(nil, 0)
+		repo := state.PromptRepo
+		if repo == "" {
+			if item, ok := state.SelectedFleetItem(); ok {
+				repo = item.Repo
+			}
+		}
+		return state, Action{Kind: ActionDispatchPrompt, RepoPath: repo, PromptText: text}
+	case KeyBackspace:
+		if cur > 0 {
+			set(append(append([]rune{}, runes[:cur-1]...), runes[cur:]...), cur-1)
+		}
+	case KeyDelete:
+		if cur < len(runes) {
+			set(append(append([]rune{}, runes[:cur]...), runes[cur+1:]...), cur)
+		}
+	case KeyLeft:
+		set(runes, cur-1)
+	case KeyRight:
+		set(runes, cur+1)
+	case KeyHome:
+		set(runes, 0)
+	case KeyEnd:
+		set(runes, len(runes))
+	case KeyCtrl:
+		switch key.Rune {
+		case 'a':
+			set(runes, 0)
+		case 'e':
+			set(runes, len(runes))
+		case 'b':
+			set(runes, cur-1)
+		case 'f':
+			set(runes, cur+1)
+		case 'u': // delete to the start
+			set(append([]rune{}, runes[cur:]...), 0)
+		case 'k': // delete to the end
+			set(append([]rune{}, runes[:cur]...), cur)
+		case 'w': // delete the word before the cursor
+			i := cur
+			for i > 0 && runes[i-1] == ' ' {
+				i--
+			}
+			for i > 0 && runes[i-1] != ' ' {
+				i--
+			}
+			set(append(append([]rune{}, runes[:i]...), runes[cur:]...), i)
+		case 'd':
+			if cur < len(runes) {
+				set(append(append([]rune{}, runes[:cur]...), runes[cur+1:]...), cur)
+			}
+		}
+	case KeyPaste:
+		insert(cleanPaste(key.Text))
+	case KeyRune:
+		if key.Rune >= 32 {
+			insert(string(key.Rune))
+		}
+	}
+	return state, Action{Kind: ActionNone}
+}
+
+func clampCursor(c, n int) int {
+	if c < 0 {
+		return 0
+	}
+	if c > n {
+		return n
+	}
+	return c
 }

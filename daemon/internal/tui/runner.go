@@ -155,13 +155,13 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	screen := outTTY && os.Getenv("TERM") != "dumb"
 	enterScreen := func() {
 		if screen {
-			// Alternate screen, cursor hidden.
-			_, _ = io.WriteString(out, "\x1b[?1049h\x1b[?25l")
+			// Alternate screen, cursor hidden, bracketed paste on (a paste arrives whole and never sends).
+			_, _ = io.WriteString(out, "\x1b[?1049h\x1b[?25l\x1b[?2004h")
 		}
 	}
 	leaveScreen := func() {
 		if screen {
-			_, _ = io.WriteString(out, "\x1b[?25h\x1b[?1049l")
+			_, _ = io.WriteString(out, "\x1b[?2004l\x1b[?25h\x1b[?1049l")
 		}
 	}
 	enterScreen()
@@ -239,8 +239,9 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	}
 	// Sending a task runs off the loop too; its result comes back on dispatchCh.
 	type dispatchDone struct {
-		res DispatchResult
-		err error
+		res  DispatchResult
+		err  error
+		text string
 	}
 	dispatchCh := make(chan dispatchDone, 1)
 	sending := 0
@@ -265,6 +266,9 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 
 	// unread is the rest of the keyboard read that the key being applied came from.
 	var unread []byte
+	// Keys are decoded across reads; a lone Esc waits 40 ms in case a sequence follows.
+	var dec KeyDecoder
+	handedOff := false
 	apply := func(key KeyEvent) (bool, error) {
 		state.Now = nowFn()
 		var act Action
@@ -280,7 +284,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			sending++
 			go func(repo, text string) {
 				res, err := dispatcher(ctx, repo, text)
-				dispatchCh <- dispatchDone{res, err}
+				dispatchCh <- dispatchDone{res, err, text}
 			}(act.RepoPath, act.PromptText)
 		case ActionShell:
 			if !inTTY || !outTTY {
@@ -289,8 +293,8 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 			leaveScreen()
 			// Keys that arrived in the same read as s (a paste, fast typing) belong to the shell.
-			typed := append([]byte(nil), unread...)
-			unread = nil
+			typed := append(append([]byte(nil), unread...), dec.Held()...)
+			unread, handedOff = nil, true
 			err := runShell(ctx, act.RepoPath, inFile, outFile, typed, rawCh, winch)
 			if inTTY {
 				_ = setKeyMode(inFile)
@@ -314,8 +318,8 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				break
 			}
 			leaveScreen()
-			typed := append([]byte(nil), unread...)
-			unread = nil
+			typed := append(append([]byte(nil), unread...), dec.Held()...)
+			unread, handedOff = nil, true
 			err := runInTerminal(ctx, []string{agent.Bin}, gitTop(act.RepoPath), agent.Name, inFile, outFile, typed, rawCh, winch)
 			if inTTY {
 				_ = setKeyMode(inFile)
@@ -356,6 +360,36 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		return false, nil
 	}
 
+	escTimer := time.NewTimer(time.Hour)
+	escTimer.Stop()
+	defer escTimer.Stop()
+	done := false
+	applyAll := func(evs []KeyEvent) error {
+		for i, ev := range evs {
+			// Keys after this one belong to a shell or agent if this one hands off.
+			var rest []byte
+			for _, later := range evs[i+1:] {
+				rest = append(rest, later.Raw...)
+			}
+			unread, handedOff = rest, false
+			quit, err := apply(ev)
+			consumed := handedOff
+			unread = nil
+			if quit || err != nil {
+				done = true
+				return err
+			}
+			if err := draw(state); err != nil {
+				return err
+			}
+			if consumed {
+				// A hand-off took the remaining keys.
+				return nil
+			}
+		}
+		return nil
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -374,7 +408,14 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		case d := <-dispatchCh:
 			sending--
 			if d.err != nil {
-				state.StatusToast = "The task could not start: " + d.err.Error()
+				// Never lose what was typed: it goes back in the prompt unless a new draft is there.
+				if strings.TrimSpace(state.PromptBuffer) == "" {
+					state.PromptBuffer = d.text
+					state.PromptCursor = len([]rune(d.text))
+					state.StatusToast = "The task could not be sent (" + d.err.Error() + "). Your text is back in the prompt: press / then Enter to try again"
+				} else {
+					state.StatusToast = "The task could not be sent (" + d.err.Error() + "): " + d.text
+				}
 			} else {
 				state.StatusToast = fmt.Sprintf("Started %s (project %s)", d.res.CardID, d.res.ProjectID)
 				startFetch()
@@ -387,28 +428,19 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			if err := draw(state); err != nil {
 				return err
 			}
+		case <-escTimer.C:
+			if err := applyAll(dec.Flush()); err != nil || done {
+				return err
+			}
 		case chunk, ok := <-rawCh:
 			if !ok {
 				return nil
 			}
-			for len(chunk) > 0 {
-				ev, consumed := ParseKeySequence(chunk)
-				if consumed <= 0 {
-					break
-				}
-				chunk = chunk[consumed:]
-				if ev.Kind == KeyNone {
-					continue
-				}
-				unread = chunk
-				quit, err := apply(ev)
-				chunk, unread = unread, nil
-				if quit || err != nil {
-					return err
-				}
-				if err := draw(state); err != nil {
-					return err
-				}
+			if err := applyAll(dec.Feed(chunk)); err != nil || done {
+				return err
+			}
+			if dec.Pending() {
+				escTimer.Reset(40 * time.Millisecond)
 			}
 		}
 	}

@@ -692,11 +692,11 @@ func renderL2Fleet(state AppState, w int) string {
 	// Inline prompt bar
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
 	if state.PromptMode {
-		repoLabel := fallbackText(state.PromptRepo, "active-repo")
-		promptLine := fmt.Sprintf(" %s [%s] > %s_",
+		repoLabel := fallbackText(state.PromptRepoName, filepath.Base(fallbackText(state.PromptRepo, "active-repo")))
+		promptLine := fmt.Sprintf(" %s [%s] > %s",
 			p.BoldCyan("PROMPT"),
 			p.Slate(repoLabel),
-			p.BoldSlate(state.PromptBuffer),
+			promptWithCursor(state, inner-len([]rune(repoLabel))-14),
 		)
 		lines = append(lines, frameRow("│", p.Linework, promptLine, inner))
 	} else {
@@ -1258,4 +1258,29 @@ func quitLabel(st AppState) string {
 		return st.QuitLabel
 	}
 	return "Quit"
+}
+
+// promptWithCursor draws the draft with the cursor where it is, scrolled so the cursor
+// stays in view within width cells.
+func promptWithCursor(state AppState, width int) string {
+	p := state.Palette
+	r := []rune(state.PromptBuffer)
+	cur := clampCursor(state.PromptCursor, len(r))
+	width = max(8, width)
+	start := 0
+	if cur >= width {
+		start = cur - width + 1
+	}
+	end := min(len(r), start+width)
+	before := string(r[start:cur])
+	at, after := " ", ""
+	if cur < end {
+		at = string(r[cur])
+		after = string(r[cur+1 : end])
+	}
+	cursor := "▏" + at // no color: a thin bar marks the cursor
+	if p.Mode != ColorNone {
+		cursor = ansiRev + at + ansiReset
+	}
+	return p.BoldSlate(before) + cursor + p.BoldSlate(after)
 }

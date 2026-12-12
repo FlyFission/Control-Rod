@@ -77,4 +77,11 @@ func TestUnknownReadingKeepsAttention(t *testing.T) {
 	if got := Carry(Attention{}, Attention{Scram: true}); got.Known || !got.Scram {
 		t.Fatalf("SCRAM still shows: %+v", got)
 	}
+	scram := Attention{Known: true, ScramKnown: true, Scram: true}
+	if got := Carry(scram, Attention{Known: true}); got != scram {
+		t.Fatalf("an unread SCRAM reading keeps SCRAM shown: %+v", got)
+	}
+	if got := Carry(scram, Attention{Known: true, ScramKnown: true}); got.Scram {
+		t.Fatal("a read SCRAM reading that is clear clears it")
+	}
 }

@@ -11,18 +11,21 @@ import (
 
 // Attention is what the signals show.
 type Attention struct {
-	Known    bool
-	NeedsYou int
-	Scram    bool
+	Known      bool
+	NeedsYou   int
+	ScramKnown bool
+	Scram      bool
 }
 
 // AttentionOf reads attention from a snapshot: nothing is claimed from a reading that is not in.
 func AttentionOf(snap PlantSnapshot) Attention {
 	t := CanonicalTiles(snap)
+	a := Attention{ScramKnown: t[QuietScram].Known, Scram: t[QuietScram].Lit}
 	if snap.Unavailable || snap.Stale || snap.Loading || !t[QuietWaiting].Known {
-		return Attention{Scram: t[QuietScram].Lit}
+		return a
 	}
-	return Attention{Known: true, NeedsYou: t[QuietWaiting].Count, Scram: t[QuietScram].Lit}
+	a.Known, a.NeedsYou = true, t[QuietWaiting].Count
+	return a
 }
 
 // Carry keeps the last confirmed attention through a reading that is not in: an unknown
@@ -30,6 +33,9 @@ func AttentionOf(snap PlantSnapshot) Attention {
 func Carry(shown, next Attention) Attention {
 	if !next.Known && shown.Known {
 		next.Known, next.NeedsYou = true, shown.NeedsYou
+	}
+	if !next.ScramKnown && shown.ScramKnown {
+		next.ScramKnown, next.Scram = true, shown.Scram
 	}
 	return next
 }

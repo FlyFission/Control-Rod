@@ -337,6 +337,7 @@ type AppState struct {
 	Order          []string // the order rows were first shown in; newcomers are appended
 	Review         PinnedReview
 	L4FamilyIndex  int
+	L1Focus        int // 0 none, else 1+ the focused tile (WAITING ON YOU, STUCK, INPUT CHANGED, SCRAM)
 	L3FocusDiff    bool
 	ShowAllHealthy bool
 	PromptMode     bool
@@ -735,7 +736,7 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 		case '!':
 			// Focus only: no single key ever requests a trip.
 			state.Level = Level1Overview
-			state.StatusToast = "SCRAM is on the top strip: press S to open its confirmation"
+			state.L1Focus = QuietScram + 1
 			return state, none
 		case 'R':
 			state.StatusToast = "Refreshing telemetry…"
@@ -847,6 +848,43 @@ func updateHistory(state AppState, key KeyEvent) (AppState, Action) {
 	return state, Action{Kind: ActionNone}
 }
 
+// updateL1Focus: on L1, w s i ! focus WAITING ON YOU, STUCK, INPUT CHANGED and SCRAM;
+// Enter goes to the first of that work in the list; Esc clears the focus.
+func updateL1Focus(state AppState, key KeyEvent) (AppState, Action, bool) {
+	none := Action{Kind: ActionNone}
+	if key.Kind == KeyRune {
+		if i := strings.IndexRune("wsi!", key.Rune); i >= 0 {
+			state.L1Focus = i + 1
+			return state, none, true
+		}
+	}
+	if state.L1Focus == 0 {
+		return state, none, false
+	}
+	switch key.Kind {
+	case KeyEsc:
+		state.L1Focus = 0
+		return state, none, true
+	case KeyEnter:
+		tile := state.L1Focus - 1
+		if tile == QuietScram {
+			state.StatusToast = "S opens the SCRAM confirmation"
+			return state, none, true
+		}
+		for _, it := range state.Rows() {
+			if tileMatches(it, tile) {
+				state.SelectedID = it.ID
+				state.Level = Level2Fleet
+				state.L1Focus = 0
+				return state, none, true
+			}
+		}
+		state.StatusToast = "Nothing under that tile"
+		return state, none, true
+	}
+	return state, none, false
+}
+
 // updateFilter types the work-list filter: Enter keeps it, Esc clears it.
 func updateFilter(state AppState, key KeyEvent) (AppState, Action) {
 	switch key.Kind {
@@ -876,6 +914,11 @@ func updateFilter(state AppState, key KeyEvent) (AppState, Action) {
 }
 
 func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
+	if state.Level == Level1Overview {
+		if st, act, ok := updateL1Focus(state, key); ok {
+			return st, act
+		}
+	}
 	switch {
 	case key.Kind == KeyDown || (key.Kind == KeyRune && key.Rune == 'j'):
 		state = moveSelection(state, 1)

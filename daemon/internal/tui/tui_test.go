@@ -106,10 +106,10 @@ func TestL1DarkBoardRuleNominalHasNoAmberOrRed(t *testing.T) {
 		if !strings.Contains(plain, GlyphPaused) {
 			t.Errorf("expected paused glyph %q for normal waiting work", GlyphPaused)
 		}
-		if !strings.Contains(plain, "not reported") {
-			t.Errorf("expected honest 'not reported' for unreported reserve meter")
+		if !strings.Contains(plain, "grok —") {
+			t.Errorf("expected a dash for an unreported reserve meter")
 		}
-		if !strings.Contains(plain, "as of 14:32:08 UTC") {
+		if !strings.Contains(plain, "live 14:32:08 UTC") {
 			t.Errorf("expected explicit freshness timestamp in L1 header:\n%s", plain)
 		}
 	}
@@ -481,6 +481,7 @@ func TestNoColorModeEmitsZeroANSIAndPreservesAllShapeGlyphs(t *testing.T) {
 		ID: "WP-0199", Repo: "acme/drift", DataLane: "internal", Mode: "Fast",
 		State: "changed", AuditStatus: "STALE", Age: 2 * time.Minute, Summary: "Base input changed",
 	})
+	snap.Annunciator.Scram.Known = false // an unread SCRAM state shows the unknown glyph
 
 	pal := NewPalette(ColorNone)
 	var combined strings.Builder
@@ -835,7 +836,9 @@ func TestFetchSnapshotGovernanceCamelCaseAndSpillage(t *testing.T) {
 		t.Fatalf("expected camelCase complianceDisclaimer, got %q", snap.ComplianceDisclaimer)
 	}
 
-	out := StripANSI(Render(NewAppState(snap, NewPalette(ColorTrue))))
+	l1 := NewAppState(snap, NewPalette(ColorTrue))
+	l1.Level = Level1Overview // rods are one key away from the work list
+	out := StripANSI(Render(l1))
 	if !strings.Contains(out, "SCRAM IN FORCE · SPILLAGE") || !strings.Contains(out, "PROJ BANK 50%") {
 		t.Fatalf("expected spillage SCRAM banner and 50%% project bank rods:\n%s", out)
 	}
@@ -880,7 +883,7 @@ func TestCardListOnlyIsHonest(t *testing.T) {
 	st := NewAppState(snap, NewPalette(ColorNone))
 	st.Width = 120
 	out := Render(st)
-	for _, want := range []string{"Fix the login typo", "RODS [", "UNKNOWN", "type a task for"} {
+	for _, want := range []string{"Fix the login typo", "not reported: ", "scram", "type a task for"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("frame should contain %q:\n%s", want, out)
 		}
@@ -996,7 +999,7 @@ func TestRoomDrawsAndQuitsWhileReadIsSlow(t *testing.T) {
 		t.Fatal("q did not quit while the first read was still out")
 	}
 	out := buf.String()
-	if !strings.Contains(out, "READING") || !strings.Contains(out, "Reading live work") {
+	if !strings.Contains(out, "reading…") || !strings.Contains(out, "Reading live work") {
 		t.Fatalf("first frame should say it is reading:\n%s", out)
 	}
 	if strings.Contains(out, "offline") {

@@ -79,14 +79,14 @@ func renderFrame(state AppState) string {
 		sections = append(sections, renderL1Strip(state, w, true))
 		sections = append(sections, renderL1Detail(state, w))
 	case Level2Fleet:
-		sections = append(sections, renderL1Strip(state, w, false))
+		sections = append(sections, renderQuietStrip(state, w))
 		sections = append(sections, renderL2Fleet(state, w))
 	case Level3Decision:
 		sections = append(sections, renderL3Decision(state, w))
 	case Level4Governance:
 		sections = append(sections, renderL4Governance(state, w))
 	default:
-		sections = append(sections, renderL1Strip(state, w, false))
+		sections = append(sections, renderQuietStrip(state, w))
 		sections = append(sections, renderL2Fleet(state, w))
 	}
 
@@ -157,11 +157,28 @@ func renderL1Strip(state AppState, w int, expanded bool) string {
 
 	// Row 1: Rod Gauge + 4 Fixed ISA-101 Annunciator Tiles
 	rodCell := renderRodGauge(snap, p)
+	// The canonical four (spec §3.8); audit trips and lane/egress blocks count in STUCK.
 	ann := deriveAnnunciator(snap)
-	t1 := renderTile(ann.NeedsYou, snap, p)
-	t2 := renderTile(ann.AuditTrip, snap, p)
-	t3 := renderTile(ann.LaneEgress, snap, p)
-	t4 := renderTile(ann.Scram, snap, p)
+	tiles := CanonicalTiles(snap)
+	asTile := func(q Tile, lit TileState) AnnunciatorTile {
+		st := TileNominal
+		if !q.Known {
+			st = TileUnknown
+		} else if q.Count > 0 {
+			st = lit
+		}
+		return AnnunciatorTile{Label: q.Name, Count: q.Count, Known: q.Known, State: st}
+	}
+	focus := func(i int, s string) string {
+		if state.L1Focus == i+1 {
+			return "[" + s + "]"
+		}
+		return s
+	}
+	t1 := focus(QuietWaiting, renderTile(asTile(tiles[QuietWaiting], TileAttention), snap, p))
+	t2 := focus(QuietStuck, renderTile(asTile(tiles[QuietStuck], TileTrip), snap, p))
+	t3 := focus(QuietChanged, renderTile(asTile(tiles[QuietChanged], TileChanged), snap, p))
+	t4 := focus(QuietScram, renderTile(ann.Scram, snap, p))
 
 	row1Plain := fmt.Sprintf(" %s │ %s │ %s │ %s │ %s", rodCell, t1, t2, t3, t4)
 	row1 := frameRow(vt, borderStyle, row1Plain, inner)
@@ -200,6 +217,9 @@ func renderL1Detail(state AppState, w int) string {
 	inner := w - 2
 
 	var lines []string
+	if state.L1Focus > 0 {
+		lines = append(lines, renderL1Focus(state, w)...)
+	}
 	lines = append(lines, buildTopBorder("┌", "┐", "─", "[ L1 · RESERVES & OVERSIGHT TELEMETRY ]", "[1-4] Switch Level", w, p.Linework, p.BoldSlate))
 
 	// Detailed Reserve Meters table
@@ -228,7 +248,7 @@ func renderL1Detail(state AppState, w int) string {
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
 	lines = append(lines, frameRow("│", p.Linework, " "+renderOversightLine(snap, p), inner))
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("2 work list · Tab type a task · 3 review · 4 audit · ? keys · S SCRAM · q "+strings.ToLower(quitLabel(state))), inner))
+	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(fitKeys([]string{"w s i ! focus a tile", "Enter go to its work", "2 work list", "Tab type a task", "S SCRAM", "q " + strings.ToLower(quitLabel(state)), "? keys"}, inner-2)), inner))
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
 
 	return strings.Join(lines, "\n")
@@ -523,27 +543,34 @@ func renderReservesInline(snap PlantSnapshot, p Palette) string {
 	return strings.Join(parts, "  ")
 }
 
+// formatReserveWindow draws one meter: used fills left to right, the unused part is dim,
+// a tick marks the 80% line, and the value sits beside the bar.
 func formatReserveWindow(pct *float64, p Palette) string {
 	if pct == nil {
 		return p.Muted("not reported")
 	}
-	v := *pct
-	if v < 0 {
-		v = 0
+	v := min(100, max(0, *pct))
+	used := int(math.Round(v / 10))
+	var fill, rest strings.Builder
+	for i := 0; i < 10; i++ {
+		cell := "·"
+		if i < used {
+			cell = "█"
+		}
+		if i == 8 {
+			cell = "│" + cell
+		}
+		if i < used {
+			fill.WriteString(cell)
+		} else {
+			rest.WriteString(cell)
+		}
 	}
-	if v > 100 {
-		v = 100
-	}
-	filled := int(math.Round(v / 12.5))
-	if filled > 8 {
-		filled = 8
-	}
-	bar := strings.Repeat("▓", filled) + strings.Repeat("░", 8-filled)
-	text := fmt.Sprintf("[%s] %3.0f%%", bar, v)
+	text := p.Screen(fill.String()) + p.Dim(rest.String()) + p.Slate(fmt.Sprintf(" %3.0f%%", v))
 	if v >= 80 {
-		return p.Slate(GlyphNear + " " + text)
+		text += p.Slate(" " + GlyphNear)
 	}
-	return p.Screen(text)
+	return text
 }
 
 func formatReserveStatus(status string, p Palette) string {
@@ -662,16 +689,11 @@ func renderL2Fleet(state AppState, w int) string {
 		}
 	}
 
-	needsTxt, tripTxt := strconv.Itoa(needsCount), strconv.Itoa(tripCount)
-	if !snap.Annunciator.NeedsYou.Known && needsCount == 0 {
-		needsTxt = "—" // not read: unknown, never 0
-	}
-	if !snap.Annunciator.AuditTrip.Known && tripCount == 0 {
-		tripTxt = "—"
-	}
-	headerTitle := fmt.Sprintf("[ L2 · QUIET FLEET (%d ACTIVE · %s NEEDS YOU · %s TRIP) ]", workingCount, needsTxt, tripTxt)
+	// The counts live on the quiet line above; the list's own title just names it.
+	_, _, _ = workingCount, needsCount, tripCount
+	headerTitle := fmt.Sprintf("[ WORK · %d ]", len(snap.Fleet))
 	if snap.Unavailable {
-		headerTitle = fmt.Sprintf("[ L2 · QUIET FLEET (%s UNAVAILABLE) ]", GlyphUnknown)
+		headerTitle = "[ WORK ]"
 	}
 	lines := []string{
 		buildTopBorder("┌", "┐", "─", headerTitle, filterTag(state), w, p.Linework, p.BoldSlate),
@@ -1517,6 +1539,7 @@ func helpKeys(state AppState) [][2]string {
 		{"/", "filter the list (Esc clears)"},
 		{"Tab or Esc", "back to typing a task"},
 		{"1 2 3 4", "glance, work, review, audit"},
+		{"w s i !", "on the glance level: focus waiting, stuck, input changed, SCRAM"},
 		{"o", "open the app"},
 		{"S or F2", "SCRAM confirmation (starts on Cancel)"},
 		{"q", "quit (says what keeps running first)"},
@@ -1542,4 +1565,58 @@ func scrollWindow(rows []FleetItem, selectedID string, budget int) (shown []Flee
 	}
 	end := min(len(rows), start+n)
 	return rows[start:end], start, len(rows) - end
+}
+
+// tileMatches reports whether work belongs under a focused L1 tile.
+func tileMatches(it FleetItem, tile int) bool {
+	switch tile {
+	case QuietWaiting:
+		return it.NeedsYou
+	case QuietStuck:
+		return len(stuckCauses(it)) > 0
+	case QuietChanged:
+		return it.State == "changed"
+	}
+	return false
+}
+
+// renderL1Focus lists the work under the focused tile (SCRAM shows its state and how to act).
+func renderL1Focus(state AppState, w int) []string {
+	p := state.Palette
+	inner := w - 2
+	tile := state.L1Focus - 1
+	tiles := CanonicalTiles(state.Snapshot)
+	lines := []string{buildTopBorder("┌", "┐", "─", "[ "+tiles[tile].Name+" ]", "[Esc] Clear focus", w, p.Linework, p.BoldSlate)}
+	if tile == QuietScram {
+		msg := "No SCRAM in force."
+		switch {
+		case !tiles[QuietScram].Known:
+			msg = GlyphUnknown + " SCRAM state not reported."
+		case tiles[QuietScram].Lit:
+			msg = "SCRAM in force" + map[bool]string{true: " · " + state.Snapshot.ScramScope, false: ""}[state.Snapshot.ScramScope != ""] + "."
+		}
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Slate(msg)+p.Muted("  S opens the SCRAM confirmation (it starts on Cancel)."), inner))
+	} else {
+		n := 0
+		for _, it := range state.Rows() {
+			if !tileMatches(it, tile) {
+				continue
+			}
+			n++
+			cause := ""
+			if tile == QuietStuck {
+				cause = p.Muted(" (" + strings.Join(stuckCauses(it), ", ") + ")")
+			}
+			lines = append(lines, frameRow("│", p.Linework, " "+fleetGlyph(it, p)+" "+p.Slate(TruncatePlain(fallbackText(it.Summary, it.ID), inner-40))+cause, inner))
+		}
+		if n == 0 {
+			msg := "Nothing here."
+			if !tiles[tile].Known {
+				msg = GlyphUnknown + " Not reported."
+			}
+			lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(msg), inner))
+		}
+	}
+	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
+	return lines
 }

@@ -1374,3 +1374,42 @@ func TestStaleInstrumentsReadUnknown(t *testing.T) {
 		t.Fatalf("got %q", tag)
 	}
 }
+
+// Codex round 2 on Stage A: an expired reading never comes back as known.
+func TestExpiredReadingsNeverReturnAsKnown(t *testing.T) {
+	t0 := fixedTime()
+	var r Readings
+	r.Figures = reading[apiFiguresResponse]{At: t0, Val: apiFiguresResponse{
+		GeneratedAt: t0.Format(time.RFC3339), NeedsMe: 0,
+		Figures: []apiFigure{{ID: "P-1", Title: "Fix the login typo", State: "working"}},
+	}}
+	// A failed collection past the figures' time rebuilds from kept readings: counts unknown.
+	if s := BuildSnapshot("http://x", r, t0.Add(time.Minute), 20*time.Second); s.Annunciator.NeedsYou.Known {
+		t.Fatal("needs-you from an expired reading must stay unknown (no ?/0 flicker)")
+	}
+	// Card-list fallback: expired evidence is not shown.
+	var p Readings
+	held := true
+	p.Packages = reading[[]apiPackage]{At: t0, Val: []apiPackage{{ID: "P-1", Title: "Fix", Status: "in-work", BlindVerdict: "PASS", FirewallHeld: &held, DiffPreview: []string{"+x"}}}}
+	s := BuildSnapshot("http://x", p, t0.Add(time.Minute), 20*time.Second)
+	if len(s.Fleet) != 1 || s.Fleet[0].BlindVerdict != "" || s.Fleet[0].FirewallKnown || len(s.Fleet[0].DiffPreview) != 0 {
+		t.Fatalf("expired card evidence must read unknown: %+v", s.Fleet)
+	}
+	// Clock expiry drops the record chain and controls too.
+	d := DemoSnapshot(t0)
+	d.SampleData = false
+	e := MarkStale(d, t0.Add(5*time.Minute), 10*time.Second)
+	if e.ChainKnown || e.ChainIntact {
+		t.Fatal("an expired chain reading must not stay intact")
+	}
+	// Reopening review from a reading that is not live is held too.
+	st := NewAppState(DemoSnapshot(t0), NewPalette(ColorNone))
+	st.PromptMode = false
+	stale := st.Snapshot
+	stale.Stale = true
+	st = ApplySnapshot(st, stale)
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: '3'})
+	if _, act := Update(st, KeyEvent{Kind: KeyRune, Rune: 'a'}); act.Kind != ActionNone || st.Review.Condition != "not live" {
+		t.Fatalf("review opened while not live must be held, got %v %q", act.Kind, st.Review.Condition)
+	}
+}

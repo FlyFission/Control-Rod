@@ -4,6 +4,8 @@
 - E-02: pty run of `tui --demo` with a stand-in agent: prompt line shown; `c` starts the agent in the git top with CONTROLROD_SESSION set and the banner; typed input reaches it; "Back from Claude Code"; `s` banner and back; `q` exits 0.
 - E-03: the owner's Mac, throwaway copy on its own home and ports (Dec 12): vet and tests pass; pty checks 8/8 with and without color (shell and agent banners, agent in the git top with CONTROLROD_SESSION, back, `q` exits 0, terminal mode identical before and after).
 - E-04: Codex blind review round 1 found four honesty and agent-pick bugs (audit/egress tiles known without readings, null dwell as 0s/OK, L3 PENDING for a missing verdict, worktrees not matching their project); fixed with TestMissingReadingsStayUnknown and TestRepoNameMatchesWorktree.
+- E-05: Stage A (never freeze, keep your place, real typing, spec §3.8) ran on a spare copy on the owner's Mac (pty, 120x40): first frame at once, slow and lost API, typing and paste, Mac Option keys, hand-off to shell and agent. Codex round 1 found 5 P1 and 6 P2; the Mac run found a paste-after-`s` bug and Option-Left read as Esc. All fixed (TestOptionKeysAreAltNotEsc, TestHandOffTakesAPasteInProgress, TestExpiredEvidenceAndLostSignIn, TestReviewHeldWhenNotLiveAndClosedOnSignOut, TestStaleInstrumentsReadUnknown).
+- E-06: Round 2 on the Mac: all pty checks and both repros pass; tests pass under -race. Codex round 2 (last round) left three P2s and the Mac run one flicker, all one kind (an expired reading shown as known); fixed with TestExpiredReadingsNeverReturnAsKnown and rechecked on the Mac before merge.
 
 ## Evidence custody and coupling
 

@@ -518,6 +518,10 @@ func openReview(state AppState) (AppState, bool) {
 		return state, false
 	}
 	state.Review = PinnedReview{Item: item, OpenedAt: state.Now}
+	if state.Snapshot.Stale || state.Snapshot.Unavailable {
+		// Opened from a reading that is not live: held until reloaded from a live one.
+		state.Review.Condition = "not live"
+	}
 	state.ReviewOpenedAt = state.Now
 	state.Level = Level3Decision
 	state.TraceModal = false

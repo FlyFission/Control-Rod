@@ -351,6 +351,11 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 			Known: egressKnown || egressTrips > 0,
 		}
 		snap.Annunciator.InputChanged = inputChanged
+		if snap.Stale {
+			// Counts drawn from a reading that is no longer live are unknown, not last known.
+			a := &snap.Annunciator
+			a.NeedsYou.Known, a.AuditTrip.Known, a.LaneEgress.Known = false, false, false
+		}
 	} else if errPackages == nil {
 		// /office/figures failed, but /packages succeeded — show partial fleet and keep unknown lamps honest.
 		if errEvidence != nil {
@@ -361,29 +366,33 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 			if seenPkg[pkg.ID] || pkg.Status == "accepted" || pkg.Status == "closed" {
 				continue
 			}
-			snap.Fleet = append(snap.Fleet, FleetItem{
-				ID:              pkg.ID,
-				Repo:            fallbackText(pkg.Repo, "workspace"),
-				Branch:          pkg.Branch,
-				DataLane:        fallbackText(pkg.DataLane, "internal"),
-				Mode:            fallbackText(pkg.Mode, "Audited"),
-				Runtime:         pkg.Runtime,
-				CheckerRuntime:  pkg.CheckerRuntime,
-				Stage:           strings.ToUpper(fallbackText(pkg.Status, "ACTIVE")),
-				State:           stateFromPackageStatus(pkg.Status),
-				AuditStatus:     pkg.AuditStatus,
-				Age:             -1, // /packages carries no time: unknown, never 0s.
-				FirewallHeld:    pkg.FirewallHeld != nil && *pkg.FirewallHeld,
-				FirewallKnown:   pkg.FirewallHeld != nil,
-				FirewallDetail:  pkg.FirewallDetail,
-				EgressSummary:   fallbackText(pkg.EgressSummary, "endpoint not enforced — recorded"),
-				BlindVerdict:    pkg.BlindVerdict,
-				OverlayFindings: pkg.OverlayFindings,
-				DiffPreview:     pkg.DiffPreview,
-				NeedsYou:        pkg.NeedsYou,
-				Summary:         pkg.Title,
-				CRGOControls:    pkg.CRGOControls,
-			})
+			item := FleetItem{
+				ID:       pkg.ID,
+				Repo:     fallbackText(pkg.Repo, "workspace"),
+				Branch:   pkg.Branch,
+				DataLane: fallbackText(pkg.DataLane, "internal"),
+				Mode:     fallbackText(pkg.Mode, "Audited"),
+				Runtime:  pkg.Runtime,
+				Stage:    strings.ToUpper(fallbackText(pkg.Status, "ACTIVE")),
+				State:    stateFromPackageStatus(pkg.Status),
+				Age:      -1, // /packages carries no time: unknown, never 0s.
+				Summary:  pkg.Title,
+				NeedsYou: pkg.NeedsYou,
+			}
+			if errEvidence == nil {
+				// Evidence only from a live reading: an expired one reads unknown.
+				item.CheckerRuntime = pkg.CheckerRuntime
+				item.AuditStatus = pkg.AuditStatus
+				item.FirewallHeld = pkg.FirewallHeld != nil && *pkg.FirewallHeld
+				item.FirewallKnown = pkg.FirewallHeld != nil
+				item.FirewallDetail = pkg.FirewallDetail
+				item.EgressSummary = fallbackText(pkg.EgressSummary, "endpoint not enforced — recorded")
+				item.BlindVerdict = pkg.BlindVerdict
+				item.OverlayFindings = pkg.OverlayFindings
+				item.DiffPreview = pkg.DiffPreview
+				item.CRGOControls = pkg.CRGOControls
+			}
+			snap.Fleet = append(snap.Fleet, item)
 		}
 	}
 
@@ -939,6 +948,8 @@ func expireInstruments(s PlantSnapshot) PlantSnapshot {
 	}
 	s.Reserves = reserves
 	s.Oversight = OversightHealth{Status: "UNAVAILABLE"}
+	s.ChainKnown, s.ChainIntact = false, false
+	s.GovernanceRows = CanonicalCRGOFamilies(false)
 	return s
 }
 

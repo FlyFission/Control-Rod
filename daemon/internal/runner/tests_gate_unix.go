@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -21,6 +22,9 @@ import (
 type testFence struct {
 	cfg   *grokBridgeConfig
 	fence grokFence
+	// env points the tools at the folders shown again (tests_toolchain.go).
+	env  []string
+	path []string
 }
 
 // newTestFence builds the fence for the checkout dir under the run's policy p.
@@ -66,6 +70,12 @@ func newTestFence(dir string, p *SandboxPolicy, at SandboxPaths) (TestFence, err
 		return nil, err
 	}
 	cfg := &grokBridgeConfig{Workspace: ws, RunHome: home, Denied: deny, DeniedPrefixes: prefixes, WriteDirs: []string{ws}, Loopback: true}
+	var tools testToolchain
+	if tc, ok := TestCommandFor(ws); ok {
+		home, _ := canonicalPath(at.Home)
+		tools = findTestToolchain(ws, tc, deny, home, setupPath(os.Getenv("PATH"), ws))
+		cfg.ReadDirs = tools.Reads
+	}
 	if err := os.MkdirAll(filepath.Join(cfg.termHome(), "tmp"), 0o700); err != nil {
 		os.RemoveAll(home)
 		return nil, err
@@ -75,7 +85,7 @@ func newTestFence(dir string, p *SandboxPolicy, at SandboxPaths) (TestFence, err
 		os.RemoveAll(home)
 		return nil, err
 	}
-	return &testFence{cfg: cfg, fence: f}, nil
+	return &testFence{cfg: cfg, fence: f, env: tools.Env, path: tools.Path}, nil
 }
 
 func (f *testFence) Command(argv []string, dir string) (*exec.Cmd, error) {
@@ -88,6 +98,14 @@ func (f *testFence) Command(argv []string, dir string) (*exec.Cmd, error) {
 	// which the fence cannot write (every card works in a worktree), so it gets its own in the fence.
 	cmd.Env = append(env, "HOME="+f.cfg.termHome(), "TMPDIR="+filepath.Join(f.cfg.termHome(), "tmp")+"/",
 		"TURBO_CACHE_DIR="+filepath.Join(f.cfg.termHome(), "turbo-cache"), "CI=1", "NO_COLOR=1", "FORCE_COLOR=0")
+	cmd.Env = append(cmd.Env, f.env...)
+	if len(f.path) > 0 {
+		for i, kv := range cmd.Env {
+			if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+				cmd.Env[i] = "PATH=" + strings.Join(append(slices.Clone(f.path), v), string(os.PathListSeparator))
+			}
+		}
+	}
 	return cmd, nil
 }
 
@@ -96,7 +114,8 @@ func (f *testFence) Hides(path string) bool {
 	if err != nil {
 		return true
 	}
-	return slices.ContainsFunc(f.cfg.Denied, func(d string) bool { return within(c, d) }) && !within(c, f.cfg.Workspace)
+	return slices.ContainsFunc(f.cfg.Denied, func(d string) bool { return within(c, d) }) && !within(c, f.cfg.Workspace) &&
+		!slices.ContainsFunc(f.cfg.ReadDirs, func(r string) bool { return within(c, r) })
 }
 
 func (f *testFence) Close() { os.RemoveAll(f.cfg.RunHome) }

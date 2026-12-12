@@ -84,7 +84,7 @@ func humanDuration(d time.Duration) string {
 }
 
 func notRun(reason string, tc *TestCommand) TestRun {
-	t := TestRun{Outcome: TestsNotRun, Reason: reason}
+	t := TestRun{Outcome: TestsNotRun, Reason: clipReason(reason)}
 	if tc != nil {
 		t.Command, t.ChosenBy = tc.argv(), tc.ChosenBy
 	}
@@ -173,14 +173,17 @@ type TestFence interface {
 var errNoTestFence = errors.New("Control Rod sandboxes the tests on macOS and Linux only")
 
 // RunTests picks the checkout's test command and runs it once in the fence, within limit. It never
-// fails the run: anything that keeps the tests from running is a not-run record with the reason.
+// fails the run: anything that keeps the tests from running is a not-run record with the reason. A
+// checkout that names no test command returns the zero TestRun (no Outcome): there is no record.
 func RunTests(ctx context.Context, dir string, fence TestFence, fenceErr error, limit time.Duration, now func() time.Time) TestRun {
 	tc, ok := TestCommandFor(dir)
 	if !ok {
-		return notRun("no test command was found in the checkout (a test script in package.json, go.mod, Cargo.toml or pytest settings).", nil)
+		// Nothing to prove: a project with no tests (documents, a plain folder, a repository that
+		// names none) gets no record, so the card is judged on its check alone, as before this gate.
+		return TestRun{}
 	}
-	bin, err := lookIn(tc.Bin, setupPath(os.Getenv("PATH"), dir))
-	if err != nil {
+	bin := resolveTool(dir, tc.Bin, setupPath(os.Getenv("PATH"), dir))
+	if bin == "" {
 		return notRun(fmt.Sprintf("%s is not installed on this computer.", tc.Bin), &tc)
 	}
 	if fenceErr != nil || fence == nil {
@@ -230,9 +233,13 @@ func RunTests(ctx context.Context, dir string, fence TestFence, fenceErr error, 
 	case exitCode == 0:
 		res.Outcome, res.ExitCode = TestsPassed, &exitCode
 	case exitCode >= 0:
+		if why, env := environmentFailure(exitCode, res.OutputTail); env {
+			res.Outcome, res.Reason, res.ExitCode = TestsNotRun, clipReason(why), &exitCode
+			break
+		}
 		res.Outcome, res.ExitCode = TestsFailed, &exitCode
 	default:
-		res.Outcome, res.Reason = TestsNotRun, fmt.Sprintf("the command could not be run (%v).", err)
+		res.Outcome, res.Reason = TestsNotRun, clipReason(fmt.Sprintf("the command could not be run (%v).", err))
 	}
 	return res
 }
@@ -284,4 +291,19 @@ func (o *testOutput) tailText() string {
 		s = "…" + s
 	}
 	return s
+}
+
+// maxTestReason is spec TestRun.reason's maxLength: a longer reason (an error from the system can
+// be any length) would make the control plane refuse the whole completion.
+const maxTestReason = 500
+
+func clipReason(s string) string {
+	if len(s) <= maxTestReason {
+		return s
+	}
+	cut := maxTestReason - len("…")
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }

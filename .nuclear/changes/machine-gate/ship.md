@@ -18,6 +18,19 @@ Release decision: **merge to main once the owner's sign-off is recorded below.**
 | Limit | Covers the pull request as it stands when asked |
 | Recorded by | The agent, from the owner's answer. No signature or initials are typed for the owner |
 
+### Follow-up sign-off (R-07, R-08)
+
+| Field | Entry |
+|---|---|
+| Decision | Merge the follow-up pull request (card tests see the toolchain; no tests means no record) |
+| Question | "Merge PR 481 (daemon/internal/runner/ and scripts/cr.mjs) once CI is green?" (decision card in the thread "Hunt bugs in today's rushed changes") |
+| Answer | Ben Huffer tapped "Yes, merge when green" |
+| Given | 2026-12-12T02:15:07Z |
+| Head when asked | `6d6f901` |
+| Later changes | this Signature row; a tightening from the automatic Codex review: only Go's and Cargo's own "could not fetch a dependency offline" messages count as not run, never general network errors a failing test may print; from the second Codex review: a folder inside any denied path other than the home folder itself stays hidden, and version-manager lookups run from the home folder (never the checkout) and never follow a program inside the checkout |
+| Limit | Covers PR 481 as it stands when asked; merged only on green CI |
+| Recorded by | The agent, from the owner's answer |
+
 Rollback: revert the merge. No migration: the record lives in the run body, and older daemons send none, which behaves as before.
 
 Monitoring after merge: the "Tests passed / failed / did not run" line on cards and in run logs; `package.tests` events by outcome, and how many failed records are sandbox problems rather than tests (R-02); cards that reach three rounds on failed tests (R-03); not-run reasons such as a tool hidden in the home folder, which say where the sandbox keeps a project from testing at all.

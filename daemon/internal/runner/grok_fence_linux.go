@@ -50,7 +50,7 @@ const grokFenceExe = "/run/controlrod/grok"
 func platformGrokFence(_ *grokBridgeConfig) (grokFence, error) {
 	bwrap, err := exec.LookPath("bwrap")
 	if err != nil {
-		return nil, errors.New("bubblewrap is not installed, so Grok CLI cannot be fenced")
+		return nil, errors.New("bubblewrap is not installed, so commands cannot be fenced")
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -296,6 +296,9 @@ const opencodeFenceExe = "/run/controlrod/opencode"
 func (f *bwrapFence) Command(c *grokBridgeConfig, argv []string, dir string) *exec.Cmd {
 	p := grokFenceBase(f.bwrap, c)
 	p.hide(c.RunHome)
+	for _, d := range c.ReadDirs {
+		p.show(d, false)
+	}
 	p.show(c.Workspace, false)
 	for _, d := range c.WriteDirs {
 		p.show(d, true)
@@ -405,7 +408,7 @@ func GrokRelayMain(args []string) int {
 // installed and able to make the namespaces the fence uses.
 func grokFenceCheck() error {
 	if _, err := exec.LookPath("bwrap"); err != nil {
-		return refuse("bubblewrap is not installed, so Grok CLI cannot be fenced. Install bubblewrap (on Ubuntu: `sudo apt install bubblewrap`).")
+		return refuse("bubblewrap is not installed, so commands cannot be fenced. Install bubblewrap (on Ubuntu: `sudo apt install bubblewrap`).")
 	}
 	return sandboxCheck(exec.LookPath)
 }

@@ -86,6 +86,9 @@ type grokBridgeConfig struct {
 	// writable folders to commands. Only the card test fence sets it, on the owner's decision of
 	// 2026-12-11 (a project's tests start their own database or server there); never Grok's commands.
 	Loopback bool `json:"loopback,omitempty"`
+	// ReadDirs are hidden folders shown again read-only: the toolchains and package caches a
+	// project's tests need (tests_toolchain.go). Only the card test fence sets them.
+	ReadDirs []string `json:"read_dirs,omitempty"`
 }
 
 func (c *grokBridgeConfig) termHome() string { return filepath.Join(c.RunHome, grokTermDir) }
@@ -203,12 +206,12 @@ func grokCommandProfile(c *grokBridgeConfig) string {
 	sbplRule(&b, "deny", "file-read*", "subpath", append(slices.Clone(c.Denied), c.RunHome))
 	sbplRule(&b, "deny", "file-read*", "regex", prefixRegexes(c.DeniedPrefixes))
 	var meta []string
-	for _, p := range []string{c.Workspace, c.termHome()} {
+	for _, p := range append([]string{c.Workspace, c.termHome()}, c.ReadDirs...) {
 		meta = append(meta, ancestors(p)...)
 	}
 	slices.Sort(meta)
 	sbplRule(&b, "allow", "file-read-metadata", "literal", slices.Compact(meta))
-	sbplRule(&b, "allow", "file-read*", "subpath", []string{c.Workspace, c.termHome()})
+	sbplRule(&b, "allow", "file-read*", "subpath", append([]string{c.Workspace, c.termHome()}, c.ReadDirs...))
 	sbplRule(&b, "allow", "file-write*", "subpath", append(slices.Clone(c.WriteDirs), c.termHome()))
 	sbplRule(&b, "allow", "file-write*", "literal", append(slices.Clone(c.WriteFiles), grokDevWrites...))
 	if c.Loopback {

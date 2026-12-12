@@ -97,7 +97,12 @@ func (f *testFence) Command(argv []string, dir string) (*exec.Cmd, error) {
 	// Turborepo shares one cache between a repository's worktrees and puts it in the main checkout,
 	// which the fence cannot write (every card works in a worktree), so it gets its own in the fence.
 	cmd.Env = append(env, "HOME="+f.cfg.termHome(), "TMPDIR="+filepath.Join(f.cfg.termHome(), "tmp")+"/",
-		"TURBO_CACHE_DIR="+filepath.Join(f.cfg.termHome(), "turbo-cache"), "CI=1", "NO_COLOR=1", "FORCE_COLOR=0")
+		"TURBO_CACHE_DIR="+filepath.Join(f.cfg.termHome(), "turbo-cache"),
+		// pnpm 9.7+ downloads the version a project's packageManager field pins when the one installed
+		// differs, which the fence's missing network turns into a failure before any test runs (Dec 12:
+		// every card failed with ENOTFOUND registry.npmjs.org). The installed pnpm runs the scripts.
+		"npm_config_manage_package_manager_versions=false",
+		"CI=1", "NO_COLOR=1", "FORCE_COLOR=0")
 	cmd.Env = append(cmd.Env, f.env...)
 	if len(f.path) > 0 {
 		for i, kv := range cmd.Env {

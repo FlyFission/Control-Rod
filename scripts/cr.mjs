@@ -853,7 +853,9 @@ async function sessionCommand() {
   if (existsSync(join(home, "setup-code"))) await openCommand();
   const url = readRecord(home)?.url ?? appUrl();
   process.env.CONTROLROD_APP_URL ??= url;
-  return daemonCommand(["tui", "--api", url]);
+  // The session talks to the API on this machine; the recorded address is the browser's, which
+  // in a Codespace is a forwarded address behind GitHub's own sign-in.
+  return daemonCommand(["tui", "--api", `http://127.0.0.1:${port}`]);
 }
 
 /** Asks the running app for a one-time link; null when there is none to be had. */

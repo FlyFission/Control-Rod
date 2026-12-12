@@ -33,6 +33,7 @@ import { wordsPlan } from "./WordsPlan.js";
 import { WorkflowSwitch } from "./WorkflowSwitch.js";
 import { projectWorkflowDefault } from "../../lib/workflow.js";
 import { ScopeDriftNote } from "../../components/FindingDetail";
+import { TestsLine } from "../../components/TestsLine.js";
 import { WhereThisStands } from "./WhereThisStands.js";
 import { OutcomeBlock } from "./OutcomeBlock.js";
 import { AgentChoices } from "./AgentChoices.js";
@@ -553,18 +554,21 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
         "check",
         "Check result",
         checkSummary,
-        pre ? (
-          <>
-            <ScopeDriftNote drift={view.scope_drift} />
-            <FindingsList view={view} />
-          </>
-        ) : (
-          <p className="small muted">
-            {checkSummary === "Did not finish"
-              ? "The checker stopped before it gave a verdict, so nothing was judged yet. Its run log, under Agent runs, says why."
-              : "The check runs after an agent finishes the work."}
-          </p>
-        ),
+        <>
+          <TestsLine runs={runs} />
+          {pre ? (
+            <>
+              <ScopeDriftNote drift={view.scope_drift} />
+              <FindingsList view={view} />
+            </>
+          ) : (
+            <p className="small muted">
+              {checkSummary === "Did not finish"
+                ? "The checker stopped before it gave a verdict, so nothing was judged yet. Its run log, under Agent runs, says why."
+                : "The check runs after an agent finishes the work."}
+            </p>
+          )}
+        </>,
       )}
       {row(
         "outputs",

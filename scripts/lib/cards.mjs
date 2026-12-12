@@ -133,8 +133,10 @@ export async function addCardHere(call, text, { project, repoTop, me = "controlr
 
 /** A card's status in the board's words; a card in checking by its pre-check (apps/web/src/lib/board.ts). */
 export function cardStatus(pkg, office = []) {
-  if (pkg.status === "in-verification" && Array.isArray(office)) {
-    const mine = office.filter((o) => o.package_id === pkg.id && o.package_revision === pkg.revision);
+  const mine = Array.isArray(office) ? office.filter((o) => o.package_id === pkg.id && o.package_revision === pkg.revision) : [];
+  // An author that stopped to ask leaves the card in work with no run going: it waits on the person.
+  if (pkg.status === "in-work" && mine.some((o) => o.kind === "question")) return "Needs you";
+  if (pkg.status === "in-verification") {
     if (mine.some((o) => o.kind === "dispute")) return "Needs you";
     if (mine.some((o) => o.kind === "accept")) return "Ready to accept";
   }
@@ -154,10 +156,10 @@ export async function listCards(call, { project: wanted } = {}) {
     const words = String(c.text).replace(/\[[a-z-]+:[^\]]*\]/g, "").trim().split("\n")[0];
     lines.push(`${"New".padEnd(15)}  ${c.id}  ${words}`);
   }
-  // Where a card in checking stands, as the board reads it: an accept from the pre-check for this
-  // revision means it is ready to accept, a dispute means it waits for you (#444). An app too old to
+  // Where a card stands, as the board reads it: an accept from the pre-check for this revision means
+  // it is ready to accept, a dispute (#444) or an author's open question means it waits for you. An app too old to
   // open the office to this token leaves every such card "Being checked", as before.
-  const office = packages.some((p) => p.status === "in-verification") ? ((await call("GET", "/office").catch(() => [])) ?? []) : [];
+  const office = packages.some((p) => p.status === "in-verification" || p.status === "in-work") ? ((await call("GET", "/office").catch(() => [])) ?? []) : [];
   for (const p of packages) {
     if (project && p.project !== project.id) continue;
     lines.push(`${cardStatus(p, office).padEnd(15)}  ${p.id}  ${p.title ?? ""}`);

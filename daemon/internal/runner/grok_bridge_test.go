@@ -407,3 +407,33 @@ func TestSliceLines(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// The card test fence opens only loopback and Unix sockets in its writable folders (owner's decision,
+// 2026-12-11: a project's tests may start their own database or server). Grok's commands never get it.
+func TestCommandProfileLoopbackOnlyForTheTestFence(t *testing.T) {
+	cfg := fakeBridgeConfig(t, false)
+	cfg.WriteDirs = []string{cfg.Workspace}
+	if strings.Contains(grokCommandProfile(cfg), "localhost") || strings.Contains(grokCommandProfile(cfg), "unix-socket") {
+		t.Fatal("Grok's command profile opens loopback")
+	}
+	cfg.Loopback = true
+	c := grokCommandProfile(cfg)
+	for _, want := range []string{
+		"(deny network*)",
+		"(allow network*\n    (local ip \"localhost:*\")\n    (remote ip \"localhost:*\"))",
+		"(remote unix-socket (subpath " + sbplString(cfg.Workspace) + "))",
+		"(remote unix-socket (subpath " + sbplString(cfg.termHome()) + "))",
+	} {
+		if !strings.Contains(c, want) {
+			t.Errorf("the test profile lacks %q:\n%s", want, c)
+		}
+	}
+	if strings.Index(c, "(deny network*)") > strings.Index(c, "localhost") {
+		t.Errorf("the loopback allow must come after the network deny (last match wins):\n%s", c)
+	}
+	for _, bad := range []string{`"*:*"`, "(remote ip)", "(allow network*)"} {
+		if strings.Contains(c, bad) {
+			t.Errorf("the test profile opens more than loopback (%s):\n%s", bad, c)
+		}
+	}
+}

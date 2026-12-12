@@ -1,0 +1,66 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "TestRun.json",
+    "type": "object",
+    "properties": {
+        "outcome": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "passed"
+                },
+                {
+                    "type": "string",
+                    "const": "failed"
+                },
+                {
+                    "type": "string",
+                    "const": "not-run"
+                }
+            ]
+        },
+        "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Why the tests did not run, in plain words. Present for not-run only."
+        },
+        "command": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "maxItems": 32,
+            "description": "The command as run, one argument per item, with the program by name. Absent when none was found."
+        },
+        "chosen_by": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The file that chose the command, such as package.json or go.mod."
+        },
+        "exit_code": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647,
+            "description": "The command's exit status, when it exited."
+        },
+        "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+        },
+        "output_digest": {
+            "$ref": "Digest.json",
+            "description": "SHA-256 of the command's whole combined output (stdout and stderr, as written)."
+        },
+        "output_tail": {
+            "type": "string",
+            "maxLength": 4200,
+            "description": "The last part of the output, for the card: at most 4 KB of it."
+        }
+    },
+    "required": [
+        "outcome"
+    ],
+    "description": "The project's tests, run by the daemon after an author run in a checkout (change record\nmachine-gate). The command is chosen from the checkout's files, never by a model, and runs as an\nargv (no shell) in the author's command sandbox with no network. passed: it exited 0. failed: it\nexited with another status. not-run: it could not be run, and reason says why.",
+    "unevaluatedProperties": false
+}

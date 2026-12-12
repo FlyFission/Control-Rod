@@ -44,13 +44,30 @@ const missing = (r) => r.error?.code === "ENOENT" && process.platform === "linux
 
 /** The process's command line, or null when it is gone. Works on macOS and Linux. */
 export function commandOf(pid) {
-  const r = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+  // On Linux /proc first: ps cuts the command line at the terminal's width (COLUMNS), and a cut-off
+  // command no longer reads as the launcher.
+  if (process.platform === "linux") {
+    const own = procCommand(pid);
+    if (own) return own;
+  }
+  const r = spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" });
   if (missing(r)) return procCommand(pid);
   return r.status === 0 ? r.stdout.trim() || null : null;
 }
 
 /** When the process started, as ps prints it: with the pid, it names one process for good. */
 export function startedOf(pid) {
+  // On Linux the boot id and start tick from /proc: ps works the start time out from the wall clock,
+  // so after the clock jumps (a laptop or WSL waking from sleep) the same process reads as another.
+  if (process.platform === "linux") {
+    const own = procStarted(pid);
+    if (own) return own;
+  }
+  return lstartOf(pid);
+}
+
+/** The start time as ps prints it, which records written before Control Rod read /proc hold. */
+function lstartOf(pid) {
   const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
   if (missing(r)) return procStarted(pid);
   return r.status === 0 ? r.stdout.trim() || null : null;
@@ -163,7 +180,9 @@ const isLauncher = (pid) => {
 
 /** A record names a live launcher only when the pid, its start time and its command line all match. */
 export function recordIsLive(r) {
-  return Boolean(r && alive(r.pid) && r.started && startedOf(r.pid) === r.started && isLauncher(r.pid));
+  if (!r || !alive(r.pid) || !r.started || !isLauncher(r.pid)) return false;
+  // A record written by a launcher from before the /proc start ticks holds ps's start time.
+  return startedOf(r.pid) === r.started || (!r.started.startsWith("boot ") && lstartOf(r.pid) === r.started);
 }
 
 /**
@@ -256,7 +275,8 @@ export async function healthy(port, timeoutMs = 1500) {
  */
 export async function findRunning(home, port, root = null) {
   const record = readRecord(home);
-  if (recordIsLive(record)) return { pid: record.pid, mode: record.mode ?? "foreground", record, started: record.started };
+  // started is read again: an older record holds ps's start time, which stopLauncher would not match.
+  if (recordIsLive(record)) return { pid: record.pid, mode: record.mode ?? "foreground", record, started: startedOf(record.pid) };
   if (record) clearRecord(home, record.pid);
   const listener = listenerOf(port);
   if (listener) {
@@ -267,7 +287,8 @@ export async function findRunning(home, port, root = null) {
     const ours =
       parent && isLauncher(parent) && root &&
       (cmd.includes(`${root}/scripts/cr.mjs`) || (/(^|\s)(\.\/)?scripts\/cr\.mjs/.test(cmd) && samePath(cwdOf(parent) ?? "", root)));
-    if (ours) return { pid: parent, mode: "foreground", record: null, started: startedOf(parent) };
+    // The record's own launcher, even when its start time no longer reads the same, keeps its mode.
+    if (ours) return { pid: parent, mode: record?.pid === parent ? record.mode ?? "foreground" : "foreground", record: null, started: startedOf(parent) };
     return { foreign: true, pid: listener, command: commandOf(listener) };
   }
   if (await healthy(port)) return { foreign: true, pid: null, command: null };

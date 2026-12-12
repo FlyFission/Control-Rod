@@ -157,6 +157,26 @@ func (f FleetItem) IsHealthyWorking() bool {
 	return upper != "TRIP" && upper != "HOLD" && upper != "FAILED"
 }
 
+// AuditCheck is the last check of the flight record on this machine (v on the audit level).
+type AuditCheck struct {
+	Running  bool
+	Done     bool
+	At       time.Time
+	NoLog    bool // no flight record on this machine yet
+	Valid    bool
+	Anchored bool
+	Events   int
+	Problem  string
+}
+
+// AuditExport is the last audit bundle written (x on the audit level).
+type AuditExport struct {
+	Running bool
+	Done    bool
+	Dir     string
+	Err     string
+}
+
 // OversightHealth tracks Law 4 anti-rubber-stamp and human oversight telemetry.
 type OversightHealth struct {
 	Known                bool
@@ -341,6 +361,9 @@ type AppState struct {
 	L3Pane         string // the decision card's open detail: "", "diff", "evidence" or "trace"
 	L3Scroll       int    // first line shown in that detail
 	l3Measure      bool   // render the decision card without its detail body, to measure it
+	L4Controls     bool   // the audit level's controls detail is open
+	Audit          AuditCheck
+	Export         AuditExport
 	ShowAllHealthy bool
 	PromptMode     bool
 	PromptBuffer   string
@@ -1099,20 +1122,36 @@ func updateGovernanceLevel(state AppState, key KeyEvent) (AppState, Action) {
 	n := len(state.Snapshot.GovernanceRows)
 	switch {
 	case key.Kind == KeyEsc:
+		if state.L4Controls {
+			state.L4Controls = false
+			break
+		}
 		state.Level = Level2Fleet
-	case key.Kind == KeyDown || (key.Kind == KeyRune && key.Rune == 'j'):
+	case key.Kind == KeyRune && key.Rune == 'c', key.Kind == KeyTab:
+		state.L4Controls = !state.L4Controls
+	case state.L4Controls && (key.Kind == KeyDown || (key.Kind == KeyRune && key.Rune == 'j')):
 		if n > 0 {
 			state.L4FamilyIndex = clampIndex(state.L4FamilyIndex+1, n)
 		}
-	case key.Kind == KeyUp || (key.Kind == KeyRune && key.Rune == 'k'):
+	case state.L4Controls && (key.Kind == KeyUp || (key.Kind == KeyRune && key.Rune == 'k')):
 		if n > 0 {
 			state.L4FamilyIndex = clampIndex(state.L4FamilyIndex-1, n)
 		}
-	case key.Kind == KeyRune && key.Rune == 'e':
-		state.StatusToast = "Export Audit Bundle: GET /records/export -> verify offline via pnpm cr verify"
+	case key.Kind == KeyRune && key.Rune == 'x':
+		if state.Export.Running {
+			state.StatusToast = "Still writing the audit bundle…"
+			break
+		}
+		state.Export = AuditExport{Running: true}
+		state.StatusToast = "Writing an audit bundle…"
 		return state, Action{Kind: ActionExportAuditBundle}
 	case key.Kind == KeyRune && key.Rune == 'v':
-		state.StatusToast = "Chain verification requested (GET /records/verify)"
+		if state.Audit.Running {
+			state.StatusToast = "Still checking the flight record…"
+			break
+		}
+		state.Audit = AuditCheck{Running: true}
+		state.StatusToast = "Checking the flight record on this machine…"
 		return state, Action{Kind: ActionVerifyChain}
 	}
 	return state, Action{Kind: ActionNone}

@@ -407,6 +407,7 @@ func TestL4GovernanceMatrixAllNineFamilies36ControlsAndOversightGauge(t *testing
 
 	state := NewAppState(snap, NewPalette(ColorTrue))
 	state.Level = Level4Governance
+	state.L4Controls = true // c opens the families and their controls
 	raw := Render(state)
 	plain := StripANSI(raw)
 
@@ -435,13 +436,13 @@ func TestL4GovernanceMatrixAllNineFamilies36ControlsAndOversightGauge(t *testing
 	}
 
 	for _, want := range []string{
-		"RUBBER-STAMP WARNING",
-		"Override 1/28",
-		"Blind Catch 5/24",
-		"Median Dwell 2s",
+		"reviews look rushed",
+		"1 override in 28 decisions",
+		"blind checks caught 5 of 24",
+		"median review 2s",
 		"not a quality assurance program",
-		"Export Audit Bundle",
-		"pnpm cr verify",
+		"x write a bundle",
+		"CAN I CHECK IT?",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("L4 Governance Matrix missing %q:\n%s", want, plain)
@@ -454,7 +455,7 @@ func TestL4GovernanceMatrixAllNineFamilies36ControlsAndOversightGauge(t *testing
 	snap.Oversight.MinSampleThreshold = 10
 	state.Snapshot = snap
 	plainLowN := StripANSI(Render(state))
-	if !strings.Contains(plainLowN, "INSUFFICIENT DATA (n=4)") {
+	if !strings.Contains(plainLowN, "too few decisions to judge") {
 		t.Fatalf("expected honest INSUFFICIENT DATA (n=4) when below threshold:\n%s", plainLowN)
 	}
 }
@@ -739,7 +740,7 @@ func TestRunnerOnceAndInteractiveLoop(t *testing.T) {
 	if dispatchedText != "/repos/acme::ship tests" {
 		t.Fatalf("expected inline dispatch '/repos/acme::ship tests', got %q", dispatchedText)
 	}
-	if !strings.Contains(buf.String(), "L4 · FORENSIC VAULT") {
+	if !strings.Contains(buf.String(), "CAN I CHECK IT?") {
 		t.Fatalf("expected interactive session to render L4 after pressing '4'")
 	}
 }
@@ -922,10 +923,10 @@ func TestMissingReadingsStayUnknown(t *testing.T) {
 	st.Width = 120
 	st.Level = Level4Governance
 	out := Render(st)
-	if strings.Contains(out, "Dwell 0s") || strings.Contains(out, "● OK ·") {
+	if strings.Contains(out, "review 0s") || strings.Contains(out, "● OK ·") {
 		t.Fatalf("frame shows a measured zero or OK for missing dwell:\n%s", out)
 	}
-	if !strings.Contains(out, "Dwell —") {
+	if !strings.Contains(out, "median review —") {
 		t.Fatalf("frame should show the dwell as a dash:\n%s", out)
 	}
 	st.Level = Level3Decision

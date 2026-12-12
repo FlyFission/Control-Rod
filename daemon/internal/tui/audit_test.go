@@ -2,6 +2,7 @@ package tui
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -38,9 +39,18 @@ func TestAuditLevelPlainQuestions(t *testing.T) {
 	if out := Render(st); !strings.Contains(out, "does not check out: hash mismatch (line 4)") {
 		t.Fatalf("a broken record is said:\n%s", out)
 	}
-	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'c'})
-	if out := Render(st); !strings.Contains(out, "CR-INV") || !strings.Contains(out, "CONTROLS IN CR-INV") {
-		t.Fatalf("c shows the families and controls:\n%s", out)
+	st, _ = Update(st, KeyEvent{Kind: KeyTab})
+	if out := Render(st); !strings.Contains(out, "CR-INV") || strings.Contains(out, "CONTROLS IN") {
+		t.Fatalf("Tab shows the families:\n%s", out)
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'j'})
+	st, _ = Update(st, KeyEvent{Kind: KeyEnter})
+	if out := Render(st); !strings.Contains(out, "CONTROLS IN CR-CON") {
+		t.Fatalf("Enter opens the picked family's controls and evidence:\n%s", out)
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyEsc})
+	if !st.L4Controls || st.L4Family {
+		t.Fatal("Esc goes back to the families")
 	}
 	st, _ = Update(st, KeyEvent{Kind: KeyEsc})
 	st, _ = Update(st, KeyEvent{Kind: KeyEsc})
@@ -79,5 +89,115 @@ func TestVerifyLocalRecord(t *testing.T) {
 	_ = os.WriteFile(path, []byte(strings.Replace(string(b), "claude", "codex!", 1)), 0o600)
 	if c := VerifyLocalRecord(fixedTime()); c.Valid || c.Problem == "" {
 		t.Fatalf("a changed record does not: %+v", c)
+	}
+}
+
+// e offers the two exports, starting on this machine's bundle; Esc cancels.
+func TestAuditExportChoices(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.PromptMode, st.Width, st.Height, st.Level = false, 80, 24, Level4Governance
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'e'})
+	out := Render(st)
+	if !strings.Contains(out, "> An audit bundle from this machine") || !strings.Contains(out, "signed window bundle in the app") {
+		t.Fatalf("e shows the export choices:\n%s", out)
+	}
+	if _, act := Update(st, KeyEvent{Kind: KeyEsc}); act.Kind != ActionNone {
+		t.Fatal("Esc cancels")
+	}
+	st2, act := Update(st, KeyEvent{Kind: KeyEnter})
+	if act.Kind != ActionExportAuditBundle || !st2.Export.Running {
+		t.Fatal("Enter on the first writes the bundle")
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyDown})
+	if _, act := Update(st, KeyEvent{Kind: KeyEnter}); act.Kind != ActionOpenApp {
+		t.Fatal("the second opens the app")
+	}
+	// A bundle written with a warning keeps its folder.
+	st.L4Export, st.Export = 0, AuditExport{Done: true, Dir: "/x/b", Err: "chain broken"}
+	if out := Render(st); !strings.Contains(out, "written to /x/b, with a warning: chain broken") {
+		t.Fatalf("a written bundle with a failure keeps its folder:\n%s", out)
+	}
+}
+
+// Everything at 80x24 sits inside the frame, the table's TOTAL included, and a long
+// family scrolls inside a bounded view.
+func TestAuditFitsEightyByTwentyFour(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.PromptMode, st.Width, st.Height, st.Level = false, 80, 24, Level4Governance
+	st, _ = Update(st, KeyEvent{Kind: KeyTab})
+	for _, l := range strings.Split(strings.TrimRight(Render(st), "\n"), "\n") {
+		if VisibleWidth(l) > 80 {
+			t.Fatalf("a line is wider than 80: %q", l)
+		}
+	}
+	if out := Render(st); !strings.Contains(out, "TOTAL") {
+		t.Fatalf("the TOTAL column fits:\n%s", out)
+	}
+	s := st.Snapshot
+	fam := s.GovernanceRows[0]
+	fam.Controls = nil
+	for i := 0; i < 30; i++ {
+		fam.Controls = append(fam.Controls, GovernanceControl{ID: "CR-X-" + string(rune('A'+i%26)), Title: "a control", Status: CRGOPartial, Evidence: strings.Repeat("evidence words ", 12)})
+	}
+	s.GovernanceRows = append([]GovernanceFamilyRow{fam}, s.GovernanceRows[1:]...)
+	st.Snapshot = s
+	st.Height = 40
+	st, _ = Update(st, KeyEvent{Kind: KeyEnter})
+	out := Render(st)
+	if n := strings.Count(out, "\n"); n > 40 {
+		t.Fatalf("the family view stays in the window (%d lines):\n%s", n, out)
+	}
+	if !strings.Contains(out, "j/k scroll") || !strings.Contains(out, "lines 1-") {
+		t.Fatalf("a long family says it scrolls:\n%s", out)
+	}
+	for i := 0; i < 200; i++ {
+		st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'j'})
+	}
+	if st.L4Scroll != l4MaxScroll(st) {
+		t.Fatalf("scroll stops at the end: %d vs %d", st.L4Scroll, l4MaxScroll(st))
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'k'})
+	if st.L4Scroll != l4MaxScroll(st)-1 {
+		t.Fatal("k comes back at once")
+	}
+}
+
+// A catalog read without the live matrix never reads as evidence.
+func TestAuditCatalogOnlyIsNotReported(t *testing.T) {
+	s := DemoSnapshot(fixedTime())
+	s.MatrixKnown = false
+	st := NewAppState(s, NewPalette(ColorNone))
+	st.PromptMode, st.Width, st.Level = false, 120, Level4Governance
+	out := Render(st)
+	if !strings.Contains(out, "WHAT'S MISSING   ? not reported") && !strings.Contains(out, "not reported") {
+		t.Fatalf("the missing row says not reported:\n%s", out)
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyTab})
+	if out := Render(st); !strings.Contains(out, "live matrix is not reported") {
+		t.Fatalf("the families say they are the catalog:\n%s", out)
+	}
+}
+
+// A head file with no log is a missing record, not a fresh machine.
+func TestVerifyLocalRecordMissingLog(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CONTROLROD_HOME", home)
+	path := runner.FlightLogPath(home)
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	_ = os.WriteFile(path+".head", []byte("x"), 0o600)
+	if c := VerifyLocalRecord(fixedTime()); c.NoLog || c.Problem == "" {
+		t.Fatalf("a missing log with a head file is a problem: %+v", c)
+	}
+}
+
+// When a box squeezes the room, the "more here" note sits inside the border it cuts.
+func TestSqueezeNoteStaysInsideTheBorder(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.Width, st.Height = 80, 20
+	st, _ = Update(st, KeyEvent{Kind: KeyF1})
+	for _, l := range strings.Split(Render(st), "\n") {
+		if strings.Contains(l, "more here") && (!strings.HasPrefix(l, "│") || !strings.HasSuffix(l, "│") || VisibleWidth(l) != 80) {
+			t.Fatalf("the note is drawn outside the border: %q", l)
+		}
 	}
 }

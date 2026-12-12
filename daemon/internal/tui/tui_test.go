@@ -435,13 +435,15 @@ func TestL4GovernanceMatrixAllNineFamilies36ControlsAndOversightGauge(t *testing
 		t.Fatalf("expected 36 total CRGO controls, got %d", totEvid+totPart+totGap+totProv+totYours)
 	}
 
+	state.L4Controls = false // the plain questions come back with Esc
+	plain = StripANSI(Render(state))
 	for _, want := range []string{
 		"reviews look rushed",
 		"1 override in 28 decisions",
 		"blind checks caught 5 of 24",
 		"median review 2s",
 		"not a quality assurance program",
-		"x write a bundle",
+		"e export",
 		"CAN I CHECK IT?",
 	} {
 		if !strings.Contains(plain, want) {

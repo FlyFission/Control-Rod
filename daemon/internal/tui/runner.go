@@ -42,9 +42,9 @@ type Config struct {
 	Dispatcher func(ctx context.Context, repoPath, text string) (DispatchResult, error)
 	Now        func() time.Time
 	// VerifyRecord checks the flight record on this machine (v on the audit level);
-	// ExportAudit writes an audit bundle and returns its folder (x).
+	// ExportAudit writes an audit bundle and returns what happened (e).
 	VerifyRecord func() AuditCheck
-	ExportAudit  func(ctx context.Context) (string, error)
+	ExportAudit  func(ctx context.Context) AuditExport
 }
 
 // Run executes either a single-shot snapshot (--once or non-TTY file fallback)
@@ -273,9 +273,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	dispatchCh := make(chan dispatchDone, 1)
 	type auditDone struct {
 		check  AuditCheck
-		export bool
-		dir    string
-		err    error
+		export *AuditExport
 	}
 	auditCh := make(chan auditDone, 2)
 	verifyRecord, exportAudit := cfg.VerifyRecord, cfg.ExportAudit
@@ -283,8 +281,8 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		verifyRecord = func() AuditCheck { return VerifyLocalRecord(nowFn()) }
 	}
 	if exportAudit == nil {
-		exportAudit = func(ctx context.Context) (string, error) {
-			return ExportAuditBundle(ctx, cfg.APIURL, cfg.Demo, nowFn())
+		exportAudit = func(ctx context.Context) AuditExport {
+			return ExportAuditBundle(ctx, cfg.APIURL, cfg.Token, cfg.Demo, nowFn())
 		}
 	}
 	sending := 0
@@ -409,8 +407,8 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 		case ActionExportAuditBundle:
 			go func() {
-				dir, err := exportAudit(ctx)
-				auditCh <- auditDone{export: true, dir: dir, err: err}
+				e := exportAudit(ctx)
+				auditCh <- auditDone{export: &e}
 			}()
 		case ActionVerifyChain:
 			go func() { auditCh <- auditDone{check: verifyRecord()} }()
@@ -467,12 +465,16 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				return err
 			}
 		case a := <-auditCh:
-			if a.export {
-				state.Export = AuditExport{Done: true, Dir: a.dir}
-				state.StatusToast = "Audit bundle written"
-				if a.err != nil {
-					state.Export.Err = a.err.Error()
+			if a.export != nil {
+				state.Export = *a.export
+				state.Export.Running, state.Export.Done = false, true
+				switch {
+				case state.Export.Err != "" && state.Export.Dir != "":
+					state.StatusToast = "Audit bundle written, with a warning"
+				case state.Export.Err != "":
 					state.StatusToast = "The audit bundle was not written"
+				default:
+					state.StatusToast = "Audit bundle written"
 				}
 			} else {
 				state.Audit = a.check

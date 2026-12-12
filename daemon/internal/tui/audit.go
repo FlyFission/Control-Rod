@@ -25,6 +25,12 @@ func VerifyLocalRecord(now time.Time) AuditCheck {
 	}
 	path := runner.FlightLogPath(home)
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		// No log at all is a machine with no runs yet; a head file without its log means
+		// a record existed and is gone.
+		if _, herr := os.Lstat(path + ".head"); herr == nil {
+			out.Problem = "the flight record is missing, but its head file shows one existed"
+			return out
+		}
 		out.NoLog = true
 		return out
 	}
@@ -47,31 +53,81 @@ func VerifyLocalRecord(now time.Time) AuditCheck {
 }
 
 // ExportAuditBundle writes an audit bundle with this same program (controlrod audit export)
-// into the Control Rod home, and returns the folder.
-func ExportAuditBundle(ctx context.Context, apiURL string, demo bool, now time.Time) (string, error) {
+// into the Control Rod home. token is the room's sign-in: when it is not the saved CLI
+// token the export cannot read the app's decisions, so it runs offline and says so.
+func ExportAuditBundle(ctx context.Context, apiURL, token string, demo bool, now time.Time) AuditExport {
+	out := AuditExport{Done: true}
 	if demo {
-		return "", errors.New("the demo has no record to export")
+		out.Err = "the demo has no record to export"
+		return out
 	}
 	home, err := runner.Home(os.Getenv)
 	if err != nil {
-		return "", err
+		out.Err = err.Error()
+		return out
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return "", err
+		out.Err = err.Error()
+		return out
+	}
+	ont := findOntology(exe)
+	if ont == "" {
+		out.Err = "Control Rod's governance/ontology.json was not found: set CONTROLROD_ONTOLOGY to its path"
+		return out
 	}
 	dir := filepath.Join(home, "audit-exports", now.UTC().Format("20060102-150405"))
-	args := []string{"audit", "export", "--out", dir}
-	if apiURL != "" {
+	args := []string{"audit", "export", "--out", dir, "--ontology", ont}
+	saved, _ := os.ReadFile(filepath.Join(home, "cli.token"))
+	if t := strings.TrimSpace(token); t != "" && t != strings.TrimSpace(string(saved)) {
+		args = append(args, "--offline")
+		out.Note = "without the app's decisions (this room signed in with another token)"
+	} else if apiURL != "" {
 		args = append(args, "--api", apiURL)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, args...)
-	b, err := cmd.CombinedOutput()
+	b, err := exec.CommandContext(ctx, exe, args...).CombinedOutput()
 	if err != nil {
 		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-		return "", errors.New(TruncatePlain(fallbackText(lines[len(lines)-1], err.Error()), 120))
+		out.Err = TruncatePlain(fallbackText(lines[len(lines)-1], err.Error()), 120)
+		// The bundle can be written and still end with a failure, such as a broken chain:
+		// keep where it is and say what went wrong.
+		if _, serr := os.Stat(filepath.Join(dir, "audit-rollup.json")); serr == nil {
+			out.Dir = dir
+		}
+		return out
 	}
-	return dir, nil
+	out.Dir = dir
+	return out
+}
+
+// findOntology finds Control Rod's governance/ontology.json: CONTROLROD_ONTOLOGY, then the
+// working folder and its parents, then the folders above this program (links resolved).
+func findOntology(exe string) string {
+	if env := strings.TrimSpace(os.Getenv("CONTROLROD_ONTOLOGY")); env != "" {
+		return env
+	}
+	var starts []string
+	if wd, err := os.Getwd(); err == nil {
+		starts = append(starts, wd)
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	starts = append(starts, filepath.Dir(exe))
+	for _, dir := range starts {
+		for {
+			c := filepath.Join(dir, "governance", "ontology.json")
+			if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
+				return c
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	return ""
 }

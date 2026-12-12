@@ -59,6 +59,10 @@ func Render(state AppState) string {
 		if keep < len(bodyLines) {
 			tail := min(3, keep/2)
 			cut := state.Palette.Muted(" … more here: make the window taller")
+			// Inside a box, the note stays inside its border.
+			if next := StripANSI(bodyLines[len(bodyLines)-tail-1+min(1, tail)]); strings.HasPrefix(next, "│") && VisibleWidth(next) > 2 {
+				cut = frameRow("│", state.Palette.Linework, cut, VisibleWidth(next)-2)
+			}
 			bodyLines = append(append(append([]string{}, bodyLines[:keep-tail]...), cut), bodyLines[len(bodyLines)-tail:]...)
 		}
 		frame = strings.Join(append(bodyLines, boxLines...), "\n") + "\n"
@@ -1408,95 +1412,155 @@ func renderL4Governance(state AppState, w int) string {
 		}
 	}
 
-	// Plain questions first.
-	row("CAN I CHECK IT?", auditCheckLine(state.Audit, p))
-	row("THE APP'S RECORD", appRecordLine(snap, p))
-	row("WHAT'S MISSING", auditMissingLine(snap, p))
-	row("HUMAN OVERSIGHT", renderOversightLine(snap, p))
-	row("AUDIT BUNDLE", auditExportLine(state.Export, p))
+	// Plain questions first. The controls take the whole box while they are open, so a
+	// family is never pushed out of an 80 × 24 window; Esc brings the questions back.
+	if !state.L4Controls {
+		row("CAN I CHECK IT?", auditCheckLine(state.Audit, p))
+		row("THE APP'S RECORD", appRecordLine(snap, p))
+		row("WHAT'S MISSING", auditMissingLine(snap, p))
+		row("HUMAN OVERSIGHT", renderOversightLine(snap, p))
+		row("AUDIT BUNDLE", auditExportLine(state.Export, p))
+	} else {
+		row("THE CONTROLS", p.Slate("runtime technical evidence, family by family"))
+	}
 
-	if state.L4Controls {
+	switch {
+	case state.L4Controls && state.L4Family && len(snap.GovernanceRows) > 0:
+		fam := snap.GovernanceRows[clampIndex(state.L4FamilyIndex, len(snap.GovernanceRows))]
 		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-		// CRGO 9-Family 5-State Matrix
-		hdr := fmt.Sprintf("  %-7s %-34s %5s %5s %5s %5s %5s %6s",
-			"FAMILY", "NAME", "EVID", "PART", "GAP", "PROV", "YOURS", "TOTAL")
-		lines = append(lines, frameRow("│", p.Linework, p.Muted(hdr), inner))
-
-		if len(snap.GovernanceRows) == 0 {
-			lines = append(lines, frameRow("│", p.Linework, "  "+p.Dim(GlyphUnknown+" CRGO matrix unavailable"), inner))
-		} else {
-			selIdx := clampIndex(state.L4FamilyIndex, len(snap.GovernanceRows))
-			totEvid, totPart, totGap, totProv, totYours := 0, 0, 0, 0, 0
-			for i, fam := range snap.GovernanceRows {
-				totEvid += fam.EvidencedRuntime
-				totPart += fam.Partial
-				totGap += fam.Gap
-				totProv += fam.InheritedProvider
-				totYours += fam.YoursOrganizational
-
-				cursor := " "
-				if i == selIdx {
-					cursor = ">"
-				}
-				row := fmt.Sprintf("%s %-7s %-34s %5d %5d %5d %5d %5d %6d",
-					cursor,
-					fam.ID,
-					TruncatePlain(fam.Name, 34),
-					fam.EvidencedRuntime,
-					fam.Partial,
-					fam.Gap,
-					fam.InheritedProvider,
-					fam.YoursOrganizational,
-					fam.Total(),
-				)
-				if i == selIdx {
-					row = p.Selected(row)
-				} else {
-					row = p.Slate(row)
-				}
-				lines = append(lines, frameRow("│", p.Linework, row, inner))
+		head := fmt.Sprintf("CONTROLS IN %s (%s)", fam.ID, fam.Name)
+		if !snap.MatrixKnown {
+			head += " · catalog only, not reported live"
+		}
+		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate(TruncatePlain(head, inner-2)), inner))
+		if !state.l4Measure {
+			body := l4FamilyBody(fam, snap, p, inner-2)
+			budget := l4Budget(state, w)
+			start := min(state.L4Scroll, max(0, len(body)-budget))
+			end := min(len(body), start+budget)
+			for _, l := range body[start:end] {
+				lines = append(lines, frameRow("│", p.Linework, " "+l, inner))
 			}
-			totRow := fmt.Sprintf("  %-7s %-34s %5d %5d %5d %5d %5d %6d",
-				"TOTAL", "9 CRGO Families (5-State Taxonomy)",
-				totEvid, totPart, totGap, totProv, totYours,
-				totEvid+totPart+totGap+totProv+totYours,
-			)
-			lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-			lines = append(lines, frameRow("│", p.Linework, p.BoldSlate(totRow), inner))
-
-			// Selected family control breakdown
-			fam := snap.GovernanceRows[selIdx]
-			if len(fam.Controls) > 0 {
-				lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-				lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate(fmt.Sprintf("CONTROLS IN %s (%s)", fam.ID, fam.Name)), inner))
-				for _, ctrl := range fam.Controls {
-					badge := formatCRGOControlBadge(ctrl, snap.Unavailable, p)
-					line := fmt.Sprintf("  %-10s %-32s %-21s %s",
-						p.Slate(ctrl.ID),
-						p.Slate(TruncatePlain(ctrl.Title, 32)),
-						PadRight(badge, 21),
-						p.Muted(TruncatePlain(ctrl.Evidence, max(10, inner-68))),
-					)
-					lines = append(lines, frameRow("│", p.Linework, line, inner))
-				}
+			if len(body) > budget {
+				lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(fmt.Sprintf("lines %d-%d of %d · j/k scroll", start+1, end, len(body))), inner))
 			}
 		}
-
+	case state.L4Controls:
+		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+		nameW := min(36, max(10, inner-48))
+		if !snap.MatrixKnown && len(snap.GovernanceRows) > 0 {
+			lines = append(lines, frameRow("│", p.Linework, "  "+p.Dim(GlyphUnknown+" the live matrix is not reported: these are the catalog's families"), inner))
+		}
+		hdr := fmt.Sprintf("  %-7s %-*s %5s %5s %5s %5s %5s %6s",
+			"FAMILY", nameW, "NAME", "EVID", "PART", "GAP", "PROV", "YOURS", "TOTAL")
+		lines = append(lines, frameRow("│", p.Linework, p.Muted(hdr), inner))
+		if len(snap.GovernanceRows) == 0 {
+			lines = append(lines, frameRow("│", p.Linework, "  "+p.Dim(GlyphUnknown+" CRGO matrix unavailable"), inner))
+			break
+		}
+		selIdx := clampIndex(state.L4FamilyIndex, len(snap.GovernanceRows))
+		totEvid, totPart, totGap, totProv, totYours := 0, 0, 0, 0, 0
+		for i, fam := range snap.GovernanceRows {
+			totEvid += fam.EvidencedRuntime
+			totPart += fam.Partial
+			totGap += fam.Gap
+			totProv += fam.InheritedProvider
+			totYours += fam.YoursOrganizational
+			cursor := " "
+			if i == selIdx {
+				cursor = ">"
+			}
+			r := fmt.Sprintf("%s %-7s %-*s %5d %5d %5d %5d %5d %6d",
+				cursor, fam.ID, nameW, TruncatePlain(fam.Name, nameW),
+				fam.EvidencedRuntime, fam.Partial, fam.Gap, fam.InheritedProvider, fam.YoursOrganizational, fam.Total())
+			if i == selIdx {
+				r = p.Selected(r)
+			} else {
+				r = p.Slate(r)
+			}
+			lines = append(lines, frameRow("│", p.Linework, r, inner))
+		}
+		totRow := fmt.Sprintf("  %-7s %-*s %5d %5d %5d %5d %5d %6d",
+			"TOTAL", nameW, TruncatePlain("9 CRGO Families (5-State Taxonomy)", nameW),
+			totEvid, totPart, totGap, totProv, totYours,
+			totEvid+totPart+totGap+totProv+totYours)
+		lines = append(lines, frameRow("│", p.Linework, p.BoldSlate(totRow), inner))
 	}
 
-	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-	disclaimer := fallbackText(snap.ComplianceDisclaimer, DefaultComplianceDisclaimer)
-	for _, dl := range wrapText(disclaimer, inner-2) {
-		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(dl), inner))
+	if !state.L4Controls && state.L4Export == 0 {
+		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+		disclaimer := fallbackText(snap.ComplianceDisclaimer, DefaultComplianceDisclaimer)
+		for _, dl := range wrapText(disclaimer, inner-2) {
+			lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(dl), inner))
+		}
 	}
-	keys := []string{"v check the flight record", "x write an audit bundle", "c controls", "Esc back"}
-	if state.L4Controls {
-		keys = []string{"↑↓ pick a family", "Esc close controls", "v check", "x write a bundle"}
+	keys := []string{"v check the flight record", "e export", "Tab controls", "Esc back"}
+	switch {
+	case state.L4Family:
+		keys = []string{"j/k scroll", "Esc back to families", "v check", "e export"}
+	case state.L4Controls:
+		keys = []string{"j/k pick a family", "Enter its controls", "Esc close", "e export"}
+	}
+	if state.L4Export > 0 {
+		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
+		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldSlate("EXPORT"), inner))
+		for i, c := range []string{
+			"An audit bundle from this machine (controlrod audit export)",
+			"A signed window bundle in the app (opens the app's record)",
+		} {
+			mark, style := "  ", p.Slate
+			if state.L4Export == i+1 {
+				mark, style = "> ", p.Selected
+			}
+			lines = append(lines, frameRow("│", p.Linework, " "+style(mark+TruncatePlain(c, inner-4)), inner))
+		}
+		keys = []string{"↑↓ choose", "Enter do it", "Esc cancel"}
 	}
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
 	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(fitKeys(keys, inner-2, "? more")), inner))
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
 	return strings.Join(lines, "\n")
+}
+
+// l4FamilyBody is one family's controls, each with its evidence wrapped below it.
+func l4FamilyBody(fam GovernanceFamilyRow, snap PlantSnapshot, p Palette, width int) []string {
+	if len(fam.Controls) == 0 {
+		return []string{p.Dim(GlyphUnknown + " no controls listed for this family")}
+	}
+	var out []string
+	for _, ctrl := range fam.Controls {
+		badge := formatCRGOControlBadge(ctrl, snap.Unavailable || !snap.MatrixKnown, p)
+		head := PadRight(p.Slate(ctrl.ID), 11) + PadRight(badge, 22) + p.Slate(ctrl.Title)
+		out = append(out, clipStyled(head, width))
+		if ev := strings.TrimSpace(ctrl.Evidence); ev != "" {
+			for _, l := range wrapText(ev, width-4) {
+				out = append(out, "    "+p.Muted(l))
+			}
+		}
+	}
+	return out
+}
+
+// l4Budget is how many lines of a family's controls fit in the window.
+func l4Budget(state AppState, w int) int {
+	if state.Height <= 0 {
+		return 12
+	}
+	m := state
+	m.l4Measure = true
+	body, box := renderFrameParts(m)
+	n := strings.Count(joinFrame(body, box), "\n")
+	return max(3, state.Height-n-1) // one line for "lines a-b of n"
+}
+
+func l4MaxScroll(state AppState) int {
+	rows := state.Snapshot.GovernanceRows
+	if len(rows) == 0 {
+		return 0
+	}
+	w := min(max(state.Width, minRenderWidth), maxRenderWidth)
+	fam := rows[clampIndex(state.L4FamilyIndex, len(rows))]
+	return max(0, len(l4FamilyBody(fam, state.Snapshot, NewPalette(ColorNone), w-4))-l4Budget(state, w))
 }
 
 // auditCheckLine answers "can I check this?" from the last check of the flight record here.
@@ -1533,7 +1597,7 @@ func appRecordLine(snap PlantSnapshot, p Palette) string {
 
 // auditMissingLine says what the evidence does not cover yet, by family.
 func auditMissingLine(snap PlantSnapshot, p Palette) string {
-	if snap.Unavailable || len(snap.GovernanceRows) == 0 {
+	if snap.Unavailable || len(snap.GovernanceRows) == 0 || !snap.MatrixKnown {
 		return p.Dim(GlyphUnknown + " not reported")
 	}
 	var gaps, yours, partial []string
@@ -1565,7 +1629,7 @@ func auditMissingLine(snap PlantSnapshot, p Palette) string {
 	if nPart > 0 {
 		parts = append(parts, fmt.Sprintf("%d partly evidenced (%s)", nPart, strings.Join(partial, ", ")))
 	}
-	return p.Slate(strings.Join(parts, " · ") + " · c lists them")
+	return p.Slate(strings.Join(parts, " · ") + " · Tab lists them")
 }
 
 // auditExportLine is the last audit bundle written.
@@ -1573,12 +1637,16 @@ func auditExportLine(e AuditExport, p Palette) string {
 	switch {
 	case e.Running:
 		return p.Dim(GlyphUnknown + " writing…")
+	case e.Err != "" && e.Dir != "":
+		return p.Amber(GlyphNeedsYou + " written to " + e.Dir + ", with a warning: " + e.Err)
 	case e.Err != "":
 		return p.BoldRed(GlyphTrip + " not written: " + e.Err)
+	case e.Done && e.Note != "":
+		return p.Cyan(GlyphEvidenced + " written to " + e.Dir + " · " + e.Note)
 	case e.Done:
 		return p.Cyan(GlyphEvidenced + " written to " + e.Dir)
 	}
-	return p.Slate("x writes one you can check away from this machine")
+	return p.Slate("e writes one you can check away from this machine")
 }
 
 func formatCRGOControlBadge(ctrl GovernanceControl, unavailable bool, p Palette) string {
@@ -1924,10 +1992,10 @@ func helpKeys(state AppState) [][2]string {
 	if state.Level == Level4Governance {
 		return [][2]string{
 			{"v", "check the flight record on this machine now"},
-			{"x", "write an audit bundle you can check away from this machine"},
-			{"c or Tab", "the control families and their evidence"},
-			{"↑↓", "pick a family (with controls open)"},
-			{"Esc", "close controls, then back to the work list"},
+			{"e", "export: a bundle from this machine, or the app's signed bundle"},
+			{"Tab", "the control families"},
+			{"j/k", "pick a family; Enter opens its controls and evidence"},
+			{"Esc", "one step back, then to the work list"},
 			{"S or F2", "SCRAM confirmation (starts on Cancel)"},
 		}
 	}

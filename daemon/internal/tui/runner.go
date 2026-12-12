@@ -16,9 +16,12 @@ const DefaultRefreshInterval = 10 * time.Second
 
 // Config configures a Control Room TUI session.
 type Config struct {
-	APIURL          string
-	Token           string
-	Demo            bool
+	APIURL string
+	Token  string
+	Demo   bool
+	// HistoryPath is where sent tasks are kept for Ctrl+R; empty means
+	// CONTROLROD_HOME/task-history (none in demo mode).
+	HistoryPath     string
 	Once            bool
 	InitialLevel    ViewLevel
 	NoColor         bool
@@ -59,10 +62,8 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	if width <= 0 {
 		width = 120
 	}
+	// Height 0 draws every line (a one-shot print); an interactive room fits its window.
 	height := cfg.Height
-	if height <= 0 {
-		height = 36
-	}
 	refresh := cfg.RefreshInterval
 	if refresh <= 0 {
 		refresh = DefaultRefreshInterval
@@ -135,6 +136,12 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		state.PromptRepoName = repoName(cfg.DefaultRepo)
 	}
 	state.QuitLabel = cfg.QuitLabel
+	state.PromptMode = state.Level == Level2Fleet // the room opens ready to type a task
+	histPath := cfg.HistoryPath
+	if histPath == "" && !cfg.Demo && interactive {
+		histPath = defaultHistoryPath()
+	}
+	state.History = loadHistory(histPath)
 	state.Now = nowFn()
 
 	// Graceful non-TTY snapshot mode: --once, nil input, or a non-TTY *os.File stdin (e.g. pipe / CI).
@@ -177,10 +184,18 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 
 	// The terminal's own width when none was asked for, followed as the window is resized.
 	fitWidth := func() {
-		if cfg.Width <= 0 && outTTY {
-			if cols, _, ok := terminalSize(outFile); ok && cols >= 60 {
-				state.Width = cols
-			}
+		if !outTTY {
+			return
+		}
+		cols, rows, ok := terminalSize(outFile)
+		if !ok {
+			return
+		}
+		if cfg.Width <= 0 && cols > 0 {
+			state.Width = cols
+		}
+		if cfg.Height <= 0 && rows > 0 {
+			state.Height = rows
 		}
 	}
 	fitWidth()
@@ -199,7 +214,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	}
 
 	// Raw bytes from the keyboard: parsed into keys for the control room, or passed through
-	// untouched to the shell while one is open ([s]).
+	// untouched to the shell while one is open (/shell).
 	var rawCh <-chan []byte = cfg.Keys
 	if rawCh == nil {
 		ch := make(chan []byte, 64)
@@ -301,7 +316,6 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			startFetch()
 			state.StatusToast = "Refreshing…"
 		case ActionDispatchPrompt:
-			state.StatusToast = "Sending the task…"
 			sending++
 			go func(repo, text string) {
 				res, err := dispatcher(ctx, repo, text)
@@ -431,19 +445,9 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 		case d := <-dispatchCh:
 			sending--
-			if d.err != nil {
-				// Never lose what was typed: it goes back in the prompt unless a new draft is there.
-				if strings.TrimSpace(state.PromptBuffer) == "" {
-					state.PromptBuffer = d.text
-					state.PromptCursor = len([]rune(d.text))
-					state.StatusToast = "The task could not be sent (" + d.err.Error() + "). Your text is back in the prompt: press / then Enter to try again"
-				} else {
-					// Kept, not just shown: it returns to the prompt after the draft there is sent.
-					state.Unsent = append(state.Unsent, d.text)
-					state.StatusToast = "The task could not be sent (" + d.err.Error() + "). It comes back to the prompt after this draft"
-				}
-			} else {
-				state.StatusToast = fmt.Sprintf("Started %s (project %s)", d.res.CardID, d.res.ProjectID)
+			state = ApplyDispatch(state, d.text, d.res, d.err)
+			if d.err == nil {
+				saveHistory(histPath, state.History)
 				startFetch()
 			}
 			if err := draw(state); err != nil {

@@ -631,23 +631,10 @@ func renderL2Fleet(state AppState, w int) string {
 	} else if len(sorted) == 0 {
 		lines = append(lines, frameRow("│", p.Linework, "  "+p.Muted("No active work packages. Press [/] to dispatch a task."), inner))
 	} else {
-		// Law 3 exception folding above ExceptThreshold (40).
-		folding := len(sorted) > ExceptThreshold && !state.ShowAllHealthy
-		var visible []FleetItem
-		foldedHealthy := 0
-		for _, item := range sorted {
-			if folding && item.IsHealthyWorking() {
-				foldedHealthy++
-				continue
-			}
-			visible = append(visible, item)
-		}
-
-		selIdx := clampIndex(state.SelectedIndex, len(sorted))
-		selectedID := ""
-		if len(sorted) > 0 {
-			selectedID = sorted[selIdx].ID
-		}
+		// Law 3 exception folding above ExceptThreshold (40), in the stable row order.
+		visible, foldedHealthy := state.VisibleRows()
+		selected, _ := state.SelectedFleetItem()
+		selectedID := selected.ID
 
 		for _, item := range visible {
 			isSel := item.ID == selectedID
@@ -774,7 +761,11 @@ func renderL3Decision(state AppState, w int) string {
 	p := state.Palette
 	inner := w - 2
 
-	item, ok := state.SelectedFleetItem()
+	// The review shows the work as it was when opened; refreshes never swap it.
+	item, ok := state.Review.Item, state.Review.Pinned()
+	if !ok {
+		item, ok = state.SelectedFleetItem()
+	}
 	if !ok {
 		return strings.Join([]string{
 			buildTopBorder("┌", "┐", "─", "[ L3 · 30-SECOND DECISION INSTRUMENT ]", "[Esc] Back to L2", w, p.Linework, p.BoldSlate),
@@ -793,6 +784,14 @@ func renderL3Decision(state AppState, w int) string {
 
 	lines := []string{
 		buildTopBorder("┌", "┐", "─", topLeft, topRight, w, p.Linework, p.BoldSlate),
+	}
+	switch state.Review.Condition {
+	case "changed":
+		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldAmber(GlyphNeedsYou+" This work changed since you opened it. Deciding is held: press u to reload the review."), inner))
+	case "gone":
+		lines = append(lines, frameRow("│", p.Linework, " "+p.BoldAmber(GlyphNeedsYou+" This work left the list since you opened it. Deciding is held; Esc goes back."), inner))
+	case "not live":
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Dim(GlyphUnknown+" Readings are not live: this is the work as you opened it."), inner))
 	}
 
 	// Custody & Audit Manifest Header

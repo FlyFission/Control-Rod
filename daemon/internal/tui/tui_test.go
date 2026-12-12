@@ -227,18 +227,18 @@ func TestUpdateKeyboardNavigationAndModals(t *testing.T) {
 	state.PromptRepo = "/workspace/acme/payments-api"
 
 	// Initial level is L2, selected index 0 (WP-0142, oldest NeedsYou).
-	if state.Level != Level2Fleet || state.SelectedIndex != 0 {
-		t.Fatalf("unexpected initial state: level=%v idx=%d", state.Level, state.SelectedIndex)
+	if state.Level != Level2Fleet || selPos(state) != 0 {
+		t.Fatalf("unexpected initial state: level=%v idx=%d", state.Level, selPos(state))
 	}
 
 	// Move down with 'j', up with 'k'.
 	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: 'j'})
-	if state.SelectedIndex != 1 {
-		t.Fatalf("after j: got idx=%d, want 1", state.SelectedIndex)
+	if selPos(state) != 1 {
+		t.Fatalf("after j: got idx=%d, want 1", selPos(state))
 	}
 	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: 'k'})
-	if state.SelectedIndex != 0 {
-		t.Fatalf("after k: got idx=%d, want 0", state.SelectedIndex)
+	if selPos(state) != 0 {
+		t.Fatalf("after k: got idx=%d, want 0", selPos(state))
 	}
 
 	// Level switching 1-4.
@@ -362,7 +362,8 @@ func TestL3DecisionInstrumentRendersCustodyFirewallBlindVerdictAndDiff(t *testin
 	}
 
 	// Item 1: WP-0148 (FirewallHeld == true, compact 80-col stacked layout)
-	state.SelectedIndex = 1
+	state.SelectedID = state.Rows()[1].ID
+	state.Review = PinnedReview{}
 	state.Width = 80
 	out1 := StripANSI(Render(state))
 	for _, want := range []string{
@@ -1101,5 +1102,164 @@ func TestReaderPollsOnItsOwnClock(t *testing.T) {
 	}
 	if calls.Load() < 5 {
 		t.Fatalf("expected the reader to keep polling, got %d reads", calls.Load())
+	}
+}
+
+func selPos(s AppState) int {
+	for i, it := range s.Rows() {
+		if it.ID == s.SelectedID {
+			return i
+		}
+	}
+	return -1
+}
+
+func fleetOf(items ...FleetItem) PlantSnapshot {
+	return PlantSnapshot{SiteName: "t", AsOf: fixedTime(), Fleet: items,
+		Annunciator: Annunciator{Scram: AnnunciatorTile{Known: true}}}
+}
+
+func ids(rows []FleetItem) string {
+	var out []string
+	for _, r := range rows {
+		out = append(out, r.ID)
+	}
+	return strings.Join(out, ",")
+}
+
+// Refreshes never move the person: rows keep their order, newcomers (even ones needing
+// the person) go at the bottom, and the cursor stays on the same work.
+func TestRowsKeepTheirPlaceAcrossRefreshes(t *testing.T) {
+	a := FleetItem{ID: "A", State: "working", Age: time.Minute}
+	b := FleetItem{ID: "B", State: "working", Age: 2 * time.Minute}
+	c := FleetItem{ID: "C", State: "working", Age: 3 * time.Minute}
+	st := NewAppState(fleetOf(a, b, c), NewPalette(ColorNone))
+	first := ids(st.Rows())
+	st = moveSelection(st, 1)
+	sel := st.SelectedID
+
+	// B now needs the person and a new D (also needing them) arrives; the API returns them shuffled.
+	b2 := b
+	b2.NeedsYou = true
+	d := FleetItem{ID: "D", NeedsYou: true, Age: time.Second}
+	st = ApplySnapshot(st, fleetOf(d, c, b2, a))
+	if got := ids(st.Rows()); got != first+",D" {
+		t.Fatalf("rows moved: got %s, want %s,D", got, first)
+	}
+	if st.SelectedID != sel {
+		t.Fatalf("cursor moved from %s to %s", sel, st.SelectedID)
+	}
+
+	// The selected work leaves: the cursor lands on the row now in its place, and says so.
+	rows := st.Rows()
+	var rest []FleetItem
+	for _, r := range rows {
+		if r.ID != sel {
+			rest = append(rest, r)
+		}
+	}
+	st = ApplySnapshot(st, fleetOf(rest...))
+	if st.SelectedID == sel || st.SelectedID == "" || !strings.Contains(st.StatusToast, "left the list") {
+		t.Fatalf("selection after removal: %q toast %q", st.SelectedID, st.StatusToast)
+	}
+
+	// ] jumps to the next work needing the person.
+	st.SelectedID = st.Rows()[0].ID
+	st = jumpNeedsYou(st, 1)
+	if it, _ := st.SelectedFleetItem(); !it.NeedsYou {
+		t.Fatalf("] should land on work needing you, got %s", it.ID)
+	}
+}
+
+// Folding healthy rows above the threshold never hides the selected one.
+func TestFoldingNeverHidesTheSelection(t *testing.T) {
+	var items []FleetItem
+	for i := 0; i < ExceptThreshold+5; i++ {
+		items = append(items, FleetItem{ID: fmt.Sprintf("W-%02d", i), State: "working", AuditStatus: "PASSING", Age: time.Minute})
+	}
+	items = append(items, FleetItem{ID: "N-1", NeedsYou: true})
+	st := NewAppState(fleetOf(items...), NewPalette(ColorNone))
+	st.SelectedID = "W-07"
+	rows, folded := st.VisibleRows()
+	if folded == 0 {
+		t.Fatal("expected folding above the threshold")
+	}
+	found := false
+	for _, r := range rows {
+		found = found || r.ID == "W-07"
+	}
+	if !found {
+		t.Fatal("the selected row was folded away")
+	}
+	st.Width = 120
+	if out := StripANSI(Render(st)); !strings.Contains(out, ">") {
+		t.Fatalf("the cursor should be drawn:\n%s", out)
+	}
+}
+
+// An open review stays as it was opened; if the work changes or leaves, deciding is held
+// until the person reloads, and reloading restarts the review time.
+func TestReviewStaysPinned(t *testing.T) {
+	w := FleetItem{ID: "P", NeedsYou: true, Summary: "Old title", RevisionDigest: "sha256:aaa", EvidenceDigest: "sha256:e1"}
+	st := NewAppState(fleetOf(w), NewPalette(ColorNone))
+	st.Now = fixedTime()
+	st, _ = Update(st, KeyEvent{Kind: KeyEnter})
+	if st.Level != Level3Decision || !st.Review.Pinned() {
+		t.Fatal("Enter should open a pinned review")
+	}
+
+	// Same version, new title: the review keeps what was opened.
+	w2 := w
+	w2.Summary = "New title"
+	st = ApplySnapshot(st, fleetOf(w2))
+	if st.Review.Item.Summary != "Old title" || st.Review.Condition != "" {
+		t.Fatalf("review content swapped: %+v", st.Review)
+	}
+
+	// A new revision: deciding is held.
+	w3 := w2
+	w3.RevisionDigest = "sha256:bbb"
+	st = ApplySnapshot(st, fleetOf(w3))
+	if st.Review.Condition != "changed" {
+		t.Fatalf("want changed, got %q", st.Review.Condition)
+	}
+	st.Width = 120
+	if out := StripANSI(Render(st)); !strings.Contains(out, "changed since you opened it") {
+		t.Fatalf("L3 should say the work changed:\n%s", out)
+	}
+	if _, act := Update(st, KeyEvent{Kind: KeyRune, Rune: 'a'}); act.Kind != ActionNone {
+		t.Fatal("accept must be held on a changed review")
+	}
+	// Going back to the same version does not silently un-hold it.
+	st = ApplySnapshot(st, fleetOf(w2))
+	if !st.Review.Blocked() {
+		t.Fatal("a changed review stays held until reloaded")
+	}
+
+	// Reload pins the live version and restarts the review time.
+	st.Now = fixedTime().Add(time.Minute)
+	st = ApplySnapshot(st, fleetOf(w3))
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'u'})
+	if st.Review.Blocked() || st.Review.Item.RevisionDigest != "sha256:bbb" || !st.ReviewOpenedAt.Equal(st.Now) {
+		t.Fatalf("reload should pin the new version and restart the clock: %+v", st.Review)
+	}
+	if _, act := Update(st, KeyEvent{Kind: KeyRune, Rune: 'a'}); act.Kind != ActionDecisionApprove {
+		t.Fatal("after reload, accept hands off as before")
+	}
+
+	// The work leaves the list: held, and said so.
+	st = ApplySnapshot(st, fleetOf())
+	if st.Review.Condition != "gone" {
+		t.Fatalf("want gone, got %q", st.Review.Condition)
+	}
+
+	// Unknown digests stay unknown: never read as changed.
+	u := FleetItem{ID: "U", NeedsYou: true}
+	st2 := NewAppState(fleetOf(u), NewPalette(ColorNone))
+	st2, _ = Update(st2, KeyEvent{Kind: KeyEnter})
+	u.RevisionDigest = "sha256:new"
+	st2 = ApplySnapshot(st2, fleetOf(u))
+	if st2.Review.Condition == "changed" {
+		t.Fatal("a digest that was unknown when opened cannot prove a change")
 	}
 }

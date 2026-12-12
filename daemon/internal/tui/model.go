@@ -318,7 +318,9 @@ type Action struct {
 type AppState struct {
 	Snapshot       PlantSnapshot
 	Level          ViewLevel
-	SelectedIndex  int
+	SelectedID     string   // the work the cursor is on, by package ID (never a row number)
+	Order          []string // the order rows were first shown in; newcomers are appended
+	Review         PinnedReview
 	L4FamilyIndex  int
 	L3FocusDiff    bool
 	ShowAllHealthy bool
@@ -343,14 +345,201 @@ func NewAppState(snap PlantSnapshot, pal Palette) AppState {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	return AppState{
-		Snapshot: snap,
-		Level:    Level2Fleet,
-		Width:    120,
-		Height:   36,
-		Palette:  pal,
-		Now:      now,
+	state := AppState{
+		Level:   Level2Fleet,
+		Width:   120,
+		Height:  36,
+		Palette: pal,
+		Now:     now,
 	}
+	return ApplySnapshot(state, snap)
+}
+
+// PinnedReview is the L3 review as it was when opened: refreshes never swap its content.
+// Condition says why deciding on it is held: "changed" (a new revision or evidence),
+// "gone" (the work left the list) or "not live" (readings stopped being fresh).
+type PinnedReview struct {
+	Item      FleetItem
+	OpenedAt  time.Time
+	Condition string
+}
+
+// Pinned reports whether a review is open.
+func (r PinnedReview) Pinned() bool { return r.Item.ID != "" }
+
+// Blocked reports whether deciding is held until the review is reloaded.
+func (r PinnedReview) Blocked() bool { return r.Condition == "changed" || r.Condition == "gone" }
+
+// ApplySnapshot takes a new reading without moving the person: rows keep their order,
+// the cursor stays on the same work, and an open review stays pinned (marked if the work
+// changed, left, or the reading is no longer live).
+func ApplySnapshot(state AppState, snap PlantSnapshot) AppState {
+	oldRows := state.Rows()
+	oldPos := -1
+	for i, it := range oldRows {
+		if it.ID == state.SelectedID {
+			oldPos = i
+		}
+	}
+	state.Snapshot = snap
+	present := make(map[string]bool, len(snap.Fleet))
+	for _, it := range snap.Fleet {
+		present[it.ID] = true
+	}
+	order := make([]string, 0, len(snap.Fleet))
+	seen := make(map[string]bool, len(snap.Fleet))
+	for _, id := range state.Order {
+		if present[id] && !seen[id] {
+			order = append(order, id)
+			seen[id] = true
+		}
+	}
+	// New work goes at the bottom; on the first reading that is attention-first order.
+	for _, it := range SortedFleet(snap.Fleet) {
+		if !seen[it.ID] {
+			order = append(order, it.ID)
+			seen[it.ID] = true
+		}
+	}
+	state.Order = order
+
+	if state.SelectedID != "" && !present[state.SelectedID] && !snap.Unavailable {
+		rows := state.Rows()
+		state.SelectedID = ""
+		if len(rows) > 0 {
+			state.SelectedID = rows[clampIndex(oldPos, len(rows))].ID
+		}
+		if oldPos >= 0 {
+			state.StatusToast = "The work you were on left the list"
+		}
+	}
+	if state.SelectedID == "" && len(order) > 0 {
+		state.SelectedID = order[0]
+	}
+
+	if state.Review.Pinned() {
+		live, ok := findItem(snap.Fleet, state.Review.Item.ID)
+		switch {
+		case state.Review.Blocked():
+			// Stays held until the person reloads it.
+		case snap.Unavailable || snap.Stale:
+			state.Review.Condition = "not live"
+		case !ok:
+			state.Review.Condition = "gone"
+		case changedBinding(state.Review.Item.RevisionDigest, live.RevisionDigest) ||
+			changedBinding(state.Review.Item.EvidenceDigest, live.EvidenceDigest):
+			state.Review.Condition = "changed"
+		default:
+			state.Review.Condition = ""
+		}
+	}
+	return state
+}
+
+// changedBinding: a digest that was known and now reads differently (unknown stays unknown).
+func changedBinding(pinned, live string) bool {
+	return pinned != "" && live != pinned
+}
+
+func findItem(items []FleetItem, id string) (FleetItem, bool) {
+	for _, it := range items {
+		if it.ID == id {
+			return it, true
+		}
+	}
+	return FleetItem{}, false
+}
+
+// Rows is the work list in its stable order.
+func (s AppState) Rows() []FleetItem {
+	byID := make(map[string]FleetItem, len(s.Snapshot.Fleet))
+	for _, it := range s.Snapshot.Fleet {
+		byID[it.ID] = it
+	}
+	out := make([]FleetItem, 0, len(byID))
+	for _, id := range s.Order {
+		if it, ok := byID[id]; ok {
+			out = append(out, it)
+			delete(byID, id)
+		}
+	}
+	for _, it := range SortedFleet(s.Snapshot.Fleet) {
+		if _, ok := byID[it.ID]; ok {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// VisibleRows is what L1/L2 draw and what the cursor moves over: above the exception
+// threshold healthy running rows fold away (Law 3), but never the selected one.
+func (s AppState) VisibleRows() (rows []FleetItem, folded int) {
+	all := s.Rows()
+	folding := len(all) > ExceptThreshold && !s.ShowAllHealthy
+	for _, it := range all {
+		if folding && it.IsHealthyWorking() && it.ID != s.SelectedID {
+			folded++
+			continue
+		}
+		rows = append(rows, it)
+	}
+	return rows, folded
+}
+
+// openReview pins the selected work for L3.
+func openReview(state AppState) (AppState, bool) {
+	item, ok := state.SelectedFleetItem()
+	if !ok {
+		return state, false
+	}
+	state.Review = PinnedReview{Item: item, OpenedAt: state.Now}
+	state.ReviewOpenedAt = state.Now
+	state.Level = Level3Decision
+	state.TraceModal = false
+	return state, true
+}
+
+// moveSelection moves the cursor by delta over the visible rows.
+func moveSelection(state AppState, delta int) AppState {
+	rows, _ := state.VisibleRows()
+	if len(rows) == 0 {
+		return state
+	}
+	pos := 0
+	for i, it := range rows {
+		if it.ID == state.SelectedID {
+			pos = i
+		}
+	}
+	state.SelectedID = rows[clampIndex(pos+delta, len(rows))].ID
+	return state
+}
+
+// jumpNeedsYou moves to the next (dir=1) or previous (dir=-1) work needing the person.
+func jumpNeedsYou(state AppState, dir int) AppState {
+	rows, _ := state.VisibleRows()
+	pos := -1
+	for i, it := range rows {
+		if it.ID == state.SelectedID {
+			pos = i
+		}
+	}
+	for step := 1; step <= len(rows); step++ {
+		i := pos + dir*step
+		if i < 0 || i >= len(rows) {
+			break
+		}
+		if rows[i].NeedsYou {
+			state.SelectedID = rows[i].ID
+			return state
+		}
+	}
+	if dir > 0 {
+		state.StatusToast = "Nothing below needs you"
+	} else {
+		state.StatusToast = "Nothing above needs you"
+	}
+	return state
 }
 
 // SortedFleet returns a deterministic copy of items sorted attention-first:
@@ -390,14 +579,18 @@ func fleetPriority(item FleetItem) int {
 	return 4
 }
 
-// SelectedFleetItem returns the currently selected FleetItem in attention-sorted order.
+// SelectedFleetItem returns the work the cursor is on (the first row when none is chosen).
 func (s AppState) SelectedFleetItem() (FleetItem, bool) {
-	sorted := SortedFleet(s.Snapshot.Fleet)
-	if len(sorted) == 0 {
+	rows := s.Rows()
+	if len(rows) == 0 {
 		return FleetItem{}, false
 	}
-	idx := clampIndex(s.SelectedIndex, len(sorted))
-	return sorted[idx], true
+	for _, it := range rows {
+		if it.ID == s.SelectedID {
+			return it, true
+		}
+	}
+	return rows[0], true
 }
 
 func clampIndex(idx, n int) int {
@@ -495,10 +688,8 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 			state.TraceModal = false
 			return state, Action{Kind: ActionNone}
 		case '3':
-			if _, ok := state.SelectedFleetItem(); ok {
-				state.Level = Level3Decision
-				state.TraceModal = false
-				state.ReviewOpenedAt = state.Now
+			if st, ok := openReview(state); ok {
+				state = st
 			} else {
 				state.StatusToast = "No fleet item selected for L3 Decision Instrument"
 			}
@@ -531,23 +722,18 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 }
 
 func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
-	sorted := SortedFleet(state.Snapshot.Fleet)
-	n := len(sorted)
 	switch {
 	case key.Kind == KeyDown || (key.Kind == KeyRune && key.Rune == 'j'):
-		if n > 0 {
-			state.SelectedIndex = clampIndex(state.SelectedIndex+1, n)
-		}
+		state = moveSelection(state, 1)
 	case key.Kind == KeyUp || (key.Kind == KeyRune && key.Rune == 'k'):
-		if n > 0 {
-			state.SelectedIndex = clampIndex(state.SelectedIndex-1, n)
-		}
+		state = moveSelection(state, -1)
+	case key.Kind == KeyRune && key.Rune == ']':
+		state = jumpNeedsYou(state, 1)
+	case key.Kind == KeyRune && key.Rune == '[':
+		state = jumpNeedsYou(state, -1)
 	case key.Kind == KeyEnter:
-		if n > 0 {
-			state.SelectedIndex = clampIndex(state.SelectedIndex, n)
-			state.Level = Level3Decision
-			state.TraceModal = false
-			state.ReviewOpenedAt = state.Now
+		if st, ok := openReview(state); ok {
+			state = st
 		} else {
 			state.StatusToast = "No work packages in fleet"
 		}
@@ -571,10 +757,10 @@ func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
 			state.StatusToast = "Exception folding active (>40 items)"
 		}
 	case key.Kind == KeyRune && key.Rune == 'w':
-		// Jump to first NeedsYou item.
-		for i, item := range sorted {
+		// Jump to the first work needing the person.
+		for _, item := range state.Rows() {
 			if item.NeedsYou {
-				state.SelectedIndex = i
+				state.SelectedID = item.ID
 				state.Level = Level2Fleet
 				state.StatusToast = fmt.Sprintf("Focused Needs-You item %s", item.ID)
 				break
@@ -585,7 +771,17 @@ func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
 }
 
 func updateDecisionLevel(state AppState, key KeyEvent) (AppState, Action) {
-	item, ok := state.SelectedFleetItem()
+	if !state.Review.Pinned() {
+		if st, ok := openReview(state); ok {
+			state = st
+		}
+	}
+	item, ok := state.Review.Item, state.Review.Pinned()
+	if key.Kind == KeyRune && (key.Rune == 'a' || key.Rune == 'r') && state.Review.Blocked() {
+		state.StatusToast = "This work " + map[string]string{"changed": "changed", "gone": "left the list"}[state.Review.Condition] +
+			" since you opened it. Press u to reload the review before deciding"
+		return state, Action{Kind: ActionNone}
+	}
 	switch {
 	case key.Kind == KeyEsc:
 		if state.TraceModal {
@@ -593,6 +789,17 @@ func updateDecisionLevel(state AppState, key KeyEvent) (AppState, Action) {
 			return state, Action{Kind: ActionNone}
 		}
 		state.Level = Level2Fleet
+		state.Review = PinnedReview{}
+		return state, Action{Kind: ActionNone}
+	case key.Kind == KeyRune && key.Rune == 'u':
+		live, found := findItem(state.Snapshot.Fleet, state.Review.Item.ID)
+		if !found {
+			state.StatusToast = "This work is no longer in the list; press Esc to go back"
+			return state, Action{Kind: ActionNone}
+		}
+		state.Review = PinnedReview{Item: live, OpenedAt: state.Now}
+		state.ReviewOpenedAt = state.Now
+		state.StatusToast = "Review reloaded"
 		return state, Action{Kind: ActionNone}
 	case key.Kind == KeyTab:
 		state.L3FocusDiff = !state.L3FocusDiff

@@ -234,7 +234,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		}
 	}
 	receive := func(s PlantSnapshot) {
-		state.Snapshot = KeepLastGood(state.Snapshot, s)
+		state = ApplySnapshot(state, KeepLastGood(state.Snapshot, s))
 		state.Now = nowFn()
 	}
 	// Sending a task runs off the loop too; its result comes back on dispatchCh.
@@ -367,7 +367,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 		case <-ticker.C:
 			state.Now = nowFn()
-			state.Snapshot = MarkStale(state.Snapshot, state.Now, refresh)
+			state = ApplySnapshot(state, MarkStale(state.Snapshot, state.Now, refresh))
 			if err := draw(state); err != nil {
 				return err
 			}

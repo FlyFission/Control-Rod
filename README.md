@@ -173,7 +173,7 @@ The outside checker in Stechly et al. is an exact program verifier. To measure o
 
 ## Install from source
 
-You need [Node 22.12+](https://nodejs.org), [pnpm](https://pnpm.io/installation), [Go](https://go.dev/dl/) and Python 3 (or [mise](https://mise.jdx.dev), which fetches them all), a non-root user account, and at least one agent signed in. On Linux, agent runs also use bubblewrap and socat.
+You need [Node 22](https://nodejs.org) at the version in `package.json` (`controlrod doctor` names it), [pnpm](https://pnpm.io/installation), [Go](https://go.dev/dl/) and Python 3 (or [mise](https://mise.jdx.dev), which fetches them all), a non-root user account, and at least one agent signed in. On Linux, agent runs also use bubblewrap and socat.
 
 ```sh
 git clone https://github.com/FlyFission/Control-Rod.git

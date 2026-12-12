@@ -17,7 +17,8 @@ function fake({ os = "linux", uid = 1000, env = {}, path = {}, bwrapWorks = true
     platform: () => os,
     getuid: () => uid,
     env,
-    node: "22.12.0",
+    node: "22.24.0",
+    nodeFloor: "22.23.4",
     pnpm: { cmd: "pnpm" },
     which: (cmd) => (cmd in path ? `/usr/bin/${cmd}` : null),
     version: (cmd) => (cmd in path ? path[cmd] : null),
@@ -30,7 +31,7 @@ function fake({ os = "linux", uid = 1000, env = {}, path = {}, bwrapWorks = true
   };
 }
 
-const tools = { node: "v22.12.0", pnpm: "10.0.0", go: "go1.24", python3: "Python 3.13" };
+const tools = { node: "v22.24.0", pnpm: "10.0.0", go: "go1.24", python3: "Python 3.13" };
 const linuxReady = { ...tools, bwrap: "0.9", socat: "1.8", claude: "2.1.0" };
 
 test("as root, doctor says so in one row and still checks the rest (CLI-7)", () => {
@@ -133,7 +134,7 @@ test("doctor reports the pnpm update runs, not the pnpm of the folder it is run 
   process.chdir(elsewhere);
 
   const pnpm = checkoutPnpm(checkout, process.env);
-  const d = machine(process.env, pnpm);
+  const d = machine(process.env, pnpm, "22.23.4");
   assert.equal(d.version("pnpm"), "9.15.0", "the old lookup: pnpm --version in the folder doctor was run from");
   // What update's install starts (scripts/cr.mjs updateCommand), asked for its version.
   const updateRuns = spawnSync(pnpm.cmd, ["--version"], { encoding: "utf8", ...pnpm.opts }).stdout.trim();
@@ -146,7 +147,7 @@ test("an old node is MISSING with what was found", () => {
   d.node = "20.1.0";
   const r = checkMachine(d);
   assert.equal(r.ok, false);
-  assert.ok(r.lines.includes("MISSING  node 22.12+: found v20.1.0, need >= v22.12.0"));
+  assert.ok(r.lines.includes("MISSING  node 22.23.4+: found v20.1.0, need >= v22.23.4"));
 });
 
 test("warns about a project whose repo folder is missing: repoint under Repo folders, and the folders add hint only when it helps", () => {

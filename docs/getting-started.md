@@ -4,7 +4,7 @@ How to run Control Rod on your machine and how to check that your change did not
 
 ## Prerequisites
 
-The toolchain is pinned in [`mise.toml`](../mise.toml). The easiest route is [mise](https://mise.jdx.dev), and CI uses the same pins. To run Control Rod you need only Node, pnpm, Go and Python: `mise install node pnpm go python` fetches those. A plain `mise install` fetches every pinned tool, the contributor ones too (Rust, cargo-deny, go-licenses, uv). mise puts the tools on `PATH` only in a shell where it is active: run `eval "$(mise activate bash)"` (or `zsh`) in this terminal, and add that line to your shell's startup file for new ones. Without it, `pnpm install` fails with `pnpm: command not found`, or runs a different pnpm.
+The toolchain is pinned in [`mise.toml`](../mise.toml). The easiest route is [mise](https://mise.jdx.dev), and CI uses the same pins. To run Control Rod you need only Node, pnpm, Go and Python: `mise install node pnpm go python` fetches those. A plain `mise install` fetches every pinned tool, the contributor ones too (Rust, cargo-deny, go-licenses, uv). mise puts the tools on `PATH` only in a shell where it is active: run `eval "$(mise activate bash)"` (or `zsh`) in this terminal, and add that line to your shell's startup file for new ones. Without it, `pnpm install` fails with `pnpm: command not found`, or runs a different pnpm. Once linked, the `controlrod` command finds mise's pinned Node on its own, and `controlrod update` asks mise for a newer pin before it stops anything.
 
 | Tool | Version | Used for |
 | --- | --- | --- |

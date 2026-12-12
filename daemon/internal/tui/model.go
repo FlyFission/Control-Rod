@@ -340,6 +340,7 @@ type AppState struct {
 	L1Focus        int    // 0 none, else 1+ the focused tile (WAITING ON YOU, STUCK, INPUT CHANGED, SCRAM)
 	L3Pane         string // the decision card's open detail: "", "diff", "evidence" or "trace"
 	L3Scroll       int    // first line shown in that detail
+	l3Measure      bool   // render the decision card without its detail body, to measure it
 	ShowAllHealthy bool
 	PromptMode     bool
 	PromptBuffer   string
@@ -1073,16 +1074,24 @@ func updateDecisionLevel(state AppState, key KeyEvent) (AppState, Action) {
 		state.L3Scroll = max(0, state.L3Scroll-10)
 	case key.Kind == KeyRune && key.Rune == 'a':
 		if ok {
-			state.StatusToast = "Opening " + item.ID + " in the app to accept it with your signature…"
+			state.StatusToast = "Opening " + item.ID + " in the app to accept it there" + versionNote(item)
 			return state, Action{Kind: ActionDecisionApprove, PackageID: item.ID}
 		}
 	case key.Kind == KeyRune && key.Rune == 'r':
 		if ok {
-			state.StatusToast = "Opening " + item.ID + " in the app to return it with a note…"
+			state.StatusToast = "Opening " + item.ID + " in the app to return it there" + versionNote(item)
 			return state, Action{Kind: ActionDecisionReturn, PackageID: item.ID}
 		}
 	}
 	return state, Action{Kind: ActionNone}
+}
+
+// versionNote asks you to check the app shows the version you reviewed here.
+func versionNote(item FleetItem) string {
+	if item.RevisionDigest == "" {
+		return ": check it is the version you reviewed"
+	}
+	return ": check it shows version " + TruncatePlain(item.RevisionDigest, 14)
 }
 
 func updateGovernanceLevel(state AppState, key KeyEvent) (AppState, Action) {

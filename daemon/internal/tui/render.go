@@ -926,10 +926,32 @@ func renderL3Decision(state AppState, w int) string {
 
 	// The 30-second read: why you, what changed, what blocks it, who checked it, where.
 	label := func(name string) string { return " " + p.Muted(PadRight(name, 13)) }
+	// A row wraps once at its " · " joins; past two lines the detail keys show the rest.
 	row := func(name, text string) {
-		lines = append(lines, frameRow("│", p.Linework, label(name)+clipStyled(text, inner-15), inner))
+		parts := wrapStyled(text, inner-15)
+		if len(parts) > 2 {
+			parts = parts[:2]
+		}
+		for i, part := range parts {
+			n := name
+			if i > 0 {
+				n = ""
+			}
+			lines = append(lines, frameRow("│", p.Linework, label(n)+clipStyled(part, inner-15), inner))
+		}
 	}
 	row("WHY YOU", decisionWhy(item, p))
+	// A detail open in a short window keeps the card to why you and the first blocker,
+	// so the detail has room to scroll (Esc brings the whole card back).
+	if state.L3Pane != "" && state.Height > 0 && state.Height < 36 {
+		blocks := decisionBlocks(item, p)
+		more := ""
+		if len(blocks) > 1 {
+			more = fmt.Sprintf(" (+%d)", len(blocks)-1)
+		}
+		row("WHAT BLOCKS", blocks[0]+p.Muted(more))
+		return renderL3Rest(state, item, lines, w)
+	}
 	changed := decisionChanged(item, p, 3)
 	for i, c := range changed {
 		name := ""
@@ -938,7 +960,11 @@ func renderL3Decision(state AppState, w int) string {
 		}
 		row(name, c)
 	}
-	for i, b := range decisionBlocks(item, p) {
+	blocks := decisionBlocks(item, p)
+	if len(blocks) > 3 {
+		blocks = append(blocks[:2], p.Muted(fmt.Sprintf("… %d more: e shows the evidence", len(blocks)-2)))
+	}
+	for i, b := range blocks {
 		name := ""
 		if i == 0 {
 			name = "WHAT BLOCKS"
@@ -949,20 +975,21 @@ func renderL3Decision(state AppState, w int) string {
 	where := fmt.Sprintf("%s (%s) · %s lane · %s · %s",
 		item.Repo, fallbackText(item.Branch, "branch —"), fallbackText(item.DataLane, "—"), fallbackText(item.Mode, "—"), item.ID)
 	row("WHERE", p.Slate(where))
+	return renderL3Rest(state, item, lines, w)
+}
 
+// renderL3Rest adds the open detail and the key row under the card's summary lines.
+func renderL3Rest(state AppState, item FleetItem, lines []string, w int) string {
+	p := state.Palette
+	inner := w - 2
 	// One detail at a time, scrolled in place, bound to the version you opened.
 	if state.L3Pane != "" {
-		var body []string
-		var head string
-		switch state.L3Pane {
-		case "diff":
-			head, body = "THE CHANGE", buildL3DiffLines(item, p)
-		case "evidence":
-			head, body = "EVIDENCE", decisionEvidence(item, p)
-		case "trace":
-			head, body = "RECORD", decisionTrace(item, p)
+		head := map[string]string{"diff": "THE CHANGE", "evidence": "EVIDENCE", "trace": "RECORD"}[state.L3Pane]
+		body := paneBody(item, state.L3Pane, p, inner-3)
+		budget := 0
+		if !state.l3Measure {
+			budget = l3Budget(state, w)
 		}
-		budget := l3Budget(state, w)
 		from := min(state.L3Scroll, max(0, len(body)-budget))
 		to := min(len(body), from+budget)
 		lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
@@ -992,30 +1019,118 @@ func l3Budget(state AppState, w int) int {
 	if state.Height <= 0 {
 		return 12
 	}
-	closed := state
-	closed.L3Pane = ""
-	n := strings.Count(renderL3Decision(closed, w), "\n") + 1
-	return max(4, state.Height-n-3)
+	m := state
+	m.l3Measure = true
+	n := strings.Count(renderL3Decision(m, w), "\n") + 1
+	if state.L3Pane == "" {
+		n += 2 // the detail's rule and title line
+	}
+	return max(3, state.Height-n-1)
 }
 
 // l3MaxScroll is the last first-line a detail can scroll to.
 func l3MaxScroll(state AppState, item FleetItem) int {
 	w := min(max(state.Width, minRenderWidth), maxRenderWidth)
-	return max(0, paneLen(item, state.L3Pane)-l3Budget(state, w))
+	return max(0, len(paneBody(item, state.L3Pane, NewPalette(ColorNone), w-5))-l3Budget(state, w))
 }
 
-// paneLen is how many lines a decision-card detail has (for scrolling).
-func paneLen(item FleetItem, pane string) int {
-	p := NewPalette(ColorNone)
+// paneBody is a decision-card detail, every line wrapped to width so nothing is cut off.
+func paneBody(item FleetItem, pane string, p Palette, width int) []string {
+	var raw []string
 	switch pane {
 	case "diff":
-		return len(buildL3DiffLines(item, p))
+		raw = buildL3DiffLines(item, p)
 	case "evidence":
-		return len(decisionEvidence(item, p))
+		raw = decisionEvidence(item, p)
 	case "trace":
-		return len(decisionTrace(item, p))
+		raw = decisionTrace(item, p)
 	}
-	return 0
+	var out []string
+	for _, l := range raw {
+		out = append(out, hardWrapStyled(l, width)...)
+	}
+	return out
+}
+
+// leadingStyle is the style codes a styled line opens with.
+func leadingStyle(s string) string {
+	pre := ""
+	for strings.HasPrefix(s[len(pre):], "\x1b[") {
+		end := strings.IndexByte(s[len(pre):], 'm')
+		if end < 0 {
+			break
+		}
+		pre += s[len(pre) : len(pre)+end+1]
+	}
+	return pre
+}
+
+// wrapStyled breaks a styled line at its " · " joins to fit width (a piece still too long
+// is broken by columns), carrying its leading style to each piece.
+func wrapStyled(s string, width int) []string {
+	if VisibleWidth(s) <= width {
+		return []string{s}
+	}
+	pre, post := leadingStyle(s), ""
+	if pre != "" {
+		post = "\x1b[0m"
+	}
+	var out []string
+	cur := ""
+	flush := func() {
+		if cur != "" {
+			out = append(out, cur)
+			cur = ""
+		}
+	}
+	for _, part := range strings.Split(StripANSI(s), " · ") {
+		switch {
+		case cur == "" && VisibleWidth(part) <= width:
+			cur = part
+		case cur != "" && VisibleWidth(cur)+3+VisibleWidth(part) <= width:
+			cur += " · " + part
+		default:
+			flush()
+			if VisibleWidth(part) <= width {
+				cur = part
+				break
+			}
+			out = append(out, hardWrapStyled(part, width)...)
+		}
+	}
+	flush()
+	for i := range out {
+		out[i] = pre + out[i] + post
+	}
+	return out
+}
+
+// hardWrapStyled breaks one styled line into pieces of at most width columns, the
+// continuation indented, each piece carrying the line's leading style.
+func hardWrapStyled(s string, width int) []string {
+	if width < 8 || VisibleWidth(s) <= width {
+		return []string{s}
+	}
+	plain := []rune(StripANSI(s))
+	pre := leadingStyle(s)
+	post := ""
+	if pre != "" {
+		post = "\x1b[0m"
+	}
+	var out []string
+	first := true
+	for len(plain) > 0 {
+		lim := width
+		lead := ""
+		if !first {
+			lim, lead = width-2, "  "
+		}
+		n := min(lim, len(plain))
+		out = append(out, pre+lead+string(plain[:n])+post)
+		plain = plain[n:]
+		first = false
+	}
+	return out
 }
 
 // decisionWhy says in one line why this card is in front of you.
@@ -1082,14 +1197,41 @@ func decisionBlocks(item FleetItem, p Palette) []string {
 			out = append(out, p.BoldRed(GlyphTrip+" check failed: "+c.Name+" "+c.Detail))
 		}
 	}
-	if up := strings.ToUpper(item.BlindVerdict); strings.Contains(up, "FAIL") || strings.Contains(up, "REJECT") {
+	up := strings.ToUpper(item.BlindVerdict)
+	switch {
+	case strings.Contains(up, "FAIL") || strings.Contains(up, "REJECT"):
 		out = append(out, p.BoldRed(GlyphTrip+" the blind check did not pass"))
+	case strings.Contains(up, "HOLD"):
+		out = append(out, p.BoldAmber(GlyphNeedsYou+" the blind check is on hold"))
+	}
+	for _, f := range item.OverlayFindings {
+		if sev := strings.ToLower(f.Severity); f.Stage1Verified && (sev == "critical" || sev == "high") {
+			out = append(out, p.BoldRed(GlyphTrip+" "+f.Overlay+" finding: "+f.Message))
+		}
 	}
 	if len(out) > 0 {
 		return out
 	}
+	// Nothing recorded blocks it. Say "nothing blocks it" only when every reading is in.
+	var unread []string
 	if !item.FirewallKnown {
-		return []string{p.Dim(GlyphUnknown + " nothing recorded blocks it; the firewall was not reported")}
+		unread = append(unread, "firewall")
+	}
+	if len(item.Checks) == 0 {
+		unread = append(unread, "checks")
+	} else {
+		for _, c := range item.Checks {
+			if !c.Known {
+				unread = append(unread, "checks")
+				break
+			}
+		}
+	}
+	if !strings.Contains(up, "PASS") {
+		unread = append(unread, "blind check")
+	}
+	if len(unread) > 0 {
+		return []string{p.Dim(GlyphUnknown + " nothing recorded blocks it · not reported yet: " + strings.Join(unread, ", "))}
 	}
 	return []string{p.Cyan(GlyphEvidenced + " nothing blocks it")}
 }
@@ -1101,11 +1243,12 @@ func decisionChecked(item FleetItem, p Palette) string {
 	switch {
 	case item.CheckerRuntime == "":
 		parts = append(parts, "no checker recorded")
+	case item.BlindVerdict == "":
+		parts = append(parts, item.CheckerRuntime+" is its checker · no verdict recorded yet")
 	case strings.EqualFold(item.CheckerRuntime, item.Runtime):
-		parts = append(parts, item.CheckerRuntime+" checked its own work")
+		parts = append(parts, item.CheckerRuntime+" checked its own work: "+item.BlindVerdict)
 	default:
-		v := fallbackText(item.BlindVerdict, "no verdict yet")
-		parts = append(parts, item.CheckerRuntime+" checked it blind: "+v)
+		parts = append(parts, item.CheckerRuntime+" checked it blind: "+item.BlindVerdict)
 	}
 	if len(item.Checks) > 0 {
 		passed, known := 0, 0
@@ -1152,7 +1295,7 @@ func decisionTrace(item FleetItem, p Palette) []string {
 		p.Slate("Evidence: " + fallbackText(item.EvidenceDigest, "not recorded")),
 		p.Slate("Bill of materials: " + fallbackText(item.AIBOMDigest, "not recorded")),
 		p.Slate("Record kept: " + fallbackText(item.PrivacyMode, "not reported")),
-		p.Muted("Your decision is signed against this version in the app."),
+		p.Muted("a and r open the card in the app as it is then: check it shows this version."),
 	}
 }
 

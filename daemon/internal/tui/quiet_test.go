@@ -168,3 +168,48 @@ func TestEveryLevelFitsTheWidth(t *testing.T) {
 		}
 	}
 }
+
+// "Nothing blocks it" only when every reading is in; a checker without a verdict is named as
+// the checker, not as having checked; long lines wrap instead of being cut.
+func TestDecisionCardHonesty(t *testing.T) {
+	p := NewPalette(ColorNone)
+	it := FleetItem{FirewallKnown: true, Runtime: "claude", CheckerRuntime: "codex"}
+	if got := decisionBlocks(it, p)[0]; !strings.Contains(got, "not reported yet: checks, blind check") {
+		t.Fatalf("unread checks are said, got %q", got)
+	}
+	if got := decisionChecked(it, p); !strings.Contains(got, "codex is its checker · no verdict recorded yet") {
+		t.Fatalf("got %q", got)
+	}
+	it.BlindVerdict = "HOLD for review"
+	if got := decisionBlocks(it, p)[0]; !strings.Contains(got, "on hold") {
+		t.Fatalf("a held blind check blocks, got %q", got)
+	}
+	it.DiffPreview = []string{"+ " + strings.Repeat("long ", 60) + "END"}
+	body := paneBody(it, "diff", p, 60)
+	if len(body) < 2 || !strings.Contains(strings.Join(body, ""), "END") {
+		t.Fatalf("a long line wraps and ends in view: %q", body)
+	}
+}
+
+func TestDecisionDetailRoomInAShortWindow(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.PromptMode, st.Width, st.Height = false, 80, 20
+	it := &st.Snapshot.Fleet[1]
+	for i := 0; i < 8; i++ {
+		it.Checks = append(it.Checks, DeterministicCheck{Name: "c" + string(rune('a'+i)), Known: true, Detail: "broke"})
+	}
+	it.DiffPreview = nil
+	for i := 0; i < 30; i++ {
+		it.DiffPreview = append(it.DiffPreview, "+ row "+string(rune('A'+i)))
+	}
+	st.SelectedID = it.ID
+	st, _ = Update(st, KeyEvent{Kind: KeyEnter})
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'd'})
+	for i := 0; i < 50; i++ {
+		st, _ = Update(st, KeyEvent{Kind: KeyDown})
+	}
+	out := Render(st)
+	if strings.Count(out, "\n") > 20 || !strings.Contains(out, "+ row ^") || strings.Contains(out, "more here") {
+		t.Fatalf("the detail fits and reaches its last line:\n%s", out)
+	}
+}

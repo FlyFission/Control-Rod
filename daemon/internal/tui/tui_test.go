@@ -391,7 +391,7 @@ func TestL3DecisionInstrumentRendersCustodyFirewallBlindVerdictAndDiff(t *testin
 		"Rotate webhook",
 		"held at the firewall",
 		"AGENTS.md",
-		"the blind check did not pass",
+		"more: e shows the evidence",
 	} {
 		if !strings.Contains(out1, want) {
 			t.Errorf("L3 WP-0148 (80-col) missing %q:\n%s", want, out1)

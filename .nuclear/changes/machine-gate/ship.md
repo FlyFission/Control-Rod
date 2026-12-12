@@ -23,8 +23,12 @@ Release decision: **merge to main once the owner's sign-off is recorded below.**
 | Field | Entry |
 |---|---|
 | Decision | Merge the follow-up pull request (card tests see the toolchain; no tests means no record) |
-| Question | Pending: the decision card in the thread "Hunt bugs in today's rushed changes" |
-| Answer | Pending |
+| Question | "Merge PR 481 (daemon/internal/runner/ and scripts/cr.mjs) once CI is green?" (decision card in the thread "Hunt bugs in today's rushed changes") |
+| Answer | Ben Huffer tapped "Yes, merge when green" |
+| Given | 2026-12-12T02:15:07Z |
+| Head when asked | `6d6f901` |
+| Later changes | this Signature row |
+| Limit | Covers PR 481 as it stands when asked; merged only on green CI |
 | Recorded by | The agent, from the owner's answer |
 
 Rollback: revert the merge. No migration: the record lives in the run body, and older daemons send none, which behaves as before.

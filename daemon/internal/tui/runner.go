@@ -28,6 +28,11 @@ type Config struct {
 	DefaultRepo     string
 	// AppURL is the address the [o] key opens in the browser (the web app).
 	AppURL string
+	// Keys, when set, is where the keyboard's bytes come from instead of reading in: the coding
+	// session (session_unix.go) owns the keyboard and hands it over while the control room is open.
+	Keys <-chan []byte
+	// QuitLabel names what [q] does; empty means "Quit". Opened from a coding session, q goes back to the agent.
+	QuitLabel string
 
 	// Optional hooks for dependency injection in tests and custom embeds.
 	Fetcher    func(ctx context.Context) PlantSnapshot
@@ -74,10 +79,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			if apiURL == "" {
 				apiURL = "http://localhost:7300"
 			}
-			token := cfg.Token
-			fetcher = func(fctx context.Context) PlantSnapshot {
-				return FetchSnapshot(fctx, apiURL, token)
-			}
+			fetcher = NewLiveFetcher(apiURL, cfg.Token, refresh+10*time.Second)
 		}
 	}
 
@@ -115,19 +117,39 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	}
 	pal := NewPalette(colorMode)
 
-	snap := fetcher(ctx)
+	// An interactive room draws at once and reads in the background; a one-shot render
+	// (--once, a pipe, CI) reads first so it prints real figures.
+	interactive := !(cfg.Once || in == nil || (inIsFile && !inTTY))
+	var snap PlantSnapshot
+	if interactive {
+		snap = loadingSnapshot(nowFn())
+	} else {
+		snap = fetcher(ctx)
+	}
 	state := NewAppState(snap, pal)
 	state.Level = level
 	state.Width = width
 	state.Height = height
 	state.PromptRepo = cfg.DefaultRepo
+	if cfg.DefaultRepo != "" {
+		state.PromptRepoName = repoName(cfg.DefaultRepo)
+	}
+	state.QuitLabel = cfg.QuitLabel
 	state.Now = nowFn()
 
 	// Graceful non-TTY snapshot mode: --once, nil input, or a non-TTY *os.File stdin (e.g. pipe / CI).
-	if cfg.Once || in == nil || (inIsFile && !inTTY) {
+	if !interactive {
 		_, err := io.WriteString(out, Render(state))
 		return err
 	}
+
+	// Runs after the terminal is restored (registered before the restores, so it runs last).
+	var afterRestore func()
+	defer func() {
+		if afterRestore != nil {
+			afterRestore()
+		}
+	}()
 
 	// Interactive TTY setup: put terminal into raw single-key mode and always restore on exit.
 	if inTTY {
@@ -136,16 +158,18 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			defer restore()
 		}
 	}
-	screen := outTTY && pal.Mode != ColorNone
+	// The alternate screen and the clear before each frame are cursor control, not color: with
+	// NO_COLOR (or --no-color) every redraw used to print a whole new frame below the last.
+	screen := outTTY && os.Getenv("TERM") != "dumb"
 	enterScreen := func() {
 		if screen {
-			// Alternate screen, cursor hidden.
-			_, _ = io.WriteString(out, "\x1b[?1049h\x1b[?25l")
+			// Alternate screen, cursor hidden, bracketed paste on (a paste arrives whole and never sends).
+			_, _ = io.WriteString(out, "\x1b[?1049h\x1b[?25l\x1b[?2004h")
 		}
 	}
 	leaveScreen := func() {
 		if screen {
-			_, _ = io.WriteString(out, "\x1b[?25h\x1b[?1049l")
+			_, _ = io.WriteString(out, "\x1b[?2004l\x1b[?25h\x1b[?1049l")
 		}
 	}
 	enterScreen()
@@ -176,10 +200,83 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 
 	// Raw bytes from the keyboard: parsed into keys for the control room, or passed through
 	// untouched to the shell while one is open ([s]).
-	rawCh := make(chan []byte, 64)
-	stopRead := make(chan struct{})
-	defer close(stopRead)
-	go readRaw(in, rawCh, stopRead)
+	var rawCh <-chan []byte = cfg.Keys
+	if rawCh == nil {
+		ch := make(chan []byte, 64)
+		stopRead := make(chan struct{})
+		defer close(stopRead)
+		go readRaw(in, ch, stopRead)
+		rawCh = ch
+	}
+
+	// One background reader polls on its own clock and keeps going while a shell or agent
+	// has the terminal; the room only ever takes the latest reading, so keys are never held
+	// up by the network and an old result never overwrites a newer one.
+	pollCtx, stopPoll := context.WithCancel(ctx)
+	defer stopPoll()
+	snapCh := make(chan PlantSnapshot, 1)
+	refreshNow := make(chan struct{}, 1)
+	go func() {
+		for {
+			s := fetcher(pollCtx)
+			if pollCtx.Err() != nil {
+				return
+			}
+			select { // keep only the newest unread reading
+			case <-snapCh:
+			default:
+			}
+			snapCh <- s
+			select {
+			case <-pollCtx.Done():
+				return
+			case <-time.After(refresh):
+			case <-refreshNow:
+			}
+		}
+	}()
+	startFetch := func() {
+		select {
+		case refreshNow <- struct{}{}:
+		default:
+		}
+	}
+	receive := func(s PlantSnapshot) {
+		state = ApplySnapshot(state, KeepLastGood(state.Snapshot, s))
+		state.Now = nowFn()
+	}
+	// Sending a task runs off the loop too; its result comes back on dispatchCh.
+	type dispatchDone struct {
+		res  DispatchResult
+		err  error
+		text string
+	}
+	dispatchCh := make(chan dispatchDone, 1)
+	sending := 0
+	// finishSending waits for a task still being sent, so quitting never drops one silently.
+	// It runs after the terminal is back to normal and prints what did not go.
+	afterRestore = func() {
+		unsent := append([]string(nil), state.Unsent...)
+		if draft := strings.TrimSpace(state.PromptBuffer); draft != "" {
+			unsent = append([]string{draft}, unsent...)
+		}
+		for ; sending > 0; sending-- {
+			select {
+			case d := <-dispatchCh:
+				if d.err != nil {
+					unsent = append(unsent, d.text)
+				} else {
+					_, _ = fmt.Fprintf(out, "Sent: %s (%s)\n", d.text, d.res.CardID)
+				}
+			case <-time.After(2 * DefaultClientTimeout):
+				_, _ = io.WriteString(out, "A task was still being sent when the room closed; check the board in the app.\n")
+				sending = 0
+			}
+		}
+		for _, text := range unsent {
+			_, _ = fmt.Fprintf(out, "Not sent: %s\n", text)
+		}
+	}
 
 	winch := make(chan os.Signal, 1)
 	notifyResize(winch)
@@ -190,6 +287,9 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 
 	// unread is the rest of the keyboard read that the key being applied came from.
 	var unread []byte
+	// Keys are decoded across reads; a lone Esc waits 40 ms in case a sequence follows.
+	var dec KeyDecoder
+	handedOff := false
 	apply := func(key KeyEvent) (bool, error) {
 		state.Now = nowFn()
 		var act Action
@@ -198,16 +298,15 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		case ActionQuit:
 			return true, nil
 		case ActionRefresh:
-			state.Snapshot = fetcher(ctx)
-			state.StatusToast = "Telemetry refreshed"
+			startFetch()
+			state.StatusToast = "Refreshing…"
 		case ActionDispatchPrompt:
-			res, err := dispatcher(ctx, act.RepoPath, act.PromptText)
-			if err != nil {
-				state.StatusToast = "The task could not start: " + err.Error()
-			} else {
-				state.StatusToast = fmt.Sprintf("Started %s (project %s)", res.CardID, res.ProjectID)
-				state.Snapshot = fetcher(ctx)
-			}
+			state.StatusToast = "Sending the task…"
+			sending++
+			go func(repo, text string) {
+				res, err := dispatcher(ctx, repo, text)
+				dispatchCh <- dispatchDone{res, err, text}
+			}(act.RepoPath, act.PromptText)
 		case ActionShell:
 			if !inTTY || !outTTY {
 				state.StatusToast = "A shell needs a terminal"
@@ -215,19 +314,44 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 			leaveScreen()
 			// Keys that arrived in the same read as s (a paste, fast typing) belong to the shell.
-			typed := append([]byte(nil), unread...)
-			unread = nil
+			typed := append(append([]byte(nil), unread...), dec.Held()...)
+			unread, handedOff = nil, true
 			err := runShell(ctx, act.RepoPath, inFile, outFile, typed, rawCh, winch)
 			if inTTY {
 				_ = setKeyMode(inFile)
 			}
 			enterScreen()
 			fitWidth()
-			state.Snapshot = fetcher(ctx)
+			startFetch()
 			if err != nil {
 				state.StatusToast = "The shell could not start: " + err.Error()
 			} else {
 				state.StatusToast = "Back from the shell"
+			}
+		case ActionCode:
+			if !inTTY || !outTTY {
+				state.StatusToast = "Coding needs a terminal"
+				break
+			}
+			agent, ok := PickAgent(ctx, cfg.APIURL, cfg.Token, act.RepoPath, os.Getenv, exec.LookPath)
+			if !ok {
+				state.StatusToast = "No coding agent found. Install Claude Code, Codex or another, then press c"
+				break
+			}
+			leaveScreen()
+			typed := append(append([]byte(nil), unread...), dec.Held()...)
+			unread, handedOff = nil, true
+			err := runInTerminal(ctx, []string{agent.Bin}, gitTop(act.RepoPath), agent.Name, inFile, outFile, typed, rawCh, winch)
+			if inTTY {
+				_ = setKeyMode(inFile)
+			}
+			enterScreen()
+			fitWidth()
+			startFetch()
+			if err != nil {
+				state.StatusToast = agent.Name + " could not start: " + err.Error()
+			} else {
+				state.StatusToast = "Back from " + agent.Name
 			}
 		case ActionOpenApp:
 			if err := openBrowser(cfg.AppURL); err != nil {
@@ -235,14 +359,59 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			} else {
 				state.StatusToast = "Opened " + cfg.AppURL
 			}
-		case ActionDecisionApprove:
-			state.StatusToast = fmt.Sprintf("Approval for %s requires bound cryptographic signature (WebAuthn / SSH-SK)", act.PackageID)
-		case ActionDecisionReturn:
-			state.StatusToast = fmt.Sprintf("Return queued for %s", act.PackageID)
+		case ActionDecisionApprove, ActionDecisionReturn:
+			// Accepting or returning needs the person's signature, which the app takes: open the card
+			// there rather than say something happened here that did not.
+			if err := openBrowser(strings.TrimRight(cfg.AppURL, "/") + "/packages/" + act.PackageID); err != nil {
+				state.StatusToast = "Open " + act.PackageID + " in the app to accept or return it"
+			} else {
+				state.StatusToast = "Opened " + act.PackageID + " in the app: accept or return it there"
+			}
 		case ActionTriggerScram:
-			state.StatusToast = "SCRAM requires authenticated control-plane action — use Web or signed CLI"
+			if err := openBrowser(cfg.AppURL); err != nil {
+				state.StatusToast = "SCRAM is in the app: open " + cfg.AppURL
+			} else {
+				state.StatusToast = "Opened the app: press SCRAM there"
+			}
+		case ActionExportAuditBundle:
+			state.StatusToast = "Run controlrod audit export to write the audit bundle"
+		case ActionVerifyChain:
+			state.StatusToast = "Run controlrod verify to check the record chain"
 		}
 		return false, nil
+	}
+
+	escTimer := time.NewTimer(time.Hour)
+	escTimer.Stop()
+	defer escTimer.Stop()
+	done := false
+	applyAll := func(evs []KeyEvent) error {
+		for i, ev := range evs {
+			// Keys after this one belong to a shell or agent if this one hands off.
+			var rest []byte
+			for _, later := range evs[i+1:] {
+				rest = append(rest, later.Raw...)
+			}
+			if ev.Kind == KeyNone {
+				continue // bytes that mean nothing here (kept in rest for a hand-off)
+			}
+			unread, handedOff = rest, false
+			quit, err := apply(ev)
+			consumed := handedOff
+			unread = nil
+			if quit || err != nil {
+				done = true
+				return err
+			}
+			if err := draw(state); err != nil {
+				return err
+			}
+			if consumed {
+				// A hand-off took the remaining keys.
+				return nil
+			}
+		}
+		return nil
 	}
 
 	for {
@@ -256,32 +425,48 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 		case <-ticker.C:
 			state.Now = nowFn()
-			state.Snapshot = fetcher(ctx)
+			state = ApplySnapshot(state, MarkStale(state.Snapshot, state.Now, refresh))
 			if err := draw(state); err != nil {
+				return err
+			}
+		case d := <-dispatchCh:
+			sending--
+			if d.err != nil {
+				// Never lose what was typed: it goes back in the prompt unless a new draft is there.
+				if strings.TrimSpace(state.PromptBuffer) == "" {
+					state.PromptBuffer = d.text
+					state.PromptCursor = len([]rune(d.text))
+					state.StatusToast = "The task could not be sent (" + d.err.Error() + "). Your text is back in the prompt: press / then Enter to try again"
+				} else {
+					// Kept, not just shown: it returns to the prompt after the draft there is sent.
+					state.Unsent = append(state.Unsent, d.text)
+					state.StatusToast = "The task could not be sent (" + d.err.Error() + "). It comes back to the prompt after this draft"
+				}
+			} else {
+				state.StatusToast = fmt.Sprintf("Started %s (project %s)", d.res.CardID, d.res.ProjectID)
+				startFetch()
+			}
+			if err := draw(state); err != nil {
+				return err
+			}
+		case s := <-snapCh:
+			receive(s)
+			if err := draw(state); err != nil {
+				return err
+			}
+		case <-escTimer.C:
+			if err := applyAll(dec.Flush()); err != nil || done {
 				return err
 			}
 		case chunk, ok := <-rawCh:
 			if !ok {
 				return nil
 			}
-			for len(chunk) > 0 {
-				ev, consumed := ParseKeySequence(chunk)
-				if consumed <= 0 {
-					break
-				}
-				chunk = chunk[consumed:]
-				if ev.Kind == KeyNone {
-					continue
-				}
-				unread = chunk
-				quit, err := apply(ev)
-				chunk, unread = unread, nil
-				if quit || err != nil {
-					return err
-				}
-				if err := draw(state); err != nil {
-					return err
-				}
+			if err := applyAll(dec.Feed(chunk)); err != nil || done {
+				return err
+			}
+			if dec.Pending() {
+				escTimer.Reset(40 * time.Millisecond)
 			}
 		}
 	}
@@ -353,9 +538,12 @@ func isTTY(f *os.File) bool {
 
 // enableRawTTY configures single-key, non-echoing input using standard POSIX stty
 // with zero external Go dependencies, returning a restore closure.
-// setKeyMode is the control room's own mode: one key at a time, no echo.
+// setKeyMode is the control room's own mode: one key at a time, no echo, and Ctrl+C, Ctrl+Z and
+// Ctrl+\ arrive as keys rather than signals. As signals they reached the `controlrod` launcher too
+// (it shares the terminal), and Ctrl+Z stopped both with the terminal still in this mode and on the
+// alternate screen; as keys, Ctrl+C quits through the same path as q and the terminal is restored.
 func setKeyMode(f *os.File) error {
-	cmd := exec.Command("stty", "-echo", "-icanon", "min", "1", "time", "0")
+	cmd := exec.Command("stty", "-echo", "-icanon", "-isig", "min", "1", "time", "0")
 	cmd.Stdin = f
 	return cmd.Run()
 }

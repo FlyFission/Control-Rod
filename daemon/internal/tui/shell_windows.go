@@ -23,3 +23,7 @@ func openBrowser(url string) error {
 	}
 	return exec.Command("cmd", "/c", "start", "", url).Start()
 }
+
+func runInTerminal(context.Context, []string, string, string, *os.File, *os.File, []byte, <-chan []byte, <-chan os.Signal) error {
+	return errors.New("not on Windows yet")
+}

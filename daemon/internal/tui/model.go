@@ -125,6 +125,7 @@ type FleetItem struct {
 	State           string // "working", "needs", "waiting", "stuck", "changed"
 	AuditStatus     string // "PASSING", "TRIP", "HOLD", "PENDING", "UNVERIFIED", "STALE"
 	FirewallHeld    bool
+	FirewallKnown   bool // the API reported the firewall state; otherwise it is unknown, never CLEAR
 	FirewallDetail  string
 	EgressSummary   string
 	PrivacyMode     string // "metadata-only" or "content-masked"
@@ -164,6 +165,7 @@ type OversightHealth struct {
 	BlindPackagesChecked int
 	BlindCatches         int
 	MedianDwellSeconds   float64
+	DwellKnown           bool    // false when the API sends no dwell reading
 	MinSampleThreshold   int     // default 10; below this display INSUFFICIENT DATA
 	DwellFloorSeconds    float64 // default 5.0; below this triggers rubber-stamp warning
 	RubberStampWarning   bool
@@ -190,11 +192,15 @@ func (o OversightHealth) EffectiveStatus() string {
 	if floor <= 0 {
 		floor = 5.0
 	}
-	if o.MedianDwellSeconds > 0 && o.MedianDwellSeconds < floor {
+	if o.DwellKnown && o.MedianDwellSeconds < floor {
 		return "DEGRADED"
 	}
 	if o.Status != "" {
 		return o.Status
+	}
+	if !o.DwellKnown {
+		// Without dwell the rubber-stamp check cannot run: not OK, not degraded.
+		return "DWELL NOT RECORDED"
 	}
 	return "OK"
 }
@@ -233,6 +239,7 @@ type PlantSnapshot struct {
 	AsOf                 time.Time
 	Stale                bool
 	Unavailable          bool
+	Loading              bool // first reading not back yet: "reading", never "offline"
 	SignedOut            bool // running, but nobody is signed in yet: [o] opens the app to sign in
 	ErrorDetail          string
 	Annunciator          Annunciator
@@ -265,12 +272,27 @@ const (
 	KeyTab
 	KeyBackspace
 	KeyCtrlC
+	KeyLeft
+	KeyRight
+	KeyHome
+	KeyEnd
+	KeyDelete
+	KeyPageUp
+	KeyPageDown
+	KeyBackTab
+	KeyF1
+	KeyF2
+	KeyCtrl  // Ctrl with the letter in Rune (Ctrl+A is Rune 'a')
+	KeyPaste // a bracketed paste, its text in Text
+	KeyAlt   // Alt/Option with the key in Rune (0x7f for Alt+Backspace)
 )
 
 // KeyEvent is a normalized terminal key press.
 type KeyEvent struct {
 	Kind KeyKind
 	Rune rune
+	Text string // KeyPaste only
+	Raw  []byte // the bytes it came from (for passing on at a hand-off)
 }
 
 // ActionKind describes a side-effect requested by Update for the runner to execute.
@@ -292,6 +314,10 @@ const (
 	ActionShell
 	// ActionOpenApp opens the Control Rod app in the browser.
 	ActionOpenApp
+	// ActionCode starts the person's coding agent (Claude Code, Codex, ...) in this terminal, in the
+	// repository the session started in: the single-agent "build fast" session, inside the control
+	// room. The control room comes back when the agent exits.
+	ActionCode
 )
 
 // Action is returned by Update when a key triggers an external side-effect.
@@ -307,14 +333,20 @@ type Action struct {
 type AppState struct {
 	Snapshot       PlantSnapshot
 	Level          ViewLevel
-	SelectedIndex  int
+	SelectedID     string   // the work the cursor is on, by package ID (never a row number)
+	Order          []string // the order rows were first shown in; newcomers are appended
+	Review         PinnedReview
 	L4FamilyIndex  int
 	L3FocusDiff    bool
 	ShowAllHealthy bool
 	PromptMode     bool
 	PromptBuffer   string
+	PromptCursor   int // rune position of the cursor in PromptBuffer
 	PromptRepo     string
+	PromptRepoName string // name of the repository PromptRepo is in (what `c` opens)
+	QuitLabel      string
 	ScramConfirm   bool
+	Unsent         []string // tasks that failed to send while another draft was in the prompt
 	TraceModal     bool
 	StatusToast    string
 	Width          int
@@ -330,14 +362,213 @@ func NewAppState(snap PlantSnapshot, pal Palette) AppState {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	return AppState{
-		Snapshot: snap,
-		Level:    Level2Fleet,
-		Width:    120,
-		Height:   36,
-		Palette:  pal,
-		Now:      now,
+	state := AppState{
+		Level:   Level2Fleet,
+		Width:   120,
+		Height:  36,
+		Palette: pal,
+		Now:     now,
 	}
+	return ApplySnapshot(state, snap)
+}
+
+// PinnedReview is the L3 review as it was when opened: refreshes never swap its content.
+// Condition says why deciding on it is held: "changed" (a new revision or evidence),
+// "gone" (the work left the list) or "not live" (readings stopped being fresh).
+type PinnedReview struct {
+	Item      FleetItem
+	OpenedAt  time.Time
+	Condition string
+}
+
+// Pinned reports whether a review is open.
+func (r PinnedReview) Pinned() bool { return r.Item.ID != "" }
+
+// Blocked reports whether deciding is held until the review is reloaded from a live reading.
+func (r PinnedReview) Blocked() bool { return r.Condition != "" }
+
+// ApplySnapshot takes a new reading without moving the person: rows keep their order,
+// the cursor stays on the same work, and an open review stays pinned (marked if the work
+// changed, left, or the reading is no longer live).
+func ApplySnapshot(state AppState, snap PlantSnapshot) AppState {
+	oldRows := state.Rows()
+	oldPos := -1
+	for i, it := range oldRows {
+		if it.ID == state.SelectedID {
+			oldPos = i
+		}
+	}
+	state.Snapshot = snap
+	present := make(map[string]bool, len(snap.Fleet))
+	for _, it := range snap.Fleet {
+		present[it.ID] = true
+	}
+	order := make([]string, 0, len(snap.Fleet))
+	seen := make(map[string]bool, len(snap.Fleet))
+	for _, id := range state.Order {
+		if present[id] && !seen[id] {
+			order = append(order, id)
+			seen[id] = true
+		}
+	}
+	// New work goes at the bottom; on the first reading that is attention-first order.
+	for _, it := range SortedFleet(snap.Fleet) {
+		if !seen[it.ID] {
+			order = append(order, it.ID)
+			seen[it.ID] = true
+		}
+	}
+	state.Order = order
+
+	if state.SelectedID != "" && !present[state.SelectedID] && !snap.Unavailable {
+		rows := state.Rows()
+		state.SelectedID = ""
+		if len(rows) > 0 {
+			state.SelectedID = rows[clampIndex(oldPos, len(rows))].ID
+		}
+		if oldPos >= 0 {
+			state.StatusToast = "The work you were on left the list"
+		}
+	}
+	if state.SelectedID == "" && len(order) > 0 {
+		state.SelectedID = order[0]
+	}
+
+	if snap.SignedOut && state.Review.Pinned() {
+		// Losing the sign-in drops the reviewed evidence too.
+		state.Review = PinnedReview{}
+		if state.Level == Level3Decision {
+			state.Level = Level2Fleet
+		}
+		state.StatusToast = "Signed out: the review was closed"
+	}
+	if state.Review.Pinned() {
+		live, ok := findItem(snap.Fleet, state.Review.Item.ID)
+		switch {
+		case state.Review.Blocked():
+			// Stays held until the person reloads it from a live reading.
+		case snap.Unavailable || snap.Stale:
+			state.Review.Condition = "not live"
+		case !ok:
+			state.Review.Condition = "gone"
+		case changedBinding(state.Review.Item.RevisionDigest, live.RevisionDigest) ||
+			changedBinding(state.Review.Item.EvidenceDigest, live.EvidenceDigest):
+			state.Review.Condition = "changed"
+		default:
+			state.Review.Condition = ""
+		}
+	}
+	return state
+}
+
+// changedBinding: a digest that was known and now reads differently (unknown stays unknown).
+func changedBinding(pinned, live string) bool {
+	return pinned != "" && live != pinned
+}
+
+func findItem(items []FleetItem, id string) (FleetItem, bool) {
+	for _, it := range items {
+		if it.ID == id {
+			return it, true
+		}
+	}
+	return FleetItem{}, false
+}
+
+// Rows is the work list in its stable order.
+func (s AppState) Rows() []FleetItem {
+	byID := make(map[string]FleetItem, len(s.Snapshot.Fleet))
+	for _, it := range s.Snapshot.Fleet {
+		byID[it.ID] = it
+	}
+	out := make([]FleetItem, 0, len(byID))
+	for _, id := range s.Order {
+		if it, ok := byID[id]; ok {
+			out = append(out, it)
+			delete(byID, id)
+		}
+	}
+	for _, it := range SortedFleet(s.Snapshot.Fleet) {
+		if _, ok := byID[it.ID]; ok {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// VisibleRows is what L1/L2 draw and what the cursor moves over: above the exception
+// threshold healthy running rows fold away (Law 3), but never the selected one.
+func (s AppState) VisibleRows() (rows []FleetItem, folded int) {
+	all := s.Rows()
+	folding := len(all) > ExceptThreshold && !s.ShowAllHealthy
+	for _, it := range all {
+		if folding && it.IsHealthyWorking() && it.ID != s.SelectedID {
+			folded++
+			continue
+		}
+		rows = append(rows, it)
+	}
+	return rows, folded
+}
+
+// openReview pins the selected work for L3.
+func openReview(state AppState) (AppState, bool) {
+	item, ok := state.SelectedFleetItem()
+	if !ok {
+		return state, false
+	}
+	state.Review = PinnedReview{Item: item, OpenedAt: state.Now}
+	if state.Snapshot.Stale || state.Snapshot.Unavailable {
+		// Opened from a reading that is not live: held until reloaded from a live one.
+		state.Review.Condition = "not live"
+	}
+	state.ReviewOpenedAt = state.Now
+	state.Level = Level3Decision
+	state.TraceModal = false
+	return state, true
+}
+
+// moveSelection moves the cursor by delta over the visible rows.
+func moveSelection(state AppState, delta int) AppState {
+	rows, _ := state.VisibleRows()
+	if len(rows) == 0 {
+		return state
+	}
+	pos := 0
+	for i, it := range rows {
+		if it.ID == state.SelectedID {
+			pos = i
+		}
+	}
+	state.SelectedID = rows[clampIndex(pos+delta, len(rows))].ID
+	return state
+}
+
+// jumpNeedsYou moves to the next (dir=1) or previous (dir=-1) work needing the person.
+func jumpNeedsYou(state AppState, dir int) AppState {
+	rows, _ := state.VisibleRows()
+	pos := -1
+	for i, it := range rows {
+		if it.ID == state.SelectedID {
+			pos = i
+		}
+	}
+	for step := 1; step <= len(rows); step++ {
+		i := pos + dir*step
+		if i < 0 || i >= len(rows) {
+			break
+		}
+		if rows[i].NeedsYou {
+			state.SelectedID = rows[i].ID
+			return state
+		}
+	}
+	if dir > 0 {
+		state.StatusToast = "Nothing below needs you"
+	} else {
+		state.StatusToast = "Nothing above needs you"
+	}
+	return state
 }
 
 // SortedFleet returns a deterministic copy of items sorted attention-first:
@@ -377,14 +608,18 @@ func fleetPriority(item FleetItem) int {
 	return 4
 }
 
-// SelectedFleetItem returns the currently selected FleetItem in attention-sorted order.
+// SelectedFleetItem returns the work the cursor is on (the first row when none is chosen).
 func (s AppState) SelectedFleetItem() (FleetItem, bool) {
-	sorted := SortedFleet(s.Snapshot.Fleet)
-	if len(sorted) == 0 {
+	rows := s.Rows()
+	if len(rows) == 0 {
 		return FleetItem{}, false
 	}
-	idx := clampIndex(s.SelectedIndex, len(sorted))
-	return sorted[idx], true
+	for _, it := range rows {
+		if it.ID == s.SelectedID {
+			return it, true
+		}
+	}
+	return rows[0], true
 }
 
 func clampIndex(idx, n int) int {
@@ -403,8 +638,10 @@ func clampIndex(idx, n int) int {
 // Update is the pure, deterministic state reducer for the Control Room TUI.
 // It performs no I/O and is 100% unit-testable without a TTY.
 func Update(state AppState, key KeyEvent) (AppState, Action) {
-	if key.Kind == KeyCtrlC {
-		return state, Action{Kind: ActionQuit}
+	// Ctrl+C never quits on its own (spec 3.8): in the prompt it clears the draft.
+	if key.Kind == KeyCtrlC && !state.PromptMode {
+		state.StatusToast = "Ctrl+C doesn't quit here: press q to quit"
+		return state, Action{Kind: ActionNone}
 	}
 
 	// SCRAM confirmation modal takes priority so an operator can never accidentally
@@ -426,46 +663,7 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 
 	// Inline prompt input mode (activated via '/' on L1/L2).
 	if state.PromptMode {
-		switch key.Kind {
-		case KeyEsc:
-			state.PromptMode = false
-			state.PromptBuffer = ""
-			state.StatusToast = "Prompt canceled"
-			return state, Action{Kind: ActionNone}
-		case KeyBackspace:
-			runes := []rune(state.PromptBuffer)
-			if len(runes) > 0 {
-				state.PromptBuffer = string(runes[:len(runes)-1])
-			}
-			return state, Action{Kind: ActionNone}
-		case KeyEnter:
-			text := strings.TrimSpace(state.PromptBuffer)
-			state.PromptMode = false
-			state.PromptBuffer = ""
-			if text == "" {
-				state.StatusToast = "Empty prompt ignored"
-				return state, Action{Kind: ActionNone}
-			}
-			repo := state.PromptRepo
-			if repo == "" {
-				if item, ok := state.SelectedFleetItem(); ok {
-					repo = item.Repo
-				}
-			}
-			state.StatusToast = fmt.Sprintf("Dispatching task to %s…", fallbackText(repo, "default repo"))
-			return state, Action{
-				Kind:       ActionDispatchPrompt,
-				RepoPath:   repo,
-				PromptText: text,
-			}
-		case KeyRune:
-			if key.Rune >= 32 {
-				state.PromptBuffer += string(key.Rune)
-			}
-			return state, Action{Kind: ActionNone}
-		default:
-			return state, Action{Kind: ActionNone}
-		}
+		return updatePrompt(state, key)
 	}
 
 	// Global navigation and emergency keys across all 4 ISA-101 levels.
@@ -482,10 +680,8 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 			state.TraceModal = false
 			return state, Action{Kind: ActionNone}
 		case '3':
-			if _, ok := state.SelectedFleetItem(); ok {
-				state.Level = Level3Decision
-				state.TraceModal = false
-				state.ReviewOpenedAt = state.Now
+			if st, ok := openReview(state); ok {
+				state = st
 			} else {
 				state.StatusToast = "No fleet item selected for L3 Decision Instrument"
 			}
@@ -518,33 +714,30 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 }
 
 func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
-	sorted := SortedFleet(state.Snapshot.Fleet)
-	n := len(sorted)
 	switch {
 	case key.Kind == KeyDown || (key.Kind == KeyRune && key.Rune == 'j'):
-		if n > 0 {
-			state.SelectedIndex = clampIndex(state.SelectedIndex+1, n)
-		}
+		state = moveSelection(state, 1)
 	case key.Kind == KeyUp || (key.Kind == KeyRune && key.Rune == 'k'):
-		if n > 0 {
-			state.SelectedIndex = clampIndex(state.SelectedIndex-1, n)
-		}
+		state = moveSelection(state, -1)
+	case key.Kind == KeyRune && key.Rune == ']':
+		state = jumpNeedsYou(state, 1)
+	case key.Kind == KeyRune && key.Rune == '[':
+		state = jumpNeedsYou(state, -1)
 	case key.Kind == KeyEnter:
-		if n > 0 {
-			state.SelectedIndex = clampIndex(state.SelectedIndex, n)
-			state.Level = Level3Decision
-			state.TraceModal = false
-			state.ReviewOpenedAt = state.Now
+		if st, ok := openReview(state); ok {
+			state = st
 		} else {
 			state.StatusToast = "No work packages in fleet"
 		}
 	case key.Kind == KeyRune && key.Rune == '/':
 		state.PromptMode = true
-		state.PromptBuffer = ""
+		state.PromptCursor = len([]rune(state.PromptBuffer)) // a kept draft comes back as it was
 		state.Level = Level2Fleet
-		state.StatusToast = "Inline quick-dispatch: type task and press Enter (Esc cancels)"
+		state.StatusToast = "Type the task and press Enter (Esc keeps the draft)"
 	case key.Kind == KeyRune && key.Rune == 's':
 		return state, Action{Kind: ActionShell, RepoPath: state.PromptRepo}
+	case key.Kind == KeyRune && key.Rune == 'c':
+		return state, Action{Kind: ActionCode, RepoPath: state.PromptRepo}
 	case key.Kind == KeyRune && key.Rune == 'o':
 		state.StatusToast = "Opening the app in your browser…"
 		return state, Action{Kind: ActionOpenApp}
@@ -556,10 +749,10 @@ func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
 			state.StatusToast = "Exception folding active (>40 items)"
 		}
 	case key.Kind == KeyRune && key.Rune == 'w':
-		// Jump to first NeedsYou item.
-		for i, item := range sorted {
+		// Jump to the first work needing the person.
+		for _, item := range state.Rows() {
 			if item.NeedsYou {
-				state.SelectedIndex = i
+				state.SelectedID = item.ID
 				state.Level = Level2Fleet
 				state.StatusToast = fmt.Sprintf("Focused Needs-You item %s", item.ID)
 				break
@@ -570,7 +763,21 @@ func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
 }
 
 func updateDecisionLevel(state AppState, key KeyEvent) (AppState, Action) {
-	item, ok := state.SelectedFleetItem()
+	if !state.Review.Pinned() {
+		if st, ok := openReview(state); ok {
+			state = st
+		}
+	}
+	item, ok := state.Review.Item, state.Review.Pinned()
+	if key.Kind == KeyRune && (key.Rune == 'a' || key.Rune == 'r') && state.Review.Blocked() {
+		why := map[string]string{
+			"changed":  "This work changed since you opened it",
+			"gone":     "This work left the list since you opened it",
+			"not live": "The readings stopped being live while you reviewed",
+		}[state.Review.Condition]
+		state.StatusToast = why + ". Press u to reload the review before deciding"
+		return state, Action{Kind: ActionNone}
+	}
 	switch {
 	case key.Kind == KeyEsc:
 		if state.TraceModal {
@@ -578,6 +785,21 @@ func updateDecisionLevel(state AppState, key KeyEvent) (AppState, Action) {
 			return state, Action{Kind: ActionNone}
 		}
 		state.Level = Level2Fleet
+		state.Review = PinnedReview{}
+		return state, Action{Kind: ActionNone}
+	case key.Kind == KeyRune && key.Rune == 'u':
+		if state.Snapshot.Unavailable || state.Snapshot.Stale {
+			state.StatusToast = "The readings are not live yet; reload once they are"
+			return state, Action{Kind: ActionNone}
+		}
+		live, found := findItem(state.Snapshot.Fleet, state.Review.Item.ID)
+		if !found {
+			state.StatusToast = "This work is no longer in the list; press Esc to go back"
+			return state, Action{Kind: ActionNone}
+		}
+		state.Review = PinnedReview{Item: live, OpenedAt: state.Now}
+		state.ReviewOpenedAt = state.Now
+		state.StatusToast = "Review reloaded"
 		return state, Action{Kind: ActionNone}
 	case key.Kind == KeyTab:
 		state.L3FocusDiff = !state.L3FocusDiff
@@ -630,4 +852,141 @@ func fallbackText(s, def string) string {
 		return def
 	}
 	return s
+}
+
+// updatePrompt edits the one-line task prompt: cursor keys, word and line deletes, safe
+// paste (never sends), Esc keeps the draft, Ctrl+C clears it.
+func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
+	runes := []rune(state.PromptBuffer)
+	cur := clampCursor(state.PromptCursor, len(runes))
+	set := func(r []rune, c int) {
+		state.PromptBuffer = string(r)
+		state.PromptCursor = clampCursor(c, len(r))
+	}
+	insert := func(text string) {
+		ins := []rune(text)
+		r := append(append(append([]rune{}, runes[:cur]...), ins...), runes[cur:]...)
+		set(r, cur+len(ins))
+	}
+	wordLeft := func() int {
+		i := cur
+		for i > 0 && runes[i-1] == ' ' {
+			i--
+		}
+		for i > 0 && runes[i-1] != ' ' {
+			i--
+		}
+		return i
+	}
+	wordRight := func() int {
+		i := cur
+		for i < len(runes) && runes[i] == ' ' {
+			i++
+		}
+		for i < len(runes) && runes[i] != ' ' {
+			i++
+		}
+		return i
+	}
+	switch key.Kind {
+	case KeyAlt:
+		switch key.Rune {
+		case 'b':
+			set(runes, wordLeft())
+		case 'f':
+			set(runes, wordRight())
+		case 'd':
+			set(append(append([]rune{}, runes[:cur]...), runes[wordRight():]...), cur)
+		case 0x7f:
+			i := wordLeft()
+			set(append(append([]rune{}, runes[:i]...), runes[cur:]...), i)
+		}
+	case KeyEsc, KeyTab:
+		state.PromptMode = false
+		if strings.TrimSpace(state.PromptBuffer) != "" {
+			state.StatusToast = "Draft kept: press / to go back to it"
+		}
+	case KeyCtrlC:
+		if len(runes) == 0 {
+			state.PromptMode = false
+		}
+		set(nil, 0)
+		state.StatusToast = "Draft cleared"
+	case KeyEnter:
+		text := strings.TrimSpace(state.PromptBuffer)
+		if text == "" {
+			return state, Action{Kind: ActionNone}
+		}
+		state.PromptMode = false
+		set(nil, 0)
+		if len(state.Unsent) > 0 {
+			// A task that failed to send earlier comes back now that the prompt is free.
+			next := state.Unsent[0]
+			state.Unsent = state.Unsent[1:]
+			state.PromptMode = true
+			set([]rune(next), len([]rune(next)))
+		}
+		repo := state.PromptRepo
+		if repo == "" {
+			if item, ok := state.SelectedFleetItem(); ok {
+				repo = item.Repo
+			}
+		}
+		return state, Action{Kind: ActionDispatchPrompt, RepoPath: repo, PromptText: text}
+	case KeyBackspace:
+		if cur > 0 {
+			set(append(append([]rune{}, runes[:cur-1]...), runes[cur:]...), cur-1)
+		}
+	case KeyDelete:
+		if cur < len(runes) {
+			set(append(append([]rune{}, runes[:cur]...), runes[cur+1:]...), cur)
+		}
+	case KeyLeft:
+		set(runes, cur-1)
+	case KeyRight:
+		set(runes, cur+1)
+	case KeyHome:
+		set(runes, 0)
+	case KeyEnd:
+		set(runes, len(runes))
+	case KeyCtrl:
+		switch key.Rune {
+		case 'a':
+			set(runes, 0)
+		case 'e':
+			set(runes, len(runes))
+		case 'b':
+			set(runes, cur-1)
+		case 'f':
+			set(runes, cur+1)
+		case 'u': // delete to the start
+			set(append([]rune{}, runes[cur:]...), 0)
+		case 'k': // delete to the end
+			set(append([]rune{}, runes[:cur]...), cur)
+		case 'w': // delete the word before the cursor
+			i := wordLeft()
+			set(append(append([]rune{}, runes[:i]...), runes[cur:]...), i)
+		case 'd':
+			if cur < len(runes) {
+				set(append(append([]rune{}, runes[:cur]...), runes[cur+1:]...), cur)
+			}
+		}
+	case KeyPaste:
+		insert(cleanPaste(key.Text))
+	case KeyRune:
+		if key.Rune >= 32 {
+			insert(string(key.Rune))
+		}
+	}
+	return state, Action{Kind: ActionNone}
+}
+
+func clampCursor(c, n int) int {
+	if c < 0 {
+		return 0
+	}
+	if c > n {
+		return n
+	}
+	return c
 }

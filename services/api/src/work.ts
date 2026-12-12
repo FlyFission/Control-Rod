@@ -3671,6 +3671,12 @@ export async function requestCheck(db: Db, cfg: WorkConfig, packageId: string) {
     if (latest && latest.status !== "succeeded") {
       throw new Refusal(409, "wrong-state", "The author is revising this package. A new check waits until that revision finishes");
     }
+    // A check reads the tests from the author's run, so a new one would meet the same record and
+    // could never pass. Running the tests again takes an author run (Send back), which runs them.
+    const tests = testsOf(latest?.body);
+    if (tests && tests.outcome === "not-run") {
+      throw new Refusal(409, "tests-not-run", `${testsSentence(tests)} A new check would see the same result. Send the card back to run the author and the tests again, or accept it with findings.`);
+    }
     const run = await queueRun(c, cfg, pkg.id, pkg.revision, "pre-check", current.round, undefined, true);
     if (!run) throw new Refusal(409, "sticky-fail", STICKY_FAIL_REASON);
     return run;

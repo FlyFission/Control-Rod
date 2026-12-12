@@ -843,6 +843,12 @@ async function openCommand() {
  * your cards, a line for a new task, your shell one key away. Help is `controlrod help`.
  */
 async function sessionCommand() {
+  // A shell or agent opened from the control room carries CONTROLROD_SESSION: going back is one
+  // exit away, so a second control room is not stacked inside the first.
+  if (process.env.CONTROLROD_SESSION) {
+    console.log("You're already inside Control Rod. Type exit (or quit your agent) to go back to the control room.");
+    return 0;
+  }
   const running = await findRunning(home, port, root);
   if (running?.foreign) {
     console.error(`Port ${port} is in use by something else${running.command ? `: ${running.command}` : ""}.`);
@@ -917,6 +923,15 @@ const runAsync = (cmd, args, opts) =>
     const child = spawn(cmd, args, { stdio: "inherit", ...opts });
     child.on("error", () => done(false));
     child.on("exit", (code) => done(code === 0));
+  });
+// The same, for a step whose output is read: resolves like spawnSync ({ status, stdout }).
+const spawnAsync = (cmd, args, opts = {}) =>
+  new Promise((done) => {
+    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "inherit"], ...opts });
+    let stdout = "";
+    child.stdout?.on("data", (d) => (stdout += d));
+    child.on("error", () => done({ status: 1, stdout }));
+    child.on("close", (code) => done({ status: code ?? 1, stdout }));
   });
 
 async function cardsCommand(run) {
@@ -1034,14 +1049,14 @@ async function updateCommand(flags) {
           if (s.code !== 0) throw new UpdateError("Could not stop what is using Control Rod's port; nothing was changed.");
           return { wasRunning: s.wasRunning, mode: s.mode };
         },
-        prepare: (read) => {
-          const chosen = chooseNode({
+        prepare: async (read) => {
+          const chosen = await chooseNode({
             read,
             have: process.versions.node,
             node: process.execPath,
             env: cleanEnv(),
             mise: findMise(),
-            run: spawnSync,
+            run: spawnAsync,
             log: (m) => console.log(m),
             me,
           });

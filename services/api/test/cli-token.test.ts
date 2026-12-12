@@ -23,7 +23,8 @@ describe("the command-line token", () => {
     const list = await h.app.inject({ method: "GET", url: "/captures", headers: cli });
     expect(list.statusCode, list.body).toBe(200);
     expect(list.json().some((c: { id: string }) => c.id === add.json().id)).toBe(true);
-    for (const url of ["/packages", "/workspace/projects", "/office"]) {
+    // The terminal control room's instruments read these too (daemon/internal/tui/client.go).
+    for (const url of ["/packages", "/workspace/projects", "/office", "/office/figures", "/scrams", "/usage", "/usage/limits", "/governance/matrix", "/governance/oversight"]) {
       expect((await h.app.inject({ method: "GET", url, headers: cli })).statusCode, url).toBe(200);
     }
   });

@@ -13,7 +13,9 @@ The owner typed `controlrod update` in Ubuntu on WSL and got "command not found"
 
 | # | Decision | Owner's words | Given | Reading | Out of scope |
 | --- | --- | --- | --- | --- | --- |
-| D1 | Installing must work from the published directions, in several ways. | "We need to make this intuitive for users. Like, if they install it or follow directions on our repo, it should work." and "It needs to be extremely clear and easy to install our product in a variety of ways." | 2026-12-11 19:01 UTC, project chat and thread | One line per system, proven in CI; guides rewritten around it. | Apple signing (owner: only where it adds real value); native Windows agents. |
+| D1 | Installing must work from the published directions. | "We need to make this intuitive for users. Like, if they install it or follow directions on our repo, it should work.  Does it?" | 2026-12-11, project chat at 19:01 UTC | Walk every route on a clean machine; fix what breaks; prove it in CI. | Apple signing (owner: only where it adds real value). |
+| D2 | Several clear ways to install. | "It needs to be extremely clear and easy to install our product in a variety of ways." | 2026-12-11, project thread at 19:01 UTC | One line per system plus downloads and from source; guides rewritten around it. | Native Windows agents. |
+| D3 | Merge on green. | "Yes, merge when green" | 2026-12-12, decision card in the project thread at 01:16 UTC | Covers PR #478 and its trust surfaces. | Publishing a release. |
 
 ## Required links
 

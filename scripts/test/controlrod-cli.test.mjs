@@ -144,6 +144,32 @@ test("with no Node that meets the floor, the command names the floor", () => {
   assert.match(out.stderr, /needs Node\.js 99\.1\.2 or later \(found: v/);
 });
 
+test("the installed app's update looks for the release before stopping anything, and leaves a current install alone", () => {
+  const dir = tmp("installer");
+  const log = join(dir, "ran.log");
+  const run = (newest) => {
+    writeFileSync(join(dir, "install.sh"), `#!/bin/sh\necho "\${CONTROLROD_CHECK:-install}" >> '${log}'\n[ "$CONTROLROD_CHECK" = 1 ] && { ${newest}; exit $?; }\nexit 0\n`);
+    writeFileSync(log, "");
+    const home = tmp("home");
+    const out = spawnSync(process.execPath, [join(repoRoot, "scripts", "cr.mjs"), "update"], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, CONTROLROD_HOME: join(home, ".controlrod"), CONTROLROD_PORT: "7398", CONTROLROD_PACKAGED: "1", CONTROLROD_INSTALL_URL: `file://${join(dir, "install.sh")}` },
+    });
+    return { ...out, ran: readFileSync(log, "utf8").split("\n").filter(Boolean) };
+  };
+  const current = run('echo "Installed: 0.3.0. Newest: 0.3.0."');
+  assert.equal(current.status, 0, current.stderr);
+  assert.match(current.stdout, /0\.3\.0 is installed and up to date/);
+  assert.deepEqual(current.ran, ["1"], "only the check ran");
+  const offline = run("exit 1");
+  assert.equal(offline.status, 1);
+  assert.match(offline.stderr, /Nothing was changed/);
+  assert.deepEqual(offline.ran, ["1"]);
+  const newer = run('echo "Installed: 0.2.0. Newest: 0.3.0."');
+  assert.equal(newer.status, 0, newer.stderr);
+  assert.deepEqual(newer.ran, ["1", "install"]);
+});
+
 test("link refuses native Windows", () => {
   assert.equal(link(repoRoot, { env: { HOME: tmp("home") }, os: "win32" }).status, "unsupported");
 });

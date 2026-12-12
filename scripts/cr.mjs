@@ -978,11 +978,28 @@ async function packagedUpdate(flags) {
   try {
     if (flags.check) return install({ CONTROLROD_CHECK: "1" });
     // The running copy holds the old files open; stop it, install, then start the new one.
+    // Find the release for this machine before anything stops, and leave a current install running.
+    const look = spawnSync("sh", [script], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], env: { ...env, CONTROLROD_CHECK: "1" } });
+    const seen = /Installed: (.*)\. Newest: (.*)\./.exec(look.stdout ?? "");
+    if (look.status !== 0 || !seen) {
+      console.error("Could not find the newest release. Nothing was changed.");
+      return 1;
+    }
+    if (seen[1] === seen[2]) {
+      console.log(`Control Rod ${seen[2]} is installed and up to date.`);
+      return 0;
+    }
     const stopped = await stopCommand({ quiet: true });
     if (stopped.code !== 0) return stopped.code;
     const code = install();
-    if (code === 0 && stopped.wasRunning && flags.restart !== false) {
-      spawnSync("controlrod", ["start", "--background", "--no-open"], { stdio: "inherit", env });
+    if (stopped.wasRunning && flags.restart !== false) {
+      // After a failed install the old version is still in place: start it again rather than leave it stopped.
+      if (code !== 0) console.error("\nThe update did not install. Starting the version you had again.");
+      const started = spawnSync("controlrod", ["start", "--background", "--no-open"], { stdio: "inherit", env }).status ?? 1;
+      if (code === 0 && started !== 0) {
+        console.error(`\nThe new version is installed but did not start. See \`${me} logs\` and \`${me} doctor\`.`);
+        return started;
+      }
     }
     return code;
   } finally {
@@ -1024,8 +1041,9 @@ async function updateCommand(flags) {
           });
           if (!chosen.ok) return chosen;
           tool = chosen;
-          if (!whichIn("pnpm", tool.env.PATH)) {
-            return { ok: false, message: `pnpm was not found. Install it (https://pnpm.io/installation) and run \`${me} update\` again.` };
+          // Everything the install and build need, found before anything stops.
+          for (const [cmd, how] of [["pnpm", "https://pnpm.io/installation"], ["go", "https://go.dev/dl/"], ["python3", "https://www.python.org/downloads/"]]) {
+            if (!whichIn(cmd, tool.env.PATH)) return { ok: false, message: `${cmd} was not found. Install it (${how}) and run \`${me} update\` again.` };
           }
           return { ok: true };
         },

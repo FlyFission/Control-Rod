@@ -40,16 +40,23 @@ if [ ! -f "$root/scripts/cr.mjs" ]; then
   exit 1
 fi
 export CONTROLROD_CLI=1
-# Node 22.12 or later: the one on PATH first (what version managers select), then the one that ran \`pnpm cr link\`.
-ok='const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=12)?0:1)'
-if command -v node >/dev/null 2>&1 && node -e "$ok" 2>/dev/null; then
-  exec node "$root/scripts/cr.mjs" "$@"
+# The Node this checkout needs (its package.json "engines.node"): the one on PATH first (what version
+# managers select), then the one mise installed for the checkout's mise.toml, then the one that ran
+# \`pnpm cr link\`. The chosen Node's folder goes first on PATH, so pnpm and the build use it too.
+ok='const m=/(\\d+)\\.(\\d+)\\.(\\d+)/.exec(require(process.argv[1]).engines.node);const h=process.versions.node.split(".").map(Number);for(let i=0;i<3;i++)if(h[i]!==+m[i+1])process.exit(h[i]>+m[i+1]?0:1)'
+fits() { [ -n "$1" ] && [ -x "$1" ] && "$1" -e "$ok" "$root/package.json" 2>/dev/null; }
+run() { n=$1; shift; PATH="$(dirname "$n"):$PATH" exec "$n" "$root/scripts/cr.mjs" "$@"; }
+node=$(command -v node 2>/dev/null || true)
+if fits "$node"; then run "$node" "$@"; fi
+mise=$(command -v mise 2>/dev/null || echo "$HOME/.local/bin/mise")
+pin=$(sed -n 's/^node *= *"\\(.*\\)"/\\1/p' "$root/mise.toml" 2>/dev/null)
+if [ -x "$mise" ] && [ -n "$pin" ]; then
+  node="$("$mise" where "node@$pin" 2>/dev/null)/bin/node"
+  if fits "$node"; then run "$node" "$@"; fi
 fi
 node=${sq(nodePath)}
-if [ -x "$node" ] && "$node" -e "$ok" 2>/dev/null; then
-  PATH="$(dirname "$node"):$PATH" exec "$node" "$root/scripts/cr.mjs" "$@"
-fi
-echo "controlrod: Control Rod needs Node.js 22.12 or later (found: $(node --version 2>/dev/null || echo none)). https://nodejs.org" >&2
+if fits "$node"; then run "$node" "$@"; fi
+echo "controlrod: Control Rod needs Node.js $(sed -n 's/.*"node": *">= *\\([0-9.]*\\)".*/\\1/p' "$root/package.json") or later (found: $(node --version 2>/dev/null || echo none)). https://nodejs.org" >&2
 exit 1
 `;
 }

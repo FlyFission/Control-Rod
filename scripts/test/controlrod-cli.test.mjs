@@ -109,6 +109,67 @@ test("the command skips a Node on PATH that is too old", () => {
   assert.match(out.stdout, /^Control Rod /);
 });
 
+test("the command uses the Node mise installed for the checkout's pin when the one on PATH is below package.json's floor", () => {
+  const root = tmp("checkout");
+  mkdirSync(join(root, "scripts"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ engines: { node: `>=${process.versions.node}` } }));
+  writeFileSync(join(root, "mise.toml"), '[tools]\nnode = "9.9.9"\n');
+  writeFileSync(join(root, "scripts", "cr.mjs"), "console.log(JSON.stringify({ node: process.execPath, args: process.argv.slice(2), first: process.env.PATH.split(':')[0] }))\n");
+  const installs = tmp("mise-installs");
+  mkdirSync(join(installs, "bin"));
+  symlinkSync(process.execPath, join(installs, "bin", "node"));
+  const bin = tmp("bin");
+  // An older Node first on PATH: it fails the floor check.
+  writeFileSync(join(bin, "node"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  writeFileSync(join(bin, "mise"), `#!/bin/sh\n[ "$1 $2" = "where node@9.9.9" ] && echo '${installs}' && exit 0\nexit 1\n`, { mode: 0o755 });
+  const cmd = join(tmp("cmd"), "controlrod");
+  writeFileSync(cmd, shim(root, "/nowhere/node"), { mode: 0o755 });
+  const out = spawnSync(cmd, ["update", "two words"], { encoding: "utf8", env: { HOME: tmp("home"), PATH: `${bin}:/usr/bin:/bin` } });
+  assert.equal(out.status, 0, out.stderr);
+  const got = JSON.parse(out.stdout);
+  // Node reports its real path (through the symlink), so the PATH entry shows which one ran.
+  assert.equal(got.first, join(installs, "bin"), "mise's Node ran, and pnpm and the build get it too");
+  assert.deepEqual(got.args, ["update", "two words"]);
+});
+
+test("with no Node that meets the floor, the command names the floor", () => {
+  const root = tmp("checkout");
+  mkdirSync(join(root, "scripts"));
+  writeFileSync(join(root, "package.json"), '{ "engines": { "node": ">=99.1.2" } }');
+  writeFileSync(join(root, "scripts", "cr.mjs"), "");
+  const cmd = join(tmp("cmd"), "controlrod");
+  writeFileSync(cmd, shim(root), { mode: 0o755 });
+  const out = spawnSync(cmd, ["version"], { encoding: "utf8", env: { HOME: tmp("home"), PATH: `${resolve(process.execPath, "..")}:/usr/bin:/bin` } });
+  assert.equal(out.status, 1);
+  assert.match(out.stderr, /needs Node\.js 99\.1\.2 or later \(found: v/);
+});
+
+test("the installed app's update looks for the release before stopping anything, and leaves a current install alone", () => {
+  const dir = tmp("installer");
+  const log = join(dir, "ran.log");
+  const run = (newest) => {
+    writeFileSync(join(dir, "install.sh"), `#!/bin/sh\necho "\${CONTROLROD_CHECK:-install}" >> '${log}'\n[ "$CONTROLROD_CHECK" = 1 ] && { ${newest}; exit $?; }\nexit 0\n`);
+    writeFileSync(log, "");
+    const home = tmp("home");
+    const out = spawnSync(process.execPath, [join(repoRoot, "scripts", "cr.mjs"), "update"], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, CONTROLROD_HOME: join(home, ".controlrod"), CONTROLROD_PORT: "7398", CONTROLROD_PACKAGED: "1", CONTROLROD_INSTALL_URL: `file://${join(dir, "install.sh")}` },
+    });
+    return { ...out, ran: readFileSync(log, "utf8").split("\n").filter(Boolean) };
+  };
+  const current = run('echo "Installed: 0.3.0. Newest: 0.3.0."');
+  assert.equal(current.status, 0, current.stderr);
+  assert.match(current.stdout, /0\.3\.0 is installed and up to date/);
+  assert.deepEqual(current.ran, ["1"], "only the check ran");
+  const offline = run("exit 1");
+  assert.equal(offline.status, 1);
+  assert.match(offline.stderr, /Nothing was changed/);
+  assert.deepEqual(offline.ran, ["1"]);
+  const newer = run('echo "Installed: 0.2.0. Newest: 0.3.0."');
+  assert.equal(newer.status, 0, newer.stderr);
+  assert.deepEqual(newer.ran, ["1", "install"]);
+});
+
 test("link refuses native Windows", () => {
   assert.equal(link(repoRoot, { env: { HOME: tmp("home") }, os: "win32" }).status, "unsupported");
 });
@@ -236,6 +297,18 @@ test("refuses, before stopping anything: another branch, own commits, no git clo
   const plain = tmp("plain");
   await assert.rejects(update(plain, {}, { ...f.deps, git: gitRunner(plain) }), /not a git clone/);
   assert.deepEqual(f.steps(), [], "nothing was stopped");
+});
+
+test("a toolchain the new version cannot run with is found before anything stops; nothing changes", async () => {
+  const f = fixture();
+  commit(f.origin, "a.txt", "two\n", "needs a newer Node");
+  let seen;
+  f.deps.prepare = (read) => ((seen = read("a.txt")), { ok: false, message: "Control Rod needs Node.js 99.0.0 or later." });
+  await assert.rejects(update(f.root, {}, f.deps), (e) => e instanceof UpdateError && /99\.0\.0 or later\.\nNothing was changed\./.test(e.message));
+  assert.equal(seen, "two", "prepare reads the new version's files");
+  assert.deepEqual(f.steps(), [], "nothing was stopped");
+  assert.equal(gitIn(f.root, "rev-parse", "HEAD"), f.first);
+  assert.equal(existsSync(join(f.root, ".git", "controlrod-update.json")), false, "no unfinished update is left behind");
 });
 
 test("when the running copy will not stop yet, nothing changes", async () => {

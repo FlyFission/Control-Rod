@@ -3,8 +3,10 @@
 // argument (`machine()` for the real one), so the tests can stand in a platform, a user id and the
 // commands on PATH.
 import { spawnSync } from "node:child_process";
-import { openSync, readSync, closeSync, realpathSync } from "node:fs";
+import { openSync, readFileSync, readSync, closeSync, realpathSync } from "node:fs";
 import { platform } from "node:os";
+import { join } from "node:path";
+import { atLeast, nodeFloor } from "./toolchain.mjs";
 
 /** Anthropic's install of Claude Code's native build, the one the daemon can identify by digest. */
 export const CLAUDE_NATIVE_INSTALL = "curl -fsSL https://claude.ai/install.sh | bash";
@@ -18,7 +20,7 @@ export const CLAUDE_NATIVE_INSTALL = "curl -fsSL https://claude.ai/install.sh | 
 export const checkoutPnpm = (root, env) => ({ cmd: "pnpm", opts: { cwd: root, env } });
 
 /** The real machine. `pnpm` is how update runs pnpm (checkoutPnpm). */
-export function machine(env = process.env, pnpm) {
+export function machine(env = process.env, pnpm, floor) {
   const os = platform();
   const which = (cmd) => {
     const r = spawnSync(os === "win32" ? "where" : "which", [cmd], { encoding: "utf8" });
@@ -33,6 +35,7 @@ export function machine(env = process.env, pnpm) {
     getuid: () => (typeof process.getuid === "function" ? process.getuid() : undefined),
     env,
     node: process.versions.node,
+    nodeFloor: floor,
     pnpm,
     which,
     version,
@@ -61,10 +64,8 @@ export function machine(env = process.env, pnpm) {
   };
 }
 
-export function nodeVersionOk(v) {
-  const [maj, min] = v.split(".").map(Number);
-  return maj > 22 || (maj === 22 && min >= 12);
-}
+/** The checkout's Node floor (package.json engines.node), the same one update and the command use. */
+export const checkoutNodeFloor = (root) => nodeFloor(readFileSync(join(root, "package.json"), "utf8"));
 
 /** A native executable (ELF or Mach-O), as the daemon's isNative reads it (daemon/internal/runner/artifact.go). */
 function isNative(head) {
@@ -157,13 +158,14 @@ export function checkMachine(d, { me = "controlrod" } = {}) {
   }
   // `node` on PATH is what the build and the server run; the version check reads the node running this.
   const nodeFound = d.version("node");
-  if (nodeFound && !nodeVersionOk(d.node)) {
-    lines.push(`MISSING  node 22.12+: found ${nodeFound}, need >= v22.12.0`);
+  const floor = d.nodeFloor;
+  if (nodeFound && !atLeast(d.node, floor)) {
+    lines.push(`MISSING  node ${floor}+: found ${nodeFound}, need >= v${floor}`);
     ok = false;
   } else if (!nodeFound) {
-    lines.push("MISSING  node 22.12+");
+    lines.push(`MISSING  node ${floor}+`);
     ok = false;
-  } else lines.push(`ok    node 22.12+: ${nodeFound}`);
+  } else lines.push(`ok    node ${floor}+: ${nodeFound}`);
   for (const [name, found, required] of [
     // The pnpm update runs, started where update starts it; not whatever `pnpm` is in the current folder.
     ["pnpm", d.version(d.pnpm.cmd, ["--version"], d.pnpm.opts), true],

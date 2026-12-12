@@ -3,7 +3,7 @@
 // platform and the user id. The checks look at the exit code and at the lines a person reads.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -15,7 +15,7 @@ const system = join(repoRoot, "scripts", "test", "fixtures", "doctor-system.mjs"
 const realWhich = spawnSync("sh", ["-c", "command -v which"], { encoding: "utf8" }).stdout.trim();
 
 const programs = {
-  node: 'echo "${CR_TEST_NODE:-v22.12.0}"',
+  node: 'echo "${CR_TEST_NODE:-v22.24.0}"',
   pnpm: "echo 10.28.0",
   go: 'if [ "$1" = version ]; then echo "go version go1.24.7 linux/amd64"; else exit 1; fi',
   python3: "echo Python 3.13.0",
@@ -49,7 +49,7 @@ function doctor({ platform = "linux", uid = 1000, without, extra, env = {} } = {
       CONTROLROD_HOME: join(home, ".controlrod"),
       CR_TEST_PLATFORM: platform,
       CR_TEST_UID: String(uid),
-      CR_TEST_NODE: "v22.12.0",
+      CR_TEST_NODE: "v22.24.0",
       ...env,
     },
   });
@@ -75,7 +75,7 @@ test("as root with CONTROLROD_DATABASE_URL, doctor goes on to the other checks",
 test("on Linux with everything installed, doctor exits 0 and says agent runs can start", () => {
   const r = doctor();
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /ok {4}node 22\.12\+: v22\.12\.0/);
+  assert.match(r.out, /ok {4}node \d+\.\d+\.\d+\+: v22\.24\.0/);
   assert.match(r.out, /ok {4}pnpm: 10\.28\.0/);
   assert.match(r.out, /ok {4}go: go version go1\.24\.7/);
   assert.match(r.out, /ok {4}agent runs: the sandbox can start on this platform/);
@@ -89,10 +89,11 @@ test("a missing required tool is MISSING and the exit code is 1", () => {
   }
 });
 
-test("a Node older than 22.12 is named with the version found", () => {
+test("a Node older than the checkout's package.json floor is named with the version found", () => {
+  const floor = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")).engines.node.replace(/^>=\s*/, "");
   const r = doctor({ env: { CR_TEST_NODE: "v22.11.0" } });
   assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /MISSING {2}node 22\.12\+: found v22\.11\.0, need >= v22\.12\.0/);
+  assert.ok(r.out.includes(`MISSING  node ${floor}+: found v22.11.0, need >= v${floor}`), r.out);
 });
 
 test("agent CLIs that are missing are marked --, not MISSING, with how to install each", () => {

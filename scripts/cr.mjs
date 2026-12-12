@@ -13,9 +13,10 @@ import { homedir, platform, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureApiDist, newer } from "./lib/api-dist.mjs";
-import { checkMachine, checkoutPnpm, machine } from "./lib/doctor.mjs";
+import { checkMachine, checkoutNodeFloor, checkoutPnpm, machine } from "./lib/doctor.mjs";
 import { commandPath, link, ownerOf, refresh, unlink } from "./lib/link.mjs";
 import { stopLeftoverDatabase } from "./lib/leftover-db.mjs";
+import { chooseNode, findMise } from "./lib/toolchain.mjs";
 import { daemonRestarts } from "./lib/daemon-restarts.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -153,10 +154,11 @@ const me = cli ? "controlrod" : "pnpm cr";
 const appUrl = () => process.env.CONTROLROD_ORIGIN ?? `http://localhost:${port}`;
 
 // Finds a program on PATH without running `which` or `where`, which some minimal systems lack.
-const which = (cmd) => {
+const which = (cmd) => whichIn(cmd, process.env.PATH);
+function whichIn(cmd, PATH) {
   const win = platform() === "win32";
   const exts = win ? ["", ...(process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";").filter(Boolean)] : [""];
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+  for (const dir of (PATH ?? "").split(delimiter)) {
     if (!dir) continue;
     for (const ext of exts) {
       const p = join(dir, cmd + ext);
@@ -170,7 +172,7 @@ const which = (cmd) => {
     }
   }
   return null;
-};
+}
 const version = (cmd, args = ["--version"]) => {
   const r = spawnSync(cmd, args, { encoding: "utf8" });
   return r.status === 0 ? (r.stdout || r.stderr).trim().split("\n")[0] : null;
@@ -233,7 +235,8 @@ function databaseOk() {
  * that bear on agent runs, which a background start always prints.
  */
 function doctor({ agents = false, fix = false } = {}) {
-  const m = checkMachine(machine(process.env, checkoutPnpm(root, cleanEnv())), { me });
+  // The desktop app and the .deb run on the Node inside Electron, so only a checkout has a floor to meet.
+  const m = checkMachine(machine(process.env, checkoutPnpm(root, cleanEnv()), process.env.CONTROLROD_PACKAGED === "1" ? process.versions.node : checkoutNodeFloor(root)), { me });
   for (const l of m.lines) console.log(l);
   let ok = m.ok;
   if (!databaseOk()) ok = false;
@@ -769,9 +772,9 @@ async function stopCommand({ now = false, quiet = false } = {}) {
 }
 
 /** Runs the launcher in this terminal as a child, so this process can return its exit code. */
-function startHere() {
+function startHere(tool = { node: process.execPath, env: cleanEnv() }) {
   return new Promise((done) => {
-    const child = spawn(process.execPath, [join(root, "scripts", "cr.mjs"), "start", "--foreground"], { cwd: root, stdio: "inherit", env: cleanEnv() });
+    const child = spawn(tool.node, [join(root, "scripts", "cr.mjs"), "start", "--foreground"], { cwd: root, stdio: "inherit", env: tool.env });
     // Ctrl+C reaches the child directly (same terminal); a stop signal sent here is passed on.
     const pass = (sig) => () => child.kill(sig);
     process.on("SIGINT", () => undefined);
@@ -977,11 +980,28 @@ async function packagedUpdate(flags) {
   try {
     if (flags.check) return install({ CONTROLROD_CHECK: "1" });
     // The running copy holds the old files open; stop it, install, then start the new one.
+    // Find the release for this machine before anything stops, and leave a current install running.
+    const look = spawnSync("sh", [script], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], env: { ...env, CONTROLROD_CHECK: "1" } });
+    const seen = /Installed: (.*)\. Newest: (.*)\./.exec(look.stdout ?? "");
+    if (look.status !== 0 || !seen) {
+      console.error("Could not find the newest release. Nothing was changed.");
+      return 1;
+    }
+    if (seen[1] === seen[2]) {
+      console.log(`Control Rod ${seen[2]} is installed and up to date.`);
+      return 0;
+    }
     const stopped = await stopCommand({ quiet: true });
     if (stopped.code !== 0) return stopped.code;
     const code = install();
-    if (code === 0 && stopped.wasRunning && flags.restart !== false) {
-      spawnSync("controlrod", ["start", "--background", "--no-open"], { stdio: "inherit", env });
+    if (stopped.wasRunning && flags.restart !== false) {
+      // After a failed install the old version is still in place: start it again rather than leave it stopped.
+      if (code !== 0) console.error("\nThe update did not install. Starting the version you had again.");
+      const started = spawnSync("controlrod", ["start", "--background", "--no-open"], { stdio: "inherit", env }).status ?? 1;
+      if (code === 0 && started !== 0) {
+        console.error(`\nThe new version is installed but did not start. See \`${me} logs\` and \`${me} doctor\`.`);
+        return started;
+      }
     }
     return code;
   } finally {
@@ -991,7 +1011,8 @@ async function packagedUpdate(flags) {
 
 async function updateCommand(flags) {
   if (process.env.CONTROLROD_PACKAGED === "1") return packagedUpdate(flags);
-  const pnpmCmd = which("pnpm");
+  // The Node and PATH the new version installs, builds and starts with (scripts/lib/toolchain.mjs).
+  let tool = { node: process.execPath, env: cleanEnv() };
   try {
     return await update(
       root,
@@ -1009,26 +1030,41 @@ async function updateCommand(flags) {
           if (s.code !== 0) throw new UpdateError("Could not stop what is using Control Rod's port; nothing was changed.");
           return { wasRunning: s.wasRunning, mode: s.mode };
         },
-        install: () => {
-          if (!pnpmCmd) {
-            console.error(`pnpm was not found. Install it (https://pnpm.io/installation) and run \`${me} update\` again.`);
-            return false;
+        prepare: (read) => {
+          const chosen = chooseNode({
+            read,
+            have: process.versions.node,
+            node: process.execPath,
+            env: cleanEnv(),
+            mise: findMise(),
+            run: spawnSync,
+            log: (m) => console.log(m),
+            me,
+          });
+          if (!chosen.ok) return chosen;
+          tool = chosen;
+          // Everything the install and build need, found before anything stops.
+          for (const [cmd, how] of [["pnpm", "https://pnpm.io/installation"], ["go", "https://go.dev/dl/"], ["python3", "https://www.python.org/downloads/"]]) {
+            if (!whichIn(cmd, tool.env.PATH)) return { ok: false, message: `${cmd} was not found. Install it (${how}) and run \`${me} update\` again.` };
           }
-          const pnpm = checkoutPnpm(root, cleanEnv());
+          return { ok: true };
+        },
+        install: () => {
+          const pnpm = checkoutPnpm(root, tool.env);
           return runAsync(pnpm.cmd, ["install", "--frozen-lockfile"], pnpm.opts);
         },
         // The updated checkout's own setup builds it, so a new version's build steps are the ones used.
         build: () =>
-          runAsync(process.execPath, [join(root, "scripts", "cr.mjs"), "setup"], {
+          runAsync(tool.node, [join(root, "scripts", "cr.mjs"), "setup"], {
             cwd: root,
-            env: { ...cleanEnv(), CONTROLROD_FORCE_BUILD: "1" },
+            env: { ...tool.env, CONTROLROD_FORCE_BUILD: "1" },
           }),
         restart: async ({ mode }) => {
           if (mode === "background") {
-            return spawnSync(process.execPath, [join(root, "scripts", "cr.mjs"), "start", "--background", "--no-open"], { cwd: root, stdio: "inherit", env: cleanEnv() }).status ?? 1;
+            return spawnSync(tool.node, [join(root, "scripts", "cr.mjs"), "start", "--background", "--no-open"], { cwd: root, stdio: "inherit", env: tool.env }).status ?? 1;
           }
           console.log("\nControl Rod was running, so it starts again here (Ctrl+C stops it).\n");
-          return startHere();
+          return startHere(tool);
         },
       },
     );

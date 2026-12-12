@@ -169,20 +169,17 @@ func environmentFailure(exitCode int, tail string) (string, bool) {
 	if exitCode == 126 || exitCode == 127 {
 		return "a program the tests call could not be found or started in the sandbox (exit status " + strconv.Itoa(exitCode) + ").", true
 	}
+	// Only a toolchain's own words for a dependency it could not fetch, never general network
+	// errors: a test that checks how the code handles `getaddrinfo ENOTFOUND` and fails is a real
+	// failure. Go is run with GOPROXY=off and Cargo with --offline, so these are what they print.
 	low := strings.ToLower(tail)
 	for _, sig := range []string{
-		"module lookup disabled by goproxy=off",
-		"network is unreachable",
-		"getaddrinfo enotfound",
-		"getaddrinfo eai_again",
-		"temporary failure in name resolution",
-		"can't make http request in the offline mode",
-		"attempting to make an http request, but --offline was specified",
-		"error: failed to download",
-		"corepack",
+		"module lookup disabled by goproxy=off",                           // go
+		"can't make http request in the offline mode",                     // cargo
+		"attempting to make an http request, but --offline was specified", // cargo
 	} {
-		if strings.Contains(low, sig) && (sig != "corepack" || strings.Contains(low, "fetch")) {
-			return "the tests needed something from the internet, which the sandbox does not reach (see the end of the output).", true
+		if strings.Contains(low, sig) {
+			return "the tests needed a package that was not installed, and the sandbox has no internet to fetch it (see the end of the output).", true
 		}
 	}
 	return "", false

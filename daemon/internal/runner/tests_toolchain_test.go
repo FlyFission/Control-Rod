@@ -167,8 +167,9 @@ func TestEnvironmentFailuresAreNotRun(t *testing.T) {
 	}{
 		{127, "sh: 1: vitest: not found", true},
 		{1, "go: module lookup disabled by GOPROXY=off", true},
-		{1, "dial tcp: lookup proxy.golang.org: network is unreachable", true},
-		{1, "npm ERR! getaddrinfo ENOTFOUND registry.npmjs.org", true},
+		{101, "error: attempting to make an HTTP request, but --offline was specified", true},
+		{1, "FAIL fetch.test.ts > reports getaddrinfo ENOTFOUND to the user", false},
+		{1, "--- FAIL: TestDial: dial tcp: network is unreachable", false},
 		{1, "FAIL src/a.test.ts > adds\nexpected 2 to be 3", false},
 		{2, "", false},
 	} {

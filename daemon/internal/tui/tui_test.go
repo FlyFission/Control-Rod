@@ -276,12 +276,12 @@ func TestUpdateKeyboardNavigationAndModals(t *testing.T) {
 		t.Fatalf("after 'r' in L3: got act=%+v", act)
 	}
 	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: 'l'})
-	if act.Kind != ActionShowTrace || !state.TraceModal {
-		t.Fatalf("after 'l' in L3: expected trace modal toggle, got act=%+v trace=%v", act, state.TraceModal)
+	if act.Kind != ActionShowTrace || state.L3Pane != "trace" {
+		t.Fatalf("after 'l' in L3: expected trace modal toggle, got act=%+v pane=%q", act, state.L3Pane)
 	}
 	// First Esc closes trace modal; second Esc returns to L2.
 	state, _ = Update(state, KeyEvent{Kind: KeyEsc})
-	if state.Level != Level3Decision || state.TraceModal {
+	if state.Level != Level3Decision || state.L3Pane != "" {
 		t.Fatalf("first Esc should close trace modal in L3")
 	}
 	state, _ = Update(state, KeyEvent{Kind: KeyEsc})
@@ -351,28 +351,26 @@ func TestL3DecisionInstrumentRendersCustodyFirewallBlindVerdictAndDiff(t *testin
 	// Item 0: WP-0142 (passing blind check, clear firewall, diff preview, CRGO IDs)
 	out0 := StripANSI(Render(state))
 	for _, want := range []string{
-		"WP-0142",
-		"Dwell: 00:19",
-		"CUSTODY",
-		"claude ≠ Checker: codex",
-		"EGRESS",
-		"FIREWALL",
-		"CLEAR",
-		"BLIND CHK",
-		"PASS (blind cross-vendor",
-		"CR-OVR-01",
-		"[STAGE-1]",
-		"[UNVERIFIED NOTE]",
-		"verifySshSkAssertion",
-		"[a] Approve",
-		"[r] Return",
-		"[l] Trace",
-		"[!] SCRAM",
-		"[Esc] Back",
-		"no compliance claim",
+		"DECIDE · Add hardware-backed",
+		"0:19 ago",
+		"WHY YOU", "It waits on your decision",
+		"WHAT CHANGED", "verifySshSkAssertion", "d shows the whole change",
+		"WHAT BLOCKS", "nothing blocks it",
+		"CHECKED", "claude wrote it · codex checked it blind: PASS",
+		"WHERE", "WP-0142",
+		"a accept in the app", "r return in the app", "e evidence",
 	} {
 		if !strings.Contains(out0, want) {
 			t.Errorf("L3 WP-0142 missing %q:\n%s", want, out0)
+		}
+	}
+	// Evidence is one key away, with the checks, findings, firewall and controls.
+	state.PromptMode = false
+	ev, _ := Update(state, KeyEvent{Kind: KeyRune, Rune: 'e'})
+	outE := StripANSI(Render(ev))
+	for _, want := range []string{"EVIDENCE", "[STAGE-1]", "[UNVERIFIED NOTE]", "Firewall clear", "CR-OVR-01"} {
+		if !strings.Contains(outE, want) {
+			t.Errorf("L3 evidence missing %q:\n%s", want, outE)
 		}
 	}
 
@@ -390,11 +388,10 @@ func TestL3DecisionInstrumentRendersCustodyFirewallBlindVerdictAndDiff(t *testin
 	state.Width = 80
 	out1 := StripANSI(Render(state))
 	for _, want := range []string{
-		"WP-0148",
-		GlyphTrip + " HELD",
+		"Rotate webhook",
+		"held at the firewall",
 		"AGENTS.md",
-		"FAIL (blind checker",
-		"CR-MEM-01",
+		"the blind check did not pass",
 	} {
 		if !strings.Contains(out1, want) {
 			t.Errorf("L3 WP-0148 (80-col) missing %q:\n%s", want, out1)

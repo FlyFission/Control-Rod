@@ -186,6 +186,31 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	enterScreen()
 	defer leaveScreen()
 
+	// Signals outside the window: on by default in a real terminal, off with CONTROLROD_SIGNALS=off.
+	// The title is saved on the way in and given back on the way out.
+	signals := screen && !strings.EqualFold(os.Getenv("CONTROLROD_SIGNALS"), "off")
+	var shown Attention
+	mark := ProgressMarkSupported(os.Getenv)
+	if signals {
+		_, _ = io.WriteString(out, "\x1b[22;0t")
+		defer func() {
+			if mark {
+				_, _ = io.WriteString(out, SignalsClear)
+			}
+			_, _ = io.WriteString(out, TitleRestore)
+		}()
+	}
+	signal := func(force bool) {
+		if !signals {
+			return
+		}
+		next := Carry(shown, AttentionOf(state.Snapshot))
+		if change := SignalChange(shown, next, state.PromptRepoName, force, mark); change != "" {
+			_, _ = io.WriteString(out, change)
+		}
+		shown = next
+	}
+
 	// The terminal's own width when none was asked for, followed as the window is resized.
 	fitWidth := func() {
 		if !outTTY {
@@ -263,6 +288,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	receive := func(s PlantSnapshot) {
 		state = ApplySnapshot(state, KeepLastGood(state.Snapshot, s))
 		state.Now = nowFn()
+		signal(false)
 	}
 	// Sending a task runs off the loop too; its result comes back on dispatchCh.
 	type dispatchDone struct {
@@ -353,6 +379,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				_ = setKeyMode(inFile)
 			}
 			enterScreen()
+			signal(true)
 			fitWidth()
 			startFetch()
 			if err != nil {
@@ -378,6 +405,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				_ = setKeyMode(inFile)
 			}
 			enterScreen()
+			signal(true)
 			fitWidth()
 			startFetch()
 			if err != nil {
@@ -465,6 +493,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		case <-ticker.C:
 			state.Now = nowFn()
 			state = ApplySnapshot(state, MarkStale(state.Snapshot, state.Now, refresh))
+			signal(false)
 			if err := draw(state); err != nil {
 				return err
 			}

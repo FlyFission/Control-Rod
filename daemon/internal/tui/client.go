@@ -136,6 +136,10 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 		auditTrips := 0
 		egressTrips := 0
 		inputChanged := 0
+		// A tile is known only when every live card has its reading (Law 2).
+		// A counted trip is still shown: a real alarm is never hidden.
+		auditKnown := errPackages == nil
+		egressKnown := errPackages == nil
 
 		for _, f := range figuresRaw.Figures {
 			id := f.PackageID
@@ -153,6 +157,12 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 			}
 
 			auditStatus := inferAuditStatus(f, pkg)
+			if auditStatus == "" && f.State != "stuck" {
+				auditKnown = false
+			}
+			if pkg.EgressSummary == "" {
+				egressKnown = false
+			}
 			if auditStatus == "TRIP" || f.State == "stuck" || (pkg.FirewallHeld != nil && *pkg.FirewallHeld) {
 				auditTrips++
 			}
@@ -204,12 +214,12 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 		snap.Annunciator.AuditTrip = AnnunciatorTile{
 			Label: "AUDIT TRIP",
 			Count: auditTrips,
-			Known: true,
+			Known: auditKnown || auditTrips > 0,
 		}
 		snap.Annunciator.LaneEgress = AnnunciatorTile{
 			Label: "LANE/EGRESS",
 			Count: egressTrips,
-			Known: true,
+			Known: egressKnown || egressTrips > 0,
 		}
 		snap.Annunciator.InputChanged = inputChanged
 	} else if errPackages == nil {
@@ -266,9 +276,12 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 		if blindCatches == 0 && oversightRaw.BlindCheckCaughtCount > 0 {
 			blindCatches = oversightRaw.BlindCheckCaughtCount
 		}
-		dwellSec := oversightRaw.MedianDwellSeconds
-		if dwellSec == 0 && oversightRaw.MeanDwellSeconds != nil {
-			dwellSec = *oversightRaw.MeanDwellSeconds
+		// Dwell is known only when the API reports it; null stays unknown (Law 2).
+		dwellSec, dwellKnown := 0.0, false
+		if oversightRaw.MedianDwellSeconds != nil {
+			dwellSec, dwellKnown = *oversightRaw.MedianDwellSeconds, true
+		} else if oversightRaw.MeanDwellSeconds != nil {
+			dwellSec, dwellKnown = *oversightRaw.MeanDwellSeconds, true
 		}
 		rubberWarn := oversightRaw.RubberStampWarning || oversightRaw.RubberStampAlert
 
@@ -287,6 +300,7 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 			BlindPackagesChecked: blindChecked,
 			BlindCatches:         blindCatches,
 			MedianDwellSeconds:   dwellSec,
+			DwellKnown:           dwellKnown,
 			MinSampleThreshold:   minN,
 			DwellFloorSeconds:    floor,
 			RubberStampWarning:   rubberWarn,
@@ -623,6 +637,7 @@ func DemoSnapshot(now time.Time) PlantSnapshot {
 			BlindPackagesChecked: 24,
 			BlindCatches:         5,
 			MedianDwellSeconds:   42,
+			DwellKnown:           true,
 			MinSampleThreshold:   10,
 			DwellFloorSeconds:    5,
 			RubberStampWarning:   false,
@@ -1059,7 +1074,7 @@ type apiOversightResponse struct {
 	Overrides             int      `json:"overrides"`
 	BlindPackagesChecked  int      `json:"blind_packages_checked"`
 	BlindCatches          int      `json:"blind_catches"`
-	MedianDwellSeconds    float64  `json:"median_dwell_seconds"`
+	MedianDwellSeconds    *float64 `json:"median_dwell_seconds"`
 	MinSampleThreshold    int      `json:"min_sample_threshold"`
 	DwellFloorSeconds     float64  `json:"dwell_floor_seconds"`
 	RubberStampWarning    bool     `json:"rubber_stamp_warning"`

@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -859,6 +862,76 @@ func TestCardListOnlyIsHonest(t *testing.T) {
 	for _, bad := range []string{"Old finished work", "Closed work", " 0s", "PENDING", "FW: CLEAR", "WITHDRAWN"} {
 		if strings.Contains(out, bad) {
 			t.Fatalf("frame should not contain %q:\n%s", bad, out)
+		}
+	}
+}
+
+// Figures load but cards carry no audit/egress reading and dwell is null:
+// those instruments must read unknown, never a nominal zero or OK (Law 2).
+func TestMissingReadingsStayUnknown(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/office/figures":
+			_, _ = w.Write([]byte(`{"figures":[{"id":"P-1","title":"Fix the login typo","state":"working","since":"2026-12-12T00:00:00Z"}],"needs_me":0}`))
+		case "/packages":
+			_, _ = w.Write([]byte(`[{"id":"P-1","title":"Fix the login typo","status":"in-work"}]`))
+		case "/governance/oversight":
+			_, _ = w.Write([]byte(`{"totalDecisions":40,"humanOverrideCount":1,"meanDwellSeconds":null}`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+	snap := FetchSnapshot(context.Background(), srv.URL, "")
+	if snap.Annunciator.AuditTrip.Known || snap.Annunciator.LaneEgress.Known {
+		t.Fatalf("audit/egress tiles must be unknown without readings: %+v %+v", snap.Annunciator.AuditTrip, snap.Annunciator.LaneEgress)
+	}
+	if snap.Oversight.DwellKnown {
+		t.Fatalf("null dwell must stay unknown")
+	}
+	if st := snap.Oversight.EffectiveStatus(); st == "OK" {
+		t.Fatalf("oversight without dwell must not read OK")
+	}
+	st := NewAppState(snap, NewPalette(ColorNone))
+	st.Width = 120
+	st.Level = Level4Governance
+	out := Render(st)
+	if strings.Contains(out, "Dwell 0s") || strings.Contains(out, "● OK ·") {
+		t.Fatalf("frame shows a measured zero or OK for missing dwell:\n%s", out)
+	}
+	if !strings.Contains(out, "Dwell —") {
+		t.Fatalf("frame should show the dwell as a dash:\n%s", out)
+	}
+	st.Level = Level3Decision
+	if out := Render(st); strings.Contains(out, "PENDING") {
+		t.Fatalf("L3 shows PENDING for a missing verdict:\n%s", out)
+	}
+}
+
+func TestRepoNameMatchesWorktree(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	root := t.TempDir()
+	main := filepath.Join(root, "payments-api")
+	run := func(dir string, args ...string) {
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		c.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(main, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(main, "init", "-q")
+	run(main, "commit", "-q", "--allow-empty", "-m", "x")
+	wt := filepath.Join(root, "pr483")
+	run(main, "worktree", "add", "-q", "--detach", wt)
+	for _, dir := range []string{main, filepath.Join(main, "sub"), wt} {
+		if got := repoName(dir); got != "payments-api" {
+			t.Fatalf("repoName(%s) = %q, want payments-api", dir, got)
 		}
 	}
 }

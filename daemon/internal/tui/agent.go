@@ -49,7 +49,7 @@ func PickAgent(ctx context.Context, baseURL, token, dir string, getenv func(stri
 				Ecosystem string `json:"ecosystem"`
 			} `json:"author"`
 		}
-		top := filepath.Base(gitTop(dir))
+		top := repoName(dir)
 		hc := &http.Client{Timeout: DefaultClientTimeout}
 		if top != "" && top != "." && getJSON(ctx, hc, strings.TrimRight(baseURL, "/")+"/workspace/projects", token, &projects) == nil {
 			for _, p := range projects {
@@ -67,6 +67,20 @@ func PickAgent(ctx context.Context, baseURL, token, dir string, getenv func(stri
 		}
 	}
 	return CodingAgent{}, false
+}
+
+// repoName names the repository dir is in. For a linked worktree it is the
+// main checkout's folder name, so a worktree still matches its project.
+func repoName(dir string) string {
+	c := exec.Command("git", "rev-parse", "--path-format=absolute", "--git-common-dir")
+	c.Dir = dir
+	if out, err := c.Output(); err == nil {
+		common := strings.TrimSpace(string(out))
+		if filepath.Base(common) == ".git" {
+			return filepath.Base(filepath.Dir(common))
+		}
+	}
+	return filepath.Base(gitTop(dir))
 }
 
 // gitTop is the top folder of the repository dir is in, else dir itself.

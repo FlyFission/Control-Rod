@@ -165,6 +165,7 @@ type OversightHealth struct {
 	BlindPackagesChecked int
 	BlindCatches         int
 	MedianDwellSeconds   float64
+	DwellKnown           bool    // false when the API sends no dwell reading
 	MinSampleThreshold   int     // default 10; below this display INSUFFICIENT DATA
 	DwellFloorSeconds    float64 // default 5.0; below this triggers rubber-stamp warning
 	RubberStampWarning   bool
@@ -191,11 +192,15 @@ func (o OversightHealth) EffectiveStatus() string {
 	if floor <= 0 {
 		floor = 5.0
 	}
-	if o.MedianDwellSeconds > 0 && o.MedianDwellSeconds < floor {
+	if o.DwellKnown && o.MedianDwellSeconds < floor {
 		return "DEGRADED"
 	}
 	if o.Status != "" {
 		return o.Status
+	}
+	if !o.DwellKnown {
+		// Without dwell the rubber-stamp check cannot run: not OK, not degraded.
+		return "DWELL NOT RECORDED"
 	}
 	return "OK"
 }
@@ -319,6 +324,7 @@ type AppState struct {
 	PromptMode     bool
 	PromptBuffer   string
 	PromptRepo     string
+	PromptRepoName string // name of the repository PromptRepo is in (what `c` opens)
 	QuitLabel      string
 	ScramConfirm   bool
 	TraceModal     bool

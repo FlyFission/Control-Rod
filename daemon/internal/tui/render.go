@@ -520,8 +520,8 @@ func renderOversightLine(snap PlantSnapshot, p Palette) string {
 	win := fallbackText(o.WindowLabel, "30d")
 
 	if strings.HasPrefix(st, "INSUFFICIENT") {
-		return p.Muted(fmt.Sprintf("OVERSIGHT HEALTH (%s): %s · Overrides %d/%d · Blind Catch %d/%d · Median Dwell %.0fs",
-			win, st, o.Overrides, o.TotalDecisions, o.BlindCatches, o.BlindPackagesChecked, o.MedianDwellSeconds))
+		return p.Muted(fmt.Sprintf("OVERSIGHT HEALTH (%s): %s · Overrides %d/%d · Blind Catch %d/%d · Median Dwell %s",
+			win, st, o.Overrides, o.TotalDecisions, o.BlindCatches, o.BlindPackagesChecked, dwellText(o)))
 	}
 
 	ovrPct := 0.0
@@ -534,13 +534,24 @@ func renderOversightLine(snap PlantSnapshot, p Palette) string {
 		catchText = fmt.Sprintf("%d/%d (%.0f%%)", o.BlindCatches, o.BlindPackagesChecked, catchPct)
 	}
 
-	summary := fmt.Sprintf("OVERSIGHT HEALTH (%s): Override %d/%d (%.1f%%) · Blind Catch %s · Median Dwell %.0fs",
-		win, o.Overrides, o.TotalDecisions, ovrPct, catchText, o.MedianDwellSeconds)
+	summary := fmt.Sprintf("OVERSIGHT HEALTH (%s): Override %d/%d (%.1f%%) · Blind Catch %s · Median Dwell %s",
+		win, o.Overrides, o.TotalDecisions, ovrPct, catchText, dwellText(o))
 
 	if st == "DEGRADED" {
 		return p.BoldAmber(fmt.Sprintf("%s RUBBER-STAMP WARNING · %s", GlyphNeedsYou, summary))
 	}
+	if st != "OK" {
+		return p.Muted(st + " · " + summary)
+	}
 	return p.Cyan(GlyphActive+" OK · ") + p.Slate(summary)
+}
+
+// dwellText is the median dwell, or a dash when it was not recorded (Law 2).
+func dwellText(o OversightHealth) string {
+	if !o.DwellKnown {
+		return "—"
+	}
+	return fmt.Sprintf("%.0fs", o.MedianDwellSeconds)
 }
 
 func renderLevelTabs(active ViewLevel, p Palette) string {
@@ -698,7 +709,7 @@ func renderL2Fleet(state AppState, w int) string {
 		lines = append(lines, frameRow("│", p.Linework, promptLine, inner))
 	} else {
 		// The prompt bar is always in view, so there is a visible place to say what you want done.
-		repoLabel := filepath.Base(fallbackText(state.PromptRepo, "this folder"))
+		repoLabel := fallbackText(state.PromptRepoName, filepath.Base(fallbackText(state.PromptRepo, "this folder")))
 		lines = append(lines, frameRow("│", p.Linework, " "+p.Cyan("›")+" "+p.Muted("Press / and type what you want done in "+repoLabel), inner))
 		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] New task  [c] Code here  [Enter] Open  [s] Shell  [o] App  [4] Governance  [!] SCRAM  [q] "+quitLabel(state)), inner))
 	}
@@ -820,7 +831,7 @@ func renderL3Decision(state AppState, w int) string {
 	}
 
 	// Blind Cross-Vendor Verdict
-	verdict := fallbackText(item.BlindVerdict, "PENDING — blind cross-vendor check not recorded")
+	verdict := fallbackText(item.BlindVerdict, "— blind cross-vendor check not recorded")
 	verdictStyled := p.Muted(verdict)
 	upV := strings.ToUpper(verdict)
 	switch {

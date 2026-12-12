@@ -126,6 +126,9 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	state.Width = width
 	state.Height = height
 	state.PromptRepo = cfg.DefaultRepo
+	if cfg.DefaultRepo != "" {
+		state.PromptRepoName = repoName(cfg.DefaultRepo)
+	}
 	state.QuitLabel = cfg.QuitLabel
 	state.Now = nowFn()
 

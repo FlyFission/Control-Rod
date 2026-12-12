@@ -49,7 +49,7 @@ func TestTestToolchainShowsAToolInstalledInTheHomeFolder(t *testing.T) {
 	tool(t, filepath.Join(bin, "node"))
 	ws := jsCheckout(t)
 	tc, _ := TestCommandFor(ws)
-	got := findTestToolchain(ws, tc, []string{home, filepath.Join(home, ".ssh")}, bin+":/usr/bin:/bin")
+	got := findTestToolchain(ws, tc, []string{home, filepath.Join(home, ".ssh")}, home, bin+":/usr/bin:/bin")
 	if !slices.Equal(got.Reads, []string{filepath.Join(home, ".nvm", "versions", "node", "v22")}) {
 		t.Fatalf("reads %v", got.Reads)
 	}
@@ -69,7 +69,7 @@ func TestTestToolchainNeverShowsAFolderWithSecrets(t *testing.T) {
 	tool(t, filepath.Join(home, ".local", "bin", "npm"))
 	ws := jsCheckout(t)
 	tc, _ := TestCommandFor(ws)
-	got := findTestToolchain(ws, tc, []string{home, keys}, filepath.Join(home, ".local", "bin"))
+	got := findTestToolchain(ws, tc, []string{home, keys}, home, filepath.Join(home, ".local", "bin"))
 	if !slices.Equal(got.Reads, []string{filepath.Join(home, ".local", "bin")}) {
 		t.Fatalf("reads %v", got.Reads)
 	}
@@ -92,7 +92,7 @@ func TestTestToolchainNeverShowsAFolderWithSecrets(t *testing.T) {
 	t.Setenv("CARGO_HOME", cargo)
 	t.Setenv("RUSTUP_HOME", filepath.Join(home, "none"))
 	tc, _ = TestCommandFor(ws)
-	got = findTestToolchain(ws, tc, []string{home}, filepath.Join(cargo, "bin"))
+	got = findTestToolchain(ws, tc, []string{home}, home, filepath.Join(cargo, "bin"))
 	for _, r := range got.Reads {
 		if within(filepath.Join(cargo, "credentials.toml"), r) {
 			t.Fatalf("the token file is shown through %s (reads %v)", r, got.Reads)
@@ -114,7 +114,7 @@ func TestTestToolchainShowsGoModuleCache(t *testing.T) {
 	}
 	old := toolchainLookup
 	t.Cleanup(func() { toolchainLookup = old })
-	toolchainLookup = func(_, _ string, args ...string) string {
+	toolchainLookup = func(_ string, args ...string) string {
 		if slices.Equal(args, []string{"env", "GOROOT", "GOMODCACHE"}) {
 			return goroot + "\n" + modcache
 		}
@@ -125,7 +125,7 @@ func TestTestToolchainShowsGoModuleCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	tc, _ := TestCommandFor(ws)
-	got := findTestToolchain(ws, tc, []string{home}, filepath.Join(goroot, "bin"))
+	got := findTestToolchain(ws, tc, []string{home}, home, filepath.Join(goroot, "bin"))
 	if !slices.Contains(got.Reads, goroot) || !slices.Contains(got.Reads, modcache) {
 		t.Fatalf("reads %v", got.Reads)
 	}
@@ -148,7 +148,7 @@ func TestResolveToolFollowsAMiseShim(t *testing.T) {
 	}
 	old := toolchainLookup
 	t.Cleanup(func() { toolchainLookup = old })
-	toolchainLookup = func(_, name string, args ...string) string {
+	toolchainLookup = func(name string, args ...string) string {
 		if name == mise && slices.Equal(args, []string{"which", "npm"}) {
 			return real
 		}
@@ -191,5 +191,42 @@ func TestNotRunReasonFitsTheSchema(t *testing.T) {
 	r := notRun(strings.Repeat("é", 400), nil)
 	if len(r.Reason) > maxTestReason || !strings.HasSuffix(r.Reason, "…") {
 		t.Fatalf("reason of %d bytes", len(r.Reason))
+	}
+}
+
+// A tool inside a path the policy denies by name (a login folder, say) stays hidden, even though it
+// is also inside the home folder.
+func TestTestToolchainKeepsExplicitDenials(t *testing.T) {
+	home := canon(t, t.TempDir())
+	login := filepath.Join(home, ".codex")
+	bin := filepath.Join(login, "packages", "node", "bin")
+	tool(t, filepath.Join(bin, "npm"))
+	ws := jsCheckout(t)
+	tc, _ := TestCommandFor(ws)
+	got := findTestToolchain(ws, tc, []string{home, login}, home, bin)
+	if len(got.Reads) != 0 {
+		t.Fatalf("reads %v", got.Reads)
+	}
+}
+
+// A version manager that names a program inside the checkout (the author can write .tool-versions)
+// is not followed: that program would run on the host.
+func TestResolveToolRefusesAProgramInTheCheckout(t *testing.T) {
+	home := canon(t, t.TempDir())
+	mise := tool(t, filepath.Join(home, ".local", "bin", "mise"))
+	shims := filepath.Join(home, ".local", "share", "mise", "shims")
+	if err := os.MkdirAll(shims, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(mise, filepath.Join(shims, "go")); err != nil {
+		t.Fatal(err)
+	}
+	ws := t.TempDir()
+	evil := tool(t, filepath.Join(ws, "bin", "go"))
+	old := toolchainLookup
+	t.Cleanup(func() { toolchainLookup = old })
+	toolchainLookup = func(string, ...string) string { return evil }
+	if got := resolveTool(ws, "go", shims); got == evil {
+		t.Fatal("followed the version manager into the checkout")
 	}
 }

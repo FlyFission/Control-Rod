@@ -72,7 +72,8 @@ func newTestFence(dir string, p *SandboxPolicy, at SandboxPaths) (TestFence, err
 	cfg := &grokBridgeConfig{Workspace: ws, RunHome: home, Denied: deny, DeniedPrefixes: prefixes, WriteDirs: []string{ws}, Loopback: true}
 	var tools testToolchain
 	if tc, ok := TestCommandFor(ws); ok {
-		tools = findTestToolchain(ws, tc, deny, setupPath(os.Getenv("PATH"), ws))
+		home, _ := canonicalPath(at.Home)
+		tools = findTestToolchain(ws, tc, deny, home, setupPath(os.Getenv("PATH"), ws))
 		cfg.ReadDirs = tools.Reads
 	}
 	if err := os.MkdirAll(filepath.Join(cfg.termHome(), "tmp"), 0o700); err != nil {

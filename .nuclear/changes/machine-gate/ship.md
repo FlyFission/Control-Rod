@@ -27,7 +27,7 @@ Release decision: **merge to main once the owner's sign-off is recorded below.**
 | Answer | Ben Huffer tapped "Yes, merge when green" |
 | Given | 2026-12-12T02:15:07Z |
 | Head when asked | `6d6f901` |
-| Later changes | this Signature row; a tightening from the automatic Codex review: only Go's and Cargo's own "could not fetch a dependency offline" messages count as not run, never general network errors a failing test may print |
+| Later changes | this Signature row; a tightening from the automatic Codex review: only Go's and Cargo's own "could not fetch a dependency offline" messages count as not run, never general network errors a failing test may print; from the second Codex review: a folder inside any denied path other than the home folder itself stays hidden, and version-manager lookups run from the home folder (never the checkout) and never follow a program inside the checkout |
 | Limit | Covers PR 481 as it stands when asked; merged only on green CI |
 | Recorded by | The agent, from the owner's answer |
 

@@ -36,13 +36,18 @@ type testToolchain struct {
 }
 
 // toolchainLookup runs a tool on the host to ask where it keeps something (`go env`, `mise which`).
-// It is a variable so tests can replace it.
-var toolchainLookup = func(dir, name string, args ...string) string {
+// It runs from the home folder, never the checkout, so nothing the author wrote (a .tool-versions, a
+// go.mod toolchain line, a mise config) picks what runs on the host; GOTOOLCHAIN=local keeps Go from
+// fetching another Go. It is a variable so tests can replace it.
+var toolchainLookup = func(name string, args ...string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = dir
-	cmd.Env = SetupEnv(os.Environ(), dir)
+	cmd.Dir = "/"
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		cmd.Dir = h
+	}
+	cmd.Env = append(SetupEnv(os.Environ(), cmd.Dir), "GOTOOLCHAIN=local")
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -51,11 +56,22 @@ var toolchainLookup = func(dir, name string, args ...string) string {
 }
 
 // findTestToolchain returns the folders and variables the test command tc needs in checkout dir,
-// given the run's denied paths (canonical) and the PATH the fence uses.
-func findTestToolchain(dir string, tc TestCommand, denied []string, pathList string) testToolchain {
+// given the run's denied paths (canonical), the home folder (canonical) and the PATH the fence uses.
+// Only what the home folder's own denial hides is shown again: a folder inside any other denied path
+// (a login, a key store, the daemon's home, a path the policy names) stays hidden.
+func findTestToolchain(dir string, tc TestCommand, denied []string, home, pathList string) testToolchain {
 	var t testToolchain
 	hidden := func(p string) bool {
-		return slices.ContainsFunc(denied, func(d string) bool { return within(p, d) })
+		under := false
+		for _, d := range denied {
+			if within(p, d) {
+				if d != home {
+					return false
+				}
+				under = true
+			}
+		}
+		return under
 	}
 	// holdsDenied: showing p would show a denied path inside it.
 	holdsDenied := func(p string) bool {
@@ -103,7 +119,6 @@ func findTestToolchain(dir string, tc TestCommand, denied []string, pathList str
 			t.Env = append(t.Env, env+"="+p)
 		}
 	}
-	home, _ := os.UserHomeDir()
 	envOr := func(k, def string) string {
 		if v := os.Getenv(k); v != "" {
 			return v
@@ -122,7 +137,7 @@ func findTestToolchain(dir string, tc TestCommand, denied []string, pathList str
 		addCache("COREPACK_HOME", envOr("COREPACK_HOME", filepath.Join(".cache", "node", "corepack")))
 	case "go":
 		if goBin := find("go"); goBin != "" {
-			out := toolchainLookup(dir, goBin, "env", "GOROOT", "GOMODCACHE")
+			out := toolchainLookup(goBin, "env", "GOROOT", "GOMODCACHE")
 			if lines := strings.Split(out, "\n"); len(lines) == 2 {
 				addDir(strings.TrimSpace(lines[0]))
 				addCache("GOMODCACHE", strings.TrimSpace(lines[1]))
@@ -193,18 +208,30 @@ func resolveTool(dir, name, pathList string) string {
 	if err != nil {
 		return ""
 	}
+	// What a version manager names is used only when it is a program outside the checkout.
+	managed := func(w string) string {
+		if !filepath.IsAbs(w) || !fileExists(w) {
+			return ""
+		}
+		c, err := canonicalPath(w)
+		ws, werr := canonicalPath(dir)
+		if err != nil || werr != nil || within(c, ws) {
+			return ""
+		}
+		return w
+	}
 	if real, err := filepath.EvalSymlinks(p); err == nil {
 		switch filepath.Base(real) {
 		case "mise", "rtx":
 			if filepath.Base(real) != name {
-				if w := toolchainLookup(dir, real, "which", name); filepath.IsAbs(w) && fileExists(w) {
+				if w := managed(toolchainLookup(real, "which", name)); w != "" {
 					return w
 				}
 			}
 		}
 	}
 	if strings.Contains(filepath.ToSlash(p), "/.asdf/shims/") {
-		if w := toolchainLookup(dir, "asdf", "which", name); filepath.IsAbs(w) && fileExists(w) {
+		if w := managed(toolchainLookup("asdf", "which", name)); w != "" {
 			return w
 		}
 	}

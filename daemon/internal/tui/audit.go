@@ -89,13 +89,16 @@ func ExportAuditBundle(ctx context.Context, apiURL, token string, demo bool, now
 	defer cancel()
 	b, err := exec.CommandContext(ctx, exe, args...).CombinedOutput()
 	if err != nil {
-		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-		out.Err = TruncatePlain(fallbackText(lines[len(lines)-1], err.Error()), 120)
-		// The bundle can be written and still end with a failure, such as a broken chain:
-		// keep where it is and say what went wrong.
+		// The bundle can be written and still end with a failure: the command writes it,
+		// then exits 1 when the flight record does not check out. Keep the folder and say
+		// that, rather than echo the last line it printed (the digest).
 		if _, serr := os.Stat(filepath.Join(dir, "audit-rollup.json")); serr == nil {
 			out.Dir = dir
+			out.Err = "the flight record does not check out (v shows why)"
+			return out
 		}
+		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+		out.Err = TruncatePlain(fallbackText(lines[len(lines)-1], err.Error()), 120)
 		return out
 	}
 	out.Dir = dir

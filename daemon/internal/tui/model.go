@@ -334,7 +334,7 @@ const (
 	// ActionShell opens the person's own shell in the folder the session started in; the control
 	// room comes back when it exits.
 	ActionShell
-	// ActionOpenApp opens the Control Rod app in the browser.
+	// ActionOpenApp opens the Control Rod app in the browser, at Action.Path when set.
 	ActionOpenApp
 	// ActionCode starts the person's coding agent (Claude Code, Codex, ...) in this terminal, in the
 	// repository the session started in: the single-agent "build fast" session, inside the control
@@ -344,6 +344,7 @@ const (
 
 // Action is returned by Update when a key triggers an external side-effect.
 type Action struct {
+	Path       string // ActionOpenApp: the app page to open, such as /records
 	Kind       ActionKind
 	PackageID  string
 	RepoPath   string
@@ -1140,7 +1141,7 @@ func updateGovernanceLevel(state AppState, key KeyEvent) (AppState, Action) {
 			state.L4Export = 0
 			if choice == 2 {
 				state.StatusToast = "Opening the app's record, where you export a signed window bundle…"
-				return state, Action{Kind: ActionOpenApp, PackageID: "records"}
+				return state, Action{Kind: ActionOpenApp, Path: "/records"}
 			}
 			if state.Export.Running {
 				state.StatusToast = "Still writing the audit bundle…"

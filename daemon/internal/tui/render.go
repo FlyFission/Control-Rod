@@ -1530,7 +1530,7 @@ func l4FamilyBody(fam GovernanceFamilyRow, snap PlantSnapshot, p Palette, width 
 	var out []string
 	for _, ctrl := range fam.Controls {
 		badge := formatCRGOControlBadge(ctrl, snap.Unavailable || !snap.MatrixKnown, p)
-		head := PadRight(p.Slate(ctrl.ID), 11) + PadRight(badge, 22) + p.Slate(ctrl.Title)
+		head := PadRight(p.Slate(ctrl.ID), 11) + PadRight(badge, 21) + " " + p.Slate(ctrl.Title)
 		out = append(out, clipStyled(head, width))
 		if ev := strings.TrimSpace(ctrl.Evidence); ev != "" {
 			for _, l := range wrapText(ev, width-4) {

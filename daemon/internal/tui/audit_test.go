@@ -109,8 +109,8 @@ func TestAuditExportChoices(t *testing.T) {
 		t.Fatal("Enter on the first writes the bundle")
 	}
 	st, _ = Update(st, KeyEvent{Kind: KeyDown})
-	if _, act := Update(st, KeyEvent{Kind: KeyEnter}); act.Kind != ActionOpenApp {
-		t.Fatal("the second opens the app")
+	if _, act := Update(st, KeyEvent{Kind: KeyEnter}); act.Kind != ActionOpenApp || act.Path != "/records" {
+		t.Fatal("the second opens the app's record page")
 	}
 	// A bundle written with a warning keeps its folder.
 	st.L4Export, st.Export = 0, AuditExport{Done: true, Dir: "/x/b", Err: "chain broken"}
@@ -199,5 +199,19 @@ func TestSqueezeNoteStaysInsideTheBorder(t *testing.T) {
 		if strings.Contains(l, "more here") && (!strings.HasPrefix(l, "│") || !strings.HasSuffix(l, "│") || VisibleWidth(l) != 80) {
 			t.Fatalf("the note is drawn outside the border: %q", l)
 		}
+	}
+}
+
+// A long status never runs into the control's name.
+func TestAuditControlStatusKeepsASpace(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.PromptMode, st.Width, st.Height, st.Level = false, 80, 40, Level4Governance
+	st, _ = Update(st, KeyEvent{Kind: KeyTab})
+	for i := 0; i < 3; i++ {
+		st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'j'})
+	}
+	st, _ = Update(st, KeyEvent{Kind: KeyEnter})
+	if out := Render(st); strings.Contains(out, "organizationalQ") || !strings.Contains(out, "yours-organizational ") {
+		t.Fatalf("status and name run together:\n%s", out)
 	}
 }

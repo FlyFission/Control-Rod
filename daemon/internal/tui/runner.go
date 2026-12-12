@@ -386,10 +386,14 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				state.StatusToast = "Back from " + agent.Name
 			}
 		case ActionOpenApp:
-			if err := openBrowser(cfg.AppURL); err != nil {
-				state.StatusToast = "Open " + cfg.AppURL + " in your browser"
+			url := cfg.AppURL
+			if act.Path != "" {
+				url = strings.TrimRight(cfg.AppURL, "/") + act.Path
+			}
+			if err := openBrowser(url); err != nil {
+				state.StatusToast = "Open " + url + " in your browser"
 			} else {
-				state.StatusToast = "Opened " + cfg.AppURL
+				state.StatusToast = "Opened " + url
 			}
 		case ActionDecisionApprove, ActionDecisionReturn:
 			// Accepting or returning needs the person's signature, which the app takes: open the card

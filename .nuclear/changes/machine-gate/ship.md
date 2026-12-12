@@ -10,11 +10,11 @@ Release decision: **merge to main once the owner's sign-off is recorded below.**
 | Field | Entry |
 |---|---|
 | Decision | Merge the pull request that carries this record to main |
-| Question | pending: merge sign-off |
-| Answer | pending: merge sign-off |
-| Given | pending: merge sign-off |
-| Head when asked | pending: merge sign-off |
-| Later changes | none yet |
+| Question | "Merge PR 474 (cards prove their tests ran) and PR 473 (Grok sign-in)?" (decision card in the project thread); design: "Fix #469 by having Control Rod itself run each card's tests?"; macOS loopback: "Let card tests on the Mac use local-only network (127.0.0.1)?" |
+| Answer | Ben Huffer tapped "Yes, merge both"; design "Yes, build it"; loopback "Yes, local only" |
+| Given | merge 2026-12-12T01:16:27Z; design 2026-12-11T18:59:38Z; loopback 2026-12-12T01:16:26Z |
+| Head when asked | `87f9ef0` |
+| Later changes | `490a607` Turborepo gets a cache it can write in the test fence (every card is a worktree; without it this repository's tests never start); `be049a2` macOS loopback for card tests, on its own yes above; this Signature table |
 | Limit | Covers the pull request as it stands when asked |
 | Recorded by | The agent, from the owner's answer. No signature or initials are typed for the owner |
 

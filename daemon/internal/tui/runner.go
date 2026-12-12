@@ -26,6 +26,8 @@ type Config struct {
 	Height          int
 	RefreshInterval time.Duration
 	DefaultRepo     string
+	// AppURL is the address the [o] key opens in the browser (the web app).
+	AppURL string
 
 	// Optional hooks for dependency injection in tests and custom embeds.
 	Fetcher    func(ctx context.Context) PlantSnapshot
@@ -134,17 +136,34 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			defer restore()
 		}
 	}
-	if outTTY && pal.Mode != ColorNone {
-		// Enter alternate screen and hide cursor; restore cleanly on exit.
-		_, _ = io.WriteString(out, "\x1b[?1049h\x1b[?25l")
-		defer func() {
-			_, _ = io.WriteString(out, "\x1b[?25h\x1b[?1049l")
-		}()
+	screen := outTTY && pal.Mode != ColorNone
+	enterScreen := func() {
+		if screen {
+			// Alternate screen, cursor hidden.
+			_, _ = io.WriteString(out, "\x1b[?1049h\x1b[?25l")
+		}
 	}
+	leaveScreen := func() {
+		if screen {
+			_, _ = io.WriteString(out, "\x1b[?25h\x1b[?1049l")
+		}
+	}
+	enterScreen()
+	defer leaveScreen()
+
+	// The terminal's own width when none was asked for, followed as the window is resized.
+	fitWidth := func() {
+		if cfg.Width <= 0 && outTTY {
+			if cols, _, ok := terminalSize(outFile); ok && cols >= 60 {
+				state.Width = cols
+			}
+		}
+	}
+	fitWidth()
 
 	draw := func(st AppState) error {
 		frame := Render(st)
-		if outTTY && pal.Mode != ColorNone {
+		if screen {
 			frame = "\x1b[H\x1b[2J" + frame
 		}
 		_, err := io.WriteString(out, frame)
@@ -155,54 +174,114 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		return err
 	}
 
-	keyCh := make(chan KeyEvent, 32)
+	// Raw bytes from the keyboard: parsed into keys for the control room, or passed through
+	// untouched to the shell while one is open ([s]).
+	rawCh := make(chan []byte, 64)
 	stopRead := make(chan struct{})
 	defer close(stopRead)
-	go readKeyEvents(in, keyCh, stopRead)
+	go readRaw(in, rawCh, stopRead)
+
+	winch := make(chan os.Signal, 1)
+	notifyResize(winch)
+	defer stopResize(winch)
 
 	ticker := time.NewTicker(refresh)
 	defer ticker.Stop()
+
+	// unread is the rest of the keyboard read that the key being applied came from.
+	var unread []byte
+	apply := func(key KeyEvent) (bool, error) {
+		state.Now = nowFn()
+		var act Action
+		state, act = Update(state, key)
+		switch act.Kind {
+		case ActionQuit:
+			return true, nil
+		case ActionRefresh:
+			state.Snapshot = fetcher(ctx)
+			state.StatusToast = "Telemetry refreshed"
+		case ActionDispatchPrompt:
+			res, err := dispatcher(ctx, act.RepoPath, act.PromptText)
+			if err != nil {
+				state.StatusToast = "The task could not start: " + err.Error()
+			} else {
+				state.StatusToast = fmt.Sprintf("Started %s (project %s)", res.CardID, res.ProjectID)
+				state.Snapshot = fetcher(ctx)
+			}
+		case ActionShell:
+			if !inTTY || !outTTY {
+				state.StatusToast = "A shell needs a terminal"
+				break
+			}
+			leaveScreen()
+			// Keys that arrived in the same read as s (a paste, fast typing) belong to the shell.
+			typed := append([]byte(nil), unread...)
+			unread = nil
+			err := runShell(ctx, act.RepoPath, inFile, outFile, typed, rawCh, winch)
+			if inTTY {
+				_ = setKeyMode(inFile)
+			}
+			enterScreen()
+			fitWidth()
+			state.Snapshot = fetcher(ctx)
+			if err != nil {
+				state.StatusToast = "The shell could not start: " + err.Error()
+			} else {
+				state.StatusToast = "Back from the shell"
+			}
+		case ActionOpenApp:
+			if err := openBrowser(cfg.AppURL); err != nil {
+				state.StatusToast = "Open " + cfg.AppURL + " in your browser"
+			} else {
+				state.StatusToast = "Opened " + cfg.AppURL
+			}
+		case ActionDecisionApprove:
+			state.StatusToast = fmt.Sprintf("Approval for %s requires bound cryptographic signature (WebAuthn / SSH-SK)", act.PackageID)
+		case ActionDecisionReturn:
+			state.StatusToast = fmt.Sprintf("Return queued for %s", act.PackageID)
+		case ActionTriggerScram:
+			state.StatusToast = "SCRAM requires authenticated control-plane action — use Web or signed CLI"
+		}
+		return false, nil
+	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-winch:
+			fitWidth()
+			if err := draw(state); err != nil {
+				return err
+			}
 		case <-ticker.C:
 			state.Now = nowFn()
 			state.Snapshot = fetcher(ctx)
 			if err := draw(state); err != nil {
 				return err
 			}
-		case key, ok := <-keyCh:
+		case chunk, ok := <-rawCh:
 			if !ok {
 				return nil
 			}
-			state.Now = nowFn()
-			var act Action
-			state, act = Update(state, key)
-			switch act.Kind {
-			case ActionQuit:
-				return nil
-			case ActionRefresh:
-				state.Snapshot = fetcher(ctx)
-				state.StatusToast = "Telemetry refreshed"
-			case ActionDispatchPrompt:
-				res, err := dispatcher(ctx, act.RepoPath, act.PromptText)
-				if err != nil {
-					state.StatusToast = "Dispatch failed: " + err.Error()
-				} else {
-					state.StatusToast = fmt.Sprintf("Dispatched %s (project %s)", res.CardID, res.ProjectID)
-					state.Snapshot = fetcher(ctx)
+			for len(chunk) > 0 {
+				ev, consumed := ParseKeySequence(chunk)
+				if consumed <= 0 {
+					break
 				}
-			case ActionDecisionApprove:
-				state.StatusToast = fmt.Sprintf("Approval for %s requires bound cryptographic signature (WebAuthn / SSH-SK)", act.PackageID)
-			case ActionDecisionReturn:
-				state.StatusToast = fmt.Sprintf("Return queued for %s", act.PackageID)
-			case ActionTriggerScram:
-				state.StatusToast = "SCRAM requires authenticated control-plane action — use Web or signed CLI"
-			}
-			if err := draw(state); err != nil {
-				return err
+				chunk = chunk[consumed:]
+				if ev.Kind == KeyNone {
+					continue
+				}
+				unread = chunk
+				quit, err := apply(ev)
+				chunk, unread = unread, nil
+				if quit || err != nil {
+					return err
+				}
+				if err := draw(state); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -242,26 +321,17 @@ func ParseKeySequence(b []byte) (KeyEvent, int) {
 	return KeyEvent{Kind: KeyRune, Rune: r}, size
 }
 
-func readKeyEvents(in io.Reader, out chan<- KeyEvent, stop <-chan struct{}) {
+// readRaw hands each read from the keyboard on as it came.
+func readRaw(in io.Reader, out chan<- []byte, stop <-chan struct{}) {
 	defer close(out)
-	buf := make([]byte, 32)
 	for {
+		buf := make([]byte, 4096)
 		n, err := in.Read(buf)
 		if n > 0 {
-			slice := buf[:n]
-			for len(slice) > 0 {
-				ev, consumed := ParseKeySequence(slice)
-				if consumed <= 0 {
-					break
-				}
-				slice = slice[consumed:]
-				if ev.Kind != KeyNone {
-					select {
-					case out <- ev:
-					case <-stop:
-						return
-					}
-				}
+			select {
+			case out <- buf[:n]:
+			case <-stop:
+				return
 			}
 		}
 		if err != nil {
@@ -283,6 +353,13 @@ func isTTY(f *os.File) bool {
 
 // enableRawTTY configures single-key, non-echoing input using standard POSIX stty
 // with zero external Go dependencies, returning a restore closure.
+// setKeyMode is the control room's own mode: one key at a time, no echo.
+func setKeyMode(f *os.File) error {
+	cmd := exec.Command("stty", "-echo", "-icanon", "min", "1", "time", "0")
+	cmd.Stdin = f
+	return cmd.Run()
+}
+
 func enableRawTTY(f *os.File) (func(), error) {
 	saveCmd := exec.Command("stty", "-g")
 	saveCmd.Stdin = f
@@ -295,9 +372,7 @@ func enableRawTTY(f *os.File) (func(), error) {
 		return nil, fmt.Errorf("empty stty state")
 	}
 
-	rawCmd := exec.Command("stty", "-echo", "-icanon", "min", "1", "time", "0")
-	rawCmd.Stdin = f
-	if err := rawCmd.Run(); err != nil {
+	if err := setKeyMode(f); err != nil {
 		return nil, err
 	}
 

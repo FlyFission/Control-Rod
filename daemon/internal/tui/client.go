@@ -58,6 +58,13 @@ func FetchSnapshotWithClient(ctx context.Context, hc *http.Client, baseURL, toke
 	errOversight := getJSON(ctx, hc, base+"/governance/oversight", token, &oversightRaw)
 	errScrams := getJSON(ctx, hc, base+"/scrams", token, &scramsRaw)
 
+	// Running, but nobody is signed in yet (a new install): say so, and how, rather than "offline".
+	if errors.Is(errPackages, errSignedOut) && errors.Is(errFigures, errSignedOut) {
+		snap := unavailableSnapshot(now, "not signed in")
+		snap.SiteName = "not signed in"
+		snap.SignedOut = true
+		return snap
+	}
 	// If none of the core endpoints responded, the control plane is offline.
 	if errFigures != nil && errPackages != nil && errScrams != nil && errMatrix != nil {
 		return unavailableSnapshot(now, firstError(errFigures, errPackages, errScrams, errMatrix))
@@ -728,6 +735,9 @@ func CanonicalCRGOFamilies(liveDemo bool) []GovernanceFamilyRow {
 // Internal HTTP & JSON decoding helpers
 // ---------------------------------------------------------------------------
 
+// errSignedOut is the API's 401: Control Rod is running, and nobody has signed in on this machine yet.
+var errSignedOut = errors.New("not signed in")
+
 func unavailableSnapshot(now time.Time, detail string) PlantSnapshot {
 	return PlantSnapshot{
 		SiteName:             "offline",
@@ -760,6 +770,9 @@ func getJSON(ctx context.Context, hc *http.Client, url, token string, dst any) e
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf("GET %s: %w", url, errSignedOut)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("GET %s: HTTP %d", url, resp.StatusCode)
 	}

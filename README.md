@@ -182,6 +182,7 @@ Type your name, confirm your agents, and you land on the Board. Your data stays 
 
 | Command | Does |
 | --- | --- |
+| `controlrod` | starts it if needed and opens your session in this terminal: your cards, `/` for a new task, `s` for your shell, `o` for the app |
 | `controlrod start` / `stop` / `restart` / `status` / `open` | runs the app; `stop` lets running work finish first |
 | `controlrod "fix the login typo"` | adds a card for the repo you are in |
 | `controlrod cards` | lists your cards |

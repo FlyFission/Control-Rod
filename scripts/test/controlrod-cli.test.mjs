@@ -577,6 +577,15 @@ m 24576007 0x00a97ddd --rw------- me    staff me    staff      1     56  85180  
   assert.deepEqual(parseSegments("no header here", "me", () => false), []);
 });
 
+test("bare controlrod opens the session in a terminal; elsewhere (a pipe, a script) it shows the help", () => {
+  const src = readFileSync(join(repoRoot, "scripts", "cr.mjs"), "utf8");
+  // In a terminal it is the session; the help branch is the one without a terminal.
+  assert.match(src, /args\.length === 0 && cli && process\.stdin\.isTTY && process\.stdout\.isTTY && !process\.env\.CI\) \{\n  exit\(await sessionCommand\(\)\);/);
+  assert.match(src, /return daemonCommand\(\["tui", "--api", url\]\);/);
+  const help = spawnSync(process.execPath, [join(repoRoot, "scripts", "cr.mjs")], { encoding: "utf8", env: { ...process.env, CONTROLROD_CLI: "1" } });
+  assert.match(help.stdout.replace(/\s+/g, " "), /on its own starts Control Rod if needed and opens your session/);
+});
+
 test("the controlrod help lists the everyday commands and typos get a suggestion", () => {
   const env = { ...process.env, CONTROLROD_CLI: "1" };
   const help = spawnSync(process.execPath, [join(repoRoot, "scripts", "cr.mjs")], { encoding: "utf8", env });

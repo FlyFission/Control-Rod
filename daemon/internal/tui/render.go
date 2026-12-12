@@ -9,7 +9,7 @@ import (
 
 const (
 	minRenderWidth = 80
-	maxRenderWidth = 140
+	maxRenderWidth = 220
 )
 
 // Render converts AppState into a complete, deterministic ISA-101 Control Room
@@ -171,7 +171,7 @@ func renderL1Detail(state AppState, w int) string {
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
 	lines = append(lines, frameRow("│", p.Linework, " "+renderOversightLine(snap, p), inner))
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[2] Fleet Table  [3] Decision Instrument  [4] CRGO & Vault  [/] Dispatch  [!] SCRAM  [q] Quit"), inner))
+	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] New task  [s] Shell here  [o] Open the app  [2] Fleet  [3] Decision  [4] Governance  [!] SCRAM  [q] Quit"), inner))
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
 
 	return strings.Join(lines, "\n")
@@ -606,7 +606,11 @@ func renderL2Fleet(state AppState, w int) string {
 	lines = append(lines, frameRow("│", p.Linework, p.Muted(hdr), inner))
 
 	if snap.Unavailable {
-		lines = append(lines, frameRow("│", p.Linework, "  "+p.Dim(GlyphUnknown+GlyphUnknown+GlyphUnknown+" Control plane offline — fleet state UNAVAILABLE (never faking zero)"), inner))
+		if snap.SignedOut {
+			lines = append(lines, frameRow("│", p.Linework, "  "+p.BoldAmber("Not signed in yet.")+p.Slate(" Press o to open Control Rod in your browser and sign in; your cards appear here after."), inner))
+		} else {
+			lines = append(lines, frameRow("│", p.Linework, "  "+p.Dim(GlyphUnknown+GlyphUnknown+GlyphUnknown+" Control plane offline — fleet state UNAVAILABLE (never faking zero)"), inner))
+		}
 	} else if len(sorted) == 0 {
 		lines = append(lines, frameRow("│", p.Linework, "  "+p.Muted("No active work packages. Press [/] to dispatch a task."), inner))
 	} else {
@@ -690,7 +694,7 @@ func renderL2Fleet(state AppState, w int) string {
 		)
 		lines = append(lines, frameRow("│", p.Linework, promptLine, inner))
 	} else {
-		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] Dispatch task to worktree  [Enter] Open L3 Decision  [4] CRGO Matrix  [!] SCRAM  [q] Quit"), inner))
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("[/] New task  [Enter] Open  [s] Shell here  [o] Open the app  [4] Governance  [!] SCRAM  [q] Quit"), inner))
 	}
 
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))

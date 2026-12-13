@@ -60,7 +60,7 @@ export async function runEgress(db: Db, orgId: string, packageId: string, runId:
 }
 
 /** The log of one run and its validator. `lines` is null when the caller already holds this exact log (`known`). */
-export type RunLogRead = { etag: string; lines: string[] | null };
+export type RunLogRead = { etag: string; lines: string[] | null; total: number };
 
 /**
  * The stored log. The tag is an MD5 of the whole array computed in the database, so it changes
@@ -68,13 +68,13 @@ export type RunLogRead = { etag: string; lines: string[] | null };
  * Not a secret and not a signature: it only has to name this content.
  */
 export async function runLogRead(db: Db, orgId: string, packageId: string, runId: string, known: readonly string[] = []): Promise<RunLogRead> {
-  const { rows } = await db.query<{ tag: string; log: string[] | null }>(
-    `select x.tag, case when x.tag = any($4::text[]) then null else x.log end as log
-       from (select r.log, md5(r.log::text) as tag ${OWNED_RUNS} ${RUN_SCOPE}) x`,
+  const { rows } = await db.query<{ tag: string; log: string[] | null; total: string }>(
+    `select x.tag, x.total, case when x.tag = any($4::text[]) then null else x.log end as log
+       from (select r.log, md5(r.log::text) as tag, r.log_total::text as total ${OWNED_RUNS} ${RUN_SCOPE}) x`,
     [orgId, packageId, runId, [...known]],
   );
   const row = rows[0] ?? missingRun();
-  return { etag: `"${row.tag}"`, lines: row.log };
+  return { etag: `"${row.tag}"`, lines: row.log, total: Number(row.total) };
 }
 
 /** The tags an If-None-Match header names (weak or strong), without quotes; `*` matches anything. */

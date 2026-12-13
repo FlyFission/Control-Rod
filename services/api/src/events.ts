@@ -38,6 +38,11 @@ export interface RunActivityNotice {
   runId: string;
   packageId: string;
   maxSeq: number;
+  /**
+   * The events this batch stored, in sequence order and masked, so an open transcript appends them
+   * without reading. Left out when there are too many to carry (live-frames.ts RUN_EVENTS_FRAME_MAX_BYTES).
+   */
+  events?: { seq: number; event: unknown }[];
 }
 
 export const RUN_ACTIVITY_EVENT = "run-activity";

@@ -50,6 +50,7 @@ import { readFolderFile } from "./folder-files.js";
 import { folderDiff } from "./folder-diff.js";
 import { extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
 import { command } from "./commands/executor.js";
+import { RUN_LOG_EVENT, RUN_LOG_TOTAL_HEADER, RUNTIMES_EVENT, type RunLogNotice, daemonSeenAt, liveRunCursors, noteDaemonClaim, notifyRuntimes } from "./live-frames.js";
 import { RUN_ACTIVITY_EVENT, type RunActivityNotice, STREAM_MAX, bus, eventPosition, listEvents, listEventsBefore, verifyOrganizationEvents } from "./events.js";
 import { verificationEvidence } from "./preparation/results.js";
 import { grantRoutes } from "./preparation/grant-routes.js";
@@ -172,6 +173,8 @@ export interface AppOptions {
   questionTimeoutSeconds?: number;
   /** The most missed events the stream replays on reconnect. Default STREAM_REPLAY_MAX. */
   streamReplayMax?: number;
+  /** How often the event stream sends its heartbeat (and the cursors it carries). Default 15 s; tests shorten it. */
+  heartbeatMs?: number;
   /** The most event streams open at once. Default STREAM_MAX. */
   streamMax?: number;
   /** Open a draft pull request when work bound to a repository checkout is accepted. Default on; CONTROLROD_PUBLISH_PULL_REQUESTS=0 turns it off. */
@@ -880,8 +883,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     // the browser. The tag still lets a client that holds the last answer in memory ask "changed?".
     reply.header("cache-control", "private, no-store");
     const asked = ifNoneMatchTags(req.headers["if-none-match"]);
-    const { etag, lines } = await runLogRead(db, caller.orgId, req.params.id, req.params.runId, asked.tags);
+    const { etag, lines, total } = await runLogRead(db, caller.orgId, req.params.id, req.params.runId, asked.tags);
     reply.header("etag", etag);
+    // How many lines this run has ever stored, as of this read: the cursor the stream's run-log
+    // frames continue from (live-frames.ts). Not part of the body, which spec/ fixes.
+    reply.header(RUN_LOG_TOTAL_HEADER, String(total));
     if (lines === null || asked.any) return reply.code(304).send();
     // Logs are masked as they arrive; masking again on the way out covers logs stored before that.
     const known = environmentSecrets();
@@ -1219,11 +1225,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   };
   app.post("/runtimes/agent-updates", async (req) => {
     await updateAdmin(req);
-    return requestAgentUpdate(db, req.body);
+    const asked = await requestAgentUpdate(db, req.body);
+    notifyRuntimes();
+    return asked;
   });
   app.delete<{ Params: { id: string } }>("/runtimes/agent-updates/:id", async (req, reply) => {
     await updateAdmin(req);
     await cancelAgentUpdate(db, req.params.id);
+    notifyRuntimes();
     return reply.code(204).send();
   });
   app.get("/update-notice", async (req) => {
@@ -1569,24 +1578,47 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     // Subscribe before reading the head, so nothing committed meanwhile is missed: any wakeup that
     // arrives before the head is known is honoured by the first drain.
     const onEvent = () => void drain();
+    // Data-carrying ephemeral frames (live-frames.ts): only the caller's organization's, without the
+    // organization, and only once the stream is ready (a frame before the checkpoint could be older
+    // than the reads the client makes when it opens). Each carries a per-run cursor, so a client that
+    // misses one reads again at the next frame or heartbeat.
     const onRunActivity = (notice: RunActivityNotice) => {
       if (!ready || closed || res.destroyed) return;
       if (notice.orgId !== caller.orgId) return;
-      const payload = { runId: notice.runId, packageId: notice.packageId, maxSeq: notice.maxSeq };
+      const { orgId: _org, ...payload } = notice;
       res.write(`event: ${RUN_ACTIVITY_EVENT}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+    const onRunLog = (notice: RunLogNotice) => {
+      if (!ready || closed || res.destroyed) return;
+      if (notice.orgId !== caller.orgId) return;
+      const { orgId: _org, ...payload } = notice;
+      res.write(`event: ${RUN_LOG_EVENT}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+    const onRuntimes = (payload: { at: string }) => {
+      if (!ready || closed || res.destroyed) return;
+      res.write(`event: ${RUNTIMES_EVENT}\ndata: ${JSON.stringify(payload)}\n\n`);
     };
     bus.on("event", onEvent);
     bus.on(RUN_ACTIVITY_EVENT, onRunActivity);
+    bus.on(RUN_LOG_EVENT, onRunLog);
+    bus.on(RUNTIMES_EVENT, onRuntimes);
+    // The heartbeat is also the stream's slow reconciliation, at no cost to the database: the chain
+    // head, when the daemon last claimed (GET /runtimes' reported_at), and the cursors of the
+    // organization's recently active runs. A client compares them with what it holds and reads again
+    // only what fell behind.
     const ping = setInterval(() => {
       if (closed || res.destroyed) return;
-      res.write(`event: heartbeat\ndata: ${JSON.stringify({ at: new Date().toISOString() })}\n\n`);
-    }, 15000);
+      const seen = daemonSeenAt();
+      res.write(`event: heartbeat\ndata: ${JSON.stringify({ at: new Date().toISOString(), ...(seen ? { daemon_seen_at: seen } : {}), runs: liveRunCursors(caller.orgId) })}\n\n`);
+    }, opts.heartbeatMs ?? 15000);
     const cleanup = () => {
       closed = true;
       clearInterval(ping);
       bus.off("event", onEvent);
       uncount();
       bus.off(RUN_ACTIVITY_EVENT, onRunActivity);
+      bus.off(RUN_LOG_EVENT, onRunLog);
+      bus.off(RUNTIMES_EVENT, onRuntimes);
     };
     req.raw.on("close", cleanup);
     if (req.raw.destroyed || res.destroyed) cleanup();
@@ -1635,6 +1667,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     // left out even if it is also listed. A status that cannot be stored is still read.
     let status = parseRuntimeStatus(req.body?.runtime_status);
     await keep("runtime status", async () => { status = await recordRuntimeStatus(db, req.body?.runtime_status); });
+    // Open views learn of a changed report, or of a daemon that came back, from a runtimes frame
+    // instead of asking every few seconds; the heartbeat carries when it last claimed.
+    noteDaemonClaim({ runtime_status: req.body?.runtime_status, subscription_report: req.body?.subscription_report, usage_limits: req.body?.usage_limits, agent_updates: req.body?.agent_updates, agent_updates_unchecked: req.body?.agent_updates_unchecked, runtimes: req.body?.runtimes });
     if (req.body?.subscription_report !== undefined) await keep("the subscription report", () => recordSubscriptionReport(db, req.body.subscription_report));
     if (req.body?.usage_limits !== undefined) await keep("usage limits", () => recordUsageLimits(db, req.body.usage_limits));
     const notReady = new Set(status.filter((s) => !s.ready).map((s) => s.runtime));
@@ -1669,11 +1704,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post("/runner/agent-updates/take", asDaemon, async (req, reply) => {
     daemon(req);
     const task = await takeAgentUpdate(db);
+    if (task) notifyRuntimes();
     return task ?? reply.code(204).send();
   });
   app.post<{ Params: { id: string } }>("/runner/agent-updates/:id/result", asDaemon, async (req, reply) => {
     daemon(req);
     await recordAgentUpdateResult(db, req.params.id, req.body);
+    notifyRuntimes();
     return reply.code(204).send();
   });
   app.post("/runner/signing-key", async (req) => {

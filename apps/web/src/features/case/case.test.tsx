@@ -172,7 +172,7 @@ describe("case view", () => {
     expect(await screen.findByText("Write: out/calc.md")).toBeTruthy();
     expect(screen.getByLabelText("succeeded")).toBeTruthy();
     expect(screen.getByText("Not the model asked for (opus).")).toBeTruthy();
-    expect(screen.getByText(/2 to weigh/)).toBeTruthy();
+    expect(screen.getByText(/How it ran: 2 things the record cannot show/).closest("details")!.open).toBe(false);
   });
 
   it("opens design inputs, methodology and the signer requirements for high consequence work, and Show everything opens the rest", async () => {

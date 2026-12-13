@@ -257,19 +257,24 @@ function RunStory({ packageId, run, p, open }: { packageId: string; run: Run; p:
           <span className="tag">{ROLE_WORDS[run.role] ?? run.role}</span>
           <span>round {run.round}</span>
           <span className="muted small">{runStatusText(run)}</span>
-          {flagged > 0 && <span className="small flag-count">{flagged} to weigh</span>}
         </summary>
-        <dl className="facts">
-          {facts.map((f) => (
-            <div key={f.label} className={f.flag ? "fact flagged" : "fact"}>
-              <dt>{f.label}</dt>
-              <dd>
-                <span className="mono">{f.value}</span>
-                {f.flag && <span className="fact-flag">{f.flag}</span>}
-              </dd>
-            </div>
-          ))}
-        </dl>
+        {/* How the run was recorded: closed by default, so the story reads first. */}
+        <details className="case-facts">
+          <summary className="small muted">
+            How it ran{flagged > 0 ? `: ${flagged} ${flagged === 1 ? "thing" : "things"} the record cannot show` : ""}
+          </summary>
+          <dl className="facts">
+            {facts.map((f) => (
+              <div key={f.label} className={f.flag ? "fact flagged" : "fact"}>
+                <dt>{f.label}</dt>
+                <dd>
+                  <span className="mono">{f.value}</span>
+                  {f.flag && <span className="fact-flag">{f.flag}</span>}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </details>
         {run.error !== undefined && (
           <p className="error small" role="note">
             {run.error}

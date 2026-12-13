@@ -3439,3 +3439,9 @@ select {
 :root[data-window-controls] body:not(:has(.shell)):has(dialog[open])::before {
   display: none;
 }
+.case-facts {
+  margin: 8px 0;
+}
+.case-facts > summary {
+  cursor: pointer;
+}

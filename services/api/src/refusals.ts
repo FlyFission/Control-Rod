@@ -54,6 +54,8 @@ export const REASONS: Record<string, Reason> = {
   "card-terminal-owner-only": r("Only the person who set up Control Rod on this computer can open a card terminal.", "Ask them to open it, or run the work as a card."),
   "card-hidden-agent-config": r("This card's folder has agent settings that git ignores, so nobody reviewed them.", "Look at or delete the files it names, then open the terminal again, or choose Open anyway."),
   "no-question": r("This card is not waiting on that question any more.", "Open the card to see where it stands now."),
+  "not-author": r("Only the agent writing the work takes a note.", "A check works on its own; send the work back with a note after it finishes."),
+  "prepared-run": r("A prepared run follows its signed plan and takes no notes.", "Send the work back with a note after it finishes."),
   "terminal-busy": r("The terminal is not taking input yet.", "Wait for the running command to finish or stop it with Ctrl+C, then type again."),
   "terminal-ended": r("This terminal has ended.", "Press Start again to open a new one in the card's folder."),
   "terminal-unsupported": r("The card terminal runs on macOS and Linux for now.", "Use a terminal of your own in the card's folder."),

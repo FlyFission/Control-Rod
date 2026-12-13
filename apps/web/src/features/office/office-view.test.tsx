@@ -8,6 +8,8 @@ import { renderPage } from "../../test/render.js";
 import { REGION } from "./layout.js";
 import { LENSES, LENS_COLORS, changeStep, lensById } from "./lenses.js";
 import { OfficeView } from "./OfficeView.js";
+import { ScramControl } from "./Scram.js";
+import { usePresenting } from "../../lib/presenting.js";
 import { seatFigures, shortCode } from "./seat.js";
 import { causeGroups, exceptionsView, portfolio } from "./exceptions.js";
 import { saveMode } from "../../lib/mode.js";
@@ -446,7 +448,7 @@ describe("the Plant and the archived office themes", () => {
 });
 
 describe("SCRAM while presenting", () => {
-  it("keeps SCRAM at hand, but its count names no runs and asks the control plane for counts only", async () => {
+  it("leaves SCRAM to the top bar, which counts no runs while the Plant presents and asks the control plane for counts only", async () => {
     const asked: string[] = [];
     server.use(
       http.get("*/scrams", () => HttpResponse.json({ scrams: [] })),
@@ -457,9 +459,20 @@ describe("SCRAM while presenting", () => {
         return HttpResponse.json({ scope: "organization", running_count: 3, queued_count: 1, presenting: true, counted_at: new Date().toISOString() });
       }),
     );
-    await renderPage(<OfficeView />);
+    // The shell's one SCRAM reads the Plant's presenting state; the Plant has no SCRAM of its own.
+    function PlantInShell() {
+      const presenting = usePresenting();
+      return (
+        <>
+          <OfficeView />
+          <ScramControl presenting={presenting} />
+        </>
+      );
+    }
+    await renderPage(<PlantInShell />);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Presenting mode" }));
+    expect(screen.getAllByRole("button", { name: "SCRAM" })).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "SCRAM" }));
     const dialog = screen.getByRole("dialog", { name: "Pull SCRAM" });
     expect(await within(dialog).findByText(/3 runs running now stop, and 1 queued run is held\./)).toBeTruthy();

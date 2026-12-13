@@ -57,7 +57,7 @@ describe("commands", () => {
       packageActions: [{ command: "accept", label: "Accept", allowed: true, signature: "direct" }, { command: "draft.edit", label: "Edit draft", allowed: true, signature: "none" }],
       adminActions: [refusedPin],
     });
-    expect(cmds.map((c) => c.group)).toEqual(["This package", "This package", ...PLACES.map(() => "Places"), "Administration", "Packages"]);
+    expect(cmds.map((c) => c.group)).toEqual(["This card", "This card", ...PLACES.map(() => "Places"), "Administration", "Cards"]);
     expect(cmds[0]).toMatchObject({ label: "Accept", signed: true, target: { to: "/packages/$id", params: { id: "WP-7" }, hash: "decide" } });
     expect(cmds[1]!.target.hash).toBe("criteria");
     const pin = cmds.find((c) => c.id === "Administration:runtime.pin")!;
@@ -113,7 +113,10 @@ describe("shell and palette", () => {
     const user = userEvent.setup();
     const more = within(nav).getByRole("button", { name: "More" });
     if (more.getAttribute("aria-expanded") === "false") await user.click(more);
-    for (const p of PLACES) expect(nav.textContent).toContain(p.label);
+    // Every place but Control room, whose one entry is the top bar's button.
+    for (const p of PLACES.filter((x) => x.to !== "/control-room")) expect(nav.textContent).toContain(p.label);
+    expect(within(nav).queryByRole("link", { name: "Control room" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Control room/ })).toHaveLength(1);
     expect(screen.getByRole("link", { name: "Registers" }).getAttribute("aria-current")).toBe("page");
   });
 
@@ -128,17 +131,21 @@ describe("shell and palette", () => {
     expect(within(nav).queryByRole("link", { name: "Records" })).toBeNull();
   });
 
-  it("keeps the menu short: Work and Setup open, everything else folded under More", async () => {
+  it("keeps the menu short: Today, Board and Terminals, everything else folded under More", async () => {
     localStorage.setItem("cr.nav-collapsed", JSON.stringify({ Audit: false, "Control / Setup": false }));
     apiFor();
     await renderShell("/today");
     const nav = screen.getByRole("navigation", { name: "Places" });
     const shown = within(nav).getAllByRole("link").map((a) => a.textContent?.trim());
-    expect(shown).toEqual(["Today", "Board", "Inbox", "Plant", "Terminals", "Control room", "Setup", "Workflow", "Agents roster"]);
+    expect(shown).toEqual(["Today", "Board", "Terminals"]);
     const more = within(nav).getByRole("button", { name: "More" });
     expect(more.getAttribute("aria-expanded")).toBe("false");
     await userEvent.setup().click(more);
-    expect(within(nav).getAllByRole("link")).toHaveLength(PLACES.length);
+    // Every place but Control room (the top bar's button is its entry), in plain groups.
+    expect(within(nav).getAllByRole("link")).toHaveLength(PLACES.length - 1);
+    expect(within(nav).getByRole("list", { name: "Watch" })).toBeTruthy();
+    expect(within(nav).getByRole("list", { name: "Set up" })).toBeTruthy();
+    expect(within(nav).getByRole("list", { name: "Look up" })).toBeTruthy();
     localStorage.removeItem("cr.nav-collapsed");
   });
 
@@ -235,7 +242,7 @@ describe("shell and palette", () => {
     const router = await renderShell("/packages/WP-7");
     const user = userEvent.setup();
     await user.keyboard("{Control>}k{/Control}");
-    await screen.findByText("This package");
+    await screen.findByText("This card");
     expect(screen.getByRole("option", { selected: true }).textContent).toContain("Accept");
     expect(screen.getByRole("option", { selected: true }).textContent).toContain("passkey");
     await user.keyboard("{Enter}");
@@ -252,7 +259,7 @@ describe("shell and palette", () => {
     await renderShell("/packages/WP-7");
     const user = userEvent.setup();
     await user.keyboard("{Control>}k{/Control}");
-    await screen.findByText("This package");
+    await screen.findByText("This card");
     await waitFor(() => expect(screen.getByRole("option", { name: /Accept/ }).getAttribute("aria-disabled")).toBe("true"));
     expect(screen.getByText(/A person verification of the current work must come before Accept/)).toBeTruthy();
   });
@@ -268,7 +275,7 @@ describe("shell and palette", () => {
     expect(document.activeElement).toBe(input);
     expect(screen.getByRole("dialog")).toBeTruthy();
     // Focus that escapes to the page behind comes straight back.
-    screen.getByRole("link", { name: "Agents roster" }).focus();
+    screen.getByRole("link", { name: "Terminals" }).focus();
     expect(document.activeElement).toBe(input);
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();

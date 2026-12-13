@@ -1,6 +1,7 @@
 /**
- * Calm left menu and one board banner (@functional): the rail names a short Work list, a Setup
- * list and a folded More, and the board shows one banner above the columns at a time.
+ * Calm left menu and one board banner (@functional): the rail names Today, Board and Terminals (and
+ * Setup until it is confirmed) and a folded More, and the board shows one banner above the columns
+ * at a time.
  */
 import { mkdirSync } from "node:fs";
 import { expect, test } from "./fixtures.js";
@@ -21,8 +22,9 @@ test.describe("@functional", () => {
     await shot("board");
     const nav = page.getByRole("navigation", { name: "Places" });
     if (process.env.NAV_TRIM_AFTER) {
-      await expect(nav.getByRole("link")).toHaveCount(7);
+      expect(await nav.getByRole("link").count()).toBeLessThanOrEqual(4);
       await nav.getByRole("button", { name: "More" }).click();
+      // Every place but Control room, whose one entry is the top bar's button.
       await expect(nav.getByRole("link")).toHaveCount(14);
       await shot("more-open");
     }

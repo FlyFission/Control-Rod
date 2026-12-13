@@ -132,8 +132,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={current ? optionId(listId, current.id) : undefined}
-          aria-label="Search places, packages and commands"
-          placeholder="Search places, packages and commands"
+          aria-label="Search places, cards and commands"
+          placeholder="Search places, cards and commands"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />

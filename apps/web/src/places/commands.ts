@@ -11,7 +11,7 @@ export interface Target {
 /** One palette entry: a place, a package, or a command from an ActionDescriptor. */
 export interface Command {
   id: string;
-  group: "Places" | "This package" | "Packages" | "Administration";
+  group: "Places" | "This card" | "Cards" | "Administration";
   label: string;
   hint?: string;
   allowed: boolean;
@@ -56,7 +56,7 @@ export function buildCommands(input: {
     for (const d of input.packageActions ?? []) {
       // Decisions are signed on the decision bar; editing happens on the draft's criteria.
       const hash = d.command === "draft.edit" ? "criteria" : "decide";
-      out.push(fromDescriptor(d, "This package", { to: "/packages/$id", params: { id }, hash }));
+      out.push(fromDescriptor(d, "This card", { to: "/packages/$id", params: { id }, hash }));
     }
   }
   for (const p of input.places) {
@@ -69,7 +69,7 @@ export function buildCommands(input: {
   for (const p of input.packages ?? []) {
     out.push({
       id: `package:${p.id}`,
-      group: "Packages",
+      group: "Cards",
       label: p.title,
       hint: `${p.id} · ${p.status}`,
       allowed: true,

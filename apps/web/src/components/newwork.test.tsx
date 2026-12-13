@@ -49,7 +49,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    expect(screen.getByRole("button", { name: /\+ New change/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /\+ New card/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Software" }).getAttribute("aria-pressed")).toBe("true");
 
     await user.click(screen.getByLabelText("Software workspace options"));
@@ -255,7 +255,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
 
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
 
     const summary = screen.getByRole("region", { name: "Capture defaults" });
     expect(summary.textContent).toContain(project.name);
@@ -460,7 +460,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await user.click(screen.getByRole("button", { name: "More settings" }));
     const select = screen.getByLabelText("Workflow") as HTMLSelectElement;
     expect(select.value).toBe("");
@@ -470,7 +470,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).not.toContain("[workflow:");
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await user.click(screen.getByRole("button", { name: "More settings" }));
     await user.selectOptions(screen.getByLabelText("Workflow"), "pocock");
     await user.type(screen.getByLabelText(/What do you want done|Design basis/i), "Add a retry to the sync job.");
@@ -495,7 +495,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     );
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await user.click(screen.getByRole("button", { name: "More settings" }));
     await user.type(screen.getByLabelText("Project / Workstream"), "Plant] [[workflow:pocock");
     await user.type(screen.getByLabelText(/What do you want done|Design basis/i), "Add a retry.");
@@ -527,7 +527,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     );
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await user.type(screen.getByLabelText("What do you want done?"), "Add a retry.");
     await user.click(screen.getByRole("button", { name: "More settings" }));
     await user.selectOptions(await screen.findByLabelText("Repository"), "Control-Rod");
@@ -561,7 +561,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     );
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await user.type(screen.getByLabelText("What do you want done?"), "Add a retry.");
     await user.click(screen.getByRole("button", { name: "More settings" }));
     await user.selectOptions(await screen.findByLabelText("Repository"), name);
@@ -604,7 +604,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     );
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await user.type(screen.getByLabelText("What do you want done?"), "Add a retry.");
     await user.click(screen.getByRole("button", { name: "More settings" }));
     await user.selectOptions(await screen.findByLabelText("Repository"), "Control-Rod");
@@ -638,7 +638,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
 
     const cliSelects = screen.getAllByLabelText("CLI Ecosystem");
@@ -691,7 +691,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("gh auth status failed: not logged in");
@@ -767,7 +767,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     const objectiveBox = screen.getByLabelText("What do you want done?");
     await user.type(objectiveBox, "Initial task");
 
@@ -793,7 +793,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     });
 
     // Re-open, prepare again, then change explicit branch in capture settings -> clears preparedPath
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await user.type(screen.getByLabelText("What do you want done?"), "Second task");
     await openCaptureSettings(user);
     await user.click(screen.getByRole("button", { name: "Prepare local workspace" }));
@@ -842,7 +842,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     const repoSelect = await screen.findByLabelText("Repository");
     await user.selectOptions(repoSelect, "Repo-A");
@@ -917,7 +917,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     const repoSelect = await screen.findByLabelText("Repository");
     await user.selectOptions(repoSelect, "Repo-A");
@@ -992,7 +992,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     const repoSelect = await screen.findByLabelText("Repository");
     await user.selectOptions(repoSelect, "Control-Rod");
@@ -1009,7 +1009,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
 
     // Close via Cancel and reopen -> stale preparedPath, defaultsNotice, and error are cleared
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     expect(screen.queryByText(/Local checkout prepared:/i)).toBeNull();
     expect(screen.queryByText(/Saved defaults for Software mode/i)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -1030,7 +1030,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
       }),
     );
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     const btnAfterReopen = screen.getByRole("button", { name: "Prepare local workspace" }) as HTMLButtonElement;
     expect(btnAfterReopen.disabled).toBe(false);
@@ -1095,7 +1095,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await user.type(screen.getByLabelText("What do you want done?"), "Fix bug");
     await openCaptureSettings(user);
     const repoSelect = await screen.findByLabelText("Repository");
@@ -1163,7 +1163,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
 
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await user.type(screen.getByLabelText("What do you want done?"), "Fix bug");
     await openCaptureSettings(user);
     await user.selectOptions(await screen.findByLabelText("Repository"), "Control-Rod");
@@ -1224,7 +1224,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
 
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     expect(screen.getByRole("heading", { name: "New change request" })).toBeTruthy();
   });
 
@@ -1250,7 +1250,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Repository scan failed");
@@ -1296,7 +1296,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
 
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     await user.click(screen.getByRole("button", { name: "Prepare local workspace" }));
     expect(await screen.findByText(/Local checkout prepared: \/home\/flyfission\/projects\/\.worktrees\/Control-Rod\/cr-work-package/i)).toBeTruthy();
@@ -1337,7 +1337,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     const objectiveBox = screen.getByLabelText("What do you want done?") as HTMLTextAreaElement;
     await user.type(objectiveBox, "First pending objective");
     await user.click(screen.getByRole("button", { name: "Add change" }));
@@ -1347,7 +1347,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
 
     // Close modal while capture is in flight, then reopen and start typing a new objective
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
 
     // Reopened modal's submit button must NOT be stuck disabled
     const submitBtn = screen.getByRole("button", { name: "Add change" }) as HTMLButtonElement;
@@ -1409,14 +1409,14 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await user.type(screen.getByLabelText("What do you want done?"), "Failing objective");
     await user.click(screen.getByRole("button", { name: "Add change" }));
     expect(screen.getByRole("button", { name: "Adding…" })).toBeTruthy();
 
     // Close via Esc while capture is in flight, then reopen and enter a fresh objective
     await user.click(screen.getByRole("button", { name: "Close" }));
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
 
     const submitBtn = screen.getByRole("button", { name: "Add change" }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(false);
@@ -1468,7 +1468,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     const objectiveBox = screen.getByLabelText("What do you want done?") as HTMLTextAreaElement;
     // Objective itself is under CAPTURE_LIMIT, but the composed metadata header pushes body.length over CAPTURE_LIMIT.
     const longObjective = "a".repeat(CAPTURE_LIMIT - 20);
@@ -1514,14 +1514,14 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     expect((screen.getByLabelText("Repository") as HTMLSelectElement).value).toBe("alpha-repo");
 
     await user.click(screen.getByRole("button", { name: "Close" }));
     await user.click(screen.getByRole("button", { name: /All Software/i }));
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     expect((screen.getByLabelText("Repository") as HTMLSelectElement).value).toBe("");
   });

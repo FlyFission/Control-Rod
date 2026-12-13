@@ -46,6 +46,17 @@ export const AGENTS: readonly AgentInfo[] = [
  */
 export type AgentState = "ready" | "not-checked" | "not-found" | "signed-out" | "held" | "not-here" | "not-yet";
 
+/** One or two words for an agent's state: the same on Setup, the roster and Workflow. */
+export const AGENT_STATE_WORD: Record<AgentState, string> = {
+  ready: "Ready",
+  "not-checked": "Not checked",
+  "not-found": "Not installed",
+  "signed-out": "Signed out",
+  held: "Held",
+  "not-here": "macOS only",
+  "not-yet": "Not available yet",
+};
+
 export interface AgentRow {
   info: AgentInfo;
   /** At the table. An agent that is not installed, or not available here, is never seated. */

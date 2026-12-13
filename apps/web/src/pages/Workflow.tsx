@@ -26,7 +26,7 @@ export function Workflow() {
             : project
               ? `Project scope: ${project.name} (applies to every card in this project).`
               : "Default scope (applies to every project without its own workflow)."}{" "}
-          Manage council seats on <Link to="/setup">Setup</Link> or start work on the <Link to="/">Board</Link>.
+          The steps every card goes through, and which agent takes each. Choose and install agents in <Link to="/setup">Setup</Link>.
         </p>
       </header>
       {agents.error && (
@@ -43,9 +43,8 @@ export function Workflow() {
             {...(project ? { projectId: project.id, projectName: project.name, signingSteps: projectSteps(project) } : {})}
           />
           <p className="muted small wf-note">
-            Stage defaults follow your council seats from Setup. Per-skill overrides, blind-checker independence,
-            and Nuclear-Grade digest checks are validated before saving. Product names and logos belong to their
-            owners; Control Rod is not affiliated with them.
+            Each step starts with the agents you picked in Setup. Saving checks the workflow first. Product names and logos
+            belong to their owners; Control Rod is not affiliated with them.
           </p>
         </section>
       )}

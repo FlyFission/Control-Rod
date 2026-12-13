@@ -1960,3 +1960,30 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Tuning controls and the skill library, closed until asked for (calm first view). */
+.wfe-advanced,
+.wfe-library {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.wfe-advanced > summary,
+.wfe-library > summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.wfe-library > summary {
+  color: var(--text);
+  font-weight: 600;
+}
+.wfe-advanced-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  margin-top: 10px;
+}
+.wfe-advanced-body > :last-child {
+  flex-basis: 100%;
+}

@@ -74,7 +74,7 @@ export const MODE_COPY: Record<EngineeringMode, ModeCopy> = {
     label: "Software",
     shortLabel: "Software",
     newCta: "New card",
-    modalTitle: "New change request",
+    modalTitle: "New card",
     projectPlaceholder: "e.g., control-rod / auth-kernel",
     objectiveLabel: "What do you want done?",
     objectivePlaceholder:

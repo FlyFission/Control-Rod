@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, renderHook, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
@@ -147,6 +147,64 @@ describe("shell and palette", () => {
     expect(within(nav).getByRole("list", { name: "Set up" })).toBeTruthy();
     expect(within(nav).getByRole("list", { name: "Look up" })).toBeTruthy();
     localStorage.removeItem("cr.nav-collapsed");
+  });
+
+  const setupRecord: ActionDescriptor = { command: "setup.record", label: "Record setup", allowed: true, signature: "none" };
+  // More starts folded in each of these; a click in one must not open it for the next.
+  beforeEach(() => localStorage.removeItem("cr.nav-collapsed"));
+
+  it("keeps Setup with the daily places until setup is confirmed, for someone who may confirm it", async () => {
+    sessionStorage.setItem("cr.setupSkipped", "1");
+    try {
+      apiFor();
+      server.use(
+        http.get("*/setup", () => HttpResponse.json({ confirmed: false })),
+        http.get("*/admin", () => HttpResponse.json(adminView({ actions: [refusedPin, allowedScram, setupRecord] }))),
+      );
+      await renderShell("/today");
+      const nav = screen.getByRole("navigation", { name: "Places" });
+      await waitFor(() => expect(within(nav).getAllByRole("link").map((a) => a.textContent?.trim().replace(/[\d!]+$/, ""))).toEqual(["Today", "Board", "Terminals", "Setup"]));
+      const more = within(nav).getByRole("button", { name: "More" });
+      if (more.getAttribute("aria-expanded") === "false") await userEvent.setup().click(more);
+      const setUp = within(nav).getByRole("list", { name: "Set up" });
+      expect(within(setUp).queryByRole("link", { name: "Setup" })).toBeNull();
+      expect(within(nav).getAllByRole("link", { name: "Setup" })).toHaveLength(1);
+    } finally {
+      sessionStorage.removeItem("cr.setupSkipped");
+    }
+  });
+
+  it("keeps Setup under More for someone who may not confirm setup, even before it is confirmed", async () => {
+    sessionStorage.setItem("cr.setupSkipped", "1");
+    try {
+      apiFor();
+      let setupRead = false;
+      server.use(http.get("*/setup", () => { setupRead = true; return HttpResponse.json({ confirmed: false }); }));
+      await renderShell("/today");
+      const nav = screen.getByRole("navigation", { name: "Places" });
+      await waitFor(() => expect(setupRead).toBe(true));
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+      expect(within(nav).getAllByRole("link").map((a) => a.textContent?.trim().replace(/[\d!]+$/, ""))).toEqual(["Today", "Board", "Terminals"]);
+    } finally {
+      sessionStorage.removeItem("cr.setupSkipped");
+    }
+  });
+
+  it("puts Setup only under More once setup is confirmed", async () => {
+    apiFor();
+    let setupRead = false;
+    server.use(
+      http.get("*/setup", () => { setupRead = true; return HttpResponse.json({ confirmed: true }); }),
+      http.get("*/admin", () => HttpResponse.json(adminView({ actions: [refusedPin, allowedScram, setupRecord] }))),
+    );
+    await renderShell("/today");
+    const nav = screen.getByRole("navigation", { name: "Places" });
+    await waitFor(() => expect(setupRead).toBe(true));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent?.trim().replace(/[\d!]+$/, ""))).toEqual(["Today", "Board", "Terminals"]);
+    const more = within(nav).getByRole("button", { name: "More" });
+    if (more.getAttribute("aria-expanded") === "false") await userEvent.setup().click(more);
+    expect(within(within(nav).getByRole("list", { name: "Set up" })).getByRole("link", { name: "Setup" })).toBeTruthy();
   });
 
   it("toggles between the current work page and Control room from the top bar", async () => {

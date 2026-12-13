@@ -76,7 +76,7 @@ interface NewWorkModalProps {
 }
 
 /**
- * Mode-aware creation modal ("New change" in Software Mode, "New deliverable" in Capital Projects Mode).
+ * Mode-aware creation modal ("New card" in Software Mode, "New deliverable" in Capital Projects Mode).
  * Capture uses resolved defaults, with repository and runtime overrides in one disclosure.
  */
 export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps) {
@@ -907,7 +907,7 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
               : mode === "nuclear-grade"
                 ? "Add packet"
                 : mode === "software"
-                  ? "Add change"
+                  ? "Add card"
                   : "Add deliverable"}
           </button>
         </div>

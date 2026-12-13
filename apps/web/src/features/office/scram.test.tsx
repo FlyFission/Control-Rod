@@ -5,12 +5,35 @@ import { http, HttpResponse } from "msw/http";
 import { server } from "../../test/server.js";
 import { renderPage } from "../../test/render.js";
 import type { Passkeys } from "../../lib/decide.js";
-import { ScramBanner, ScramControl } from "./Scram.js";
+import { useRef, useState } from "react";
+import { COUNT_PATIENCE_MS, ScramBanner, ScramDialog } from "./Scram.js";
 import { hydrateServerProjects, selectProject, WorkspaceProjectUser } from "../../lib/projects.js";
 
 /** SCRAM from the office (plan task 4.10; OV-12). */
 
 const passkeys: Passkeys = { get: async () => ({ signed: true }), create: async () => ({}) };
+
+/** A SCRAM button that opens the dialog and takes focus back on close, as the top bar's switch does. */
+function ScramControl({ passkeys, patienceMs = COUNT_PATIENCE_MS }: { passkeys: Passkeys; patienceMs?: number }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button ref={trigger} type="button" onClick={() => setOpen(true)}>SCRAM</button>
+      {open && (
+        <ScramDialog
+          passkeys={passkeys}
+          presenting={false}
+          patienceMs={patienceMs}
+          onClose={() => {
+            setOpen(false);
+            queueMicrotask(() => trigger.current?.focus());
+          }}
+        />
+      )}
+    </>
+  );
+}
 const preview = (scope: string, running: string[], queued: string[], project_id?: string) =>
   ({ scope, ...(project_id ? { project_id } : {}), running_count: running.length, queued_count: queued.length, running, queued, counted_at: new Date().toISOString() });
 const digest = (c: string) => c.repeat(64);

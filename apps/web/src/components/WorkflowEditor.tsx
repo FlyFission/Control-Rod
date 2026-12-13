@@ -667,7 +667,7 @@ export function WorkflowEditor({
           return (
             <p className="wfe-in-force" data-state="saved">
               <strong>In force:</strong> {inForce.name}, {inForce.from}. Every run that starts from now on follows it, except on a
-              card with a workflow picked for it in New change or on the card.
+              card with a workflow picked for it in New card or on the card.
               {(packageId || projectId) && inForce.from.startsWith("your default") ? ` Save here to give ${where} its own.` : ""}
             </p>
           );

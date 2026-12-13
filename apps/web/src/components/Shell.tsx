@@ -37,7 +37,7 @@ import { ShortcutHelp } from "./ShortcutHelp.js";
 import { OPEN_MODAL, singleKeysOn, useSingleKeysOn } from "../lib/singleKeys.js";
 import { useAttentionSignals } from "../lib/useAttentionSignals.js";
 import { adoptSession, sessionGeneration, stillCurrent } from "../lib/session.js";
-import { useFirstRunSetup } from "../lib/firstRun.js";
+import { mayRecordSetup, useFirstRunSetup } from "../lib/firstRun.js";
 import { readString, writeString } from "../lib/storage.js";
 import { PHONE_QUERY, useMedia } from "../lib/useMedia.js";
 import { SidePanelProvider, SidePanelSlot, useSidePanelHost } from "./SidePanel.js";
@@ -387,7 +387,12 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   // The same read the first-run redirect makes (lib/firstRun.ts): until setup is confirmed, Setup sits
   // with the daily places.
   const setupRead = useQuery({ queryKey: ["setup"], queryFn: api.setup });
-  const setupPending = setupRead.data?.confirmed === false;
+  const setupUnconfirmed = setupRead.data?.confirmed === false;
+  // Only for someone who may confirm it, as the first-run redirect decides: anyone else would see Setup
+  // stuck in their daily list with nothing they could do there.
+  const setupAdmin = useQuery({ queryKey: ["admin"], queryFn: api.admin, enabled: setupUnconfirmed });
+  const setupPending =
+    setupUnconfirmed && !setupAdmin.isLoading && mayRecordSetup(setupAdmin.data, setupAdmin.error);
   const daily = dailyPlaces(setupPending);
   // A failed read is not an empty Inbox: the badge says it could not count, rather than showing nothing.
   const inboxFailed = inbox.isError && !inbox.data;

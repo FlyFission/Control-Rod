@@ -2458,7 +2458,7 @@ export function cutLogLine(line: string, max = MAX_RUN_LOG_LINE_BYTES): string {
   return bytes.subarray(0, end).toString("utf8");
 }
 
-async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown, known?: string[], stored: { seq: number; event: unknown }[] = [], held?: { n: number; o: number | null }, remember = false): Promise<number | undefined> {
+async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown, known?: string[], stored: { seq: number; event: unknown }[] = []): Promise<number | undefined> {
   raw = maskSecretsDeep(withoutNul(raw), { known });
   if (!Array.isArray(raw)) throw new Refusal(400, "invalid", "events must be a list");
   if (raw.length > 500) throw new Refusal(400, "too-many-lines", "Send at most 500 events per batch");
@@ -2468,7 +2468,9 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
   // or the insert fails inside the command's transaction. Every refusal here comes before any query.
   // events_from itself must fit too: an empty batch can still write a dropped marker at it.
   if (from !== undefined && (from as number) + Math.max(raw.length, 1) - 1 > PG_INT_MAX) throw new Refusal(400, "invalid", "events_from is out of range");
-  const last = held ?? (await c.query<{ n: number; o: number | null }>(
+  // Read under the run row lock every time: a value remembered from an earlier batch could be stale
+  // when two batches for one run overlap.
+  const last = (await c.query<{ n: number; o: number | null }>(
     "select coalesce(max(seq), 0)::int as n, max(origin)::int as o from run_events where run_id = $1", [row.id])).rows[0]!;
   let seq = last.n;
   let lastOrigin = last.o;
@@ -2514,9 +2516,6 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
     if (e.kind === "notice" && typeof e.text === "string" && e.text.startsWith("Breaker"))
       await appendEvent(c, "run.breaker", row.id, agent, { package: row.package_id, role: row.role, text: e.text });
   }
-  // The log path remembers where the events end; any other writer makes the next batch read them.
-  if (remember) rememberLog(c, row.id, { events: { n: seq, o: lastOrigin } });
-  else afterCommit(c, () => logCursors.delete(row.id));
   return seq > last.n ? seq : undefined;
 }
 
@@ -2923,21 +2922,6 @@ async function lockRunForLog(c: Tx, runId: string): Promise<RunRow & { lapsed: b
   return row;
 }
 
-/**
- * Per run, what the next log batch needs from the last one: whether the stored log ends inside a
- * private key (keyOpenInLog), and the last event sequence and origin (recordRunEvents). Set only
- * after a batch commits, from what it stored; dropped when a batch fails, so the next one reads the
- * database. A missing entry is always read from the database.
- */
-const logCursors = new Map<string, { keyOpen?: boolean; events?: { n: number; o: number | null } }>();
-function rememberLog(c: Tx, runId: string, next: { keyOpen?: boolean; events?: { n: number; o: number | null } }) {
-  afterCommit(c, () => {
-    const held = logCursors.get(runId) ?? {};
-    if (logCursors.size >= 10_000 && !logCursors.has(runId)) logCursors.delete(logCursors.keys().next().value!);
-    logCursors.set(runId, { ...held, ...next });
-  });
-}
-
 const LABEL_MAX = 120;
 
 /** Which organization may watch a run live: the one that owns the run and its subject (a capture for intake), as run-reads.ts OWNED_RUNS. Ownership is never changed once written, so the answer is kept. */
@@ -2964,16 +2948,6 @@ async function runViewerOrg(c: Tx, row: RunRow): Promise<string | undefined> {
  * the daemon whether the owner asked to stop the run.
  */
 export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unknown, lines: string[], label?: string, receipt?: unknown, events?: unknown, eventsFrom?: unknown, egress?: unknown) {
-  try {
-    return await runLogCommand(db, cfg, runId, token, lines, label, receipt, events, eventsFrom, egress);
-  } catch (e) {
-    // Whatever the remembered cursors were, the next batch reads them from the database.
-    logCursors.delete(runId);
-    throw e;
-  }
-}
-
-async function runLogCommand(db: Db, cfg: WorkConfig, runId: string, token: unknown, lines: string[], label?: string, receipt?: unknown, events?: unknown, eventsFrom?: unknown, egress?: unknown) {
   return command(db, "run.log", async (c) => {
     const row = await lockRunForLog(c, runId);
     requireLegacyRun(row);
@@ -3012,17 +2986,14 @@ async function runLogCommand(db: Db, cfg: WorkConfig, runId: string, token: unkn
     // pull request body built from the log can show them (change record secret-guard).
     const known = environmentSecrets();
     const recorded: { seq: number; event: unknown }[] = [];
-    const cursor = logCursors.get(runId);
-    const maxSeq = events !== undefined ? await recordRunEvents(c, cfg, row, events, eventsFrom, known, recorded, cursor?.events, true) : undefined;
+    const maxSeq = events !== undefined ? await recordRunEvents(c, cfg, row, events, eventsFrom, known, recorded) : undefined;
     // A heartbeat with no lines leaves the log alone: it is not rewritten, so a long log costs nothing per beat.
     let appended: { lines: string[]; total: number; stored: number; marked: boolean } | undefined;
     if (lines.length > 0) {
-      const open = cursor?.keyOpen ?? await keyOpenInLog(c, runId);
+      // Read from the stored log under the row lock on every batch, never remembered between batches:
+      // a second batch can take the lock before the first one's after-commit work has run.
+      const open = await keyOpenInLog(c, runId);
       const masked = maskLines(lines.map((l) => withoutNul(l)), { known, open }).map((l) => cutLogLine(l));
-      // Where the stored log ends after this batch, for the next one: the same reading keyOpenInLog
-      // makes of the stored lines, carried on from this batch's (never weaker: a BEGIN line trimmed
-      // away later still counts here).
-      rememberLog(c, runId, { keyOpen: openKeyAfter(masked, open) });
       // Bounded by lines and by bytes: past either, the oldest lines go and the first line says so (review API-10).
       // One statement under the row lock lockRun took, so two beats never interleave; the trim reads
       // the stored lines in the database, so a long log never travels to this process. The same

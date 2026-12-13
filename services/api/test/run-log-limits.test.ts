@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import pg from "pg";
 import { type DaemonReply } from "./counted-check.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 import { LOG_TRIMMED, MAX_RUN_LOG_BYTES, RUN_ROW_COLUMNS, MAX_RUN_LOG_LINES, MAX_RUN_LOG_LINE_BYTES, cutLogLine } from "../src/work.js";
@@ -237,6 +238,49 @@ describe("secrets in a run log", () => {
     const run = await freshRun();
     await run.feed(["$ cat id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW"]);
     await run.feed(["QyNTUxOQAAACDx1Mh3vQe0kq8Z9Xq3h2Y8pRrWm4cJt7f5nL2aB9eKfQAAAJgbL0n1Gy9J", "-----END OPENSSH PRIVATE KEY-----", "$ echo done"]);
+    const stored = (await run.stored()).join("\n");
+    expect(stored).not.toMatch(/b3BlbnNzaC1rZXkt|QyNTUxOQAAACDx1/);
+    expect(stored).toContain("$ echo done");
+  });
+
+  it("hides a private key split over two batches that race for the run row", async () => {
+    const run = await freshRun();
+    await run.feed(["$ cat id_rsa"]);
+    // Hold the first batch just after its commit, before any of its after-commit work runs, so the
+    // second batch takes the row lock in that gap, as it can when two requests for one run overlap.
+    const realQuery = pg.Client.prototype.query;
+    const logClients = new WeakSet<object>();
+    let reachedCommit!: () => void;
+    const committed = new Promise<void>((r) => { reachedCommit = r; });
+    let release!: () => void;
+    const released = new Promise<void>((r) => { release = r; });
+    let armed = true;
+    pg.Client.prototype.query = function (this: object, ...args: unknown[]) {
+      const text = typeof args[0] === "string" ? args[0] : (args[0] as { text?: string })?.text ?? "";
+      const values = Array.isArray(args[1]) ? args[1] : [];
+      if (text.includes("controlrod.command") && values.includes("run.log")) logClients.add(this);
+      if (armed && text === "commit" && logClients.has(this)) {
+        armed = false;
+        return (async () => {
+          const out = await (realQuery as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+          reachedCommit();
+          await released;
+          return out;
+        })();
+      }
+      return (realQuery as (...a: unknown[]) => unknown).apply(this, args);
+    } as typeof realQuery;
+    try {
+      const first = run.feed(["-----BEGIN OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW"]);
+      await committed;
+      await run.feed(["QyNTUxOQAAACDx1Mh3vQe0kq8Z9Xq3h2Y8pRrWm4cJt7f5nL2aB9eKfQAAAJgbL0n1Gy9J", "-----END OPENSSH PRIVATE KEY-----", "$ echo done"]);
+      release();
+      await first;
+    } finally {
+      armed = false;
+      release();
+      pg.Client.prototype.query = realQuery;
+    }
     const stored = (await run.stored()).join("\n");
     expect(stored).not.toMatch(/b3BlbnNzaC1rZXkt|QyNTUxOQAAACDx1/);
     expect(stored).toContain("$ echo done");

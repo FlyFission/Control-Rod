@@ -30,6 +30,9 @@ stream operation's doc comment; declare the header on `runLog`. Generated client
 
 ## 2. daemon/internal/runner/: stop the claim poll from setting the idle floor
 
+See also ../quiet-daemon-claim/proposal.md (from overhaul/ov-b): the same long-poll claim, with the
+server-only options ranked beside it.
+
 Measured with the branch (live-load harness, idle board): the daemon's `POST /runner/claim` every
 2 s is now 30 of 32 requests a minute and 338 of 397 statements a minute. The server side of the
 claim was cut from 28 statements to about 11 (check before sweeping, unchanged reports stored at

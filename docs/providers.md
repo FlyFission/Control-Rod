@@ -52,11 +52,11 @@ This section is hand-written and no test checks it for drift; its file and line 
 
 The table's Roles column says what an adapter declares. For Grok CLI, OpenCode and Antigravity CLI, `Command` then refuses three kinds of run, so the declared roles are narrower in practice. A refused run fails before any process starts, with the text in the code.
 
-1. **No repository checkout.** A run whose workspace is a repository checkout is refused: Grok at `daemon/internal/runner/adapter_grok.go:205`, Antigravity at `daemon/internal/runner/adapter_agy.go:322`. OpenCode likewise. All three can do tasks that need no checkout.
+1. **Repository checkouts.** Antigravity refuses a run whose workspace is a repository checkout (`daemon/internal/runner/adapter_agy.go`). Grok and OpenCode author in one when the card, its workflow, its column or its project picks them (change record `checkout-authors`): the checkout is writable, its Git folders read-only, and only the repository's own committed plain-text instruction files (such as `AGENTS.md`) may load. They never check in a checkout.
 2. **No network, and no allowed hosts.** A run with any allowed host, or a role that needs network, is refused: Grok at `daemon/internal/runner/adapter_grok.go:208`, Antigravity at `daemon/internal/runner/adapter_agy.go:325`.
 3. **Only the adapter's own vendor's models.** Grok runs only Grok models (`daemon/internal/runner/adapter_grok.go:216`), and Antigravity only Gemini models (`daemon/internal/runner/adapter_agy.go:357`), because their work is recorded under that vendor. OpenCode runs only open models (`provider/model` through OpenCode Zen, Z.ai, DeepSeek, Moonshot, OpenRouter and similar), never a Claude, GPT, Gemini or Grok model, and has no vendor family, so a check by OpenCode needs an owner override.
 
-What this means when you choose an author: only Claude Code and Codex author in a repository checkout. `docs/status.md` says the same (line 25). Grok, OpenCode and Antigravity suit work that needs no checkout and no network.
+What this means when you choose an author: Claude Code and Codex author in a repository checkout on their own; Grok and OpenCode do when you pick them. `docs/status.md` says the same (line 25). Antigravity suits work that needs no checkout and no network.
 
 The "Network host limit: yes" cell for Grok is what the adapter declares (`daemon/internal/runner/adapter_grok.go:78`). The daemon never runs Grok with an allowed host, because of the second refusal above. So that cell is not a feature a run can use today.
 

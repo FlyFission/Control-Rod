@@ -19,8 +19,8 @@ The checker sees only the change and the test results, so it judges the work on 
 | Claude Code | Builds and checks |
 | Codex | Builds and checks |
 | Antigravity | Checks. Builds outside a repo checkout. macOS only |
-| Grok | Checks. Builds outside a repo checkout. macOS and Linux |
-| OpenCode | Builds outside a repo checkout on open models. macOS and Linux |
+| Grok | Checks. Builds anywhere, in a repo checkout when you pick it. macOS and Linux |
+| OpenCode | Builds on open models, in a repo checkout when you pick it. macOS and Linux |
 | Your own local or hosted model | Planned |
 
 ## Picking agents

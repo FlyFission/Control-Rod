@@ -413,45 +413,71 @@ func codexProjectConfigRefusal(ctx context.Context, dir, head string) error {
 	if len(found) == 0 {
 		return nil
 	}
-	args := []string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--"}
-	for _, p := range found {
-		args = append(args, ":(literal)"+p)
-	}
-	cmd, err := HostGitCommand(ctx, start, args...)
-	if err != nil {
-		return refuse("Control Rod could not check the checkout's Codex settings in %s (%v). Remove them to run Codex.", strings.Join(found, ", "), err)
-	}
-	out, err := cmd.Output()
-	if err != nil {
-		return refuse("Control Rod could not check the checkout's Codex settings in %s (%v). Remove them to run Codex.", strings.Join(found, ", "), err)
-	}
-	if len(out) > 0 {
-		return refuse("The checkout's Codex settings in %s are not as the repository commits them, and Codex would load them. Commit or remove them to run Codex.", strings.Join(found, ", "))
-	}
-	// Staged or committed since the card was bound counts as changed too, and a link or submodule
-	// inside .codex could point Codex at settings outside it.
-	checks := [][]string{{"ls-files", "-s", "-z", "--"}}
-	if head != "" {
-		checks = append(checks, []string{"diff", "--name-only", "-z", "--no-renames", head, "--"})
-	}
-	for i, lead := range checks {
-		cmd, err := HostGitCommand(ctx, start, append(lead, args[len(args)-len(found):]...)...)
-		if err != nil {
-			return refuse("Control Rod could not check the checkout's Codex settings in %s (%v). Remove them to run Codex.", strings.Join(found, ", "), err)
-		}
-		out, err := cmd.Output()
-		if err != nil {
-			return refuse("Control Rod could not check the checkout's Codex settings in %s (%v). Remove them to run Codex.", strings.Join(found, ", "), err)
-		}
-		if i == 0 {
-			for _, entry := range strings.Split(string(out), "\x00") {
-				if strings.HasPrefix(entry, "120000 ") || strings.HasPrefix(entry, "160000 ") {
-					return refuse("The checkout's Codex settings in %s hold a link or submodule, so Codex could load settings from outside them. Remove it to run Codex.", strings.Join(found, ", "))
-				}
-			}
-		} else if len(out) > 0 {
-			return refuse("The checkout's Codex settings in %s changed since the card started, and Codex would load them. Remove the change to run Codex.", strings.Join(found, ", "))
-		}
+	list := strings.Join(found, ", ")
+	switch problem, err := pathsAsCommitted(ctx, start, head, found); {
+	case err != nil:
+		return refuse("Control Rod could not check the checkout's Codex settings in %s (%v). Remove them to run Codex.", list, err)
+	case problem == asCommittedDiffers:
+		return refuse("The checkout's Codex settings in %s are not as the repository commits them, and Codex would load them. Commit or remove them to run Codex.", list)
+	case problem == asCommittedLink:
+		return refuse("The checkout's Codex settings in %s hold a link or submodule, so Codex could load settings from outside them. Remove it to run Codex.", list)
+	case problem == asCommittedChanged:
+		return refuse("The checkout's Codex settings in %s changed since the card started, and Codex would load them. Remove the change to run Codex.", list)
 	}
 	return nil
+}
+
+type asCommittedProblem int
+
+const (
+	asCommitted asCommittedProblem = iota
+	// asCommittedDiffers: untracked, ignored, modified or staged in the worktree.
+	asCommittedDiffers
+	// asCommittedLink: a link or submodule in the index at one of the paths or inside one.
+	asCommittedLink
+	// asCommittedChanged: different from the commit the card is bound to (head).
+	asCommittedChanged
+)
+
+// pathsAsCommitted says whether every path (absolute, inside the checkout at start) is exactly as
+// the repository commits it: nothing untracked, ignored, modified or staged at or under it, no link
+// or submodule in the index there, and, when head is given, no change since that commit.
+func pathsAsCommitted(ctx context.Context, start, head string, paths []string) (asCommittedProblem, error) {
+	var specs []string
+	for _, p := range paths {
+		specs = append(specs, ":(literal)"+p)
+	}
+	run := func(lead ...string) ([]byte, error) {
+		cmd, err := HostGitCommand(ctx, start, append(append(lead, "--"), specs...)...)
+		if err != nil {
+			return nil, err
+		}
+		return cmd.Output()
+	}
+	out, err := run("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching")
+	if err != nil {
+		return 0, err
+	}
+	if len(out) > 0 {
+		return asCommittedDiffers, nil
+	}
+	// Staged or committed since the card was bound counts as changed too, and a link or submodule
+	// could point the agent at files outside the checkout.
+	if out, err = run("ls-files", "-s", "-z"); err != nil {
+		return 0, err
+	}
+	for _, entry := range strings.Split(string(out), "\x00") {
+		if strings.HasPrefix(entry, "120000 ") || strings.HasPrefix(entry, "160000 ") {
+			return asCommittedLink, nil
+		}
+	}
+	if head != "" {
+		if out, err = run("diff", "--name-only", "-z", "--no-renames", head); err != nil {
+			return 0, err
+		}
+		if len(out) > 0 {
+			return asCommittedChanged, nil
+		}
+	}
+	return asCommitted, nil
 }

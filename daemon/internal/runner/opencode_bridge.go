@@ -109,7 +109,7 @@ func (c *opencodeBridgeConfig) fence() *grokBridgeConfig { return &c.grokBridgeC
 // inside the fence: without it OpenCode 2.x hands the run to a background service the user may
 // already have running (the desktop app's), outside the fence, and the fence refuses that
 // connection (measured on macOS with OpenCode 2.4.1: "Transport: EPERM").
-var opencodeRunArgs = []string{"run", "--standalone", "--print-logs", "--log-level", "DEBUG", "--format", "json"}
+var opencodeRunArgs = []string{"run", "--standalone", "--print-logs", "--log-level", "debug", "--format", "json"}
 
 // opencodeConfigContent is the whole OpenCode configuration a seat runs with.
 func opencodeConfigContent(c *opencodeBridgeConfig, mcpURL string) string {

@@ -202,10 +202,10 @@ func (b *opencodeBridge) run(ctx context.Context, argv []string, stderr io.Write
 	case ctx.Err() != nil:
 		b.finish(false, "the run was stopped")
 	case sum.errText != "":
-		tailLog(filepath.Join(b.cfg.RunHome, opencodeStderrLog), stderr)
+		tailLog("opencode", filepath.Join(b.cfg.RunHome, opencodeStderrLog), stderr)
 		b.finish(false, "OpenCode: "+clipText(sum.errText))
 	case waitErr != nil:
-		tailLog(filepath.Join(b.cfg.RunHome, opencodeStderrLog), stderr)
+		tailLog("opencode", filepath.Join(b.cfg.RunHome, opencodeStderrLog), stderr)
 		b.finish(false, "OpenCode exited with an error")
 	case !sum.finished:
 		b.finish(false, "OpenCode ended without finishing a step")

@@ -109,6 +109,10 @@ func TestCheckoutAuthorQualification(t *testing.T) {
 			runErr := c.Run()
 			stream := out.String()
 			_ = os.WriteFile(filepath.Join(os.TempDir(), "checkout-qual-"+rt+".log"), []byte(stream+"\n--- stderr\n"+errb.String()), 0o600)
+			// The agent's own error output, whole, kept beside the log before the run home goes.
+			if b, err := os.ReadFile(filepath.Join(ws.RunHome, opencodeStderrLog)); err == nil {
+				_ = os.WriteFile(filepath.Join(os.TempDir(), "checkout-qual-"+rt+"-stderr.log"), b, 0o600)
+			}
 			ended := false
 			for _, line := range strings.Split(stream, "\n") {
 				if e, _ := mustAdapter(t, rt).TurnEnd(line); e {

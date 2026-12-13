@@ -184,7 +184,7 @@ func runFakeOpencode(t *testing.T, scenario string, cfg *opencodeBridgeConfig, f
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	var stderr bytes.Buffer
-	if err := b.run(ctx, []string{exe, "run", "--standalone", "--print-logs", "--log-level", "DEBUG", "--format", "json"}, &stderr); err != nil {
+	if err := b.run(ctx, []string{exe, "run", "--standalone", "--print-logs", "--log-level", "debug", "--format", "json"}, &stderr); err != nil {
 		t.Fatalf("bridge: %v\n%s", err, stderr.String())
 	}
 	r, _ := os.ReadFile(rep)
@@ -284,12 +284,12 @@ func TestOpencodeBridgeArgs(t *testing.T) {
 		raw, _ := json.Marshal(c)
 		return grokBridgeConfigFlag + base64.StdEncoding.EncodeToString(raw)
 	}
-	if _, _, err := parseOpencodeBridgeArgs([]string{enc(cfg), "--", "/usr/bin/opencode", "run", "--standalone", "--print-logs", "--log-level", "DEBUG", "--format", "json"}); err != nil {
+	if _, _, err := parseOpencodeBridgeArgs([]string{enc(cfg), "--", "/usr/bin/opencode", "run", "--standalone", "--print-logs", "--log-level", "debug", "--format", "json"}); err != nil {
 		t.Fatal(err)
 	}
 	for name, args := range map[string][]string{
-		"bare name":     {enc(cfg), "--", "opencode", "run", "--standalone", "--print-logs", "--log-level", "DEBUG", "--format", "json"},
-		"other command": {enc(cfg), "--", "/usr/bin/opencode", "run", "--standalone", "--print-logs", "--log-level", "DEBUG", "--format", "json", "--dangerously-skip-permissions"},
+		"bare name":     {enc(cfg), "--", "opencode", "run", "--standalone", "--print-logs", "--log-level", "debug", "--format", "json"},
+		"other command": {enc(cfg), "--", "/usr/bin/opencode", "run", "--standalone", "--print-logs", "--log-level", "debug", "--format", "json", "--dangerously-skip-permissions"},
 		"no separator":  {enc(cfg), "/usr/bin/opencode"},
 	} {
 		if _, _, err := parseOpencodeBridgeArgs(args); err == nil {
@@ -301,7 +301,7 @@ func TestOpencodeBridgeArgs(t *testing.T) {
 	short := *cfg
 	short.Token = "x"
 	for name, c := range map[string]*opencodeBridgeConfig{"vendor model": &vendor, "short token": &short} {
-		if _, _, err := parseOpencodeBridgeArgs([]string{enc(c), "--", "/usr/bin/opencode", "run", "--standalone", "--print-logs", "--log-level", "DEBUG", "--format", "json"}); err == nil {
+		if _, _, err := parseOpencodeBridgeArgs([]string{enc(c), "--", "/usr/bin/opencode", "run", "--standalone", "--print-logs", "--log-level", "debug", "--format", "json"}); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

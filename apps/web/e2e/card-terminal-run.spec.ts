@@ -766,37 +766,35 @@ async function raiseAlarms(page: Page) {
   );
 }
 
-test("raises the agent's question as an alarm and low usage as an alert, each with its one action", async ({ page }) => {
+test("raises the agent's question and low usage as alerts, each with its one action", async ({ page }) => {
   const mock = await mockApp(page);
   await raiseAlarms(page);
   await openTerminal(page, "Lighting layout");
   await page.getByRole("tab", { name: "Shell" }).click();
   const board = page.getByRole("region", { name: "Alarms and alerts" });
-  const alarm = board.locator(".ct-tile[data-level=alarm]");
-  const alert = board.locator(".ct-tile[data-level=alert]");
-  await expect(alarm).toContainText("ALARM");
-  await expect(alarm).toContainText("is asking: Pin PostgreSQL 16 or move to 17?");
-  await expect(alert).toContainText("ALERT");
-  await expect(alert).toContainText("Usage nearly used up");
+  // One severity rule (lib/severity.ts): a question needs the person, so it is amber, not red.
+  const asking = board.locator(".ct-tile[data-level=alert]").filter({ hasText: "is asking" });
+  const usage = board.locator(".ct-tile[data-level=alert]").filter({ hasText: "Usage nearly used up" });
+  await expect(board.locator(".ct-tile[data-level=alarm]")).toHaveCount(0);
+  await expect(asking).toContainText("ALERT");
+  await expect(asking).toContainText("is asking: Pin PostgreSQL 16 or move to 17?");
+  await expect(usage).toContainText("ALERT");
   // The tile owns the action: the strip shows no primary while something is raised.
   await expect(page.locator(".ct-top").getByRole("button", { name: /^Run checks/ })).toHaveCount(0);
-  // Unacknowledged, the alarm flashes; Acknowledge makes it steady and keeps it until it clears.
-  await expect(alarm).not.toHaveAttribute("data-acked");
   await shot(page, "alarm");
-  await alarm.getByRole("button", { name: "Acknowledge" }).click();
-  await expect(alarm).toHaveAttribute("data-acked", "");
-  await expect(alarm).toBeVisible();
+  // A blocking question is never shelved: the run waits on it.
+  await expect(asking.getByRole("button", { name: "Shelve 1 h" })).toHaveCount(0);
   // Answer opens the agent's options in place.
-  await alarm.getByRole("button", { name: "Answer" }).click();
+  await asking.getByRole("button", { name: "Answer" }).click();
   await expect(page.getByRole("group", { name: "Answer the agent" })).toBeVisible();
-  await alarm.getByRole("button", { name: "Answer" }).click();
-  // Shelving an alert hides it for an hour, across a reload.
-  await alert.getByRole("button", { name: "Shelve 1 h" }).click();
-  await expect(alert).toHaveCount(0);
+  await asking.getByRole("button", { name: "Answer" }).click();
+  // Shelving the usage alert hides it for an hour, across a reload.
+  await usage.getByRole("button", { name: "Shelve 1 h" }).click();
+  await expect(usage).toHaveCount(0);
   await openTerminal(page, "Lighting layout");
   await page.getByRole("tab", { name: "Shell" }).click();
-  await expect(board.locator(".ct-tile[data-level=alarm]")).toBeVisible();
-  await expect(board.locator(".ct-tile[data-level=alert]")).toHaveCount(0);
+  await expect(asking).toBeVisible();
+  await expect(usage).toHaveCount(0);
   expect(mock.errors).toEqual([]);
 });
 

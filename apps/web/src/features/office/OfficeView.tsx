@@ -402,7 +402,7 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
                 {floor.hidden === 0 && !floorRead.failed && (
                   <>
                     {" "}
-                    Work appears here once a released package has a run. <Link to="/packages">Packages</Link>
+                    Work appears here once a released package has a run. <Link to="/packages">All cards</Link>
                   </>
                 )}
               </p>

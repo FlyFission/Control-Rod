@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ViewLevel identifies one of the four symmetric ISA-101 Control Room HMI levels.
@@ -1303,6 +1304,14 @@ func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
 			return runCommand(state, text)
 		}
 		text = strings.TrimPrefix(text, "/") // "//" types a task starting with a slash
+		// A key or two typed into the task box by mistake (q, a, y meant for the room) is never
+		// sent as a new card, nor kept to land in front of the next task: it is cleared, and the
+		// way out is said.
+		if utf8.RuneCountInString(text) < 3 {
+			set(nil, 0)
+			state.StatusToast = "“" + text + "” was too short for a task: cleared. To quit: Esc, then q (or /quit)"
+			return state, Action{Kind: ActionNone}
+		}
 		set(nil, 0)
 		if len(state.Unsent) > 0 {
 			// A task that failed to send earlier comes back now that the prompt is free.

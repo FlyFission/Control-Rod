@@ -839,6 +839,10 @@ select {
   justify-content: space-between;
   gap: 12px;
 }
+.packages-head .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .packages-list,
 .packages-place .captures-panel {
   max-width: 920px;

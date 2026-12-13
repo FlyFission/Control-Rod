@@ -625,7 +625,8 @@ export function isDaemon(cfg: AuthConfig, request: FastifyRequest): boolean {
  * (`controlrod key add`, `controlrod sign`): the key's touch and PIN make the signature, never the
  * token. It also reads what the terminal control room (`controlrod`, daemon/internal/tui) shows: the
  * office figures, active SCRAMs, usage and limits, and the governance matrix and oversight readouts.
- * Nothing the token alone can sign, accept, release or change.
+ * It answers an agent's question and sends a note to a running agent. Nothing the token alone can
+ * sign, accept, release or change.
  */
 export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /workspace/projects",
@@ -651,6 +652,14 @@ export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /terminals",
   "POST /packages/:id/terminal",
   "GET /terminals/:id/room-socket",
+  // Talking to a card's agent from the terminal (issue #494): read one card (its runs, to find the
+  // newest author run), answer the question its author stopped on, and send a note to its running
+  // author. An answer or a note starts the card's next author run with the person's words in its
+  // brief: the same authority the person has on the board. Neither signs, accepts, releases or
+  // changes a decision, and the server still checks the run is this person's and still open.
+  "GET /packages/:id",
+  "POST /packages/:id/runs/:runId/answer",
+  "POST /packages/:id/runs/:runId/follow-up",
   // Deciding from the terminal room (plan step 14): always signed with a security key added from the
   // terminal, never a press (app.ts refuses this token's decision without one).
   "POST /packages/:id/decisions/options",

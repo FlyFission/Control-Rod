@@ -216,3 +216,48 @@ export async function sendPrompt(call, repoPath, text, { me = "controlrod" } = {
   }
   return `Added to ${project}; ${done.expected_to_start ? "it starts on its own." : "it waits for you to start it."}`;
 }
+
+/** The question's options, numbered from 1 as the board numbers them. */
+const numbered = (q) => q.options.map((o, i) => `  ${i + 1}. ${o.label}`).join("\n");
+
+/**
+ * Answers the question a card's agent stopped on (issue #494): by option number (from 1), or in the
+ * person's own words with --text, or both. The question is read from the office, as the board reads it.
+ */
+export async function answerCard(call, cardId, { option, text } = {}) {
+  const office = (await call("GET", "/office")) ?? [];
+  const item = Array.isArray(office) ? office.find((o) => o.kind === "question" && o.package_id === cardId) : undefined;
+  if (!item?.question?.run_id) throw new CardError(`Card ${cardId} is not waiting on a question.`);
+  const q = item.question;
+  const body = {};
+  if (option !== undefined) {
+    const n = /^\d+$/.test(String(option)) ? Number(option) : NaN;
+    if (!(n >= 1 && n <= q.options.length)) throw new CardError(`Pick an option from 1 to ${q.options.length}:\n${numbered(q)}`);
+    body.choice = n - 1;
+  }
+  if (typeof text === "string" && text.trim()) body.text = text.trim();
+  if (body.choice === undefined && !body.text) {
+    throw new CardError(`${q.question}\n${numbered(q)}\nAnswer with an option number, or with --text "your answer".`);
+  }
+  await call("POST", `/packages/${encodeURIComponent(cardId)}/runs/${encodeURIComponent(q.run_id)}/answer`, body);
+  return body.choice !== undefined
+    ? `Answered "${q.options[body.choice].label}". The agent starts again with your answer.`
+    : "Answered. The agent starts again with your answer.";
+}
+
+/**
+ * Sends a note to a card's agent while it works (issue #383): the newest author run of the card's
+ * revision, running or waiting to start. A running one stops and starts again with the note.
+ */
+export async function noteCard(call, cardId, text) {
+  const note = typeof text === "string" ? text.trim() : "";
+  if (!note) throw new CardError("Write what the agent should know.");
+  const view = await call("GET", `/packages/${encodeURIComponent(cardId)}`);
+  const rev = view?.package?.revision;
+  const run = (view?.runs ?? [])
+    .filter((r) => r.role === "author" && r.package_revision === rev && (r.status === "running" || r.status === "queued"))
+    .sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at))[0];
+  if (!run) throw new CardError(`No agent is working on card ${cardId} right now. To change finished work, send it back with a note from the board.`);
+  const sent = await call("POST", `/packages/${encodeURIComponent(cardId)}/runs/${encodeURIComponent(run.id)}/follow-up`, { text: note });
+  return sent?.restarts ? "Sent. The agent stops and starts again with your note and its work so far." : "Sent. The agent reads your note when it starts.";
+}

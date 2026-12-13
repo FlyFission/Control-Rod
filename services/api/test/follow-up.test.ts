@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { followUpSection } from "../src/questions.js";
 import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
-import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
+import { CLI_TOKEN, type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 
 /** A note to a running card (issue #383): the run stops and the next one starts with the note. */
 describe("the note's brief section", () => {
@@ -188,5 +188,23 @@ describe("a note to a running card", () => {
     const authors = (await view(id)).runs.filter((r: Json) => r.role === "author");
     expect(authors).toHaveLength(1);
     expect(authors[0].requeued_as).toBeUndefined();
+  });
+
+  it("takes a note and an answer from the command line's sign-in, and nothing that decides (#494)", async () => {
+    const id = await drafted("CLINOTE");
+    const cli = { authorization: `Bearer ${CLI_TOKEN}` };
+    const read = await h.app.inject({ method: "GET", url: `/packages/${id}`, headers: cli });
+    expect(read.statusCode, read.body).toBe(200);
+    const queued = read.json().runs.find((r: Json) => r.role === "author" && r.status === "queued");
+    const sent = await h.app.inject({ method: "POST", url: `/packages/${id}/runs/${queued.id}/follow-up`, headers: cli, payload: { text: "From the terminal" } });
+    expect(sent.statusCode, sent.body).toBe(201);
+    const job = await claimFor("author", ["fake"], id);
+    expect(brief(job)).toContain("> From the terminal");
+    const q = { question: "Tabs or spaces?", options: [{ label: "Tabs", consequence: "a" }, { label: "Spaces", consequence: "b" }] };
+    await asDaemon(`/runner/runs/${job.run.id}/complete`, { status: "succeeded", outputs: [{ name: "QUESTION.json", content_base64: b64(JSON.stringify(q)) }] });
+    const ans = await h.app.inject({ method: "POST", url: `/packages/${id}/runs/${job.run.id}/answer`, headers: cli, payload: { choice: 1 } });
+    expect(ans.statusCode, ans.body).toBe(201);
+    // Still nothing that decides: a stop and a requeue stay closed to this token.
+    expect((await h.app.inject({ method: "POST", url: `/packages/${id}/runs/${job.run.id}/requeue`, headers: cli, payload: {} })).statusCode).toBeGreaterThanOrEqual(401);
   });
 });

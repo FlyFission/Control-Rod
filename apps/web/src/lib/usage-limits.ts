@@ -338,8 +338,8 @@ export function councilReadiness(
   let summary: string;
   if (reporting.length === 0) {
     summary = localOnline
-      ? "Awaiting provider telemetry; on-site generator online"
-      : "Awaiting provider readings";
+      ? "No reading yet from providers; on-site generator online"
+      : "No reading yet";
   } else if (readyFamilies.length === 0) {
     summary = localOnline
       ? "All cloud reserves depleted — on-site generator online"

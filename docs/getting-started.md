@@ -35,7 +35,7 @@ pnpm cr start -b   # checks, builds, starts in the background and opens the app
 
 ### A practice run first
 
-Setup and the board's first-run guide offer **Try a practice run**. It makes a practice project with a tiny sample program in `~/.controlrod/practice` and adds one card. Two fixed scripts built into Control Rod plan the card, do the work and check it, so you can watch the whole loop in a few minutes with no agent account. You release the plan and accept the work with your passkey, as on real work. No model runs, nothing leaves the computer, no repository is touched and no pull request is opened. Every practice card is labelled Practice.
+Setup and the board's first-run guide offer **Try a practice run**. It makes a practice project with a tiny sample program in `~/.controlrod/practice` and adds one card. Two fixed scripts built into Control Rod plan the card, do the work and check it, so you can watch the whole loop in a few minutes with no agent account. You release the plan and accept the work yourself, as on real work: with passkeys off (the default) each is a press, and with passkeys on your passkey signs it. No model runs, nothing leaves the computer, no repository is touched and no pull request is opened. Every practice card is labelled Practice.
 
 ### Updating
 

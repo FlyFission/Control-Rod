@@ -62,6 +62,16 @@ export function cardFlowLine(steps: SigningSteps): string {
   return `${RELEASE_WORDS[steps.release]}, and ${ACCEPT_WORDS[steps.accept]}.`;
 }
 
+/**
+ * The steps as a person meets them. While passkeys are off (the session says "off"), the server takes
+ * a press for every step its settings sign with a passkey, so the words say "press", not "passkey".
+ */
+export function stepsAsMet(steps: SigningSteps, passkeys: "on" | "off" | undefined): SigningSteps {
+  if (passkeys !== "off") return steps;
+  const met = <M extends StepMode>(m: M): Exclude<M, "passkey"> | "click" => (m === "passkey" ? "click" : (m as Exclude<M, "passkey">));
+  return { release: met(steps.release), accept: met(steps.accept), return: met(steps.return), reject: met(steps.reject) };
+}
+
 /** The slice of a workspace project these helpers read. */
 type SigningProject = {
   mode?: string;

@@ -2270,7 +2270,8 @@ select {
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-/* Shown on the board and a package's runs when no run daemon is answering (lib/daemon.ts). */
+/* Shown on the board and a package's runs when no agent can run (lib/daemon.ts). Its level comes from
+   lib/severity.ts: red only when work is stuck (a daemon gone silent); setup is one grey line. */
 .daemon-notice {
   flex-basis: 100%;
   margin: 8px 0;
@@ -2280,6 +2281,16 @@ select {
   color: var(--text);
   font-size: var(--fs-small);
   overflow-wrap: anywhere;
+}
+.daemon-notice.sev-note {
+  padding: 0;
+  border: 0;
+}
+
+/* The one rule's levels (lib/severity.ts). A note is information: one grey line, never red or amber. */
+.sev-note {
+  color: var(--muted);
+  font-size: var(--fs-small);
 }
 
 /* Signing from a terminal (components/TerminalSignHint.tsx): one line at the bottom while a step

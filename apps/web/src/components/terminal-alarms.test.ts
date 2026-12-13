@@ -45,7 +45,7 @@ describe("activeAlarms", () => {
 
   it("raises the agent's question, not while a run is still going", () => {
     const asked = activeAlarms({ view: view({ question } as Partial<PackageView>), shell: "live", agentName: "Claude Code" });
-    expect(asked).toMatchObject([{ id: "question", level: "alarm", text: "Claude Code is asking: Pin PostgreSQL 16 or 17?", since: Date.parse(question.asked_at) }]);
+    expect(asked).toMatchObject([{ id: "question", level: "alert", text: "Claude Code is asking: Pin PostgreSQL 16 or 17?", since: Date.parse(question.asked_at) }]);
     const busy = activeAlarms({ view: view({ question, runs: [run({ status: "queued" })] } as Partial<PackageView>), shell: "live", agentName: "Claude Code" });
     expect(busy).toEqual([]);
   });
@@ -58,7 +58,7 @@ describe("activeAlarms", () => {
     const got = activeAlarms({ view: v, shell: "failed", shellLostAt: 5, agentName: "Codex", usage: { text: "5h 91%", level: "warn", resets: "4:10 PM" }, usageSince: 7 });
     expect(got.map((a) => [a.id, a.level, a.text])).toEqual([
       ["run-stalled", "alarm", "Codex could not finish"],
-      ["shell-lost", "alarm", "This terminal lost its shell"],
+      ["shell-lost", "alert", "This terminal lost its shell"],
       ["check-failed", "alert", "The check found 3 problems"],
       ["usage", "alert", "Usage nearly used up: 5h 91%"],
     ]);
@@ -67,6 +67,15 @@ describe("activeAlarms", () => {
     expect(activeAlarms({ view: v, shell: "failed", shellLostAt: 5, agentName: "Codex" }).map(ackKey)).toEqual(
       activeAlarms({ view: v, shell: "failed", shellLostAt: 5, agentName: "Codex" }).map(ackKey),
     );
+  });
+
+  it("raises nothing for a shell that never opened (a card with no folder): that is information, not an alarm", () => {
+    expect(activeAlarms({ view: view(), shell: "refused", agentName: "Codex" })).toEqual([]);
+  });
+
+  it("takes its levels from the one severity rule: red only for stuck work, amber when a person must act", () => {
+    expect(ALARM_KINDS["run-stalled"].level).toBe("alarm");
+    for (const id of ["question", "shell-lost", "check-failed", "usage"] as const) expect(ALARM_KINDS[id].level, id).toBe("alert");
   });
 
   it("leaves a finished card's failed check alone", () => {

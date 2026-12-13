@@ -1,13 +1,15 @@
 import type { PackageView } from "../api/types.js";
 import { stalledRun } from "../lib/next.js";
+import { type Condition, severityOf } from "../lib/severity.js";
 
 /**
  * What the terminal raises, and when: a short, fixed list, the way a plant's alarm list is kept.
  * Normal is quiet. Each entry exists because the person has something to do, names that one thing,
- * and has a level by what waiting costs:
- * - an alarm: the work is stopped until the person acts (red, a triangle, flashes until acknowledged);
- * - an alert: the person should look soon; nothing has stopped yet (amber, a diamond, can be shelved).
- * Anything that is only information stays in the status bar, greyed, and is never raised here.
+ * and takes its level from the one severity rule (lib/severity.ts):
+ * - an alarm: the work is stuck (red, a triangle, flashes until acknowledged);
+ * - an alert: a person must act (amber, a diamond, can be shelved).
+ * Anything that is only information (a card with no folder to open a shell in, say) stays in the
+ * status bar, greyed, and is never raised here.
  * terminal-alarms.test.ts holds this list to that: every kind has a level, an action and a reason,
  * and the list stays short.
  */
@@ -21,6 +23,11 @@ export type AlarmAction =
   | { kind: "open-usage"; label: string }
   | { kind: "restart-shell"; label: string };
 
+/** The terminal's two levels, from the severity rule: stuck work is an alarm, a person's action an alert. */
+function levelOf(condition: Condition & ("stuck" | "person-must-act")): Level {
+  return severityOf(condition) === "alarm" ? "alarm" : "alert";
+}
+
 export interface AlarmKind {
   level: Level;
   /** Why this deserves the person's attention now: kept beside the code, read by the test. */
@@ -30,31 +37,31 @@ export interface AlarmKind {
 
 export const ALARM_KINDS = {
   question: {
-    level: "alarm",
+    level: levelOf("person-must-act"),
     reason: "The card's agent stopped to ask a question and does no more work until it is answered.",
     action: { kind: "answer", label: "Answer" },
   },
   "run-stalled": {
-    level: "alarm",
+    level: levelOf("stuck"),
     reason: "The card's run ended without a result; nothing moves until someone looks at it.",
     action: { kind: "show-run", label: "Show the run" },
   },
   "shell-lost": {
-    level: "alarm",
+    level: levelOf("person-must-act"),
     reason: "This terminal lost its connection to the shell; typing goes nowhere.",
     action: { kind: "restart-shell", label: "Start again" },
   },
   "check-failed": {
-    level: "alert",
+    level: levelOf("person-must-act"),
     reason: "The check found problems; the card waits for the person's decision before it can merge.",
     action: { kind: "back-to-card", label: "Review findings" },
   },
   usage: {
-    level: "alert",
+    level: levelOf("person-must-act"),
     reason: "The agent's usage window is nearly used up; work stops when it runs out.",
     action: { kind: "open-usage", label: "See usage" },
   },
-} as const satisfies Record<string, AlarmKind>;
+} satisfies Record<string, AlarmKind>;
 
 export type AlarmId = keyof typeof ALARM_KINDS;
 
@@ -74,8 +81,11 @@ export interface Annunciation {
 
 export interface AlarmFacts {
   view?: PackageView | undefined;
-  /** The terminal's own connection. */
-  shell: "opening" | "live" | "ended" | "failed";
+  /**
+   * The terminal's own connection. "failed" is a shell that was live and lost its connection;
+   * "refused" is one that never opened (a card with no folder, say), which is information, not an alarm.
+   */
+  shell: "opening" | "live" | "ended" | "failed" | "refused";
   /** When the shell lost its connection (ms), if it did. Kept by the caller so it stays the same. */
   shellLostAt?: number | undefined;
   /** The agent's usage window, when known. */

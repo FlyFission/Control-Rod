@@ -13,7 +13,8 @@ import { WORKFLOWS, WORKFLOW_DESCRIPTION, WORKFLOW_LABEL, type Workflow } from "
 import { useWorkflowInForce } from "../lib/workflowInForce.js";
 import { MODE_COPY, type EngineeringMode } from "../lib/mode.js";
 import { projectCaptureTag, useActiveProject, useProjects } from "../lib/projects.js";
-import { ALL_SIGNED, cardFlowLine, projectSteps } from "../lib/signing.js";
+import { ALL_SIGNED, cardFlowLine, projectSteps, stepsAsMet } from "../lib/signing.js";
+import { usePasskeySetting } from "../lib/passkeySetting.js";
 import {
   CHECKOUT_AUTHORS,
   CLI_ECOSYSTEMS,
@@ -130,7 +131,9 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
   const governing =
     mode !== "nuclear-grade" && activeProject && targetProject.toLowerCase() === activeProject.name.toLowerCase() ? activeProject : null;
   // A lane above the routine ones is signed at every step, whatever policy governs the project.
-  const flowLine = cardFlowLine(governing && !LOCAL_ONLY.has(lane) ? projectSteps(governing) : ALL_SIGNED);
+  // In the words of the real setting: while passkeys are off, a passkey step is a press.
+  const passkeys = usePasskeySetting();
+  const flowLine = cardFlowLine(stepsAsMet(governing && !LOCAL_ONLY.has(lane) ? projectSteps(governing) : ALL_SIGNED, passkeys));
 
   const [objective, setObjective] = useState("");
   const [defaultsNotice, setDefaultsNotice] = useState<string | null>(null);

@@ -15,6 +15,7 @@ import { NotifyToggle } from "../components/NotifyToggle.js";
 import { AttentionTarget } from "../components/AttentionTarget.js";
 import { RiskBand } from "../components/RiskBand.js";
 import { shortDigest } from "../lib/format.js";
+import { severityOf } from "../lib/severity.js";
 import "./screens.css";
 
 
@@ -109,16 +110,6 @@ export function Inbox() {
             <span className="muted small">Most urgent first.</span>
           </div>
           <NotifyToggle user={user} />
-          {notReady.length > 0 && (
-            <ul className="runtime-alerts" aria-label="Agents not ready">
-              {notReady.map((r) => (
-                <li key={r.runtime} className="error">
-                  <strong>{agentDisplayName(r.runtime)} can't take work right now.</strong> {sentence(r.reason) ?? "Control Rod's check did not say why."}{" "}
-                  <Link to="/setup">Open Setup</Link> to fix it.
-                </li>
-              ))}
-            </ul>
-          )}
           {q.isLoading && <p className="muted">Loading</p>}
           {q.isError && (
             <div role="alert" className="error">
@@ -154,6 +145,17 @@ export function Inbox() {
                 {view.items.slice(VISIBLE).map(row)}
               </ol>
             </details>
+          )}
+          {notReady.length > 0 && (
+            // Machine setup, not a decision (lib/severity.ts): grey lines, under what waits on you.
+            <ul className="runtime-alerts" aria-label="Agents not ready" data-severity={severityOf("setup")}>
+              {notReady.map((r) => (
+                <li key={r.runtime} className="sev-note">
+                  <strong>{agentDisplayName(r.runtime)} can't take work right now.</strong> {sentence(r.reason) ?? "Control Rod's check did not say why."}{" "}
+                  <Link to="/setup">Open Setup</Link> to fix it.
+                </li>
+              ))}
+            </ul>
           )}
           {view !== undefined && view.waiting_on_others.length > 0 && (
             <details className="waiting-others">

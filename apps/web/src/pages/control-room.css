@@ -600,6 +600,10 @@
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
+.cr-annun-headline.tone-note,
+.cr-readiness-none {
+  color: var(--muted);
+}
 .cr-readiness-warn {
   color: var(--needs);
 }

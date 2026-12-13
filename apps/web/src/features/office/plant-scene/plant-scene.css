@@ -344,7 +344,7 @@
 .plant-token[data-state="needs"]   { --token-ring: var(--plant-needs-you, #fbc246); }
 .plant-token[data-state="waiting"] { --token-ring: var(--waiting, #b89cff); }
 .plant-token[data-state="stuck"]   { --token-ring: var(--stuck, #ff7a59); }
-.plant-token[data-state="changed"] { --token-ring: var(--changed, #ffb347); }
+.plant-token[data-state="changed"] { --token-ring: var(--changed); }
 
 .plant-token-core {
   position: relative;
@@ -435,7 +435,7 @@
 .plant-row[data-state="stuck"],
 .plant-count-row[data-state="stuck"] { --accent-state: var(--stuck, #ff7a59); }
 .plant-row[data-state="changed"],
-.plant-count-row[data-state="changed"] { --accent-state: var(--changed, #ffb347); }
+.plant-count-row[data-state="changed"] { --accent-state: var(--changed); }
 
 /* A room's roster plate: its name, up to three rows, and "+N more". */
 .plant-roster {

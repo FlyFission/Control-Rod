@@ -421,7 +421,7 @@
 .shift-console-row[data-state="needs"]   { --shift-accent: var(--needs, #ffaa00); }
 .shift-console-row[data-state="waiting"] { --shift-accent: var(--waiting, #b89cff); }
 .shift-console-row[data-state="stuck"]   { --shift-accent: var(--stuck, #ff7a59); }
-.shift-console-row[data-state="changed"] { --shift-accent: var(--changed, #ffb347); }
+.shift-console-row[data-state="changed"] { --shift-accent: var(--changed); }
 .shift-console-row:hover,
 .shift-console-row[data-hot] {
   background: color-mix(in srgb, var(--shift-accent, var(--accent)) 14%, var(--surface));

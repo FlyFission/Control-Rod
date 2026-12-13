@@ -47,7 +47,7 @@ import "./card-terminal.css";
 export function CardTerminal({ packageId, page = false, repo }: { packageId: string; page?: boolean; repo?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const [term, setTerm] = useState<CardTerminalView | null>(null);
-  const [state, setState] = useState<"opening" | "live" | "ended" | "failed">("opening");
+  const [state, setState] = useState<"opening" | "live" | "ended" | "failed" | "refused">("opening");
   const [note, setNote] = useState<string>("");
   // Control Rod's restart ended this shell (the socket's `stopped`, never its `exit`): the restart notice shows.
   const [restarted, setRestarted] = useState(false);
@@ -329,7 +329,8 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
       } catch (e) {
         if (disposed) return;
         setHiddenAsk(e instanceof ApiError && e.code === "card-hidden-agent-config");
-        setState("failed");
+        // Never opened (a card with no folder, say): information in grey, not a lost shell's alarm.
+        setState("refused");
         setNote(explain(e, "The terminal could not open."));
         return;
       }
@@ -702,7 +703,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
             <button type="button" className="btn small" onClick={() => setAttempt((n) => n + 1)}>
               Start again
             </button>
-          ) : state === "failed" && hiddenAsk ? (
+          ) : state === "refused" && hiddenAsk ? (
             <button type="button" className="btn small" title="Start the terminal with those files left as they are." onClick={() => { openAnyway.current = true; setAttempt((n) => n + 1); }}>
               Open anyway
             </button>
@@ -775,7 +776,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
       <div className="ct-status mono" aria-label="Terminal status" ref={barRef}>
         <span className="ct-seg" data-state={state}>
           <span className="ct-dot" aria-hidden="true" />
-          {state === "opening" ? "Opening" : state === "live" ? "Live" : state === "ended" ? "Ended" : "Not connected"}
+          {state === "opening" ? "Opening" : state === "live" ? "Live" : state === "ended" ? "Ended" : state === "refused" ? "Not opened" : "Not connected"}
         </span>
         {term && !s?.git?.branch && bar.folder && (
           <span className="ct-seg ct-folder" title={term.folder}>

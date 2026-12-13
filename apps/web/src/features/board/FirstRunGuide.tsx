@@ -5,6 +5,8 @@ import { ProjectModal } from "../../components/ProjectModal.js";
 import type { SigningSteps } from "../../api/types.js";
 import type { EngineeringMode } from "../../lib/mode.js";
 import { readString, writeString } from "../../lib/storage.js";
+import { usePasskeySetting } from "../../lib/passkeySetting.js";
+import { stepsAsMet } from "../../lib/signing.js";
 
 /** What the guide reads to tell which steps are done. Every value comes from the server or the person's own settings. */
 export interface GuideState {
@@ -119,7 +121,9 @@ export function FirstRunGuide({
   offerPractice?: boolean;
 }) {
   const [projectOpen, setProjectOpen] = useState(false);
-  const steps = guideSteps(state);
+  // The release and accept steps say "press" while passkeys are off, as the server then takes a press.
+  const passkeys = usePasskeySetting();
+  const steps = guideSteps(state.signing ? { ...state, signing: stepsAsMet(state.signing, passkeys) } : state);
   const next = steps.find((s) => !s.done);
   if (next === undefined) return null;
   const doneCount = steps.filter((s) => s.done).length;

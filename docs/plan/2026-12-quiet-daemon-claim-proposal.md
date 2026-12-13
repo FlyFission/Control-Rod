@@ -1,13 +1,13 @@
 # Proposal: make the daemon's idle claim loop cost close to nothing
 
 Status: proposed. daemon/internal/runner is a protected path, and the server's claim handler is
-the custody path, so neither was changed on branch overhaul/ov-b.
-Brought from overhaul/ov-b beside live-push-channel (whose section 2 proposes the same long-poll
-claim); its measurements are that branch's harness output, not this branch's. Option 2 is done here
+the custody path, so neither was changed on this branch.
+Kept beside the [live-push-channel proposal](2026-12-live-push-channel-proposal.md) (whose section 2 proposes the same long-poll
+claim); its measurements come from the second overhaul attempt's harness run, not from this branch. Option 2 is done here
 (claim sweeps only when sweepNeeded says so, through recordQuietSweep); option 3 is partly done (lockRunForLog).
 
 
-## Measured (live-load harness, same machine, branch overhaul/ov-b)
+## Measured (live-load harness, same machine, the second overhaul attempt)
 
 Idle, board open: web 0 requests/min; database 892 statements/min, of which 840 come from
 `POST /runner/claim` (30 claims/min, 28 statements each). Busy: the daemon's claims cost 1135 and

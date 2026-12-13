@@ -14,7 +14,7 @@
 
 /** Names both the Web Lock that elects the leader and the BroadcastChannel it relays on. */
 export const SHARED_STREAM_NAME = "cr:live-stream";
-/** A tab that hears nothing from the leader for this long asks whether it is still there. The server's heartbeat, relayed, comes about every 15 s. */
+/** A tab that hears nothing from the leader for this long asks whether it is still there. The server's heartbeat, relayed, comes about every 10 s. */
 export const LEADER_QUIET_MS = 20_000;
 /** How long the leader has to answer before the asking tab takes over. */
 export const LEADER_REPLY_MS = 5_000;

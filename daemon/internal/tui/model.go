@@ -1305,9 +1305,11 @@ func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
 		}
 		text = strings.TrimPrefix(text, "/") // "//" types a task starting with a slash
 		// A key or two typed into the task box by mistake (q, a, y meant for the room) is never
-		// sent as a new card: the draft stays, and the way out is said.
+		// sent as a new card, nor kept to land in front of the next task: it is cleared, and the
+		// way out is said.
 		if utf8.RuneCountInString(text) < 3 {
-			state.StatusToast = "“" + text + "” is too short to be a task. Esc goes to the work list, where q quits; or type /quit"
+			set(nil, 0)
+			state.StatusToast = "“" + text + "” is too short to be a task, so it was cleared. Esc goes to the work list, where q quits; or type /quit"
 			return state, Action{Kind: ActionNone}
 		}
 		set(nil, 0)

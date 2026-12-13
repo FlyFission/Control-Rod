@@ -373,10 +373,11 @@ func TestStrayKeyIsNotATask(t *testing.T) {
 	st.Width, st.Height, st.PromptMode = 120, 40, true
 	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'q'})
 	st, act := Update(st, KeyEvent{Kind: KeyEnter})
-	if act.Kind != ActionNone || st.PromptBuffer != "q" || !strings.Contains(st.StatusToast, "too short") {
+	// Cleared, so it never lands in front of the next task.
+	if act.Kind != ActionNone || st.PromptBuffer != "" || !strings.Contains(st.StatusToast, "too short") {
 		t.Fatalf("%+v %q %q", act, st.PromptBuffer, st.StatusToast)
 	}
-	for _, r := range "uit the bug" {
+	for _, r := range "quit the bug" {
 		st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: r})
 	}
 	if _, act := Update(st, KeyEvent{Kind: KeyEnter}); act.Kind != ActionDispatchPrompt || act.PromptText != "quit the bug" {

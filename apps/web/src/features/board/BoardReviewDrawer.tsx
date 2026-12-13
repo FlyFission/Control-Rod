@@ -38,6 +38,8 @@ import { TestsLine } from "../../components/TestsLine.js";
 import { WhereThisStands } from "./WhereThisStands.js";
 import { OutcomeBlock } from "./OutcomeBlock.js";
 import { AgentChoices } from "./AgentChoices.js";
+import { DiffCommentsProvider, DiffCommentsTray } from "./DiffCommentsTray.js";
+import { type DiffCommenting, DiffCommentContext } from "../../lib/diffComments.js";
 import { ReadBack } from "./ReadBack.js";
 import { FindingsList } from "./FindingsList.js";
 import { DecisionHelpList, InconclusiveNote, isInconclusive } from "./DecisionHelp.js";
@@ -159,6 +161,8 @@ export function drawerStep(view: PackageView, allowed: readonly DecisionKind[], 
  */
 export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = true, openRunLog, openRunLogRequest, startEditing = false, onClose }: BoardReviewDrawerProps) {
   const [editing, setEditing] = useState(startEditing);
+  // Line comments reach a diff opened full size too (DiffCommentsProvider hands its value up).
+  const [commenting, setCommenting] = useState<DiffCommenting | null>(null);
   const asideRef = useRef<HTMLElement>(null);
   // Closing hands focus back to whatever opened the drawer (the card or button), if it is still on the page.
   const opener = useRef<Element | null>(null);
@@ -246,14 +250,16 @@ export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = tru
       <div className="bd-calm-body">
         {screen ? (
           <PanelScreenContext.Provider value={openOver}>
-            <PanelScreenView key={screen.key} screen={screen} onBack={closeScreen} {...(backTo ? { backTo } : {})} />
+            <DiffCommentContext.Provider value={commenting}>
+              <PanelScreenView key={screen.key} screen={screen} onBack={closeScreen} {...(backTo ? { backTo } : {})} />
+            </DiffCommentContext.Provider>
           </PanelScreenContext.Provider>
         ) : null}
         {/* The card stays mounted under an open file, so going back keeps its open sections and notes. */}
         <div hidden={Boolean(screen)} className="bd-calm-card">
           <PanelScreenContext.Provider value={openScreen}>
             {view ? (
-              <CalmBody key={view.package.id} view={view} mode={mode} onEdit={() => setEditing(true)} />
+              <CalmBody key={view.package.id} view={view} mode={mode} onEdit={() => setEditing(true)} onCommenting={setCommenting} />
             ) : q.isLoading ? (
               <p className="muted">Loading…</p>
             ) : null}
@@ -274,7 +280,17 @@ export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = tru
   );
 }
 
-function CalmBody({ view, mode, onEdit }: { view: PackageView; mode: EngineeringMode; onEdit: () => void }) {
+function CalmBody({
+  view,
+  mode,
+  onEdit,
+  onCommenting,
+}: {
+  view: PackageView;
+  mode: EngineeringMode;
+  onEdit: () => void;
+  onCommenting?: (v: DiffCommenting | null) => void;
+}) {
   const d = useDecisionSigner(view);
   // Why the step that moves the work forward (Release, Accept) is closed, even when Send back or
   // Reject are open: that reason is what the person needs to act on.
@@ -287,7 +303,7 @@ function CalmBody({ view, mode, onEdit }: { view: PackageView; mode: Engineering
   const step = drawerStep(view, d.allowed, refusedReason);
   const pkg = view.package;
   return (
-    <>
+    <DiffCommentsProvider view={view} d={d} {...(onCommenting ? { onValue: onCommenting } : {})}>
       {/* Keyed by the step it offers (not its wording, which a running label changes): when that
           changes, the old notes and toggles go, and the live region stays mounted otherwise. */}
       {isFinished(pkg) ? (
@@ -301,6 +317,7 @@ function CalmBody({ view, mode, onEdit }: { view: PackageView; mode: Engineering
       {/* A finished card says its result once, in the outcome block above. */}
       {!isFinished(pkg) && <NextStep key={stepKey(step)} view={view} step={step} d={d} onEdit={onEdit} />}
       <AgentChoices view={view} d={d} />
+      <DiffCommentsTray d={d} />
       <DrawerDetails view={view} mode={mode} d={d} onEdit={onEdit} />
       <div className="bd-calm-foot small">
         <Link to="/packages/$id" params={{ id: pkg.id }}>
@@ -308,7 +325,7 @@ function CalmBody({ view, mode, onEdit }: { view: PackageView; mode: Engineering
         </Link>
         <AcceptanceReceiptAction view={view} />
       </div>
-    </>
+    </DiffCommentsProvider>
   );
 }
 

@@ -126,6 +126,7 @@ import {
   runtimeStatus,
   stopRun,
   sweepLost,
+  recordQuietSweep,
   runEvidence,
   reconcileSubject,
   reconcileRun,
@@ -1685,11 +1686,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     // an earlier outage is over.
     const checkedAt = Date.now();
     if (await sweepNeeded(db).catch(() => true)) await sweepForRead();
-    else if (cfg.supervision) {
-      // What sweepLost records after a pass with nothing lapsed: when it looked, and no outage.
-      cfg.supervision.lastSweepAt = Math.max(cfg.supervision.lastSweepAt ?? 0, checkedAt);
-      cfg.supervision.outage = false;
-    }
+    else recordQuietSweep(cfg, checkedAt);
     // The daemon's run ceiling sizes budget reservations; one it did not report is never guessed.
     const ceiling = req.body?.run_ceiling_seconds;
     const reportedModels = new Map(status.filter((s) => s.ready && s.models).map((s) => [s.runtime, s.models!]));

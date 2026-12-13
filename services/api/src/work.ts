@@ -3060,6 +3060,23 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
   });
 }
 
+type Supervision = NonNullable<WorkConfig["supervision"]>;
+
+/** What a sweep pass records of itself once it is done: when it looked and, when it decided, whether an outage holds. */
+function recordSweepPass(sup: Supervision, at: number, outage?: boolean): void {
+  sup.lastSweepAt = Math.max(sup.lastSweepAt ?? 0, at);
+  if (outage !== undefined) sup.outage = outage;
+}
+
+/**
+ * A pass that found nothing lapsed, as the claim's read-only check (sweep-check.ts) finds most of
+ * the time: recorded exactly as sweepLost records a pass with nothing lapsed, so a later sweep does
+ * not mistake the quiet since for the machine sleeping (controllerAbsent), and an earlier outage is over.
+ */
+export function recordQuietSweep(cfg: WorkConfig, at = Date.now()): void {
+  if (cfg.supervision) recordSweepPass(cfg.supervision, at, false);
+}
+
 /**
  * Retires running runs whose lease lapsed: the daemon died, lost its network or was killed. The
  * run becomes lost with an unknown outcome, which holds requeue until it is reconciled
@@ -3085,10 +3102,8 @@ export async function sweepLost(db: Db, cfg: WorkConfig): Promise<string[]> {
     await c.query("select pg_advisory_xact_lock(hashtext('controlrod-budget'))");
     const sup = cfg.supervision;
     const slept = controllerAbsent(cfg);
-    if (sup) {
-      const at = Date.now();
-      afterCommit(c, () => (sup.lastSweepAt = at));
-    }
+    const at = Date.now();
+    if (sup) afterCommit(c, () => recordSweepPass(sup, at));
     const r = await c.query<RunRow & { expired_at: Date }>(
       "select *, lease_expires_at as expired_at from runs where status = 'running' and lease_expires_at < now() order by created_at,id",
     );
@@ -3123,7 +3138,7 @@ export async function sweepLost(db: Db, cfg: WorkConfig): Promise<string[]> {
       }
       candidates = definite;
     } else if (sup) {
-      afterCommit(c, () => (sup.outage = false));
+      afterCommit(c, () => recordSweepPass(sup, at, false));
     }
     if (sup) {
       // Forget runs that are no longer running, so the set stays the size of the live work.

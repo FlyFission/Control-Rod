@@ -1620,7 +1620,18 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       .map(String)
       // The test-only fake runtime is claimable only where CONTROLROD_ALLOW_FAKE=1 (runtimes.ts).
       .filter((r) => [...withFake(RUNNABLE), ...PRACTICE_RUNTIMES].includes(r) && !notReady.has(r));
-    await sweep();
+    // Lost runs are retired before work is handed out, as before; the read-only check first means a
+    // claim with nothing to retire (nearly all of them, every 2 s) costs one statement, not a sweep.
+    // A check that found nothing counts as a pass that found nothing: the controller was here, so a
+    // later sweep does not mistake the quiet since for the machine sleeping (controllerAbsent), and
+    // an earlier outage is over.
+    const checkedAt = Date.now();
+    if (await sweepNeeded(db).catch(() => true)) await sweepForRead();
+    else if (cfg.supervision) {
+      // What sweepLost records after a pass with nothing lapsed: when it looked, and no outage.
+      cfg.supervision.lastSweepAt = Math.max(cfg.supervision.lastSweepAt ?? 0, checkedAt);
+      cfg.supervision.outage = false;
+    }
     // The daemon's run ceiling sizes budget reservations; one it did not report is never guessed.
     const ceiling = req.body?.run_ceiling_seconds;
     const reportedModels = new Map(status.filter((s) => s.ready && s.models).map((s) => [s.runtime, s.models!]));

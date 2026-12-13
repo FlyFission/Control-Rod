@@ -48,6 +48,19 @@ Follow-up PR 484 (card tests run the installed pnpm instead of fetching the pinn
 | Limit | Covers PR 484 within that window; merged only on green CI |
 | Recorded by | The agent, from the owner's words |
 
+Follow-up PR 493 (this repo's own tests pass inside the macOS card test fence):
+
+| Field | Entry |
+|---|---|
+| Decision | Merge PR 493 to main (packages/check-action/action.yml loop on bash 3.2; scripts/lib/instance.mjs pgrep fallback when ps cannot start) |
+| Question | Decision card "Merge PR 493, changing protected files in packages/check-action/action.yml and scripts/lib/instance.mjs?" (thread "Test Control Rod end to end"; asked again because the first card, answered "Yes, merge when green" at 2026-12-13T02:07:57Z, did not name the paths) |
+| Answer | Ben Huffer pressed "Yes, change those files" |
+| Given | 2026-12-13T02:09:43Z |
+| Head when asked | `b12800f` (with the tests of these changes in scripts/test/ and packages/check-action/action.test.mjs) |
+| Later changes | this Signature table only |
+| Limit | Covers PR 493; merged only on green CI |
+| Recorded by | The agent, from the owner's card answer |
+
 Rollback: revert the merge. No migration: the record lives in the run body, and older daemons send none, which behaves as before.
 
 Monitoring after merge: the "Tests passed / failed / did not run" line on cards and in run logs; `package.tests` events by outcome, and how many failed records are sandbox problems rather than tests (R-02); cards that reach three rounds on failed tests (R-03); not-run reasons such as a tool hidden in the home folder, which say where the sandbox keeps a project from testing at all.

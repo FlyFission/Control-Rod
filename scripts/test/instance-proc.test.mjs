@@ -65,3 +65,23 @@ test("with ps off PATH, this process is still found on Linux", () => {
     process.env.PATH = path;
   }
 });
+
+// macOS ships ps setuid root, and a sandbox refuses to start it (EPERM), as Control Rod's card test
+// fence does (Dec 12: the leftover-database test failed inside it). pgrep is not setuid.
+test("commandOf reads the command line with pgrep when ps cannot start", async () => {
+  const { commandOf } = await import("../lib/instance.mjs");
+  // Pids above Linux's largest pid_max (2^22), so /proc never answers first on a Linux runner.
+  const calls = [];
+  const run = (cmd, args) => {
+    calls.push(cmd);
+    if (cmd === "ps") return { error: Object.assign(new Error("spawnSync ps EPERM"), { code: "EPERM" }), status: null, stdout: "" };
+    return { status: 0, stdout: "688 /usr/sbin/distnoted agent\n5000001 node -e setInterval(() => {}, 1000) postgres -D pg\n50000010 other\n" };
+  };
+  assert.equal(commandOf(5000001, run), "node -e setInterval(() => {}, 1000) postgres -D pg");
+  assert.deepEqual(calls, ["ps", "pgrep"]);
+  assert.equal(commandOf(5000002, run), null, "a pid pgrep does not list is gone");
+  // When ps runs, its answer stands and pgrep is never asked.
+  const ran = [];
+  assert.equal(commandOf(5000001, (cmd) => (ran.push(cmd), { status: 0, stdout: "postgres -D pg\n" })), "postgres -D pg");
+  assert.deepEqual(ran, ["ps"]);
+});

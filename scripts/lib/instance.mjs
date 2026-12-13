@@ -43,16 +43,28 @@ export function alive(pid) {
 const missing = (r) => r.error?.code === "ENOENT" && process.platform === "linux";
 
 /** The process's command line, or null when it is gone. Works on macOS and Linux. */
-export function commandOf(pid) {
+export function commandOf(pid, run = spawnSync) {
   // On Linux /proc first: ps cuts the command line at the terminal's width (COLUMNS), and a cut-off
   // command no longer reads as the launcher.
   if (process.platform === "linux") {
     const own = procCommand(pid);
     if (own) return own;
   }
-  const r = spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+  const r = run("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" });
   if (missing(r)) return procCommand(pid);
+  // macOS ships ps setuid root, and a sandbox refuses to start a setuid program (EPERM), as the card
+  // test fence does. pgrep is not setuid and reads the same command lines of this user's processes.
+  if (r.error && r.error.code !== "ENOENT") return pgrepCommand(pid, run);
   return r.status === 0 ? r.stdout.trim() || null : null;
+}
+
+/** The command line of one of this user's processes as `pgrep -lf` prints it, or null. */
+export function pgrepCommand(pid, run = spawnSync) {
+  const r = run("pgrep", ["-lf", "-U", String(process.getuid?.() ?? ""), "."], { encoding: "utf8" });
+  if (r.error || r.status !== 0) return null;
+  const head = `${pid} `;
+  const line = r.stdout.split("\n").find((l) => l.startsWith(head));
+  return line ? line.slice(head.length).trim() || null : null;
 }
 
 /** When the process started, as ps prints it: with the pid, it names one process for good. */

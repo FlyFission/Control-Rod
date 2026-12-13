@@ -57,9 +57,11 @@ test("stops it with a fast shutdown, and only escalates if it will not go", asyn
   assert.deepEqual(stubborn, ["SIGINT", "SIGQUIT"]);
 });
 
-test("stops a real orphaned process named postgres (the kill -9 case from QA, 2026-12-11)", { skip: process.platform === "win32" }, async () => {
+test("stops a real orphaned process named postgres (the kill -9 case from QA, 2026-12-11)", { skip: process.platform === "win32" }, async (t) => {
   // A stand-in for the orphan: a live process whose command line names postgres.
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "postgres", "-D", "pg"], { stdio: "ignore" });
+  // If the stop fails, the stand-in must not outlive the test (it kept node --test from exiting).
+  t.after(() => child.exitCode === null && child.signalCode === null && child.kill("SIGKILL"));
   await new Promise((r) => setTimeout(r, 200));
   const pgDir = pgDirWith(child.pid);
   const exited = new Promise((r) => child.once("exit", (_code, signal) => r(signal)));

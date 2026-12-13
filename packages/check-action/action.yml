@@ -280,7 +280,8 @@ runs:
             KEY_LIST="${TRUSTED_KEY:-}"
             KEYS=(${KEY_LIST//,/ })
             set +f
-            for KEY in "${KEYS[@]}"; do
+            # macOS bash 3.2 calls an empty array unbound under set -u, so expand it only when set.
+            for KEY in ${KEYS[@]+"${KEYS[@]}"}; do
               VERIFY_ARGS+=(--trusted-key "$KEY")
               KEY_GIVEN="true"
             done

@@ -7,8 +7,11 @@ import { DiffView } from "../../components/DiffView.js";
 /**
  * What a running author has changed so far (issue #382), read from the card's own folder: one line
  * with the counts, and the diff on a press. It is read again when the run's action line changes,
- * and only while the drawer is open. A card with no folder of its own shows nothing.
+ * and every 10 seconds besides (an author can keep editing one file under the same line), only
+ * while the drawer is open and the page is in view. A card with no folder of its own shows nothing.
  */
+const REFRESH_MS = 10_000;
+
 export function LiveChanges({ packageId, run }: { packageId: string; run: Run }) {
   const [open, setOpen] = useState(false);
   const label = run.label ?? "";
@@ -17,6 +20,7 @@ export function LiveChanges({ packageId, run }: { packageId: string; run: Run })
     queryFn: () => api.folderDiff(packageId),
     retry: false,
     staleTime: 2_000,
+    refetchInterval: REFRESH_MS,
     placeholderData: keepPreviousData,
   });
   const full = useQuery({
@@ -24,6 +28,7 @@ export function LiveChanges({ packageId, run }: { packageId: string; run: Run })
     queryFn: () => api.folderDiff(packageId, true),
     enabled: open,
     retry: false,
+    refetchInterval: REFRESH_MS,
     placeholderData: keepPreviousData,
   });
   const d = counts.data;

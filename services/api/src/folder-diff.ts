@@ -103,7 +103,7 @@ export async function folderDiff(folder: string, gitDir: string, base: string, r
     const base_env = cardGitEnv(env);
     const git = async (args: string[], extra: Record<string, string> = {}, maxBuffer = 8 * 1024 * 1024) =>
       (await run("git", ["--git-dir", gitDir, "--work-tree", folder, "--no-optional-locks",
-        "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args],
+        "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", ...args],
         { cwd: folder, timeout: TIMEOUT_MS, maxBuffer, encoding: "buffer", env: { ...base_env, ...extra } })).stdout as Buffer;
     const common = (await git(["rev-parse", "--git-common-dir"])).toString("utf8").trim();
     const objects = join(isAbsolute(common) ? common : resolve(folder, common), "objects");

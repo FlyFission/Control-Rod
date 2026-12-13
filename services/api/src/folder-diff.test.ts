@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -39,12 +39,16 @@ describe("folderDiff", () => {
       g(repo, "commit", "-qm", "base");
       const base = g(repo, "rev-parse", "HEAD");
       g(repo, "worktree", "add", "-q", "--detach", card, base);
+      g(repo, "config", "core.splitIndex", "true");
       // Hydrate both as git-lfs would, then change the second.
       writeFileSync(join(card, "a.bin"), asset);
       writeFileSync(join(card, "b.bin"), "changed asset\n");
       const gitDir = g(card, "rev-parse", "--absolute-git-dir");
       const d = await folderDiff(card, gitDir, base, "R-1", false);
       expect(d.files.map((f) => f.path)).toEqual(["b.bin"]);
+      // A split index in the repository's settings must not leave shared index files behind.
+      expect(readdirSync(join(repo, ".git")).filter((f) => f.startsWith("sharedindex."))).toEqual([]);
+      expect(readdirSync(gitDir).filter((f) => f.startsWith("sharedindex."))).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

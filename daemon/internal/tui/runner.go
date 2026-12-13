@@ -16,9 +16,12 @@ const DefaultRefreshInterval = 10 * time.Second
 
 // Config configures a Control Room TUI session.
 type Config struct {
-	APIURL          string
-	Token           string
-	Demo            bool
+	APIURL string
+	Token  string
+	Demo   bool
+	// HistoryPath is where sent tasks are kept for Ctrl+R; empty means
+	// CONTROLROD_HOME/task-history (none in demo mode).
+	HistoryPath     string
 	Once            bool
 	InitialLevel    ViewLevel
 	NoColor         bool
@@ -38,6 +41,10 @@ type Config struct {
 	Fetcher    func(ctx context.Context) PlantSnapshot
 	Dispatcher func(ctx context.Context, repoPath, text string) (DispatchResult, error)
 	Now        func() time.Time
+	// VerifyRecord checks the flight record on this machine (v on the audit level);
+	// ExportAudit writes an audit bundle and returns what happened (e).
+	VerifyRecord func() AuditCheck
+	ExportAudit  func(ctx context.Context) AuditExport
 }
 
 // Run executes either a single-shot snapshot (--once or non-TTY file fallback)
@@ -59,10 +66,8 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	if width <= 0 {
 		width = 120
 	}
+	// Height 0 draws every line (a one-shot print); an interactive room fits its window.
 	height := cfg.Height
-	if height <= 0 {
-		height = 36
-	}
 	refresh := cfg.RefreshInterval
 	if refresh <= 0 {
 		refresh = DefaultRefreshInterval
@@ -135,6 +140,12 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		state.PromptRepoName = repoName(cfg.DefaultRepo)
 	}
 	state.QuitLabel = cfg.QuitLabel
+	state.PromptMode = state.Level == Level2Fleet // the room opens ready to type a task
+	histPath := cfg.HistoryPath
+	if histPath == "" && !cfg.Demo && interactive {
+		histPath = defaultHistoryPath()
+	}
+	state.History = loadHistory(histPath)
 	state.Now = nowFn()
 
 	// Graceful non-TTY snapshot mode: --once, nil input, or a non-TTY *os.File stdin (e.g. pipe / CI).
@@ -175,12 +186,45 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	enterScreen()
 	defer leaveScreen()
 
+	// Signals outside the window: on by default in a real terminal, off with CONTROLROD_SIGNALS=off.
+	// The title is saved on the way in and given back on the way out.
+	signals := screen && !strings.EqualFold(os.Getenv("CONTROLROD_SIGNALS"), "off")
+	var shown Attention
+	mark := ProgressMarkSupported(os.Getenv)
+	if signals {
+		_, _ = io.WriteString(out, "\x1b[22;0t")
+		defer func() {
+			if mark {
+				_, _ = io.WriteString(out, SignalsClear)
+			}
+			_, _ = io.WriteString(out, TitleRestore)
+		}()
+	}
+	signal := func(force bool) {
+		if !signals {
+			return
+		}
+		next := Carry(shown, AttentionOf(state.Snapshot))
+		if change := SignalChange(shown, next, state.PromptRepoName, force, mark); change != "" {
+			_, _ = io.WriteString(out, change)
+		}
+		shown = next
+	}
+
 	// The terminal's own width when none was asked for, followed as the window is resized.
 	fitWidth := func() {
-		if cfg.Width <= 0 && outTTY {
-			if cols, _, ok := terminalSize(outFile); ok && cols >= 60 {
-				state.Width = cols
-			}
+		if !outTTY {
+			return
+		}
+		cols, rows, ok := terminalSize(outFile)
+		if !ok {
+			return
+		}
+		if cfg.Width <= 0 && cols > 0 {
+			state.Width = cols
+		}
+		if cfg.Height <= 0 && rows > 0 {
+			state.Height = rows
 		}
 	}
 	fitWidth()
@@ -199,7 +243,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	}
 
 	// Raw bytes from the keyboard: parsed into keys for the control room, or passed through
-	// untouched to the shell while one is open ([s]).
+	// untouched to the shell while one is open (/shell).
 	var rawCh <-chan []byte = cfg.Keys
 	if rawCh == nil {
 		ch := make(chan []byte, 64)
@@ -244,6 +288,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	receive := func(s PlantSnapshot) {
 		state = ApplySnapshot(state, KeepLastGood(state.Snapshot, s))
 		state.Now = nowFn()
+		signal(false)
 	}
 	// Sending a task runs off the loop too; its result comes back on dispatchCh.
 	type dispatchDone struct {
@@ -252,6 +297,20 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		text string
 	}
 	dispatchCh := make(chan dispatchDone, 1)
+	type auditDone struct {
+		check  AuditCheck
+		export *AuditExport
+	}
+	auditCh := make(chan auditDone, 2)
+	verifyRecord, exportAudit := cfg.VerifyRecord, cfg.ExportAudit
+	if verifyRecord == nil {
+		verifyRecord = func() AuditCheck { return VerifyLocalRecord(nowFn()) }
+	}
+	if exportAudit == nil {
+		exportAudit = func(ctx context.Context) AuditExport {
+			return ExportAuditBundle(ctx, cfg.APIURL, cfg.Token, cfg.Demo, nowFn())
+		}
+	}
 	sending := 0
 	// finishSending waits for a task still being sent, so quitting never drops one silently.
 	// It runs after the terminal is back to normal and prints what did not go.
@@ -301,7 +360,6 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			startFetch()
 			state.StatusToast = "Refreshing…"
 		case ActionDispatchPrompt:
-			state.StatusToast = "Sending the task…"
 			sending++
 			go func(repo, text string) {
 				res, err := dispatcher(ctx, repo, text)
@@ -321,6 +379,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				_ = setKeyMode(inFile)
 			}
 			enterScreen()
+			signal(true)
 			fitWidth()
 			startFetch()
 			if err != nil {
@@ -346,6 +405,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				_ = setKeyMode(inFile)
 			}
 			enterScreen()
+			signal(true)
 			fitWidth()
 			startFetch()
 			if err != nil {
@@ -354,10 +414,14 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				state.StatusToast = "Back from " + agent.Name
 			}
 		case ActionOpenApp:
-			if err := openBrowser(cfg.AppURL); err != nil {
-				state.StatusToast = "Open " + cfg.AppURL + " in your browser"
+			url := cfg.AppURL
+			if act.Path != "" {
+				url = strings.TrimRight(cfg.AppURL, "/") + act.Path
+			}
+			if err := openBrowser(url); err != nil {
+				state.StatusToast = "Open " + url + " in your browser"
 			} else {
-				state.StatusToast = "Opened " + cfg.AppURL
+				state.StatusToast = "Opened " + url
 			}
 		case ActionDecisionApprove, ActionDecisionReturn:
 			// Accepting or returning needs the person's signature, which the app takes: open the card
@@ -374,9 +438,12 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				state.StatusToast = "Opened the app: press SCRAM there"
 			}
 		case ActionExportAuditBundle:
-			state.StatusToast = "Run controlrod audit export to write the audit bundle"
+			go func() {
+				e := exportAudit(ctx)
+				auditCh <- auditDone{export: &e}
+			}()
 		case ActionVerifyChain:
-			state.StatusToast = "Run controlrod verify to check the record chain"
+			go func() { auditCh <- auditDone{check: verifyRecord()} }()
 		}
 		return false, nil
 	}
@@ -426,24 +493,34 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		case <-ticker.C:
 			state.Now = nowFn()
 			state = ApplySnapshot(state, MarkStale(state.Snapshot, state.Now, refresh))
+			signal(false)
+			if err := draw(state); err != nil {
+				return err
+			}
+		case a := <-auditCh:
+			if a.export != nil {
+				state.Export = *a.export
+				state.Export.Running, state.Export.Done = false, true
+				switch {
+				case state.Export.Err != "" && state.Export.Dir != "":
+					state.StatusToast = "Audit bundle written, with a warning"
+				case state.Export.Err != "":
+					state.StatusToast = "The audit bundle was not written"
+				default:
+					state.StatusToast = "Audit bundle written"
+				}
+			} else {
+				state.Audit = a.check
+				state.StatusToast = "Flight record checked"
+			}
 			if err := draw(state); err != nil {
 				return err
 			}
 		case d := <-dispatchCh:
 			sending--
-			if d.err != nil {
-				// Never lose what was typed: it goes back in the prompt unless a new draft is there.
-				if strings.TrimSpace(state.PromptBuffer) == "" {
-					state.PromptBuffer = d.text
-					state.PromptCursor = len([]rune(d.text))
-					state.StatusToast = "The task could not be sent (" + d.err.Error() + "). Your text is back in the prompt: press / then Enter to try again"
-				} else {
-					// Kept, not just shown: it returns to the prompt after the draft there is sent.
-					state.Unsent = append(state.Unsent, d.text)
-					state.StatusToast = "The task could not be sent (" + d.err.Error() + "). It comes back to the prompt after this draft"
-				}
-			} else {
-				state.StatusToast = fmt.Sprintf("Started %s (project %s)", d.res.CardID, d.res.ProjectID)
+			state = ApplyDispatch(state, d.text, d.res, d.err)
+			if d.err == nil {
+				saveHistory(histPath, state.History)
 				startFetch()
 			}
 			if err := draw(state); err != nil {

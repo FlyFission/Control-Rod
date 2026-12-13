@@ -96,7 +96,9 @@ func runes(s string) []KeyEvent {
 
 func TestPromptEditing(t *testing.T) {
 	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
-	st = typeKeys(st, KeyEvent{Kind: KeyRune, Rune: '/'})
+	if !st.PromptMode {
+		t.Fatal("the room opens ready to type (spec 3.8)")
+	}
 	st = typeKeys(st, runes("fix typo")...)
 	st = typeKeys(st, KeyEvent{Kind: KeyLeft}, KeyEvent{Kind: KeyLeft}, KeyEvent{Kind: KeyLeft}, KeyEvent{Kind: KeyLeft})
 	st = typeKeys(st, runes("the ")...)
@@ -120,13 +122,13 @@ func TestPromptEditing(t *testing.T) {
 		t.Fatalf("Ctrl+U: %q", st.PromptBuffer)
 	}
 
-	// Esc keeps the draft; / brings it back with the cursor at the end.
+	// Esc keeps the draft; Tab brings it back with the cursor at the end.
 	st = typeKeys(st, runes("ship it")...)
 	st = typeKeys(st, KeyEvent{Kind: KeyEsc})
 	if st.PromptMode || st.PromptBuffer != "ship it" {
 		t.Fatalf("Esc must keep the draft: mode=%v %q", st.PromptMode, st.PromptBuffer)
 	}
-	st = typeKeys(st, KeyEvent{Kind: KeyRune, Rune: '/'}, KeyEvent{Kind: KeyRune, Rune: '!'})
+	st = typeKeys(st, KeyEvent{Kind: KeyTab}, KeyEvent{Kind: KeyRune, Rune: '!'})
 	if st.PromptBuffer != "ship it!" {
 		t.Fatalf("draft should come back: %q", st.PromptBuffer)
 	}
@@ -140,7 +142,7 @@ func TestPromptEditing(t *testing.T) {
 		t.Fatal("Ctrl+C must not quit the room")
 	}
 	// An empty Enter does nothing.
-	st = typeKeys(st, KeyEvent{Kind: KeyRune, Rune: '/'})
+	st = typeKeys(st, KeyEvent{Kind: KeyTab})
 	if st2, act := Update(st, KeyEvent{Kind: KeyEnter}); act.Kind != ActionNone || !st2.PromptMode {
 		t.Fatal("empty Enter does nothing")
 	}
@@ -161,15 +163,17 @@ func TestFailedSendKeepsTheText(t *testing.T) {
 			},
 		}, strings.NewReader(""), &out)
 	}()
-	keys <- []byte("/fix the login typo\r")
+	keys <- []byte("fix the login typo\r")
 	<-sent
 	time.Sleep(100 * time.Millisecond)
-	keys <- []byte("q")
+	keys <- []byte("\x1b")
+	time.Sleep(100 * time.Millisecond)
+	keys <- []byte("q\r")
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "Your text is back in the prompt") {
-		t.Fatalf("a failed send must say the text is back:\n%s", out.String())
+	if !strings.Contains(out.String(), "Not sent (API is down). Press Enter to try again") {
+		t.Fatalf("a failed send must say so:\n%s", out.String())
 	}
 	if !strings.Contains(StripANSI(out.String()), "fix the login typo") {
 		t.Fatal("the text should be shown again")

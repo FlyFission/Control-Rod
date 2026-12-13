@@ -35,6 +35,19 @@ Release decision: **merge to main once the owner's sign-off is recorded below.**
 
 Asking for a new check of a card whose tests did not run is refused with the reason and what helps (Send back, or accept with findings): the check reads the author run's record, so it could only give the same result. Merged under the owner's standing permission of 2026-12-12T03:47:33Z: "Im going to bed you have my full permission to get all of this done and merge permissions for the next 12 hours" (Ben Huffer, project chat), on green CI.
 
+Follow-up PR 484 (card tests run the installed pnpm instead of fetching the pinned one):
+
+| Field | Entry |
+|---|---|
+| Decision | Merge PR 484 to main |
+| Question | Decision card "Merge PR 484 so card tests use the installed pnpm?" (thread "Test Control Rod end to end"), then the owner's overnight permission |
+| Answer | Ben Huffer, in the project chat: "Im going to bed you have my full permission to get all of this done and merge permissions for the next 12 hours" |
+| Given | 2026-12-12T03:47:33Z (covers merges until 2026-12-12T15:47Z) |
+| Head when asked | `669da3f` |
+| Later changes | merged with main after PR 481 changed the same function (both environment additions kept); this Signature table |
+| Limit | Covers PR 484 within that window; merged only on green CI |
+| Recorded by | The agent, from the owner's words |
+
 Rollback: revert the merge. No migration: the record lives in the run body, and older daemons send none, which behaves as before.
 
 Monitoring after merge: the "Tests passed / failed / did not run" line on cards and in run logs; `package.tests` events by outcome, and how many failed records are sandbox problems rather than tests (R-02); cards that reach three rounds on failed tests (R-03); not-run reasons such as a tool hidden in the home folder, which say where the sandbox keeps a project from testing at all.

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -194,4 +195,18 @@ func shownTop(home string) string {
 		}
 	}
 	return out
+}
+
+// A project that pins another pnpm version made pnpm download it before running a test, and the
+// fence has no network (Dec 12, macOS: every card's tests "failed" with ENOTFOUND registry.npmjs.org).
+func TestTestFenceRunsTheInstalledPnpm(t *testing.T) {
+	dir := t.TempDir()
+	f := realTestFence(t, dir)
+	cmd, err := f.Command([]string{"/usr/bin/true"}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(cmd.Env, "npm_config_manage_package_manager_versions=false") {
+		t.Fatalf("pnpm may still fetch the pinned version: %v", cmd.Env)
+	}
 }

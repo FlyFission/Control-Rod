@@ -106,10 +106,10 @@ func TestL1DarkBoardRuleNominalHasNoAmberOrRed(t *testing.T) {
 		if !strings.Contains(plain, GlyphPaused) {
 			t.Errorf("expected paused glyph %q for normal waiting work", GlyphPaused)
 		}
-		if !strings.Contains(plain, "not reported") {
-			t.Errorf("expected honest 'not reported' for unreported reserve meter")
+		if !strings.Contains(plain, "grok —") {
+			t.Errorf("expected a dash for an unreported reserve meter")
 		}
-		if !strings.Contains(plain, "as of 14:32:08 UTC") {
+		if !strings.Contains(plain, "live 14:32:08 UTC") {
 			t.Errorf("expected explicit freshness timestamp in L1 header:\n%s", plain)
 		}
 	}
@@ -202,6 +202,7 @@ func TestL2ExceptionFoldingAboveFortyItems(t *testing.T) {
 	}
 	state := NewAppState(snap, NewPalette(ColorNone))
 	state.Level = Level2Fleet
+	state.PromptMode = false
 
 	foldedOut := Render(state)
 	if !strings.Contains(foldedOut, "WP-ATTN") {
@@ -230,6 +231,12 @@ func TestUpdateKeyboardNavigationAndModals(t *testing.T) {
 	if state.Level != Level2Fleet || selPos(state) != 0 {
 		t.Fatalf("unexpected initial state: level=%v idx=%d", state.Level, selPos(state))
 	}
+
+	// The room opens ready to type; Esc goes to the work list.
+	if !state.PromptMode {
+		t.Fatal("the room opens in compose focus")
+	}
+	state, _ = Update(state, KeyEvent{Kind: KeyEsc})
 
 	// Move down with 'j', up with 'k'.
 	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: 'j'})
@@ -269,12 +276,12 @@ func TestUpdateKeyboardNavigationAndModals(t *testing.T) {
 		t.Fatalf("after 'r' in L3: got act=%+v", act)
 	}
 	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: 'l'})
-	if act.Kind != ActionShowTrace || !state.TraceModal {
-		t.Fatalf("after 'l' in L3: expected trace modal toggle, got act=%+v trace=%v", act, state.TraceModal)
+	if act.Kind != ActionShowTrace || state.L3Pane != "trace" {
+		t.Fatalf("after 'l' in L3: expected trace modal toggle, got act=%+v pane=%q", act, state.L3Pane)
 	}
 	// First Esc closes trace modal; second Esc returns to L2.
 	state, _ = Update(state, KeyEvent{Kind: KeyEsc})
-	if state.Level != Level3Decision || state.TraceModal {
+	if state.Level != Level3Decision || state.L3Pane != "" {
 		t.Fatalf("first Esc should close trace modal in L3")
 	}
 	state, _ = Update(state, KeyEvent{Kind: KeyEsc})
@@ -282,10 +289,10 @@ func TestUpdateKeyboardNavigationAndModals(t *testing.T) {
 		t.Fatalf("second Esc should return to L2, got %v", state.Level)
 	}
 
-	// '/' enters inline prompt input mode, supports backspace, Enter dispatches.
-	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: '/'})
+	// Tab goes back to typing; backspace edits; Enter sends and stays ready for the next task.
+	state, _ = Update(state, KeyEvent{Kind: KeyTab})
 	if !state.PromptMode {
-		t.Fatalf("expected PromptMode=true after '/'")
+		t.Fatalf("expected PromptMode=true after Tab")
 	}
 	for _, r := range "fix authx" {
 		state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: r})
@@ -295,26 +302,42 @@ func TestUpdateKeyboardNavigationAndModals(t *testing.T) {
 		t.Fatalf("expected buffer 'fix auth', got %q", state.PromptBuffer)
 	}
 	state, act = Update(state, KeyEvent{Kind: KeyEnter})
-	if state.PromptMode {
-		t.Fatalf("PromptMode should close after Enter")
+	if !state.PromptMode || state.Receipt.Stage != "sending" {
+		t.Fatalf("after Enter the prompt stays ready and a receipt follows: mode=%v receipt=%+v", state.PromptMode, state.Receipt)
 	}
 	if act.Kind != ActionDispatchPrompt || act.PromptText != "fix auth" || act.RepoPath != "/workspace/acme/payments-api" {
 		t.Fatalf("unexpected dispatch action: %+v", act)
 	}
 
-	// '!' opens SCRAM confirmation modal; 'n' cancels; '!' + 'y' triggers ActionTriggerScram.
-	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: '!'})
-	if !state.ScramConfirm || act.Kind != ActionNone {
-		t.Fatalf("expected ScramConfirm modal without immediate SCRAM firing")
+	// In the prompt, '!' and 'S' are letters. F2 opens the SCRAM confirmation from anywhere,
+	// starting on Cancel: Enter there cancels; tripping takes moving to SCRAM, then Enter.
+	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: 'S'})
+	if state.ScramConfirm || state.PromptBuffer != "S" {
+		t.Fatalf("S in the prompt is a letter: %q", state.PromptBuffer)
 	}
-	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: 'n'})
+	state, act = Update(state, KeyEvent{Kind: KeyF2})
+	if !state.ScramConfirm || act.Kind != ActionNone || state.ScramChoice != 0 {
+		t.Fatalf("F2 opens the confirmation on Cancel")
+	}
+	state, act = Update(state, KeyEvent{Kind: KeyEnter})
 	if state.ScramConfirm || act.Kind != ActionNone {
-		t.Fatalf("expected 'n' to cancel SCRAM modal")
+		t.Fatalf("Enter on Cancel cancels, got %+v", act)
 	}
-	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: '!'})
+	// In the work list: '!' only focuses (never trips); S opens the confirmation.
+	state, _ = Update(state, KeyEvent{Kind: KeyEsc})
+	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: '!'})
+	if state.ScramConfirm || act.Kind != ActionNone || state.Level != Level1Overview {
+		t.Fatalf("! only focuses the SCRAM tile")
+	}
+	state, _ = Update(state, KeyEvent{Kind: KeyRune, Rune: 'S'})
 	state, act = Update(state, KeyEvent{Kind: KeyRune, Rune: 'y'})
+	if !state.ScramConfirm || act.Kind != ActionNone {
+		t.Fatalf("y is not a shortcut: the choice is deliberate")
+	}
+	state, _ = Update(state, KeyEvent{Kind: KeyRight})
+	state, act = Update(state, KeyEvent{Kind: KeyEnter})
 	if state.ScramConfirm || act.Kind != ActionTriggerScram {
-		t.Fatalf("expected 'y' to confirm SCRAM, got modal=%v act=%+v", state.ScramConfirm, act)
+		t.Fatalf("choosing SCRAM then Enter trips, got modal=%v act=%+v", state.ScramConfirm, act)
 	}
 }
 
@@ -328,28 +351,26 @@ func TestL3DecisionInstrumentRendersCustodyFirewallBlindVerdictAndDiff(t *testin
 	// Item 0: WP-0142 (passing blind check, clear firewall, diff preview, CRGO IDs)
 	out0 := StripANSI(Render(state))
 	for _, want := range []string{
-		"WP-0142",
-		"Dwell: 00:19",
-		"CUSTODY",
-		"claude ≠ Checker: codex",
-		"EGRESS",
-		"FIREWALL",
-		"CLEAR",
-		"BLIND CHK",
-		"PASS (blind cross-vendor",
-		"CR-OVR-01",
-		"[STAGE-1]",
-		"[UNVERIFIED NOTE]",
-		"verifySshSkAssertion",
-		"[a] Approve",
-		"[r] Return",
-		"[l] Trace",
-		"[!] SCRAM",
-		"[Esc] Back",
-		"no compliance claim",
+		"DECIDE · Add hardware-backed",
+		"0:19 ago",
+		"WHY YOU", "It waits on your decision",
+		"WHAT CHANGED", "verifySshSkAssertion", "d shows the whole change",
+		"WHAT BLOCKS", "nothing blocks it",
+		"CHECKED", "claude wrote it · codex checked it blind: PASS",
+		"WHERE", "WP-0142",
+		"a accept in the app", "r return in the app", "e evidence",
 	} {
 		if !strings.Contains(out0, want) {
 			t.Errorf("L3 WP-0142 missing %q:\n%s", want, out0)
+		}
+	}
+	// Evidence is one key away, with the checks, findings, firewall and controls.
+	state.PromptMode = false
+	ev, _ := Update(state, KeyEvent{Kind: KeyRune, Rune: 'e'})
+	outE := StripANSI(Render(ev))
+	for _, want := range []string{"EVIDENCE", "[STAGE-1]", "[UNVERIFIED NOTE]", "Firewall clear", "CR-OVR-01"} {
+		if !strings.Contains(outE, want) {
+			t.Errorf("L3 evidence missing %q:\n%s", want, outE)
 		}
 	}
 
@@ -367,11 +388,10 @@ func TestL3DecisionInstrumentRendersCustodyFirewallBlindVerdictAndDiff(t *testin
 	state.Width = 80
 	out1 := StripANSI(Render(state))
 	for _, want := range []string{
-		"WP-0148",
-		GlyphTrip + " HELD",
+		"Rotate webhook",
+		"held at the firewall",
 		"AGENTS.md",
-		"FAIL (blind checker",
-		"CR-MEM-01",
+		"more: e shows the evidence",
 	} {
 		if !strings.Contains(out1, want) {
 			t.Errorf("L3 WP-0148 (80-col) missing %q:\n%s", want, out1)
@@ -387,6 +407,7 @@ func TestL4GovernanceMatrixAllNineFamilies36ControlsAndOversightGauge(t *testing
 
 	state := NewAppState(snap, NewPalette(ColorTrue))
 	state.Level = Level4Governance
+	state.L4Controls = true // c opens the families and their controls
 	raw := Render(state)
 	plain := StripANSI(raw)
 
@@ -414,14 +435,16 @@ func TestL4GovernanceMatrixAllNineFamilies36ControlsAndOversightGauge(t *testing
 		t.Fatalf("expected 36 total CRGO controls, got %d", totEvid+totPart+totGap+totProv+totYours)
 	}
 
+	state.L4Controls = false // the plain questions come back with Esc
+	plain = StripANSI(Render(state))
 	for _, want := range []string{
-		"RUBBER-STAMP WARNING",
-		"Override 1/28",
-		"Blind Catch 5/24",
-		"Median Dwell 2s",
+		"reviews look rushed",
+		"1 override in 28 decisions",
+		"blind checks caught 5 of 24",
+		"median review 2s",
 		"not a quality assurance program",
-		"Export Audit Bundle",
-		"pnpm cr verify",
+		"e export",
+		"CAN I CHECK IT?",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("L4 Governance Matrix missing %q:\n%s", want, plain)
@@ -434,7 +457,7 @@ func TestL4GovernanceMatrixAllNineFamilies36ControlsAndOversightGauge(t *testing
 	snap.Oversight.MinSampleThreshold = 10
 	state.Snapshot = snap
 	plainLowN := StripANSI(Render(state))
-	if !strings.Contains(plainLowN, "INSUFFICIENT DATA (n=4)") {
+	if !strings.Contains(plainLowN, "too few decisions to judge") {
 		t.Fatalf("expected honest INSUFFICIENT DATA (n=4) when below threshold:\n%s", plainLowN)
 	}
 }
@@ -458,6 +481,7 @@ func TestNoColorModeEmitsZeroANSIAndPreservesAllShapeGlyphs(t *testing.T) {
 		ID: "WP-0199", Repo: "acme/drift", DataLane: "internal", Mode: "Fast",
 		State: "changed", AuditStatus: "STALE", Age: 2 * time.Minute, Summary: "Base input changed",
 	})
+	snap.Annunciator.Scram.Known = false // an unread SCRAM state shows the unknown glyph
 
 	pal := NewPalette(ColorNone)
 	var combined strings.Builder
@@ -698,7 +722,7 @@ func TestRunnerOnceAndInteractiveLoop(t *testing.T) {
 	// 2. Interactive key loop with prompt dispatch & quit
 	var dispatchedText string
 	buf.Reset()
-	keys := strings.NewReader("42/ship tests\rq")
+	keys := strings.NewReader("ship tests\r\t4q\r")
 	err = Run(context.Background(), Config{
 		Demo:            true,
 		Once:            false,
@@ -718,7 +742,7 @@ func TestRunnerOnceAndInteractiveLoop(t *testing.T) {
 	if dispatchedText != "/repos/acme::ship tests" {
 		t.Fatalf("expected inline dispatch '/repos/acme::ship tests', got %q", dispatchedText)
 	}
-	if !strings.Contains(buf.String(), "L4 · FORENSIC VAULT") {
+	if !strings.Contains(buf.String(), "CAN I CHECK IT?") {
 		t.Fatalf("expected interactive session to render L4 after pressing '4'")
 	}
 }
@@ -812,7 +836,9 @@ func TestFetchSnapshotGovernanceCamelCaseAndSpillage(t *testing.T) {
 		t.Fatalf("expected camelCase complianceDisclaimer, got %q", snap.ComplianceDisclaimer)
 	}
 
-	out := StripANSI(Render(NewAppState(snap, NewPalette(ColorTrue))))
+	l1 := NewAppState(snap, NewPalette(ColorTrue))
+	l1.Level = Level1Overview // rods are one key away from the work list
+	out := StripANSI(Render(l1))
 	if !strings.Contains(out, "SCRAM IN FORCE · SPILLAGE") || !strings.Contains(out, "PROJ BANK 50%") {
 		t.Fatalf("expected spillage SCRAM banner and 50%% project bank rods:\n%s", out)
 	}
@@ -857,7 +883,7 @@ func TestCardListOnlyIsHonest(t *testing.T) {
 	st := NewAppState(snap, NewPalette(ColorNone))
 	st.Width = 120
 	out := Render(st)
-	for _, want := range []string{"Fix the login typo", "RODS [", "UNKNOWN", "Press / and type what you want done"} {
+	for _, want := range []string{"Fix the login typo", "not reported: ", "scram", "type a task for"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("frame should contain %q:\n%s", want, out)
 		}
@@ -899,10 +925,10 @@ func TestMissingReadingsStayUnknown(t *testing.T) {
 	st.Width = 120
 	st.Level = Level4Governance
 	out := Render(st)
-	if strings.Contains(out, "Dwell 0s") || strings.Contains(out, "● OK ·") {
+	if strings.Contains(out, "review 0s") || strings.Contains(out, "● OK ·") {
 		t.Fatalf("frame shows a measured zero or OK for missing dwell:\n%s", out)
 	}
-	if !strings.Contains(out, "Dwell —") {
+	if !strings.Contains(out, "median review —") {
 		t.Fatalf("frame should show the dwell as a dash:\n%s", out)
 	}
 	st.Level = Level3Decision
@@ -963,7 +989,7 @@ func TestRoomDrawsAndQuitsWhileReadIsSlow(t *testing.T) {
 			},
 		}, strings.NewReader(""), &buf)
 	}()
-	keys <- []byte("q")
+	keys <- []byte("\tq\r")
 	select {
 	case err := <-done:
 		if err != nil {
@@ -973,7 +999,7 @@ func TestRoomDrawsAndQuitsWhileReadIsSlow(t *testing.T) {
 		t.Fatal("q did not quit while the first read was still out")
 	}
 	out := buf.String()
-	if !strings.Contains(out, "READING") || !strings.Contains(out, "Reading live work") {
+	if !strings.Contains(out, "reading…") || !strings.Contains(out, "Reading live work") {
 		t.Fatalf("first frame should say it is reading:\n%s", out)
 	}
 	if strings.Contains(out, "offline") {
@@ -1096,7 +1122,7 @@ func TestReaderPollsOnItsOwnClock(t *testing.T) {
 		}, strings.NewReader(""), io.Discard)
 	}()
 	time.Sleep(200 * time.Millisecond)
-	keys <- []byte("q")
+	keys <- []byte("\tq\r")
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
@@ -1203,6 +1229,7 @@ func TestReviewStaysPinned(t *testing.T) {
 	w := FleetItem{ID: "P", NeedsYou: true, Summary: "Old title", RevisionDigest: "sha256:aaa", EvidenceDigest: "sha256:e1"}
 	st := NewAppState(fleetOf(w), NewPalette(ColorNone))
 	st.Now = fixedTime()
+	st.PromptMode = false
 	st, _ = Update(st, KeyEvent{Kind: KeyEnter})
 	if st.Level != Level3Decision || !st.Review.Pinned() {
 		t.Fatal("Enter should open a pinned review")

@@ -18,7 +18,7 @@ import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
 import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
 import { noteSameCause } from "./same-cause.js";
-import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, QUESTION_FILE, QUESTION_GUIDE, answerSection, answeredFor, openQuestions, questionIn, readAnswer, recordQuestion } from "./questions.js";
+import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, QUESTION_FILE, QUESTION_GUIDE, answerSection, followUpSection, answeredFor, openQuestions, questionIn, readAnswer, recordQuestion } from "./questions.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
@@ -49,7 +49,7 @@ import { getOriginRemoteUrl } from "./repo-git.js";
 import { SAFE_OWNER_REPO, parseGithubOwnerRepoFromUrl } from "./repo-paths.js";
 import { ACTION_ROLES, type SignerAction, highConsequence, holdsHardwareKey, lockSigner, needsOf, requireAuthority, requireHardwareKey, signingGaps } from "./authority.js";
 import { teach } from "./refusals.js";
-import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, RUNNABLE, activePin, recordProbes, withFake } from "./runtimes.js";
+import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, CHECKOUT_AUTHORS_WHEN_PICKED, RUNNABLE, checkoutAuthorsFor, activePin, recordProbes, withFake } from "./runtimes.js";
 import { exhaustedAgents, usageHoldReason } from "./usage-limits.js";
 import { benchedRuntimes, setupView } from "./setup.js";
 import { projectDefaultLane, projectRuntimePrefs, resolveWorkspaceMode } from "./workspace-projects.js";
@@ -2024,8 +2024,24 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
           inputs.push(file(`previous/${o.name}`, o.bytes));
         }
       }
+      // A note stopped the run this one replaces: carry that attempt's work, as for an answer.
+      const stoppedBy = run.requeue_of ? (await c.query(
+        "select 1 from events where body->>'type' = 'package.follow-up' and body->>'subject' = $1 and body->'data'->>'run' = $2 limit 1",
+        [pkg.id, run.requeue_of])).rowCount : 0;
+      for (const o of stoppedBy ? await outputsOf(c, String(run.requeue_of)) : []) {
+        if (o.name === QUESTION_FILE) continue;
+        const at = inputs.findIndex((i) => i.name === `previous/${o.name}`);
+        if (at >= 0) inputs.splice(at, 1);
+        inputs.push(file(`previous/${o.name}`, o.bytes));
+      }
       // Three-way communication: a person released this revision by hand, so its plan is confirmed.
       if (await releasedByPerson(c, pkg.id, pkg.revision)) extra.push(CONFIRMED_PLAN_SECTION);
+      // Notes the owner sent while an earlier run of this revision worked.
+      const notes = await c.query<{ text: string }>(
+        "select body->'data'->>'text' as text from events where body->>'type' = 'package.follow-up' and body->>'subject' = $1 and (body->'data'->>'revision')::int = $2 order by seq",
+        [pkg.id, pkg.revision]);
+      const section = followUpSection(notes.rows.map((r) => r.text).filter(Boolean));
+      if (section) extra.push(section);
       extra.push(QUESTION_GUIDE, CHOICES_GUIDE);
     }
   }
@@ -2093,7 +2109,7 @@ async function pinnedOffer(c: Tx, offer: string[], role: string, artifacts: Map<
 
 const CHECKOUT_DAEMON_KEY = "checkout-daemon";
 const PRACTICE_HOLD_KEY = "practice-runtime";
-const CHECKOUT_RUNTIME_HOLD = "This run is bound to a checkout and waits for Claude Code or Codex on a connected daemon: the runtimes offered here cannot author in a checkout yet.";
+const CHECKOUT_RUNTIME_HOLD = "This run is bound to a checkout and waits for Claude Code or Codex on a connected daemon (or Grok CLI or OpenCode, when picked as the author).";
 const CHECKOUT_RUNTIME_KEY = "checkout-runtime";
 const CHECKOUT_DAEMON_HOLD = "This run is bound to a checkout and waits for a connected daemon that can hold exclusive custody of it. The daemon that asked cannot (older version or a host without custody).";
 
@@ -2271,8 +2287,11 @@ async function claimOnce(
           }
           await releaseHold(c, cfg, row, "lane");
           // A checkout author is pinned only among checkout-capable runtimes, so another runtime's
-          // pin never stands in for theirs (the hold names the real blocker).
-          const seatable = row.body.checkout ? admittedHere.filter((r) => CHECKOUT_AUTHORS.includes(r)) : admittedHere;
+          // pin never stands in for theirs (the hold names the real blocker). Grok CLI and OpenCode
+          // count here; below, they author only when picked.
+          const seatable = row.body.checkout
+            ? admittedHere.filter((r) => CHECKOUT_AUTHORS.includes(r) || CHECKOUT_AUTHORS_WHEN_PICKED.includes(r))
+            : admittedHere;
           if (!seatable.length) {
             await holdRun(c, cfg, row, pkg.id, CHECKOUT_RUNTIME_HOLD, "sandbox", CHECKOUT_RUNTIME_KEY);
             continue;
@@ -2369,8 +2388,10 @@ async function claimOnce(
               specStageAgent(pkgSpec, "author") ??
               projPrefs?.laneAgents?.drafting ??
               projPrefs?.author;
-            // A checkout run goes only to a runtime that can author in a checkout.
-            const authors = row.body.checkout ? offer.filter((r) => CHECKOUT_AUTHORS.includes(r)) : offer;
+            // A checkout run goes only to a runtime that can author in a checkout: Claude Code or Codex,
+            // or Grok CLI or OpenCode when the card picked them.
+            const checkoutAuthors = checkoutAuthorsFor(preferredAuthor ? runtimeName(preferredAuthor) : "");
+            const authors = row.body.checkout ? offer.filter((r) => checkoutAuthors.includes(r)) : offer;
             if (!authors.length && offer.length) {
               // Held, not skipped silently: say why on the run, replacing any older hold.
               await holdRun(c, cfg, row, pkg.id, CHECKOUT_RUNTIME_HOLD, "sandbox", CHECKOUT_RUNTIME_KEY);
@@ -2383,7 +2404,7 @@ async function claimOnce(
             // recorded on the run and said on the card, never silent.
             const chosenAuthor = preferredAuthor ? runtimeName(preferredAuthor) : "";
             if (row.role === "author" && runtime && chosenAuthor && runtime !== chosenAuthor) {
-              const why = whyUnavailable(chosenAuthor, await seatFacts(row.body.checkout ? { checkoutAuthors: CHECKOUT_AUTHORS } : {}));
+              const why = whyUnavailable(chosenAuthor, await seatFacts(row.body.checkout ? { checkoutAuthors } : {}));
               authorSwitch = { from: chosenAuthor, to: runtime, why: unavailablePhrase(why) };
             }
             if (runtime) {
@@ -3329,6 +3350,82 @@ export async function answerQuestion(db: Db, cfg: WorkConfig, user: string, pack
   });
 }
 
+/** The longest note a person may send to a running author. */
+export const FOLLOW_UP_MAX = 4000;
+
+/**
+ * The owner sends a note to the card's author while it works (issue #383). A run takes one prompt
+ * and cannot be steered (ADR 0020), so the note goes to the next run of the same round, started at
+ * once: a running author is asked to stop, and when its stopped completion lands the next run is
+ * queued with the note (followUpHandoff). A queued run has not read its brief yet, so it simply
+ * gets the note when it starts. The same revision continues; a note is direction, not a new plan
+ * (board decision K1 named a newly frozen revision; this keeps the revision so the round's work and
+ * check rules carry on). Checks never take notes: a checker works on its own.
+ */
+export async function followUpRun(db: Db, cfg: WorkConfig, user: string, packageId: string, runId: string, text: unknown) {
+  const note = typeof text === "string" ? text.trim() : "";
+  if (!note) throw new Refusal(400, "invalid", "Write what the agent should know.");
+  if (note.length > FOLLOW_UP_MAX) throw new Refusal(400, "invalid", `A note can be up to ${FOLLOW_UP_MAX.toLocaleString("en-US")} characters.`);
+  return command(db, "run.follow-up", async (c) => {
+    await enterScramGate(c);
+    const row = await lockRun(c, runId);
+    if (row.package_id !== packageId) throw new Refusal(404, "not-found", "No such run");
+    if (row.role !== "author") throw new Refusal(409, "not-author", "Only the agent writing the work takes a note; a check works on its own.");
+    if (row.body.preparation_manifest_digest) throw new Refusal(409, "prepared-run", "A prepared run follows its signed plan and takes no notes.");
+    if (row.status !== "running" && row.status !== "queued") throw new Refusal(409, "not-running", "This run has ended. Send the work back with a note instead.");
+    const pkg = await currentPackage(c, packageId, true);
+    if (!pkg || pkg.revision !== row.package_revision || !["in-work", "released"].includes(pkg.status))
+      throw new Refusal(409, "wrong-state", "The card has moved on since this run started.");
+    const latest = await latestAuthorRun(c, pkg.id, pkg.revision);
+    if (latest?.id !== row.id) throw new Refusal(409, "wrong-state", "A newer run is working on this card now.");
+    await refuseIfScrammed(c, await runSubject(c, row));
+    await appendEvent(c, "package.follow-up", pkg.id, { kind: "human", id: user }, { revision: pkg.revision, round: row.round, run: row.id, text: note });
+    if (row.status === "running") await requestRunningStop(c, cfg, user, row);
+    const fresh = (await c.query<{ status: string; body: Json }>("select status, body from runs where id = $1", [row.id])).rows[0]!;
+    return { run: { ...fresh.body, status: fresh.status }, restarts: row.status === "running" };
+  });
+}
+
+/**
+ * A run the owner stopped to send a note has landed stopped: the next run of the same round starts
+ * now, with the note in its brief. Only while it is still the newest author run of the card's
+ * current revision, only when the daemon accounted for the run's processes (a cgroup or no process
+ * proves it; a process group is the same footing the restart retry accepts, and the record says so),
+ * and never past SCRAM or a standing fail. Otherwise the note waits, and reaches whichever run comes
+ * next.
+ */
+async function followUpHandoff(c: Tx, cfg: WorkConfig, runId: string, containment: string | undefined): Promise<void> {
+  const row = (await c.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1`, [runId])).rows[0];
+  if (!row || row.role !== "author" || row.status !== "stopped" || row.body.requeued_as) return;
+  const note = (await c.query<{ who: string | null }>(
+    "select body->'actor'->>'id' as who from events where body->>'type' = 'package.follow-up' and body->>'subject' = $1 and body->'data'->>'run' = $2 order by seq desc limit 1",
+    [row.package_id, row.id])).rows[0];
+  if (!note) return;
+  const pkg = await currentPackage(c, row.package_id);
+  if (!pkg || pkg.revision !== row.package_revision || !["in-work", "released"].includes(pkg.status)) return;
+  if ((await latestAuthorRun(c, pkg.id, pkg.revision))?.id !== row.id) return;
+  // Only a stop the daemon proved complete hands off on its own (change record note-running). A
+  // process-group stop cannot prove a process that left the group ended, so a person decides.
+  if (containment === undefined || !provesEnded(row, { containment })) return;
+  try {
+    await requeueChecks(c, row, row.package_id, true);
+  } catch (e) {
+    if (e instanceof Refusal) return;
+    throw e;
+  }
+  const by: Actor = { kind: "human", id: note.who ?? String(row.body.stop_requested_by ?? "owner") };
+  if (row.body.outcome_unknown && !row.body.reconciliation) {
+    await reconcileTx(c, cfg, row, "abandoned",
+      "The owner sent a note while this run worked, so Control Rod stopped it and started the next run with the note. The daemon proved every process of the run ended.", by);
+  }
+  const fresh = (await c.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1`, [runId])).rows[0]!;
+  try {
+    await requeueTx(c, cfg, by, fresh, row.package_id);
+  } catch (e) {
+    if (!(e instanceof Refusal)) throw e;
+  }
+}
+
 export async function requeueRun(db: Db, cfg: WorkConfig, user: string, packageId: string, runId: string) {
   return command(db, "run.requeue", async (c) => {
     await enterScramGate(c);
@@ -4054,6 +4151,7 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
   }
   await recordCheckerAttempt(c, cfg.ajv, { ...row, status: finished.status, body: finished });
   if (finished.status === "failed") await retryFailedRun(c, cfg, runId, body?.containment);
+  if (finished.status === "stopped") await followUpHandoff(c, cfg, runId, body?.containment);
   const receipt = receiptOf(runId, key, finished.status, outputs);
   await c.query("update runs set completion_key = $2, receipt = $3 where id = $1", [runId, key, receipt]);
   return receipt;

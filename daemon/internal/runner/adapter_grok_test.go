@@ -113,10 +113,7 @@ func TestGrokRefusesWhatItCannotConfine(t *testing.T) {
 	if _, err := a.Command(grokRun("author", ""), ws, p, testPaths(ws)); !errors.As(err, &pe) {
 		t.Fatalf("a named-host policy ran: %v", err)
 	}
-	ws.Checkout = &CheckoutBinding{Path: ws.Dir}
-	if _, err := a.Command(grokRun("author", ""), ws, testPolicy(), testPaths(ws)); !errors.As(err, &pe) || !strings.Contains(pe.Reason, "checkout") {
-		t.Fatalf("a checkout run started: %v", err)
-	}
+	// A checkout: checkout_author_test.go.
 	ws = workspaceWithTools(t, "")
 	if _, err := a.Command(grokRun("author", "claude-opus-4-6"), ws, testPolicy(), testPaths(ws)); !errors.As(err, &pe) {
 		t.Fatalf("another vendor's model ran: %v", err)
@@ -153,6 +150,14 @@ func TestGrokIgnoresInstructionsInDeniedFolders(t *testing.T) {
 		t.Fatalf("a .grok folder in the denied home refused the run: %v", err)
 	}
 	os.RemoveAll(ws.RunHome)
+	// The workspace itself is reopened inside the denied home, so a file planted there still counts.
+	if err := os.WriteFile(filepath.Join(ws.Dir, "AGENTS.md"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var pe *PreflightError
+	if _, err := (grokAdapter{}).Command(grokRun("author", ""), ws, testPolicy(), at); !errors.As(err, &pe) || !strings.Contains(pe.Reason, "AGENTS.md") {
+		t.Fatalf("an AGENTS.md in a workspace inside the denied home was not refused: %v", err)
+	}
 }
 
 func TestGrokVersionLoginAndModels(t *testing.T) {

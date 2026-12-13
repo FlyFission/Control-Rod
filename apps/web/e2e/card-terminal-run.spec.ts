@@ -170,6 +170,8 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
     return r.fulfill(ok({ package: packages.find((p) => p.id === id), runs: runsOf[id] ?? [], outputs: [], decisions: [], subject_digest: { algorithm: "sha256", value: "0".repeat(64) }, originators: ["ben"] }));
   });
   await page.route("**/packages/*/actions", (r) => r.fulfill(ok([])));
+  // A running author's changes so far (LiveChanges): none yet.
+  await page.route("**/packages/*/folder-diff**", (r) => r.fulfill(ok({ run_id: "", base: "", files: [], added: 0, removed: 0 })));
   await page.route("**/packages/*/person-verifications", (r) => r.fulfill(ok([])));
   await page.route("**/packages/*/runs/*/events**", (r) => {
     const after = Number(new URL(r.request().url()).searchParams.get("after") ?? 0);

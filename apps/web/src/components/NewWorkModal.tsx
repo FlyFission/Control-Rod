@@ -492,7 +492,7 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
     }
     // A repository always means a checkout: the work runs in it, so only an agent that can work in one may author.
     if (repo && !CHECKOUT_AUTHORS.includes(author.ecosystem)) {
-      setError(`${ecosystemById(author.ecosystem).label} can't work in a repository checkout yet. Pick Claude Code or Codex as author.`);
+      setError(`${ecosystemById(author.ecosystem).label} can't work in a repository checkout. Pick Claude Code, Codex, Grok CLI or OpenCode as author.`);
       return;
     }
     const session = modalSessionRef.current;
@@ -959,7 +959,7 @@ function RuntimePickerCard({
             const noCheckout = checkoutBound && runnableHere(c, platform) && !CHECKOUT_AUTHORS.includes(c.id);
             return (
               <option key={c.id} value={c.id} disabled={!runnableHere(c, platform) || noCheckout} title={hold(c.id).reason}>
-                {c.label} ({c.cliCommand}){unavailableNote(c, platform) || (noCheckout ? ": can't work in a checkout yet" : hold(c.id).note)}
+                {c.label} ({c.cliCommand}){unavailableNote(c, platform) || (noCheckout ? ": can't work in a checkout" : hold(c.id).note)}
               </option>
             );
           })}

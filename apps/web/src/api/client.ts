@@ -337,9 +337,14 @@ export const api = {
   /** One text file in the card's folder, for a file:line link in its run log (not in spec/, like the terminal routes). */
   folderFile: (id: string, path: string) =>
     call<{ path: string; content: string; size: number; truncated: boolean }>("GET", `/packages/${enc(id)}/folder-file?path=${encodeURIComponent(path)}`),
+  folderDiff: (id: string, full = false) =>
+    call<{ run_id: string; base: string; files: { path: string; added: number | null; removed: number | null }[]; added: number; removed: number; text?: string; cut?: boolean }>(
+      "GET", `/packages/${enc(id)}/folder-diff${full ? "?full=1" : ""}`),
   runLog: (id: string, runId: string) =>
     runLogRevalidated(id, runId),
   stopRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/stop`),
+  followUp: (id: string, runId: string, text: string) =>
+    call<{ run: Run; restarts: boolean }>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/follow-up`, { text }),
   overrideOptions: (id: string, runId: string, reason: string) =>
     call<{ subject_digest: Digest; options: Record<string, unknown> }>(
       "POST",

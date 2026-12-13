@@ -46,12 +46,24 @@ export function withFake(list: readonly string[]): string[] {
 }
 
 /**
- * Runtimes that can author in a repository checkout. Antigravity cannot yet: its file tools can
- * only be fenced for a workspace outside the home folder (change record agy-seat). Grok CLI cannot
- * yet either: its commands are fenced to the workspace folder (change record grok-seat). OpenCode
- * runs behind the same fence (change record opencode-seat).
+ * Runtimes Control Rod seats on its own as the author in a repository checkout. Antigravity cannot
+ * author there: its file tools can only be fenced for a workspace outside the home folder (change
+ * record agy-seat).
  */
 export const CHECKOUT_AUTHORS = ["claude", "codex", "fake"];
+
+/**
+ * Runtimes that author in a checkout only when the card, its workflow, its column or its project
+ * picks them (issue #384): Grok CLI and OpenCode work in a checkout behind their bridge's fence,
+ * with the checkout's Git folders read-only. They join automatic seating once a real
+ * linked-worktree run has passed on each fence.
+ */
+export const CHECKOUT_AUTHORS_WHEN_PICKED = ["grok", "opencode"];
+
+/** The runtimes that may author in a checkout for a card whose picked author is `picked`. */
+export function checkoutAuthorsFor(picked: string): string[] {
+  return CHECKOUT_AUTHORS_WHEN_PICKED.includes(picked) ? [...CHECKOUT_AUTHORS, picked] : CHECKOUT_AUTHORS;
+}
 
 /**
  * The model vendor each runtime always reaches, from the one table in models.json

@@ -17,6 +17,7 @@ import { type DataLane, LANE_ORDER, admitted, hasLaneAuthority, isLane, laneHold
 import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
 import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
+import { RUN_EVENTS_FRAME_MAX_BYTES, RUN_LOG_FRAME_MAX_BYTES, noteRunEvents, notifyRunLog } from "./live-frames.js";
 import { noteSameCause } from "./same-cause.js";
 import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, QUESTION_FILE, QUESTION_GUIDE, answerSection, followUpSection, answeredFor, openQuestions, questionIn, readAnswer, recordQuestion } from "./questions.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
@@ -2089,7 +2090,7 @@ export function claimProtocolRefusal(sent: unknown): Refusal | null {
 }
 
 const CLAIM_PAGE = 50;
-const MAX_LOG_LINES = 500;
+export const MAX_LOG_LINES = 500;
 
 /** The daemon asks for work. Only runs whose package is ready are handed out. */
 /**
@@ -2671,7 +2672,7 @@ export function cutLogLine(line: string, max = MAX_RUN_LOG_LINE_BYTES): string {
   return bytes.subarray(0, end).toString("utf8");
 }
 
-async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown, known?: string[]): Promise<number | undefined> {
+async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown, known?: string[], stored: { seq: number; event: unknown }[] = []): Promise<number | undefined> {
   raw = maskSecretsDeep(withoutNul(raw), { known });
   if (!Array.isArray(raw)) throw new Refusal(400, "invalid", "events must be a list");
   if (raw.length > 500) throw new Refusal(400, "too-many-lines", "Send at most 500 events per batch");
@@ -2681,9 +2682,12 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
   // or the insert fails inside the command's transaction. Every refusal here comes before any query.
   // events_from itself must fit too: an empty batch can still write a dropped marker at it.
   if (from !== undefined && (from as number) + Math.max(raw.length, 1) - 1 > PG_INT_MAX) throw new Refusal(400, "invalid", "events_from is out of range");
+  // Read under the run row lock every time: a value remembered from an earlier batch could be stale
+  // when two batches for one run overlap.
   const last = (await c.query<{ n: number; o: number | null }>(
     "select coalesce(max(seq), 0)::int as n, max(origin)::int as o from run_events where run_id = $1", [row.id])).rows[0]!;
   let seq = last.n;
+  let lastOrigin = last.o;
   let events = raw as Json[];
   let origin: number | undefined;
   if (from !== undefined) {
@@ -2695,16 +2699,18 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
       origin = received;
     } else if (origin > received && seq < MAX_RUN_EVENTS) {
       seq++;
-      await c.query("insert into run_events (run_id, seq, body) values ($1, $2, $3)",
-        [row.id, seq, { kind: "dropped", at: now(), dropped: origin - received }]);
+      const dropped = { kind: "dropped", at: now(), dropped: origin - received };
+      await c.query("insert into run_events (run_id, seq, body) values ($1, $2, $3)", [row.id, seq, dropped]);
+      stored.push({ seq, event: dropped });
     }
   }
   for (const e of events) {
     if (seq >= MAX_RUN_EVENTS) {
       if (seq === MAX_RUN_EVENTS) {
         seq++;
-        await c.query("insert into run_events (run_id, seq, body) values ($1, $2, $3)",
-          [row.id, seq, { kind: "notice", at: now(), text: `This run produced more than ${MAX_RUN_EVENTS} events; later ones are in the raw log only.` }]);
+        const notice = { kind: "notice", at: now(), text: `This run produced more than ${MAX_RUN_EVENTS} events; later ones are in the raw log only.` };
+        await c.query("insert into run_events (run_id, seq, body) values ($1, $2, $3)", [row.id, seq, notice]);
+        stored.push({ seq, event: notice });
       }
       // Past the cap only the ending is still kept, so a run's story never stops short of it.
       if (e.kind !== "exit") {
@@ -2714,6 +2720,8 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
     }
     seq++;
     await c.query("insert into run_events (run_id, seq, body, origin) values ($1, $2, $3, $4)", [row.id, seq, e, origin ?? null]);
+    if (origin !== undefined) lastOrigin = origin;
+    stored.push({ seq, event: e });
     if (origin !== undefined) origin++;
     const agent: Actor = { kind: "agent", id: row.body.agent_baseline };
     if (e.kind === "permission_request")
@@ -3073,7 +3081,7 @@ async function startRun(c: Tx, cfg: WorkConfig, row: Json, runtime: string, base
 }
 
 /** Every column of runs but the log, which a run's own code never reads and which can be 16 MiB. */
-export const RUN_ROW_COLUMNS = "id, package_id, package_revision, role, round, status, body, created_at, claim_token_hash, lease_expires_at, completion_key, receipt";
+export const RUN_ROW_COLUMNS = "id, package_id, package_revision, role, round, status, body, created_at, claim_token_hash, lease_expires_at, completion_key, receipt, log_total";
 
 type RunRow = {
   id: string;
@@ -3086,6 +3094,8 @@ type RunRow = {
   claim_token_hash: string | null;
   completion_key: string | null;
   receipt: Json | null;
+  /** Lines ever stored in the log (a bigint, so a string); the cursor of live log views. */
+  log_total?: string;
 };
 
 async function lockRun(c: Tx, runId: string): Promise<RunRow> {
@@ -3097,7 +3107,67 @@ async function lockRun(c: Tx, runId: string): Promise<RunRow> {
   return row;
 }
 
+/**
+ * The hot path of a log batch (about one a second per running agent), in fewer statements than
+ * lockRun, requireCurrentGeneration and the lease check one after another: the same locks in the
+ * same order (the package row, then the run row), and the newest generation of this attempt and
+ * whether its lease lapsed read with the run row. A run's package and role never change, so they
+ * are remembered after the first batch.
+ */
+const runSubjects = new Map<string, { package_id: string; role: string }>();
+async function lockRunForLog(c: Tx, runId: string): Promise<RunRow & { lapsed: boolean; newest: number | null }> {
+  let owner = runSubjects.get(runId);
+  if (!owner) {
+    owner = (await c.query<{ package_id: string; role: string }>("select package_id,role from runs where id=$1", [runId])).rows[0];
+    if (owner) {
+      if (runSubjects.size >= 10_000) runSubjects.delete(runSubjects.keys().next().value!);
+      runSubjects.set(runId, owner);
+    }
+  }
+  if (owner && owner.role !== "intake") await currentPackage(c, owner.package_id, true);
+  const r = await c.query<RunRow & { lapsed: boolean; newest: number | null }>(
+    `select ${RUN_ROW_COLUMNS}, (lease_expires_at is null or lease_expires_at <= clock_timestamp()) as lapsed,
+       (select max((g.body->>'generation')::int) from runs g where g.package_id = runs.package_id and g.package_revision = runs.package_revision
+         and g.role = runs.role and g.round = runs.round) as newest
+     from runs where id = $1 for update`, [runId]);
+  const row = r.rows[0];
+  if (!row) throw new Refusal(404, "not-found", "No such run");
+  return row;
+}
+
 const LABEL_MAX = 120;
+
+/**
+ * Whether these strings together are at most `max` bytes of UTF-8. A UTF-16 unit is at most three
+ * bytes, so text short enough by its length needs no byte count (nearly every batch).
+ */
+function fitsFrame(parts: string[], max: number): boolean {
+  let units = 0;
+  for (const p of parts) units += p.length;
+  if (units * 3 <= max) return true;
+  let bytes = 0;
+  for (const p of parts) bytes += Buffer.byteLength(p, "utf8");
+  return bytes <= max;
+}
+
+/** Which organization may watch a run live: the one that owns the run and its subject (a capture for intake), as run-reads.ts OWNED_RUNS. Ownership is never changed once written, so the answer is kept. */
+const runOrgs = new Map<string, string | null>();
+async function runViewerOrg(c: Tx, row: RunRow): Promise<string | undefined> {
+  if (runOrgs.has(row.id)) return runOrgs.get(row.id) ?? undefined;
+  const r = await c.query<{ org_id: string }>(
+    `select r_owner.org_id from object_owners r_owner
+      join object_owners subject_owner on subject_owner.object_id = $2
+        and subject_owner.object_kind = case when $3 = 'intake' then 'capture' else 'package' end
+        and subject_owner.org_id = r_owner.org_id
+      where r_owner.object_kind = 'run' and r_owner.object_id = $1`, [row.id, row.package_id, row.role]);
+  const org = r.rows[0]?.org_id ?? null;
+  // A run without an owner yet is not remembered, so the frame is sent once ownership is written.
+  if (org !== null) {
+    if (runOrgs.size >= 10_000) runOrgs.delete(runOrgs.keys().next().value!);
+    runOrgs.set(row.id, org);
+  }
+  return org ?? undefined;
+}
 
 /**
  * A log batch from the daemon, which is also its heartbeat: it renews the lease. The reply tells
@@ -3105,12 +3175,14 @@ const LABEL_MAX = 120;
  */
 export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unknown, lines: string[], label?: string, receipt?: unknown, events?: unknown, eventsFrom?: unknown) {
   return command(db, "run.log", async (c) => {
-    const row = await lockRun(c, runId);
+    const row = await lockRunForLog(c, runId);
     requireLegacyRun(row);
     if (!holdsClaim(row.claim_token_hash, token)) throw new Refusal(403, "stale-claim", "This claim token does not hold the run");
     if (row.status !== "running") throw new Refusal(409, "not-running", `The run is ${row.status}`);
-    await requireCurrentGeneration(c, row);
-    if((await c.query("select 1 from runs where id=$1 and (lease_expires_at is null or lease_expires_at<=clock_timestamp())",[runId])).rowCount) {
+    // As requireCurrentGeneration, from the newest generation read with the row.
+    if (row.newest !== null && (row.body.generation ?? 1) < row.newest)
+      throw new Refusal(409, "superseded", "A later attempt of this run has started; this attempt can no longer report");
+    if (row.lapsed) {
       const why = await leaseGrace(c, cfg, runId);
       if (!why) throw new Refusal(409,"run-lost","The run lease expired; a late heartbeat cannot revive it");
       await appendEvent(c, "run.lease-renewed", runId, SYSTEM, { package: row.package_id, reason: `the daemon's heartbeat reached a lapsed lease: ${why}` });
@@ -3138,13 +3210,20 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
     // Secrets an agent printed are hidden before anything is stored, so no screen, export or
     // pull request body built from the log can show them (change record secret-guard).
     const known = environmentSecrets();
-    const maxSeq = events !== undefined ? await recordRunEvents(c, cfg, row, events, eventsFrom, known) : undefined;
+    const recorded: { seq: number; event: unknown }[] = [];
+    const maxSeq = events !== undefined ? await recordRunEvents(c, cfg, row, events, eventsFrom, known, recorded) : undefined;
     // A heartbeat with no lines leaves the log alone: it is not rewritten, so a long log costs nothing per beat.
+    let appended: { lines: string[]; total: number; stored: number; marked: boolean } | undefined;
     if (lines.length > 0) {
+      // Read from the stored log under the row lock on every batch, never remembered between batches:
+      // a second batch can take the lock before the first one's after-commit work has run.
+      const open = await keyOpenInLog(c, runId);
+      const masked = maskLines(lines.map((l) => withoutNul(l)), { known, open }).map((l) => cutLogLine(l));
       // Bounded by lines and by bytes: past either, the oldest lines go and the first line says so (review API-10).
       // One statement under the row lock lockRun took, so two beats never interleave; the trim reads
-      // the stored lines in the database, so a long log never travels to this process.
-      await c.query(`update runs set log = x.log from (
+      // the stored lines in the database, so a long log never travels to this process. The same
+      // statement renews the lease and counts the lines (log_total), the cursor live views hold.
+      const r = await c.query<{ total: string; stored: number; marked: boolean }>(`update runs set log = x.log, log_total = runs.log_total + cardinality($2::text[]), body = $7, lease_expires_at = $8 from (
           with joined as (select e, ord from unnest((select log from runs where id = $1) || $2::text[]) with ordinality as t(e, ord)),
           had as (select coalesce((select left(e, length($5::text)) = $5::text from joined where ord = 1), false) as marked),
           kept_all as (select e, ord, octet_length(e) as n from joined where not (ord = 1 and (select marked from had))),
@@ -3159,27 +3238,67 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
               then (select coalesce(array_agg(e order by ord), '{}') from kept_all)
             else array[$4::text] || coalesce((select array_agg(e order by ord) from tail), '{}')
           end as log
-        ) x where runs.id = $1`, [
+        ) x where runs.id = $1
+        returning runs.log_total::text as total, cardinality(runs.log) as stored, coalesce(left(runs.log[1], length($5::text)) = $5::text, false) as marked`, [
         runId,
-        maskLines(lines.map((l) => withoutNul(l)), { known, open: await keyOpenInLog(c, runId) }).map((l) => cutLogLine(l)),
+        masked,
         MAX_RUN_LOG_LINES,
         LOG_TRIMMED,
         LOG_TRIMMED_PREFIX,
         MAX_RUN_LOG_BYTES,
+        body,
+        lease,
       ]);
+      const out = r.rows[0]!;
+      appended = { lines: masked, total: Number(out.total), stored: out.stored, marked: out.marked };
+    } else {
+      await c.query("update runs set body = $2, lease_expires_at = $3 where id = $1", [runId, body, lease]);
     }
-    await c.query("update runs set body = $2, lease_expires_at = $3 where id = $1", [runId, body, lease]);
     if (label && label !== row.body.label) {
       await appendEvent(c, "run.label", runId, { kind: "agent", id: row.body.agent_baseline }, { label: body.label, package: row.body.package_id });
     }
-    if (maxSeq !== undefined) {
-      const owner = await ownerOf(c, "run", row.id);
-      if (owner) {
-        notifyRunActivity(c, { orgId: owner.org_id, runId: row.id, packageId: row.package_id, maxSeq });
+    if (maxSeq !== undefined || appended) {
+      // Live frames go only to the organization that owns both the run and its subject, as the reads require.
+      const orgId = await runViewerOrg(c, row);
+      if (orgId) {
+        if (appended) {
+          // Masked again as the log read masks on the way out, so a frame never shows more than a read.
+          const out = maskLines(appended.lines, { known });
+          notifyRunLog(c, {
+            orgId, runId: row.id, packageId: row.package_id,
+            from: appended.total - appended.lines.length, total: appended.total, stored: appended.stored,
+            ...(appended.marked ? { marker: LOG_TRIMMED } : {}),
+            ...(fitsFrame(out, RUN_LOG_FRAME_MAX_BYTES) ? { lines: out } : {}),
+          });
+        }
+        if (maxSeq !== undefined) {
+          // Masked again as the events read masks on the way out.
+          const shown = recorded.map(({ seq, event }) => ({ seq, event: maskSecretsDeep(event, { known }) }));
+          const fits = fitsFrame([JSON.stringify(shown)], RUN_EVENTS_FRAME_MAX_BYTES) && shown.at(-1)?.seq === maxSeq;
+          notifyRunActivity(c, { orgId, runId: row.id, packageId: row.package_id, maxSeq, ...(fits ? { events: shown } : {}) });
+          noteRunEvents(c, orgId, row.id, row.package_id, maxSeq);
+        }
       }
     }
     return { stop: Boolean(row.body.stop_requested_at), lease_expires_at: lease };
   });
+}
+
+type Supervision = NonNullable<WorkConfig["supervision"]>;
+
+/** What a sweep pass records of itself once it is done: when it looked and, when it decided, whether an outage holds. */
+function recordSweepPass(sup: Supervision, at: number, outage?: boolean): void {
+  sup.lastSweepAt = Math.max(sup.lastSweepAt ?? 0, at);
+  if (outage !== undefined) sup.outage = outage;
+}
+
+/**
+ * A pass that found nothing lapsed, as the claim's read-only check (sweep-check.ts) finds most of
+ * the time: recorded exactly as sweepLost records a pass with nothing lapsed, so a later sweep does
+ * not mistake the quiet since for the machine sleeping (controllerAbsent), and an earlier outage is over.
+ */
+export function recordQuietSweep(cfg: WorkConfig, at = Date.now()): void {
+  if (cfg.supervision) recordSweepPass(cfg.supervision, at, false);
 }
 
 /**
@@ -3207,10 +3326,8 @@ export async function sweepLost(db: Db, cfg: WorkConfig): Promise<string[]> {
     await c.query("select pg_advisory_xact_lock(hashtext('controlrod-budget'))");
     const sup = cfg.supervision;
     const slept = controllerAbsent(cfg);
-    if (sup) {
-      const at = Date.now();
-      afterCommit(c, () => (sup.lastSweepAt = at));
-    }
+    const at = Date.now();
+    if (sup) afterCommit(c, () => recordSweepPass(sup, at));
     const r = await c.query<RunRow & { expired_at: Date }>(
       "select *, lease_expires_at as expired_at from runs where status = 'running' and lease_expires_at < now() order by created_at,id",
     );
@@ -3245,7 +3362,7 @@ export async function sweepLost(db: Db, cfg: WorkConfig): Promise<string[]> {
       }
       candidates = definite;
     } else if (sup) {
-      afterCommit(c, () => (sup.outage = false));
+      afterCommit(c, () => recordSweepPass(sup, at, false));
     }
     if (sup) {
       // Forget runs that are no longer running, so the set stays the size of the live work.
@@ -5163,13 +5280,34 @@ function cleanModels(raw: unknown): string[] | undefined {
 }
 
 /** Keeps the daemon's latest probe of each runtime, cleaned to plain short fields. */
+/**
+ * The daemon reports its runtimes with every claim, every 2 s. The report is stored when it changes,
+ * and otherwise at most every RUNTIME_STATUS_STORE_MS so a restarted server still knows when the
+ * daemon last spoke; between stores, when it last reported is kept in memory and runtimeStatus
+ * answers with it, so GET /runtimes' reported_at is exactly as fresh as before.
+ */
+export const RUNTIME_STATUS_STORE_MS = 30_000;
+let runtimeReport: { print: string; storedAt: number; reportedAt: string } | undefined;
+/** Forget the remembered report (tests that write the setting themselves). */
+export function forgetRuntimeReport(): void {
+  runtimeReport = undefined;
+}
+
 export async function recordRuntimeStatus(db: Db, raw: unknown): Promise<RuntimeStatus[]> {
   const list = parseRuntimeStatus(raw);
-  const value = JSON.stringify({ reported_at: now(), runtimes: list });
+  const at = now();
+  const print = JSON.stringify(list);
+  const held = runtimeReport;
+  if (held && held.print === print && Date.now() - held.storedAt < RUNTIME_STATUS_STORE_MS) {
+    held.reportedAt = at;
+    return list;
+  }
+  const value = JSON.stringify({ reported_at: at, runtimes: list });
   await command(db, "runtime.report-status", async (c) => {
     await c.query("insert into settings (key, value) values ('runtime_status', $1) on conflict (key) do update set value = excluded.value", [value]);
     await recordProbes(c, list);
   });
+  runtimeReport = { print, storedAt: Date.now(), reportedAt: at };
   return list;
 }
 
@@ -5200,7 +5338,11 @@ export async function runtimeStatus(db: Db, orgId: string): Promise<{ reported_a
   const pins = (await db.query<{ body: Json }>(
     "select body from runtime_pins where body->>'status' = 'active' and body->>'org_id' = $1 order by body->>'runtime', body->>'role'", [orgId])).rows.map((x) => x.body);
   if (!r.rows[0]) return { runtimes: [], pins };
-  return { ...(JSON.parse(r.rows[0].value) as { reported_at?: string; runtimes: RuntimeStatus[] }), pins };
+  const stored = JSON.parse(r.rows[0].value) as { reported_at?: string; runtimes: RuntimeStatus[] };
+  // The same report, received again since it was stored: it was reported then (recordRuntimeStatus).
+  const held = runtimeReport;
+  if (held && held.print === JSON.stringify(stored.runtimes) && stored.reported_at !== undefined && held.reportedAt > stored.reported_at) stored.reported_at = held.reportedAt;
+  return { ...stored, pins };
 }
 
 /* ---------- pull request out ---------- */

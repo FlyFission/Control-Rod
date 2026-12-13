@@ -893,7 +893,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
                 Not live
               </span>
             )}
-            {!phone && <ControlRoomToggle active={onControlRoom} keysOn={keysOn} onToggle={toggleControlRoom} />}
+            {!phone && <ControlRoomToggle active={onControlRoom} keysOn={keysOn} onToggle={toggleControlRoom} waiting={inbox.data ? needs : undefined} scrams={scrams} />}
             {!phone && <ActiveRuns />}
             {!phone && (
               <button

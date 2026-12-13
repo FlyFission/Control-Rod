@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { liveFallback, usageInterval } from "./live.js";
 import { api } from "../api/client.js";
 import type { RuntimeStatus, UsageLimitsView } from "../api/types.js";
 import { agentLabel } from "./council.js";
@@ -53,7 +54,7 @@ function localTime(iso: string): string {
 
 /** The live note for a chosen agent, from the same reads the control room and the daemon banner use. */
 export function useAgentNow(): (agent: string, role: "author" | "checker", partner?: string) => string | undefined {
-  const usage = useQuery({ queryKey: ["usage-limits"], queryFn: () => api.usageLimits(), refetchInterval: 60_000 });
-  const runtimes = useQuery({ queryKey: ["runtimes"], queryFn: () => api.runtimes(), refetchInterval: 5_000 });
+  const usage = useQuery({ queryKey: ["usage-limits"], queryFn: () => api.usageLimits(), refetchInterval: usageInterval(60_000) });
+  const runtimes = useQuery({ queryKey: ["runtimes"], queryFn: () => api.runtimes(), refetchInterval: () => liveFallback(5_000) });
   return (agent, role, partner) => agentNowNote(agent, role, usage.data?.used_up, runtimes.data?.runtimes, partner);
 }

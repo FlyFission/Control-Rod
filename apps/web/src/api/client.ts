@@ -1,5 +1,6 @@
 // Typed calls to the control plane. Paths match spec/generated/openapi/openapi.json exactly;
 // the API serves this app at the same origin, so every path is relative to it.
+import type { RunLogData } from "../lib/livePatch.js";
 import type { GithubIssue, GithubRepoList, WhereWorkLands, PutOnGithubRequest, PutOnGithubResult, IssueImport, LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
   RequirementsConfirmation,
   PreparationView,
@@ -169,7 +170,7 @@ export function setUnauthorizedHandler(fn?: () => void): void {
   onUnauthorized = fn;
 }
 
-async function send<T>(method: string, path: string, body?: unknown, headers: Record<string,string> = {}, extra: RequestInit = {}): Promise<{ data: T; etag: string | null; notModified?: true }> {
+async function send<T>(method: string, path: string, body?: unknown, headers: Record<string,string> = {}, extra: RequestInit = {}): Promise<{ data: T; etag: string | null; notModified?: true; logTotal?: number }> {
   const init: RequestInit = { method, credentials: "same-origin", headers: { ...headers }, ...extra };
   if (body !== undefined) {
     init.headers = { ...headers, "content-type": "application/json" };
@@ -198,10 +199,15 @@ async function send<T>(method: string, path: string, body?: unknown, headers: Re
     const err = (data ?? {}) as { code?: string; message?: string; change?: string };
     throw new ApiError(res.status, err.code ?? "error", err.message ?? `Request failed (${res.status})`, err.change, data !== null && typeof data === "object" ? (data as Record<string, unknown>) : undefined);
   }
-  return { data: data as T, etag: res.headers.get("etag") };
+  const logTotal = Number(res.headers.get(RUN_LOG_TOTAL_HEADER) ?? Number.NaN);
+  return { data: data as T, etag: res.headers.get("etag"), ...(Number.isSafeInteger(logTotal) ? { logTotal } : {}) };
 }
 
+/** The run log read's line cursor (services/api/src/live-frames.ts): where the stream's run-log frames continue from. */
+const RUN_LOG_TOTAL_HEADER = "x-controlrod-log-total";
+
 const enc = encodeURIComponent;
+
 
 /**
  * The last log of a few runs, in memory only. The API sends the log as `private, no-store`, because
@@ -211,14 +217,14 @@ const enc = encodeURIComponent;
  * downstream sees a change or parses again.
  */
 const LOG_MEMO_MAX = 6;
-const logMemo = new Map<string, { etag: string; data: { lines: string[] } }>();
+const logMemo = new Map<string, { etag: string; data: RunLogData }>();
 
 /** Forget every remembered log (sign-out, or a refusal that says the session ended). */
 export function forgetRunLogs(): void {
   logMemo.clear();
 }
 
-async function runLogRevalidated(id: string, runId: string): Promise<{ lines: string[] }> {
+async function runLogRevalidated(id: string, runId: string): Promise<RunLogData> {
   const path = `/packages/${enc(id)}/runs/${enc(runId)}/log`;
   const key = `${id}\u0000${runId}`;
   const held = logMemo.get(key);
@@ -239,13 +245,15 @@ async function runLogRevalidated(id: string, runId: string): Promise<{ lines: st
   return remember(key, res);
 }
 
-function remember(key: string, res: { data: { lines: string[] }; etag: string | null }): { lines: string[] } {
+function remember(key: string, res: { data: { lines: string[] }; etag: string | null; logTotal?: number }): RunLogData {
   logMemo.delete(key);
+  // The line cursor rides beside the lines, so a live view can append the stream's frames to them.
+  const data: RunLogData = res.logTotal !== undefined ? { ...res.data, total: res.logTotal } : res.data;
   if (res.etag) {
-    logMemo.set(key, { etag: res.etag, data: res.data });
+    logMemo.set(key, { etag: res.etag, data });
     while (logMemo.size > LOG_MEMO_MAX) logMemo.delete(logMemo.keys().next().value!);
   }
-  return res.data;
+  return data;
 }
 
 type UpdateNoticeStatus = { running_commit: string; checked_at?: string; checkout_commit?: string; latest_commit?: string; behind?: number; error?: string };

@@ -3,6 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client.js";
 import type { CrEvent } from "../api/types.js";
 import { createEventCoalescer } from "./eventCoalescer.js";
+import { type Patched, type RunActivityFrame, type RunLogData, type RunLogFrame, lastSeqOf, patchEventList, patchEventsRead, patchRunLog, patchTranscript } from "./livePatch.js";
+import type { QueryClient } from "@tanstack/react-query";
 import { isScramEvent, markScram } from "./scramTiming.js";
 import { openSharedStream } from "./sharedStream.js";
 export const LIVE_GAP_EVENT = "cr:live-gap";
@@ -34,13 +36,12 @@ export const ALL_LIVE_QUERY_KEYS = [
   "person-verifications",
   "records-head",
   "scram-preview",
+  "control-room-summary",
+  "usage-limits",
+  "card-run-events",
 ] as const;
 
-export interface RunActivityFrame {
-  runId: string;
-  packageId: string;
-  maxSeq: number;
-}
+export type { RunActivityFrame, RunLogFrame } from "./livePatch.js";
 
 const RUN_TERMINAL_EVENTS = new Set([
   "run.finished",
@@ -79,22 +80,36 @@ export function scopedInvalidationKeys(ev: CrEvent): readonly (readonly unknown[
 
   if (type.startsWith("scram.")) {
     if (pkg) keys.push(["package", pkg]);
-    for (const k of ["scrams", "scram", "scram-preview", "packages", "office", "office-figures", "inbox", "actions", "active-runs", "events", "records-head"]) {
+    for (const k of ["scrams", "scram", "scram-preview", "packages", "office", "office-figures", "inbox", "actions", "active-runs", "events", "records-head", "control-room-summary"]) {
       keys.push([k]);
     }
     return keys;
   }
 
   if (type.startsWith("run.")) {
+    const ended = RUN_TERMINAL_EVENTS.has(type);
+    const role = (ev.data as { role?: unknown } | undefined)?.role;
     if (pkg) {
       keys.push(["package", pkg], ["preparation", pkg]);
       if (subject) {
-        keys.push(["run", pkg, subject], ["run-events", pkg, subject], ["run-transcript", pkg, subject]);
+        keys.push(["run", pkg, subject], ["run-events", pkg, subject], ["run-transcript", pkg, subject], ["card-run-events", pkg, subject]);
       }
     } else if (subject) {
       keys.push(["package", subject]);
     }
-    for (const k of ["packages", "office", "office-figures", "inbox", "active-runs", "actions", "events", "metrics", "usage", "records-head"]) {
+    // An intake run belongs to a capture, not a card: while it runs it changes no card and no card's
+    // actions (those read packages and their own runs). The Inbox does list a held intake run, so
+    // holding it (run.waiting) or letting it go again (run.queued) refreshes the Inbox and the
+    // control room's count of it. Its ending can draft cards, so an ending refreshes everything below.
+    if (role === "intake" && !ended) {
+      const inInbox = type === "run.waiting" || type === "run.queued";
+      for (const k of ["captures", "office-figures", "active-runs", "events", "records-head", "control-room-summary", ...(inInbox ? ["inbox"] : [])]) keys.push([k]);
+      return keys;
+    }
+    // What a person may do on a card reads that card and its own runs: a run that has not ended
+    // changes only its own card's actions. An ending settles budgets, which every card's release reads.
+    if (!ended && pkg) keys.push(["actions", pkg]);
+    for (const k of ["packages", "office", "office-figures", "inbox", "active-runs", ...(ended || !pkg ? ["actions", "scrams"] : []), "events", "metrics", "usage", "records-head", "control-room-summary", "scram-preview"]) {
       keys.push([k]);
     }
     return keys;
@@ -102,7 +117,7 @@ export function scopedInvalidationKeys(ev: CrEvent): readonly (readonly unknown[
 
   if (type.startsWith("package.") || type.startsWith("decision.") || type === "output.mismatch") {
     if (subject) keys.push(["package", subject], ["preparation", subject]);
-    for (const k of ["packages", "office", "office-figures", "inbox", "actions", "events", "metrics", "active-runs", "records-head", "views"]) {
+    for (const k of ["packages", "office", "office-figures", "inbox", "actions", "events", "metrics", "active-runs", "records-head", "views", "control-room-summary"]) {
       keys.push([k]);
     }
     return keys;
@@ -117,14 +132,15 @@ export function scopedInvalidationKeys(ev: CrEvent): readonly (readonly unknown[
   }
 
   if (type.startsWith("capture.")) {
-    for (const k of ["captures", "packages", "office", "office-figures", "inbox", "actions", "events", "records-head"]) {
+    // A capture is not a card: the Inbox, the office list and every card's actions read packages only.
+    for (const k of ["captures", "packages", "office-figures", "events", "records-head", "control-room-summary"]) {
       keys.push([k]);
     }
     return keys;
   }
 
   if (type.startsWith("budget.")) {
-    for (const k of ["usage", "office", "office-figures", "inbox", "actions", "admin", "events", "records-head"]) {
+    for (const k of ["usage", "office", "office-figures", "inbox", "actions", "admin", "events", "records-head", "control-room-summary", "usage-limits"]) {
       keys.push([k]);
     }
     return keys;
@@ -195,7 +211,7 @@ let lastEventId: string | undefined;
 /** The reads the board's work rests on; after a drop the stream reads live again only once these succeed. */
 const REQUIRED_READS: readonly string[] = ["packages", "office"];
 
-/** A stream that sends nothing for this long is treated as dropped. The server sends a heartbeat about every 15 s. */
+/** A stream that sends nothing for this long is treated as dropped. The server sends a heartbeat about every 10 s (STREAM_HEARTBEAT_MS). */
 export const STALL_MS = 45_000;
 
 /** Back to the state before any stream has opened. Called by tests and by the identity transition (lib/session.ts), so signing out or in as someone else starts clean. */
@@ -215,6 +231,13 @@ function markUnknown() {
 function markLive() {
   if (liveState.status === "live") return;
   setLive({ status: "live", generation: liveState.generation, ...(liveState.droppedAt !== undefined ? { droppedAt: liveState.droppedAt } : {}) });
+}
+/**
+ * For a page driver without React (the live-load harness): the stream it opened is live, as
+ * useLiveEvents marks it on a frame. The app itself never calls this.
+ */
+export function markStreamLiveForDriver(): void {
+  markLive();
 }
 function subscribeLive(fn: () => void) {
   liveListeners.add(fn);
@@ -240,8 +263,6 @@ export function useLiveEvents(enabled: boolean): void {
   const generation = useSyncExternalStore(subscribeLive, readLive, readLive).generation;
   useEffect(() => {
     if (!enabled || typeof EventSource === "undefined") return;
-    const pendingKeys = new Map<string, readonly unknown[]>();
-    let timer: ReturnType<typeof setTimeout> | undefined;
     let stall: ReturnType<typeof setTimeout> | undefined;
     let recovering = false;
     let closed = false;
@@ -302,68 +323,41 @@ export function useLiveEvents(enabled: boolean): void {
       if (!recovering) void recover();
     };
 
-    const queueKey = (queryKey: readonly unknown[]) => {
-      pendingKeys.set(JSON.stringify(queryKey), queryKey);
-    };
-
-    const flush = () => {
-      timer = undefined;
-      const batch = [...pendingKeys.values()];
-      pendingKeys.clear();
-      for (const queryKey of batch) {
-        void qc.invalidateQueries({ queryKey });
-      }
-    };
-
-    const activityCoalescer = createEventCoalescer<RunActivityFrame>({
-      onFlush: (frames) => {
-        const seen = new Map<string, { packageId: string; runId: string }>();
-        for (const frame of frames) {
-          seen.set(`${frame.packageId}\0${frame.runId}`, { packageId: frame.packageId, runId: frame.runId });
-        }
-        for (const { packageId, runId } of seen.values()) {
-          void qc.invalidateQueries({ queryKey: ["run-transcript", packageId, runId] });
-          void qc.invalidateQueries({ queryKey: ["run-events", packageId, runId] });
-          void qc.invalidateQueries({ queryKey: ["package", packageId] });
-        }
-        void qc.invalidateQueries({ queryKey: ["active-runs"] });
-        void qc.invalidateQueries({ queryKey: ["office"] });
-        void qc.invalidateQueries({ queryKey: ["office-figures"] });
-      },
-      onOverflow: () => {
-        void qc.invalidateQueries();
-      },
-    });
+    const frames = createLiveFrames(qc);
 
     const onMessage = (msg: MessageEvent<string>) => {
       alive(msg);
+      let ev: CrEvent | undefined;
       try {
-        const ev = JSON.parse(msg.data) as CrEvent;
-        // The 1 s SCRAM budget starts here (dev builds log it; see lib/scramTiming.ts).
-        if (isScramEvent(ev.type)) markScram("received");
-        if (typeof ev.type === "string" && RUN_TERMINAL_EVENTS.has(ev.type)) {
-          // Drain any pending run-activity batch before/alongside terminal invalidation so final state
-          // is never overwritten by an older in-flight transcript fetch.
-          activityCoalescer.flushNow();
-        }
-        for (const queryKey of scopedInvalidationKeys(ev)) queueKey(queryKey);
+        ev = JSON.parse(msg.data) as CrEvent;
       } catch {
-        // A message that is not an event still means something changed: fall back conservatively.
-        for (const key of ALL_LIVE_QUERY_KEYS) queueKey([key]);
+        ev = undefined;
       }
-      if (timer === undefined) timer = setTimeout(flush, 300);
+      // The 1 s SCRAM budget starts here (dev builds log it; see lib/scramTiming.ts).
+      if (ev && isScramEvent(ev.type)) markScram("received");
+      frames.event(ev);
     };
 
-    const onRunActivity = (msg: MessageEvent<string>) => {
-      // Ephemeral frame: keep stream alive without touching lastEventId.
+    // Ephemeral frames keep the stream alive without touching lastEventId: they carry their own cursors.
+    const ephemeral = (handle: (data: unknown) => void) => (msg: MessageEvent<string>) => {
       alive();
+      let data: unknown;
       try {
-        const frame = JSON.parse(msg.data) as Partial<RunActivityFrame>;
-        if (typeof frame.runId === "string" && typeof frame.packageId === "string" && typeof frame.maxSeq === "number") {
-          activityCoalescer.push({ runId: frame.runId, packageId: frame.packageId, maxSeq: frame.maxSeq });
-        }
+        data = msg.data ? JSON.parse(msg.data) : undefined;
       } catch {
-        // Ignore malformed ephemeral frame; safety-net polling covers it.
+        return;
+      }
+      handle(data);
+    };
+    const onRunActivity = ephemeral((d) => frames.runActivity(d));
+    const onRunLog = ephemeral((d) => frames.runLog(d));
+    const onRuntimes = ephemeral(() => frames.runtimes());
+    const onHeartbeat = (msg: MessageEvent<string>) => {
+      alive(msg);
+      try {
+        if (msg.data) frames.heartbeat(JSON.parse(msg.data));
+      } catch {
+        // A heartbeat that cannot be read still says the stream is alive.
       }
     };
 
@@ -375,7 +369,7 @@ export function useLiveEvents(enabled: boolean): void {
     const onLoss = (msg: MessageEvent<string>) => {
       alive(msg);
       window.dispatchEvent(new Event(LIVE_GAP_EVENT));
-      void qc.invalidateQueries();
+      frames.loss();
     };
     const onError = () => {
       epoch++;
@@ -393,18 +387,21 @@ export function useLiveEvents(enabled: boolean): void {
       handlers: {
         open: () => alive(),
         checkpoint: onFrame,
-        heartbeat: onFrame,
+        heartbeat: onHeartbeat,
         loss: onLoss,
         error: onError,
         message: onMessage,
         event: onMessage,
         "run-activity": onRunActivity,
+        "run-log": onRunLog,
+        runtimes: onRuntimes,
       },
     });
+    const reconciling = startReconciliation(qc);
     return () => {
       closed = true;
-      activityCoalescer.dispose();
-      if (timer !== undefined) clearTimeout(timer);
+      frames.dispose();
+      reconciling();
       if (stall !== undefined) clearTimeout(stall);
       stream.close();
     };
@@ -416,4 +413,197 @@ export function isVisible(): boolean {
   return (
     typeof document === "undefined" || document.visibilityState !== "hidden"
   );
+}
+
+/* ---------- what the stream's frames do to the page's reads ---------- */
+
+/** How long chain events wait to be batched into one round of invalidations. */
+export const EVENT_BATCH_MS = 300;
+
+/**
+ * The slow safety reconciliation: every this often, any read on screen that nothing has refreshed
+ * for that long is read again, so a change that sends no frame (or a frame the invalidation map does
+ * not cover) can never leave a screen stale for longer. Everything that changes in normal use sends
+ * a frame; this is the floor under it, not how the page stays current.
+ */
+export const RECONCILE_MS = 10 * 60_000;
+
+/** How often a view asks again on its own when the stream is not live (dropped, or not yet open). */
+export const FALLBACK_POLL_MS = 2_000;
+
+/**
+ * A view's own refetch interval: none while the stream is live (frames keep it current, and the
+ * reconciliation covers the rest), `ms` while it is not, so a page without its stream still moves.
+ * Read at each schedule, so a drop (which refreshes every view) switches every view to polling.
+ */
+export function liveFallback(ms: number): number | false {
+  return liveState.status === "live" ? false : ms;
+}
+
+/**
+ * Usage limits change on their own when a window resets (and a pause set to end at the reset ends
+ * then): while the stream is live they are read again just after the soonest reset or used-up time
+ * they name, instead of on a timer. False when they name none ahead.
+ */
+export function untilNextReset(data: unknown, now = Date.now()): number | false {
+  let soonest = Infinity;
+  const visit = (v: unknown, depth: number) => {
+    if (depth > 6 || v === null || typeof v !== "object") return;
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if ((k === "resets_at" || k === "until") && typeof x === "string") {
+        const t = Date.parse(x);
+        if (t > now && t < soonest) soonest = t;
+      } else visit(x, depth + 1);
+    }
+  };
+  visit(data, 0);
+  // A second past the reset, so the reading after it is the one taken; never sooner than that.
+  return soonest === Infinity ? false : Math.max(1000, soonest - now + 1000);
+}
+
+/**
+ * The refetch interval for usage limits and what is built on them: while the stream is live, only at
+ * the next reset they name (a runtimes frame brings every new reading, pause and unpause); else `ms`.
+ */
+export function usageInterval(ms: number): (q: { state: { data: unknown } }) => number | false {
+  return (q) => (liveState.status === "live" ? untilNextReset(q.state.data) : ms);
+}
+
+/** Refreshes reads on screen that nothing refreshed for RECONCILE_MS. Returns the stop function. */
+export function startReconciliation(qc: QueryClient, every = RECONCILE_MS): () => void {
+  const t = setInterval(() => {
+    const now = Date.now();
+    void qc.invalidateQueries({
+      predicate: (q) => q.getObserversCount() > 0 && now - q.state.dataUpdatedAt >= every,
+    });
+  }, every);
+  return () => clearInterval(t);
+}
+
+/** When the daemon last claimed, as the stream's heartbeat reports it (GET /runtimes reported_at between reads). */
+let daemonSeen: string | undefined;
+const daemonSeenListeners = new Set<() => void>();
+export function daemonSeenAt(): string | undefined {
+  return daemonSeen;
+}
+export function subscribeDaemonSeen(fn: () => void): () => void {
+  daemonSeenListeners.add(fn);
+  return () => void daemonSeenListeners.delete(fn);
+}
+function setDaemonSeen(at: string | undefined) {
+  if (!at || (daemonSeen !== undefined && Date.parse(at) <= Date.parse(daemonSeen))) return;
+  daemonSeen = at;
+  for (const fn of daemonSeenListeners) fn();
+}
+
+export interface LiveFrames {
+  /** A chain event (undefined when the frame could not be read: everything is refreshed). */
+  event: (ev: CrEvent | undefined) => void;
+  runActivity: (frame: unknown) => void;
+  runLog: (frame: unknown) => void;
+  runtimes: () => void;
+  heartbeat: (beat: unknown) => void;
+  loss: () => void;
+  dispose: () => void;
+}
+
+type HeartbeatRun = { runId: string; packageId: string; log: number; events: number };
+
+/**
+ * What each stream frame does to the page's reads. Used by useLiveEvents, and by the live-load
+ * harness (services/api/test/live-load) so it measures this very code.
+ * - chain events: the invalidation map, batched for EVENT_BATCH_MS;
+ * - run-activity and run-log: the carried events and lines are written into every held read of that
+ *   run (patch), once per display frame; a read that does not end where the frame begins is read again;
+ * - runtimes: the daemon's report changed, so its reads are refreshed;
+ * - heartbeat: the cursors of live runs are compared with what is held, and only reads that fell
+ *   behind are read again; the daemon's last claim time feeds the daemon notice.
+ */
+export function createLiveFrames(qc: QueryClient): LiveFrames {
+  const pendingKeys = new Map<string, readonly unknown[]>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flush = () => {
+    timer = undefined;
+    const batch = [...pendingKeys.values()];
+    pendingKeys.clear();
+    for (const queryKey of batch) void qc.invalidateQueries({ queryKey });
+  };
+  const queue = (keys: readonly (readonly unknown[])[]) => {
+    for (const k of keys) pendingKeys.set(JSON.stringify(k), k);
+    if (timer === undefined) timer = setTimeout(flush, EVENT_BATCH_MS);
+  };
+
+  /** Writes `patch` into every held read under `prefix`; a gap refreshes just that read. */
+  const apply = <T>(prefix: readonly unknown[], patch: (held: T | undefined) => Patched<T>) => {
+    for (const q of qc.getQueryCache().findAll({ queryKey: prefix })) {
+      if (q.state.status !== "success") continue;
+      const next = patch(q.state.data as T | undefined);
+      if (next === undefined) continue;
+      if (next === "gap") void qc.invalidateQueries({ queryKey: q.queryKey, exact: true });
+      else qc.setQueryData(q.queryKey, next);
+    }
+  };
+
+  type Frame = { kind: "activity"; f: RunActivityFrame } | { kind: "log"; f: RunLogFrame };
+  const coalescer = createEventCoalescer<Frame>({
+    onFlush: (frames) => {
+      for (const fr of frames) {
+        const { packageId, runId } = fr.f;
+        if (fr.kind === "log") {
+          apply<RunLogData>(["runlog", packageId, runId], (held) => patchRunLog(held, fr.f as RunLogFrame));
+        } else {
+          const f = fr.f as RunActivityFrame;
+          apply<{ seq: number; event: unknown }[]>(["run-events", packageId, runId], (held) => patchEventList(held, f));
+          apply<{ events: { seq: number; event: unknown }[] }>(["run-transcript", packageId, runId], (held) => patchTranscript(held, f));
+          apply<{ events: { seq: number; event: unknown }[]; failed: boolean }>(["card-run-events", packageId, runId], (held) => patchEventsRead(held, f));
+        }
+      }
+    },
+    onOverflow: () => void qc.invalidateQueries(),
+  });
+
+  const isRun = (f: unknown): f is { runId: string; packageId: string } =>
+    typeof (f as { runId?: unknown })?.runId === "string" && typeof (f as { packageId?: unknown })?.packageId === "string";
+
+  return {
+    event: (ev) => {
+      if (!ev) return queue(ALL_LIVE_QUERY_KEYS.map((k) => [k]));
+      // Drain any pending frame patches first, so a run's final state is never overwritten by an older one.
+      if (typeof ev.type === "string" && RUN_TERMINAL_EVENTS.has(ev.type)) coalescer.flushNow();
+      queue(scopedInvalidationKeys(ev));
+    },
+    runActivity: (f) => {
+      if (isRun(f) && typeof (f as RunActivityFrame).maxSeq === "number") coalescer.push({ kind: "activity", f: f as RunActivityFrame });
+    },
+    runLog: (f) => {
+      if (isRun(f) && typeof (f as RunLogFrame).from === "number" && typeof (f as RunLogFrame).total === "number") coalescer.push({ kind: "log", f: f as RunLogFrame });
+    },
+    runtimes: () => queue([["runtimes"], ["usage-limits"], ["subscriptions"], ["control-room-summary"]]),
+    heartbeat: (beat) => {
+      const b = beat as { daemon_seen_at?: unknown; runs?: unknown } | undefined;
+      if (typeof b?.daemon_seen_at === "string") setDaemonSeen(b.daemon_seen_at);
+      if (!Array.isArray(b?.runs)) return;
+      // Frames sent before this beat are applied first, so a cursor they already carry is not read again.
+      coalescer.flushNow();
+      for (const r of b.runs as HeartbeatRun[]) {
+        if (!isRun(r)) continue;
+        for (const q of qc.getQueryCache().findAll({ queryKey: ["runlog", r.packageId, r.runId] })) {
+          const total = (q.state.data as RunLogData | undefined)?.total;
+          if (q.state.status === "success" && (typeof total !== "number" || total < r.log)) void qc.invalidateQueries({ queryKey: q.queryKey, exact: true });
+        }
+        for (const prefix of ["run-events", "run-transcript", "card-run-events"]) {
+          for (const q of qc.getQueryCache().findAll({ queryKey: [prefix, r.packageId, r.runId] })) {
+            if (q.state.status !== "success") continue;
+            const last = lastSeqOf(q.state.data) ?? 0;
+            if (last < r.events) void qc.invalidateQueries({ queryKey: q.queryKey, exact: true });
+          }
+        }
+      }
+    },
+    loss: () => void qc.invalidateQueries(),
+    dispose: () => {
+      coalescer.dispose();
+      if (timer !== undefined) clearTimeout(timer);
+    },
+  };
 }

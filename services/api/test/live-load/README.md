@@ -38,10 +38,11 @@ passing test). A run takes about two and a half minutes.
 The server is the real API on a real socket over its own test Postgres. The browser side uses the
 real code where it runs without a DOM: TanStack Query's `QueryClient` and `QueryObserver` (from
 apps/web's own dependency, with `main.tsx`'s defaults), the real `api` client, the real
-`scopedInvalidationKeys`, `createEventCoalescer` and `planStep`. Each query a mounted component
+`createLiveFrames` (the stream frame handling `useLiveEvents` uses: invalidation map, coalesced
+frame patches, heartbeat catch-up), `liveFallback`, `startReconciliation` and `planStep`. Each query a mounted component
 declares is an observer with the component's own key and `refetchInterval`, with its file:line in a
-comment. The stream handler mirrors `useLiveEvents` (300 ms batch for chain events, coalesced
-`run-activity` invalidations). Rendering React was not worth it: the cost and delay come from the
+comment. Frames go to the app's own `createLiveFrames`; the stream is marked live when it opens, as the
+hook's open handler does. Rendering React was not worth it: the cost and delay come from the
 query layer and the server, not from rendering.
 
 ## Limits
@@ -50,8 +51,8 @@ query layer and the server, not from rendering.
   drift: the report prints the count of `refetchInterval` sites in apps/web/src and flags a change
   from the count it was written for. Pages other than the board (Today, Office, Control Room, case
   page, terminals list) are not mounted.
-- The stream handler is a mirror of `useLiveEvents`, not the hook itself: no stall timer, no
-  recovery, no multi-tab leader election (one tab only). Without `requestAnimationFrame` the
+- The stream is driven by `createLiveFrames`, not the hook itself: no stall timer, no recovery,
+  no multi-tab leader election (one tab only). Without `requestAnimationFrame` the
   coalescer flushes on its 50 ms timer, where a visible browser tab flushes on the next frame.
 - Node's fetch has no HTTP cache; the run-log ETag path still works (the client keeps its own tags).
   `github-repos` is not mounted because it calls GitHub.

@@ -38,9 +38,9 @@ async function legacyTables(db: Db): Promise<string[]> {
 
 /**
  * Columns later migrations add to legacy tables. They are not legacy history: reversing their
- * migration drops them, so the comparison leaves them out (018 adds the passkey a session names).
+ * migration drops them, so the comparison leaves them out (018 adds the passkey a session names, 032 a run's log line count).
  */
-const ADDED_COLUMNS: Record<string, string[]> = { sessions: ["credential_id"] };
+const ADDED_COLUMNS: Record<string, string[]> = { sessions: ["credential_id"], runs: ["log_total"] };
 
 /** Every row of every legacy table, byte for byte, plus the event log. */
 async function snapshot(db: Db, tables: string[]) {

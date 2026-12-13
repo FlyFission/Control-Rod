@@ -3234,10 +3234,12 @@ export interface components {
          *     shutdown: the daemon stopped it while restarting; timeout: it ran past its time limit; lost: the
          *     control plane no longer held it; out-of-contact: the daemon lost contact for a whole lease and
          *     stopped it; stopped: the owner stopped it; breaker: the runaway breaker tripped; unfinished-turn:
-         *     the runtime reported a failed result and did not exit; exited: the agent exited with an error status.
+         *     the runtime reported a failed result and did not exit; exited: the agent exited with an error status;
+         *     env-baseline: the project's tests did not pass on the unchanged base commit in this machine's sandbox
+         *     (or could not run there), so the author never started (change record baseline-first-gate).
          * @enum {string}
          */
-        "ControlRod.Records.FailureKind": "shutdown" | "timeout" | "lost" | "out-of-contact" | "stopped" | "breaker" | "unfinished-turn" | "exited";
+        "ControlRod.Records.FailureKind": "shutdown" | "timeout" | "lost" | "out-of-contact" | "stopped" | "breaker" | "unfinished-turn" | "exited" | "env-baseline";
         "ControlRod.Records.Finding": {
             id: string;
             /** @enum {string} */
@@ -3915,6 +3917,15 @@ export interface components {
         };
         /** @description A stable identifier: a lowercase type prefix, an underscore, then up to 64 letters, digits or hyphens. */
         "ControlRod.Records.TenancyId": string;
+        /** @description The project's tests on the unchanged base commit, as the daemon ran them (or read them from its cache). */
+        "ControlRod.Records.TestBaseline": {
+            /** @enum {string} */
+            outcome: "passed" | "failed" | "not-run";
+            /** @description The base commit the tests ran on. */
+            commit: string;
+            /** @description True when the result came from an earlier run on the same base and environment. */
+            cached: boolean;
+        };
         /**
          * @description The project's tests, run by the daemon after an author run in a checkout (change record
          *     machine-gate). The command is chosen from the checkout's files, never by a model, and runs as an
@@ -3941,6 +3952,12 @@ export interface components {
             output_digest?: components["schemas"]["ControlRod.Records.Digest"];
             /** @description The last part of the output, for the card: at most 4 KB of it. */
             output_tail?: string;
+            /**
+             * @description The same command on the unchanged base commit, in the same sandbox, before the author started
+             *     (change record baseline-first-gate). Absent when no base result was available. A failed run
+             *     whose baseline also failed is a failure that was there before this change.
+             */
+            baseline?: components["schemas"]["ControlRod.Records.TestBaseline"];
         };
         "ControlRod.Records.ToolRef": {
             name: string;

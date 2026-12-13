@@ -117,7 +117,9 @@ enum RunRole {
  * shutdown: the daemon stopped it while restarting; timeout: it ran past its time limit; lost: the
  * control plane no longer held it; out-of-contact: the daemon lost contact for a whole lease and
  * stopped it; stopped: the owner stopped it; breaker: the runaway breaker tripped; unfinished-turn:
- * the runtime reported a failed result and did not exit; exited: the agent exited with an error status.
+ * the runtime reported a failed result and did not exit; exited: the agent exited with an error status;
+ * env-baseline: the project's tests did not pass on the unchanged base commit in this machine's sandbox
+ * (or could not run there), so the author never started (change record baseline-first-gate).
  */
 enum FailureKind {
   shutdown: "shutdown",
@@ -128,6 +130,7 @@ enum FailureKind {
   breaker: "breaker",
   `unfinished-turn`: "unfinished-turn",
   exited: "exited",
+  `env-baseline`: "env-baseline",
 }
 
 enum RunStatus {
@@ -175,6 +178,26 @@ model TestRun {
   /** The last part of the output, for the card: at most 4 KB of it. */
   @maxLength(4200)
   output_tail?: string;
+
+  /**
+   * The same command on the unchanged base commit, in the same sandbox, before the author started
+   * (change record baseline-first-gate). Absent when no base result was available. A failed run
+   * whose baseline also failed is a failure that was there before this change.
+   */
+  baseline?: TestBaseline;
+}
+
+/** The project's tests on the unchanged base commit, as the daemon ran them (or read them from its cache). */
+@extension("unevaluatedProperties", false)
+model TestBaseline {
+  outcome: "passed" | "failed" | "not-run";
+
+  /** The base commit the tests ran on. */
+  @pattern("^[0-9a-f]{40}([0-9a-f]{24})?$")
+  commit: string;
+
+  /** True when the result came from an earlier run on the same base and environment. */
+  cached: boolean;
 }
 
 /** One version of a sandbox policy, as a run cites it. */

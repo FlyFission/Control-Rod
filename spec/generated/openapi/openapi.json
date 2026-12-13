@@ -14812,9 +14812,10 @@
           "stopped",
           "breaker",
           "unfinished-turn",
-          "exited"
+          "exited",
+          "env-baseline"
         ],
-        "description": "Why a run failed, as the daemon placed it from its own error values, never from agent output.\nshutdown: the daemon stopped it while restarting; timeout: it ran past its time limit; lost: the\ncontrol plane no longer held it; out-of-contact: the daemon lost contact for a whole lease and\nstopped it; stopped: the owner stopped it; breaker: the runaway breaker tripped; unfinished-turn:\nthe runtime reported a failed result and did not exit; exited: the agent exited with an error status."
+        "description": "Why a run failed, as the daemon placed it from its own error values, never from agent output.\nshutdown: the daemon stopped it while restarting; timeout: it ran past its time limit; lost: the\ncontrol plane no longer held it; out-of-contact: the daemon lost contact for a whole lease and\nstopped it; stopped: the owner stopped it; breaker: the runaway breaker tripped; unfinished-turn:\nthe runtime reported a failed result and did not exit; exited: the agent exited with an error status;\nenv-baseline: the project's tests did not pass on the unchanged base commit in this machine's sandbox\n(or could not run there), so the author never started (change record baseline-first-gate)."
       },
       "ControlRod.Records.Finding": {
         "type": "object",
@@ -16583,6 +16584,34 @@
         "pattern": "^[a-z][a-z0-9]*_[A-Za-z0-9-]{1,64}$",
         "description": "A stable identifier: a lowercase type prefix, an underscore, then up to 64 letters, digits or hyphens."
       },
+      "ControlRod.Records.TestBaseline": {
+        "type": "object",
+        "required": [
+          "outcome",
+          "commit",
+          "cached"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "failed",
+              "not-run"
+            ]
+          },
+          "commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+            "description": "The base commit the tests ran on."
+          },
+          "cached": {
+            "type": "boolean",
+            "description": "True when the result came from an earlier run on the same base and environment."
+          }
+        },
+        "description": "The project's tests on the unchanged base commit, as the daemon ran them (or read them from its cache)."
+      },
       "ControlRod.Records.TestRun": {
         "type": "object",
         "required": [
@@ -16633,6 +16662,10 @@
             "type": "string",
             "maxLength": 4200,
             "description": "The last part of the output, for the card: at most 4 KB of it."
+          },
+          "baseline": {
+            "$ref": "#/components/schemas/ControlRod.Records.TestBaseline",
+            "description": "The same command on the unchanged base commit, in the same sandbox, before the author started\n(change record baseline-first-gate). Absent when no base result was available. A failed run\nwhose baseline also failed is a failure that was there before this change."
           }
         },
         "description": "The project's tests, run by the daemon after an author run in a checkout (change record\nmachine-gate). The command is chosen from the checkout's files, never by a model, and runs as an\nargv (no shell) in the author's command sandbox with no network. passed: it exited 0. failed: it\nexited with another status. not-run: it could not be run, and reason says why."

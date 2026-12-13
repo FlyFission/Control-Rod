@@ -48,6 +48,8 @@ type TestRun struct {
 	DurationMS   *int64   `json:"duration_ms,omitempty"`
 	OutputDigest *Digest  `json:"output_digest,omitempty"`
 	OutputTail   string   `json:"output_tail,omitempty"`
+	// Baseline is the same command on the unchanged base, run before the author (tests_baseline.go).
+	Baseline *TestBaseline `json:"baseline,omitempty"`
 }
 
 // Summary is the record in one plain line, for the run log and the card.
@@ -199,19 +201,11 @@ func RunTests(ctx context.Context, dir string, fence TestFence, fenceErr error, 
 		return notRun("the run used up its time limit, so no time was left to run them.", &tc)
 	}
 	// The sandbox must start before a failure can be the tests' own.
-	if probe, perr := lookIn("true", setupPath(os.Getenv("PATH"), dir)); perr == nil {
-		cmd, cerr := fence.Command([]string{probe}, dir)
-		if cerr == nil {
-			pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			_, cerr = runFenced(pctx, cmd, nil)
-			cancel()
+	if cerr := probeFence(ctx, fence, dir); cerr != nil {
+		if ctx.Err() != nil {
+			return notRun("the run was stopped before the tests started.", &tc)
 		}
-		if cerr != nil {
-			if ctx.Err() != nil {
-				return notRun("the run was stopped before the tests started.", &tc)
-			}
-			return notRun(fmt.Sprintf("the sandbox refused to start (%v).", cerr), &tc)
-		}
+		return notRun(fmt.Sprintf("the sandbox refused to start (%v).", cerr), &tc)
 	}
 	cmd, err := fence.Command(append([]string{bin}, tc.Args...), dir)
 	if err != nil {
@@ -242,6 +236,23 @@ func RunTests(ctx context.Context, dir string, fence TestFence, fenceErr error, 
 		res.Outcome, res.Reason = TestsNotRun, clipReason(fmt.Sprintf("the command could not be run (%v).", err))
 	}
 	return res
+}
+
+// probeFence starts `true` in the fence, so a sandbox that cannot start is told apart from tests that
+// fail. nil when it started, or when there is no `true` to start.
+func probeFence(ctx context.Context, fence TestFence, dir string) error {
+	probe, err := lookIn("true", setupPath(os.Getenv("PATH"), dir))
+	if err != nil {
+		return nil
+	}
+	cmd, err := fence.Command([]string{probe}, dir)
+	if err != nil {
+		return err
+	}
+	pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	_, err = runFenced(pctx, cmd, nil)
+	return err
 }
 
 // lookIn finds name in the folders of pathList, as exec.LookPath does with PATH.

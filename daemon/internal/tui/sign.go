@@ -1,0 +1,260 @@
+package tui
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Deciding from the room (plan step 14). The room signs a decision the way `controlrod sign`
+// does: with the person's FIDO2 security key through `ssh-keygen -Y sign`, whose PIN prompt and
+// "touch your key" run inside the room's frame. The server checks that signature in full, as it
+// checks a passkey, and takes no decision from the command line's token without one.
+
+// skTypes are the hardware security key types; a plain SSH key never signs a decision.
+var skTypes = []string{"sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"}
+
+// SecurityKey is the public key the room signs with, and the credential id the app knows it by.
+type SecurityKey struct {
+	Pub          string // path of the .pub file
+	Private      string // the key handle file ssh-keygen signs with
+	CredentialID string // "ssh:SHA256:…"
+}
+
+// FindSecurityKey finds the key the person added with `controlrod key add`: the one remembered in
+// CONTROLROD_HOME/signing-key, else the only security key in ~/.ssh. The error says what to do.
+func FindSecurityKey(home, sshDir string) (SecurityKey, error) {
+	var pub string
+	if b, err := os.ReadFile(filepath.Join(home, "signing-key")); err == nil && strings.TrimSpace(string(b)) != "" {
+		pub = strings.TrimSpace(string(b))
+		if !strings.HasSuffix(pub, ".pub") {
+			pub += ".pub"
+		}
+	} else {
+		var found []string
+		for _, n := range []string{"id_ed25519_sk", "id_ecdsa_sk"} {
+			if p := filepath.Join(sshDir, n+".pub"); fileExists(p) {
+				found = append(found, p)
+			}
+		}
+		switch len(found) {
+		case 0:
+			return SecurityKey{}, errors.New("no security key here: add one in a terminal with controlrod key add, or decide in the app")
+		case 1:
+			pub = found[0]
+		default:
+			return SecurityKey{}, errors.New("more than one security key here: pick one with controlrod key add <key>, or decide in the app")
+		}
+	}
+	line, err := os.ReadFile(pub)
+	if err != nil {
+		return SecurityKey{}, fmt.Errorf("no public key at %s: run controlrod key add again, or decide in the app", pub)
+	}
+	id, err := credentialIDOf(string(line))
+	if err != nil {
+		return SecurityKey{}, fmt.Errorf("%s is not a security key: add one with controlrod key add, or decide in the app", pub)
+	}
+	return SecurityKey{Pub: pub, Private: strings.TrimSuffix(pub, ".pub"), CredentialID: id}, nil
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+// credentialIDOf is the app's id for a security key's public key line (services/api sshsig.ts
+// fingerprintOf): "ssh:SHA256:" and the unpadded base64 of the key blob's SHA-256.
+func credentialIDOf(line string) (string, error) {
+	f := strings.Fields(strings.TrimSpace(line))
+	if len(f) < 2 || !containsString(skTypes, f[0]) {
+		return "", errors.New("not a security key")
+	}
+	blob, err := base64.StdEncoding.DecodeString(f[1])
+	if err != nil || len(blob) == 0 {
+		return "", errors.New("not a security key")
+	}
+	sum := sha256.Sum256(blob)
+	return "ssh:SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]), nil
+}
+
+func containsString(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// DecisionPrompt is what the room signs: the app's challenge for one decision on one revision.
+type DecisionPrompt struct {
+	PackageID string
+	Title     string
+	Kind      string // "release", "accept" or "return"
+	Revision  int
+	Challenge string
+	Namespace string
+}
+
+// AskToDecide asks the app for a decision's challenge, issued to the person, for this revision.
+func AskToDecide(ctx context.Context, apiURL, token, packageID, title, kind string, revision int) (DecisionPrompt, error) {
+	var out struct {
+		Options struct {
+			Challenge string `json:"challenge"`
+		} `json:"options"`
+		Namespace string `json:"namespace"`
+	}
+	if err := postJSON(ctx, apiURL, token, "/packages/"+url.PathEscape(packageID)+"/decisions/options",
+		map[string]any{"kind": kind, "package_revision": revision}, http.StatusOK, &out); err != nil {
+		return DecisionPrompt{}, err
+	}
+	if out.Options.Challenge == "" || out.Namespace == "" {
+		return DecisionPrompt{}, errors.New("the app sent no challenge to sign")
+	}
+	return DecisionPrompt{PackageID: packageID, Title: title, Kind: kind, Revision: revision, Challenge: out.Options.Challenge, Namespace: out.Namespace}, nil
+}
+
+// SendDecision hands the app the decision with the security key's signature over its challenge.
+func SendDecision(ctx context.Context, apiURL, token string, p DecisionPrompt, key SecurityKey, armored string) error {
+	client, _ := json.Marshal(map[string]string{"type": "controlrod.sshsig", "challenge": p.Challenge})
+	assertion := map[string]any{
+		"id": key.CredentialID, "rawId": key.CredentialID, "type": "controlrod-sshsig", "clientExtensionResults": map[string]any{},
+		"response": map[string]string{
+			"authenticatorData": "",
+			"clientDataJSON":    base64.RawURLEncoding.EncodeToString(client),
+			"signature":         base64.RawURLEncoding.EncodeToString([]byte(armored)),
+		},
+	}
+	return postJSON(ctx, apiURL, token, "/packages/"+url.PathEscape(p.PackageID)+"/decisions",
+		map[string]any{"kind": p.Kind, "package_revision": p.Revision, "assertion": assertion}, http.StatusCreated, nil)
+}
+
+// SigningArgs is the ssh-keygen command that signs the challenge file; it writes file+".sig".
+func SigningArgs(key SecurityKey, namespace, file string) []string {
+	return []string{"ssh-keygen", "-Y", "sign", "-n", namespace, "-f", key.Private, file}
+}
+
+// DecisionWords says a decision for the room: "accept", "release", "return".
+func DecisionWords(kind string) string {
+	switch kind {
+	case "release":
+		return "release"
+	case "return":
+		return "return"
+	}
+	return "accept"
+}
+
+func postJSON(ctx context.Context, apiURL, token, path string, body any, want int, into any) error {
+	base := strings.TrimRight(strings.TrimSpace(apiURL), "/")
+	if base == "" || token == "" {
+		return errors.New("the room is not signed in to Control Rod")
+	}
+	raw, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := (&http.Client{Timeout: DefaultClientTimeout}).Do(req)
+	if err != nil {
+		return err
+	}
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = resp.Body.Close()
+	if resp.StatusCode != want {
+		var refusal struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(data, &refusal)
+		if m := strings.TrimSpace(refusal.Message); m != "" {
+			return errors.New(m)
+		}
+		return fmt.Errorf("the app answered %d", resp.StatusCode)
+	}
+	if into != nil {
+		return json.Unmarshal(data, into)
+	}
+	return nil
+}
+
+// pendingSign is a decision being signed in the frame; signResult is the app's answer to it.
+type pendingSign struct {
+	prompt DecisionPrompt
+	key    SecurityKey
+	file   string
+	apiURL string
+}
+
+type signResult struct {
+	prompt DecisionPrompt
+	err    error
+}
+
+// writeChallenge puts the challenge in a private file for ssh-keygen to sign (no newline: the
+// app checks the signature over the challenge's exact text).
+func writeChallenge(challenge string) (string, error) {
+	f, err := os.CreateTemp("", "controlrod-decision-*")
+	if err != nil {
+		return "", err
+	}
+	_, werr := f.WriteString(challenge)
+	cerr := f.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(f.Name())
+		return "", errors.Join(werr, cerr)
+	}
+	return f.Name(), nil
+}
+
+func removeChallenge(file string) {
+	_ = os.Remove(file)
+	_ = os.Remove(file + ".sig")
+}
+
+// readSignature is the armored signature ssh-keygen wrote beside the challenge, if it signed.
+func readSignature(file string) (string, bool) {
+	b, err := os.ReadFile(file + ".sig")
+	if err != nil || !strings.Contains(string(b), "BEGIN SSH SIGNATURE") {
+		return "", false
+	}
+	return string(b), true
+}
+
+// controlRodHome is CONTROLROD_HOME, or ~/.controlrod.
+func controlRodHome() string {
+	if home := os.Getenv("CONTROLROD_HOME"); home != "" {
+		return home
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".controlrod")
+	}
+	return ""
+}
+
+func sshDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".ssh")
+}
+
+// pastTense says a decision done: "accepted", "released", "returned".
+func pastTense(kind string) string {
+	switch kind {
+	case "release":
+		return "released"
+	case "return":
+		return "returned"
+	}
+	return "accepted"
+}

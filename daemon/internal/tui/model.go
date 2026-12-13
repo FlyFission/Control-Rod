@@ -142,6 +142,11 @@ type FleetItem struct {
 	NeedsYou        bool
 	Summary         string
 	CRGOControls    []string
+	// GateStage is the nearest gate ("release", "accept", "in-work"...), and Revision the
+	// package revision a decision binds; RevisionKnown is false when no reading gave it.
+	GateStage     string
+	Revision      int
+	RevisionKnown bool
 }
 
 // IsHealthyWorking reports whether the item is quiet, nominal running work eligible
@@ -345,6 +350,8 @@ const (
 	// ActionCardShell opens the selected card's own shell (the one the app's card drawer shows)
 	// inside the room's frame; PackageID names the card, PromptText its title.
 	ActionCardShell
+	// ActionSignDecision signs the picked work's decision with the person's security key, in the frame.
+	ActionSignDecision
 )
 
 // Action is returned by Update when a key triggers an external side-effect.
@@ -355,6 +362,9 @@ type Action struct {
 	RepoPath   string
 	PromptText string
 	Reason     string
+	// ActionSignDecision: the decision ("release", "accept", "return") and the revision it binds.
+	Decision string
+	Revision int
 }
 
 // AppState holds the complete, deterministic UI state for the Control Room TUI.
@@ -1121,16 +1131,11 @@ func updateDecisionLevel(state AppState, key KeyEvent) (AppState, Action) {
 		state.L3Scroll = min(state.L3Scroll+10, l3MaxScroll(state, item))
 	case state.L3Pane != "" && key.Kind == KeyPageUp:
 		state.L3Scroll = max(0, min(state.L3Scroll, l3MaxScroll(state, item))-10)
-	case key.Kind == KeyRune && key.Rune == 'a':
-		if ok {
-			state.StatusToast = "Opening " + item.ID + " in the app to accept it there" + versionNote(item)
-			return state, Action{Kind: ActionDecisionApprove, PackageID: item.ID}
+	case key.Kind == KeyRune && (key.Rune == 'a' || key.Rune == 'r'):
+		if !ok {
+			break
 		}
-	case key.Kind == KeyRune && key.Rune == 'r':
-		if ok {
-			state.StatusToast = "Opening " + item.ID + " in the app to return it there" + versionNote(item)
-			return state, Action{Kind: ActionDecisionReturn, PackageID: item.ID}
-		}
+		return decideKey(state, item, key.Rune == 'r')
 	}
 	return state, Action{Kind: ActionNone}
 }
@@ -1382,4 +1387,39 @@ func cardTitle(item FleetItem) string {
 		return TruncatePlain(t, 40)
 	}
 	return item.ID
+}
+
+// decideKey is a (the gate's decision: release or accept) and r (return) on the decision card.
+// With the gate and revision known, the room signs it with the person's security key; otherwise
+// it opens the card in the app, as before.
+func decideKey(state AppState, item FleetItem, back bool) (AppState, Action) {
+	if state.Review.Condition != "" {
+		state.StatusToast = "Deciding is held: " + map[string]string{
+			"changed": "press u to reload the review first", "gone": "this work left the list", "not live": "press u to reload the review first",
+		}[state.Review.Condition]
+		return state, Action{Kind: ActionNone}
+	}
+	// Without the gate and revision readings, the app decides, as before.
+	if item.GateStage == "" || !item.RevisionKnown {
+		if back {
+			state.StatusToast = "Opening " + item.ID + " in the app to return it there" + versionNote(item)
+			return state, Action{Kind: ActionDecisionReturn, PackageID: item.ID}
+		}
+		state.StatusToast = "Opening " + item.ID + " in the app to accept it there" + versionNote(item)
+		return state, Action{Kind: ActionDecisionApprove, PackageID: item.ID}
+	}
+	kind := ""
+	switch {
+	case back && item.GateStage == "accept":
+		kind = "return"
+	case back:
+		state.StatusToast = "Only finished work goes back with r; this is at its " + fallbackText(item.GateStage, "—") + " gate"
+		return state, Action{Kind: ActionNone}
+	case item.GateStage == "release" || item.GateStage == "accept":
+		kind = item.GateStage
+	default:
+		state.StatusToast = "Nothing to sign on this work yet: it is " + fallbackText(item.GateStage, "in work")
+		return state, Action{Kind: ActionNone}
+	}
+	return state, Action{Kind: ActionSignDecision, PackageID: item.ID, PromptText: cardTitle(item), Decision: kind, Revision: item.Revision}
 }

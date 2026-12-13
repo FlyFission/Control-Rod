@@ -40,7 +40,7 @@ beforeAll(async () => {
   process.env.CONTROLROD_PASSKEYS = "on";
   h = await startHarness();
   ben = await signIn(h.app, benKey);
-  for (const id of ["WP-T1", "WP-T2", "WP-T3"])
+  for (const id of ["WP-T1", "WP-T2", "WP-T3", "WP-T4"])
     await h.admin.query("insert into packages (id, revision, status, body) values ($1, 0, 'draft', $2)", [id, { ...example, id, revision: 0, status: "draft", title: `Terminal ${id}` }]);
 }, 120_000);
 afterAll(async () => {
@@ -149,6 +149,27 @@ describe("signing a step from the terminal", () => {
     expect(direct.cookies.find((c) => c.name === "cr_session")).toBeUndefined();
     const options = await releasePrompt("WP-T3");
     expect((await post(browser(), "/auth/cli/sign", { challenge: options.challenge, signature: key.sign(options.challenge) })).statusCode).toBe(401);
+  });
+});
+
+describe("deciding from the terminal room (plan step 14)", () => {
+  it("decides only with the security key: the token alone, or a passkey answer, decides nothing", async () => {
+    const bare = await post(cli, "/packages/WP-T4/decisions", { kind: "release", package_revision: 0 });
+    expect(bare.statusCode).toBe(403);
+    expect(bare.json().code).toBe("terminal-needs-key");
+    const notKey = await post(cli, "/packages/WP-T4/decisions", { kind: "release", package_revision: 0, assertion: { id: "a-passkey" } });
+    expect(notKey.json().code).toBe("terminal-needs-key");
+
+    const o = await post(cli, "/packages/WP-T4/decisions/options", { kind: "release", package_revision: 0 });
+    expect(o.statusCode, o.body).toBe(200);
+    const { options, namespace } = o.json() as { options: { challenge: string }; namespace: string };
+    expect(namespace).toBe("controlrod-decision-v1");
+    const id = (await get(cli, "/auth/cli/ssh-keys")).json().keys[0].credential_id as string;
+    const assertion = sshAssertion(id, options.challenge, key.sign(options.challenge, { counter: 500 }));
+    const d = await post(cli, "/packages/WP-T4/decisions", { kind: "release", package_revision: 0, assertion });
+    expect(d.statusCode, d.body).toBe(201);
+    // Once.
+    expect((await post(cli, "/packages/WP-T4/decisions", { kind: "release", package_revision: 0, assertion })).statusCode).toBe(403);
   });
 });
 

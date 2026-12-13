@@ -329,6 +329,9 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 				NeedsYou:        needsYou,
 				Summary:         fallbackText(f.Title, f.Cause),
 				CRGOControls:    pkg.CRGOControls,
+				GateStage:       f.GateStage,
+				Revision:        derefInt(pkg.Revision),
+				RevisionKnown:   pkg.Revision != nil,
 			})
 		}
 
@@ -1230,6 +1233,7 @@ type apiPackage struct {
 	OverlayFindings []OverlayFinding `json:"overlay_findings"`
 	DiffPreview     []string         `json:"diff_preview"`
 	RevisionDigest  string           `json:"revision_digest"`
+	Revision        *int             `json:"revision"`
 	EvidenceDigest  string           `json:"evidence_digest"`
 	AIBOMDigest     string           `json:"aibom_digest"`
 	NeedsYou        bool             `json:"needs_you"`
@@ -1333,4 +1337,11 @@ type apiGovernanceMatrixResponse struct {
 		Controls            []apiGovernanceControlWire `json:"controls"`
 	} `json:"families"`
 	Controls []apiGovernanceControlWire `json:"controls"`
+}
+
+func derefInt(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
 }

@@ -651,6 +651,10 @@ export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /terminals",
   "POST /packages/:id/terminal",
   "GET /terminals/:id/room-socket",
+  // Deciding from the terminal room (plan step 14): always signed with a security key added from the
+  // terminal, never a press (app.ts refuses this token's decision without one).
+  "POST /packages/:id/decisions/options",
+  "POST /packages/:id/decisions",
   "POST /auth/cli/sign-in-link",
   "POST /auth/cli/passkey-code",
   "POST /auth/cli/ssh-keys/options",

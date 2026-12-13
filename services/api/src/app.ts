@@ -37,7 +37,9 @@ import {
   refreshSessionCookie,
   signatureMismatch,
   startSession,
+  isSshCredential,
 } from "./auth.js";
+import { SSHSIG_NAMESPACE } from "./sshsig.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
 import { CardTerminals, cardFolder, repoKey, repoShellFolder, requireGitLink, requireNoHiddenAgentConfig, shellEnv, terminalSize, worktreeGitDir } from "./card-terminals.js";
@@ -881,13 +883,21 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       decisionChallenge(s.digest, String(kind), Number(revision), nonce),
       issuedTo,
     );
-    return { subject_digest: { algorithm: "sha256", value: s.digest }, options };
+    // The terminal room signs only with a security key added from the terminal (plan step 14).
+    if (isCli(auth, req) && !options.controlrod.terminal_key)
+      throw new Refusal(409, "no-terminal-key", "Add your security key first, in a terminal: controlrod key add. Or decide in the app.");
+    return { subject_digest: { algorithm: "sha256", value: s.digest }, options, namespace: SSHSIG_NAMESPACE };
   });
   app.post<{ Params: { id: string }; Body: DecisionBody }>("/packages/:id/decisions", async (req, reply) => {
     const user = await packageUser(req, req.params.id);
     const body = req.body ?? ({} as DecisionBody);
     let signed: { subject_digest: string; assertion: Record<string, unknown>; nonce?: string } | null = null;
     const assertionSent = body !== null && typeof body === "object" && "assertion" in body;
+    // From the terminal room a decision is always signed with the person's security key, whatever the
+    // signing policy allows: the command line's token alone (which a program on this computer could
+    // read) never decides anything.
+    if (isCli(auth, req) && !(assertionSent && isSshCredential((body.assertion as { id?: unknown } | undefined)?.id)))
+      throw new Refusal(403, "terminal-needs-key", "From the terminal, a decision is signed with your security key.");
     // A passkey that came and did not verify is refused with its reason, never taken as a press.
     if (assertionSent) {
       if (!body.assertion) throw passkeyRefused("bad-signature");

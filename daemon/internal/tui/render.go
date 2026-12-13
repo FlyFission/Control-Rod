@@ -1001,9 +1001,9 @@ func renderL3Rest(state AppState, item FleetItem, lines []string, w int) string 
 	}
 
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
-	keys := []string{"a accept in the app", "r return in the app", "d the change", "e evidence", "t record", "u reload", "Esc back"}
+	keys := append(decideKeys(item), "d the change", "e evidence", "t record", "u reload", "Esc back")
 	if state.L3Pane != "" {
-		keys = append([]string{"↑↓ scroll", "Esc close " + state.L3Pane}, keys[:5]...)
+		keys = append([]string{"↑↓ scroll", "Esc close " + state.L3Pane}, keys[:len(keys)-2]...)
 	}
 	lines = append(lines, frameRow("│", p.Linework, " "+p.Muted(fitKeys(keys, inner-2, "? more")), inner))
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
@@ -1309,7 +1309,7 @@ func decisionTrace(item FleetItem, p Palette) []string {
 		p.Slate("Evidence: " + fallbackText(item.EvidenceDigest, "not recorded")),
 		p.Slate("Bill of materials: " + fallbackText(item.AIBOMDigest, "not recorded")),
 		p.Slate("Record kept: " + fallbackText(item.PrivacyMode, "not reported")),
-		p.Muted("a and r open the card in the app as it is then: check it shows this version."),
+		p.Muted(decideBinds(item)),
 	}
 }
 
@@ -2014,8 +2014,8 @@ func helpKeys(state AppState) [][2]string {
 	}
 	if state.Level == Level3Decision {
 		return [][2]string{
-			{"a", "accept: opens this card in the app, where you sign"},
-			{"r", "return: opens it in the app to send it back with a note"},
+			decideHelp(state, false),
+			decideHelp(state, true),
 			{"d e t", "the whole change, the evidence, the record it is bound to"},
 			{"Tab", "next of those"},
 			{"↑↓ PgUp PgDn", "scroll the open one"},
@@ -2127,4 +2127,46 @@ func renderL1Focus(state AppState, w int) []string {
 	}
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
 	return lines
+}
+
+// signsHere is true when the room can sign the decision itself: the gate and revision are known.
+func signsHere(item FleetItem) bool {
+	return item.RevisionKnown && (item.GateStage == "release" || item.GateStage == "accept")
+}
+
+// decideKeys are the decision card's a and r, as they work for this item.
+func decideKeys(item FleetItem) []string {
+	switch {
+	case !signsHere(item):
+		return []string{"a accept in the app", "r return in the app"}
+	case item.GateStage == "release":
+		return []string{"a release · your key"}
+	}
+	return []string{"a accept · your key", "r return · your key"}
+}
+
+// decideBinds says what a signature here binds.
+func decideBinds(item FleetItem) string {
+	if !signsHere(item) {
+		return "a and r open the card in the app as it is then: check it shows this version."
+	}
+	return fmt.Sprintf("a and r sign revision %d with your security key; the app refuses it if the work changed.", item.Revision)
+}
+
+func decideHelp(state AppState, back bool) [2]string {
+	item, ok := state.Review.Item, state.Review.Pinned()
+	if !ok {
+		item, _ = state.SelectedFleetItem()
+	}
+	switch {
+	case !signsHere(item) && back:
+		return [2]string{"r", "return: opens it in the app to send it back with a note"}
+	case !signsHere(item):
+		return [2]string{"a", "accept: opens this card in the app, where you sign"}
+	case back && item.GateStage == "accept":
+		return [2]string{"r", "return: sign sending it back, with your security key (touch and PIN)"}
+	case back:
+		return [2]string{"r", "return is for finished work; this is at its release gate"}
+	}
+	return [2]string{"a", DecisionWords(item.GateStage) + ": sign it with your security key (touch and PIN), here in the frame"}
 }

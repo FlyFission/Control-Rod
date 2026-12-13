@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -304,6 +305,10 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		export *AuditExport
 	}
 	auditCh := make(chan auditDone, 2)
+	// A decision being signed in the frame (plan step 14), and the app's answer once it is sent.
+	var signing *pendingSign
+	signSending := false // a signature is on its way to the app: one at a time
+	signedCh := make(chan signResult, 1)
 	verifyRecord, exportAudit := cfg.VerifyRecord, cfg.ExportAudit
 	if verifyRecord == nil {
 		verifyRecord = func() AuditCheck { return VerifyLocalRecord(nowFn()) }
@@ -362,6 +367,10 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				leaveMode()
 			}
 			session.End()
+		}
+		// A signing left open when the room ends leaves no challenge or signature behind.
+		if signing != nil {
+			removeChallenge(signing.file)
 		}
 	}()
 	drawFramed := func() error {
@@ -449,6 +458,55 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 					break
 				}
 				session = s
+				typed := append(append([]byte(nil), unread...), dec.Held()...)
+				unread, handedOff = nil, true
+				enterFramed(typed)
+			}
+		case ActionSignDecision:
+			words := DecisionWords(act.Decision)
+			switch {
+			case !inTTY || !outTTY:
+				state.StatusToast = "Signing needs a terminal"
+			case cfg.Demo:
+				state.StatusToast = "The demo signs nothing"
+			case session != nil:
+				state.StatusToast = "Your " + session.Label() + " is still open: Ctrl+] goes back to it, and exit ends it"
+			case signSending:
+				state.StatusToast = "Your last signature is still being sent: wait for its answer"
+			default:
+				key, err := FindSecurityKey(controlRodHome(), sshDir())
+				if err != nil {
+					state.StatusToast = "Not signed: " + err.Error()
+					break
+				}
+				apiURL := cfg.APIURL
+				if apiURL == "" {
+					apiURL = "http://localhost:7300"
+				}
+				prompt, err := AskToDecide(ctx, apiURL, cfg.Token, act.PackageID, act.PromptText, act.Decision, act.Revision)
+				if err != nil {
+					state.StatusToast = "Not signed: " + err.Error()
+					break
+				}
+				file, err := writeChallenge(prompt.Challenge)
+				if err != nil {
+					state.StatusToast = "Not signed: " + err.Error()
+					break
+				}
+				cols, rows, ok := terminalSize(outFile)
+				if !ok {
+					cols, rows = state.Width, state.Height
+				}
+				s, err := StartSession(SigningArgs(key, prompt.Namespace, file), "", "ssh-keygen", cols, max(1, rows-1))
+				if err != nil {
+					removeChallenge(file)
+					state.StatusToast = "Not signed: ssh-keygen did not start (" + err.Error() + "). Install OpenSSH 8.2 or newer, or decide in the app"
+					break
+				}
+				// The decision and revision come first, so a narrow window cuts the title, not them.
+				s.What, s.Where = "signing: "+words+" revision "+strconv.Itoa(act.Revision)+" of “"+act.PromptText+"”", ""
+				s.setNote("Touch your security key, and type its PIN if asked · Ctrl+C cancels")
+				session, signing = s, &pendingSign{prompt: prompt, key: key, file: file, apiURL: apiURL}
 				typed := append(append([]byte(nil), unread...), dec.Held()...)
 				unread, handedOff = nil, true
 				enterFramed(typed)
@@ -590,6 +648,21 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			session.End()
 			session, state.SessionLabel, state.SessionKeeps = nil, "", false
 			state.StatusToast = "The " + label + " ended"
+			if signing != nil {
+				p := signing
+				signing = nil
+				armored, ok := readSignature(p.file)
+				removeChallenge(p.file)
+				if !ok {
+					state.StatusToast = "Not signed: nothing was sent to the app"
+				} else {
+					state.StatusToast = "Sending your signature to " + DecisionWords(p.prompt.Kind) + " “" + p.prompt.Title + "”…"
+					signSending = true
+					go func() {
+						signedCh <- signResult{prompt: p.prompt, err: SendDecision(ctx, p.apiURL, cfg.Token, p.prompt, p.key, armored)}
+					}()
+				}
+			}
 			startFetch()
 			if err := redraw(); err != nil {
 				return err
@@ -599,6 +672,17 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			state = ApplySnapshot(state, MarkStale(state.Snapshot, state.Now, refresh))
 			topAttn = Carry(topAttn, AttentionOf(state.Snapshot))
 			signal(false)
+			if err := redraw(); err != nil {
+				return err
+			}
+		case r := <-signedCh:
+			signSending = false
+			if r.err != nil {
+				state.StatusToast = "Not " + pastTense(r.prompt.Kind) + ": " + r.err.Error()
+			} else {
+				state.StatusToast = strings.ToUpper(pastTense(r.prompt.Kind)[:1]) + pastTense(r.prompt.Kind)[1:] + " “" + r.prompt.Title + "”, signed with your security key"
+			}
+			startFetch()
 			if err := redraw(); err != nil {
 				return err
 			}

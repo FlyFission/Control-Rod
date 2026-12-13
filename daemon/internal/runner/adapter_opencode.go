@@ -171,8 +171,8 @@ func (a opencodeAdapter) Command(run Run, ws *Workspace, p *SandboxPolicy, at Sa
 		return nil, err
 	}
 	// As for Grok: launch by digest puts the verified opencode path just after "--".
-	return exec.Command(self, opencodeBridgeCommand, grokBridgeConfigFlag+base64.StdEncoding.EncodeToString(raw), "--",
-		a.Binary(), "run", "--format", "json"), nil
+	args := append([]string{opencodeBridgeCommand, grokBridgeConfigFlag + base64.StdEncoding.EncodeToString(raw), "--", a.Binary()}, opencodeRunArgs...)
+	return exec.Command(self, args...), nil
 }
 
 // opencodeBridgeFor checks the run against what the bridge can fence and returns its settings. It

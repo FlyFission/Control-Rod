@@ -62,7 +62,7 @@ func TestOpencodeCommandIsTheBridge(t *testing.T) {
 		t.Fatalf("OpenCode must start through the bridge: %q", cmd.Args)
 	}
 	oc := cmd.Args[bridgeExeIndex(cmd.Args):]
-	if !slices.Equal(oc[1:], []string{"run", "--format", "json"}) {
+	if !slices.Equal(oc[1:], []string{"run", "--standalone", "--format", "json"}) {
 		t.Fatalf("opencode argv %q", oc)
 	}
 	cfg := opencodeConfigOf(t, cmd.Args)

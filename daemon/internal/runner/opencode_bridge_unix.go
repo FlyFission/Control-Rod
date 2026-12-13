@@ -61,7 +61,7 @@ func OpencodeBridgeMain(args []string, stdout, stderr io.Writer) int {
 func parseOpencodeBridgeArgs(args []string) (*opencodeBridgeConfig, []string, error) {
 	i := slices.Index(args, "--")
 	if i != 1 || !strings.HasPrefix(args[0], grokBridgeConfigFlag) || len(args) < 3 {
-		return nil, nil, errors.New("usage: opencode-bridge --bridge-config=B64 -- /path/to/opencode run --format json")
+		return nil, nil, errors.New("usage: opencode-bridge --bridge-config=B64 -- /path/to/opencode run --standalone --format json")
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(args[0], grokBridgeConfigFlag))
 	if err != nil {
@@ -91,8 +91,8 @@ func parseOpencodeBridgeArgs(args []string) (*opencodeBridgeConfig, []string, er
 	if !filepath.IsAbs(argv[0]) {
 		return nil, nil, fmt.Errorf("opencode program %q is not the verified absolute path", argv[0])
 	}
-	if !slices.Equal(argv[1:], []string{"run", "--format", "json"}) {
-		return nil, nil, errors.New("the opencode command is not `run --format json`")
+	if !slices.Equal(argv[1:], opencodeRunArgs) {
+		return nil, nil, errors.New("the opencode command is not `run --standalone --format json`")
 	}
 	return &cfg, argv, nil
 }

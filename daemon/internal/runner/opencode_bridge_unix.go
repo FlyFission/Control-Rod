@@ -202,6 +202,7 @@ func (b *opencodeBridge) run(ctx context.Context, argv []string, stderr io.Write
 	case ctx.Err() != nil:
 		b.finish(false, "the run was stopped")
 	case sum.errText != "":
+		tailLog(filepath.Join(b.cfg.RunHome, opencodeStderrLog), stderr)
 		b.finish(false, "OpenCode: "+clipText(sum.errText))
 	case waitErr != nil:
 		tailLog(filepath.Join(b.cfg.RunHome, opencodeStderrLog), stderr)

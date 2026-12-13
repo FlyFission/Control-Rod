@@ -183,6 +183,24 @@ describe("answering by policy", () => {
     expect(skipped.rows.map((e) => e.body.data)).toContainEqual(expect.objectContaining({ kind: "accept", reason: "policy-answer" }));
   });
 
+  it("still stops at review when a person answers a later question after a policy answer", async () => {
+    const id = await drafted("LATER");
+    await asks(id);
+    expect(await answerOverdueQuestions(h.db, cfg(), T, later())).toEqual([id]);
+    // The next author asks something else at the same revision, and a person answers that one.
+    const second = await asks(id, { ...QUESTION, question: "Round to whole numbers?" });
+    expect((await asOwner("POST", `/packages/${id}/runs/${second.run.id}/answer`, { choice: 0 })).statusCode).toBe(201);
+    const next = await claimFor("author", ["fake"], id);
+    await asDaemon(`/runner/runs/${next.run.id}/complete`, { status: "succeeded", outputs: [{ name: "report.md", content_base64: b64("done") }] });
+    const check = await claimFor("pre-check", ["codex"], id);
+    const checked = await asDaemon(`/runner/runs/${check.run.id}/complete`, { status: "succeeded", outputs: [], verification: { outcome: "pass", findings: [] } });
+    expect(checked.statusCode, checked.body).toBe(200);
+    // The earlier answer nobody gave still shapes the work, so the card is not accepted on its own.
+    const after = await view(id);
+    expect(after.package.status).toBe("in-verification");
+    expect(after.decisions.find((d: Json) => d.kind === "accept")).toBeUndefined();
+  });
+
   it("never answers a question with no recommended option", async () => {
     const id = await drafted("NOREC");
     const { recommended: _drop, ...plain } = QUESTION;

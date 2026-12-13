@@ -203,6 +203,15 @@ export async function policyAnswerOf(q: Db | Tx, packageId: string, revision: nu
   return { policy_answer: { run_id: s.run_id, question: s.question, options: s.options, choice: last.answer!.choice, answered_at: last.answer!.at, waited_seconds: Math.round(Number(p.waited_seconds)) } };
 }
 
+/**
+ * Whether any question at this revision still stands on an answer Control Rod gave by policy. A later
+ * question a person answered does not replace it, so automatic acceptance checks every answer, not
+ * only the latest one that the card shows.
+ */
+export async function hasPolicyAnswer(q: Db | Tx, packageId: string, revision: number): Promise<boolean> {
+  return ((await asked(q, [packageId])).get(packageId) ?? []).some((a) => a.revision === revision && Boolean(a.answer?.by_policy));
+}
+
 /** The brief section that carries the person's answers to the next author run. */
 export function answerSection(a: { latest: Answered | null; earlier: Answered[] }): string {
   const lines: string[] = [];

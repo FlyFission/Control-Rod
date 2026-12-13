@@ -18,7 +18,7 @@ import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
 import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
 import { noteSameCause } from "./same-cause.js";
-import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, type OpenQuestion, QUESTION_FILE, QUESTION_GUIDE, answerSection, followUpSection, answeredFor, openQuestions, policyAnswerOf, questionIn, readAnswer, recordQuestion } from "./questions.js";
+import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, type OpenQuestion, QUESTION_FILE, QUESTION_GUIDE, answerSection, followUpSection, answeredFor, hasPolicyAnswer, openQuestions, policyAnswerOf, questionIn, readAnswer, recordQuestion } from "./questions.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
@@ -4742,7 +4742,7 @@ export async function autoDecide(c: Tx, cfg: WorkConfig, pkgId: string, revision
   if (kind === "accept") {
     // Control Rod took the agent's own suggestion for a question nobody answered (question-timeout.ts):
     // a person sees that answer, and can send the card back with another one, before it is accepted.
-    if ((await policyAnswerOf(c, pkgId, revision)).policy_answer) {
+    if (await hasPolicyAnswer(c, pkgId, revision)) {
       await appendEvent(c, "decision.auto-skipped", pkgId, SYSTEM, { kind, revision, policy: policy.id, reason: "policy-answer",
         detail: "Control Rod answered the agent's question with its own suggestion, so a person accepts the change or sends it back with another answer." });
       return false;

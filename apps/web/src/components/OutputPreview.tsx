@@ -27,9 +27,15 @@ export function OutputItem({ packageId, artifact }: { packageId: string; artifac
         <a href={href} className="link mono" target="_blank" rel="noreferrer">
           {artifact.path}
         </a>
-        <span className="muted small mono">{shortDigest(artifact.digest)}</span>
       </div>
-      {open && <Preview href={`${href}?d=${artifact.digest.value}`} name={name} />}
+      {open && (
+        <>
+          <p className="small muted">
+            Fingerprint <span className="mono">{shortDigest(artifact.digest)}</span>
+          </p>
+          <Preview href={`${href}?d=${artifact.digest.value}`} name={name} />
+        </>
+      )}
     </li>
   );
 }

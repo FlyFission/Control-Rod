@@ -993,6 +993,20 @@ select {
   color: var(--muted);
 }
 
+/* A file's name, its fingerprint one press away (DrawerOutputs, the side panel's file view). */
+.file-fingerprint {
+  min-width: 0;
+  font-size: var(--fs-small);
+}
+.file-fingerprint > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.file-fingerprint[open] > span {
+  display: block;
+  margin-top: 4px;
+}
+
 /* Case view */
 .case {
   max-width: 920px;

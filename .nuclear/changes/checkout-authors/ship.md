@@ -1,20 +1,20 @@
 # Ship: Grok CLI and OpenCode author in a checkout
 
-Release decision: **pending the owner's yes**. Measured on Linux with probes and git; Grok CLI passed a live linked-worktree run on the owner's Mac.
+Release decision: **released on the owner's yes (2026-12-13)**. Measured on Linux with probes and git; Grok CLI passed a live linked-worktree run on the owner's Mac.
 
 ## Signature
 
 | Field | Entry |
 |---|---|
 | Surface | `daemon/internal/runner/` |
-| Decision | pending |
-| Question | pending |
-| Answer | pending |
-| Name | pending |
-| Date | pending |
-| Head when asked | pending |
-| Later changes | pending |
-| Recorded by | pending |
+| Decision | Merge PR #503: Grok CLI and OpenCode as checkout authors when picked, with the protected runner files it changes |
+| Question | "Merge PR 503 so Grok CLI and OpenCode can write code in a checkout?" (decision card in the owner's project thread, 2026-12-13, with the protected runner files listed beside it) |
+| Answer | Ben Huffer chose "Yes, merge it" at 2026-12-13T19:43:16Z |
+| Name | Ben Huffer |
+| Date | 2026-12-13 |
+| Head when asked | `32e7c947` |
+| Later changes | This commit only: the Signature table |
+| Recorded by | Claude, from the owner's own choice on the card. No signature or initials are typed for him |
 
 ## Known limits
 

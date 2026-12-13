@@ -292,7 +292,11 @@ func toolIdentity(p string) string {
 
 // runDirsExcluded are the pathspecs that leave this and other runs' reserved folders out of a
 // checkout's status, as worktreePatch leaves them out of the patch.
-var runDirsExcluded = []string{"--", ".", ":(exclude,glob).controlrod-run-*", ":(exclude,glob).controlrod-run-*/**"}
+// The run folders, and the package folders setup installs (node_modules, .venv), are left out: a
+// repository that does not ignore node_modules is still at its base after setup, and the base tests
+// leave what setup installed in place for the author.
+var runDirsExcluded = []string{"--", ".", ":(exclude,glob).controlrod-run-*", ":(exclude,glob).controlrod-run-*/**",
+	":(exclude,glob)**/node_modules", ":(exclude,glob)**/node_modules/**", ":(exclude,glob).venv", ":(exclude,glob).venv/**"}
 
 // checkoutAtBase reports whether the checkout holds exactly its commit: no changed tracked file and
 // no new file git does not ignore (the run folders aside). An earlier round's work, or a file the

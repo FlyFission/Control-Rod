@@ -445,3 +445,37 @@ func TestCheckReadiness(t *testing.T) {
 		t.Fatalf("a plain folder: %v", err)
 	}
 }
+
+// A repository that does not ignore node_modules is still at its base once setup has installed
+// packages, at the top level or in a workspace package; restoring the base keeps them. A file the
+// person left is still a change.
+func TestCheckoutAtBaseLeavesInstalledPackagesOut(t *testing.T) {
+	b := checkoutFixtureWith(t, map[string]string{"package.json": "{}\n"})
+	for _, f := range []string{"node_modules/.pnpm-workspace-state-v1.json", "packages/a/node_modules/x/index.js", ".venv/bin/python"} {
+		path := filepath.Join(b.Path, f)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if at, err := checkoutAtBase(b.Path); err != nil || !at {
+		t.Fatalf("installed packages counted as a change: at=%v err=%v", at, err)
+	}
+	if err := os.WriteFile(filepath.Join(b.Path, "left.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if at, _ := checkoutAtBase(b.Path); at {
+		t.Fatal("a file the person left was not counted as a change")
+	}
+	if err := restoreBase(b.Path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(b.Path, "node_modules/.pnpm-workspace-state-v1.json")); err != nil {
+		t.Fatalf("restoring the base removed installed packages: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(b.Path, "left.txt")); !os.IsNotExist(err) {
+		t.Fatalf("restoring the base kept a new file: %v", err)
+	}
+}

@@ -69,7 +69,7 @@ export function stateText(run: Pick<Run, "status" | "started_at" | "finished_at"
     case "succeeded":
       return span ? `Finished in ${span}` : "Finished";
     case "failed":
-      return span ? `Failed after ${span}` : "Failed";
+      return span ? `Did not finish, after ${span}` : "Did not finish";
     default:
       return capital(runStatusText(run));
   }

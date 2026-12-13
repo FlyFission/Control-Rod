@@ -12,7 +12,7 @@ import { story } from "../case/story.js";
 export const FEED_WINDOW = 300;
 
 const ROLE: Record<string, string> = { intake: "Intake", author: "Author", "pre-check": "Pre-check" };
-const RUN_STATUS: Record<string, string> = { queued: "Queued", running: "Running", succeeded: "Succeeded", failed: "Failed", stopped: "Stopped", lost: "Lost" };
+const RUN_STATUS: Record<string, string> = { queued: "Queued", running: "Running", succeeded: "Succeeded", failed: "Did not finish", stopped: "Stopped", lost: "Lost" };
 
 const isLiveRun = (r: Run) => r.status === "queued" || r.status === "running";
 

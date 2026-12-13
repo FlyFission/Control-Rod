@@ -25,7 +25,7 @@ import { decisionLabel } from "../../lib/decide.js";
 import { AGENTS } from "../../lib/agents.js";
 import { MODE_COPY, type EngineeringMode } from "../../lib/mode.js";
 import { stalledLine, stalledRun } from "../../lib/next.js";
-import { plainError } from "../../lib/plainError.js";
+import { plainStop } from "../../lib/plainError.js";
 import { useActionLock } from "../../lib/scramLock.js";
 import { ContextSwitch } from "./ContextSwitch.js";
 import { EditControl, EditableTitle } from "./CardWords.js";
@@ -125,7 +125,7 @@ export function drawerStep(view: PackageView, allowed: readonly DecisionKind[], 
   if (stalled) {
     const line = stalledLine(stalled, view.check_blocked);
     const raw = stalled.error?.trim() || undefined;
-    const plain = plainError(raw);
+    const plain = plainStop(raw, stalled.failure_kind);
     const text = `${line.text}.`;
     if (line.command === "requeue") return { tone: "needs", text, ...(raw ? { raw } : {}), ...(plain ? { plain } : {}), action: { kind: "requeue", runId: stalled.id } };
     if (line.command === "open-run-log")
@@ -469,7 +469,7 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
   const checkRun = [...(view.runs ?? [])].filter((r) => r.role === "pre-check").sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at))[0];
   const checker = checkRun?.runtime?.provider;
   const checkSummary = pre
-    ? `${pre.outcome === "pass" ? "Passed" : pre.outcome === "fail" ? "Failed" : pre.outcome}${pre.findings.length > 0 ? `, ${pre.findings.length} ${pre.findings.length === 1 ? "finding" : "findings"}` : ""}`
+    ? `${pre.outcome === "pass" ? "Passed" : pre.outcome === "fail" ? "Found problems" : pre.outcome}${pre.findings.length > 0 ? `, ${pre.findings.length} ${pre.findings.length === 1 ? "finding" : "findings"}` : ""}`
     : checkRun?.status === "running" || checkRun?.status === "queued"
       ? "Running"
       : checkRun?.status === "failed" || checkRun?.status === "lost"

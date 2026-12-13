@@ -88,7 +88,7 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
           return;
         }
       }
-      setError(explain(e, "Something went wrong."));
+      setError(explain(e, "Sign-in did not go through. Try again."));
     } finally {
       setBusy(false);
     }

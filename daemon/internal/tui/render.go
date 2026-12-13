@@ -1976,7 +1976,7 @@ func footerKeysFor(state AppState) []string {
 	case state.PromptMode:
 		return []string{"Enter send", "Esc work list", "/ commands", "Ctrl+R past tasks", "F2 SCRAM", "F1 keys"}
 	}
-	return []string{"Enter " + enterLabel(state), "↑↓ pick", "Tab type a task", "q " + strings.ToLower(quitLabel(state)),
+	return []string{"Enter " + enterLabel(state), "↑↓ pick", "t its shell", "Tab type a task", "q " + strings.ToLower(quitLabel(state)),
 		"] next needing you", "/ filter", "S SCRAM", "? keys"}
 }
 
@@ -2042,6 +2042,7 @@ func helpKeys(state AppState) [][2]string {
 		{"Tab or Esc", "back to typing a task"},
 		{"1 2 3 4", "glance, work, review, audit"},
 		{"w s i !", "on the glance level: focus waiting, stuck, input changed, SCRAM"},
+		{"t", "the picked card's own shell, inside the room (Ctrl+] back)"},
 		{"o", "open the app"},
 		{"S or F2", "SCRAM confirmation (starts on Cancel)"},
 		{"q", "quit (says what keeps running first)"},

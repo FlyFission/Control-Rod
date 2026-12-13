@@ -645,6 +645,12 @@ export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /governance/oversight",
   "GET /repos/local",
   "POST /prompt",
+  // The terminal room's own way into card shells (plan step 11): the person's terminals, opening a
+  // card's shell, and the room's socket, which takes only this token and only for the person who set
+  // Control Rod up (app.ts, requireTerminalOwner). The browser's socket stays browser-only.
+  "GET /terminals",
+  "POST /packages/:id/terminal",
+  "GET /terminals/:id/room-socket",
   "POST /auth/cli/sign-in-link",
   "POST /auth/cli/passkey-code",
   "POST /auth/cli/ssh-keys/options",

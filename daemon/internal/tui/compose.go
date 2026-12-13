@@ -192,6 +192,9 @@ func quitSummary(state AppState) string {
 	if state.Receipt.Stage == "sending" {
 		keeps += " The task being sent finishes sending first."
 	}
+	if state.SessionLabel != "" && state.SessionKeeps {
+		return keeps + " The " + state.SessionLabel + " keeps running in the app."
+	}
 	if state.SessionLabel != "" {
 		return keeps + " Your " + state.SessionLabel + " ends with this screen."
 	}

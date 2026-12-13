@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/charmbracelet/x/vt"
 )
@@ -16,8 +17,13 @@ import (
 // Ctrl+] again goes back to it. Only the signed-in person types into it: keys reach it only
 // from this terminal's keyboard.
 type Session struct {
-	What  string // "shell" or the agent's name
-	Where string // folder name it runs in
+	What  string // "shell", the agent's name, or "card shell"
+	Where string // folder name it runs in, or the card's title
+	Keeps bool   // a card's shell: it keeps running in the app when the room lets go of it
+
+	noteMu sync.Mutex
+	note   string
+	noteAt time.Time
 
 	mu  sync.Mutex
 	emu *vt.Emulator
@@ -156,12 +162,32 @@ func (s *Session) End() {
 	_ = s.emu.Close()
 }
 
-// Label names the session for the room: "shell in Control-Rod".
+// Label names the session for the room: "shell in Control-Rod", "card shell of Fix the login".
 func (s *Session) Label() string {
-	if s.Where == "" {
+	switch {
+	case s.Where == "":
 		return s.What
+	case s.Keeps:
+		return s.What + " of " + s.Where
 	}
 	return s.What + " in " + s.Where
+}
+
+func (s *Session) setNote(text string) {
+	s.noteMu.Lock()
+	s.note, s.noteAt = text, time.Now()
+	s.noteMu.Unlock()
+	s.mark()
+}
+
+// Note is a short line from the other end (where the typing went), for a few seconds after it came.
+func (s *Session) Note() string {
+	s.noteMu.Lock()
+	defer s.noteMu.Unlock()
+	if s.note == "" || time.Since(s.noteAt) > 8*time.Second {
+		return ""
+	}
+	return s.note
 }
 
 // screen is the session's rows and where its cursor is (hidden when the program hid it).
@@ -176,6 +202,9 @@ func (s *Session) screen() (lines []string, x, y int, hidden bool) {
 // FramedTopLine is the room's line above a session: where you are, what needs you, the way back.
 func FramedTopLine(s *Session, a Attention, width int) string {
 	parts := []string{" CONTROL ROD ▸ " + s.Label()}
+	if n := s.Note(); n != "" {
+		parts = append(parts, n)
+	}
 	switch {
 	case a.Scram:
 		parts = append(parts, "■ SCRAM")

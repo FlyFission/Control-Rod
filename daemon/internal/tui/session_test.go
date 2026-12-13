@@ -11,23 +11,6 @@ import (
 	"time"
 )
 
-func waitScreen(t *testing.T, s *Session, want string) {
-	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		lines, _, _, _ := s.screen()
-		if strings.Contains(StripANSI(strings.Join(lines, "\n")), want) {
-			return
-		}
-		select {
-		case <-s.Changed():
-		case <-time.After(50 * time.Millisecond):
-		case <-deadline:
-			t.Fatalf("never showed %q:\n%s", want, strings.Join(lines, "\n"))
-		}
-	}
-}
-
 // A session runs on its own terminal inside the frame, takes keys, follows a resize and ends.
 func TestSessionRunsInsideTheFrame(t *testing.T) {
 	t.Setenv("PS1", "$ ")

@@ -342,6 +342,9 @@ const (
 	ActionCode
 	// ActionResumeSession goes back to the shell or agent still running in the room's frame.
 	ActionResumeSession
+	// ActionCardShell opens the selected card's own shell (the one the app's card drawer shows)
+	// inside the room's frame; PackageID names the card, PromptText its title.
+	ActionCardShell
 )
 
 // Action is returned by Update when a key triggers an external side-effect.
@@ -368,6 +371,7 @@ type AppState struct {
 	l4Measure      bool   // render the audit level without the family's controls, to measure it
 	l3Measure      bool   // render the decision card without its detail body, to measure it
 	SessionLabel   string // a shell or agent still running behind the room ("shell in app"); set by the runner
+	SessionKeeps   bool   // that session is a card's shell, which keeps running in the app after the room closes
 	L4Controls     bool   // the audit level's controls section is open (Tab)
 	L4Family       bool   // Enter: the selected family's controls and their evidence
 	L4Scroll       int    // first line shown of that family
@@ -1017,6 +1021,12 @@ func updateFleetLevel(state AppState, key KeyEvent) (AppState, Action) {
 	case key.Kind == KeyRune && key.Rune == 'o':
 		state.StatusToast = "Opening the app in your browser…"
 		return state, Action{Kind: ActionOpenApp}
+	case key.Kind == KeyRune && key.Rune == 't':
+		if item, ok := state.SelectedFleetItem(); ok {
+			state.StatusToast = "Opening the shell of " + cardTitle(item) + "…"
+			return state, Action{Kind: ActionCardShell, PackageID: item.ID, PromptText: cardTitle(item)}
+		}
+		state.StatusToast = "Pick a card first, then t opens its shell"
 	case key.Kind == KeyRune && key.Rune == 'f':
 		state.ShowAllHealthy = !state.ShowAllHealthy
 		if state.ShowAllHealthy {
@@ -1364,4 +1374,12 @@ func clampCursor(c, n int) int {
 		return n
 	}
 	return c
+}
+
+// cardTitle is how the room names a card: its title, else its id.
+func cardTitle(item FleetItem) string {
+	if t := strings.TrimSpace(item.Summary); t != "" {
+		return TruncatePlain(t, 40)
+	}
+	return item.ID
 }

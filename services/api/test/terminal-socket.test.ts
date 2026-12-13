@@ -19,8 +19,9 @@ function fakeTerminals() {
   const typed: unknown[] = [];
   const terminals = {
     attach: () => () => undefined,
-    input: (_u: string, _id: string, text: unknown) => typed.push(text),
-    resize: () => undefined,
+    inputFrom: (_u: string, _id: string, _sink: unknown, _who: unknown, text: unknown) => typed.push(text),
+    resizeFrom: () => undefined,
+    typingIn: () => null,
   } as unknown as CardTerminals;
   return { terminals, typed };
 }

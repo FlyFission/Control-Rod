@@ -266,8 +266,8 @@ func baselineKey(dir, commit string, tc TestCommand) (key, tree string, err erro
 	pathList := setupPath(os.Getenv("PATH"), dir)
 	line("tool", toolIdentity(resolveTool(dir, tc.Bin, pathList)))
 	for _, name := range []string{"node", "go", "cargo", "python3", "uv", "bun", "pnpm", "npm", "bash"} {
-		p, _ := lookIn(name, pathList)
-		line("runtime:"+name, toolIdentity(p))
+		// Through a version manager's shim to the program it selects, as the tests run it.
+		line("runtime:"+name, toolIdentity(resolveTool(dir, name, pathList)))
 	}
 	for _, k := range []string{"LANG", "LC_ALL", "LC_CTYPE"} {
 		line("env:"+k, os.Getenv(k))

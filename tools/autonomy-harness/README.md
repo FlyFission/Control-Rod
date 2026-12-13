@@ -123,4 +123,4 @@ Not yet run. macOS has no mount namespaces, so `--mac-global` edits `/etc/hosts`
 
 ## CI
 
-`ci-job.yml.example` is the draft workflow (it goes under `.github/workflows/`, a protected path, in its own PR). It needs no secret. It runs on ubuntu-24.04 and macos-15, nightly with every fault and on pull requests that touch the daemon, `work.ts`, `prompt.ts`, the signing policy, questions or packs.
+`.github/workflows/autonomy.yml` runs it. It needs no secret. It runs on ubuntu-24.04 and macos-15 on pull requests that touch the daemon, `work.ts`, `prompt.ts`, the signing policy, questions or packs, and by hand (Run workflow) with every fault. There is no timer. It gates on the share of cards that met their expected outcome (`--gate expected`, 85%); the macOS job reports without blocking until its first run has passed.

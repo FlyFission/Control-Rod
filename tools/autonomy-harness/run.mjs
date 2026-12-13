@@ -4,7 +4,7 @@
  * setup, author, test gate, checker, accept, landing) with the real Claude Code CLI against a
  * scripted provider, under injected host faults, and scores how many cards finish alone.
  *
- *   node tools/autonomy-harness/run.mjs [--faults all|none|<name,...>] [--threshold 0.5] [--json out.json]
+ *   node tools/autonomy-harness/run.mjs [--faults all|none|<name,...>] [--threshold 0.5] [--gate alone|expected] [--json out.json]
  *                                      [--run-as <user>] [--skip-build] [--keep] [--list]
  *
  * Linux: needs root (or passwordless sudo) for one private mount namespace. The build runs first, as
@@ -35,12 +35,13 @@ const REPO = resolve(HERE, "../..");
 const OS = platform();
 
 function args(argv) {
-  const a = { online: false, faults: "all", threshold: 0, json: "", runAs: "", skipBuild: false, keep: false, list: false, macGlobal: false, settleMs: 0 };
+  const a = { online: false, faults: "all", threshold: 0, json: "", runAs: "", skipBuild: false, keep: false, list: false, macGlobal: false, settleMs: 0, gate: "alone" };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const v = () => argv[++i];
     if (k === "--faults") a.faults = v();
     else if (k === "--threshold") a.threshold = Number(v());
+    else if (k === "--gate") a.gate = v() === "expected" ? "expected" : "alone";
     else if (k === "--json") a.json = resolve(v());
     else if (k === "--run-as") a.runAs = v();
     else if (k === "--skip-build") a.skipBuild = true;
@@ -376,7 +377,10 @@ async function inside(work, as) {
     if (as) chownTree(opts.json, as);
   }
   if (errors) return 2;
-  return score < opts.threshold ? 1 : 0;
+  // --gate expected: the share of cards that met their expected outcome (a correct named stop counts);
+  // the default gates on the share that finished alone.
+  const gated = opts.gate === "expected" ? (ran.length ? passed / ran.length : 0) : score;
+  return gated < opts.threshold ? 1 : 0;
 }
 
 main().then((code) => process.exit(code ?? 0), (e) => { console.error(e?.stack ?? e); process.exit(2); });

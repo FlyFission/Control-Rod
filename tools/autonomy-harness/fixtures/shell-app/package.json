@@ -1,0 +1,9 @@
+{
+  "name": "shell-app",
+  "private": true,
+  "version": "0.0.0",
+  "packageManager": "pnpm@{{PNPM_VERSION}}",
+  "scripts": {
+    "test": "bash test/run.sh"
+  }
+}

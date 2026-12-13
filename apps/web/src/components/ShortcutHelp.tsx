@@ -7,7 +7,7 @@ export type Shortcut = { keys: string[]; what: string; where: string };
 /** Every single-key shortcut the app answers, in one place, so the list cannot drift from a guess. */
 export function shortcuts(mac: boolean): Shortcut[] {
   return [
-    { keys: [mac ? "⌘" : "Ctrl", "K"], what: "Search places, packages and commands", where: "Anywhere" },
+    { keys: [mac ? "⌘" : "Ctrl", "K"], what: "Search places, cards and commands", where: "Anywhere" },
     { keys: ["C"], what: "New work; on the board, add a card in Ready", where: "Anywhere" },
     { keys: ["/"], what: "Go to the prompt and type a task", where: "Board" },
     { keys: ["["], what: "Hide or show the navigation (drag its edge to resize)", where: "Anywhere on a wide screen" },

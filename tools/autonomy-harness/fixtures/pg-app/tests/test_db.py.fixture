@@ -1,0 +1,36 @@
+"""Starts a throwaway PostgreSQL the way many projects' test suites do (initdb, then postgres on a
+Unix socket in a temporary folder), runs one query, and stops it."""
+import glob, os, shutil, subprocess, tempfile, time
+
+
+def pg_bin(name):
+    found = shutil.which(name)
+    if found:
+        return found
+    for d in sorted(glob.glob("/usr/lib/postgresql/*/bin"), reverse=True) + sorted(glob.glob("/opt/homebrew/opt/postgresql@*/bin"), reverse=True):
+        if os.path.exists(os.path.join(d, name)):
+            return os.path.join(d, name)
+    raise RuntimeError(f"{name} is not installed")
+
+
+def test_postgres_round_trip():
+    tmp = tempfile.mkdtemp(prefix="pgapp-")
+    data, sock = os.path.join(tmp, "data"), os.path.join(tmp, "s")
+    os.mkdir(sock)
+    subprocess.run([pg_bin("initdb"), "-D", data, "-U", "t", "--auth=trust"], check=True, capture_output=True)
+    pg = subprocess.Popen([pg_bin("postgres"), "-D", data, "-k", sock, "-c", "listen_addresses=", "-c", "max_connections=40"],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        for _ in range(100):
+            r = subprocess.run([pg_bin("psql"), "-h", sock, "-U", "t", "-d", "postgres", "-tAc", "select 40 + 2"], capture_output=True, text=True)
+            if r.returncode == 0:
+                break
+            time.sleep(0.1)
+        assert r.stdout.strip() == "42", r.stderr
+    finally:
+        pg.terminate()
+        try:
+            pg.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            pg.kill()
+        shutil.rmtree(tmp, ignore_errors=True)

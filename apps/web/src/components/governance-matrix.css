@@ -295,12 +295,13 @@
   color: var(--done);
 }
 
+/* Partly evidenced is information, in grey: never the changed-input colour. */
 .gov-badge[data-status="partial"] {
-  border-color: color-mix(in srgb, var(--changed) 55%, var(--line-2));
+  border-color: color-mix(in srgb, var(--muted) 55%, var(--line-2));
 }
 
 .gov-badge[data-status="partial"] .gov-badge-glyph {
-  color: var(--changed);
+  color: var(--muted);
 }
 
 .gov-badge[data-status="gap"] {

@@ -27,3 +27,18 @@ describe("shift annunciator when the API is down", () => {
     expect(screen.getByText("Queue clear")).toBeTruthy();
   });
 });
+
+describe("shift annunciator headline when not live", () => {
+  it("keeps the Not live words but takes its loudness from what was last read", async () => {
+    const waiting = { ...summary, waiting_on_you: 2 } as unknown as ControlRoomSummary;
+    const { container } = await renderPage(<ShiftAnnunciator summary={waiting} summaryError={true} {...props} />);
+    const headline = container.querySelector(".cr-annun-headline")!;
+    expect(headline.textContent).toBe("Not live. These are the last numbers read.");
+    expect(headline.classList.contains("tone-needs")).toBe(true);
+  });
+
+  it("is grey when nothing last read needed anyone", async () => {
+    const { container } = await renderPage(<ShiftAnnunciator summary={summary} summaryError={true} {...props} />);
+    expect(container.querySelector(".cr-annun-headline")!.classList.contains("tone-note")).toBe(true);
+  });
+});

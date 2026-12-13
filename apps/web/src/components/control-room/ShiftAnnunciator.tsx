@@ -7,6 +7,7 @@ import {
   councilReadiness,
 } from "../../lib/usage-limits.js";
 import { useLiveStatus } from "../../lib/live.js";
+import { type Condition, NO_READING, severityOf, toneOf } from "../../lib/severity.js";
 import { countSeats, deriveSeats, fuelTileWords, seatsVital, shiftWords } from "../../lib/seats.js";
 
 export interface ShiftAnnunciatorProps {
@@ -50,30 +51,45 @@ export function ShiftAnnunciator({
   const heldCards = summary?.held_cards ?? 0;
   const scramActive = summary?.scram.active || rods.position === "inserted" || rods.position === "bank";
 
+  // The headline's loudness comes from the one rule (lib/severity.ts): red for a SCRAM or work that
+  // cannot run, amber only when a person must act, grey for a reading not in, quiet otherwise.
   let headline: string;
-  let tone: "ok" | "needs" | "stuck" = "ok";
+  let condition: Condition = "normal";
   if (scramActive) {
     headline = summary?.scram.drill ? "SCRAM drill in force — runs held" : "SCRAM in force — plant stopped";
-    tone = summary?.scram.drill ? "needs" : "stuck";
+    condition = summary?.scram.drill ? "person-must-act" : "scram";
   } else if (down) {
     headline = "Not live. These are the last numbers read.";
-    tone = "needs";
+    // The words say the numbers are old; the loudness still comes from what they last said, so a
+    // dropped connection never greys out depleted reserves or items waiting on the person.
+    condition =
+      depleted || (seatWords && room.allOut)
+        ? "stuck"
+        : (waiting !== undefined && waiting > 0) || seatWords
+          ? "person-must-act"
+          : "unknown";
   } else if (depleted) {
     headline = "All reserves depleted";
-    tone = "stuck";
+    condition = "stuck";
   } else if (waiting !== undefined && waiting > 0) {
     headline = `${waiting} ${waiting === 1 ? "item waits" : "items wait"} on you`;
-    tone = "needs";
+    condition = "person-must-act";
   } else if (seatWords) {
     headline = seatWords;
-    tone = room.allOut ? "stuck" : "needs";
+    condition = room.allOut ? "stuck" : "person-must-act";
   } else if (activeRuns !== undefined && activeRuns > 0) {
     headline = `Plant steady — ${activeRuns} ${activeRuns === 1 ? "run" : "runs"} active`;
   } else if (summaryError && !limits) {
     headline = "Telemetry unavailable";
+    condition = "unknown";
+  } else if (reporting.length === 0) {
+    // No usage reading has come in: never say the reserves are healthy on no evidence.
+    headline = `Plant steady — ${NO_READING.toLowerCase()} on usage limits`;
+    condition = "unknown";
   } else {
     headline = "Plant steady — all reserves healthy";
   }
+  const tone = toneOf(severityOf(condition));
 
   const vital = seatsVital(seats);
 
@@ -94,7 +110,7 @@ export function ShiftAnnunciator({
       id: "fuel",
       label: "FUEL",
       state: fuelTileState,
-      detail: fuelWords ?? "Nominal",
+      detail: fuelWords ?? NO_READING,
     },
     {
       id: "inbox",
@@ -132,7 +148,7 @@ export function ShiftAnnunciator({
             <p className={`cr-annun-headline tone-${tone}`}>{headline}</p>
             <p className="cr-annun-readiness">
               <span className="cr-readiness-label mono">Council readiness:</span>{" "}
-              <span className={readiness.independentReady || readiness.localOnline ? "cr-readiness-ok" : "cr-readiness-warn"}>
+              <span className={reporting.length === 0 ? "cr-readiness-none" : readiness.independentReady || readiness.localOnline ? "cr-readiness-ok" : "cr-readiness-warn"}>
                 {readiness.summary}
               </span>
             </p>

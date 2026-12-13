@@ -62,7 +62,10 @@ test("navigating to another place renders that place's heading", async ({ page }
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
-  for (const label of ["Plant", "Inbox", "Agents roster"]) {
+  // Plant, Inbox and the Agents roster sit under More: open it once (it stays open).
+  const more = page.getByRole("navigation", { name: "Places" }).getByRole("button", { name: "More" });
+  if ((await more.getAttribute("aria-expanded")) === "false") await more.click();
+  for (const label of ["Terminals", "Plant", "Inbox", "Agents roster"]) {
     await page.getByRole("navigation").getByRole("link", { name: label }).first().click();
     await expect(page.getByRole("heading", { level: 1, name: label })).toBeVisible();
   }

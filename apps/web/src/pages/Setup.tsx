@@ -16,7 +16,8 @@ import { WorkflowDiagram } from "../components/WorkflowDiagram.js";
 import { CHECK_IN_CHOICES, CHECK_IN_LATER, WRITING_CHOICES, readBack, seatable } from "../lib/agents.js";
 import { buildCouncilFlow } from "../lib/councilFlow.js";
 import { SETUP_SKIPPED_KEY } from "../lib/firstRun.js";
-import { DEFAULT_SIGNING_PRESET, projectSteps, signingPreset } from "../lib/signing.js";
+import { ALL_SIGNED, DEFAULT_SIGNING_PRESET, projectSteps, signingPreset, stepsAsMet } from "../lib/signing.js";
+import { usePasskeySetting } from "../lib/passkeySetting.js";
 import { writeSession } from "../lib/storage.js";
 import { setupRequest, useAgents } from "../lib/useAgents.js";
 import "./screens.css";
@@ -38,6 +39,7 @@ export function Setup() {
   const projects = useProjects();
   const signingProject = active ?? projects[0] ?? null;
   const mode = useMode();
+  const passkeys = usePasskeySetting();
   const [projectOpen, setProjectOpen] = useState(false);
 
   // Only check-in points that are built are offered (WEB-14). A saved choice that is not built yet
@@ -69,8 +71,10 @@ export function Setup() {
         <h2 id="setup-practice-title">New here? Try a practice run</h2>
         <p className="muted small">
           See the whole loop in a few minutes, with no agent account. Control Rod makes a practice project with a tiny sample program and one card.
-          A fixed script built into Control Rod plans it, does the work and checks it. You release the plan and accept the work with your passkey, as you
-          would for real work. No model runs, nothing leaves this computer, and none of your repositories is touched.
+          A fixed script built into Control Rod plans it, does the work and checks it.{" "}
+          {passkeys === "off"
+            ? "You press Release on the plan and Accept on the work, as you would for real work."
+            : "You release the plan and accept the work with your passkey, as you would for real work."} No model runs, nothing leaves this computer, and none of your repositories is touched.
         </p>
         <PracticeStart />
       </section>
@@ -162,7 +166,7 @@ export function Setup() {
           {!choice.today && " What actually stops a card for you is set under What needs your passkey."}
         </p>
         <p>Agents write to you: {writingChoice.label}.</p>
-        {!agents.loading && <WorkflowDiagram flow={buildCouncilFlow(rows, chosenCheckIn, undefined, signingProject ? projectSteps(signingProject) : undefined)} />}
+        {!agents.loading && <WorkflowDiagram flow={buildCouncilFlow(rows, chosenCheckIn, undefined, stepsAsMet(signingProject ? projectSteps(signingProject) : ALL_SIGNED, passkeys))} />}
         {agents.save.error && (
           <p role="alert" className="error">
             {explain(agents.save.error, "Could not save setup.")}

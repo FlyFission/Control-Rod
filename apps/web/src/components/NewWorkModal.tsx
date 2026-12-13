@@ -13,7 +13,8 @@ import { WORKFLOWS, WORKFLOW_DESCRIPTION, WORKFLOW_LABEL, type Workflow } from "
 import { useWorkflowInForce } from "../lib/workflowInForce.js";
 import { MODE_COPY, type EngineeringMode } from "../lib/mode.js";
 import { projectCaptureTag, useActiveProject, useProjects } from "../lib/projects.js";
-import { ALL_SIGNED, cardFlowLine, projectSteps } from "../lib/signing.js";
+import { ALL_SIGNED, cardFlowLine, isHighConsequence, projectSteps, stepsAsMet } from "../lib/signing.js";
+import { usePasskeySetting } from "../lib/passkeySetting.js";
 import {
   CHECKOUT_AUTHORS,
   CLI_ECOSYSTEMS,
@@ -75,7 +76,7 @@ interface NewWorkModalProps {
 }
 
 /**
- * Mode-aware creation modal ("New change" in Software Mode, "New deliverable" in Capital Projects Mode).
+ * Mode-aware creation modal ("New card" in Software Mode, "New deliverable" in Capital Projects Mode).
  * Capture uses resolved defaults, with repository and runtime overrides in one disclosure.
  */
 export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps) {
@@ -130,7 +131,12 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
   const governing =
     mode !== "nuclear-grade" && activeProject && targetProject.toLowerCase() === activeProject.name.toLowerCase() ? activeProject : null;
   // A lane above the routine ones is signed at every step, whatever policy governs the project.
-  const flowLine = cardFlowLine(governing && !LOCAL_ONLY.has(lane) ? projectSteps(governing) : ALL_SIGNED);
+  // In the words of the real setting: while passkeys are off, a passkey step is a press. Safety-grade
+  // work is the exception: the server signs it at every step whatever the setting, so its words stay.
+  const passkeys = usePasskeySetting();
+  const flowLine = cardFlowLine(
+    stepsAsMet(governing && !LOCAL_ONLY.has(lane) ? projectSteps(governing) : ALL_SIGNED, passkeys, { highConsequence: isHighConsequence(grade) }),
+  );
 
   const [objective, setObjective] = useState("");
   const [defaultsNotice, setDefaultsNotice] = useState<string | null>(null);
@@ -607,7 +613,7 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
           )}
           {(preparingOnSubmit || (isPreparing && !settingsOpen)) && <span role="status">Preparing local workspace…</span>}
           {!repo && mode === "software" && (
-            <span className="cr-warn-text">No repository chosen, so this ends in documents, not a pull request. Pick one under More settings.</span>
+            <span className="cr-note-text">No repository chosen, so this ends in documents, not a pull request. Pick one under More settings.</span>
           )}
           {!independent && (
             <p className="cr-warn-text" role="status" style={{ margin: 0 }}>
@@ -901,7 +907,7 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
               : mode === "nuclear-grade"
                 ? "Add packet"
                 : mode === "software"
-                  ? "Add change"
+                  ? "Add card"
                   : "Add deliverable"}
           </button>
         </div>

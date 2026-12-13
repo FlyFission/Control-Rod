@@ -21,7 +21,7 @@ export function WorkflowSwitch({ pkg, view, projectDefault }: WorkflowSwitchProp
   const qc = useQueryClient();
   const wf = resolveWorkflow(pkg, projectDefault);
   // A workflow saved on the Workflow page for the card's project (or for every project) is what the card
-  // follows unless a person picks one for it here or in New change; that pick wins.
+  // follows unless a person picks one for it here or in New card; that pick wins.
   const inForce = useWorkflowInForce(pkg.project || null);
   const saved = inForce.data?.saved ? inForce.data : null;
   const save = useMutation({
@@ -82,7 +82,7 @@ export function WorkflowSwitch({ pkg, view, projectDefault }: WorkflowSwitchProp
         {WORKFLOW_DESCRIPTION[wf.workflow]}
         {wf.reason ? ` ${wf.reason}.` : ""}
         {saved
-          ? ` Saved workflow in force: ${saved.name}, ${saved.from}. A workflow picked for this card, here or in New change, is used instead.`
+          ? ` Saved workflow in force: ${saved.name}, ${saved.from}. A workflow picked for this card, here or in New card, is used instead.`
           : ""}
       </p>
       {note && (

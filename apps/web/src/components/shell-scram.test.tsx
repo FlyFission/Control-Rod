@@ -227,8 +227,8 @@ describe("the SCRAM banner is app-wide", () => {
     expect(banner.querySelector('[data-kind="trip"]')).toBeNull();
     expect(document.querySelector(".shell")!.getAttribute("data-scram")).toBe("drill");
     expect(document.querySelector(".scram-switch")!.getAttribute("data-lamp")).toBe("drill");
-    await waitFor(() => expect((screen.getByRole("button", { name: /New change/ }) as HTMLButtonElement).disabled).toBe(true));
-    expect(screen.getByRole("button", { name: /New change/ }).title).toMatch(/SCRAM drill/);
+    await waitFor(() => expect((screen.getByRole("button", { name: /New card/ }) as HTMLButtonElement).disabled).toBe(true));
+    expect(screen.getByRole("button", { name: /New card/ }).title).toMatch(/SCRAM drill/);
   });
 
   it("hides a SCRAM's reason while the Plant is presenting", async () => {
@@ -249,12 +249,12 @@ describe("the SCRAM banner is app-wide", () => {
 });
 
 describe("what a SCRAM locks", () => {
-  it("locks New change app-wide for an organization SCRAM, button and the C key", async () => {
+  it("locks New card app-wide for an organization SCRAM, button and the C key", async () => {
     baseApi([{ id: "p1", name: "Plant A", mode: "software" }]);
     scrams(org);
     await renderShell("/board");
     const user = userEvent.setup();
-    const cta = (await screen.findByRole("button", { name: /New change/ })) as HTMLButtonElement;
+    const cta = (await screen.findByRole("button", { name: /New card/ })) as HTMLButtonElement;
     await waitFor(() => expect(cta.disabled).toBe(true));
     expect(cta.title).toMatch(/whole organization/);
     await user.keyboard("c");
@@ -271,7 +271,7 @@ describe("what a SCRAM locks", () => {
     scrams(proj);
     await renderShell("/board");
     const user = userEvent.setup();
-    const cta = (await screen.findByRole("button", { name: /New change/ })) as HTMLButtonElement;
+    const cta = (await screen.findByRole("button", { name: /New card/ })) as HTMLButtonElement;
     await user.click(await screen.findByRole("button", { name: "Plant A" }));
     await waitFor(() => expect(cta.disabled).toBe(true));
     expect(cta.title).toMatch(/this project/);
@@ -290,11 +290,11 @@ describe("what a SCRAM locks", () => {
     await renderShell("/board");
     const user = userEvent.setup();
     // All projects: the sidebar's lock is off, so the button opens the modal.
-    await user.click(await screen.findByRole("button", { name: /New change/ }));
+    await user.click(await screen.findByRole("button", { name: /New card/ }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "More settings" }));
     const field = within(dialog).getByLabelText("Project / Workstream");
-    const capture = () => within(dialog).getByRole("button", { name: /^Add (change|packet|deliverable)$/ }) as HTMLButtonElement;
+    const capture = () => within(dialog).getByRole("button", { name: /^Add (card|packet|deliverable)$/ }) as HTMLButtonElement;
     await user.clear(field);
     await user.type(field, "Plant B");
     expect(capture().disabled).toBe(false);

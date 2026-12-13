@@ -7,7 +7,7 @@ import type { AgentFigure } from "../../api/types.js";
 import { AgentCard } from "./AgentCard.js";
 import { Annunciator } from "./Annunciator.js";
 import { layoutOf } from "./contract.js";
-import { ScramControl, useScrams } from "./Scram.js";
+import { useScrams } from "./Scram.js";
 import { type CauseGroup, EXCEPTIONS_AT, causeGroups, exceptionsView, portfolio } from "./exceptions.js";
 import { BayNamesProvider, bayModeWords, bayOf, plantLaneSet, plantNamesFor, useBayNames } from "./lanes.js";
 import { useMode } from "../../lib/mode.js";
@@ -262,7 +262,7 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
           >
             Presenting mode
           </button>
-          <ScramControl presenting={presenting} />
+          {/* SCRAM is the top bar's one switch, on every screen; it reads this view's presenting state. */}
         </div>
       </header>
       {isPlant && !annunciatorAfterScene && <Annunciator windows={windows} scope={presenting ? "presenting" : "all"} />}
@@ -402,7 +402,7 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
                 {floor.hidden === 0 && !floorRead.failed && (
                   <>
                     {" "}
-                    Work appears here once a released package has a run. <Link to="/packages">Packages</Link>
+                    Work appears here once a released package has a run. <Link to="/packages">All cards</Link>
                   </>
                 )}
               </p>

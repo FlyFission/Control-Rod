@@ -1,0 +1,88 @@
+# Draft of .github/workflows/autonomy.yml (a protected path: it lands in its own PR with the owner's
+# signature). It runs the autonomy harness on Linux and macOS: the real control plane, the real daemon
+# and the real pinned Claude Code CLI against the harness's scripted provider. No secret and no model
+# spend: the CLI's only credential is a fixture token that only the scripted provider accepts.
+name: autonomy
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * *" # nightly, every fault, both systems
+  pull_request:
+    paths:
+      - daemon/**
+      - services/api/src/work.ts
+      - services/api/src/prompt.ts
+      - services/api/src/signing-policy.ts
+      - services/api/src/questions.ts
+      - packs/**
+      - tools/autonomy-harness/**
+      - .github/workflows/autonomy.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autonomy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CLAUDE_CODE_VERSION: 2.1.318 # the daemon's pin (platforms.yml)
+
+jobs:
+  harness:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.12.0
+          install_args: go node pnpm
+      - name: Sandbox programs and PostgreSQL (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends bubblewrap socat ripgrep postgresql python3-pytest
+          # Ubuntu 24.04 stops unprivileged user namespaces; the same narrow AppArmor profile platforms.yml uses.
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
+              'profile controlrod-bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '}' \
+              | sudo tee /etc/apparmor.d/controlrod-bwrap
+            sudo apparmor_parser -r /etc/apparmor.d/controlrod-bwrap
+          fi
+      - name: PostgreSQL and pytest (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install postgresql@17
+          echo "$(brew --prefix postgresql@17)/bin" >> "$GITHUB_PATH"
+          python3 -m pip install --user --break-system-packages pytest
+      - name: Pinned Claude Code, installed the way a user installs it
+        run: |
+          npm install -g --no-audit --no-fund --prefix "$HOME/.npm-global" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
+      - name: Autonomy harness
+        run: |
+          faults=all
+          if [ "${{ github.event_name }}" = pull_request ]; then faults=none,red-base,agent-asks-question,daemon-killed-mid-run; fi
+          extra=()
+          # macOS has no mount namespaces: the runner is disposable, so the harness may edit /etc/hosts
+          # and trust its CA machine wide (README, "macOS").
+          if [ "$RUNNER_OS" = macOS ]; then extra=(--mac-global); fi
+          # Linux: sudo gives the harness one private mount and network namespace; the stack runs as $USER.
+          sudo -E env "PATH=$PATH" node tools/autonomy-harness/run.mjs --faults "$faults" --run-as "$USER" \
+            --threshold "${AUTONOMY_THRESHOLD:-0.5}" --json "$RUNNER_TEMP/autonomy-report.json" "${extra[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: autonomy-report-${{ matrix.os }}
+          path: ${{ runner.temp }}/autonomy-report.json
+          if-no-files-found: warn
+          retention-days: 30

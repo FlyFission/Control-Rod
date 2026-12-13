@@ -1,6 +1,6 @@
-import type { CheckIn, SigningSteps } from "../api/types.js";
+import type { CheckIn } from "../api/types.js";
 import { type AgentRow, seatable } from "./agents.js";
-import { ALL_SIGNED } from "./signing.js";
+import { ALL_SIGNED, type MetSteps } from "./signing.js";
 
 /**
  * The person's workflow as a block flow: who plans, who writes, who checks without seeing how it was
@@ -125,7 +125,7 @@ export const PREPARED_GATE =
  * `signing` is what the project's signing settings make of release and accept (lib/signing.ts
  * projectSteps). Left out, every step is signed, as the server does for work no settings cover.
  */
-export function buildCouncilFlow(rows: AgentRow[], checkIn: CheckIn, method?: string, signing: SigningSteps = ALL_SIGNED): CouncilFlow {
+export function buildCouncilFlow(rows: AgentRow[], checkIn: CheckIn, method?: string, signing: MetSteps = ALL_SIGNED): CouncilFlow {
   const council = councilOf(rows);
   const { author, checker } = council;
   // The dispatcher takes the first ready stand-in, so a ready one is shown before one still waiting.
@@ -163,7 +163,7 @@ export function buildCouncilFlow(rows: AgentRow[], checkIn: CheckIn, method?: st
           kind: "you",
           stop: "on",
           title: "You approve the plan",
-          detail: release === "passkey" ? "Signed with your passkey, then released" : "You press Release; no passkey",
+          detail: release === "passkey" ? "Signed with your passkey, then released" : release === "sign" ? "You approve it, then it is released" : "You press Release; no passkey",
         },
   );
   steps.push({
@@ -284,7 +284,7 @@ export function buildCouncilFlow(rows: AgentRow[], checkIn: CheckIn, method?: st
         },
   );
   edge("verdict", "merge", "yes", "yes");
-  const recorded = accept === "passkey" ? "your signed acceptance with who wrote, who checked and who signed" : "the acceptance with who wrote, who checked and the signed settings that allowed it";
+  const recorded = accept === "passkey" ? "your signed acceptance with who wrote, who checked and who signed" : accept === "sign" ? "your acceptance with who wrote and who checked" : "the acceptance with who wrote, who checked and the signed settings that allowed it";
   steps.push({ id: "ship", kind: "end", title: "Accepted", detail: `Control Rod records ${recorded}. ${PREPARED_GATE}. Merging or shipping is a separate step you take` });
   edge("merge", "ship", "flow");
 
@@ -296,7 +296,7 @@ export function buildCouncilFlow(rows: AgentRow[], checkIn: CheckIn, method?: st
       : {
           step: "Approve the plan",
           who: "you",
-          does: release === "passkey" ? "Releases the work, signed with your passkey" : "Releases the work with a press; no passkey",
+          does: release === "passkey" ? "Releases the work, signed with your passkey" : release === "sign" ? "Releases the work once you approve it" : "Releases the work with a press; no passkey",
           stopsForYou: "on",
           ifItFails: "Nothing starts until you approve",
         },
@@ -357,7 +357,7 @@ export function buildCouncilFlow(rows: AgentRow[], checkIn: CheckIn, method?: st
       who: "you",
       does: "Sees that another author stepped in",
       stopsForYou: "coming",
-      ifItFails: accept === "passkey" ? "Until then you still sign acceptance on every card" : "Until then the card says which author ran",
+      ifItFails: accept === "passkey" ? "Until then you still sign acceptance on every card" : accept === "sign" ? "Until then you still accept every card yourself" : "Until then the card says which author ran",
     },
     { step: "SCRAM or a tripped interlock", who: "you", does: "Stops the affected work", stopsForYou: "always", ifItFails: "Nothing restarts until you reset it" },
     {

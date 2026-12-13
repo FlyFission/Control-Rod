@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import type { AgentFigure } from "../../api/types.js";
@@ -8,6 +10,8 @@ import { renderPage } from "../../test/render.js";
 import { REGION } from "./layout.js";
 import { LENSES, LENS_COLORS, changeStep, lensById } from "./lenses.js";
 import { OfficeView } from "./OfficeView.js";
+import { Shell } from "../../components/Shell.js";
+import { setPresenting } from "../../lib/presenting.js";
 import { seatFigures, shortCode } from "./seat.js";
 import { causeGroups, exceptionsView, portfolio } from "./exceptions.js";
 import { saveMode } from "../../lib/mode.js";
@@ -446,23 +450,43 @@ describe("the Plant and the archived office themes", () => {
 });
 
 describe("SCRAM while presenting", () => {
-  it("keeps SCRAM at hand, but its count names no runs and asks the control plane for counts only", async () => {
+  it("leaves SCRAM to the top bar, which counts no runs while the Plant presents and asks the control plane for counts only", async () => {
     const asked: string[] = [];
+    setPresenting(false);
     server.use(
       http.get("*/scrams", () => HttpResponse.json({ scrams: [] })),
       http.get("*/office/figures", () => HttpResponse.json({ figures: [figure()], needs_me: 0, inbox_items: 0, hidden: 2, generated_at: new Date().toISOString() })),
-      http.get("*/admin", () => HttpResponse.json({ projects: [] })),
+      http.get("*/admin", () => HttpResponse.json({ projects: [], actions: [] })),
       http.get("*/scrams/preview", ({ request }) => {
         asked.push(new URL(request.url).search);
         return HttpResponse.json({ scope: "organization", running_count: 3, queued_count: 1, presenting: true, counted_at: new Date().toISOString() });
       }),
     );
-    await renderPage(<OfficeView />);
+    // The real shell around the Plant: its top bar's SCRAM reads the Plant's presenting state, and the
+    // Plant has no SCRAM of its own.
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const root = createRootRoute({
+      component: () => (
+        <Shell session={{ registered: true, signed_in: true, user: "ben" }}>
+          <Outlet />
+        </Shell>
+      ),
+    });
+    const plant = createRoute({ getParentRoute: () => root, path: "/plant", component: () => <OfficeView /> });
+    const router = createRouter({ routeTree: root.addChildren([plant]), history: createMemoryHistory({ initialEntries: ["/plant"] }) });
+    await router.load();
+    render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Presenting mode" }));
+    expect(screen.getAllByRole("button", { name: "SCRAM" })).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "SCRAM" }));
     const dialog = screen.getByRole("dialog", { name: "Pull SCRAM" });
     expect(await within(dialog).findByText(/3 runs running now stop, and 1 queued run is held\./)).toBeTruthy();
+    expect(asked.length).toBeGreaterThan(0);
     expect(asked.every((q) => q.includes("presenting=true"))).toBe(true);
     expect(within(dialog).queryByText("Which runs")).toBeNull();
     expect(within(dialog).getByText("Which runs is not shown while presenting.")).toBeTruthy();

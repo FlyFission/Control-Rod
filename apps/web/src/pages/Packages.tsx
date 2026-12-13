@@ -18,7 +18,7 @@ export function Packages() {
   return (
     <div className="place packages-place">
       <header className="place-head">
-        <h1>Packages</h1>
+        <h1>All cards</h1>
         <p className="muted">Say what you want done; intake answers it or drafts a package. Every package is listed below.</p>
       </header>
       <div className="packages-grid">

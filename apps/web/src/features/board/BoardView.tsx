@@ -41,7 +41,8 @@ import {
 import { useAgentPlatform, useRuntimeHolds, useAgents } from "../../lib/useAgents.js";
 import { PRACTICE_NOTE, usePracticeProjectIds } from "../../lib/practice.js";
 import { FirstRunGuide, type GuideState, guideOpen, wasReleased, useGuideHidden } from "./FirstRunGuide.js";
-import { ALL_SIGNED, cardFlowLine, projectSteps } from "../../lib/signing.js";
+import { ALL_SIGNED, cardFlowLine, projectSteps, stepsAsMet } from "../../lib/signing.js";
+import { usePasskeySetting } from "../../lib/passkeySetting.js";
 import type { SigningSteps } from "../../api/types.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { BoardListView } from "./BoardListView.js";
@@ -283,6 +284,8 @@ export function BoardView() {
   // The signing settings a new card here would follow: the active project's, or every step signed
   // when the board is in Nuclear-grade mode. Unknown with no active project: each project has its own.
   const boardSigning = mode === "nuclear-grade" ? ALL_SIGNED : activeProject ? projectSteps(activeProject) : undefined;
+  // The board's words follow the real setting: while passkeys are off, a passkey step is a press.
+  const passkeys = usePasskeySetting();
   const guide: GuideState = {
     ...(boardSigning ? { signing: boardSigning } : {}),
     agentReady: agents.rows.some((r) => r.seated && r.state === "ready"),
@@ -1023,7 +1026,7 @@ export function BoardView() {
           <p className="small">{PRACTICE_NOTE}</p>
           <ol className="small muted">
             <li>The practice agent reads the request and writes a plan. The card then waits in Ready for you.</li>
-            <li>Open the card, read the plan and press Release. Your passkey signs it.</li>
+            <li>Open the card, read the plan and press Release.{passkeys === "on" ? " Your passkey signs it." : ""}</li>
             <li>The practice agent does the work, and the practice checker checks it.</li>
             <li>Open the card again, read the result and press Accept. No pull request is opened.</li>
           </ol>
@@ -1051,7 +1054,7 @@ export function BoardView() {
             </h2>
             <p className="small muted">
               Describe what you want done. An agent drafts a plan.{" "}
-              {boardSigning ? cardFlowLine(boardSigning) : "Each project's settings, under What needs your passkey, say whether it starts on its own and how it is accepted."}
+              {boardSigning ? cardFlowLine(stepsAsMet(boardSigning, passkeys)) : "Each project's settings, under What needs your passkey, say whether it starts on its own and how it is accepted."}
             </p>
           </div>
           <div className="bd-empty-actions">

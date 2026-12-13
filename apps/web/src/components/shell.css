@@ -759,3 +759,13 @@
 .side-panel-overlay[data-full] {
   width: 100vw;
 }
+/* More's groups: a plain label over each, quieter than the More toggle itself. */
+.shell .places-subgroup + .places-subgroup {
+  margin-top: 6px;
+}
+.shell .places-subgroup .places-group-label {
+  padding-top: 6px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--muted);
+}

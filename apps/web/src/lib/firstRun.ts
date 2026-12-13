@@ -2,10 +2,21 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { api, ApiError } from "../api/client.js";
+import type { AdminView } from "../api/types.js";
 import { readSession } from "./storage.js";
 
 /** Set for this browser session when the person chooses "Skip for now" on the setup page. */
 export const SETUP_SKIPPED_KEY = "cr.setupSkipped";
+
+/**
+ * Whether this person may confirm setup: the first person (bootstrap) or anyone allowed setup.record.
+ * Before the admin read answers, only a refusal (403) says no.
+ */
+export function mayRecordSetup(admin: AdminView | undefined, error: unknown): boolean {
+  return admin !== undefined
+    ? Boolean(admin.bootstrap) || admin.actions.some((a) => a.command === "setup.record" && a.allowed)
+    : !(error instanceof ApiError && error.status === 403);
+}
 
 /**
  * Opens setup until the person has confirmed it once (docs/patterns/onboarding.md step 3). "Skip for
@@ -21,11 +32,7 @@ export function useFirstRunSetup(path: string) {
     queryFn: api.admin,
     enabled: shouldCheck,
   });
-  const canRecordSetup =
-    admin.data !== undefined
-      ? Boolean(admin.data.bootstrap) ||
-        admin.data.actions.some((a) => a.command === "setup.record" && a.allowed)
-      : !(admin.error instanceof ApiError && admin.error.status === 403);
+  const canRecordSetup = mayRecordSetup(admin.data, admin.error);
   useEffect(() => {
     if (shouldCheck && !admin.isLoading && canRecordSetup) void navigate({ to: "/setup" });
   }, [shouldCheck, admin.isLoading, canRecordSetup, navigate]);

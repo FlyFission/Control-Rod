@@ -1,13 +1,16 @@
+import { ApiError } from "../api/client.js";
 import type { PackageView } from "../api/types.js";
 import { stalledRun } from "../lib/next.js";
+import { type Condition, severityOf } from "../lib/severity.js";
 
 /**
  * What the terminal raises, and when: a short, fixed list, the way a plant's alarm list is kept.
  * Normal is quiet. Each entry exists because the person has something to do, names that one thing,
- * and has a level by what waiting costs:
- * - an alarm: the work is stopped until the person acts (red, a triangle, flashes until acknowledged);
- * - an alert: the person should look soon; nothing has stopped yet (amber, a diamond, can be shelved).
- * Anything that is only information stays in the status bar, greyed, and is never raised here.
+ * and takes its level from the one severity rule (lib/severity.ts):
+ * - an alarm: the work is stuck (red, a triangle, flashes until acknowledged);
+ * - an alert: a person must act (amber, a diamond, can be shelved).
+ * Anything that is only information (a card with no folder to open a shell in, say) stays in the
+ * status bar, greyed, and is never raised here.
  * terminal-alarms.test.ts holds this list to that: every kind has a level, an action and a reason,
  * and the list stays short.
  */
@@ -21,40 +24,51 @@ export type AlarmAction =
   | { kind: "open-usage"; label: string }
   | { kind: "restart-shell"; label: string };
 
+/** The terminal's two levels, from the severity rule: stuck work is an alarm, a person's action an alert. */
+function levelOf(condition: Condition & ("stuck" | "person-must-act")): Level {
+  return severityOf(condition) === "alarm" ? "alarm" : "alert";
+}
+
 export interface AlarmKind {
   level: Level;
   /** Why this deserves the person's attention now: kept beside the code, read by the test. */
   reason: string;
   action: AlarmAction;
+  /**
+   * False for an alert that must never be hidden: a blocking question stops the run until it is
+   * answered, so an hour's shelving would hide stopped work. Left out, an alert can be shelved.
+   */
+  shelvable?: false;
 }
 
 export const ALARM_KINDS = {
   question: {
-    level: "alarm",
+    level: levelOf("person-must-act"),
     reason: "The card's agent stopped to ask a question and does no more work until it is answered.",
     action: { kind: "answer", label: "Answer" },
+    shelvable: false,
   },
   "run-stalled": {
-    level: "alarm",
+    level: levelOf("stuck"),
     reason: "The card's run ended without a result; nothing moves until someone looks at it.",
     action: { kind: "show-run", label: "Show the run" },
   },
   "shell-lost": {
-    level: "alarm",
+    level: levelOf("person-must-act"),
     reason: "This terminal lost its connection to the shell; typing goes nowhere.",
     action: { kind: "restart-shell", label: "Start again" },
   },
   "check-failed": {
-    level: "alert",
+    level: levelOf("person-must-act"),
     reason: "The check found problems; the card waits for the person's decision before it can merge.",
     action: { kind: "back-to-card", label: "Review findings" },
   },
   usage: {
-    level: "alert",
+    level: levelOf("person-must-act"),
     reason: "The agent's usage window is nearly used up; work stops when it runs out.",
     action: { kind: "open-usage", label: "See usage" },
   },
-} as const satisfies Record<string, AlarmKind>;
+} satisfies Record<string, AlarmKind>;
 
 export type AlarmId = keyof typeof ALARM_KINDS;
 
@@ -67,6 +81,8 @@ export interface Annunciation {
   /** When the condition began (ms since epoch). An alarm's first-out is the earliest. */
   since: number;
   action: AlarmAction;
+  /** False when the alert may not be shelved (ALARM_KINDS shelvable); no Shelve is offered. */
+  shelvable?: false;
   /** Shown as the first of several alarms (the one that started the chain). */
   firstOut: boolean;
   acknowledged: boolean;
@@ -74,8 +90,11 @@ export interface Annunciation {
 
 export interface AlarmFacts {
   view?: PackageView | undefined;
-  /** The terminal's own connection. */
-  shell: "opening" | "live" | "ended" | "failed";
+  /**
+   * The terminal's own connection. "failed" is a shell that was live and lost its connection;
+   * "refused" is one that never opened (a card with no folder, say), which is information, not an alarm.
+   */
+  shell: "opening" | "live" | "ended" | "failed" | "refused";
   /** When the shell lost its connection (ms), if it did. Kept by the caller so it stays the same. */
   shellLostAt?: number | undefined;
   /** The agent's usage window, when known. */
@@ -92,8 +111,10 @@ const at = (iso: string | undefined, fallback: number) => {
 /** The conditions that hold now, before acknowledgement, shelving and first-out. */
 export function activeAlarms(f: AlarmFacts): Omit<Annunciation, "firstOut" | "acknowledged">[] {
   const out: Omit<Annunciation, "firstOut" | "acknowledged">[] = [];
-  const raise = (id: AlarmId, text: string, since: number, detail?: string) =>
-    out.push({ id, level: ALARM_KINDS[id].level, text, since, action: ALARM_KINDS[id].action, ...(detail ? { detail } : {}) });
+  const raise = (id: AlarmId, text: string, since: number, detail?: string) => {
+    const kind: AlarmKind = ALARM_KINDS[id];
+    out.push({ id, level: kind.level, text, since, action: kind.action, ...(kind.shelvable === false ? { shelvable: false as const } : {}), ...(detail ? { detail } : {}) });
+  };
   const view = f.view;
   const runs = view?.runs ?? [];
   const active = runs.some((r) => r.status === "running" || r.status === "queued");
@@ -122,7 +143,7 @@ export function activeAlarms(f: AlarmFacts): Omit<Annunciation, "firstOut" | "ac
 
 /**
  * What the annunciator shows: alarms first, then alerts, each oldest first; shelved alerts left out;
- * acknowledged ones kept, steady. With more than one alarm, the earliest is marked first-out.
+ * acknowledged ones kept, steady. An alert that may not be shelved (a question) is always shown. With more than one alarm, the earliest is marked first-out.
  */
 export function annunciate(
   raised: readonly Omit<Annunciation, "firstOut" | "acknowledged">[],
@@ -130,7 +151,7 @@ export function annunciate(
   shelvedUntil: Readonly<Record<string, number>>,
   now = Date.now(),
 ): Annunciation[] {
-  const shown = raised.filter((a) => a.level === "alarm" || !((shelvedUntil[a.id] ?? 0) > now));
+  const shown = raised.filter((a) => a.level === "alarm" || a.shelvable === false || !((shelvedUntil[a.id] ?? 0) > now));
   const alarms = shown.filter((a) => a.level === "alarm").sort((a, b) => a.since - b.since);
   const alerts = shown.filter((a) => a.level === "alert").sort((a, b) => a.since - b.since);
   const first = alarms.length > 1 ? alarms[0] : undefined;
@@ -191,4 +212,32 @@ export function clock(ms: number): string {
   const m = Math.max(0, Math.floor(ms / 60_000));
   if (m < 60) return `${m}m`;
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+/**
+ * The refusals that mean the terminal cannot open here as things stand (services/api card-terminals.ts
+ * and app.ts): a card with no folder, a folder gone or moved, hidden agent settings, another person's
+ * machine. They are information, greyed in the status bar. Any other error (the network, a server
+ * error, a session that ended, the daemon's program missing) is a lost shell, raised with Start again.
+ */
+const NOT_OPENABLE = new Set([
+  "no-card-folder",
+  "card-folder-gone",
+  "card-folder-moved",
+  "card-git-changed",
+  "card-hidden-agent-config",
+  "card-terminal-owner-only",
+  "not-a-listed-repo",
+  "repo-folder-gone",
+  "repo-folder-moved",
+  "terminal-unsupported",
+  "too-many-terminals",
+]);
+/** Of those, the ones a press of Try again can never change: nothing the person does elsewhere helps a retry. */
+const NEVER_RETRY = new Set(["no-card-folder", "card-terminal-owner-only", "terminal-unsupported", "card-hidden-agent-config"]);
+
+/** How a failed open is shown: "refused" for a not-openable refusal, "failed" (a lost shell) otherwise. */
+export function openFailure(e: unknown): { state: "refused" | "failed"; retry: boolean } {
+  if (e instanceof ApiError && e.code !== undefined && NOT_OPENABLE.has(e.code)) return { state: "refused", retry: !NEVER_RETRY.has(e.code) };
+  return { state: "failed", retry: true };
 }

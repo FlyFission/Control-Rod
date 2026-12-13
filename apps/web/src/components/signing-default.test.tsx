@@ -117,6 +117,13 @@ describe("a new project", () => {
 });
 
 describe("New Work", () => {
+  // These read the words with passkeys required; the press words and the neutral words are below.
+  let passkeys: "on" | "off" | undefined = "on";
+  beforeEach(() => {
+    passkeys = "on";
+    server.use(http.get("*/auth/session", () => HttpResponse.json({ registered: true, signed_in: true, user: "ben", ...(passkeys ? { passkeys } : {}) })));
+  });
+
   async function header(project: WorkspaceProject | null, expected: RegExp) {
     if (project) {
       hydrateServerProjects("ben", [project]);
@@ -155,6 +162,15 @@ describe("New Work", () => {
 
   it("says nothing starts unsigned for a project with no saved settings", async () => {
     await header(base, /Nothing starts until you sign its release with your passkey/);
+  });
+
+  it("says press while passkeys are off, but keeps the passkey for Safety-grade work", async () => {
+    passkeys = "off";
+    await header(withPreset("balanced"), /It starts on its own once the plan is drafted, and you press Accept before the work is handed over\.$/);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /More settings/ }));
+    await user.selectOptions(screen.getByLabelText("Grade"), "safety");
+    await waitFor(() => expect(screen.getByText(/^An agent turns this into a plan\./).textContent).toMatch(/Nothing starts until you sign its release with your passkey/));
   });
 });
 

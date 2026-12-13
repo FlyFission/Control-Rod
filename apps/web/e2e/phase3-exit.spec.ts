@@ -14,7 +14,8 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page);
 });
 
-const EXPECTED_NAV_LABELS = ["Today", "Board", "Inbox", "Plant", "Control room", "Packages", "Snapshots", "Registers", "Records", "Usage", "Setup", "Workflow", "Agents roster", "Policies"];
+// Today, Board and Terminals daily; the rest under More; Control room is the top bar's button.
+const EXPECTED_NAV_LABELS = ["Today", "Board", "Terminals", "Inbox", "Plant", "Usage", "Setup", "Agents roster", "Workflow", "Policies", "All cards", "Registers", "Snapshots", "Records", "Control room"];
 const PLACES = ["inbox", "plant", "packages", "registers", "snapshots", "agents", "usage", "records", "policies", "packages/WP-0007/case"];
 test("accessibility: no WCAG 2.2 AA violations on any place, the case view or the open palette", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium");
@@ -51,7 +52,7 @@ test("keyboard: skip link, every place, palette open, choose and return", async 
   await page.keyboard.press("Tab");
   const first = await page.evaluate(() => document.activeElement?.textContent?.trim());
   const stops: string[] = [first ?? ""];
-  for (let i = 0; i < 35; i++) {
+  for (let i = 0; i < 45; i++) {
     await page.keyboard.press("Tab");
     stops.push(await page.evaluate(() => (document.activeElement?.getAttribute("aria-label") || document.activeElement?.textContent || "").trim().slice(0, 30)));
   }

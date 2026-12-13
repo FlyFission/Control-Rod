@@ -3,7 +3,8 @@
  * (https://ascertain.it/assets/css/main.css, :root, fetched 2026-10-30) as the
  * Platform Plan directs: charcoal ground, Cherenkov blue for action and selection,
  * green for verified, amber for a decision waiting on you. Violet (waiting on
- * someone else), orange-red (stuck) and the changed-input orange are Control Rod's
+ * someone else), orange-red (stuck) and the changed-input grey (a warm stone grey, kept apart
+ * by hue from the cool text, muted and idle greys) are Control Rod's
  * own, since Ascertain has no equivalents. Surfaces are Ascertain's translucent
  * white layers composited over charcoal. Contrast ratios are computed in
  * .nuclear/changes/workbench-ontology/evidence/phase0/tokens-contrast.txt.
@@ -53,7 +54,7 @@
   --needs: #ffb020;
   --waiting: #b89cff;
   --stuck: #ff6b6b;
-  --changed: #ffb347;
+  --changed: #b5ad9f;
   --done: #22f59e;
   --idle: #8b9db0;
   --check: #e58bd8;
@@ -109,7 +110,7 @@
   --accent-dim: #1cd6e4;
   --needs: #ffd059;
   --stuck: #ff9494;
-  --changed: #ffd070;
+  --changed: #d8d0c2;
   --done: #5effba;
   --idle: #b4c6d8;
 }

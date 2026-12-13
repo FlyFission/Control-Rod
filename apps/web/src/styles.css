@@ -229,11 +229,13 @@ textarea {
   border-color: var(--stuck);
   color: var(--stuck);
 }
+/* Information, not a call to act (lib/severity.ts): an inconclusive round starts again on its own, and a
+   minor finding is read, not answered. Grey, never the changed-input colour. */
 .tag.outcome-inconclusive,
 .tag.sev-minor {
   background-color: var(--surface);
-  border-color: var(--changed);
-  color: var(--changed);
+  border-color: var(--muted);
+  color: var(--muted);
 }
 .small-tag {
   margin-left: 6px;
@@ -2165,8 +2167,13 @@ select {
   border-color: var(--accent);
   font-weight: 600;
 }
+/* A warning the person must act on (lib/severity.ts attention): a checker to change before accept,
+   work signed at every step. Information that asks nothing is .cr-note-text, grey. */
 .cr-warn-text {
-  color: var(--changed);
+  color: var(--needs);
+}
+.cr-note-text {
+  color: var(--muted);
 }
 .cr-modal-foot {
   display: flex;
@@ -2270,7 +2277,8 @@ select {
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-/* Shown on the board and a package's runs when no run daemon is answering (lib/daemon.ts). */
+/* Shown on the board and a package's runs when no agent can run (lib/daemon.ts). Its level comes from
+   lib/severity.ts: red only when work is stuck (a daemon gone silent); setup is one grey line. */
 .daemon-notice {
   flex-basis: 100%;
   margin: 8px 0;
@@ -2280,6 +2288,31 @@ select {
   color: var(--text);
   font-size: var(--fs-small);
   overflow-wrap: anywhere;
+}
+.daemon-notice.sev-note {
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+}
+/* The note's detail, one press away: the summary is the row's words, the detail opens under it. */
+.sev-note-more > summary {
+  cursor: pointer;
+}
+.sev-note-more[open] {
+  flex-basis: 100%;
+}
+.sev-note-more > span {
+  display: block;
+  margin-top: 2px;
+}
+
+/* The one rule's levels (lib/severity.ts). A note is information: one grey line, never red or amber. */
+.sev-note {
+  color: var(--muted);
+  font-size: var(--fs-small);
 }
 
 /* Signing from a terminal (components/TerminalSignHint.tsx): one line at the bottom while a step

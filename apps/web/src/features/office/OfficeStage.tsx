@@ -528,7 +528,7 @@ export function FigureMark({
             >
               <path
                 d="M5 1.2 9 8.6H1z"
-                style={{ stroke: "var(--changed, #ffb347)" }}
+                style={{ stroke: "var(--changed)" }}
                 strokeWidth="1.6"
                 strokeLinejoin="round"
                 fill="none"

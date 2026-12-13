@@ -5,6 +5,8 @@ import { api } from "../api/client.js";
 import type { CheckIn, SigningSteps, WorkPackage } from "../api/types.js";
 import { CHECK_IN_CHOICES, type AgentRow } from "../lib/agents.js";
 import { buildCouncilFlow, councilOf, type FlowStep } from "../lib/councilFlow.js";
+import { usePasskeySettingFrom } from "../lib/passkeySetting.js";
+import { ALL_SIGNED, stepsAsMet } from "../lib/signing.js";
 import { spineOf } from "../lib/councilLayout.js";
 import { DEFAULT_DRILL_SCENARIO, simulateCouncilDrill, type DrillScenario } from "../lib/drillSimulator.js";
 import type { ParsedSkillDraft } from "../lib/skillPorting.js";
@@ -238,9 +240,11 @@ export function WorkflowEditor({
   }, [view, pfdMode, projectId, liveRefreshTick]);
 
   const council = useMemo(() => councilOf([...rows]), [rows]);
+  const passkeys = usePasskeySettingFrom(queryClient);
   const councilFlow = useMemo(
-    () => buildCouncilFlow([...rows], spec.checkIn, spec.name, signingSteps),
-    [rows, spec.checkIn, spec.name, signingSteps],
+    // In the words of the real setting: while passkeys are off, a passkey step is a press.
+    () => buildCouncilFlow([...rows], spec.checkIn, spec.name, stepsAsMet(signingSteps ?? ALL_SIGNED, passkeys)),
+    [rows, spec.checkIn, spec.name, signingSteps, passkeys],
   );
   const displayedCouncilFlow = useMemo(() => {
     if (pfdStreamFilter === "full") return councilFlow;
@@ -663,7 +667,7 @@ export function WorkflowEditor({
           return (
             <p className="wfe-in-force" data-state="saved">
               <strong>In force:</strong> {inForce.name}, {inForce.from}. Every run that starts from now on follows it, except on a
-              card with a workflow picked for it in New change or on the card.
+              card with a workflow picked for it in New card or on the card.
               {(packageId || projectId) && inForce.from.startsWith("your default") ? ` Save here to give ${where} its own.` : ""}
             </p>
           );

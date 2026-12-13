@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { daemonSeenAt, liveFallback, markStreamLiveForDriver, resetLiveStatus, scopedInvalidationKeys, untilNextReset, usageInterval, useLiveEvents, useLiveStatus } from "./live.js";
+import { QueryClient, QueryClientProvider, QueryObserver, useQuery } from "@tanstack/react-query";
+import { RECONCILE_MS, daemonSeenAt, liveFallback, markStreamLiveForDriver, startReconciliation, resetLiveStatus, scopedInvalidationKeys, untilNextReset, usageInterval, useLiveEvents, useLiveStatus } from "./live.js";
 import { installTabs, settleTabs } from "../test/tabs.js";
 
 /** A stand-in event stream the test can push messages through. */
@@ -358,25 +358,27 @@ describe("live events", () => {
     }
   });
 
-  it("gives a following tab the run's new lines from the leader's stream", async () => {
+  it("puts a run's new lines in the open log of every tab, from the one stream the leader holds", async () => {
     vi.stubGlobal("EventSource", FakeSource);
     const tabs = installTabs();
     try {
       resetLiveStatus();
       const leaderQc = new QueryClient();
       const followerQc = new QueryClient();
-      followerQc.setQueryData(["runlog", "WP-1", "R-1"], { lines: ["a"], total: 1 });
+      for (const qc of [leaderQc, followerQc]) qc.setQueryData(["runlog", "WP-1", "R-1"], { lines: ["a"], total: 1 });
       const wrapperFor = (qc: QueryClient) => ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
-      renderHook(() => useLiveEvents(true), { wrapper: wrapperFor(leaderQc) });
+      const leader = renderHook(() => useLiveEvents(true), { wrapper: wrapperFor(leaderQc) });
       await act(async () => settleTabs());
       const source = FakeSource.last!;
-      renderHook(() => useLiveEvents(true), { wrapper: wrapperFor(followerQc) });
+      const follower = renderHook(() => useLiveEvents(true), { wrapper: wrapperFor(followerQc) });
       await act(async () => settleTabs());
       expect(FakeSource.last).toBe(source);
       act(() => source.emit("open", {}));
       act(() => source.emit("run-log", { runId: "R-1", packageId: "WP-1", from: 1, total: 2, stored: 2, lines: ["b"] }));
       await act(async () => settleTabs());
-      await waitFor(() => expect(followerQc.getQueryData(["runlog", "WP-1", "R-1"])).toEqual({ lines: ["a", "b"], total: 2 }));
+      for (const qc of [leaderQc, followerQc]) await waitFor(() => expect(qc.getQueryData(["runlog", "WP-1", "R-1"])).toEqual({ lines: ["a", "b"], total: 2 }));
+      leader.unmount();
+      follower.unmount();
     } finally {
       tabs.restore();
       vi.unstubAllGlobals();
@@ -446,5 +448,37 @@ describe("usage limits between frames", () => {
     expect(ms as number).toBeGreaterThan(3_590_000);
     expect(interval({ state: { data: { providers: [] } } })).toBe(false);
     resetLiveStatus();
+  });
+});
+
+describe("the slow reconciliation", () => {
+  it("reads again only mounted data older than the reconciliation window", async () => {
+    vi.useFakeTimers();
+    const qc = new QueryClient();
+    const observe = (queryKey: readonly unknown[]) => {
+      qc.setQueryData(queryKey, []);
+      const fn = vi.fn(async () => []);
+      const unsubscribe = new QueryObserver(qc, { queryKey, queryFn: fn, staleTime: Infinity }).subscribe(() => undefined);
+      return { fn, unsubscribe };
+    };
+    try {
+      const stop = startReconciliation(qc);
+      const old = observe(["office"]);
+      vi.advanceTimersByTime(RECONCILE_MS / 2);
+      const fresh = observe(["packages"]);
+      qc.setQueryData(["unmounted"], 1);
+      const unmounted = vi.fn(async () => 1);
+      qc.getQueryCache().find({ queryKey: ["unmounted"] })!.setOptions({ queryKey: ["unmounted"], queryFn: unmounted });
+      qc.getQueryCache().find({ queryKey: ["unmounted"] })!.setState({ dataUpdatedAt: 0 });
+      vi.advanceTimersByTime(RECONCILE_MS / 2);
+      await vi.waitFor(() => expect(old.fn).toHaveBeenCalledTimes(1));
+      expect(fresh.fn).not.toHaveBeenCalled();
+      expect(unmounted).not.toHaveBeenCalled();
+      stop();
+      fresh.unsubscribe();
+      old.unsubscribe();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

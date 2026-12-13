@@ -44,7 +44,9 @@ import { checkInstructionPaths } from "./instruction-firewall.js";
 import { pullRequestWatcher } from "./pr-watch.js";
 import { fixupTarget } from "./fixup.js";
 import { worktreeRemovedAt } from "./tidy.js";
-import { issueOf } from "./issues.js";
+import { issueOf, namedIssueFile } from "./issues.js";
+import { getOriginRemoteUrl } from "./repo-git.js";
+import { SAFE_OWNER_REPO, parseGithubOwnerRepoFromUrl } from "./repo-paths.js";
 import { ACTION_ROLES, type SignerAction, highConsequence, holdsHardwareKey, lockSigner, needsOf, requireAuthority, requireHardwareKey, signingGaps } from "./authority.js";
 import { teach } from "./refusals.js";
 import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, RUNNABLE, activePin, recordProbes, withFake } from "./runtimes.js";
@@ -234,10 +236,24 @@ export async function createCapture(db: Db, cfg: WorkConfig, user: string, text:
     throw new Refusal(400, "too-large", `The text is ${visible.length.toLocaleString("en-US")} characters. A capture holds up to ${limits.visible_text.toLocaleString("en-US")}, not counting attachments`);
   }
   const checkout = checkoutSelection === undefined ? undefined : await bindCheckout(checkoutSelection);
+  // A task in a repository that names a GitHub issue carries the issue's words, so the author, which
+  // has no network, need not stop to ask for them (issues.ts). Typed tasks only: an import brings its own.
+  let text2 = visible;
+  if (checkout && !names.has("issue.md") && files.length < limits.attachments) {
+    const repo = SAFE_OWNER_REPO.test(checkout.repo)
+      ? checkout.repo.replace(/\.git$/i, "").toLowerCase()
+      : parseGithubOwnerRepoFromUrl(await getOriginRemoteUrl(checkout.path, checkout.root).catch(() => ""));
+    const named = await namedIssueFile({}, visible, repo);
+    const said = named ? `${visible}\n\n${named.line}` : visible;
+    if (named && said.length <= limits.visible_text && (!named.file || named.file.bytes.length <= limits.attachment_bytes)) {
+      text2 = said;
+      if (named.file) files.push(named.file);
+    }
+  }
   const capture = {
     schema_version: "0.1.0",
     id: `C-${randomUUID().slice(0, 8)}`,
-    text: visible,
+    text: text2,
     source,
     ...(checkout ? { checkout } : {}),
     created_at: now(),

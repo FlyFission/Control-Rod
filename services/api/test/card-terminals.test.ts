@@ -4,7 +4,7 @@ import type { ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import { CardTerminals, INPUT_MAX, PROMPT_DIR_ENV, type SpawnFn, type TerminalSink, cardPromptDir, cardPromptEnabled, gitLinkIntact, shellEnv, terminalSize, worktreeGitDir } from "../src/card-terminals.js";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Refusal } from "../src/refusal.js";
@@ -466,8 +466,8 @@ describe("card folder's link to its Git history", () => {
     mkdirSync(card);
     writeFileSync(join(card, ".git"), `gitdir: ${bound}\n`);
     expect(gitLinkIntact(card, bound)).toBe(true);
-    // The same Git folder named by its real path, as git may write it.
-    writeFileSync(join(card, ".git"), `gitdir: ${join(base, "real", "repo", ".git", "worktrees", "card")}\n`);
+    // The same Git folder named by its real path, as git writes it.
+    writeFileSync(join(card, ".git"), `gitdir: ${realpathSync(bound)}\n`);
     expect(gitLinkIntact(card, bound)).toBe(true);
     // A link inside the repository's Git folder that leads to the bound folder is still refused.
     symlinkSync(bound, join(base, "real", "repo", ".git", "worktrees", "alias"));

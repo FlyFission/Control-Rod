@@ -210,8 +210,18 @@ function buildPostgres() {
   }
 }
 
+/**
+ * The environment with a locale PostgreSQL can start under. On macOS, with no LC_ALL, LC_CTYPE or
+ * LANG (a card's test run, a bare shell), PostgreSQL 17 asks the system for a default locale, which
+ * starts threads, and the server refuses: "postmaster became multithreaded during startup".
+ */
+function withLocale(env, platform = process.platform) {
+  if (platform !== "darwin" || env.LC_ALL || env.LC_CTYPE || env.LANG) return env;
+  return { ...env, LC_ALL: "en_US.UTF-8" };
+}
+
 try {
-  const env = { ...process.env };
+  const env = withLocale({ ...process.env });
   if (!env.TEST_DATABASE_URL) {
     // CONTROLROD_TEST_PG_SERVER=bundled insists on the embedded PostgreSQL that
     // `controlrod start` runs, even where the host has a newer server (CI does).

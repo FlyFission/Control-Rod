@@ -6,7 +6,7 @@ Release decision: **pending the owner's yes on a card naming this PR and service
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
-| (pending) | | | | | |
+| Merge this PR with its trust surface `services/api/src/auth.ts` | deferred | deferred | deferred | Owner's decision card in the project thread | deferred |
 
 - Rollback: revert; the room's `t` goes away and the card shell stays app-only.
 - Monitoring: the owner's next `controlrod` after `controlrod update`.

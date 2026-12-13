@@ -16,7 +16,7 @@
  * Each outer level passes a stop signal in and waits for the level below; only the innermost one
  * handles signals itself (stops the stack). The root-outside level owns the work folder and removes it.
  */
-import { copyFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { tmpdir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -311,7 +311,9 @@ async function main() {
   handleStops();
   const as = runAsUser();
   const ownWork = !process.env.AH_WORK;
-  const work = process.env.AH_WORK ?? mkdtempSync(join(tmpdir(), "autonomy-harness-"));
+  // The real path: macOS tmpdir() is under /var, a link to /private/var, and Repo folders are
+  // compared by real path, so a linked path is "not inside one of your Repo folders".
+  const work = realpathSync(process.env.AH_WORK ?? mkdtempSync(join(tmpdir(), "autonomy-harness-")));
   // mkdtemp makes the folder 0700 and owned by root; the stack user must reach the daemon binary and
   // the scenario folders inside it, as outsideNamespace() allows on Linux.
   if (ownWork) chmodSync(work, 0o755);

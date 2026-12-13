@@ -78,8 +78,15 @@ jobs:
           # and trust its CA machine wide (README, "macOS").
           if [ "$RUNNER_OS" = macOS ]; then extra=(--mac-global); fi
           # Linux: sudo gives the harness one private mount and network namespace; the stack runs as $USER.
+          # Into a file, not a pipe: the step ends with the harness and keeps its exit status (a pipe
+          # to tee would hide it, and a process left behind would hold the pipe open).
+          status=0
           sudo -E env "PATH=$PATH" node tools/autonomy-harness/run.mjs --faults "$faults" --run-as "$USER" \
-            --gate expected --threshold "${AUTONOMY_THRESHOLD:-0.85}" --json "$RUNNER_TEMP/autonomy-report.json" "${extra[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+            --gate expected --threshold "${AUTONOMY_THRESHOLD:-0.85}" --json "$RUNNER_TEMP/autonomy-report.json" "${extra[@]}" \
+            > "$RUNNER_TEMP/autonomy.log" 2>&1 < /dev/null || status=$?
+          cat "$RUNNER_TEMP/autonomy.log"
+          cat "$RUNNER_TEMP/autonomy.log" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

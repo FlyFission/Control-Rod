@@ -211,7 +211,7 @@ let lastEventId: string | undefined;
 /** The reads the board's work rests on; after a drop the stream reads live again only once these succeed. */
 const REQUIRED_READS: readonly string[] = ["packages", "office"];
 
-/** A stream that sends nothing for this long is treated as dropped. The server sends a heartbeat about every 15 s. */
+/** A stream that sends nothing for this long is treated as dropped. The server sends a heartbeat about every 10 s (STREAM_HEARTBEAT_MS). */
 export const STALL_MS = 45_000;
 
 /** How long a page without its stream waits before each new try; the last wait repeats until a stream answers. */

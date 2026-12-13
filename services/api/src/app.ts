@@ -147,6 +147,12 @@ export const VERSION = "0.1.0";
 /** The most missed events the stream replays on reconnect; further behind gets a loss frame. */
 export const STREAM_REPLAY_MAX = 5000;
 
+/**
+ * How often the event stream sends its heartbeat, which carries when the daemon last claimed. The
+ * web app calls the daemon silent after 20 s without a claim; a 10 s beat keeps that margin wide.
+ */
+export const STREAM_HEARTBEAT_MS = 10_000;
+
 export interface AppOptions {
   db: Db;
   /** Where unhandled errors are reported. Default: one line on standard error with the stack. */
@@ -174,7 +180,7 @@ export interface AppOptions {
   questionTimeoutSeconds?: number;
   /** The most missed events the stream replays on reconnect. Default STREAM_REPLAY_MAX. */
   streamReplayMax?: number;
-  /** How often the event stream sends its heartbeat (and the cursors it carries). Default 15 s; tests shorten it. */
+  /** How often the event stream sends its heartbeat (and the cursors it carries). Default STREAM_HEARTBEAT_MS; tests shorten it. */
   heartbeatMs?: number;
   /** The most event streams open at once. Default STREAM_MAX. */
   streamMax?: number;
@@ -1611,7 +1617,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       if (closed || res.destroyed) return;
       const seen = daemonSeenAt();
       res.write(`event: heartbeat\ndata: ${JSON.stringify({ at: new Date().toISOString(), ...(seen ? { daemon_seen_at: seen } : {}), runs: liveRunCursors(caller.orgId) })}\n\n`);
-    }, opts.heartbeatMs ?? 15000);
+    }, opts.heartbeatMs ?? STREAM_HEARTBEAT_MS);
     const cleanup = () => {
       closed = true;
       clearInterval(ping);

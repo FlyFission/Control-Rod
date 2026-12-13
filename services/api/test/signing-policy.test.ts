@@ -563,6 +563,61 @@ describe("signing policy on a project", () => {
     expect(JSON.stringify(old.reconciliation ?? {})).not.toMatch(/process group/);
   });
 
+  describe("a run lost when the runner restarted (#438)", () => {
+    const rcpt = (generation: number, containment: "cgroup" | "process-group") => ({
+      pid: 4242, pgid: 4242, process_start: "123456", boot_id: "boot-1", generation, started_at: new Date().toISOString(), containment,
+      ...(containment === "cgroup" ? { unit: `controlrod-run-x-g${generation}` } : {}),
+    });
+    async function lose(runId: string, containment: "cgroup" | "process-group", generation = 1) {
+      expect((await asDaemon(`/runner/runs/${runId}/log`, { lines: [], receipt: rcpt(generation, containment) })).statusCode).toBe(200);
+      const r = await asDaemon(`/runner/runs/${runId}/evidence`, { observation: "process-gone", receipt: rcpt(generation, containment) });
+      expect(r.statusCode, r.body).toBe(200);
+    }
+    const authors = async (id: string) => (await view(id)).runs.filter((r: Json) => r.role === "author");
+
+    it("runs an author again once on its own when the restarted runner proved its scope empty", async () => {
+      const id = await drafted("LOSTCG");
+      const first = await claimFor("author", ["fake"], id);
+      await lose(first.run.id, "cgroup");
+      const old = (await authors(id)).find((r: Json) => r.id === first.run.id);
+      expect(old).toMatchObject({ status: "lost", reconciliation: { disposition: "process-gone" } });
+      expect(old.error).not.toMatch(/waits for you/);
+      const next = (await authors(id)).find((r: Json) => r.id === old.requeued_as);
+      expect(next).toMatchObject({ status: "queued", generation: 2 });
+
+      // Lost a second time: it waits for a person, never a loop.
+      const again = await claimFor("author", ["fake"], id);
+      expect(again.run.id).toBe(next.id);
+      await lose(again.run.id, "cgroup", 2);
+      expect((await authors(id)).find((r: Json) => r.id === again.run.id)).toMatchObject({ status: "lost" });
+      expect((await authors(id)).find((r: Json) => r.id === again.run.id).requeued_as).toBeUndefined();
+    });
+
+    it("keeps an author on process group evidence waiting, and says why in plain words", async () => {
+      const id = await drafted("LOSTPG");
+      const first = await claimFor("author", ["fake"], id);
+      await lose(first.run.id, "process-group");
+      const old = (await authors(id)).find((r: Json) => r.id === first.run.id);
+      expect(old.status).toBe("lost");
+      expect(old.requeued_as).toBeUndefined();
+      expect(old.outcome_unknown).toBeDefined();
+      expect(old.error).toMatch(/could still be changing files, so it waits for you/);
+    });
+
+    it("runs a check again on process group evidence, because a checker works read-only", async () => {
+      const id = await drafted("LOSTCHK");
+      const author = await claimFor("author", ["fake"], id);
+      await asDaemon(`/runner/runs/${author.run.id}/complete`, { status: "succeeded", outputs: [{ name: "report.md", content_base64: b64("done") }] });
+      const check = await claimFor("pre-check", ["codex"], id);
+      await lose(check.run.id, "process-group");
+      const checks = (await view(id)).runs.filter((r: Json) => r.role === "pre-check");
+      const old = checks.find((r: Json) => r.id === check.run.id);
+      expect(old).toMatchObject({ status: "lost", reconciliation: { disposition: "abandoned" } });
+      expect(old.reconciliation.evidence).toMatch(/read-only/);
+      expect(checks.find((r: Json) => r.id === old.requeued_as)).toMatchObject({ status: "queued", generation: 2 });
+    });
+  });
+
   it("refuses a press made on a card that changed since it was shown", async () => {
     const id = await drafted("CHANGED");
     const r = await asOwner("POST", `/packages/${id}/decisions`, {

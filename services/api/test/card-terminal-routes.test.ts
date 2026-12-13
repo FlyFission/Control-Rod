@@ -91,7 +91,8 @@ beforeAll(async () => {
   expect((await signed("settings.repo-folders", { folders: [drive] })).statusCode).toBe(200);
   const made = await signed("project.workspace-create", { name: "app", repo: "app", workspaceRoot: drive, signing_preset: "balanced" });
   expect(made.statusCode, made.body).toBeLessThan(300);
-  const r = await post("/prompt", { repo_path: repo, text: "Add a health check" });
+  // Worded so it still goes through intake (a plain "Add ..." skips it, #376).
+  const r = await post("/prompt", { repo_path: repo, text: "The app needs a health check" });
   expect(r.statusCode, r.body).toBe(201);
   const capture = r.json().card_id as string;
   cardPackage = await intake(capture);

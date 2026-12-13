@@ -52,9 +52,10 @@ import { teach } from "./refusals.js";
 import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, RUNNABLE, activePin, recordProbes, withFake } from "./runtimes.js";
 import { exhaustedAgents, usageHoldReason } from "./usage-limits.js";
 import { benchedRuntimes, setupView } from "./setup.js";
-import { projectDefaultLane, projectRuntimePrefs } from "./workspace-projects.js";
+import { projectDefaultLane, projectRuntimePrefs, resolveWorkspaceMode } from "./workspace-projects.js";
 import { currentCredential, ownerOf } from "./tenancy.js";
-import { type SigningPolicy, governingPolicy, modeFor, policyReleasesNow, policyRef, policySignerValid } from "./signing-policy.js";
+import { type SigningPolicy, ROUTINE_LANES, governingPolicy, modeFor, policyForProject, policyReleasesNow, policyRef, policySignerValid } from "./signing-policy.js";
+import { directPackage, simpleChange, taskText } from "./direct-start.js";
 import { PRACTICE_AUTHOR, PRACTICE_CHECKER, PRACTICE_RUNTIME_HOLD, captureProjectId, guardPracticeCapture, isPracticeProject, isPracticeRuntime, practiceOffer } from "./practice.js";
 import { checkerModelAdmitted, countedProvider, defaultCheckerModel, verifyCountedAttestation } from "./run-attestation.js";
 import { mayBeSameRuntime, vendorFamilies } from "./vendor-families.js";
@@ -260,6 +261,9 @@ export async function createCapture(db: Db, cfg: WorkConfig, user: string, text:
     disposition: "pending",
   };
   return command(db, "capture.create", async (c) => {
+    // A simple ask may be released in this transaction (startWithoutIntake), so it holds the SCRAM
+    // gate first, as every release does: a SCRAM pull then waits for it or is seen by it.
+    await enterScramGate(c);
     // The disclosure gate: only a classified capture goes on to intake, and only a person with lane
     // authority classifies. Anyone else's capture waits, unclassified, for someone who can.
     await guardPracticeCapture(c, user, visible, checkout);
@@ -279,7 +283,7 @@ export async function createCapture(db: Db, cfg: WorkConfig, user: string, text:
     }
     if (classified) {
       await markObject(c, "capture", capture.id, lane!, `classified at capture by ${user}`);
-      await queueRun(c, cfg, capture.id, 0, "intake", 1);
+      if (!(await startWithoutIntake(c, cfg, body, files.map((f) => f.name)))) await queueRun(c, cfg, capture.id, 0, "intake", 1);
     }
     await appendEvent(c, "capture.created", capture.id, { kind: "human", id: user }, {
       attachments: files.map((f) => f.name),
@@ -4233,17 +4237,7 @@ async function finishIntake(c: Tx, cfg: WorkConfig, row: Json, outputs: { name: 
     // A playbook launch is recorded too, so a project default set while intake ran cannot move the
     // drafts onto a pack their tickets were not shaped for.
     pkg.workflow = taggedWorkflow ?? "playbook";
-    // An agent never lowers a lane: a package is at least as sensitive as the request it came from.
-    const capLane = await laneOf(c, "capture", capture.id, capture.lane);
-    if (capLane && isLane(pkg.data_lane) && !covers(pkg.data_lane, capLane)) pkg.data_lane = capLane;
-    validate(cfg, "WorkPackage.json", pkg);
-    await checkDependsOn(c, String(pkg.id), pkg);
-    await c.query("insert into packages (id, revision, status, capture_id, body) values ($1, 0, 'draft', $2, $3)", [pkg.id, capture.id, pkg])
-      .catch((e) => { throw dependencyRefusal(e); });
-    await markObject(c, "package", String(pkg.id), pkg.data_lane, `drafted by intake from capture ${capture.id}`, await packageInputs(c, pkg, capture.id));
-    // Nuclear-grade, as intake judged it, is recorded where no draft edit reaches: the signing floor reads it.
-    await appendEvent(c, "package.drafted", pkg.id, agent, { capture: capture.id, nuclear: isNuclearDraft });
-    if(cfg.guidedPreparation) await enrollPreparationTx(c,cfg,SYSTEM,pkg.id as string,{package_revision:0,idempotency_key:`intake-${capture.id}-${pkg.id}`});
+    await insertDraftTx(c, cfg, capture, pkg, agent, isNuclearDraft, "drafted by intake");
     created.push(pkg.id as string);
   }
   const updated = { ...capture, disposition: "package", package_id: created[0] };
@@ -4253,6 +4247,57 @@ async function finishIntake(c: Tx, cfg: WorkConfig, row: Json, outputs: { name: 
   // completion already holds the SCRAM gate; a card the policy, SCRAM or preparation refuses
   // simply stays a draft for a person.
   for (const id of created) await autoDecide(c, cfg, id, 0, "release");
+}
+
+/** Files one drafted package from a capture: lane floor, schema, dependencies, marking, event, preparation. */
+async function insertDraftTx(c: Tx, cfg: WorkConfig, capture: Json, pkg: Json, agent: Actor, nuclear: boolean, how: string): Promise<void> {
+  // An agent never lowers a lane: a package is at least as sensitive as the request it came from.
+  const capLane = await laneOf(c, "capture", capture.id, capture.lane);
+  if (capLane && isLane(pkg.data_lane) && !covers(pkg.data_lane, capLane)) pkg.data_lane = capLane;
+  validate(cfg, "WorkPackage.json", pkg);
+  await checkDependsOn(c, String(pkg.id), pkg);
+  await c.query("insert into packages (id, revision, status, capture_id, body) values ($1, 0, 'draft', $2, $3)", [pkg.id, capture.id, pkg])
+    .catch((e) => { throw dependencyRefusal(e); });
+  await markObject(c, "package", String(pkg.id), pkg.data_lane, `${how} from capture ${capture.id}`, await packageInputs(c, pkg, capture.id));
+  // Nuclear-grade, as intake judged it, is recorded where no draft edit reaches: the signing floor reads it.
+  await appendEvent(c, "package.drafted", pkg.id, agent, { capture: capture.id, nuclear });
+  if(cfg.guidedPreparation) await enrollPreparationTx(c,cfg,SYSTEM,pkg.id as string,{package_revision:0,idempotency_key:`intake-${capture.id}-${pkg.id}`});
+}
+
+/**
+ * A simple ask skips the intake run (issue #376): a classified software request with a repository
+ * checkout, in a playbook software project whose signed policy releases routine cards on its own,
+ * that reads as exactly one change (direct-start.ts). Its one package is drafted here as intake would
+ * draft it and released at once. Every rule that decides the release is checked before the draft is
+ * filed; if the release still refuses (SCRAM, an administrative change in flight), the card waits as
+ * a draft for a person, exactly as an intake draft would. Returns whether the draft was filed. Three-way
+ * on sets release to a press, so it always keeps intake.
+ */
+async function startWithoutIntake(c: Tx, cfg: WorkConfig, capture: Json, attachments: string[]): Promise<boolean> {
+  if (!capture.checkout || cfg.guidedPreparation || !isLane(capture.lane) || !ROUTINE_LANES.has(capture.lane)) return false;
+  const text = String(capture.text ?? "");
+  const tags = captureTags(text) ?? [];
+  if (tags.some((t) => t.key === "mode" && t.value.toLowerCase() !== "software")) return false;
+  if (captureNamesWorkflow(text)) return false;
+  const projectIds = [...new Set(tags.filter((t) => t.key === "project-id").map((t) => t.value.trim()))];
+  if (projectIds.length !== 1) return false;
+  const task = taskText(text);
+  if (!simpleChange(task)) return false;
+  const owner = await ownerOf(c, "capture", capture.id);
+  const project = (await c.query<{ body: Json }>(
+    "select body from projects where id = $1 and org_id = $2 and coalesce(body->>'status', 'active') = 'active'", [projectIds[0], owner?.org_id])).rows[0]?.body;
+  if (!project || project.mode !== "software" || resolveWorkspaceMode(project) === "nuclear-grade") return false;
+  if (!(await policyReleasesNow(c, await policyForProject(c, project)))) return false;
+  if ((await intakeWorkflow(c, capture.id, text)).workflow !== "playbook") return false;
+  if (await resolveSavedWorkflowSpec(c, { package_id: capture.id, role: "intake" }, undefined)) return false;
+  const pkg = directPackage(`${capture.id.slice(2).toUpperCase()}-1`, task, projectIds[0]!, capture.lane, attachments);
+  await insertDraftTx(c, cfg, capture, pkg, SYSTEM, false, "drafted from the request itself");
+  const updated = { ...capture, disposition: "package", package_id: pkg.id };
+  validate(cfg, "Capture.json", updated);
+  await c.query("update captures set body = $2 where id = $1", [capture.id, updated]);
+  await appendEvent(c, "capture.started-directly", capture.id, SYSTEM, { package: pkg.id });
+  await autoDecide(c, cfg, String(pkg.id), 0, "release");
+  return true;
 }
 
 async function finishAuthor(c: Tx, cfg: WorkConfig, row: Json, agent: Actor, outputs: { name: string; bytes: Buffer }[] = [], tests: TestRun | null = null) {

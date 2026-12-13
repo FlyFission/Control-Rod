@@ -495,6 +495,35 @@ export function liveFallback(ms: number): number | false {
   return liveState.status === "live" ? false : ms;
 }
 
+/**
+ * Usage limits change on their own when a window resets (and a pause set to end at the reset ends
+ * then): while the stream is live they are read again just after the soonest reset or used-up time
+ * they name, instead of on a timer. False when they name none ahead.
+ */
+export function untilNextReset(data: unknown, now = Date.now()): number | false {
+  let soonest = Infinity;
+  const visit = (v: unknown, depth: number) => {
+    if (depth > 6 || v === null || typeof v !== "object") return;
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if ((k === "resets_at" || k === "until") && typeof x === "string") {
+        const t = Date.parse(x);
+        if (t > now && t < soonest) soonest = t;
+      } else visit(x, depth + 1);
+    }
+  };
+  visit(data, 0);
+  // A second past the reset, so the reading after it is the one taken; never sooner than that.
+  return soonest === Infinity ? false : Math.max(1000, soonest - now + 1000);
+}
+
+/**
+ * The refetch interval for usage limits and what is built on them: while the stream is live, only at
+ * the next reset they name (a runtimes frame brings every new reading, pause and unpause); else `ms`.
+ */
+export function usageInterval(ms: number): (q: { state: { data: unknown } }) => number | false {
+  return (q) => (liveState.status === "live" ? untilNextReset(q.state.data) : ms);
+}
+
 /** Refreshes reads on screen that nothing refreshed for RECONCILE_MS. Returns the stop function. */
 export function startReconciliation(qc: QueryClient, every = RECONCILE_MS): () => void {
   const t = setInterval(() => {

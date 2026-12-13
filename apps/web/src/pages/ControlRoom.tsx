@@ -8,7 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { liveFallback } from "../lib/live.js";
+import { liveFallback, usageInterval } from "../lib/live.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client.js";
 import { HoldQueueModule } from "../components/control-room/HoldQueueModule.js";
@@ -199,13 +199,13 @@ export function ControlRoom() {
   const summary = useQuery({
     queryKey: ["control-room-summary"],
     queryFn: api.controlRoomSummary,
-    refetchInterval: () => liveFallback(30_000),
+    refetchInterval: usageInterval(30_000),
     refetchIntervalInBackground: false,
   });
   const limits = useQuery({
     queryKey: ["usage-limits"],
     queryFn: api.usageLimits,
-    refetchInterval: () => liveFallback(60_000),
+    refetchInterval: usageInterval(60_000),
     refetchIntervalInBackground: false,
   });
   const activeRuns = useQuery({

@@ -150,6 +150,14 @@ func TestGrokIgnoresInstructionsInDeniedFolders(t *testing.T) {
 		t.Fatalf("a .grok folder in the denied home refused the run: %v", err)
 	}
 	os.RemoveAll(ws.RunHome)
+	// The workspace itself is reopened inside the denied home, so a file planted there still counts.
+	if err := os.WriteFile(filepath.Join(ws.Dir, "AGENTS.md"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var pe *PreflightError
+	if _, err := (grokAdapter{}).Command(grokRun("author", ""), ws, testPolicy(), at); !errors.As(err, &pe) || !strings.Contains(pe.Reason, "AGENTS.md") {
+		t.Fatalf("an AGENTS.md in a workspace inside the denied home was not refused: %v", err)
+	}
 }
 
 func TestGrokVersionLoginAndModels(t *testing.T) {

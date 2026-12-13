@@ -284,12 +284,7 @@ func grokBridgeFor(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths) (*
 	if err != nil {
 		return nil, err
 	}
-	var loaded []string
-	for _, h := range hits {
-		if !slices.ContainsFunc(deny, func(d string) bool { return within(h, d) }) {
-			loaded = append(loaded, h)
-		}
-	}
+	loaded := loadableInstructionHits(hits, deny, dir)
 	if ws.Checkout != nil {
 		if err := checkoutInstructionRefusal(context.Background(), "Grok CLI", ws, dir, loaded); err != nil {
 			return nil, err

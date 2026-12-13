@@ -267,12 +267,7 @@ func opencodeBridgeFor(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths
 			}
 		}
 	}
-	var loaded []string
-	for _, h := range hits {
-		if !slices.ContainsFunc(deny, func(d string) bool { return within(h, d) }) {
-			loaded = append(loaded, h)
-		}
-	}
+	loaded := loadableInstructionHits(hits, deny, dir)
 	// In a checkout, Git's folders are shown read-only and the repository's own committed
 	// instruction files are allowed (checkout_author.go). Project configuration stays off either
 	// way (opencodeProcessEnv), and opencode.json is never allowed.

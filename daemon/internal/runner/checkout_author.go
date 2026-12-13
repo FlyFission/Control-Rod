@@ -69,6 +69,18 @@ func checkoutAuthorReadDirs(agent string, ws *Workspace, deny []string) ([]strin
 	return reads, nil
 }
 
+// loadableInstructionHits are the hits the agent can read: those in the workspace, which the fences
+// reopen even when a denied folder (the home folder, say) holds it, and those in no denied folder.
+func loadableInstructionHits(hits, deny []string, dir string) []string {
+	var out []string
+	for _, h := range hits {
+		if within(h, dir) || !slices.ContainsFunc(deny, func(d string) bool { return within(h, d) }) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 // checkoutInstructionRefusal refuses when an instruction file the agent would load (hits, from
 // upwardInstructionHits and the agent's own names) is not the repository's own: outside the
 // checkout, not plain text, a link, or not exactly as the bound commit holds it.

@@ -1,0 +1,109 @@
+// The change a running author has made so far, read from the card's folder (issue #382): per-file
+// counts, and on request the diff itself. Read only, as the card terminal's Git status is: git runs
+// through the Git folder bound at capture, never through whatever the folder's `.git` names now.
+//
+// Untracked files must be counted too, which means hashing them. A throwaway index alone would still
+// write their blobs into the repository's shared object store, so every object goes to a temporary
+// object folder that borrows the repository's objects read only (an alternate), and is deleted after.
+// Filter drivers are switched off, so the repository's clean filters never run.
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { cardGitEnv, gitLinkIntact } from "./card-terminals.js";
+import { filterDisableEnv, splitNullRecords } from "./repos.js";
+import { Refusal } from "./refusal.js";
+
+const run = promisify(execFile);
+
+/** Past this many bytes the full diff is cut, and says so. */
+export const FOLDER_DIFF_MAX = 400 * 1024;
+const TIMEOUT_MS = 10_000;
+/** Control Rod's own run folders are bookkeeping, not work (as in stopped-attempt.ts). */
+const RUN_DIR_PATHSPEC = ":(exclude,glob)**/.controlrod-run-*/**";
+
+export interface FolderDiffFile {
+  path: string;
+  /** Null for a binary file. */
+  added: number | null;
+  removed: number | null;
+}
+
+export interface FolderDiff {
+  run_id: string;
+  base: string;
+  files: FolderDiffFile[];
+  added: number;
+  removed: number;
+  /** The unified diff, only when asked for. */
+  text?: string;
+  /** True when `text` was cut at FOLDER_DIFF_MAX. */
+  cut?: boolean;
+}
+
+/** Parses `git diff --numstat -z`: `added\tremoved\tpath\0`, or for a rename `added\tremoved\t\0old\0new\0`. */
+export function parseNumstat(raw: Buffer): FolderDiffFile[] {
+  const recs = splitNullRecords(raw).map((b) => b.toString("utf8"));
+  const out: FolderDiffFile[] = [];
+  for (let i = 0; i < recs.length; i++) {
+    const m = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(recs[i]!);
+    if (!m) continue;
+    let path = m[3]!;
+    if (path === "") {
+      // A rename: the next two records are the old and new paths.
+      path = recs[i + 2] ?? recs[i + 1] ?? "";
+      i += 2;
+    }
+    out.push({ path, added: m[1] === "-" ? null : Number(m[1]), removed: m[2] === "-" ? null : Number(m[2]) });
+  }
+  return out;
+}
+
+/**
+ * The folder's change against `base` (the commit the author run started from). Refuses when the
+ * folder's `.git` no longer leads to the bound Git folder.
+ */
+export async function folderDiff(folder: string, gitDir: string, base: string, runId: string, full: boolean, env: NodeJS.ProcessEnv = process.env): Promise<FolderDiff> {
+  if (!gitLinkIntact(folder, gitDir)) {
+    throw new Refusal(409, "card-git-changed", "This card's folder no longer leads to its own Git history, so its changes cannot be read.");
+  }
+  if (!/^[0-9a-f]{40,64}$/.test(base)) throw new Refusal(409, "no-base", "The run did not record the commit it started from.");
+  const scratch = mkdtempSync(join(tmpdir(), "cr-folder-diff-"));
+  try {
+    const base_env = cardGitEnv(env);
+    const git = async (args: string[], extra: Record<string, string> = {}, maxBuffer = 8 * 1024 * 1024) =>
+      (await run("git", ["--git-dir", gitDir, "--work-tree", folder, "--no-optional-locks",
+        "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args],
+        { cwd: folder, timeout: TIMEOUT_MS, maxBuffer, encoding: "buffer", env: { ...base_env, ...extra } })).stdout as Buffer;
+    const common = (await git(["rev-parse", "--git-common-dir"])).toString("utf8").trim();
+    const objects = join(isAbsolute(common) ? common : resolve(folder, common), "objects");
+    mkdirSync(join(scratch, "objects", "info"), { recursive: true });
+    mkdirSync(join(scratch, "objects", "pack"), { recursive: true });
+    const isolated = {
+      ...(await filterDisableEnv(folder)),
+      GIT_INDEX_FILE: join(scratch, "index"),
+      GIT_OBJECT_DIRECTORY: join(scratch, "objects"),
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: objects,
+    };
+    await git(["read-tree", base], isolated);
+    await git(["add", "--all", "--", ".", RUN_DIR_PATHSPEC], isolated);
+    const files = parseNumstat(await git(["diff", "--cached", "--no-renames", "--no-textconv", "--no-ext-diff", "--numstat", "-z", base], isolated));
+    const diff: FolderDiff = {
+      run_id: runId, base, files,
+      added: files.reduce((n, f) => n + (f.added ?? 0), 0),
+      removed: files.reduce((n, f) => n + (f.removed ?? 0), 0),
+    };
+    if (full) {
+      const text = (await git(["diff", "--cached", "--no-renames", "--no-textconv", "--no-color", "--no-ext-diff", base], isolated, 64 * 1024 * 1024)).toString("utf8");
+      diff.text = text.length > FOLDER_DIFF_MAX ? text.slice(0, FOLDER_DIFF_MAX) : text;
+      if (text.length > FOLDER_DIFF_MAX) diff.cut = true;
+    }
+    return diff;
+  } catch (e) {
+    if (e instanceof Refusal) throw e;
+    throw new Refusal(409, "diff-unreadable", "The card's changes could not be read right now.");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}

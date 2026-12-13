@@ -3157,3 +3157,7 @@
   margin: 0;
   line-height: 1.5;
 }
+
+/* What a running author has changed so far (LiveChanges). */
+.bd-live-changes { margin: 0.25rem 0 0.5rem; }
+.bd-live-changes > :last-child { max-height: 60vh; overflow: auto; }

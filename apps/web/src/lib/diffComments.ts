@@ -95,17 +95,18 @@ export function composeNote(comments: readonly DiffComment[], max = NOTE_MAX): s
 }
 
 /**
- * The note Send back starts from: the comments' note, after what the person already wrote there.
- * A note that already ends with these comments is left as it is.
+ * The note Send back starts from: what the person already wrote, then the comments' note in the room
+ * left, so their own words are never dropped. An earlier comments note at the end is replaced.
  */
-export function mergeNote(existing: string, note: string, max = NOTE_MAX): string {
-  const mine = existing.trim();
-  if (mine === "" || mine === note) return note;
-  if (mine.endsWith(note)) return mine;
-  const earlier = mine.replace(/\n*Please fix (?:this|these), from my comments? on the change:[\s\S]*$/, "").trim();
-  if (earlier === "") return note;
-  const joined = `${earlier}\n\n${note}`;
-  return joined.length <= max ? joined : note;
+export function mergeNote(existing: string, comments: readonly DiffComment[], max = NOTE_MAX): string {
+  const earlier = existing
+    .trim()
+    .replace(/\n*Please fix (?:this|these), from my comments? on the change:[\s\S]*$/, "")
+    .trim();
+  if (earlier === "") return composeNote(comments, max);
+  // Even a very long note of theirs leaves room to say how many comments did not fit.
+  const room = Math.max(120, max - earlier.length - 2);
+  return `${earlier}\n\n${composeNote(comments, room)}`;
 }
 
 /** What a diff needs to offer comments. Absent (null) means the diff is read-only. */

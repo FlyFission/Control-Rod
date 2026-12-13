@@ -318,7 +318,7 @@ function CalmBody({
       {/* A finished card says its result once, in the outcome block above. */}
       {!isFinished(pkg) && <NextStep key={stepKey(step)} view={view} step={step} d={d} onEdit={onEdit} />}
       <AgentChoices view={view} d={d} />
-      <DiffCommentsTray d={d} />
+      <DiffCommentsTray view={view} d={d} />
       <DrawerDetails view={view} mode={mode} d={d} onEdit={onEdit} />
       <div className="bd-calm-foot small">
         <Link to="/packages/$id" params={{ id: pkg.id }}>

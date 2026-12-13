@@ -45,17 +45,26 @@ describe("line comments become one send-back note", () => {
 });
 
 describe("mergeNote", () => {
-  const note = "Please fix this, from my comment on the change:\n1. a.ts line 1: x";
+  const c: DiffComment = { path: "a.ts", side: "new", line: 1, code: "", text: "x" };
+  const note = composeNote([c]);
   it("keeps what the person already wrote and adds the comments after it", () => {
-    expect(mergeNote("Also rename the flag.", note)).toBe(`Also rename the flag.\n\n${note}`);
+    expect(mergeNote("Also rename the flag.", [c])).toBe(`Also rename the flag.\n\n${note}`);
   });
   it("replaces an earlier comments note instead of stacking it", () => {
     const old = "Please fix these, from my comments on the change:\n1. old";
-    expect(mergeNote(`Mine.\n\n${old}`, note)).toBe(`Mine.\n\n${note}`);
-    expect(mergeNote(old, note)).toBe(note);
+    expect(mergeNote(`Mine.\n\n${old}`, [c])).toBe(`Mine.\n\n${note}`);
+    expect(mergeNote(old, [c])).toBe(note);
   });
   it("uses the note alone when the box is empty", () => {
-    expect(mergeNote("  ", note)).toBe(note);
+    expect(mergeNote("  ", [c])).toBe(note);
+  });
+  it("keeps the person's words when the comments would not all fit", () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({ ...c, line: i + 1, text: "z".repeat(500) }));
+    const mine = "m".repeat(430);
+    const out = mergeNote(mine, many);
+    expect(out.startsWith(mine)).toBe(true);
+    expect(out.length).toBeLessThanOrEqual(NOTE_MAX);
+    expect(out).toMatch(/more comments? that did not fit/);
   });
 });
 

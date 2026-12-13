@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { readNote } from "../../lib/usage.js";
 import type { PackageView } from "../../api/types.js";
 import type { DecisionSigner } from "../../components/DecisionBar.js";
 import {
@@ -6,7 +7,6 @@ import {
   type DiffCommenting,
   DiffCommentContext,
   commentPlace,
-  composeNote,
   mergeNote,
   readComments,
   sameComment,
@@ -33,8 +33,9 @@ export function DiffCommentsProvider({
   const { id, revision } = view.package;
   const key = `${id}:${revision}`;
   const [state, setState] = useState(() => ({ key, comments: readComments(id, revision) }));
-  // Another card or version reads its own comments in the same render, never the last one's.
-  const comments = state.key === key ? state.comments : readComments(id, revision);
+  // A new card or version loads its own comments once (React re-renders at once with the new state).
+  if (state.key !== key) setState({ key, comments: readComments(id, revision) });
+  const comments = state.key === key ? state.comments : [];
   const setComments = (next: DiffComment[]) => setState({ key, comments: next });
   const update = (next: DiffComment[]) => {
     setComments(next);
@@ -65,15 +66,17 @@ export function DiffCommentsProvider({
  * The comments left on the change, and one press that opens Send back with them as the note.
  * Nothing shows until there is a comment.
  */
-export function DiffCommentsTray({ d }: { d: DecisionSigner }) {
+export function DiffCommentsTray({ view, d }: { view: PackageView; d: DecisionSigner }) {
   const value = useDiffCommenting();
   if (!value || value.comments.length === 0) return null;
   const n = value.comments.length;
   const ready = d.current && !d.busy && !d.scramLock.locked;
   const send = () => {
-    const before = d.reason;
+    // Send back starts from the note in the box, or the card's saved "note for the next run".
+    const { id, revision } = view.package;
+    const before = d.reason.trim() !== "" ? d.reason : readNote(id, revision);
     d.choose("return");
-    d.setReason(mergeNote(before, composeNote(value.comments)));
+    d.setReason(mergeNote(before, value.comments));
   };
   return (
     <section className="bd-diff-comments" aria-labelledby="bd-diff-comments-title">

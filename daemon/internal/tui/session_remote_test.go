@@ -86,8 +86,12 @@ func TestCardShellJoinsTheAppsShell(t *testing.T) {
 		t.Fatalf("label %q", s.Label())
 	}
 	waitScreen(t, s, "card$")
-	if n := s.Note(); !strings.Contains(n, "Typing moved") {
-		t.Fatalf("the note shows: %q", n)
+	// The note is its own frame, so it can land just after the shell's text.
+	for until := time.Now().Add(3 * time.Second); !strings.Contains(s.Note(), "Typing moved"); {
+		if time.Now().After(until) {
+			t.Fatalf("the note shows: %q", s.Note())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if l := FramedTopLine(s, Attention{}, 120); !strings.Contains(l, "Typing moved") {
 		t.Fatalf("on the top line: %q", l)

@@ -2024,6 +2024,16 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
           inputs.push(file(`previous/${o.name}`, o.bytes));
         }
       }
+      // A note stopped the run this one replaces: carry that attempt's work, as for an answer.
+      const stoppedBy = run.requeue_of ? (await c.query(
+        "select 1 from events where body->>'type' = 'package.follow-up' and body->>'subject' = $1 and body->'data'->>'run' = $2 limit 1",
+        [pkg.id, run.requeue_of])).rowCount : 0;
+      for (const o of stoppedBy ? await outputsOf(c, String(run.requeue_of)) : []) {
+        if (o.name === QUESTION_FILE) continue;
+        const at = inputs.findIndex((i) => i.name === `previous/${o.name}`);
+        if (at >= 0) inputs.splice(at, 1);
+        inputs.push(file(`previous/${o.name}`, o.bytes));
+      }
       // Three-way communication: a person released this revision by hand, so its plan is confirmed.
       if (await releasedByPerson(c, pkg.id, pkg.revision)) extra.push(CONFIRMED_PLAN_SECTION);
       // Notes the owner sent while an earlier run of this revision worked.
@@ -3389,9 +3399,9 @@ async function followUpHandoff(c: Tx, cfg: WorkConfig, runId: string, containmen
   const pkg = await currentPackage(c, row.package_id);
   if (!pkg || pkg.revision !== row.package_revision || !["in-work", "released"].includes(pkg.status)) return;
   if ((await latestAuthorRun(c, pkg.id, pkg.revision))?.id !== row.id) return;
-  const proven = provesEnded(row, { containment });
-  const grouped = !proven && (containment ?? row.body.receipt?.containment) === "process-group";
-  if (containment === undefined || !(proven || grouped)) return;
+  // Only a stop the daemon proved complete hands off on its own (change record note-running). A
+  // process-group stop cannot prove a process that left the group ended, so a person decides.
+  if (containment === undefined || !provesEnded(row, { containment })) return;
   try {
     await requeueChecks(c, row, row.package_id, true);
   } catch (e) {
@@ -3401,7 +3411,7 @@ async function followUpHandoff(c: Tx, cfg: WorkConfig, runId: string, containmen
   const by: Actor = { kind: "human", id: note.who ?? String(row.body.stop_requested_by ?? "owner") };
   if (row.body.outcome_unknown && !row.body.reconciliation) {
     await reconcileTx(c, cfg, row, "abandoned",
-      `The owner sent a note while this run worked, so Control Rod stopped it and started the next run with the note. The daemon ${proven ? "proved every process of the run ended" : "stopped the run's process group (which cannot prove a process that left the group stopped)"}.`, by);
+      "The owner sent a note while this run worked, so Control Rod stopped it and started the next run with the note. The daemon proved every process of the run ended.", by);
   }
   const fresh = (await c.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1`, [runId])).rows[0]!;
   try {

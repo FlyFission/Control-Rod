@@ -128,7 +128,7 @@ describe("a note to a running card", () => {
     expect((await note(id, first.run.id, "And keep the old route for now")).statusCode).toBe(201);
     expect((await view(id)).runs.filter((r: Json) => r.role === "author")).toHaveLength(1);
 
-    const done = await asDaemon(`/runner/runs/${first.run.id}/complete`, { status: "stopped", error: "stopped by the owner", outputs: [], containment: "cgroup" });
+    const done = await asDaemon(`/runner/runs/${first.run.id}/complete`, { status: "stopped", error: "stopped by the owner", outputs: [{ name: "report.md", content_base64: b64("half done") }], containment: "cgroup" });
     expect(done.statusCode, done.body).toBe(200);
     const authors = (await view(id)).runs.filter((r: Json) => r.role === "author");
     expect(authors).toHaveLength(2);
@@ -141,6 +141,8 @@ describe("a note to a running card", () => {
     const b = brief(second);
     expect(b).toContain("## The owner's notes");
     expect(b.indexOf("> Use the v2 endpoint")).toBeLessThan(b.indexOf("> And keep the old route for now"));
+    // The stopped attempt's work comes along.
+    expect(second.inputs.find((i: Json) => i.name === "previous/report.md")).toBeTruthy();
     // Ended: no more notes to this run; the card goes on as usual.
     expect((await note(id, first.run.id, "late")).statusCode).toBe(409);
     await asDaemon(`/runner/runs/${second.run.id}/complete`, { status: "succeeded", outputs: [{ name: "report.md", content_base64: b64("done") }] });
@@ -166,6 +168,16 @@ describe("a note to a running card", () => {
     const r = await note(id, check.run.id, "Be lenient");
     expect(r.statusCode).toBe(409);
     expect(r.json().code).toBe("not-author");
+  });
+
+  it("waits for a person when the stop was only a process group's", async () => {
+    const id = await drafted("GROUPSTOP");
+    const first = await claimFor("author", ["fake"], id);
+    expect((await note(id, first.run.id, "Change of plan")).statusCode).toBe(201);
+    await asDaemon(`/runner/runs/${first.run.id}/complete`, { status: "stopped", error: "stopped by the owner", outputs: [], containment: "process-group" });
+    const authors = (await view(id)).runs.filter((r: Json) => r.role === "author");
+    expect(authors).toHaveLength(1);
+    expect(authors[0].requeued_as).toBeUndefined();
   });
 
   it("waits for a person when the stopped run's processes were not accounted for", async () => {

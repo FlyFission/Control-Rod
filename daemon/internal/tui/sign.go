@@ -228,12 +228,18 @@ func removeChallenge(file string) {
 // readSignature is the armored signature ssh-keygen wrote beside the challenge, if it signed:
 // a regular file of a signature's size, never more.
 func readSignature(file string) (string, bool) {
+	const most = 16 << 10
 	st, err := os.Lstat(file + ".sig")
-	if err != nil || !st.Mode().IsRegular() || st.Size() > 16<<10 {
+	if err != nil || !st.Mode().IsRegular() {
 		return "", false
 	}
-	b, err := os.ReadFile(file + ".sig")
-	if err != nil || !strings.Contains(string(b), "BEGIN SSH SIGNATURE") {
+	f, err := os.Open(file + ".sig")
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, most+1))
+	if err != nil || len(b) > most || !strings.Contains(string(b), "BEGIN SSH SIGNATURE") {
 		return "", false
 	}
 	return string(b), true

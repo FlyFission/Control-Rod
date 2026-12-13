@@ -307,6 +307,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	auditCh := make(chan auditDone, 2)
 	// A decision being signed in the frame (plan step 14), and the app's answer once it is sent.
 	var signing *pendingSign
+	signSending := false // a signature is on its way to the app: one at a time
 	signedCh := make(chan signResult, 1)
 	verifyRecord, exportAudit := cfg.VerifyRecord, cfg.ExportAudit
 	if verifyRecord == nil {
@@ -470,6 +471,8 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				state.StatusToast = "The demo signs nothing"
 			case session != nil:
 				state.StatusToast = "Your " + session.Label() + " is still open: Ctrl+] goes back to it, and exit ends it"
+			case signSending:
+				state.StatusToast = "Your last signature is still being sent: wait for its answer"
 			default:
 				key, err := FindSecurityKey(controlRodHome(), sshDir())
 				if err != nil {
@@ -500,7 +503,8 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 					state.StatusToast = "Not signed: ssh-keygen did not start (" + err.Error() + "). Install OpenSSH 8.2 or newer, or decide in the app"
 					break
 				}
-				s.What, s.Where = "signing to "+words+" “"+act.PromptText+"” (revision "+strconv.Itoa(act.Revision)+")", ""
+				// The decision and revision come first, so a narrow window cuts the title, not them.
+				s.What, s.Where = "signing: "+words+" revision "+strconv.Itoa(act.Revision)+" of “"+act.PromptText+"”", ""
 				s.setNote("Touch your security key, and type its PIN if asked · Ctrl+C cancels")
 				session, signing = s, &pendingSign{prompt: prompt, key: key, file: file, apiURL: apiURL}
 				typed := append(append([]byte(nil), unread...), dec.Held()...)
@@ -653,6 +657,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 					state.StatusToast = "Not signed: nothing was sent to the app"
 				} else {
 					state.StatusToast = "Sending your signature to " + DecisionWords(p.prompt.Kind) + " “" + p.prompt.Title + "”…"
+					signSending = true
 					go func() {
 						signedCh <- signResult{prompt: p.prompt, err: SendDecision(ctx, p.apiURL, cfg.Token, p.prompt, p.key, armored)}
 					}()
@@ -671,6 +676,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				return err
 			}
 		case r := <-signedCh:
+			signSending = false
 			if r.err != nil {
 				state.StatusToast = "Not " + pastTense(r.prompt.Kind) + ": " + r.err.Error()
 			} else {

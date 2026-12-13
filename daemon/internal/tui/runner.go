@@ -190,6 +190,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	// The title is saved on the way in and given back on the way out.
 	signals := screen && !strings.EqualFold(os.Getenv("CONTROLROD_SIGNALS"), "off")
 	var shown Attention
+	topAttn := Carry(Attention{}, AttentionOf(state.Snapshot)) // the framed top line's reading
 	mark := ProgressMarkSupported(os.Getenv)
 	if signals {
 		_, _ = io.WriteString(out, "\x1b[22;0t")
@@ -288,6 +289,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	receive := func(s PlantSnapshot) {
 		state = ApplySnapshot(state, KeepLastGood(state.Snapshot, s))
 		state.Now = nowFn()
+		topAttn = Carry(topAttn, AttentionOf(state.Snapshot))
 		signal(false)
 	}
 	// Sending a task runs off the loop too; its result comes back on dispatchCh.
@@ -344,6 +346,65 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	ticker := time.NewTicker(refresh)
 	defer ticker.Stop()
 
+	// A shell or coding agent runs inside the room's frame (design C): the top line stays, the
+	// session gets the rest, and Ctrl+] steps back to the room while it keeps running.
+	var session *Session
+	var roomBacklog []byte // keys after a Ctrl+] that arrived with a resume, for the room
+	framed := false
+	var leaveMode func()
+	defer func() {
+		if session != nil {
+			if framed {
+				// Whatever ended the room, the program's mouse and key modes do not outlive it.
+				_, _ = io.WriteString(out, session.Modes(true))
+			}
+			if leaveMode != nil {
+				leaveMode()
+			}
+			session.End()
+		}
+	}()
+	drawFramed := func() error {
+		_, err := io.WriteString(out, session.Modes(false)+FramedFrame(session, topAttn, state.Width, state.Height))
+		return err
+	}
+	redraw := func() error {
+		if framed && session != nil {
+			return drawFramed()
+		}
+		return draw(state)
+	}
+	enterFramed := func(typed []byte) {
+		state.SessionLabel = session.Label()
+		// Keys typed in the same read after a Ctrl+] go back to the room.
+		toSession, toRoom, back := splitAtEscape(typed)
+		session.Type(toSession)
+		if back {
+			state.StatusToast = "Your " + session.Label() + " keeps running · Ctrl+] goes back"
+			roomBacklog = append(roomBacklog, toRoom...)
+			return
+		}
+		framed = true
+		leaveMode = sessionTerminalMode(inFile)
+		// Bracketed paste and the like are the session's own choice (drawFramed passes them on);
+		// the room turns its own off meanwhile.
+		_, _ = io.WriteString(out, "\x1b[?2004l\x1b[2J")
+	}
+	leaveFramed := func() {
+		_, _ = io.WriteString(out, session.Modes(true))
+		framed = false
+		if leaveMode != nil {
+			leaveMode()
+			leaveMode = nil
+		}
+		_ = setKeyMode(inFile)
+		_, _ = io.WriteString(out, "\x1b[?2004h\x1b[?25l\x1b[2J")
+	}
+	frameTimer := time.NewTimer(time.Hour)
+	frameTimer.Stop()
+	defer frameTimer.Stop()
+	frameArmed := false
+
 	// unread is the rest of the keyboard read that the key being applied came from.
 	var unread []byte
 	// Keys are decoded across reads; a lone Esc waits 40 ms in case a sequence follows.
@@ -365,54 +426,42 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				res, err := dispatcher(ctx, repo, text)
 				dispatchCh <- dispatchDone{res, err, text}
 			}(act.RepoPath, act.PromptText)
-		case ActionShell:
+		case ActionShell, ActionCode, ActionResumeSession:
 			if !inTTY || !outTTY {
-				state.StatusToast = "A shell needs a terminal"
+				state.StatusToast = "A shell or coding agent needs a terminal"
 				break
 			}
-			leaveScreen()
-			// Keys that arrived in the same read as s (a paste, fast typing) belong to the shell.
+			if session == nil && act.Kind == ActionResumeSession {
+				break
+			}
+			if session == nil {
+				argv, dir, what := []string{os.Getenv("SHELL")}, act.RepoPath, "shell"
+				if argv[0] == "" {
+					argv[0] = "/bin/sh"
+				}
+				if act.Kind == ActionCode {
+					agent, ok := PickAgent(ctx, cfg.APIURL, cfg.Token, act.RepoPath, os.Getenv, exec.LookPath)
+					if !ok {
+						state.StatusToast = "No coding agent found. Install Claude Code, Codex or another, then press c"
+						break
+					}
+					argv, dir, what = []string{agent.Bin}, gitTop(act.RepoPath), agent.Name
+				}
+				cols, rows, ok := terminalSize(outFile)
+				if !ok {
+					cols, rows = state.Width, state.Height
+				}
+				s, err := StartSession(argv, dir, what, cols, max(1, rows-1))
+				if err != nil {
+					state.StatusToast = "The " + what + " could not start: " + err.Error()
+					break
+				}
+				session = s
+			}
+			// Keys that arrived in the same read (a paste, fast typing) belong to the session.
 			typed := append(append([]byte(nil), unread...), dec.Held()...)
 			unread, handedOff = nil, true
-			err := runShell(ctx, act.RepoPath, inFile, outFile, typed, rawCh, winch)
-			if inTTY {
-				_ = setKeyMode(inFile)
-			}
-			enterScreen()
-			signal(true)
-			fitWidth()
-			startFetch()
-			if err != nil {
-				state.StatusToast = "The shell could not start: " + err.Error()
-			} else {
-				state.StatusToast = "Back from the shell"
-			}
-		case ActionCode:
-			if !inTTY || !outTTY {
-				state.StatusToast = "Coding needs a terminal"
-				break
-			}
-			agent, ok := PickAgent(ctx, cfg.APIURL, cfg.Token, act.RepoPath, os.Getenv, exec.LookPath)
-			if !ok {
-				state.StatusToast = "No coding agent found. Install Claude Code, Codex or another, then press c"
-				break
-			}
-			leaveScreen()
-			typed := append(append([]byte(nil), unread...), dec.Held()...)
-			unread, handedOff = nil, true
-			err := runInTerminal(ctx, []string{agent.Bin}, gitTop(act.RepoPath), agent.Name, inFile, outFile, typed, rawCh, winch)
-			if inTTY {
-				_ = setKeyMode(inFile)
-			}
-			enterScreen()
-			signal(true)
-			fitWidth()
-			startFetch()
-			if err != nil {
-				state.StatusToast = agent.Name + " could not start: " + err.Error()
-			} else {
-				state.StatusToast = "Back from " + agent.Name
-			}
+			enterFramed(typed)
 		case ActionOpenApp:
 			url := cfg.AppURL
 			if act.Path != "" {
@@ -470,7 +519,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				done = true
 				return err
 			}
-			if err := draw(state); err != nil {
+			if err := redraw(); err != nil {
 				return err
 			}
 			if consumed {
@@ -487,14 +536,43 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			return nil
 		case <-winch:
 			fitWidth()
-			if err := draw(state); err != nil {
+			if session != nil {
+				session.Resize(state.Width, max(1, state.Height-1))
+			}
+			if err := redraw(); err != nil {
+				return err
+			}
+		case <-sessChanged(session):
+			if framed && !frameArmed {
+				frameArmed = true
+				frameTimer.Reset(12 * time.Millisecond) // a burst of output is one frame
+			}
+		case <-frameTimer.C:
+			frameArmed = false
+			if framed {
+				if err := drawFramed(); err != nil {
+					return err
+				}
+			}
+		case <-sessDone(session):
+			label := session.Label()
+			if framed {
+				leaveFramed()
+				signal(true)
+			}
+			session.End()
+			session, state.SessionLabel = nil, ""
+			state.StatusToast = "The " + label + " ended"
+			startFetch()
+			if err := redraw(); err != nil {
 				return err
 			}
 		case <-ticker.C:
 			state.Now = nowFn()
 			state = ApplySnapshot(state, MarkStale(state.Snapshot, state.Now, refresh))
+			topAttn = Carry(topAttn, AttentionOf(state.Snapshot))
 			signal(false)
-			if err := draw(state); err != nil {
+			if err := redraw(); err != nil {
 				return err
 			}
 		case a := <-auditCh:
@@ -513,7 +591,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				state.Audit = a.check
 				state.StatusToast = "Flight record checked"
 			}
-			if err := draw(state); err != nil {
+			if err := redraw(); err != nil {
 				return err
 			}
 		case d := <-dispatchCh:
@@ -523,12 +601,12 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				saveHistory(histPath, state.History)
 				startFetch()
 			}
-			if err := draw(state); err != nil {
+			if err := redraw(); err != nil {
 				return err
 			}
 		case s := <-snapCh:
 			receive(s)
-			if err := draw(state); err != nil {
+			if err := redraw(); err != nil {
 				return err
 			}
 		case <-escTimer.C:
@@ -539,8 +617,30 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			if !ok {
 				return nil
 			}
+			if framed {
+				toSession, toRoom, back := splitAtEscape(chunk)
+				session.Type(toSession)
+				if !back {
+					continue
+				}
+				leaveFramed()
+				signal(true)
+				fitWidth()
+				state.StatusToast = "Your " + session.Label() + " keeps running · Ctrl+] goes back"
+				if err := redraw(); err != nil {
+					return err
+				}
+				chunk = toRoom
+			}
 			if err := applyAll(dec.Feed(chunk)); err != nil || done {
 				return err
+			}
+			for len(roomBacklog) > 0 && !framed {
+				b := roomBacklog
+				roomBacklog = nil
+				if err := applyAll(dec.Feed(b)); err != nil || done {
+					return err
+				}
 			}
 			if dec.Pending() {
 				escTimer.Reset(40 * time.Millisecond)
@@ -646,4 +746,19 @@ func enableRawTTY(f *os.File) (func(), error) {
 		restoreCmd.Stdin = f
 		_ = restoreCmd.Run()
 	}, nil
+}
+
+// sessChanged and sessDone are a session's channels, or nil (never ready) when there is none.
+func sessChanged(s *Session) <-chan struct{} {
+	if s == nil {
+		return nil
+	}
+	return s.Changed()
+}
+
+func sessDone(s *Session) <-chan struct{} {
+	if s == nil {
+		return nil
+	}
+	return s.Done()
 }

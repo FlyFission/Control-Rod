@@ -1952,6 +1952,14 @@ func enterLabel(state AppState) string {
 
 // footerKeys is the one row that says what works right now, most important first.
 func footerKeys(state AppState) []string {
+	keys := footerKeysFor(state)
+	if state.SessionLabel != "" && !state.ScramConfirm && !state.QuitConfirm && !state.Help && !state.Hist.Open {
+		keys = append([]string{"Ctrl+] back to " + state.SessionLabel}, keys...)
+	}
+	return keys
+}
+
+func footerKeysFor(state AppState) []string {
 	switch {
 	case state.ScramConfirm:
 		return []string{"← → choose", "Enter does the chosen one", "Esc cancels"}

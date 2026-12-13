@@ -340,6 +340,8 @@ const (
 	// repository the session started in: the single-agent "build fast" session, inside the control
 	// room. The control room comes back when the agent exits.
 	ActionCode
+	// ActionResumeSession goes back to the shell or agent still running in the room's frame.
+	ActionResumeSession
 )
 
 // Action is returned by Update when a key triggers an external side-effect.
@@ -365,6 +367,7 @@ type AppState struct {
 	L3Scroll       int    // first line shown in that detail
 	l4Measure      bool   // render the audit level without the family's controls, to measure it
 	l3Measure      bool   // render the decision card without its detail body, to measure it
+	SessionLabel   string // a shell or agent still running behind the room ("shell in app"); set by the runner
 	L4Controls     bool   // the audit level's controls section is open (Tab)
 	L4Family       bool   // Enter: the selected family's controls and their evidence
 	L4Scroll       int    // first line shown of that family
@@ -717,6 +720,11 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 		}
 		state.QuitConfirm, state.Help = false, false
 		return openScramConfirm(state), none
+	}
+	// Ctrl+] goes back to a session still running behind the room, from any screen without a box.
+	if key.Kind == KeyCtrl && key.Rune == ']' && state.SessionLabel != "" &&
+		!state.ScramConfirm && !state.QuitConfirm && !state.Help && !state.Hist.Open {
+		return state, Action{Kind: ActionResumeSession}
 	}
 	// Overlays take every key until they close, so nothing behind them acts by accident.
 	switch {

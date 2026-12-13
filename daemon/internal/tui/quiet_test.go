@@ -2,7 +2,9 @@ package tui
 
 import (
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // All clear: the top is one line with real values. Something lit: only the lit tiles show.
@@ -244,5 +246,123 @@ func TestScrollUpAfterGrowingTheWindow(t *testing.T) {
 	st, _ = Update(st, KeyEvent{Kind: KeyUp})
 	if Render(st) == before {
 		t.Fatal("Up moves at once after the window grew")
+	}
+}
+
+func TestFramedTopLineAndEscape(t *testing.T) {
+	s := &Session{What: "claude", Where: "app"}
+	if l := FramedTopLine(s, Attention{Known: true}, 60); !strings.HasPrefix(l, " CONTROL ROD ▸ claude in app · Ctrl+] room") || VisibleWidth(l) != 60 {
+		t.Fatalf("%q", l)
+	}
+	if l := FramedTopLine(s, Attention{Scram: true, NeedsYou: 3, Known: true}, 80); !strings.Contains(l, "■ SCRAM") || strings.Contains(l, "need you") {
+		t.Fatalf("SCRAM comes first: %q", l)
+	}
+	if l := FramedTopLine(s, Attention{NeedsYou: 3}, 80); strings.Contains(l, "need you") {
+		t.Fatalf("an unread reading says nothing: %q", l)
+	}
+	if l := FramedTopLine(s, Attention{Known: true}, 20); VisibleWidth(l) != 20 {
+		t.Fatalf("fits: %q", l)
+	}
+	a, b, ok := splitAtEscape([]byte("ls\x1dq"))
+	if string(a) != "ls" || string(b) != "q" || !ok {
+		t.Fatal("Ctrl+] splits session keys from room keys")
+	}
+	if _, _, ok := splitAtEscape([]byte("vim\r")); ok {
+		t.Fatal("no Ctrl+], all to the session")
+	}
+}
+
+// The room says a session is still running, and Ctrl+] goes back to it.
+func TestRoomKnowsTheSession(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.Width, st.Height = 100, 30
+	if _, act := Update(st, KeyEvent{Kind: KeyCtrl, Rune: ']'}); act.Kind == ActionResumeSession {
+		t.Fatal("no session, nothing to go back to")
+	}
+	st.SessionLabel = "shell in app"
+	if out := Render(st); !strings.Contains(out, "Ctrl+] back to shell in app") {
+		t.Fatalf("the footer says how to go back:\n%s", out)
+	}
+	if _, act := Update(st, KeyEvent{Kind: KeyCtrl, Rune: ']'}); act.Kind != ActionResumeSession {
+		t.Fatal("Ctrl+] goes back")
+	}
+	st.QuitConfirm = true
+	if out := Render(st); !strings.Contains(out, "Your shell in app ends with this screen") {
+		t.Fatalf("quitting says the session ends:\n%s", out)
+	}
+	if _, act := Update(st, KeyEvent{Kind: KeyCtrl, Rune: ']'}); act.Kind == ActionResumeSession {
+		t.Fatal("an open box takes the key first")
+	}
+}
+
+// The program's mode requests are passed on while it has the window, and undone on the way out.
+func TestSessionModesFollowTheProgram(t *testing.T) {
+	m := &modeTracker{}
+	if m.escape(false) != "" {
+		t.Fatal("nothing asked, nothing sent")
+	}
+	m.scan([]byte("hi\x1b[?20"))
+	m.scan([]byte("04h\x1b[?1;1006h"))
+	if e := m.escape(false); e != "\x1b[?1h\x1b[?1006h\x1b[?2004h" {
+		t.Fatalf("on: %q", e)
+	}
+	if e := m.escape(true); e != "\x1b[?1l\x1b[?1006l\x1b[?2004l" {
+		t.Fatalf("off on the way out: %q", e)
+	}
+	m.scan([]byte("\x1b[?2004l"))
+	if e := m.escape(false); e != "\x1b[?1h\x1b[?1006h\x1b[?2004l" {
+		t.Fatalf("turned off by the program: %q", e)
+	}
+	m.scan([]byte("\x1b[?25l\x1b[?1049h"))
+	if e := m.escape(false); strings.Contains(e, "25") || strings.Contains(e, "1049") {
+		t.Fatalf("only the input modes pass: %q", e)
+	}
+}
+
+type blockedWriter struct{ release chan struct{} }
+
+func (w blockedWriter) Write(b []byte) (int, error) { <-w.release; return len(b), nil }
+
+// Keys never wait on a program that stopped reading.
+func TestTypingNeverBlocks(t *testing.T) {
+	w := blockedWriter{make(chan struct{})}
+	defer close(w.release)
+	q := newInputQueue(w)
+	defer q.close()
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < 100; i++ {
+			q.put(make([]byte, 1<<20))
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a big paste blocked the room")
+	}
+}
+
+// Clicks land where the program drew: one row up, and none from the top line.
+func TestMouseShiftsPastTheTopLine(t *testing.T) {
+	if got := string(shiftMouse([]byte("a\x1b[<0;10;5Mb\x1b[<0;3;1m"))); got != "a\x1b[<0;10;4Mb" {
+		t.Fatalf("SGR: %q", got)
+	}
+	if got := shiftMouse([]byte{0x1b, '[', 'M', 32, 40, 37}); string(got) != string([]byte{0x1b, '[', 'M', 32, 40, 36}) {
+		t.Fatalf("classic: %q", got)
+	}
+	if got := shiftMouse([]byte{0x1b, '[', 'M', 32, 40, 33}); len(got) != 0 {
+		t.Fatalf("a click on the top line goes nowhere: %q", got)
+	}
+}
+
+// A paste cut short at the cap still ends.
+func TestCutPasteStillEnds(t *testing.T) {
+	q := &inputQueue{}
+	q.cond = sync.NewCond(&q.mu)
+	q.buf = make([]byte, maxQueued)
+	q.put([]byte("more paste\x1b[201~"))
+	if !strings.HasSuffix(string(q.buf), "\x1b[201~") || len(q.buf) != maxQueued+6 {
+		t.Fatal("the end marker is kept")
 	}
 }

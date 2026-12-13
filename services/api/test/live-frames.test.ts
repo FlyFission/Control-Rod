@@ -120,6 +120,28 @@ describe("run-log frames", () => {
   });
 });
 
+describe("frames too large to carry", () => {
+  it("leave out a batch too large for a frame, so views read it, and keep one that only looks large", async () => {
+    const run = await freshRun();
+    // 300,000 bytes of lines: past RUN_LOG_FRAME_MAX_BYTES, so the frame carries only the cursor.
+    const big = await heard<RunLogNotice>(RUN_LOG_EVENT, () => run.feed(Array.from({ length: 100 }, (_, i) => `${i} `.padEnd(3000, "x"))));
+    expect(big).toHaveLength(1);
+    expect(big[0]).toMatchObject({ from: 0, total: 100, stored: 100 });
+    expect(big[0]!.lines).toBeUndefined();
+    // 100,000 ASCII bytes: more than the cheap length check passes, well under the limit in bytes.
+    const fits = await heard<RunLogNotice>(RUN_LOG_EVENT, () => run.feed(Array.from({ length: 100 }, (_, i) => `${i} `.padEnd(1000, "y"))));
+    expect(fits[0]).toMatchObject({ from: 100, total: 200 });
+    expect(fits[0]!.lines).toHaveLength(100);
+    // Events past RUN_EVENTS_FRAME_MAX_BYTES: the frame carries the sequence only.
+    const at = new Date().toISOString();
+    const events = Array.from({ length: 40 }, (_, i) => ({ kind: "message", at, text: `${i} `.padEnd(2000, "z") }));
+    const act = await heard<RunActivityNotice>(RUN_ACTIVITY_EVENT, () => run.feed([], { events, events_from: 0 }));
+    expect(act).toHaveLength(1);
+    expect(act[0]).toMatchObject({ runId: run.id, maxSeq: 40 });
+    expect(act[0]!.events).toBeUndefined();
+  });
+});
+
 describe("run-activity frames", () => {
   it("carry the masked events a batch stored, with their sequence", async () => {
     const run = await freshRun();

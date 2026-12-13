@@ -2924,6 +2924,19 @@ async function lockRunForLog(c: Tx, runId: string): Promise<RunRow & { lapsed: b
 
 const LABEL_MAX = 120;
 
+/**
+ * Whether these strings together are at most `max` bytes of UTF-8. A UTF-16 unit is at most three
+ * bytes, so text short enough by its length needs no byte count (nearly every batch).
+ */
+function fitsFrame(parts: string[], max: number): boolean {
+  let units = 0;
+  for (const p of parts) units += p.length;
+  if (units * 3 <= max) return true;
+  let bytes = 0;
+  for (const p of parts) bytes += Buffer.byteLength(p, "utf8");
+  return bytes <= max;
+}
+
 /** Which organization may watch a run live: the one that owns the run and its subject (a capture for intake), as run-reads.ts OWNED_RUNS. Ownership is never changed once written, so the answer is kept. */
 const runOrgs = new Map<string, string | null>();
 async function runViewerOrg(c: Tx, row: RunRow): Promise<string | undefined> {
@@ -3039,18 +3052,17 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
         if (appended) {
           // Masked again as the log read masks on the way out, so a frame never shows more than a read.
           const out = maskLines(appended.lines, { known });
-          const bytes = out.reduce((n, l) => n + Buffer.byteLength(l, "utf8"), 0);
           notifyRunLog(c, {
             orgId, runId: row.id, packageId: row.package_id,
             from: appended.total - appended.lines.length, total: appended.total, stored: appended.stored,
             ...(appended.marked ? { marker: LOG_TRIMMED } : {}),
-            ...(bytes <= RUN_LOG_FRAME_MAX_BYTES ? { lines: out } : {}),
+            ...(fitsFrame(out, RUN_LOG_FRAME_MAX_BYTES) ? { lines: out } : {}),
           });
         }
         if (maxSeq !== undefined) {
           // Masked again as the events read masks on the way out.
           const shown = recorded.map(({ seq, event }) => ({ seq, event: maskSecretsDeep(event, { known }) }));
-          const fits = Buffer.byteLength(JSON.stringify(shown), "utf8") <= RUN_EVENTS_FRAME_MAX_BYTES && shown.at(-1)?.seq === maxSeq;
+          const fits = fitsFrame([JSON.stringify(shown)], RUN_EVENTS_FRAME_MAX_BYTES) && shown.at(-1)?.seq === maxSeq;
           notifyRunActivity(c, { orgId, runId: row.id, packageId: row.package_id, maxSeq, ...(fits ? { events: shown } : {}) });
           noteRunEvents(c, orgId, row.id, row.package_id, maxSeq);
         }

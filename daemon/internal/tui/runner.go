@@ -349,6 +349,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	// A shell or coding agent runs inside the room's frame (design C): the top line stays, the
 	// session gets the rest, and Ctrl+] steps back to the room while it keeps running.
 	var session *Session
+	var roomBacklog []byte // keys after a Ctrl+] that arrived with a resume, for the room
 	framed := false
 	var leaveMode func()
 	defer func() {
@@ -360,7 +361,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		}
 	}()
 	drawFramed := func() error {
-		_, err := io.WriteString(out, FramedFrame(session, topAttn, state.Width, state.Height))
+		_, err := io.WriteString(out, session.Modes(false)+FramedFrame(session, topAttn, state.Width, state.Height))
 		return err
 	}
 	redraw := func() error {
@@ -370,14 +371,23 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		return draw(state)
 	}
 	enterFramed := func(typed []byte) {
-		framed = true
 		state.SessionLabel = session.Label()
+		// Keys typed in the same read after a Ctrl+] go back to the room.
+		toSession, toRoom, back := splitAtEscape(typed)
+		session.Type(toSession)
+		if back {
+			state.StatusToast = "Your " + session.Label() + " keeps running · Ctrl+] goes back"
+			roomBacklog = append(roomBacklog, toRoom...)
+			return
+		}
+		framed = true
 		leaveMode = sessionTerminalMode(inFile)
-		// Bracketed paste is the session's own choice; the room turns its own off meanwhile.
+		// Bracketed paste and the like are the session's own choice (drawFramed passes them on);
+		// the room turns its own off meanwhile.
 		_, _ = io.WriteString(out, "\x1b[?2004l\x1b[2J")
-		session.Type(typed)
 	}
 	leaveFramed := func() {
+		_, _ = io.WriteString(out, session.Modes(true))
 		framed = false
 		if leaveMode != nil {
 			leaveMode()
@@ -542,12 +552,12 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 		case <-sessDone(session):
 			label := session.Label()
-			session.End()
-			session, state.SessionLabel = nil, ""
 			if framed {
 				leaveFramed()
 				signal(true)
 			}
+			session.End()
+			session, state.SessionLabel = nil, ""
 			state.StatusToast = "The " + label + " ended"
 			startFetch()
 			if err := redraw(); err != nil {
@@ -620,6 +630,13 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 			if err := applyAll(dec.Feed(chunk)); err != nil || done {
 				return err
+			}
+			for len(roomBacklog) > 0 && !framed {
+				b := roomBacklog
+				roomBacklog = nil
+				if err := applyAll(dec.Feed(b)); err != nil || done {
+					return err
+				}
 			}
 			if dec.Pending() {
 				escTimer.Reset(40 * time.Millisecond)

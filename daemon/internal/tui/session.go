@@ -21,7 +21,8 @@ type Session struct {
 	mu  sync.Mutex
 	emu *vt.Emulator
 
-	in      io.Writer     // the session's terminal input
+	in      *inputQueue   // keys and the screen copy's replies, written in order off the loop
+	modes   *modeTracker  // terminal modes the program asked for, passed on while it has the window
 	changed chan struct{} // its screen changed (cap 1)
 	done    chan struct{} // it ended
 	stop    func()        // ends it (hang up) and waits
@@ -32,13 +33,14 @@ type Session struct {
 // program writes; in takes the keys. The copy's replies (cursor reports and the like) go back
 // to the program as it asks for them.
 func newSession(what, where string, cols, rows int, out io.Reader, in io.Writer) *Session {
-	s := &Session{What: what, Where: where, emu: vt.NewEmulator(cols, rows), in: in,
-		changed: make(chan struct{}, 1), done: make(chan struct{})}
+	s := &Session{What: what, Where: where, emu: vt.NewEmulator(cols, rows), in: newInputQueue(in),
+		modes: &modeTracker{}, changed: make(chan struct{}, 1), done: make(chan struct{})}
 	go func() {
 		buf := make([]byte, 32*1024)
 		for {
 			n, err := out.Read(buf)
 			if n > 0 {
+				s.modes.scan(buf[:n])
 				s.mu.Lock()
 				_, _ = s.emu.Write(buf[:n])
 				s.mu.Unlock()
@@ -49,7 +51,20 @@ func newSession(what, where string, cols, rows int, out io.Reader, in io.Writer)
 			}
 		}
 	}()
-	go func() { _, _ = io.Copy(in, s.emu) }()
+	// The screen copy's replies (cursor reports and the like) are read at once into the queue,
+	// so writing to the copy never waits on the program reading its input.
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := s.emu.Read(buf)
+			if n > 0 {
+				s.in.put(buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
 	return s
 }
 
@@ -66,12 +81,13 @@ func (s *Session) Changed() <-chan struct{} { return s.changed }
 // Done is closed when the session ends.
 func (s *Session) Done() <-chan struct{} { return s.done }
 
-// Type sends keys to the session as they were typed.
-func (s *Session) Type(b []byte) {
-	if len(b) > 0 {
-		_, _ = s.in.Write(b)
-	}
-}
+// Type sends keys to the session as they were typed. It never waits: a program that is not
+// reading its input cannot hold up the room.
+func (s *Session) Type(b []byte) { s.in.put(b) }
+
+// Modes is the escape text that puts the real terminal in the modes the program asked for
+// (bracketed paste, cursor keys, mouse), or back out of them when off is set.
+func (s *Session) Modes(off bool) string { return s.modes.escape(off) }
 
 // Resize gives the session a new size.
 func (s *Session) Resize(cols, rows int) {
@@ -92,6 +108,7 @@ func (s *Session) End() {
 	if s.stop != nil {
 		s.stop()
 	}
+	s.in.close()
 	_ = s.emu.Close()
 }
 
@@ -160,4 +177,142 @@ func splitAtEscape(b []byte) (toSession, toRoom []byte, found bool) {
 		}
 	}
 	return b, nil, false
+}
+
+// inputQueue writes to the program's terminal from its own goroutine, in order, so neither
+// the room's loop nor the screen copy ever blocks on a program that stopped reading. It holds
+// at most maxQueued bytes; past that a paste is cut rather than the room frozen.
+type inputQueue struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	buf    []byte
+	closed bool
+}
+
+const maxQueued = 8 << 20
+
+func newInputQueue(w io.Writer) *inputQueue {
+	q := &inputQueue{}
+	q.cond = sync.NewCond(&q.mu)
+	go func() {
+		for {
+			q.mu.Lock()
+			for len(q.buf) == 0 && !q.closed {
+				q.cond.Wait()
+			}
+			if q.closed {
+				q.mu.Unlock()
+				return
+			}
+			b := q.buf
+			q.buf = nil
+			q.mu.Unlock()
+			if _, err := w.Write(b); err != nil {
+				return
+			}
+		}
+	}()
+	return q
+}
+
+func (q *inputQueue) put(b []byte) {
+	if len(b) == 0 {
+		return
+	}
+	q.mu.Lock()
+	if !q.closed && len(q.buf)+len(b) <= maxQueued {
+		q.buf = append(q.buf, b...)
+		q.cond.Signal()
+	}
+	q.mu.Unlock()
+}
+
+func (q *inputQueue) close() {
+	q.mu.Lock()
+	q.closed = true
+	q.cond.Broadcast()
+	q.mu.Unlock()
+}
+
+// modeTracker follows the private modes a program turns on and off that change what the
+// real terminal sends: bracketed paste (2004), cursor keys (1) and mouse reports.
+type modeTracker struct {
+	mu   sync.Mutex
+	on   map[int]bool
+	tail []byte
+}
+
+var forwardedModes = []int{1, 1000, 1002, 1003, 1006, 2004}
+
+func (m *modeTracker) scan(b []byte) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.on == nil {
+		m.on = map[int]bool{}
+	}
+	data := append(m.tail, b...)
+	for i := 0; i+3 < len(data); i++ {
+		if data[i] != 0x1b || data[i+1] != '[' || data[i+2] != '?' {
+			continue
+		}
+		j := i + 3
+		var nums []int
+		n, have := 0, false
+		for ; j < len(data); j++ {
+			c := data[j]
+			if c >= '0' && c <= '9' {
+				n, have = n*10+int(c-'0'), true
+				continue
+			}
+			if c == ';' {
+				nums = append(nums, n)
+				n, have = 0, false
+				continue
+			}
+			break
+		}
+		if j >= len(data) {
+			break // finished in the next read
+		}
+		if have {
+			nums = append(nums, n)
+		}
+		if c := data[j]; c == 'h' || c == 'l' {
+			for _, x := range nums {
+				for _, f := range forwardedModes {
+					if x == f {
+						m.on[x] = c == 'h'
+					}
+				}
+			}
+		}
+		i = j
+	}
+	// Keep a short tail in case a sequence is cut between reads.
+	k := len(data) - 24
+	if k < 0 {
+		k = 0
+	}
+	if i := strings.LastIndexByte(string(data[k:]), 0x1b); i >= 0 {
+		m.tail = append([]byte(nil), data[k+i:]...)
+	} else {
+		m.tail = nil
+	}
+}
+
+func (m *modeTracker) escape(off bool) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var b strings.Builder
+	for _, f := range forwardedModes {
+		v, seen := m.on[f]
+		switch {
+		case !seen:
+		case v && !off:
+			fmt.Fprintf(&b, "\x1b[?%dh", f)
+		default:
+			fmt.Fprintf(&b, "\x1b[?%dl", f)
+		}
+	}
+	return b.String()
 }

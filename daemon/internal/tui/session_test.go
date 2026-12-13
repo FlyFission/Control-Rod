@@ -3,7 +3,10 @@
 package tui
 
 import (
+	"os"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -86,5 +89,51 @@ func TestFramedFrame(t *testing.T) {
 	}
 	if !strings.Contains(f, "\x1b[2;1H") || strings.Contains(f, "\x1b[25;1H") {
 		t.Fatal("the session gets rows 2 to 24 only")
+	}
+}
+
+// A program that asks for cursor reports and never reads its input cannot freeze the screen.
+func TestSessionRepliesNeverDeadlock(t *testing.T) {
+	s, err := StartSession([]string{"/bin/sh", "-c", "while :; do printf '\\033[6n'; done"}, "", "shell", 40, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	done := make(chan struct{})
+	go func() {
+		_, _, _, _ = s.screen()
+		s.Resize(50, 6)
+		s.End()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("drawing or ending waited on the program")
+	}
+}
+
+// Ending a session ends what it started in its group too.
+func TestSessionEndReachesChildren(t *testing.T) {
+	dir := t.TempDir()
+	s, err := StartSession([]string{"/bin/sh", "-c", "trap '' HUP; sleep 60 & echo $! > " + dir + "/pid; wait"}, "", "shell", 40, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	for i := 0; i < 50 && pid == 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+		b, _ := os.ReadFile(dir + "/pid")
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+	}
+	if pid == 0 {
+		t.Fatal("child did not start")
+	}
+	s.End()
+	time.Sleep(200 * time.Millisecond)
+	st, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err := syscall.Kill(pid, 0); err == nil && !strings.Contains(string(st), ") Z ") {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Fatal("a child that ignores the hang-up is still running")
 	}
 }

@@ -45,13 +45,17 @@ func StartSession(argv []string, dir, what string, cols, rows int) (*Session, er
 		select {
 		case <-exited:
 		default:
-			_ = cmd.Process.Signal(syscall.SIGHUP)
+			// The session leads its own process group (a new session on its own terminal):
+			// the hang-up goes to the whole group, then a kill if it is still there.
+			pid := cmd.Process.Pid
+			_ = syscall.Kill(-pid, syscall.SIGHUP)
 			select {
 			case <-exited:
 			case <-time.After(2 * time.Second):
-				_ = cmd.Process.Kill()
+				_ = syscall.Kill(-pid, syscall.SIGKILL)
 				<-exited
 			}
+			_ = f.Close() // hangs up the terminal, which reaches jobs in other groups too
 		}
 		<-s.done
 	}

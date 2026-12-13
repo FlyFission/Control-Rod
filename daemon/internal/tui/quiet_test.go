@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // All clear: the top is one line with real values. Something lit: only the lit tiles show.
@@ -290,5 +291,53 @@ func TestRoomKnowsTheSession(t *testing.T) {
 	}
 	if _, act := Update(st, KeyEvent{Kind: KeyCtrl, Rune: ']'}); act.Kind == ActionResumeSession {
 		t.Fatal("an open box takes the key first")
+	}
+}
+
+// The program's mode requests are passed on while it has the window, and undone on the way out.
+func TestSessionModesFollowTheProgram(t *testing.T) {
+	m := &modeTracker{}
+	if m.escape(false) != "" {
+		t.Fatal("nothing asked, nothing sent")
+	}
+	m.scan([]byte("hi\x1b[?20"))
+	m.scan([]byte("04h\x1b[?1;1006h"))
+	if e := m.escape(false); e != "\x1b[?1h\x1b[?1006h\x1b[?2004h" {
+		t.Fatalf("on: %q", e)
+	}
+	if e := m.escape(true); e != "\x1b[?1l\x1b[?1006l\x1b[?2004l" {
+		t.Fatalf("off on the way out: %q", e)
+	}
+	m.scan([]byte("\x1b[?2004l"))
+	if e := m.escape(false); e != "\x1b[?1h\x1b[?1006h\x1b[?2004l" {
+		t.Fatalf("turned off by the program: %q", e)
+	}
+	m.scan([]byte("\x1b[?25l\x1b[?1049h"))
+	if e := m.escape(false); strings.Contains(e, "25") || strings.Contains(e, "1049") {
+		t.Fatalf("only the input modes pass: %q", e)
+	}
+}
+
+type blockedWriter struct{ release chan struct{} }
+
+func (w blockedWriter) Write(b []byte) (int, error) { <-w.release; return len(b), nil }
+
+// Keys never wait on a program that stopped reading.
+func TestTypingNeverBlocks(t *testing.T) {
+	w := blockedWriter{make(chan struct{})}
+	defer close(w.release)
+	q := newInputQueue(w)
+	defer q.close()
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < 100; i++ {
+			q.put(make([]byte, 1<<20))
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a big paste blocked the room")
 	}
 }

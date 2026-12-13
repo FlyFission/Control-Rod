@@ -1,6 +1,6 @@
 # Proposal: one push channel keeps every view live (propose-only parts)
 
-Branch `overhaul/ov-a` implements the push channel in `services/api` and `apps/web`, which are not
+Branch `claude/live-push-channel` implements the push channel in `services/api` and `apps/web`, which are not
 trust surfaces. Three parts touch paths that are propose-only (`spec/`, `daemon/internal/runner/`,
 `docs/adr/`). They are written here for the maintainer's signature and are not in the branch.
 
@@ -30,7 +30,7 @@ stream operation's doc comment; declare the header on `runLog`. Generated client
 
 ## 2. daemon/internal/runner/: stop the claim poll from setting the idle floor
 
-See also ../quiet-daemon-claim/proposal.md (from overhaul/ov-b): the same long-poll claim, with the
+See also [2026-12-quiet-daemon-claim-proposal.md](2026-12-quiet-daemon-claim-proposal.md): the same long-poll claim, with the
 server-only options ranked beside it.
 
 Measured with the branch (live-load harness, idle board): the daemon's `POST /runner/claim` every

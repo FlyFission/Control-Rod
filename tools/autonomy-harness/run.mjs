@@ -309,6 +309,9 @@ async function main() {
   const as = runAsUser();
   const ownWork = !process.env.AH_WORK;
   const work = process.env.AH_WORK ?? mkdtempSync(join(tmpdir(), "autonomy-harness-"));
+  // mkdtemp makes the folder 0700 and owned by root; the stack user must reach the daemon binary and
+  // the scenario folders inside it, as outsideNamespace() allows on Linux.
+  if (ownWork) chmodSync(work, 0o755);
   // Outside Linux nothing outside this process owns the work folder: it is removed (or kept) here.
   if (ownWork) cleanups.push(() => finishWork(work, as));
   try {

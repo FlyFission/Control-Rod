@@ -176,6 +176,13 @@ export async function startStack(o) {
       if (!keep) rmSync(base, { recursive: true, force: true });
     },
   };
-  await stack.startApi();
+  try {
+    await stack.startApi();
+  } catch (e) {
+    // No handle reaches the caller, so nothing else can stop what did start (the API's process group,
+    // its embedded PostgreSQL): stop it here, keeping the folder for its logs, then report the failure.
+    await stack.stop({ keep: true }).catch(() => undefined);
+    throw e;
+  }
   return stack;
 }

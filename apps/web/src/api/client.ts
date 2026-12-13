@@ -343,6 +343,8 @@ export const api = {
   runLog: (id: string, runId: string) =>
     runLogRevalidated(id, runId),
   stopRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/stop`),
+  followUp: (id: string, runId: string, text: string) =>
+    call<{ run: Run; restarts: boolean }>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/follow-up`, { text }),
   overrideOptions: (id: string, runId: string, reason: string) =>
     call<{ subject_digest: Digest; options: Record<string, unknown> }>(
       "POST",

@@ -12,6 +12,7 @@ import { AgentPanel, pickRun } from "../../components/AgentPanel.js";
 import { Blocked, PasskeyHint, ReasonBox, useDecisionSigner, type DecisionSigner } from "../../components/DecisionBar.js";
 import { DrawerOutputs } from "./DrawerOutputs.js";
 import { LiveChanges } from "./LiveChanges.js";
+import { TellAgent } from "./TellAgent.js";
 import { AcceptanceReceiptAction } from "./AcceptanceReceipt.js";
 import { PanelScreenContext, PanelScreenView, type PanelScreen, usePanelScreen } from "../../components/PanelScreen.js";
 import { CardTerminal } from "../../components/CardTerminal.js";
@@ -345,6 +346,8 @@ function NextStep({ view, step, d, onEdit }: { view: PackageView; step: DrawerSt
   const requeue = useMutation({ mutationFn: (runId: string) => api.requeueRun(pkg.id, runId), onSuccess: refresh });
   const active = (view.runs ?? []).find((r) => canStop(r));
   const writing = (view.runs ?? []).find((r) => r.role === "author" && r.status === "running");
+  // The newest author run, while it works or waits to start, can take a note (issue #383).
+  const listening = (view.runs ?? []).find((r) => r.role === "author" && r.package_revision === pkg.revision && (r.status === "running" || r.status === "queued") && !r.preparation_manifest_digest);
   const stop = useMutation({ mutationFn: (runId: string) => api.stopRun(pkg.id, runId), onSuccess: refresh });
   // Choices other than the primary one, shown only when asked for: send back and reject.
   const primaryDecision = step.action?.kind === "decide" ? step.action.decision : undefined;
@@ -363,6 +366,7 @@ function NextStep({ view, step, d, onEdit }: { view: PackageView; step: DrawerSt
         {step.text}
       </p>
       {writing && <LiveChanges packageId={pkg.id} run={writing} />}
+      {listening && <TellAgent key={listening.id} packageId={pkg.id} run={listening} />}
       {step.plain && (
         <div className="bd-step-why">
           <p className="small">

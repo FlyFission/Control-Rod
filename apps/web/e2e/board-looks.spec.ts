@@ -158,7 +158,7 @@ for (const look of ["a"]) {
     const panel = page.getByRole("region", { name: "Author agent" });
     await expect(panel.getByRole("log", { name: "Author transcript" })).toBeVisible();
     await expect(panel.getByText("Edit src/controller.ts")).toBeVisible();
-    await expect(panel.getByText(/cannot be steered/)).toBeVisible();
+    await expect(panel.getByText(/took one prompt/)).toBeVisible();
     // Two Stops: the drawer's own step (outside the fold) and the run card's "Stop this run" inside it.
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Stop this run" })).toBeVisible();

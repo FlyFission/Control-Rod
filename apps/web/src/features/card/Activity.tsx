@@ -214,8 +214,8 @@ function NoteBox({ packageId, revision, status }: { packageId: string; revision:
     <section className="panel" aria-labelledby="act-note-title">
       <h3 id="act-note-title">Note for the next run</h3>
       <p className="muted small" id="act-note-why">
-        A running agent cannot be steered from here. Write what the next run should change; when you return this revision ({status}), the note is
-        offered as the return reason.
+        To change what a running agent does now, send it a note from the card on the board. A note written here is for after the work is done:
+        when you return this revision ({status}), it is offered as the return reason.
       </p>
       <textarea
         aria-labelledby="act-note-title"

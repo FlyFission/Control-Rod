@@ -208,7 +208,8 @@ export async function startHarness(
   const system = process.env.CONTROLROD_TEST_PG_SERVER === "bundled" ? null : (process.env.CONTROLROD_TEST_PG_DIR ?? systemPostgres());
   if (system && process.getuid?.() !== 0) {
     // CI runners ship PostgreSQL binaries; start a throwaway cluster with them.
-    const dir = mkdtempSync(join(tmpdir(), "cr-pg-"));
+    // tools/test-api.mjs names its run, so it can stop the clusters of files that never reached stop().
+    const dir = mkdtempSync(join(tmpdir(), `cr-pg-${process.env.CONTROLROD_TEST_RUN ?? "x"}-`));
     // Password authentication over TCP, as on a real server, so login checks in tests are genuine.
     const pwfile = join(dir + "-pw");
     writeFileSync(pwfile, "test", { mode: 0o600 });

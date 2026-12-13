@@ -49,7 +49,7 @@ import { getOriginRemoteUrl } from "./repo-git.js";
 import { SAFE_OWNER_REPO, parseGithubOwnerRepoFromUrl } from "./repo-paths.js";
 import { ACTION_ROLES, type SignerAction, highConsequence, holdsHardwareKey, lockSigner, needsOf, requireAuthority, requireHardwareKey, signingGaps } from "./authority.js";
 import { teach } from "./refusals.js";
-import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, RUNNABLE, activePin, recordProbes, withFake } from "./runtimes.js";
+import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, CHECKOUT_AUTHORS_WHEN_PICKED, RUNNABLE, checkoutAuthorsFor, activePin, recordProbes, withFake } from "./runtimes.js";
 import { exhaustedAgents, usageHoldReason } from "./usage-limits.js";
 import { benchedRuntimes, setupView } from "./setup.js";
 import { projectDefaultLane, projectRuntimePrefs } from "./workspace-projects.js";
@@ -2089,7 +2089,7 @@ async function pinnedOffer(c: Tx, offer: string[], role: string, artifacts: Map<
 
 const CHECKOUT_DAEMON_KEY = "checkout-daemon";
 const PRACTICE_HOLD_KEY = "practice-runtime";
-const CHECKOUT_RUNTIME_HOLD = "This run is bound to a checkout and waits for Claude Code or Codex on a connected daemon: the runtimes offered here cannot author in a checkout yet.";
+const CHECKOUT_RUNTIME_HOLD = "This run is bound to a checkout and waits for Claude Code or Codex on a connected daemon (or Grok CLI or OpenCode, when picked as the author).";
 const CHECKOUT_RUNTIME_KEY = "checkout-runtime";
 const CHECKOUT_DAEMON_HOLD = "This run is bound to a checkout and waits for a connected daemon that can hold exclusive custody of it. The daemon that asked cannot (older version or a host without custody).";
 
@@ -2267,8 +2267,11 @@ async function claimOnce(
           }
           await releaseHold(c, cfg, row, "lane");
           // A checkout author is pinned only among checkout-capable runtimes, so another runtime's
-          // pin never stands in for theirs (the hold names the real blocker).
-          const seatable = row.body.checkout ? admittedHere.filter((r) => CHECKOUT_AUTHORS.includes(r)) : admittedHere;
+          // pin never stands in for theirs (the hold names the real blocker). Grok CLI and OpenCode
+          // count here; below, they author only when picked.
+          const seatable = row.body.checkout
+            ? admittedHere.filter((r) => CHECKOUT_AUTHORS.includes(r) || CHECKOUT_AUTHORS_WHEN_PICKED.includes(r))
+            : admittedHere;
           if (!seatable.length) {
             await holdRun(c, cfg, row, pkg.id, CHECKOUT_RUNTIME_HOLD, "sandbox", CHECKOUT_RUNTIME_KEY);
             continue;
@@ -2365,8 +2368,10 @@ async function claimOnce(
               specStageAgent(pkgSpec, "author") ??
               projPrefs?.laneAgents?.drafting ??
               projPrefs?.author;
-            // A checkout run goes only to a runtime that can author in a checkout.
-            const authors = row.body.checkout ? offer.filter((r) => CHECKOUT_AUTHORS.includes(r)) : offer;
+            // A checkout run goes only to a runtime that can author in a checkout: Claude Code or Codex,
+            // or Grok CLI or OpenCode when the card picked them.
+            const checkoutAuthors = checkoutAuthorsFor(preferredAuthor ? runtimeName(preferredAuthor) : "");
+            const authors = row.body.checkout ? offer.filter((r) => checkoutAuthors.includes(r)) : offer;
             if (!authors.length && offer.length) {
               // Held, not skipped silently: say why on the run, replacing any older hold.
               await holdRun(c, cfg, row, pkg.id, CHECKOUT_RUNTIME_HOLD, "sandbox", CHECKOUT_RUNTIME_KEY);
@@ -2379,7 +2384,7 @@ async function claimOnce(
             // recorded on the run and said on the card, never silent.
             const chosenAuthor = preferredAuthor ? runtimeName(preferredAuthor) : "";
             if (row.role === "author" && runtime && chosenAuthor && runtime !== chosenAuthor) {
-              const why = whyUnavailable(chosenAuthor, await seatFacts(row.body.checkout ? { checkoutAuthors: CHECKOUT_AUTHORS } : {}));
+              const why = whyUnavailable(chosenAuthor, await seatFacts(row.body.checkout ? { checkoutAuthors } : {}));
               authorSwitch = { from: chosenAuthor, to: runtime, why: unavailablePhrase(why) };
             }
             if (runtime) {

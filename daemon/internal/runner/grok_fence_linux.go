@@ -236,8 +236,12 @@ func (f *bwrapFence) Process(c *grokBridgeConfig, argv []string, proxyAddr strin
 	for _, name := range grokHomeWriteFiles {
 		p.show(filepath.Join(c.GrokHome, name), true)
 	}
-	// The workspace read-only (Grok writes through the bridge), its run home writable but for the
-	// commands' own folder, which Grok may not write (nothing it holds can be handed to a command).
+	// The workspace and a checkout's Git folders read-only (Grok writes through the bridge), its run
+	// home writable but for the commands' own folder, which Grok may not write (nothing it holds can
+	// be handed to a command).
+	for _, d := range c.ReadDirs {
+		p.show(d, false)
+	}
 	p.show(c.Workspace, false)
 	p.show(c.RunHome, true)
 	p.show(c.termHome(), false)
@@ -271,6 +275,9 @@ func (f *bwrapFence) OpencodeProcess(c *opencodeBridgeConfig, argv []string, pro
 		}
 	}
 	p := grokFenceBase(f.bwrap, c.fence())
+	for _, d := range c.ReadDirs {
+		p.show(d, false)
+	}
 	p.show(c.Workspace, false)
 	p.show(c.DataDir, true)
 	p.show(c.CacheDir, true)

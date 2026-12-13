@@ -1,0 +1,37 @@
+# Ship: Grok CLI and OpenCode author in a checkout
+
+Release decision: **pending the owner's yes**. Measured on Linux with probes and git; the macOS profiles have not run on a Mac.
+
+## Signature
+
+| Field | Entry |
+|---|---|
+| Surface | `daemon/internal/runner/` |
+| Decision | pending |
+| Question | pending |
+| Answer | pending |
+| Name | pending |
+| Date | pending |
+| Head when asked | pending |
+| Later changes | pending |
+| Recorded by | pending |
+
+## Known limits
+
+- No live run yet on the owner's Mac (verification E-04).
+- Off unless picked: automatic seating waits for a passing live run on each fence.
+- Repositories that commit `.claude`, `.agents`, `.grok`, `.opencode`, `hooks` or `opencode.json` at the top are refused for these two agents.
+- Rollback: revert. No stored data changes shape.
+- Monitoring after merge: the first picked run of each agent in a checkout ends with the bridge's result line and a patch; a fence or instruction refusal stops it with a plain reason on the card.
+
+## Required links
+
+[Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md). Seats this extends: [grok-seat](../grok-seat/ship.md), [grok-seat-linux](../grok-seat-linux/ship.md), [opencode-seat](../opencode-seat/ship.md). Sandbox decision: [ADR 0021](../../../docs/adr/0021-native-cli-sandboxes.md). Seats: [ADR 0024](../../../docs/adr/0024-council-first.md).
+
+## Exit criteria
+
+Grok CLI and OpenCode author in a repository checkout (a linked worktree) when the card, its workflow, its column or its project picks them, on macOS and Linux: the checkout writable, its Git folders readable and never writable, the repository's own committed plain-text instruction files allowed and everything else that would load refused, checkers still refused a checkout. Automatic seating is unchanged. The Linux fence is measured, one real linked-worktree run passes on the owner's Mac for each agent, and the owner has made the merge decision.
+
+## Source-lineage note
+
+Local engineering evidence using the repository workflow, not a compliance certification. Workflow source map: https://github.com/FlyFission/nuclear-grade-context-engineering/blob/main/docs/00-standards-foundation/source-map.md.

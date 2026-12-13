@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 )
@@ -67,13 +68,32 @@ func OpenCardShell(ctx context.Context, apiURL, token, packageID, title string, 
 func joinCardShell(conn *websocket.Conn, title string, cols, rows int) *Session {
 	ctx, cancel := context.WithCancel(context.Background())
 	pr, pw := io.Pipe()
-	w := &socketWriter{ctx: ctx, conn: conn}
-	s := newSession("card shell", title, cols, rows, pr, w)
+	w := &socketWriter{ctx: ctx, conn: conn, key: "i"}
+	// The screen copy's replies go as answers, which never take the typing from the app.
+	s := newSessionWith("card shell", title, cols, rows, pr, w, &socketWriter{ctx: ctx, conn: conn, key: "a"})
 	s.Keeps = true
-	s.resize = func(c, r int) { w.send(map[string]any{"r": []int{c, r}}) }
-	// The room's size applies at once: the server takes it from the view that types, and the room
-	// sends it again when it first types (services/api card-terminals.ts resizeFrom).
-	w.send(map[string]any{"r": []int{cols, rows}})
+	// Sizes are sent from their own goroutine, newest only, so the room's loop never waits on
+	// the socket. The server applies the room's size while the room types, else keeps it for
+	// when it does (services/api card-terminals.ts resizeFrom).
+	sizes := make(chan [2]int, 1)
+	s.resize = func(c, r int) {
+		select {
+		case <-sizes:
+		default:
+		}
+		sizes <- [2]int{c, r}
+	}
+	s.resize(cols, rows)
+	go func() {
+		for {
+			select {
+			case sz := <-sizes:
+				_ = w.send(map[string]any{"r": []int{sz[0], sz[1]}})
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 	var once sync.Once
 	finish := func() { once.Do(func() { _ = pw.Close(); close(s.done) }) }
 	go func() {
@@ -106,36 +126,70 @@ func joinCardShell(conn *websocket.Conn, title string, cols, rows int) *Session 
 		}
 	}()
 	s.stop = func() {
-		// Leaving joins nothing up: the card's shell keeps running in the app.
-		_ = conn.Close(websocket.StatusNormalClosure, "room closed")
-		cancel()
+		// Leaving ends nothing: the card's shell keeps running in the app. The screen lets go at
+		// once; the socket gets a short while to close politely, then its I/O is cut.
+		closed := make(chan struct{})
+		go func() {
+			_ = conn.Close(websocket.StatusNormalClosure, "room closed")
+			close(closed)
+		}()
+		finish()
 		select {
-		case <-s.done:
-		case <-time.After(2 * time.Second):
-			finish()
+		case <-closed:
+		case <-time.After(time.Second):
 		}
+		cancel()
 	}
 	return s
 }
 
-// socketWriter sends typing as the socket's text messages, {"i": text}.
+// socketWriter sends text as the socket's messages, {key: text}: "i" for typing, "a" for the
+// screen copy's answers.
 type socketWriter struct {
 	ctx  context.Context
 	conn *websocket.Conn
-	mu   sync.Mutex
+	key  string
 }
+
+// maxSocketText is the most raw text in one message: well under the server's input limit
+// (256 KiB) even when every byte is escaped six-fold as JSON.
+const maxSocketText = 32 << 10
 
 func (w *socketWriter) Write(b []byte) (int, error) {
-	if err := w.send(map[string]any{"i": string(b)}); err != nil {
-		return 0, err
+	sent := 0
+	for _, part := range splitText(b, maxSocketText) {
+		if err := w.send(map[string]any{w.key: string(part)}); err != nil {
+			return sent, err
+		}
+		sent += len(part)
 	}
-	return len(b), nil
+	return sent, nil
 }
 
+// splitText cuts b into parts of at most n bytes, never inside a UTF-8 character.
+func splitText(b []byte, n int) [][]byte {
+	var parts [][]byte
+	for len(b) > n {
+		cut := n
+		for cut > n-utf8.UTFMax && cut > 0 && !utf8.RuneStart(b[cut]) {
+			cut--
+		}
+		if cut == 0 || !utf8.RuneStart(b[cut]) {
+			cut = n
+		}
+		parts = append(parts, b[:cut])
+		b = b[cut:]
+	}
+	if len(b) > 0 {
+		parts = append(parts, b)
+	}
+	return parts
+}
+
+// send writes one message. The socket's writes may run at once (typing, answers and sizes);
+// the websocket library keeps each message whole.
 func (w *socketWriter) send(v any) error {
 	msg, _ := json.Marshal(v)
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
 	defer cancel()
 	return w.conn.Write(ctx, websocket.MessageText, msg)

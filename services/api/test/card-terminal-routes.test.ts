@@ -231,6 +231,19 @@ describe("card terminal routes", () => {
     app.send(JSON.stringify({ i: "ls\r" }));
     await until(() => roomNotes.some((n) => /Typing moved to the app/.test(n ?? "")));
     await until(() => lines.some((l) => l.includes("140")));
+    // The room's terminal answering the program is not typing: while the app types, it is dropped,
+    // and refused typing (not text) takes nothing either.
+    room.send(JSON.stringify({ a: "\u001b[5;1R" }));
+    room.send(JSON.stringify({ i: 7 }));
+    app.send(JSON.stringify({ a: "\u001b[9;9R" }));
+    await until(() => lines.some((l) => l.includes("[9;9R")));
+    expect(lines.some((l) => l.includes("[5;1R"))).toBe(false);
+    expect(roomNotes.filter((n) => /Typing moved/.test(n ?? ""))).toHaveLength(1);
+    expect(appNotes.filter((n) => /Typing moved/.test(n ?? ""))).toHaveLength(1);
+    // Reopening the card's shell from another page does not reshape it while a view types.
+    expect((await post(`/packages/${cardPackage}/terminal`, { cols: 60, rows: 20 })).json().id).toBe(id);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(lines.some((l) => l.includes("[60,20]"))).toBe(false);
     app.terminate();
     room.terminate();
   });

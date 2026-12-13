@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 )
@@ -51,7 +52,7 @@ func fakeCardShellServer(t *testing.T, got *[]string, mu *sync.Mutex) *httptest.
 				return
 			}
 			ctx := context.Background()
-			_ = c.Write(ctx, websocket.MessageBinary, []byte("card$ "))
+			_ = c.Write(ctx, websocket.MessageBinary, []byte("card$ \x1b[6n"))
 			_ = c.Write(ctx, websocket.MessageText, []byte(`{"note":"Typing moved to the terminal room. Type here to take it back."}`))
 			for {
 				_, data, err := c.Read(ctx)
@@ -103,7 +104,8 @@ func TestCardShellJoinsTheAppsShell(t *testing.T) {
 		mu.Lock()
 		all := strings.Join(got, "|")
 		mu.Unlock()
-		if strings.Contains(all, `{"r":[80,23]}`) && strings.Contains(all, `{"i":"ls\r"}`) && strings.Contains(all, `{"r":[90,30]}`) {
+		if strings.Contains(all, `{"r":[80,23]}`) && strings.Contains(all, `{"i":"ls\r"}`) && strings.Contains(all, `{"r":[90,30]}`) &&
+			strings.Contains(all, `{"a":"\u001b[1;7R"}`) && !strings.Contains(all, `{"i":"\u001b[`) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -170,5 +172,21 @@ func TestRoomOffersTheCardShell(t *testing.T) {
 	st.QuitConfirm = true
 	if out := Render(st); !strings.Contains(out, "The card shell of x keeps running in the app") {
 		t.Fatalf("quitting leaves it running:\n%s", out)
+	}
+}
+
+// A long paste goes in parts the server takes, never cut inside a character.
+func TestSplitTextKeepsCharactersWhole(t *testing.T) {
+	text := []byte(strings.Repeat("ab✓", 30000))
+	parts := splitText(text, maxSocketText)
+	var joined []byte
+	for _, p := range parts {
+		if len(p) > maxSocketText || !utf8.Valid(p) {
+			t.Fatalf("part of %d bytes, valid %v", len(p), utf8.Valid(p))
+		}
+		joined = append(joined, p...)
+	}
+	if string(joined) != string(text) || len(parts) < 3 {
+		t.Fatalf("%d parts", len(parts))
 	}
 }

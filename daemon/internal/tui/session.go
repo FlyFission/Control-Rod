@@ -34,14 +34,28 @@ type Session struct {
 	done    chan struct{} // it ended
 	stop    func()        // ends it (hang up) and waits
 	resize  func(cols, rows int)
+	// answers carries the screen copy's replies when they must not count as typing (a card
+	// shell, which another view may be typing into); nil sends them with the keys.
+	answers *inputQueue
 }
 
 // newSession wraps a running program's terminal in our own screen copy. out is what the
 // program writes; in takes the keys. The copy's replies (cursor reports and the like) go back
 // to the program as it asks for them.
 func newSession(what, where string, cols, rows int, out io.Reader, in io.Writer) *Session {
+	return newSessionWith(what, where, cols, rows, out, in, nil)
+}
+
+// newSessionWith is newSession with the screen copy's replies sent to answers, apart from
+// the keys, when answers is not nil.
+func newSessionWith(what, where string, cols, rows int, out io.Reader, in, answers io.Writer) *Session {
 	s := &Session{What: what, Where: where, emu: vt.NewEmulator(cols, rows), in: newInputQueue(in),
 		modes: &modeTracker{}, changed: make(chan struct{}, 1), done: make(chan struct{})}
+	replies := s.in
+	if answers != nil {
+		s.answers = newInputQueue(answers)
+		replies = s.answers
+	}
 	go func() {
 		buf := make([]byte, 32*1024)
 		for {
@@ -65,7 +79,7 @@ func newSession(what, where string, cols, rows int, out io.Reader, in io.Writer)
 		for {
 			n, err := s.emu.Read(buf)
 			if n > 0 {
-				s.in.put(buf[:n])
+				replies.put(buf[:n])
 			}
 			if err != nil {
 				return
@@ -159,6 +173,9 @@ func (s *Session) End() {
 		s.stop()
 	}
 	s.in.close()
+	if s.answers != nil {
+		s.answers.close()
+	}
 	_ = s.emu.Close()
 }
 

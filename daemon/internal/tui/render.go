@@ -1710,10 +1710,15 @@ func renderQuitConfirm(state AppState, w int) string {
 	inner := w - 2
 	lines := []string{
 		buildTopBorder("┌", "┐", "─", "[ QUIT THE CONTROL ROOM? ]", "[Esc] Stay", w, p.Linework, p.BoldSlate),
-		frameRow("│", p.Linework, " "+p.Slate(quitSummary(state)), inner),
-		frameRow("│", p.Linework, " "+p.Muted("Enter quits · Esc stays"), inner),
-		p.Linework("└" + strings.Repeat("─", inner) + "┘"),
 	}
+	// Wrapped, so the session's line is read whole at any width.
+	for _, l := range wrapText(quitSummary(state), inner-2) {
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Slate(l), inner))
+	}
+	lines = append(lines,
+		frameRow("│", p.Linework, " "+p.Muted("Enter quits · Esc stays"), inner),
+		p.Linework("└"+strings.Repeat("─", inner)+"┘"),
+	)
 	return strings.Join(lines, "\n")
 }
 

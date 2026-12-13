@@ -364,7 +364,8 @@ export class CardTerminals {
       if (s.owner === owner && s.packageId === packageId && s.running && s.folder === folder) {
         // Reopened at another size (the panel is wider now): the shell and its screen take the new
         // size before the view's snapshot is made, so the snapshot fits the view.
-        if (sized) this.resizeSession(s, size);
+        // While a view types here its size holds; every view sends its own size when its socket opens.
+        if (sized && !s.driver) this.resizeSession(s, size);
         return view(s);
       }
     }
@@ -471,12 +472,20 @@ export class CardTerminals {
   }
 
   input(owner: string, id: string, data: unknown): void {
-    const s = this.own(owner, id);
+    this.write(this.checked(this.own(owner, id), data), data as string);
+  }
+
+  /** The typing is text, small enough, and the shell is taking it; refused otherwise. */
+  private checked(s: Session, data: unknown): Session {
     if (typeof data !== "string") throw new Refusal(400, "invalid", "Send the typed text as a string.");
     if (Buffer.byteLength(data) > INPUT_MAX) throw new Refusal(413, "too-large", "That paste is too large for the terminal. Paste it in parts.");
     if (!s.running || s.killTimer) throw new Refusal(409, "terminal-ended", "This terminal has ended. Open a new one.");
     // The helper is not taking input as fast as it comes (the shell is busy and not reading).
     if ((s.child.stdin?.writableLength ?? 0) > INPUT_QUEUE_MAX) throw new Refusal(409, "terminal-busy", "The terminal is not taking input yet. Wait for the running command, then try again.");
+    return s;
+  }
+
+  private write(s: Session, data: string): void {
     s.child.stdin?.write(`${JSON.stringify({ i: data })}\n`);
   }
 
@@ -489,7 +498,8 @@ export class CardTerminals {
    * it is told where it went. Only the person's own views reach here (terminal-socket.ts).
    */
   inputFrom(owner: string, id: string, sink: TerminalSink, who: TerminalViewer, data: unknown): void {
-    const s = this.own(owner, id);
+    // Checked first, so typing that is refused never takes the typing or the size.
+    const s = this.checked(this.own(owner, id), data);
     if (s.driver?.sink !== sink) {
       const before = s.driver;
       s.driver = { sink, who };
@@ -497,7 +507,17 @@ export class CardTerminals {
       const size = s.asked.get(sink);
       if (size) this.resizeSession(s, size);
     }
-    this.input(owner, id, data);
+    this.write(s, data as string);
+  }
+
+  /**
+   * A view's terminal answering the program (a cursor report and the like), not typing: it never takes
+   * the typing, and only the view that types (or any view, while none does) answers, so the program
+   * gets one answer, not one per view.
+   */
+  answerFrom(owner: string, id: string, sink: TerminalSink, data: unknown): void {
+    const s = this.checked(this.own(owner, id), data);
+    if (!s.driver || s.driver.sink === sink) this.write(s, data as string);
   }
 
   /** A view's size: applied while that view types here, or while no view does; kept for later otherwise. */

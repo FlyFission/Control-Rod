@@ -3,8 +3,9 @@
 //
 // Server to page: a snapshot of the screen, then what the shell prints, as binary frames; `{"exit": code}`
 // when the shell ends, then the socket closes (1000); `{"stopping": true}` first when Control Rod is
-// stopping (a restart, an update) and ends every shell. Page to server: `{"i": text}` for typing and
-// `{"r": [cols, rows]}` for the screen's size. A refusal (a paste too large, a busy shell) comes back as
+// stopping (a restart, an update) and ends every shell. Page to server: `{"i": text}` for typing,
+// `{"r": [cols, rows]}` for the screen's size, and `{"a": text}` for the view's terminal answering the program
+// (never counted as typing). A refusal (a paste too large, a busy shell) comes back as
 // `{"note": words}` and the socket stays open. A terminal that is gone closes the socket with 4404, and a
 // person who is no longer signed in (signed out, suspended, passkey revoked) closes it with 4401.
 import type { WebSocket, WebsocketPluginOptions } from "@fastify/websocket";
@@ -13,6 +14,9 @@ import { Refusal } from "./refusal.js";
 
 /** How often an open socket checks that its person is still signed in. */
 export const SIGNED_IN_CHECK_MS = 5000;
+
+/** The largest binary frame sent to a view. */
+export const FRAME_MAX = 1024 * 1024;
 
 export function serveTerminalSocket(
   terminals: CardTerminals,
@@ -36,11 +40,15 @@ export function serveTerminalSocket(
   const sink: TerminalSink = {
     output: (chunk) => {
       if (!open()) return true;
-      queued += chunk.length;
-      socket.send(chunk, { binary: true }, () => {
-        queued -= chunk.length;
-        if (queued < TERMINAL_HIGH_WATER) release();
-      });
+      // In bounded frames, so a long snapshot fits any reader's message limit.
+      for (let at = 0; at < chunk.length; at += FRAME_MAX) {
+        const part = chunk.subarray(at, at + FRAME_MAX);
+        queued += part.length;
+        socket.send(part, { binary: true }, () => {
+          queued -= part.length;
+          if (queued < TERMINAL_HIGH_WATER) release();
+        });
+      }
       return queued < TERMINAL_HIGH_WATER;
     },
     exit: (code) => {
@@ -70,16 +78,29 @@ export function serveTerminalSocket(
   if (elsewhere) sink.note!(`${elsewhere === "room" ? "The terminal room" : "The app"} is typing here and sets the size. Type here to take it over.`);
   // The session was checked when the socket opened; signing out (here or everywhere), a suspension or a
   // revoked passkey ends it later, and the shell must stop taking this socket's typing then too.
+  // One check at a time: a check that does not answer within the interval counts as signed out, and
+  // the socket takes no typing while a check is still out past it.
   let signedOut = false;
+  let checking: number | null = null;
+  const signOut = () => {
+    if (signedOut) return;
+    signedOut = true;
+    if (open()) socket.close(4401, "signed-out");
+  };
   const check = setInterval(() => {
+    if (checking !== null) {
+      if (Date.now() - checking >= checkEveryMs) signOut();
+      return;
+    }
+    checking = Date.now();
     void stillSignedIn().then(
       (ok) => {
-        if (!ok && !signedOut) {
-          signedOut = true;
-          if (open()) socket.close(4401, "signed-out");
-        }
+        checking = null;
+        if (!ok) signOut();
       },
-      () => undefined,
+      () => {
+        checking = null;
+      },
     );
   }, checkEveryMs);
   check.unref?.();
@@ -87,8 +108,9 @@ export function serveTerminalSocket(
     if (signedOut) return;
     try {
       if (binary) throw new Refusal(400, "invalid", "The terminal takes typing as text.");
-      const msg = JSON.parse(data.toString()) as { i?: unknown; r?: unknown };
+      const msg = JSON.parse(data.toString()) as { i?: unknown; a?: unknown; r?: unknown };
       if (msg.i !== undefined) terminals.inputFrom(user, id, sink, who, msg.i);
+      else if (msg.a !== undefined) terminals.answerFrom(user, id, sink, msg.a);
       else if (Array.isArray(msg.r)) terminals.resizeFrom(user, id, sink, terminalSize(msg.r[0], msg.r[1]));
     } catch (e) {
       if (open()) socket.send(JSON.stringify({ note: e instanceof Refusal ? e.message : "The terminal could not read that message." }));

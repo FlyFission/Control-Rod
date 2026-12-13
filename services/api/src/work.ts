@@ -261,6 +261,9 @@ export async function createCapture(db: Db, cfg: WorkConfig, user: string, text:
     disposition: "pending",
   };
   return command(db, "capture.create", async (c) => {
+    // A simple ask may be released in this transaction (startWithoutIntake), so it holds the SCRAM
+    // gate first, as every release does: a SCRAM pull then waits for it or is seen by it.
+    await enterScramGate(c);
     // The disclosure gate: only a classified capture goes on to intake, and only a person with lane
     // authority classifies. Anyone else's capture waits, unclassified, for someone who can.
     await guardPracticeCapture(c, user, visible, checkout);

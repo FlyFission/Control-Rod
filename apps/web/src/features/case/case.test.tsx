@@ -194,4 +194,14 @@ describe("case view", () => {
     await waitFor(() => expect(screen.getByText("Three")).toBeTruthy());
     expect(screen.getByRole("button", { name: /Show the administrative view/ }).getAttribute("aria-pressed")).toBe("true");
   });
+
+  it("leads with the title and one plain status line, keeps ids under About, and drops the Sign strip once the card is finished", async () => {
+    await renderCase(view({}, { status: "accepted", rigor_mode: "quick" }), refusedAll);
+    expect(document.querySelector(".case-status")?.textContent).toMatch(/accepted/i);
+    expect(screen.queryByText(/Preview\./)).toBeNull();
+    expect(screen.getByText("About this card").closest("details")!.open).toBe(false);
+    expect(screen.queryByRole("region", { name: "Decision" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Go to Sign" })).toBeNull();
+    expect(screen.getByRole("link", { name: /Back to the card/ }).getAttribute("href")).toBe("/packages/WP-0001");
+  });
 });

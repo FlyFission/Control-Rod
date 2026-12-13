@@ -980,10 +980,33 @@ select {
   padding-bottom: 64px;
 }
 .case-head h1 {
-  margin: 2px 0 8px;
+  margin: 6px 0 6px;
 }
 .case-head .btn {
-  margin-top: 6px;
+  margin-top: 10px;
+}
+.case-back {
+  color: var(--muted);
+}
+.case-status {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.case-about summary {
+  cursor: pointer;
+}
+.case-about-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 8px 0 0;
+}
+.case-about-list dt {
+  color: var(--muted);
+}
+.case-about-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .case-steps {
   list-style: none;

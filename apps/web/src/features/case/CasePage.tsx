@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client.js";
 import type { ActionDescriptor, DecisionKind, PackageView, Run, VerificationRecord, WorkPackage } from "../../api/types.js";
 import { decisionLabel } from "../../lib/decide.js";
+import { decidedLine, isFinished, stageSentence } from "../../lib/cardOutcome.js";
 import { CheckerHistory } from "../../components/CheckerHistory.js";
 import { DecisionBar } from "../../components/DecisionBar.js";
 import { useOfferedActions } from "../../lib/offered.js";
@@ -15,13 +16,12 @@ import { type Presentation, TIER_LABEL, presentation } from "./scaling.js";
 import { story, traceFacts } from "./story.js";
 import { StoryLine, allRunEvents } from "./StoryLine.js";
 import { PackageLoadError } from "../../components/PackageLoadError.js";
-import { DaemonNotice } from "../../components/DaemonNotice.js";
 import { FindingDetail } from "../../components/FindingDetail";
 
 const ROLE_WORDS: Record<string, string> = { intake: "Intake", author: "Author", "pre-check": "Pre-check" };
 
 /**
- * The case view (specification 14; plan tasks 3.4 to 3.7), a preview beside the package page. One
+ * The case view (specification 14; plan tasks 3.4 to 3.7), beside the package page. One
  * column in PROVE order: Asked, Ran, Checked, Open, then Sign, with the decision bar never absent.
  * Presentation scales with rigor and grade; floors do not, and the pre-check is shown in every tier.
  */
@@ -40,22 +40,44 @@ export function CasePage({ id }: { id: string }) {
   return (
     <div className="case">
       <header className="panel case-head">
-        <p className="mono small muted">
-          {pkg.id} · rev {pkg.revision} · {pkg.project}
-        </p>
+        <Link to="/packages/$id" params={{ id: pkg.id }} className="small case-back">
+          ← Back to the card
+        </Link>
         <h1>{pkg.title}</h1>
-        <div className="pkg-tags">
-          <span className="tag" title="Rigor: presentation scales with it; floors do not">
-            {TIER_LABEL[base.tier]}
-          </span>
-          {pkg.grade !== undefined && <span className="tag">{pkg.grade} grade</span>}
-          {pkg.discipline !== undefined && <span className="tag">{pkg.discipline}</span>}
-          <span className="tag">{view.effective_lane ?? pkg.data_lane} lane</span>
-        </div>
-        <p className="muted small">
-          Preview. The case view grows here beside the <Link to="/packages/$id" params={{ id: pkg.id }}>package page</Link> until comments and the
-          separate verdict and clearance decisions join it.
-        </p>
+        <p className="case-status">{decidedLine(view) ?? stageSentence(view)}</p>
+        <details className="case-about">
+          <summary className="small muted">About this card</summary>
+          <dl className="case-about-list small">
+            <dt>Card</dt>
+            <dd className="mono">{pkg.id}</dd>
+            <dt>Version</dt>
+            <dd>{pkg.revision + 1}</dd>
+            <dt>Rigor</dt>
+            <dd>{TIER_LABEL[base.tier]}</dd>
+            {pkg.grade !== undefined && (
+              <>
+                <dt>Grade</dt>
+                <dd>{pkg.grade}</dd>
+              </>
+            )}
+            {pkg.discipline !== undefined && (
+              <>
+                <dt>Kind of work</dt>
+                <dd>{pkg.discipline}</dd>
+              </>
+            )}
+            <dt>Data lane</dt>
+            <dd>{view.effective_lane ?? pkg.data_lane}</dd>
+            <dt>Project</dt>
+            <dd className="mono">{pkg.project}</dd>
+            {view.subject_digest !== undefined && (
+              <>
+                <dt>Fingerprint of this version</dt>
+                <dd className="mono">{shortDigest(view.subject_digest)}</dd>
+              </>
+            )}
+          </dl>
+        </details>
         <button type="button" className="btn ghost small" aria-pressed={everything} onClick={() => setEverything((v) => !v)}>
           {everything ? `Show the ${TIER_LABEL[base.tier].toLowerCase()} view` : "Show everything"}
         </button>
@@ -65,7 +87,6 @@ export function CasePage({ id }: { id: string }) {
           <Asked pkg={pkg} view={view} p={p} />
         </Step>
         <Step n={2} title="Ran" id="ran">
-          <DaemonNotice running={view.runs.filter((r) => r.status === "running").length} />
           <Ran packageId={pkg.id} runs={view.runs} p={p} />
         </Step>
         <Step n={3} title="Checked" id="checked">
@@ -80,7 +101,8 @@ export function CasePage({ id }: { id: string }) {
           <DecisionBar view={view} />
         </Step>
       </ol>
-      <SignStrip view={view} />
+      {/* A finished card has nothing left to sign, so the strip that points at Sign goes away. */}
+      {!isFinished(pkg) && <SignStrip view={view} />}
     </div>
   );
 }
@@ -481,7 +503,7 @@ function SignStrip({ view }: { view: PackageView }) {
               ? `You may ${allowed.map((a) => decisionLabel(a.command as DecisionKind).toLowerCase()).join(", ")}`
               : (first?.reason ?? "No decision is open on this revision")}
       </span>
-      <a href="#sign" className="btn primary small">
+      <a href="#sign" className={allowed.length > 0 ? "btn primary small" : "btn ghost small"}>
         Go to Sign
       </a>
     </div>

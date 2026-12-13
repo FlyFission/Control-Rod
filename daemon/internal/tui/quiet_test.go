@@ -246,3 +246,49 @@ func TestScrollUpAfterGrowingTheWindow(t *testing.T) {
 		t.Fatal("Up moves at once after the window grew")
 	}
 }
+
+func TestFramedTopLineAndEscape(t *testing.T) {
+	s := &Session{What: "claude", Where: "app"}
+	if l := FramedTopLine(s, Attention{Known: true}, 60); !strings.HasPrefix(l, " CONTROL ROD ▸ claude in app · Ctrl+] room") || VisibleWidth(l) != 60 {
+		t.Fatalf("%q", l)
+	}
+	if l := FramedTopLine(s, Attention{Scram: true, NeedsYou: 3, Known: true}, 80); !strings.Contains(l, "■ SCRAM") || strings.Contains(l, "need you") {
+		t.Fatalf("SCRAM comes first: %q", l)
+	}
+	if l := FramedTopLine(s, Attention{NeedsYou: 3}, 80); strings.Contains(l, "need you") {
+		t.Fatalf("an unread reading says nothing: %q", l)
+	}
+	if l := FramedTopLine(s, Attention{Known: true}, 20); VisibleWidth(l) != 20 {
+		t.Fatalf("fits: %q", l)
+	}
+	a, b, ok := splitAtEscape([]byte("ls\x1dq"))
+	if string(a) != "ls" || string(b) != "q" || !ok {
+		t.Fatal("Ctrl+] splits session keys from room keys")
+	}
+	if _, _, ok := splitAtEscape([]byte("vim\r")); ok {
+		t.Fatal("no Ctrl+], all to the session")
+	}
+}
+
+// The room says a session is still running, and Ctrl+] goes back to it.
+func TestRoomKnowsTheSession(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.Width, st.Height = 100, 30
+	if _, act := Update(st, KeyEvent{Kind: KeyCtrl, Rune: ']'}); act.Kind == ActionResumeSession {
+		t.Fatal("no session, nothing to go back to")
+	}
+	st.SessionLabel = "shell in app"
+	if out := Render(st); !strings.Contains(out, "Ctrl+] back to shell in app") {
+		t.Fatalf("the footer says how to go back:\n%s", out)
+	}
+	if _, act := Update(st, KeyEvent{Kind: KeyCtrl, Rune: ']'}); act.Kind != ActionResumeSession {
+		t.Fatal("Ctrl+] goes back")
+	}
+	st.QuitConfirm = true
+	if out := Render(st); !strings.Contains(out, "Your shell in app ends with this screen") {
+		t.Fatalf("quitting says the session ends:\n%s", out)
+	}
+	if _, act := Update(st, KeyEvent{Kind: KeyCtrl, Rune: ']'}); act.Kind == ActionResumeSession {
+		t.Fatal("an open box takes the key first")
+	}
+}

@@ -366,3 +366,20 @@ func TestCutPasteStillEnds(t *testing.T) {
 		t.Fatal("the end marker is kept")
 	}
 }
+
+// A stray key typed into the task box (q meant to quit) never becomes a card.
+func TestStrayKeyIsNotATask(t *testing.T) {
+	st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+	st.Width, st.Height, st.PromptMode = 120, 40, true
+	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'q'})
+	st, act := Update(st, KeyEvent{Kind: KeyEnter})
+	if act.Kind != ActionNone || st.PromptBuffer != "q" || !strings.Contains(st.StatusToast, "too short") {
+		t.Fatalf("%+v %q %q", act, st.PromptBuffer, st.StatusToast)
+	}
+	for _, r := range "uit the bug" {
+		st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: r})
+	}
+	if _, act := Update(st, KeyEvent{Kind: KeyEnter}); act.Kind != ActionDispatchPrompt || act.PromptText != "quit the bug" {
+		t.Fatalf("a real task still goes: %+v", act)
+	}
+}

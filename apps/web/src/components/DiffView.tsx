@@ -1,7 +1,9 @@
-import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type CSSProperties, Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type DiffFile, type DiffHunk, type DiffLine, type ParsedDiff, parseUnifiedDiff } from "../lib/diff.js";
 import { pairDiffLines } from "../lib/diffPairs.js";
 import { codeLang } from "../lib/format.js";
+import { useDiffCommenting } from "../lib/diffComments.js";
+import { CommentButton, CommentRows, draftKey, lineTarget } from "./DiffLineComments.js";
 import type { HighlightToken } from "./viewers/highlighter.js";
 
 /** Lines drawn before "Show all": a long patch must not stall the drawer. */
@@ -105,6 +107,11 @@ export function DiffView({
   const [query, setQuery] = useState(fileFilter ?? "");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [tokenState, setTokenState] = useState<TokenState>({ diff: null, all: false, byFile: new Map() });
+  // Line comments, only where the diff sits under a card that can be sent back (DiffCommentContext).
+  const commenting = useDiffCommenting();
+  const [openComment, setOpenComment] = useState<string | null>(null);
+  // Off: the "+" shows on hover only and is skipped by Tab. On: every line's "+" shows and takes Tab.
+  const [commentMode, setCommentMode] = useState(false);
   const baseId = useId();
   const genRef = useRef(0);
   const attemptedRef = useRef<{ diff: ParsedDiff | null; all: boolean; files: Set<number> }>({
@@ -231,13 +238,18 @@ export function DiffView({
   };
 
   return (
-    <div className="diff" data-testid="diff-view" data-layout={layout}>
+    <div className="diff" data-testid="diff-view" data-layout={layout} data-commenting={commenting && commentMode ? "" : undefined}>
       <div className="diff-toolbar">
         <p className="diff-summary mono small" aria-label={`${diff.files.length} files, ${diff.added} lines added, ${diff.removed} lines removed`}>
           <span>{diff.files.length} {diff.files.length === 1 ? "file" : "files"}</span>
           <span className="diff-count-add">+{diff.added}</span>
           <span className="diff-count-del">{"−"}{diff.removed}</span>
         </p>
+        {commenting && layout === "unified" && (
+          <button type="button" className="diff-mode-btn diff-comment-toggle" aria-pressed={commentMode} onClick={() => setCommentMode((v) => !v)}>
+            Comment on lines
+          </button>
+        )}
         <div className="diff-mode-toggle" role="group" aria-label="Diff layout">
           <button
             type="button"
@@ -257,6 +269,10 @@ export function DiffView({
           </button>
         </div>
       </div>
+
+      {commenting && layout === "split" && (
+        <p className="small muted diff-comment-hint">Switch to Unified to comment on a line.</p>
+      )}
 
       {diff.files.length > 1 && (
         <div className="diff-filter">
@@ -359,19 +375,36 @@ export function DiffView({
                           <tr className="diff-hunk">
                             <td colSpan={4} className="mono">{h.header}</td>
                           </tr>
-                          {shown.map((l, li) => (
-                            <tr key={li} className={`diff-line diff-${l.kind}`} data-kind={l.kind}>
-                              <td className="diff-no mono" aria-hidden="true">{l.oldNo ?? ""}</td>
-                              <td className="diff-no mono" aria-hidden="true">{l.newNo ?? ""}</td>
-                              <td className="diff-sign mono">
-                                <span aria-hidden="true">{SIGN[l.kind]}</span>
-                                <span className="sr-only">{SIGN_WORD[l.kind]} line {l.newNo ?? l.oldNo ?? ""}: </span>
-                              </td>
-                              <td className="diff-code mono">
-                                {renderCodeLine(l.text, l.kind === "note" ? undefined : fileTokens?.[offset + li])}
-                              </td>
-                            </tr>
-                          ))}
+                          {shown.map((l, li) => {
+                            const target = commenting ? lineTarget(l) : undefined;
+                            const dk = target ? draftKey(f.path, target) : undefined;
+                            return (
+                              <Fragment key={li}>
+                                <tr className={`diff-line diff-${l.kind}`} data-kind={l.kind}>
+                                  <td className="diff-no mono" aria-hidden="true">{l.oldNo ?? ""}</td>
+                                  <td className="diff-no mono" aria-hidden="true">{l.newNo ?? ""}</td>
+                                  <td className="diff-sign mono">
+                                    <span aria-hidden="true">{SIGN[l.kind]}</span>
+                                    <span className="sr-only">{SIGN_WORD[l.kind]} line {l.newNo ?? l.oldNo ?? ""}: </span>
+                                    {target && dk && <CommentButton path={f.path} target={target} tabbable={commentMode} onOpen={() => setOpenComment(dk)} />}
+                                  </td>
+                                  <td className="diff-code mono">
+                                    {renderCodeLine(l.text, l.kind === "note" ? undefined : fileTokens?.[offset + li])}
+                                  </td>
+                                </tr>
+                                {commenting && (
+                                  <CommentRows
+                                    commenting={commenting}
+                                    path={f.path}
+                                    l={l}
+                                    open={dk !== undefined && openComment === dk}
+                                    onClose={() => setOpenComment(null)}
+                                    colSpan={4}
+                                  />
+                                )}
+                              </Fragment>
+                            );
+                          })}
                         </tbody>
                       </table>
                     ))

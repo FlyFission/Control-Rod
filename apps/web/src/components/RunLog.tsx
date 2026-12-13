@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
 import type { PackageView, Run } from "../api/types.js";
 import { useActionLock } from "../lib/scramLock.js";
-import { isVisible } from "../lib/live.js";
+import { isVisible, liveFallback } from "../lib/live.js";
 import { type Passkeys, browserPasskeys, signOverride, signReconcile } from "../lib/decide.js";
 import { time } from "../lib/format.js";
 import { plainError } from "../lib/plainError.js";
@@ -265,7 +265,7 @@ export function RunCard({ packageId, run, passkeys = browserPasskeys, readOnly =
     queryKey: ["runlog", packageId, run.id],
     queryFn: () => api.runLog(packageId, run.id),
     enabled: !focused || detailsOpen,
-    refetchInterval: () => (live && isVisible() ? 2000 : false),
+    refetchInterval: () => (live && isVisible() ? liveFallback(2000) : false),
   });
   const latest = log.data?.lines ?? [];
   // A reader can freeze the log to read it top to bottom without it moving. Polling carries on, so
@@ -394,7 +394,7 @@ function LiveLog({ packageId, run: opened, title }: { packageId: string; run: Ru
   const log = useQuery({
     queryKey: ["runlog", packageId, run.id],
     queryFn: () => api.runLog(packageId, run.id),
-    refetchInterval: () => (live && isVisible() ? 2000 : false),
+    refetchInterval: () => (live && isVisible() ? liveFallback(2000) : false),
   });
   return <LogBody title={title} summary={run.error !== undefined ? <RunError raw={run.error} /> : <p>{runStatusText(run)}</p>} lines={log.data?.lines ?? []} live={live} packageId={packageId} />;
 }

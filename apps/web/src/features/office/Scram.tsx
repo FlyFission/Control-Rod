@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { liveFallback } from "../../lib/live.js";
 import { CloseX } from "../../components/CloseX.js";
 import { backdropClose } from "../../lib/dismiss.js";
 import "./scram-banner.css";
@@ -69,7 +70,7 @@ export function ScramDialog({ passkeys, presenting, patienceMs, onClose }: { pas
     queryKey: ["scram-preview", scope, project, presenting],
     queryFn: () => api.scramPreview(scope, scope === "project" ? project : undefined, presenting),
     enabled: chosen,
-    refetchInterval: 5000,
+    refetchInterval: () => liveFallback(5000),
   });
   // The organization's projects; the workspace list stands in until (or if) that read has none.
   const workspace = useProjects();
@@ -272,7 +273,9 @@ export function useScrams(presenting = false) {
   const q = useQuery({
     queryKey: ["scrams", presenting],
     queryFn: () => api.scrams(presenting),
-    refetchInterval: (query) => (query.state.data?.scrams.some((s) => !s.stopped) ? 2000 : 30_000),
+    // While a SCRAM is still stopping work, its progress is read every 2 s whatever the stream says: an
+    // emergency is not the moment to trust one channel. Otherwise the stream's scram.* and run frames refresh it.
+    refetchInterval: (query) => (query.state.data?.scrams.some((s) => !s.stopped) ? 2000 : liveFallback(30_000)),
   });
   // Dev only: the second of the three moments in the 1 s budget (lib/scramTiming.ts).
   useEffect(() => {

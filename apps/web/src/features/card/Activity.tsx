@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../../api/client.js";
 import type { PackageView, Run } from "../../api/types.js";
 import { STATUS_LABEL, time } from "../../lib/format.js";
-import { isVisible } from "../../lib/live.js";
+import { isVisible, liveFallback } from "../../lib/live.js";
 import { attestationLines, readAllRunEvents, readNote, stopState, sumUsage, writeNote, type UsageTotals } from "../../lib/usage.js";
 import { StoryLine } from "../case/StoryLine.js";
 import { story } from "../case/story.js";
@@ -68,7 +68,7 @@ function RunActivity({ packageId, run, current }: { packageId: string; run: Run;
   const events = useQuery({
     queryKey: ["card-run-events", packageId, run.id, run.status],
     queryFn: () => readAllRunEvents(packageId, run.id),
-    refetchInterval: () => (live && isVisible() ? 5000 : false),
+    refetchInterval: () => (live && isVisible() ? liveFallback(5000) : false),
   });
   const stop = useMutation({
     mutationFn: () => api.stopRun(packageId, run.id),

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { liveFallback } from "../../lib/live.js";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMedia } from "../../lib/useMedia.js";
@@ -139,7 +140,7 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
   const [showEveryone, setShowEveryone] = useState(false);
   // The room whose "+N" stack or count plate was used: its figures are listed under the drawing.
   const [openRoom, setOpenRoom] = useState<string>();
-  const q = useQuery({ queryKey: ["office-figures", presenting], queryFn: () => api.officeFigures(presenting), refetchInterval: REFRESH_MS });
+  const q = useQuery({ queryKey: ["office-figures", presenting], queryFn: () => api.officeFigures(presenting), refetchInterval: () => liveFallback(REFRESH_MS) });
   // The same read the SCRAM banner makes (same key), so the rods and the banner never disagree.
   const scrams = useScrams(presenting);
   const now = useNow();

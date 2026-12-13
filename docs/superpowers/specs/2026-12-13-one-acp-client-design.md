@@ -1,11 +1,23 @@
 # One ACP client for every seat: design and plan
 
-- Status: Draft for review (Codex review before any code)
+- Status: Parked after Codex review (2026-12-13). Not to be built as written; see "Review result and decision".
 - Date: 2026-12-13
 - Source: Zed research (pattern notes only; Zed's agent crates are GPL-3.0, so no Zed code is used). The ACP spec, SDKs, registry and the official Claude and Codex adapters are Apache-2.0.
 - Decisions it carries forward: ADR 0011 (Control Rod is the ACP client for every agent session), ADR 0020 (print mode until ACP lands), ADR 0021 (a seat runs only where its confinement is measured).
 
-## The answer
+## Review result and decision
+
+Codex (gpt-6.2-sol, read-only, on the plan at 59acea8) judged the plan not sound as written. Its main findings, checked against the code:
+
+1. **Approvals can't be tied to the exact action the way step 2 says.** ACP v1 `fs/*` and `terminal/*` requests carry no standard tool call id, and permission requests are optional. The Grok session opens with `yoloMode: true` (`grok_bridge_unix.go:256`), so today the fence, not the permission answer, is what protects. A strict digest match would refuse real calls; a guessed match would weaken the check.
+2. **The spike would not prove a seat is safe.** An outside action that "never happened" may never have been tried, and an inside edit can land without going through our handlers. A real qualification must show both that work is delegated to our handlers and that it is confined, per platform and role.
+3. **Codex on the adapter would add a step for some people.** The Update button only updates the Codex CLI. It doesn't install an ACP adapter, and someone whose CLI is current may get no button at all.
+4. **Mid-run messages and usage are smaller wins than claimed.** The bridge ends after one prompt and buffers text, and `usage_update` reports context size, not the quota windows the fuel gauge shows. The plant-practice work already gives "talk to a running card" as a stop plus a follow-up run, with no runner change.
+5. **The baseline table had errors** (corrected below): Codex runs a permission profile with no `sandbox_mode`, Claude already has a command sandbox, and Grok's launch is labelled `print` although it speaks ACP.
+
+**Decision.** Nothing here is high-confidence and high-value enough to build now. Each seat already runs inside a measured fence, and moving seats would bring new risk and possibly new user steps for little the person would notice. The plan stays on file. Pick it up when a concrete need appears that only ACP solves, for example Antigravity on Linux or truly live follow-ups. Before building, rewrite it with Codex's fixes: capture real frames per seat first, qualify delegation and confinement per platform, provision any adapter with no user step, and keep the current path until the replacement qualifies.
+
+## The original proposal
 
 Turn the Grok bridge, which is already an ACP client, into one shared client. Then move the other seats onto it one at a time, each behind a measured spike. Claude stays in print mode until its subscription terms are checked.
 
@@ -23,19 +35,19 @@ Three of the seven Zed lessons are already in Control Rod, so they get no PR:
 
 | Zed lesson | Already in Control Rod |
 |---|---|
-| Save unfinished work before a checkout is deleted | `services/api/src/tidy.ts`: `createCheckpoint` saves every tracked and untracked file as a private ref before `removeWorktreeSafely`; refused while a run holds the folder. |
-| Don't replace an agent under a running card | `services/api/src/agent-updates.ts`: an update waits until the daemon holds no run, and no new run is handed out meanwhile. |
+| Save unfinished work before a checkout is deleted | `services/api/src/tidy.ts`: `createCheckpoint` saves tracked and non-ignored untracked files as a private ref before `removeWorktreeSafely`, when the person presses Remove the folder; refused while a run holds the folder. |
+| Don't replace an agent under a running card | `services/api/src/agent-updates.ts`: an update waits until the daemon holds no run, and no new run is handed to a daemon that supports updates meanwhile. |
 | Explain when a sandbox could not be applied | `daemon/internal/runner/adapter.go`: `ConfinementGap()` refuses to start the run at all, which is stricter than Zed's "ran without sandbox, here is why". |
 
 ## Today
 
 | Seat | How it runs now | Protocol |
 |---|---|---|
-| Grok | `controlrod grok-bridge` drives `grok agent stdio`; every file read, write and command Grok asks for runs under the bridge's fence; permission answers are once-only by tool name | ACP v1 |
+| Grok | `controlrod grok-bridge` drives `grok agent stdio` (session opened with `yoloMode: true`); every file read, write and command Grok asks for runs under the bridge's fence; permission answers are once-only by tool name. Launch trace says `print`. | ACP v1 |
 | OpenCode | `controlrod opencode-bridge`; OpenCode gets only the bridge's own MCP tools | Own bridge |
 | Antigravity | `agy` print mode with `--settings` path rules; macOS only | Print |
-| Codex | `codex exec --json` in Codex's `workspace-write` sandbox | Print |
-| Claude Code | `claude -p --output-format stream-json`, tool allowlist | Print |
+| Codex | `codex exec --json` with a permission profile rooted at the run workspace, no `sandbox_mode`, no network (`runtime.go` CodexArgs) | Print |
+| Claude Code | `claude -p --output-format stream-json`, tool allowlist plus command sandbox and isolated config | Print |
 
 ## Design
 

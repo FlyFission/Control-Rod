@@ -7,12 +7,12 @@
 // object folder that borrows the repository's objects read only (an alternate), and is deleted after.
 // Filter drivers are switched off, so the repository's clean filters never run.
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { cardGitEnv, gitLinkIntact } from "./card-terminals.js";
-import { filterDisableEnv, splitNullRecords } from "./repos.js";
+import { LFS_POINTER_RE, filterDisableEnv, hashFileSha256, splitNullRecords } from "./repos.js";
 import { Refusal } from "./refusal.js";
 
 const run = promisify(execFile);
@@ -60,6 +60,35 @@ export function parseNumstat(raw: Buffer): FolderDiffFile[] {
   return out;
 }
 
+type Git = (args: string[], extra?: Record<string, string>) => Promise<Buffer>;
+
+/**
+ * Filters are off, so a hydrated Git LFS file is staged as its contents and differs from the
+ * committed pointer although nobody touched it. Where the file still matches the pointer's size
+ * and SHA-256, put the pointer back in the throwaway index, as repos.ts does for dirtiness.
+ */
+async function keepUnchangedLfs(git: Git, env: Record<string, string>, folder: string, base: string): Promise<void> {
+  const changed = splitNullRecords(await git(["diff", "--cached", "--no-renames", "--name-only", "--diff-filter=M", "-z", base], env))
+    .map((b) => b.toString("utf8")).filter(Boolean);
+  if (changed.length === 0) return;
+  const attrs = splitNullRecords(await git(["check-attr", "-z", "filter", "--", ...changed], env)).map((b) => b.toString("utf8"));
+  for (let i = 0; i + 2 < attrs.length; i += 3) {
+    if (attrs[i + 2] !== "lfs") continue;
+    const path = attrs[i]!;
+    const tree = (await git(["ls-tree", "-z", base, "--", path], env)).toString("utf8");
+    const m = /^(100644|100755) blob ([0-9a-f]{40,64})\t/.exec(tree);
+    if (!m) continue;
+    const pointer = await git(["cat-file", "blob", m[2]!], env);
+    const p = pointer.length <= 512 ? LFS_POINTER_RE.exec(pointer.toString("utf8")) : null;
+    if (!p) continue;
+    const full = join(folder, path);
+    const st = lstatSync(full, { throwIfNoEntry: false });
+    if (!st?.isFile() || st.size !== Number(p[2]) || ((st.mode & 0o100) !== 0) !== (m[1] === "100755")) continue;
+    if (hashFileSha256(full) !== p[1]) continue;
+    await git(["update-index", "--cacheinfo", `${m[1]},${m[2]},${path}`], env);
+  }
+}
+
 /**
  * The folder's change against `base` (the commit the author run started from). Refuses when the
  * folder's `.git` no longer leads to the bound Git folder.
@@ -88,6 +117,7 @@ export async function folderDiff(folder: string, gitDir: string, base: string, r
     };
     await git(["read-tree", base], isolated);
     await git(["add", "--all", "--", ".", RUN_DIR_PATHSPEC], isolated);
+    await keepUnchangedLfs(git, isolated, folder, base);
     const files = parseNumstat(await git(["diff", "--cached", "--no-renames", "--no-textconv", "--no-ext-diff", "--numstat", "-z", base], isolated));
     const diff: FolderDiff = {
       run_id: runId, base, files,

@@ -20,7 +20,7 @@ import { randomBytes } from "node:crypto";
 import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { Db } from "./db/index.js";
 import { checkInstructionPaths } from "./instruction-firewall.js";
@@ -242,8 +242,12 @@ export function worktreeGitDir(folder: string): string | null {
 export function gitLinkIntact(folder: string, boundGitDir: string): boolean {
   const now = worktreeGitDir(folder);
   if (!now) return false;
+  // Links are refused only below the repository's Git folder (two levels above a worktree's Git
+  // folder, which the agent cannot write). Above it a link is the system's or the person's own:
+  // macOS keeps temporary folders under /var -> /private/var, and a repos folder may be a link.
+  const ceiling = dirname(dirname(resolve(boundGitDir)));
   try {
-    return resolveWithoutSymlinks(now) === resolveWithoutSymlinks(boundGitDir);
+    return resolveWithoutSymlinks(now, ceiling) === resolveWithoutSymlinks(boundGitDir, ceiling);
   } catch {
     return false;
   }

@@ -187,7 +187,7 @@ async function runScenario(sc, ctx) {
   let stack;
   try {
     stack = await startStack({
-      base, repoRoot: REPO, daemonBin: ctx.daemonBin, as: ctx.as, path: ctx.path, daemonEnv: sc.daemonEnv,
+      base, repoRoot: REPO, daemonBin: ctx.daemonBin, as: ctx.as, path: ctx.path, daemonEnv: sc.daemonEnv, apiEnv: sc.apiEnv,
       tmp: ctx.tmp, daemonTimeout: sc.daemonTimeout ?? "20m",
     });
     current = stack;

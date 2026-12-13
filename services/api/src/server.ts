@@ -15,6 +15,7 @@ import { PgLogTail, pgStartFailure } from "./pg-start-error.js";
 import { choosePgPort } from "./pg-port.js";
 import { watchDatabase } from "./pg-watch.js";
 import { checkAtStart, updateNoticeFor } from "./update-notice.js";
+import { questionTimeoutFrom } from "./question-timeout.js";
 
 /**
  * Starts Control Rod on this machine: an embedded Postgres in ~/.controlrod/pg, the control
@@ -170,6 +171,7 @@ const app = buildApp({
   ...(setupCode ? { setupCode, onSetupDone: () => rmSync(setupCodePath, { force: true }) } : {}),
   guidedPreparation: process.env.CONTROLROD_GUIDED_PREPARATION === "1",
   preparedRelease: process.env.CONTROLROD_PREPARED_RELEASE === "1",
+  questionTimeoutSeconds: questionTimeoutFrom(process.env),
   auth: {
     rpID: relyingPartyId(origin, process.env),
     rpName: "Control Rod",

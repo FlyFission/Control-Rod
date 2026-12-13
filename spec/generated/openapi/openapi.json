@@ -18842,6 +18842,10 @@
             "$ref": "#/components/schemas/AgentQuestion",
             "description": "The question the work waits on: its author stopped to ask the owner."
           },
+          "policy_answer": {
+            "$ref": "#/components/schemas/PolicyAnswer",
+            "description": "The answer Control Rod gave by policy at this revision: the author recommended an option, nobody\nanswered in time, and the recommendation was taken. The card says so and offers another answer."
+          },
           "draft_etag": {
             "type": "string",
             "description": "Strong ETag of the current draft's content; send it as If-Match to edit the draft."
@@ -19095,6 +19099,58 @@
           }
         },
         "description": "A recorded person verification with the package revision it verified."
+      },
+      "PolicyAnswer": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "question",
+          "options",
+          "choice",
+          "answered_at",
+          "waited_seconds"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "The author run that asked."
+          },
+          "question": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "consequence": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label"
+              ]
+            }
+          },
+          "choice": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The option taken: the one the agent recommended, by index."
+          },
+          "answered_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "waited_seconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long the question waited before it was answered, in seconds."
+          }
+        },
+        "description": "An agent's question that Control Rod answered with the agent's own recommendation, once nobody answered in time."
       },
       "Practice.PracticeCard": {
         "type": "object",

@@ -69,6 +69,7 @@ import { usageView } from "./budgets.js";
 import { recordSubscriptionReport, subscriptionView } from "./subscriptions.js";
 import { RUNNABLE, withFake } from "./runtimes.js";
 import { sweepNeeded } from "./sweep-check.js";
+import { DEFAULT_QUESTION_TIMEOUT_SECONDS, answerOverdueQuestions } from "./question-timeout.js";
 import { PRACTICE_RUNTIMES, practiceCardText, startPracticeProject, activePracticeProject, defaultPracticeDir } from "./practice.js";
 import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
@@ -163,6 +164,12 @@ export interface AppOptions {
   preparationLanes?: WorkConfig["preparationLanes"];
   /** Seconds between sweeps for lost runs. Default 15; 0 turns the timer off. */
   sweepSeconds?: number;
+  /**
+   * Seconds an agent's question with a recommended option waits for a person before Control Rod takes
+   * the recommendation (question-timeout.ts). Default 600; 0 turns policy answers off. Checked on the
+   * lost-run sweep's timer.
+   */
+  questionTimeoutSeconds?: number;
   /** The most missed events the stream replays on reconnect. Default STREAM_REPLAY_MAX. */
   streamReplayMax?: number;
   /** The most event streams open at once. Default STREAM_MAX. */
@@ -446,10 +453,18 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     sharedSweep ??= sweep().finally(() => (sharedSweep = null));
     await sharedSweep;
   };
+  // Questions with a recommended option that nobody answered in time are answered with it, on the
+  // same timer (question-timeout.ts). A failed pass is logged; the next one tries again.
+  const questionTimeout = opts.questionTimeoutSeconds ?? DEFAULT_QUESTION_TIMEOUT_SECONDS;
+  const answerOverdue = () => answerOverdueQuestions(db, cfg, questionTimeout)
+    .catch((e) => (opts.onError ?? ((err) => console.error("[control-rod] question sweep failed:", err)))(e));
   const sweepEvery = opts.sweepSeconds ?? 15;
   cfg.supervision = { startedAt: Date.now(), sweepSeconds: sweepEvery };
   if (sweepEvery > 0) {
-    const timer = setInterval(() => void sweep(), sweepEvery * 1000);
+    const timer = setInterval(() => {
+      void sweep();
+      void answerOverdue();
+    }, sweepEvery * 1000);
     timer.unref();
     app.addHook("onClose", async () => clearInterval(timer));
   }

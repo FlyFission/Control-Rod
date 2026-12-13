@@ -4630,6 +4630,11 @@ export interface components {
             author_switch?: components["schemas"]["ControlRod.Records.AuthorSwitch"];
             /** @description The question the work waits on: its author stopped to ask the owner. */
             question?: components["schemas"]["AgentQuestion"];
+            /**
+             * @description The answer Control Rod gave by policy at this revision: the author recommended an option, nobody
+             *     answered in time, and the recommendation was taken. The card says so and offers another answer.
+             */
+            policy_answer?: components["schemas"]["PolicyAnswer"];
             /** @description Strong ETag of the current draft's content; send it as If-Match to edit the draft. */
             draft_etag?: string;
             /** @description The package's effective lane: its own lane raised by everything it was derived from (11.3 M-1). */
@@ -4735,6 +4740,28 @@ export interface components {
              *     a pass that covers the current subject counts as verified.
              */
             covers_current_subject: boolean;
+        };
+        /** @description An agent's question that Control Rod answered with the agent's own recommendation, once nobody answered in time. */
+        PolicyAnswer: {
+            /** @description The author run that asked. */
+            run_id: string;
+            question: string;
+            options: {
+                label: string;
+                consequence?: string;
+            }[];
+            /**
+             * Format: int32
+             * @description The option taken: the one the agent recommended, by index.
+             */
+            choice: number;
+            /** Format: date-time */
+            answered_at: string;
+            /**
+             * Format: int32
+             * @description How long the question waited before it was answered, in seconds.
+             */
+            waited_seconds: number;
         };
         "Practice.PracticeCard": {
             project_id: string;

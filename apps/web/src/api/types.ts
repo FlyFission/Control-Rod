@@ -503,3 +503,5 @@ export interface PackageAibomDocument {
   };
 }
 
+/** An agent's question Control Rod answered with the agent's own recommendation once nobody answered in time. */
+export type PolicyAnswer = S["PolicyAnswer"];

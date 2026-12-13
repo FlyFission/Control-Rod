@@ -574,6 +574,12 @@ model PackageView {
   /** The question the work waits on: its author stopped to ask the owner. */
   question?: AgentQuestion;
 
+  /**
+   * The answer Control Rod gave by policy at this revision: the author recommended an option, nobody
+   * answered in time, and the recommendation was taken. The card says so and offers another answer.
+   */
+  policy_answer?: PolicyAnswer;
+
   /** Strong ETag of the current draft's content; send it as If-Match to edit the draft. */
   draft_etag?: string;
 
@@ -968,6 +974,23 @@ model AgentQuestion {
   recommended?: int32;
 
   reason?: string;
+}
+
+/** An agent's question that Control Rod answered with the agent's own recommendation, once nobody answered in time. */
+model PolicyAnswer {
+  /** The author run that asked. */
+  run_id: string;
+
+  question: string;
+  options: { label: string; consequence?: string }[];
+
+  /** The option taken: the one the agent recommended, by index. */
+  choice: int32;
+
+  answered_at: utcDateTime;
+
+  /** How long the question waited before it was answered, in seconds. */
+  waited_seconds: int32;
 }
 
 model OfficeItem {

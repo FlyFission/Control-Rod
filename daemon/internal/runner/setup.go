@@ -626,7 +626,7 @@ func PrepareCheckout(ctx context.Context, dir string, baseline SetupBaseline, ru
 	for _, s := range steps {
 		if s.Done != "" {
 			if _, err := os.Lstat(filepath.Join(dir, s.Done)); err == nil {
-				note(fmt.Sprintf("Setup: kept the %s folder that is already there and did not install from %s. Setup never installs into a folder an agent could have changed; delete the folder to install again.", s.Done, s.Lockfile))
+				note(fmt.Sprintf(setupKeptNote+"%s folder that is already there and did not install from %s. Setup never installs into a folder an agent could have changed; delete the folder to install again.", s.Done, s.Lockfile))
 				continue
 			}
 		}
@@ -653,10 +653,28 @@ func PrepareCheckout(ctx context.Context, dir string, baseline SetupBaseline, ru
 		case err != nil:
 			note(fmt.Sprintf("Setup: %q failed (%v). The agent starts anyway; tests that need those packages may not run. Last output: %s", s.command(), err, outputTail(out, 600)))
 		default:
-			note(fmt.Sprintf("Setup: installed from %s with %q in %s.", s.Lockfile, s.command(), now().Sub(start).Round(time.Second)))
+			note(fmt.Sprintf(setupInstalledNote+"%s with %q in %s.", s.Lockfile, s.command(), now().Sub(start).Round(time.Second)))
 		}
 	}
 	return events
+}
+
+// The starts of PrepareCheckout's notes for a step that left its packages in place.
+const (
+	setupInstalledNote = "Setup: installed from "
+	setupKeptNote      = "Setup: kept the "
+)
+
+// setupDegraded reports whether PrepareCheckout's notes say a step did not install (skipped,
+// failed, stopped or timed out), so a test result on this checkout may be this run's setup rather
+// than the base's (change record baseline-first-gate: such a base result is not kept).
+func setupDegraded(events []Event) bool {
+	for _, e := range events {
+		if strings.HasPrefix(e.Text, "Setup: ") && !strings.HasPrefix(e.Text, setupInstalledNote) && !strings.HasPrefix(e.Text, setupKeptNote) {
+			return true
+		}
+	}
+	return false
 }
 
 // outputTail is the last n bytes of out, trimmed, on one line.

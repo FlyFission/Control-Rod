@@ -3529,7 +3529,7 @@ const DAEMON_SHUTDOWN = "daemon shutdown";
  * would likely end the same way, or the person chose it. Product default (change record failure-kinds).
  */
 /** The FailureKind enum in spec/work.tsp. */
-const FAILURE_KINDS: ReadonlySet<unknown> = new Set(["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited"]);
+const FAILURE_KINDS: ReadonlySet<unknown> = new Set(["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited", "env-baseline"]);
 
 const AUTHOR_RETRY_KINDS: ReadonlyMap<string, string> = new Map([
   ["exited", "quit with an error"],

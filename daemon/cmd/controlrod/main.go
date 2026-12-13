@@ -43,7 +43,7 @@ import (
 	"github.com/flyfission/control-rod/daemon/internal/version"
 )
 
-const usage = "usage: controlrod version | controlrod daemon [--parallel N] [--timeout 45m] | controlrod check --author-runtime RT (--diff FILE | --base REF) (--criteria FILE | --criteria-text TEXT) | controlrod sandbox-args --runtime claude|codex --policy FILE --workspace DIR | controlrod attestation-public | controlrod agents [check|update] | controlrod runtimes | controlrod readiness [--dir DIR] | controlrod tui [--api URL] [--token TOKEN] [--demo] [--once] [--level 1|2|3|4] [--no-color] [--width N] | controlrod audit <status|export> | controlrod firewall-check (--diff FILE | --base REF | --paths p1,p2) | controlrod aibom [--repo DIR] | controlrod overlay verify <manifest.json>"
+const usage = "usage: controlrod version | controlrod daemon [--parallel N] [--timeout 45m] | controlrod check --author-runtime RT (--diff FILE | --base REF) (--criteria FILE | --criteria-text TEXT) | controlrod sandbox-args --runtime claude|codex --policy FILE --workspace DIR | controlrod attestation-public | controlrod agents [check|update] | controlrod runtimes | controlrod readiness [--dir DIR] [--forget] | controlrod tui [--api URL] [--token TOKEN] [--demo] [--once] [--level 1|2|3|4] [--no-color] [--width N] | controlrod audit <status|export> | controlrod firewall-check (--diff FILE | --base REF | --paths p1,p2) | controlrod aibom [--repo DIR] | controlrod overlay verify <manifest.json>"
 
 func main() {
 	if len(os.Args) < 2 {

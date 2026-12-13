@@ -1988,17 +1988,21 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	// lockfile pins first, outside the sandbox. Authors only, so a checker's view of the checkout is
 	// exactly what the author left. Nothing runs unless the files that can name a program are as in
 	// the bound commit (an earlier round's agent could have written them). Never fails the run.
+	setupFailed := false
 	if ws.Checkout != nil && !ws.Checker && SetupWanted(ws) {
-		buf.addEvents(PrepareCheckout(runCtx, ws.Dir, gitBaseline(ws.Dir, ws.Checkout.Head), d.setup, time.Now))
+		setupEvents := PrepareCheckout(runCtx, ws.Dir, gitBaseline(ws.Dir, ws.Checkout.Head), d.setup, time.Now)
+		setupFailed = setupDegraded(setupEvents)
+		buf.addEvents(setupEvents)
 	}
 	// The baseline-first gate (change record baseline-first-gate): the project's tests on the
-	// unchanged base, in the same fence, before the author starts. A base that does not pass here
-	// stops the run now, before any agent is paid for; a kept result for the same base and
-	// environment is read instead of running them again. Setup off keeps the old path: the owner
+	// unchanged base, in the same fence, before the author starts. A base whose tests really fail, or
+	// that this computer's toolchain cannot run, stops the run now, before any agent is paid for; a
+	// timeout or a sandbox error is no base result and the author starts. A kept pass or failure for
+	// the same base and environment is read instead of running them again. Setup off keeps the old path: the owner
 	// chose no installs, so the tests could never pass the base.
 	var base baseOutcome
 	if ws.Checkout != nil && job.Run.Role == "author" && !ws.Checker && (sandbox != nil || d.baseTests != nil) && SetupWanted(ws) {
-		base = d.testBase(runCtx, ws, sandbox, started.Add(d.cfg.Timeout))
+		base = d.testBase(runCtx, ws, sandbox, started.Add(d.cfg.Timeout), job.Run.PackageID, setupFailed)
 		buf.addEvents(noticeEvents(time.Now(), base.notes...))
 	}
 
@@ -2270,7 +2274,7 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		text := "This project names no test command (a test script in package.json, go.mod, Cargo.toml or pytest settings), so there were no tests to run."
 		if tr.Outcome != "" {
 			comp.Tests = &tr
-			text = testsLine(tr)
+			text = testsLine(tr, base.keptAt)
 		}
 		finalEvents = append(finalEvents, Event{Kind: EvNotice, At: time.Now().UTC().Format(time.RFC3339Nano), Text: clipText(text)})
 	}

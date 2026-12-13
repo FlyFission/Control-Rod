@@ -50,6 +50,10 @@ type TestRun struct {
 	OutputTail   string   `json:"output_tail,omitempty"`
 	// Baseline is the same command on the unchanged base, run before the author (tests_baseline.go).
 	Baseline *TestBaseline `json:"baseline,omitempty"`
+	// environmental marks a not-run whose cause is this computer's toolchain (a missing or hidden
+	// program, status 126 or 127, a package the offline sandbox could not fetch), as opposed to a
+	// timeout, a stop or a sandbox that would not start. Only the daemon reads it; it is never sent.
+	environmental bool
 }
 
 // Summary is the record in one plain line, for the run log and the card.
@@ -186,7 +190,9 @@ func RunTests(ctx context.Context, dir string, fence TestFence, fenceErr error, 
 	}
 	bin := resolveTool(dir, tc.Bin, setupPath(os.Getenv("PATH"), dir))
 	if bin == "" {
-		return notRun(fmt.Sprintf("%s is not installed on this computer.", tc.Bin), &tc)
+		t := notRun(fmt.Sprintf("%s is not installed on this computer.", tc.Bin), &tc)
+		t.environmental = true
+		return t
 	}
 	if fenceErr != nil || fence == nil {
 		if fenceErr == nil {
@@ -195,7 +201,9 @@ func RunTests(ctx context.Context, dir string, fence TestFence, fenceErr error, 
 		return notRun(fmt.Sprintf("the sandbox could not be set up (%v).", fenceErr), &tc)
 	}
 	if fence.Hides(bin) {
-		return notRun(fmt.Sprintf("%s is installed in %s, a folder the sandbox hides, so it cannot run there.", tc.Bin, filepath.Dir(bin)), &tc)
+		t := notRun(fmt.Sprintf("%s is installed in %s, a folder the sandbox hides, so it cannot run there.", tc.Bin, filepath.Dir(bin)), &tc)
+		t.environmental = true
+		return t
 	}
 	if limit < minTestTime {
 		return notRun("the run used up its time limit, so no time was left to run them.", &tc)
@@ -229,6 +237,7 @@ func RunTests(ctx context.Context, dir string, fence TestFence, fenceErr error, 
 	case exitCode >= 0:
 		if why, env := environmentFailure(exitCode, res.OutputTail); env {
 			res.Outcome, res.Reason, res.ExitCode = TestsNotRun, clipReason(why), &exitCode
+			res.environmental = true
 			break
 		}
 		res.Outcome, res.ExitCode = TestsFailed, &exitCode

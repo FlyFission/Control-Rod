@@ -63,10 +63,24 @@ const RULES: { test: RegExp; plain: PlainError }[] = [
 /** Said when nothing tells what stopped it: the cause is unknown, so no cause is guessed. */
 export const UNRECOGNISED: PlainError = { what: "It stopped with an error Control Rod doesn't recognise yet. The agent's own words are under Details." };
 
+/**
+ * The daemon's stop before an author when the project's tests do not pass on the unchanged base
+ * (change record baseline-first-gate). Its words are already plain and name the commit, the command
+ * and the cause, so they are shown as they are: the first sentence is what happened, the rest what to do.
+ */
+const BASELINE_STOP = /^The (project's tests (already fail|cannot run) on the unchanged base commit|files the base tests wrote in the checkout could not be undone)/;
+
+function baselineStop(text: string): PlainError {
+  const end = /\.\s+(?=[A-Z`])/.exec(text);
+  if (!end) return { what: text };
+  return { what: text.slice(0, end.index + 1), fix: text.slice(end.index + 1).trim() };
+}
+
 /** The plain sentence for a runner error; undefined when there is no error text at all. */
 export function plainError(raw: string | undefined): PlainError | undefined {
   const text = raw?.trim();
   if (!text) return undefined;
+  if (BASELINE_STOP.test(text)) return baselineStop(text);
   for (const r of RULES) if (r.test.test(text)) return r.plain;
   // A short sentence with no paths, codes or machine words is already plain: say it as it is.
   if (text.length <= 140 && !/[/\\{}<>=]|policy:|error:|exit (code|status)|errno|panic|stack|0x/i.test(text)) return { what: text };
@@ -86,6 +100,10 @@ export const FAILURE_KIND_WORDS: Record<FailureKind, PlainError> = {
   breaker: { what: "The run was going round in circles, so Control Rod stopped it." },
   "unfinished-turn": { what: "The agent said it was done but did not exit, so Control Rod ended it." },
   exited: { what: "The agent's program quit before it finished." },
+  "env-baseline": {
+    what: "Control Rod tried the project's tests on this computer before any change, and they don't pass yet, so the agent was not started and no agent run was spent.",
+    fix: "Get the tests passing on this computer (the reason is under Details), then run the card again.",
+  },
 };
 
 /** A run's stop in plain words: a recognised error first, then what kind of stop it was, then the honest fallback. */

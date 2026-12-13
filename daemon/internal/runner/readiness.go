@@ -122,17 +122,32 @@ func CheckReadiness(ctx context.Context, dir, daemonHome string, p *SandboxPolic
 		}
 	}
 
-	if herr != nil {
-		add("base tests", false, "the current commit could not be read (%v).", herr)
-	} else if key, kerr := baselineKey(top, head, tc); kerr != nil {
-		add("base tests", false, "the current commit could not be read (%v).", kerr)
-	} else if rec, ok := newBaselineStore(daemonHome).get(key, time.Now()); !ok {
-		add("base tests", true, "no result kept for commit %s on this computer yet; the first card runs them before its author starts.", shortCommit(head))
-	} else if rec.Tests.Outcome == TestsPassed {
-		add("base tests", true, "passed on commit %s (%s).", shortCommit(head), rec.At.UTC().Format(time.RFC3339))
-	} else {
-		add("base tests", false, "on commit %s, in this computer's sandbox (%s): %s Cards on this commit stop before their author until it passes; the result is checked again after %s.", shortCommit(head), rec.At.UTC().Format(time.RFC3339), rec.Tests.Summary(), baselineFailTTL)
+	tree, terr := checkoutGit(top, "rev-parse", "--verify", "HEAD^{tree}")
+	switch {
+	case herr != nil || terr != nil:
+		add("base tests", false, "the current commit could not be read (%v).", errors.Join(herr, terr))
+	default:
+		// By tree and command, newest first: the daemon's own key also names its PATH and locale,
+		// which this shell need not share.
+		rec, ok := newBaselineStore(daemonHome).newest(tree, tc.argv(), time.Now())
+		switch {
+		case !ok:
+			add("base tests", true, "no result kept for commit %s on this computer yet; the first card runs them before its author starts.", shortCommit(head))
+		case rec.Tests.Outcome == TestsPassed:
+			add("base tests", true, "passed on commit %s (%s).", shortCommit(head), rec.At.UTC().Format(time.RFC3339))
+		default:
+			add("base tests", false, "on commit %s, in this computer's sandbox (%s): %s Other cards on this commit stop before their author until it passes; the result is checked again after %s, on a rerun of the same card, or now with `controlrod readiness --forget`.", shortCommit(head), rec.At.UTC().Format(time.RFC3339), rec.Tests.Summary(), baselineFailTTL)
+		}
 	}
 	r.ExpectedToFinish = len(r.Reasons()) == 0
 	return r, nil
+}
+
+// DefaultAuthorSandboxPolicy is the author's policy for a project with no network hosts, as
+// services/api/src/sandbox.ts content(org, []) builds it: the fence the base tests and the tests
+// after the author run in. Readiness holds a repository to it.
+func DefaultAuthorSandboxPolicy() *SandboxPolicy {
+	p := DefaultCheckerSandboxPolicy()
+	p.ID = "sbp_none-author"
+	return p
 }

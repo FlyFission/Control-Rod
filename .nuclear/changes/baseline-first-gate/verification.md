@@ -2,6 +2,7 @@
 
 - E-01: `go vet ./...` (linux), `GOOS=darwin go build ./...` and `GOOS=darwin go vet` for internal/runner and cmd/controlrod, `GOOS=windows go build ./...`; `go test` for internal/runner, internal/wire and cmd/controlrod; `pnpm spec` regenerated with no other change; web `pnpm gen:api` and `tsc --noEmit`, API `tsc --noEmit`, vitest plainError.test.ts, API signing-policy and runs tests; CI. After the independent review: the two-writers test fails with the file lock removed and passes with it.
 - E-02: `controlrod readiness --dir` (and `--forget`) on this repository on a Linux container: rows print, `--forget` reports what it dropped, a plain folder prints nothing (exit 3).
+- E-04: the autonomy harness on Linux, 2026-12-13: red-base stops before any author run (it took three author rounds before the fix that leaves node_modules and .venv out of the at-base check), and toolchain-missing-go stops with env-baseline.
 - E-03: deferred: a real card on the owner's Mac through the real fence with a red base and a green base.
 
 ## Evidence custody and coupling
@@ -10,12 +11,14 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | E-01 | PR-01 | yes | go test, go vet output in the lane session and CI | Implementing agent | go test, go vet | Implementing agent | Implementing agent | Local toolchain, CI | PR checks | Implementing agent | Self-check |
 | E-02 | PR-01 | no | readiness output in the lane session | Implementing agent | controlrod readiness | Implementing agent | Implementing agent | Linux container | Lane report | Implementing agent | Self-check |
+| E-04 | PR-01 | yes | harness JSON in the session | Implementing agent | autonomy harness | Implementing agent | Implementing agent | Linux container | Session | Implementing agent | Self-check |
 | E-03 | PR-01 | yes | deferred | Implementing agent | deferred | Implementing agent | Implementing agent | deferred | deferred | Implementing agent | deferred |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
 |---|---|---|---|---|---|---|---|
 | E-01 | coupled: implementing agent | coupled: implementation session | separated: deterministic test tools | separated: owner retains merge decision | coupled: local machine | self-check | unit level, test hooks stand in for the fence  [Ship limits](ship.md) |
 | E-02 | coupled: implementing agent | coupled: implementation session | separated: real binary and fence | separated: owner retains merge decision | coupled: Linux container | self-check | one Linux host  [Ship limits](ship.md) |
+| E-04 | coupled: implementing agent | coupled: implementation session | separated: real API, daemon, fence and CLI | separated: owner retains merge decision | coupled: Linux container | self-check | one Linux host, scripted model  [Ship limits](ship.md) |
 | E-03 | coupled: implementing agent | separated: owner's Mac | separated: real fence and agent | separated: owner retains merge decision | separated: owner's Mac | self-check | deferred until a Mac run  [Ship limits](ship.md) |
 
 ## Required links

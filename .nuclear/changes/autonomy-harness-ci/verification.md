@@ -1,6 +1,6 @@
 # Verification: The autonomy harness runs in CI on pull requests that touch the card loop
 
-- E-01: the workflow parses as YAML; the harness ran in the cloud container on 2026-12-13 (README baseline table).
+- E-01: the workflow parses as YAML; the harness ran in the cloud container on 2026-12-13 (README baseline table). With this pull request's engine changes, `--faults all --gate expected` met the expected outcome on 13 of 14 scenarios (0.93, above the 0.85 gate); the one miss is daemon-killed-mid-run, which this change does not touch.
 - E-02: this pull request's own `autonomy` run on ubuntu-24.04 and macos-15 (linked in the PR).
 
 - Status: pass. E-01 above; E-02 is added from this PR's own run.

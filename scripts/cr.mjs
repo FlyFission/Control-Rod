@@ -1228,6 +1228,15 @@ program.command("team").argument("[address]", "the HTTPS address your team reach
   .option("--off", "go back to this machine only")
   .description("serve your team at one HTTPS address; every start, the desktop app's too, uses it (docs/team.md)")
   .action(async (address, o) => exit(await teamCommand(address, o)));
+program.command("answer").description("answer the question a card's agent stopped on")
+  .argument("<card>", "the card's id, as `controlrod cards` shows it")
+  .argument("[option]", "the option's number, from 1")
+  .option("--text <words>", "an answer in your own words (with or without an option)")
+  .action(async (card, option, o) => exit(await cardsCommand(async (call, m) => console.log(await m.answerCard(call, card, { option, text: o.text })))));
+program.command("note").description("tell a card's working agent something: it starts again with your note")
+  .argument("<card>", "the card's id, as `controlrod cards` shows it")
+  .argument("<words...>", "what the agent should know")
+  .action(async (card, words) => exit(await cardsCommand(async (call, m) => console.log(await m.noteCard(call, card, words.join(" "))))));
 const passkey = program.command("passkey").description("your passkeys");
 passkey.command("add").description("add a passkey from this Mac, for example when the old one is lost").action(async () => exit(await passkeyAddCommand()));
 // A FIDO2 security key signs from the terminal wherever a passkey signs (scripts/lib/security-key.mjs).

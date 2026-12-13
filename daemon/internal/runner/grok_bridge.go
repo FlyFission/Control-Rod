@@ -162,13 +162,15 @@ func grokProcessProfile(c *grokBridgeConfig, exe string, proxyPort int) string {
 	sbplRule(&b, "deny", "file-read*", "subpath", c.Denied)
 	sbplRule(&b, "deny", "file-read*", "regex", prefixRegexes(c.DeniedPrefixes))
 	var meta []string
-	for _, p := range []string{c.Workspace, c.RunHome, c.GrokHome, exe} {
+	for _, p := range append([]string{c.Workspace, c.RunHome, c.GrokHome, exe}, c.ReadDirs...) {
 		meta = append(meta, ancestors(p)...)
 	}
 	meta = append(meta, c.GrokHome)
 	slices.Sort(meta)
 	sbplRule(&b, "allow", "file-read-metadata", "literal", slices.Compact(meta))
-	reads := []string{c.Workspace, c.RunHome}
+	// A checkout's Git folders (ReadDirs) are readable to Grok as they are to its commands, never
+	// writable: the process writes nowhere but its run home and session logs.
+	reads := append([]string{c.Workspace, c.RunHome}, c.ReadDirs...)
 	for _, d := range grokHomeReadDirs {
 		reads = append(reads, filepath.Join(c.GrokHome, d))
 	}

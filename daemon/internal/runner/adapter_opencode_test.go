@@ -93,11 +93,7 @@ func TestOpencodeRefusesWhatItCannotConfine(t *testing.T) {
 	if _, err := a.Command(opencodeRun("author", ""), ws, testPolicy(), testPaths(ws)); !errors.As(err, &pe) {
 		t.Fatalf("a network role ran: %v", err)
 	}
-	ws = workspaceWithTools(t, "")
-	ws.Checkout = &CheckoutBinding{Path: ws.Dir}
-	if _, err := a.Command(opencodeRun("author", ""), ws, testPolicy(), testPaths(ws)); !errors.As(err, &pe) || !strings.Contains(pe.Reason, "checkout") {
-		t.Fatalf("a checkout run started: %v", err)
-	}
+	// A checkout: checkout_author_test.go.
 	ws = workspaceWithTools(t, "")
 	for _, m := range []string{"anthropic/claude-sonnet-5-5", "openrouter/openai/gpt-6", "opencode/gemini-4"} {
 		if _, err := a.Command(opencodeRun("author", m), ws, testPolicy(), testPaths(ws)); !errors.As(err, &pe) {

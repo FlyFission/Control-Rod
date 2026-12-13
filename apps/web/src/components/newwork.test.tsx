@@ -386,14 +386,18 @@ describe("engineering mode toggle and NewWorkModal", () => {
 
     const cliSelects = screen.getAllByLabelText("CLI Ecosystem");
     const authorCli = cliSelects[0] as HTMLSelectElement;
-    // A checkout is prepared above, and Antigravity and Grok cannot author in one: they are offered
-    // as checkers only.
+    // A checkout is prepared above, and Antigravity cannot author in one: it is offered as a checker
+    // only. Grok CLI and OpenCode can be picked to author there.
     const checkerCli = cliSelects[1] as HTMLSelectElement;
-    for (const id of ["agy", "grok", "opencode"]) {
+    for (const id of ["agy"]) {
       const opt = Array.from(authorCli.options).find((o) => o.value === id);
       expect(opt!.disabled, `${id} author in a checkout`).toBe(true);
-      expect(opt!.textContent).toContain("can't work in a checkout yet");
+      expect(opt!.textContent).toContain("can't work in a checkout");
       expect(Array.from(checkerCli.options).find((o) => o.value === id)!.disabled, `${id} checker`).toBe(false);
+    }
+    for (const id of ["grok", "opencode"]) {
+      const opt = Array.from(authorCli.options).find((o) => o.value === id);
+      expect(opt!.textContent, `${id} author in a checkout`).not.toContain("can't work in a checkout");
     }
     for (const id of ["cursor", "copilot", "aider", "cline"]) {
       const opt = Array.from(authorCli.options).find((o) => o.value === id);

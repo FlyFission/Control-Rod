@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { plainError, plainItem } from "./plainError.js";
+import { FAILURE_KIND_WORDS, UNRECOGNISED, plainError, plainItem, plainStop } from "./plainError.js";
 
 describe("plainError", () => {
   it("says the Codex sign-in folder limit in plain words, with the fix", () => {
@@ -20,7 +20,7 @@ describe("plainError", () => {
     expect(plainError("Stopped by the owner before it started.")).toEqual({ what: "Stopped by the owner before it started." });
   });
   it("falls back to an honest general sentence for machine text, and says nothing without text", () => {
-    expect(plainError("panic: runtime error: index out of range [3] with length 2")?.what).toBe("Something went wrong while it ran.");
+    expect(plainError("panic: runtime error: index out of range [3] with length 2")?.what).toBe("It stopped with an error Control Rod doesn't recognise yet. The agent's own words are under Details.");
     expect(plainError("   ")).toBeUndefined();
   });
 });
@@ -34,5 +34,34 @@ describe("plainItem tags", () => {
     expect(plainItem({ kind: "lost", risk: { label: "Outcome unknown" } }).label).toBe("Not sure the run stopped");
     expect(plainItem({ kind: "something-new", risk: { label: "Its own label" } }).label).toBe("Its own label");
     expect(plainItem({ kind: "dispute", detail: "Run failed: boom", risk: { label: "Check that disagreed" } }).label).toBe("Did not finish");
+  });
+});
+
+describe("every stop says why", () => {
+  it("has one plain sentence for each way a run can end", () => {
+    const kinds = ["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited"] as const;
+    for (const k of kinds) expect(FAILURE_KIND_WORDS[k]?.what).toMatch(/^[A-Z].*\.$/);
+    expect(Object.keys(FAILURE_KIND_WORDS).sort()).toEqual([...kinds].sort());
+  });
+
+  it("prefers a recognised error, then the kind of stop, then says the cause is unknown", () => {
+    expect(plainStop("HTTP 429 too many requests", "exited")?.what).toBe("The agent hit its usage limit.");
+    expect(plainStop("panic: runtime error: index out of range", "timeout")?.what).toBe("It ran past its time limit and was stopped.");
+    expect(plainStop(undefined, "exited")?.what).toBe("The agent's program quit before it finished.");
+    expect(plainStop("panic: x/y", undefined)).toBe(UNRECOGNISED);
+    expect(plainStop(undefined, undefined)).toBeUndefined();
+  });
+
+  it("never tells the person 'Something went wrong' or 'Failed'", () => {
+    const words = [UNRECOGNISED.what, ...Object.values(FAILURE_KIND_WORDS).map((p) => p.what)];
+    for (const w of words) expect(w).not.toMatch(/something went wrong|\bfailed\b|oops/i);
+  });
+});
+
+describe("same cause in the Inbox", () => {
+  it("keeps the note that other cards stopped for the same reason beside the plain words", () => {
+    const it2 = plainItem({ kind: "unfinished", detail: "Run failed: HTTP 429 too many requests. The same reason stopped 2 other cards, so one fix clears them all.", risk: { label: "x" } });
+    expect(it2.detail).toBe("The agent hit its usage limit. Wait for the limit to reset, or pick another agent, then run it again. The same reason stopped 2 other cards, so one fix clears them all.");
+    expect(it2.raw).toBe("HTTP 429 too many requests");
   });
 });

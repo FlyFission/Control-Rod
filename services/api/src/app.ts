@@ -42,11 +42,12 @@ import {
 import { SSHSIG_NAMESPACE } from "./sshsig.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
-import { CardTerminals, cardFolder, repoKey, repoShellFolder, requireGitLink, requireNoHiddenAgentConfig, shellEnv, terminalSize, worktreeGitDir } from "./card-terminals.js";
+import { CardTerminals, boundGitDir, cardFolder, repoKey, repoShellFolder, requireGitLink, requireNoHiddenAgentConfig, shellEnv, terminalSize, worktreeGitDir } from "./card-terminals.js";
 import websocket from "@fastify/websocket";
 import { serveTerminalSocket, socketOptions } from "./terminal-socket.js";
 import { terminalStatus } from "./terminal-status.js";
 import { readFolderFile } from "./folder-files.js";
+import { folderDiff } from "./folder-diff.js";
 import { extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
 import { command } from "./commands/executor.js";
 import { RUN_LOG_EVENT, RUN_LOG_TOTAL_HEADER, RUNTIMES_EVENT, type RunLogNotice, daemonSeenAt, liveRunCursors, noteDaemonClaim, notifyRuntimes } from "./live-frames.js";
@@ -119,6 +120,7 @@ import {
   claimProtocolRefusal,
   requeueRun,
   answerQuestion,
+  followUpRun,
   runLog,
   runtimeStatus,
   stopRun,
@@ -1073,6 +1075,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return reply.code(201).send(await answerQuestion(db, cfg, user, req.params.id, req.params.runId, req.body));
   });
 
+  /** A note to the card's running author: the run stops and the next one starts with it (work.ts followUpRun). Not in spec/. */
+  app.post<{ Params: { id: string; runId: string }; Body: { text?: unknown } | undefined }>("/packages/:id/runs/:runId/follow-up", async (req, reply) => {
+    const user = await runUser(req, req.params.id, req.params.runId);
+    return reply.code(201).send(await followUpRun(db, cfg, user, req.params.id, req.params.runId, req.body?.text));
+  });
+
   /** One press on an accepted card with failing checks or review comments: a follow-up card fixes them on that branch (fixup.ts). */
   for (const [path, start] of [["fix-checks", startCheckFix], ["fix-review", startReviewFix]] as const) {
     app.post<{ Params: { id: string } }>(`/packages/:id/${path}`, async (req, reply) => {
@@ -1350,6 +1358,26 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const folder = await cardFolder(db, caller.orgId, req.params.id);
     reply.header("cache-control", "no-store");
     return readFolderFile(folder, req.query.path);
+  });
+  /**
+   * What the card's author has changed so far (folder-diff.ts, issue #382): per-file counts, and the
+   * diff itself with `full=1`. Against the commit the newest author run started from, and naming that
+   * run, so the board can drop an answer for a run that is no longer the newest. Same people and folder
+   * as the terminal; not a command-line route, and not in spec/.
+   */
+  app.get<{ Params: { id: string }; Querystring: { full?: unknown } }>("/packages/:id/folder-diff", async (req, reply) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    const folder = await cardFolder(db, caller.orgId, req.params.id);
+    reply.header("cache-control", "no-store");
+    const gitDir = await boundGitDir(db, req.params.id);
+    if (!gitDir) throw new Refusal(409, "no-card-git", "This card's folder has no Git history of its own, so its changes cannot be shown.");
+    const r = await db.query<{ id: string; head: string | null }>(
+      `select r.id, r.body->'checkout'->>'head' as head from runs r join packages p on p.id = r.package_id and p.revision = r.package_revision
+        where r.package_id = $1 and r.role = 'author' order by p.revision desc, r.round desc, r.created_at desc limit 1`, [req.params.id]);
+    const latest = r.rows[0];
+    if (!latest?.head) throw new Refusal(409, "no-author-run", "No agent has started on this card's folder yet.");
+    return folderDiff(folder, gitDir, latest.head, latest.id, req.query.full === "1");
   });
   /**
    * A shell in one of the person's repositories, with no card: a repository directly inside a Repo folder

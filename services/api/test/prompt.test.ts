@@ -164,6 +164,44 @@ describe("POST /prompt", () => {
     expect(existsSync(cap.checkout!.path)).toBe(true);
   });
 
+  it("a simple ask goes straight to the author, with no planning run first (#376)", async () => {
+    gitRepo(join(drive, "app"));
+    await saveFolders([drive]);
+    const projectId = await makeProject("app", drive);
+    const runsOf = async (id: string) => (await h.db.query<{ role: string; status: string }>("select role, status from runs where package_id = $1", [id])).rows;
+    const r = await prompt(join(drive, "app"), "Add a health check\n\nIt should answer 200 on /health.");
+    expect(r.statusCode, r.body).toBe(201);
+    const card = r.json().card_id as string;
+    expect(await runsOf(card)).toEqual([]);
+    const cap = (await h.db.query<{ body: Record<string, any> }>("select body from captures where id = $1", [card])).rows[0]!.body;
+    expect(cap.disposition).toBe("package");
+    const pkg = (await h.db.query<{ status: string; body: Record<string, any> }>("select status, body from packages where id = $1", [cap.package_id])).rows[0]!;
+    expect(pkg.body).toMatchObject({ title: "Add a health check", project: projectId, mode: "software", rigor_mode: "quick", workflow: "playbook",
+      objective: "Add a health check\n\nIt should answer 200 on /health.", agent_assignment: [{ role: "software-author" }] });
+    expect(pkg.body.design_inputs).toEqual([{ doc: "request", revision: "0", use: expect.any(String) }]);
+    // Released on its own under the project's signed policy: the author is queued.
+    expect(pkg.status).not.toBe("draft");
+    expect((await runsOf(cap.package_id)).map((x) => x.role)).toEqual(["author"]);
+
+    // A question, or several tasks in one request, still go through intake.
+    for (const text of ["How does the health check work?", "Fix the login page\n- add a test\n- update the docs", "The build is slow"]) {
+      const q = await prompt(join(drive, "app"), text);
+      expect(q.statusCode, q.body).toBe(201);
+      expect((await runsOf(q.json().card_id)).map((x) => x.role), text).toEqual(["intake"]);
+    }
+  });
+
+  it("with a press before release (Three-way on), a simple ask keeps its planning run", async () => {
+    gitRepo(join(drive, "app"));
+    await saveFolders([drive]);
+    const projectId = await makeProject("app", drive);
+    expect((await signed("project.set-signing-policy", { project_id: projectId, preset: "everything" })).statusCode).toBe(200);
+    const r = await prompt(join(drive, "app"), "Add a health check");
+    expect(r.statusCode, r.body).toBe(201);
+    const runs = (await h.db.query<{ role: string }>("select role from runs where package_id = $1", [r.json().card_id])).rows;
+    expect(runs.map((x) => x.role)).toEqual(["intake"]);
+  });
+
   it("a repo bound as owner/name is matched by its folder name", async () => {
     gitRepo(join(drive, "Control-Rod"), "https://github.com/FlyFission/Control-Rod.git");
     await saveFolders([drive]);

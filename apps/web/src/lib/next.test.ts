@@ -136,7 +136,7 @@ describe("a run that ended without a result", () => {
     expect(line.command).toBe("requeue");
   });
   it("says a runner error in plain words on the card, never the runner's own text", () => {
-    expect(nextLine(input({ runs: [run({ error: "x".repeat(400) })] })).detail).toBe("Something went wrong while it ran.");
+    expect(nextLine(input({ runs: [run({ error: "x".repeat(400) })] })).detail).toBe("It stopped with an error Control Rod doesn't recognise yet. The agent's own words are under Details.");
     const schema = nextLine(input({ runs: [run({ error: "verification.json does not match the schema, so the check cannot count: jsonschema validation failed with 'https://controlrod.test/CheckerFile.json#'" })] }));
     expect(schema.detail).toBe("The checker's answer came back in a form Control Rod could not read, so the check did not count.");
   });

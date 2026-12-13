@@ -46,7 +46,7 @@ export function runStatusText(run: Pick<Run, "status" | "waiting_reason" | "wait
     case "lost":
       return "Lost: the daemon stopped answering";
     case "failed":
-      return "Failed";
+      return "Did not finish";
     case "stopped":
       return "Stopped";
     case "queued":

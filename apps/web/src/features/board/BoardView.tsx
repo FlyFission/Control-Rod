@@ -562,7 +562,7 @@ export function BoardView() {
     }, "Could not update lane agent oversight.");
   }
 
-  // "Stop for me" at the top of the two gated columns: off lets cards pass on their own, on stops
+  // "Three-way" (above Ready) and "Stop for me" (above sign-off) at the top of the two gated columns: off lets cards pass on their own, on stops
   // them there for a press. Nuclear-grade boards always stop, so they show no toggle.
   const STOP_STEP: Partial<Record<ColumnId, StopStep>> = { ready: "release", "needs-signature": "accept" };
   async function handleStopChange(steps: SigningSteps) {

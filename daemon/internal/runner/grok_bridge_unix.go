@@ -231,7 +231,7 @@ func (b *grokBridge) run(ctx context.Context, grokArgv []string, stderr io.Write
 			<-done
 		}
 		if err != nil {
-			tailLog(filepath.Join(b.cfg.RunHome, grokStderrLog), stderr)
+			tailLog("grok", filepath.Join(b.cfg.RunHome, grokStderrLog), stderr)
 		}
 	}()
 	return b.session(ctx)
@@ -342,7 +342,7 @@ func readNoFollow(path string, max int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, max))
 }
 
-func tailLog(path string, w io.Writer) {
+func tailLog(label, path string, w io.Writer) {
 	data, err := readNoFollow(path, grokMaxRead)
 	if err != nil || len(data) == 0 {
 		return
@@ -351,7 +351,7 @@ func tailLog(path string, w io.Writer) {
 		data = data[len(data)-2000:]
 	}
 	for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		fmt.Fprintln(w, "grok:", strings.TrimLeft(l, "{["))
+		fmt.Fprintln(w, label+":", strings.TrimLeft(l, "{["))
 	}
 }
 

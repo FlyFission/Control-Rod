@@ -188,6 +188,28 @@ export function answerSection(a: { latest: Answered | null; earlier: Answered[] 
   return lines.join("\n");
 }
 
+/**
+ * The notes the owner sent while an earlier run worked on this card (issue #383), oldest first. Null
+ * when there are none. The owner's words, so they lead; where two notes differ, the newest stands.
+ */
+export function followUpSection(notes: string[]): string | null {
+  if (notes.length === 0) return null;
+  const quote = (t: string) => t.split(/\r?\n/).map((l) => `> ${l}`).join("\n");
+  const body = notes.length === 1
+    ? quote(notes[0]!)
+    : notes.map((t, i) => `${i + 1}.\n${quote(t)}`).join("\n\n");
+  return [
+    notes.length === 1 ? "## The owner's note" : "## The owner's notes",
+    "",
+    `The owner sent ${notes.length === 1 ? "this" : "these, oldest first"} while an earlier run worked on this card. It is the owner's direction: follow it where it differs from the plan above${notes.length === 1 ? "" : ", and where two notes differ, the newest stands"}.`,
+    "",
+    body,
+    "",
+    "The earlier run's edits are still in your checkout. Carry on from them with this direction; do not start over unless the note asks you to.",
+    "",
+  ].join("\n");
+}
+
 /** What tells an author it may ask, and when not to. */
 export const QUESTION_GUIDE = [
   "## If you need the owner to decide",
@@ -195,6 +217,18 @@ export const QUESTION_GUIDE = [
   "Make every routine call yourself, choosing the safe, conventional option, and say what you chose in your summary. Stop to ask only when a choice would change what the owner asked for, or cannot be undone, and no reasonable default exists.",
   "",
   `To ask, write ${QUESTION_FILE} in your outputs and end the run without finishing the work: {"question": "...", "options": [{"label": "...", "consequence": "..."}], "recommended": 0, "reason": "..."}. Give two to four options, one sentence each on what happens, and recommend one. Keep the work you have done; the next run continues from it with the owner's answer.`,
+  "",
+].join("\n");
+
+/**
+ * Said to the author when a person released the card by hand: they read the plan back and confirmed
+ * it, its criteria and its assumptions (three-way communication), so asking about them again would only
+ * stop the card for nothing.
+ */
+export const CONFIRMED_PLAN_SECTION = [
+  "## The owner confirmed this plan",
+  "",
+  "The owner read this card back before it started and confirmed its objective, criteria and assumptions. Treat them as settled and do not ask about them. Ask only about something new that the plan does not cover and that meets the bar below.",
   "",
 ].join("\n");
 

@@ -1655,3 +1655,43 @@ describe("usage limits hold work until they reset (change record usage-hold)", (
     await complete(job!, { status: "succeeded", outputs: [], verification: { outcome: "pass", findings: [] } });
   });
 });
+
+// Last in the file: it adds many events, and earlier tests read the event list from its start.
+describe("checkout authors when picked", () => {
+  it("seats Grok CLI or OpenCode as a checkout author only when the card picks it", async () => {
+    const root = mkdtempSync(join(realpathSync(homedir()), "cr-picked-author-"));
+    const ids: string[] = [];
+    const base = join(root, "demo");
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
+    try {
+      mkdirSync(base);
+      git(base, "init", "-b", "main");
+      git(base, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "Initial commit");
+      for (const [key, runtime] of [["PICKGROK", "grok"], ["PICKOPENCODE", "opencode"]] as const) {
+        const path = join(root, ".worktrees", "demo", key.toLowerCase());
+        mkdirSync(dirname(path), { recursive: true });
+        git(base, "worktree", "add", "-b", key.toLowerCase(), path);
+        const id = await releasedPackage(key, "general-author", { repo: "demo", branch: key.toLowerCase(), local_path: path, workspace_root: root }, `[author:${runtime}/default]\n\n`);
+        const job = await claim([runtime], true);
+        expect(job?.run).toMatchObject({ role: "author", package_id: id, runtime: { provider: runtime }, checkout: { path } });
+        await asDaemon(`/runner/runs/${job!.run.id}/complete`, { status: "failed", error: "test over", outputs: [] });
+        ids.push(id);
+      }
+      // Unpicked, neither takes a checkout card on its own.
+      const path = join(root, ".worktrees", "demo", "unpicked");
+      git(base, "worktree", "add", "-b", "unpicked", path);
+      const id = await releasedPackage("UNPICKED", "general-author", { repo: "demo", branch: "unpicked", local_path: path, workspace_root: root });
+      expect(await claim(["grok", "opencode"], true)).toBeNull();
+      const held = (await h.db.query<{ body: Record<string, any> }>("select body from runs where package_id = $1 and role = 'author'", [id])).rows[0]!.body;
+      expect(held).toMatchObject({ waiting_cause: "sandbox", waiting_key: "checkout-runtime" });
+      const last = await claim(["fake"], true);
+      expect(last?.run.package_id).toBe(id);
+      await asDaemon(`/runner/runs/${last!.run.id}/complete`, { status: "failed", error: "test over", outputs: [] });
+      ids.push(id);
+    } finally {
+      // Later tests see a clean queue.
+      await h.admin.query("update runs set status = 'stopped' where package_id = any($1) and status = 'queued'", [ids]);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

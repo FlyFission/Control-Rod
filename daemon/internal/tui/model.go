@@ -1309,7 +1309,7 @@ func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
 		// way out is said.
 		if utf8.RuneCountInString(text) < 3 {
 			set(nil, 0)
-			state.StatusToast = "“" + text + "” is too short to be a task, so it was cleared. Esc goes to the work list, where q quits; or type /quit"
+			state.StatusToast = "“" + text + "” was too short for a task: cleared. To quit: Esc, then q (or /quit)"
 			return state, Action{Kind: ActionNone}
 		}
 		set(nil, 0)

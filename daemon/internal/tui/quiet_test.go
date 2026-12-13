@@ -374,7 +374,7 @@ func TestStrayKeyIsNotATask(t *testing.T) {
 	st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'q'})
 	st, act := Update(st, KeyEvent{Kind: KeyEnter})
 	// Cleared, so it never lands in front of the next task.
-	if act.Kind != ActionNone || st.PromptBuffer != "" || !strings.Contains(st.StatusToast, "too short") {
+	if act.Kind != ActionNone || st.PromptBuffer != "" || !strings.Contains(st.StatusToast, "too short for a task") {
 		t.Fatalf("%+v %q %q", act, st.PromptBuffer, st.StatusToast)
 	}
 	for _, r := range "quit the bug" {

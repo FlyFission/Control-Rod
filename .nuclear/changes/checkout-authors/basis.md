@@ -13,9 +13,10 @@ Grok CLI and OpenCode run cards everywhere except in a repository, which is wher
 
 | # | Decision | Owner's words | Given | Reading | Out of scope |
 |---|---|---|---|---|---|
-| D1 | Build the eight upgrades after a spec and a Codex plan review. | "Execute all once you've first developed an excellent spec and plan"; "Have codex review your plan before implementation" | 2026-12-13 14:15 UTC, Control Rod project chat | Spec v2 section 5 and its Codex changes are the design. | Merging. |
-| D2 | Edit the protected files for terminal answers and Grok/OpenCode authors. | Pressed "Yes, edit those files" on "Can I edit the protected files for terminal answers and Grok/OpenCode authors?" | 2026-12-13 17:04 UTC, plant-practice thread | Edits under `daemon/internal/runner/` are allowed. | A yes to merge. |
-| D3 | Explicit selection only at first. | none: Codex plan review (gpt-6.2-sol, 2026-12-13), adopted | 2026-12-13 | They join automatic seating only after a real linked-worktree run passes on each fence. | Automatic seating. |
+| D1 | Build the eight upgrades after a spec and a Codex plan review. | "Execute all once you've first developed an excellent spec and plan" | 2026-12-13, Control Rod project chat, 14:15 UTC | Spec v2 section 5 and its Codex changes are the design; Codex reviewed the plan before the build. | Merging. |
+| D1b | Codex reviews the plan first. | "Have codex review your plan before implementation" | 2026-12-13, Control Rod project chat, 14:16 UTC | Done before the build (spec v2, "Changes from the Codex review"). | Code review rounds, which stay at two. |
+| D2 | Edit the protected files for terminal answers and Grok/OpenCode authors. | "Yes, edit those files" | 2026-12-13, plant-practice thread decision card, 17:04 UTC | Edits under `daemon/internal/runner/` are allowed. | A yes to merge. |
+| D3 | Explicit selection only at first. | none: authoring agent's choice, open to the owner | 2026-12-13, this thread, from the Codex plan review (gpt-6.2-sol) | They join automatic seating only after a real linked-worktree run passes on each fence. | Automatic seating. |
 
 ## Design (from spec v2 section 5 and the Codex review)
 

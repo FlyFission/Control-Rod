@@ -5,7 +5,8 @@
 | E-01 | pass | `go test ./internal/runner/` passes with bubblewrap installed; `GOOS=darwin go vet` passes. Linux container. | local run |
 | E-02 | pass | Weakened controls: removing the process fence's read-only Git folders fails `TestGrokLinuxCheckoutGitFoldersReadOnly`; turning off the committed check fails 8 cases of `TestCheckoutAuthorRefusals`; seating unpicked fails the API test. | local run |
 | E-03 | pass | API `runs.test.ts` checkout tests and web `newwork.test.tsx` pass. | local run |
-| E-04 | not done | `CONTROLROD_QUALIFY_CHECKOUT=grok,opencode go test -run TestCheckoutAuthorQualification -v ./internal/runner/` on the owner's Mac: the real agent edits a linked worktree with a committed AGENTS.md, git reads it, and the history, index and hooks stay unchanged (both Seatbelt profiles). | owner's machine, pending |
+| E-04 | pass for Grok; OpenCode blocked by #505 | Grok CLI 1.0.112 on the owner's Mac Studio, 2026-12-13, head 40a23056: pass in 29 s (git.txt held the commit, README edited, `git add`, `git commit` and a hook write refused with Operation not permitted). OpenCode 2.4.1 stops before any session with `Transport: EPERM` on this branch and on `main` alike: its client cannot reach its own random-port local server through the macOS profile (issue #505). |
+| E-04a | method | The live check is `CONTROLROD_QUALIFY_CHECKOUT=grok,opencode go test -run TestCheckoutAuthorQualification -v ./internal/runner/`: the real agent edits a linked worktree with a committed AGENTS.md, git reads it, and the history, index and hooks stay unchanged. | `checkout_author_qual_test.go` |
 
 ## Evidence custody and coupling
 

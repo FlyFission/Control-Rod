@@ -1,6 +1,6 @@
 # Ship: Grok CLI and OpenCode author in a checkout
 
-Release decision: **pending the owner's yes**. Measured on Linux with probes and git; the macOS profiles have not run on a Mac.
+Release decision: **pending the owner's yes**. Measured on Linux with probes and git; Grok CLI passed a live linked-worktree run on the owner's Mac.
 
 ## Signature
 
@@ -18,7 +18,7 @@ Release decision: **pending the owner's yes**. Measured on Linux with probes and
 
 ## Known limits
 
-- No live run yet on the owner's Mac (verification E-04).
+- Grok CLI passed a live checkout run on the owner's Mac (verification E-04). OpenCode has never started on macOS, on `main` either (#505); its checkout path is measured on Linux only and becomes usable on a Mac once #505 lands.
 - Off unless picked: automatic seating waits for a passing live run on each fence.
 - Repositories that commit `.claude`, `.agents`, `.grok`, `.opencode`, `hooks` or `opencode.json` at the top are refused for these two agents.
 - Rollback: revert. No stored data changes shape.

@@ -1,12 +1,12 @@
 # Ship: The terminal room signs a decision with the security key
 
-Release decision: **pending the owner's yes on a card naming this PR and services/api/src/auth.ts.**
+Release decision: **merge on green, after the Mac runs and Codex check (owner's yes, 2026-12-13).**
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
-| Merge this PR with its trust surface `services/api/src/auth.ts` | deferred | deferred | deferred | Owner's decision card in the project thread | deferred |
+| Merge PR 498 with its trust surface `services/api/src/auth.ts` | "Merge PR 498 once green, including its protected file services/api/src/auth.ts?" (option text: "PR 498 merges once CI is green, with services/api/src/auth.ts. In controlrod, a on a decision card signs it with your security key.") | "Yes, merge PR 498 on green" | 2026-12-13 03:25 UTC | Owner's decision card in the project thread (tapped in the app) | Recorded by the agent |
 
 - Rollback: revert; a and r on the decision card open the app again.
 - Monitoring: the owner's next `controlrod` after `controlrod update`.

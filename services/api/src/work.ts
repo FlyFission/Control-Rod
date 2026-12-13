@@ -2835,7 +2835,9 @@ export async function runEvidence(db: Db, cfg: WorkConfig, runId: string, body: 
       : `After a restart the daemon found leader ${r.pid} and its process group gone (boot ${r.boot_id}); process group containment cannot see processes that left the group.`;
     if (row.status === "running") {
       const lost = { ...row.body, status: "lost", finished_at: now(), label: "Lost",
-        error: "The daemon restarted while this run was running; its process is gone and nothing was reported. It can be requeued.",
+        error: whole || row.role === "pre-check"
+          ? "The runner restarted mid-run. Its process is gone and nothing was reported."
+          : "The runner restarted mid-run. A stray process could still be changing files, so it waits for you.",
         outcome_unknown: { since: now(), reason: "the daemon restarted before the run's completion was reported" } };
       delete lost.lease_expires_at;
       validate(cfg, "Run.json", lost);
@@ -2846,11 +2848,57 @@ export async function runEvidence(db: Db, cfg: WorkConfig, runId: string, body: 
     }
     if (!whole) {
       await appendEvent(c, "run.evidence", row.id, agent, { package: row.package_id, observation: "process-gone", containment: r.containment, evidence });
+      // A checker works read-only in its sandbox, so a stray process of it cannot change the work.
+      if (row.role === "pre-check") await retryLostRun(c, cfg, row.id, false);
       return { run_id: runId, reconciled: false };
     }
     const reconciled = await reconcileTx(c, cfg, row, "process-gone", evidence, agent);
+    await retryLostRun(c, cfg, row.id, true);
     return { run_id: runId, reconciled };
   });
+}
+
+/**
+ * A run lost when the runner restarted (issue #438) runs again once on its own, where the signing
+ * policy lets cards run on their own and the restarted runner accounted for the run: an author only
+ * when its scope was proved empty (`proven`), a check also on process group evidence, because a
+ * checker works read-only. A process group cannot prove a writing process that left it stopped, so
+ * a lost author on process group containment keeps waiting for a person. Once per run chain, never
+ * after the owner asked it to stop, and only while the card still waits on this run. Product
+ * default (change record lost-run-retry).
+ */
+async function retryLostRun(c: Tx, cfg: WorkConfig, runId: string, proven: boolean): Promise<void> {
+  const row = (await c.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1`, [runId])).rows[0];
+  if (!row || row.status !== "lost") return;
+  if (row.role !== "pre-check" && !(row.role === "author" && proven)) return;
+  if (row.body.requeued_as || row.body.stop_requested_at) return;
+  if ((row.body.generation ?? 1) !== 1 || row.body.requeue_of) return;
+  const latest = await c.query<{ id: string }>(
+    "select id from runs where package_id = $1 and package_revision = $2 and role = $3 order by round desc, created_at desc limit 1",
+    [row.package_id, row.package_revision, row.role]);
+  if (latest.rows[0]?.id !== row.id) return;
+  const pkg = await currentPackage(c, row.package_id);
+  const want = row.role === "author" ? ["in-work", "released"] : ["in-verification"];
+  if (!pkg || pkg.revision !== row.package_revision || !want.includes(pkg.status)) return;
+  const policy = await governingPolicy(c, pkg);
+  if (!policy || !(await policyReleasesNow(c, policy))) return;
+  const by: Actor = { kind: "system", id: `policy:${policy.id}` };
+  try {
+    await requeueChecks(c, row, row.package_id, true);
+  } catch (e) {
+    if (e instanceof Refusal) return;
+    throw e;
+  }
+  if (row.body.outcome_unknown && !row.body.reconciliation) {
+    await reconcileTx(c, cfg, row, "abandoned",
+      `The runner restarted while this check ran and found its process group gone; a checker works read-only in its sandbox, so Control Rod ran it again once, under signing policy ${policy.id} v${policy.version}.`, by);
+  }
+  const fresh = (await c.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1`, [runId])).rows[0]!;
+  try {
+    await requeueTx(c, cfg, by, fresh, row.package_id);
+  } catch (e) {
+    if (!(e instanceof Refusal)) throw e;
+  }
 }
 
 /** The longest reason a person may sign for an override, a recheck or a reconcile. */

@@ -8,6 +8,8 @@ import {
   DiffCommentContext,
   commentPlace,
   mergeNote,
+  readLastNote,
+  writeLastNote,
   readComments,
   sameComment,
   useDiffCommenting,
@@ -76,12 +78,15 @@ export function DiffCommentsTray({ view, d }: { view: PackageView; d: DecisionSi
     // Send back starts from the note in the box, or the card's saved "note for the next run".
     const { id, revision } = view.package;
     const before = d.reason.trim() !== "" ? d.reason : readNote(id, revision);
-    const note = mergeNote(before, value.comments);
+    const last = readLastNote(id, revision);
+    const merged = mergeNote(before, value.comments, last);
     d.choose("return");
-    if (note === null) setFull(true);
+    if (merged === null) setFull(true);
     else {
       setFull(false);
-      d.setReason(note);
+      d.setReason(merged.note);
+      // Remember exactly what this press wrote, so the next press swaps only that part.
+      writeLastNote(id, revision, merged.written);
     }
   };
   return (

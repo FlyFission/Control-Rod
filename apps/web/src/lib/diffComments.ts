@@ -95,19 +95,48 @@ export function composeNote(comments: readonly DiffComment[], max = NOTE_MAX): s
 }
 
 /**
- * The note Send back starts from: what the person already wrote, then the comments' note in the room
- * left, so their own words are never dropped. An earlier comments note at the end is replaced.
+ * The note Send back starts from: what the person already wrote, with the comments' note in the room
+ * left, so their own words are never dropped. `last` is the comments note this button wrote before:
+ * where it is still in the box, the new one takes its place and everything typed around it stays.
  * Null when their note leaves too little room to name even one comment: they shorten it first.
  */
-export function mergeNote(existing: string, comments: readonly DiffComment[], max = NOTE_MAX): string | null {
-  const earlier = existing
-    .trim()
-    .replace(/\n*Please fix (?:this|these), from my comments? on the change:[\s\S]*$/, "")
-    .trim();
-  if (earlier === "") return composeNote(comments, max);
-  const room = max - earlier.length - 2;
+export function mergeNote(
+  existing: string,
+  comments: readonly DiffComment[],
+  last = "",
+  max = NOTE_MAX,
+): { note: string; written: string } | null {
+  const at = last === "" ? -1 : existing.indexOf(last);
+  const before = (at < 0 ? existing : existing.slice(0, at)).trim();
+  const after = at < 0 ? "" : existing.slice(at + last.length).trim();
+  const kept = before.length + after.length + (before ? 2 : 0) + (after ? 2 : 0);
+  if (kept === 0) {
+    const written = composeNote(comments, max);
+    return { note: written, written };
+  }
+  const room = max - kept;
   if (room < MIN_ROOM) return null;
-  return `${earlier}\n\n${composeNote(comments, room)}`;
+  const written = composeNote(comments, room);
+  return { note: [before, written, after].filter((x) => x !== "").join("\n\n"), written };
+}
+
+/** The comments note Send back last wrote for this card version, so pressing again replaces only it. */
+const lastNoteKey = (pkg: string, rev: number) => `cr.diff-comments-note.${pkg}.${rev}`;
+
+export function readLastNote(pkg: string, rev: number): string {
+  try {
+    return sessionStorage.getItem(lastNoteKey(pkg, rev)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function writeLastNote(pkg: string, rev: number, note: string): void {
+  try {
+    sessionStorage.setItem(lastNoteKey(pkg, rev), note);
+  } catch {
+    // Only a convenience; without it a second press adds the note after the first.
+  }
 }
 
 /** Enough for the header and the "…and N more comments" line. */

@@ -181,6 +181,74 @@ describe("card terminal routes", () => {
     await expect(socket("0".repeat(32))).rejects.toThrow(/404/);
   });
 
+  it("lets the terminal room open a card's shell with the command line's sign-in, on a socket of its own", async () => {
+    const cli = { authorization: `Bearer ${CLI_TOKEN}` };
+    const r = await post(`/packages/${cardPackage}/terminal`, { cols: 100, rows: 29 }, cli);
+    expect(r.statusCode, r.body).toBe(201);
+    const id = r.json().id;
+    const list = await h.app.inject({ method: "GET", url: "/terminals", headers: cli });
+    expect(list.statusCode, list.body).toBe(200);
+    expect(list.json().some((t: { id: string }) => t.id === id)).toBe(true);
+    const room = (headers: Record<string, string>) => h.app.injectWS(`/terminals/${id}/room-socket`, { headers: { host: "localhost:7300", ...headers } });
+    // The room's socket takes only the command line's token: a cookie, the daemon's token or none are refused.
+    await expect(room({ cookie: ben, origin: ORIGIN })).rejects.toThrow(/403/);
+    await expect(room({ authorization: `Bearer ${DAEMON_TOKEN}` })).rejects.toThrow(/403/);
+    await expect(room({})).rejects.toThrow(/403/);
+    // And the app's socket is still the app's pages only.
+    await expect(socket(id, cli)).rejects.toThrow(/403/);
+    const ws = await room(cli);
+    let out = "";
+    ws.on("message", (d: Buffer, binary: boolean) => void (binary && (out += d.toString())));
+    spawned.at(-1)!.stdout.write("room sees this");
+    await until(() => out.includes("room sees this"));
+    ws.terminate();
+  });
+
+  it("types from one view at a time, and tells the other where the typing went", async () => {
+    const old = (await post(`/packages/${cardPackage}/terminal`, {})).json().id;
+    await h.app.inject({ method: "DELETE", url: `/terminals/${old}`, headers: { cookie: ben, origin: ORIGIN } });
+    const { id } = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    const helper = spawned.at(-1)!;
+    const lines: string[] = [];
+    helper.stdin.on("data", (b: Buffer) => lines.push(...b.toString().split("\n").filter(Boolean)));
+    const app = await socket(id);
+    const room = await h.app.injectWS(`/terminals/${id}/room-socket`, { headers: { host: "localhost:7300", authorization: `Bearer ${CLI_TOKEN}` } });
+    const appNotes: string[] = [];
+    const roomNotes: string[] = [];
+    app.on("message", (d: Buffer, binary: boolean) => void (binary || appNotes.push(JSON.parse(d.toString()).note)));
+    room.on("message", (d: Buffer, binary: boolean) => void (binary || roomNotes.push(JSON.parse(d.toString()).note)));
+    app.send(JSON.stringify({ i: "echo first\r" }));
+    await until(() => lines.some((l) => l.includes("first")));
+    room.send(JSON.stringify({ r: [100, 29] }));
+    room.send(JSON.stringify({ i: "pwd\r" }));
+    await until(() => appNotes.some((n) => /Typing moved to the terminal room/.test(n ?? "")));
+    // The app's own size waits while the room types.
+    app.send(JSON.stringify({ r: [140, 50] }));
+    await until(() => lines.some((l) => l.includes("pwd")));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(lines.map((l) => JSON.parse(l)).filter((m) => m.r)).toEqual([{ r: [100, 29] }]);
+    // Typing in the app takes it back, with the app's size.
+    app.send(JSON.stringify({ i: "ls\r" }));
+    await until(() => roomNotes.some((n) => /Typing moved to the app/.test(n ?? "")));
+    await until(() => lines.some((l) => l.includes("140")));
+    // The room's terminal answering the program is not typing: while the app types, it is dropped,
+    // and refused typing (not text) takes nothing either.
+    room.send(JSON.stringify({ a: "\u001b[5;1R" }));
+    room.send(JSON.stringify({ i: 7 }));
+    room.send(JSON.stringify({ i: "" }));
+    app.send(JSON.stringify({ a: "\u001b[9;9R" }));
+    await until(() => lines.some((l) => l.includes("[9;9R")));
+    expect(lines.some((l) => l.includes("[5;1R"))).toBe(false);
+    expect(roomNotes.filter((n) => /Typing moved/.test(n ?? ""))).toHaveLength(1);
+    expect(appNotes.filter((n) => /Typing moved/.test(n ?? ""))).toHaveLength(1);
+    // Reopening the card's shell from another page does not reshape it while a view types.
+    expect((await post(`/packages/${cardPackage}/terminal`, { cols: 60, rows: 20 })).json().id).toBe(id);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(lines.some((l) => l.includes("[60,20]"))).toBe(false);
+    app.terminate();
+    room.terminate();
+  });
+
   it("says whether a card has a folder, and which terminal is open there", async () => {
     const get = (id: string) => h.app.inject({ method: "GET", url: `/packages/${id}/terminal`, headers: { cookie: ben } });
     const plain = await get(plainPackage);
@@ -289,11 +357,11 @@ describe("card terminal routes", () => {
     expect(r.json().code).toBe("no-card-folder");
   });
 
-  it("is only for a signed-in browser session: no sign-in, the daemon's token or the command line's token are refused", async () => {
+  it("is for the person's own sign-ins only: no sign-in and the daemon's token are refused", async () => {
     const n = spawned.length;
     expect((await h.app.inject({ method: "POST", url: `/packages/${cardPackage}/terminal`, headers: { origin: ORIGIN }, payload: {} })).statusCode).toBe(401);
     expect((await post(`/packages/${cardPackage}/terminal`, {}, { authorization: `Bearer ${DAEMON_TOKEN}` })).statusCode).toBe(403);
-    expect([401, 403]).toContain((await post(`/packages/${cardPackage}/terminal`, {}, { authorization: `Bearer ${CLI_TOKEN}` })).statusCode);
+    expect([401, 403]).toContain((await post(`/packages/${cardPackage}/terminal`, {}, { authorization: "Bearer not-the-token" })).statusCode);
     // A page on another site cannot open one with the person's cookie.
     expect((await post(`/packages/${cardPackage}/terminal`, {}, { cookie: ben, origin: "http://localhost:9999" })).statusCode).toBe(403);
     expect(spawned.length).toBe(n);

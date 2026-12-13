@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RECONNECT_MS, TOO_LARGE, TYPE_MAX, connectTerminal, terminalSocketUrl, type TerminalSocketEvents } from "./terminal-socket.js";
+import { isTerminalAnswer, RECONNECT_MS, TOO_LARGE, TYPE_MAX, connectTerminal, terminalSocketUrl, type TerminalSocketEvents } from "./terminal-socket.js";
 
 /** A stand-in WebSocket the test opens, feeds and closes by hand. */
 class Sock {
@@ -156,5 +156,13 @@ describe("the card terminal's connection", () => {
     vi.runAllTimers();
     expect(Sock.all).toHaveLength(2);
     expect(b.got.lost).toBe(0);
+  });
+});
+
+describe("the screen's own answers", () => {
+  it("are told apart from typing, so they never take the typing from another view", () => {
+    for (const a of ["\x1b[12;40R", "\x1b[?1;2c", "\x1b[>0;276;0c", "\x1b[I", "\x1b[O", "\x1b]11;rgb:0000/0000/0000\x07", "\x1b[12;40R\x1b[I"])
+      expect(isTerminalAnswer(a), JSON.stringify(a)).toBe(true);
+    for (const t of ["ls\r", "\x1b[A", "\x1b", "\x03", "\x1b[200~hi\x1b[201~", "R", ""]) expect(isTerminalAnswer(t), JSON.stringify(t)).toBe(false);
   });
 });

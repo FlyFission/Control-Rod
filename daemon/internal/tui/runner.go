@@ -375,7 +375,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		return draw(state)
 	}
 	enterFramed := func(typed []byte) {
-		state.SessionLabel = session.Label()
+		state.SessionLabel, state.SessionKeeps = session.Label(), session.Keeps
 		// Keys typed in the same read after a Ctrl+] go back to the room.
 		toSession, toRoom, back := splitAtEscape(typed)
 		session.Type(toSession)
@@ -426,6 +426,33 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				res, err := dispatcher(ctx, repo, text)
 				dispatchCh <- dispatchDone{res, err, text}
 			}(act.RepoPath, act.PromptText)
+		case ActionCardShell:
+			switch {
+			case !inTTY || !outTTY:
+				state.StatusToast = "A card's shell needs a terminal"
+			case cfg.Demo:
+				state.StatusToast = "The demo has no card shells to open"
+			case session != nil:
+				state.StatusToast = "Your " + session.Label() + " is still open: Ctrl+] goes back to it, and exit ends it"
+			default:
+				apiURL := cfg.APIURL
+				if apiURL == "" {
+					apiURL = "http://localhost:7300"
+				}
+				cols, rows, ok := terminalSize(outFile)
+				if !ok {
+					cols, rows = state.Width, state.Height
+				}
+				s, err := OpenCardShell(ctx, apiURL, cfg.Token, act.PackageID, act.PromptText, cols, max(1, rows-1))
+				if err != nil {
+					state.StatusToast = "The card's shell did not open: " + err.Error()
+					break
+				}
+				session = s
+				typed := append(append([]byte(nil), unread...), dec.Held()...)
+				unread, handedOff = nil, true
+				enterFramed(typed)
+			}
 		case ActionShell, ActionCode, ActionResumeSession:
 			if !inTTY || !outTTY {
 				state.StatusToast = "A shell or coding agent needs a terminal"
@@ -561,7 +588,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				signal(true)
 			}
 			session.End()
-			session, state.SessionLabel = nil, ""
+			session, state.SessionLabel, state.SessionKeeps = nil, "", false
 			state.StatusToast = "The " + label + " ended"
 			startFetch()
 			if err := redraw(); err != nil {

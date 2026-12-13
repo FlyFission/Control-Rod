@@ -368,6 +368,10 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
           setRestarted(true);
         },
       });
+      // The size this view asks for from the start, when it is shown (a hidden screen has no size yet,
+      // and its first fit sends one): another view typing here keeps its own size until this one
+      // types (card-terminals.ts resizeFrom), and then this one applies.
+      if (measurable()) socket.resize(xterm.cols, xterm.rows);
       // The whole logical line through a row: a long command wraps over several rows, above and below.
       const lineAt = (row: number) => {
         const b = xterm.buffer.active;

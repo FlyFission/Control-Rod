@@ -1389,7 +1389,31 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         const user = socketUsers.get(req)!;
         // The same test as every request: the session still exists, the member is active, the passkey is not revoked.
         const stillSignedIn = async () => (await sessionUser(db, req)) === user;
-        serveTerminalSocket(terminals, user, req.params.id, socket, stillSignedIn);
+        serveTerminalSocket(terminals, user, req.params.id, socket, stillSignedIn, undefined, "app");
+      },
+    );
+    /**
+     * The terminal room's socket (`controlrod`, plan step 11): the same terminal, for the command
+     * line's token only, and only for the person who set Control Rod up, since the shell runs as their
+     * account. A browser cannot send this token on a WebSocket, and a cookie alone is refused here.
+     * It stops when the token no longer opens it or that person is no longer the terminal's owner.
+     */
+    scoped.get<{ Params: { id: string } }>(
+      "/terminals/:id/room-socket",
+      {
+        websocket: true,
+        preValidation: async (req) => {
+          if (!isCli(auth, req)) throw new Refusal(403, "forbidden", "Only the terminal room opens this, with the command line's sign-in");
+          const user = await person(req);
+          await requireTerminalOwner(user);
+          terminals.view(user, req.params.id);
+          socketUsers.set(req, user);
+        },
+      },
+      (socket, req) => {
+        const user = socketUsers.get(req)!;
+        const stillOwner = async () => isCli(auth, req) && (await person(req).catch(() => null)) === user && (await terminalOwner(db)) === user;
+        serveTerminalSocket(terminals, user, req.params.id, socket, stillOwner, undefined, "room");
       },
     );
   });

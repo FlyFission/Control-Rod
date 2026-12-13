@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/charmbracelet/x/vt"
 )
@@ -16,8 +17,13 @@ import (
 // Ctrl+] again goes back to it. Only the signed-in person types into it: keys reach it only
 // from this terminal's keyboard.
 type Session struct {
-	What  string // "shell" or the agent's name
-	Where string // folder name it runs in
+	What  string // "shell", the agent's name, or "card shell"
+	Where string // folder name it runs in, or the card's title
+	Keeps bool   // a card's shell: it keeps running in the app when the room lets go of it
+
+	noteMu sync.Mutex
+	note   string
+	noteAt time.Time
 
 	mu  sync.Mutex
 	emu *vt.Emulator
@@ -28,14 +34,28 @@ type Session struct {
 	done    chan struct{} // it ended
 	stop    func()        // ends it (hang up) and waits
 	resize  func(cols, rows int)
+	// answers carries the screen copy's replies when they must not count as typing (a card
+	// shell, which another view may be typing into); nil sends them with the keys.
+	answers *inputQueue
 }
 
 // newSession wraps a running program's terminal in our own screen copy. out is what the
 // program writes; in takes the keys. The copy's replies (cursor reports and the like) go back
 // to the program as it asks for them.
 func newSession(what, where string, cols, rows int, out io.Reader, in io.Writer) *Session {
+	return newSessionWith(what, where, cols, rows, out, in, nil)
+}
+
+// newSessionWith is newSession with the screen copy's replies sent to answers, apart from
+// the keys, when answers is not nil.
+func newSessionWith(what, where string, cols, rows int, out io.Reader, in, answers io.Writer) *Session {
 	s := &Session{What: what, Where: where, emu: vt.NewEmulator(cols, rows), in: newInputQueue(in),
 		modes: &modeTracker{}, changed: make(chan struct{}, 1), done: make(chan struct{})}
+	replies := s.in
+	if answers != nil {
+		s.answers = newInputQueue(answers)
+		replies = s.answers
+	}
 	go func() {
 		buf := make([]byte, 32*1024)
 		for {
@@ -59,7 +79,7 @@ func newSession(what, where string, cols, rows int, out io.Reader, in io.Writer)
 		for {
 			n, err := s.emu.Read(buf)
 			if n > 0 {
-				s.in.put(buf[:n])
+				replies.put(buf[:n])
 			}
 			if err != nil {
 				return
@@ -153,15 +173,38 @@ func (s *Session) End() {
 		s.stop()
 	}
 	s.in.close()
+	if s.answers != nil {
+		s.answers.close()
+	}
 	_ = s.emu.Close()
 }
 
-// Label names the session for the room: "shell in Control-Rod".
+// Label names the session for the room: "shell in Control-Rod", "card shell of Fix the login".
 func (s *Session) Label() string {
-	if s.Where == "" {
+	switch {
+	case s.Where == "":
 		return s.What
+	case s.Keeps:
+		return s.What + " of " + s.Where
 	}
 	return s.What + " in " + s.Where
+}
+
+func (s *Session) setNote(text string) {
+	s.noteMu.Lock()
+	s.note, s.noteAt = text, time.Now()
+	s.noteMu.Unlock()
+	s.mark()
+}
+
+// Note is a short line from the other end (where the typing went), for a few seconds after it came.
+func (s *Session) Note() string {
+	s.noteMu.Lock()
+	defer s.noteMu.Unlock()
+	if s.note == "" || time.Since(s.noteAt) > 8*time.Second {
+		return ""
+	}
+	return s.note
 }
 
 // screen is the session's rows and where its cursor is (hidden when the program hid it).
@@ -176,6 +219,9 @@ func (s *Session) screen() (lines []string, x, y int, hidden bool) {
 // FramedTopLine is the room's line above a session: where you are, what needs you, the way back.
 func FramedTopLine(s *Session, a Attention, width int) string {
 	parts := []string{" CONTROL ROD ▸ " + s.Label()}
+	if n := s.Note(); n != "" {
+		parts = append(parts, n)
+	}
 	switch {
 	case a.Scram:
 		parts = append(parts, "■ SCRAM")

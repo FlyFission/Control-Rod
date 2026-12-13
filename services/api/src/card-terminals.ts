@@ -98,6 +98,8 @@ export interface TerminalSink {
   exit(code: number | null): void;
   /** Control Rod is stopping (a restart, an update) and is about to end the shell. */
   stopping?(): void;
+  /** A short line for the person, such as where the typing went. */
+  note?(text: string): void;
   /** Calls back once the view's buffer has drained. */
   onceDrain(cb: () => void): void;
 }
@@ -124,7 +126,18 @@ interface Session {
   startedAt: Date;
   /** Set once the terminal was asked to end: kills the helper if it has not finished in time. */
   killTimer?: NodeJS.Timeout;
+  /**
+   * The view that types here, and so sets the size: the last one that typed. With the app and the
+   * terminal room both open, one types at a time and the other is told where the typing went.
+   */
+  driver?: { sink: TerminalSink; who: TerminalViewer };
+  /** The size each view asked for, applied when it takes the typing. */
+  asked: Map<TerminalSink, { cols: number; rows: number }>;
 }
+
+/** Where a view is: the app's page, or the terminal room (`controlrod`). */
+export type TerminalViewer = "app" | "room";
+const viewerWords: Record<TerminalViewer, string> = { app: "the app", room: "the terminal room" };
 
 /** Environment names Control Rod uses for itself, kept out of the person's shell. */
 const PRIVATE_ENV = /^(CONTROLROD_|PG[A-Z]*$|DATABASE_URL$|npm_|PNPM_|INIT_CWD$)/;
@@ -355,7 +368,8 @@ export class CardTerminals {
       if (s.owner === owner && s.packageId === packageId && s.running && s.folder === folder) {
         // Reopened at another size (the panel is wider now): the shell and its screen take the new
         // size before the view's snapshot is made, so the snapshot fits the view.
-        if (sized) this.resizeSession(s, size);
+        // While a view types here its size holds; every view sends its own size when its socket opens.
+        if (sized && !s.driver) this.resizeSession(s, size);
         return view(s);
       }
     }
@@ -393,6 +407,7 @@ export class CardTerminals {
       starting: new Map(),
       gone: false,
       blocked: new Set(),
+      asked: new Map(),
       running: true,
       exitCode: null,
       startedAt: new Date(),
@@ -461,17 +476,67 @@ export class CardTerminals {
   }
 
   input(owner: string, id: string, data: unknown): void {
-    const s = this.own(owner, id);
+    this.write(this.checked(this.own(owner, id), data), data as string);
+  }
+
+  /** The typing is text, small enough, and the shell is taking it; refused otherwise. */
+  private checked(s: Session, data: unknown): Session {
     if (typeof data !== "string") throw new Refusal(400, "invalid", "Send the typed text as a string.");
     if (Buffer.byteLength(data) > INPUT_MAX) throw new Refusal(413, "too-large", "That paste is too large for the terminal. Paste it in parts.");
     if (!s.running || s.killTimer) throw new Refusal(409, "terminal-ended", "This terminal has ended. Open a new one.");
     // The helper is not taking input as fast as it comes (the shell is busy and not reading).
     if ((s.child.stdin?.writableLength ?? 0) > INPUT_QUEUE_MAX) throw new Refusal(409, "terminal-busy", "The terminal is not taking input yet. Wait for the running command, then try again.");
+    return s;
+  }
+
+  private write(s: Session, data: string): void {
     s.child.stdin?.write(`${JSON.stringify({ i: data })}\n`);
   }
 
   resize(owner: string, id: string, size: { cols: number; rows: number }): void {
     this.resizeSession(this.own(owner, id), size);
+  }
+
+  /**
+   * Typing from one view: that view takes the typing (and its size applies), and the view that had
+   * it is told where it went. Only the person's own views reach here (terminal-socket.ts).
+   */
+  inputFrom(owner: string, id: string, sink: TerminalSink, who: TerminalViewer, data: unknown): void {
+    // Checked first, so typing that is refused (or empty) never takes the typing or the size.
+    const s = this.checked(this.own(owner, id), data);
+    if (data === "") return;
+    if (s.driver?.sink !== sink) {
+      const before = s.driver;
+      s.driver = { sink, who };
+      if (before && before.who !== who) before.sink.note?.(`Typing moved to ${viewerWords[who]}. Type here to take it back.`);
+      const size = s.asked.get(sink);
+      if (size) this.resizeSession(s, size);
+    }
+    this.write(s, data as string);
+  }
+
+  /**
+   * A view's terminal answering the program (a cursor report and the like), not typing: it never takes
+   * the typing, and only one view answers, so the program gets one answer, not one per view: the view
+   * that types, or while none does, the view that has been open longest.
+   */
+  answerFrom(owner: string, id: string, sink: TerminalSink, data: unknown): void {
+    const s = this.checked(this.own(owner, id), data);
+    const responder = s.driver?.sink ?? s.sinks.values().next().value;
+    if (responder === sink) this.write(s, data as string);
+  }
+
+  /** A view's size: applied while that view types here, or while no view does; kept for later otherwise. */
+  resizeFrom(owner: string, id: string, sink: TerminalSink, size: { cols: number; rows: number }): void {
+    const s = this.own(owner, id);
+    s.asked.set(sink, size);
+    if (!s.driver || s.driver.sink === sink) this.resizeSession(s, size);
+  }
+
+  /** Who types here now, if another view does. */
+  typingIn(owner: string, id: string, sink: TerminalSink): TerminalViewer | null {
+    const d = this.own(owner, id).driver;
+    return d && d.sink !== sink ? d.who : null;
   }
 
   private resizeSession(s: Session, size: { cols: number; rows: number }) {
@@ -512,6 +577,8 @@ export class CardTerminals {
       left = true;
       s.starting.delete(sink);
       s.sinks.delete(sink);
+      s.asked.delete(sink);
+      if (s.driver?.sink === sink) delete s.driver;
       if (s.blocked.delete(sink) && s.blocked.size === 0) s.child.stdout?.resume();
     };
   }

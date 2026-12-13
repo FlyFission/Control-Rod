@@ -121,7 +121,7 @@ export function stopState(run: Run): { label: string; final: boolean } | null {
   if (run.outcome_unknown && !run.reconciliation) return { label: "Outcome unknown", final: true };
   if (terminal) {
     if (!run.stop_requested_at && run.status !== "stopped") return null;
-    const words: Record<string, string> = { stopped: "Stopped", succeeded: "Finished before the stop took effect", failed: "Failed", lost: "Lost" };
+    const words: Record<string, string> = { stopped: "Stopped", succeeded: "Finished before the stop took effect", failed: "Did not finish", lost: "Lost" };
     return { label: words[run.status] ?? run.status, final: true };
   }
   if (run.stop_requested_at) return { label: "Stopping", final: false };

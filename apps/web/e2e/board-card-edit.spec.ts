@@ -42,7 +42,11 @@ interface World {
 async function mockApp(page: Page): Promise<World> {
   const w: World = {
     pkgs: [
-      { ...base, id: "WP-1", title: "Fix the loging bug", objective: "Fix the loging bug in the sign-in page.", status: "draft" },
+      {
+        ...base, id: "WP-1", title: "Fix the loging bug", objective: "Fix the loging bug in the sign-in page.", status: "draft",
+        acceptance_criteria: ["Signing in with a wrong password says so once.", "A test covers the wrong-password path."],
+        assumptions: [{ id: "A1", statement: "I will keep the current error wording.", basis: "Not asked to change it", requires_confirmation: true, owner: "owner" }],
+      },
       { ...base, id: "WP-2", title: "Lighting layout", objective: "Lay out the lights.", status: "in-work" },
       { ...base, id: "WP-3", title: "Cable schedule", objective: "Schedule the cables.", status: "accepted" },
     ] as Pkg[],
@@ -240,4 +244,23 @@ test("a started card is edited and run again: stop, send back with the words, sa
   expect(w.puts).toEqual([{ id: "WP-2", ifMatch: '"e1"', title: "Lighting layout, level 2" }]);
   await expect(d.getByText(/cannot send this card back/)).toHaveCount(0);
   await shot(page, "8-after-run-again");
+});
+
+test("three-way communication: a draft reads back what it heard and its plan, then starts on one yes", async ({ page }) => {
+  const w = await mockApp(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Fix the loging bug", exact: true }).click();
+  const d = drawer(page);
+  const back = d.getByLabel("What the agent heard");
+  await expect(back.getByText("Fix the loging bug in the sign-in page.")).toBeVisible();
+  await expect(back.getByRole("listitem").filter({ hasText: "A test covers the wrong-password path." })).toBeVisible();
+  await expect(back.getByText("One choice to confirm")).toBeVisible();
+  await expect(back.getByText("I will keep the current error wording.")).toBeVisible();
+  await shot(page, "10-read-back");
+  // Not quite: the person fixes the words in place, no agent round trip.
+  await back.getByRole("button", { name: "Not quite? Fix the words" }).click();
+  await expect(d.getByRole("textbox", { name: "Title" })).toBeVisible();
+  await d.getByRole("button", { name: "Cancel" }).click();
+  await d.getByRole("button", { name: "Yes, start it", exact: true }).click();
+  await expect.poll(() => w.decisions.map((x) => x.kind)).toEqual(["release"]);
 });

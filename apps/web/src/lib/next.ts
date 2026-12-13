@@ -1,4 +1,4 @@
-import { plainError } from "./plainError.js";
+import { plainStop } from "./plainError.js";
 import type { ActionDescriptor, AdminView, OfficeItem, PackageView, PersonVerificationEntry, Run, WorkPackage } from "../api/types.js";
 import { CHECKER_COULD_NOT_CONFIRM, NEEDS_YOUR_DECISION, blockUnverifiedAccept, boardColumn, isVerified, preCheckState, waitsOnPersonAfterCheck } from "./board.js";
 
@@ -36,7 +36,7 @@ export function stalledLine(run: Run, checkBlocked?: { reason?: string }): NextL
   const what =
     run.status === "lost" ? `${who} stopped answering` : run.status === "stopped" ? `${who} was stopped` : `${who} could not finish`;
   // The plain sentence, not the runner's own text: that stays one click away in the run log.
-  const detail = plainError(run.error)?.what;
+  const detail = plainStop(run.error, run.failure_kind)?.what;
   // A check of this same deliverable already failed: the server refuses another until the author
   // revises it or the owner signs an override, so Run again would only be refused.
   if (run.role === "pre-check" && checkBlocked) {

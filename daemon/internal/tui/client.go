@@ -333,6 +333,7 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 				GateStage:       f.GateStage,
 				Revision:        derefInt(pkg.Revision),
 				RevisionKnown:   pkg.Revision != nil,
+				ReadBack:        pkg.readBack(),
 			})
 		}
 
@@ -382,6 +383,7 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 				Age:      -1, // /packages carries no time: unknown, never 0s.
 				Summary:  pkg.Title,
 				NeedsYou: pkg.NeedsYou,
+				ReadBack: pkg.readBack(),
 			}
 			if errEvidence == nil {
 				// Evidence only from a live reading: an expired one reads unknown.
@@ -1299,6 +1301,29 @@ type apiPackage struct {
 	AIBOMDigest     string           `json:"aibom_digest"`
 	NeedsYou        bool             `json:"needs_you"`
 	CRGOControls    []string         `json:"crgo_controls"`
+	// The draft's words, for the read-back (three-way communication).
+	Objective          string   `json:"objective"`
+	AcceptanceCriteria []string `json:"acceptance_criteria"`
+	Assumptions        []struct {
+		Statement            string `json:"statement"`
+		RequiresConfirmation bool   `json:"requires_confirmation"`
+	} `json:"assumptions"`
+}
+
+// readBack is the package's read-back: what it heard, its plan and the choices to confirm.
+func (pkg apiPackage) readBack() ReadBack {
+	r := ReadBack{Heard: strings.TrimSpace(pkg.Objective)}
+	for _, c := range pkg.AcceptanceCriteria {
+		if c = strings.TrimSpace(c); c != "" {
+			r.Plan = append(r.Plan, c)
+		}
+	}
+	for _, a := range pkg.Assumptions {
+		if t := strings.TrimSpace(a.Statement); a.RequiresConfirmation && t != "" {
+			r.Confirm = append(r.Confirm, t)
+		}
+	}
+	return r
 }
 
 type apiUsageResponse struct {

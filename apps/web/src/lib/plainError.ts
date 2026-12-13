@@ -1,3 +1,8 @@
+import type { components } from "../api/schema.js";
+
+/** How a run ended, as the runner recorded it. */
+export type FailureKind = components["schemas"]["ControlRod.Records.FailureKind"];
+
 /**
  * A runner's error, said in plain words for the person, with what to do about it. The runner's own
  * text stays available behind a toggle; this is only the first sentence a person reads.
@@ -55,6 +60,9 @@ const RULES: { test: RegExp; plain: PlainError }[] = [
   },
 ];
 
+/** Said when nothing tells what stopped it: the cause is unknown, so no cause is guessed. */
+export const UNRECOGNISED: PlainError = { what: "It stopped with an error Control Rod doesn't recognise yet. The agent's own words are under Details." };
+
 /** The plain sentence for a runner error; undefined when there is no error text at all. */
 export function plainError(raw: string | undefined): PlainError | undefined {
   const text = raw?.trim();
@@ -62,7 +70,30 @@ export function plainError(raw: string | undefined): PlainError | undefined {
   for (const r of RULES) if (r.test.test(text)) return r.plain;
   // A short sentence with no paths, codes or machine words is already plain: say it as it is.
   if (text.length <= 140 && !/[/\\{}<>=]|policy:|error:|exit (code|status)|errno|panic|stack|0x/i.test(text)) return { what: text };
-  return { what: "Something went wrong while it ran." };
+  return UNRECOGNISED;
+}
+
+/**
+ * What ended a run, by the kind the runner recorded (FailureKind in spec/work.tsp), for when its error
+ * text says nothing a person can use. Every kind has its sentence: the type makes a new kind fail to build.
+ */
+export const FAILURE_KIND_WORDS: Record<FailureKind, PlainError> = {
+  timeout: { what: "It ran past its time limit and was stopped." },
+  shutdown: { what: "Control Rod was shutting down, so the run ended early." },
+  lost: { what: "Control Rod gave this run to another runner, so this one ended." },
+  "out-of-contact": { what: "The runner lost contact with Control Rod for too long, so it stopped the run." },
+  stopped: { what: "Someone stopped this run." },
+  breaker: { what: "The run was going round in circles, so Control Rod stopped it." },
+  "unfinished-turn": { what: "The agent said it was done but did not exit, so Control Rod ended it." },
+  exited: { what: "The agent's program quit before it finished." },
+};
+
+/** A run's stop in plain words: a recognised error first, then what kind of stop it was, then the honest fallback. */
+export function plainStop(raw: string | undefined, kind: FailureKind | undefined): PlainError | undefined {
+  const fromText = plainError(raw);
+  if (fromText && fromText !== UNRECOGNISED) return fromText;
+  if (kind && FAILURE_KIND_WORDS[kind]) return FAILURE_KIND_WORDS[kind];
+  return fromText;
 }
 
 /**
@@ -89,8 +120,12 @@ const KIND_TAG: Record<string, string> = {
 export function plainItem(item: { kind?: string; detail?: string | undefined; risk: { label: string } }): { label: string; detail: string; raw?: string | undefined } {
   const failed = /^Run failed: ([\s\S]*)$/.exec(item.detail ?? "");
   if (failed) {
-    const plain = plainError(failed[1]);
-    return { label: "Did not finish", detail: plain ? `${plain.what}${plain.fix ? ` ${plain.fix}` : ""}` : "A run did not finish.", raw: failed[1] };
+    // The server's note that other cards stopped for the same reason stays in the plain words.
+    const same = / The same reason stopped [\s\S]*$/.exec(failed[1]!);
+    const raw = same ? failed[1]!.slice(0, same.index).replace(/\.$/, "") : failed[1]!;
+    const plain = plainError(raw);
+    const said = plain ? `${plain.what}${plain.fix ? ` ${plain.fix}` : ""}` : "A run did not finish.";
+    return { label: "Did not finish", detail: same ? `${said}${same[0]}` : said, raw };
   }
   const tag = item.kind === "lost" && item.risk.label === "Outcome unknown" ? "Not sure the run stopped" : item.kind !== undefined ? KIND_TAG[item.kind] : undefined;
   const label = tag === undefined ? item.risk.label : /^High consequence/.test(item.risk.label) ? `High risk: ${tag.toLowerCase()}` : tag;

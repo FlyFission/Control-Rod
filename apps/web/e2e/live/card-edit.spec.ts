@@ -42,8 +42,8 @@ test.describe("@functional fixing the words on a card", () => {
     await expect(dlg).toBeHidden();
 
     // A project made by a press, with passkeys off, follows the factory Light default (#390, 4d60b4df), so cards cross Ready on their
-    // own. This test is about a draft that waits to be edited and released, so the person turns "Stop for me" on above Ready first.
-    const stopForMe = column(page, "Ready").getByRole("checkbox", { name: "Stop for me" });
+    // own. This test is about a draft that waits to be edited and released, so the person turns "Three-way" on above Ready first.
+    const stopForMe = column(page, "Ready").getByRole("checkbox", { name: "Three-way" });
     await stopForMe.click();
     await expect(stopForMe).toBeChecked();
     await expect(stopForMe).toBeEnabled();
@@ -98,7 +98,7 @@ test.describe("@functional fixing the words on a card", () => {
 
     // B: release it so an agent has the work, then edit and run again.
     await card(page, survey.id).locator(".bd-title").click();
-    await drawer(page).getByRole("button", { name: "Release", exact: true }).click();
+    await drawer(page).getByRole("button", { name: "Yes, start it", exact: true }).click();
     await expect.poll(async () => (await decisionsOf(page, stack, survey.id)).map((x) => x.kind), { timeout: 30000 }).toEqual(["release"]);
     await expect(drawer(page).getByRole("button", { name: "Edit and run again" })).toBeVisible({ timeout: 30000 });
     await shot(page, "5-edit-and-run-again-offered");

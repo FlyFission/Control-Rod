@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { liveFallback } from "../lib/live.js";
+import { usageInterval } from "../lib/live.js";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
@@ -369,7 +369,7 @@ export function UsageLimits() {
   const [sortMode, setSortMode] = useState<SortMode>("lowest");
   const [pauseErrors, setPauseErrors] = useState<Record<string, string>>({});
 
-  const q = useQuery({ queryKey: ["usage-limits"], queryFn: api.usageLimits, refetchInterval: () => liveFallback(60_000), refetchIntervalInBackground: false });
+  const q = useQuery({ queryKey: ["usage-limits"], queryFn: api.usageLimits, refetchInterval: usageInterval(60_000), refetchIntervalInBackground: false });
   // Shared with the agents roster. Fetched only while a built-in harness has no reading, to say whether it was found and signed in.
   const needsProbe =
     q.isSuccess &&

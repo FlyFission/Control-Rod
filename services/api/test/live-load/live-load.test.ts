@@ -201,7 +201,7 @@ describe.skipIf(!wanted)("live load: polling and stream cost of the board", () =
     const { api } = (await web("api/client.ts")) as WebModule;
     // The stream's frames are handled by the app's own createLiveFrames (lib/live.ts), and every view's
     // timer by its own liveFallback, which reads the same stream state the app does.
-    const { createLiveFrames, liveFallback, startReconciliation, markStreamLiveForDriver } = (await web("lib/live.ts")) as WebModule;
+    const { createLiveFrames, liveFallback, usageInterval, startReconciliation, markStreamLiveForDriver } = (await web("lib/live.ts")) as WebModule;
     const { planStep } = (await web("lib/planStep.ts")) as WebModule;
     const { FALLBACK_POLL_MS } = (await web("components/run-tail.ts")) as WebModule;
     // PlanStepLine.tsx is JSX; its interval is read from the source rather than imported.
@@ -242,7 +242,7 @@ describe.skipIf(!wanted)("live load: polling and stream cost of the board", () =
       mount("shell.scramBanner", ["scrams", false], () => api.scrams(false), { refetchInterval: scramPoll }); // Scram.tsx:278 via ScramBanner, Shell.tsx:889
       // ControlRoomToggle.tsx reads the Shell's Inbox and SCRAM reads, so only these two are its own.
       mount("shell.crRuns", ["active-runs"], api.activeRuns, { refetchInterval: () => liveFallback(30_000) }); // ControlRoomToggle.tsx:28
-      mount("shell.crLimits", ["usage-limits"], api.usageLimits, { refetchInterval: () => liveFallback(60_000) }); // ControlRoomToggle.tsx:36
+      mount("shell.crLimits", ["usage-limits"], api.usageLimits, { refetchInterval: usageInterval(60_000) }); // ControlRoomToggle.tsx:36
       mount("shell.agentUpdates", ["runtimes"], api.runtimes, { refetchOnMount: "always", refetchInterval: (q) => ((q.state.data as { agent_update_request?: { state?: string } } | undefined)?.agent_update_request ? liveFallback(2000) : false) }); // AgentUpdates.tsx:98
       mount("shell.inbox", ["inbox", user, "badge"], () => api.inbox()); // Shell.tsx:336
       mount("shell.projects", ["workspace-projects", user], api.workspaceProjects); // Shell.tsx:338
@@ -252,9 +252,9 @@ describe.skipIf(!wanted)("live load: polling and stream cost of the board", () =
       mount("board.admin", ["admin"], api.admin); // useBoardData.ts:125
       mount("board.captures", ["captures"], api.captures); // useBoardData.ts:126
       mount("board.runtimes", ["runtimes"], api.runtimes); // BoardView.tsx:543
-      mount("board.agentNow.usage", ["usage-limits"], api.usageLimits, { refetchInterval: () => liveFallback(60_000) }); // agentNow.ts:57 via BoardView.tsx:547
+      mount("board.agentNow.usage", ["usage-limits"], api.usageLimits, { refetchInterval: usageInterval(60_000) }); // agentNow.ts:57 via BoardView.tsx:547
       mount("board.agentNow.runtimes", ["runtimes"], api.runtimes, { refetchInterval: () => liveFallback(5_000) }); // agentNow.ts:58 via BoardView.tsx:547
-      mount("prompt.agentNow.usage", ["usage-limits"], api.usageLimits, { refetchInterval: () => liveFallback(60_000) }); // agentNow.ts:57 via PromptBar.tsx:145
+      mount("prompt.agentNow.usage", ["usage-limits"], api.usageLimits, { refetchInterval: usageInterval(60_000) }); // agentNow.ts:57 via PromptBar.tsx:145
       mount("prompt.agentNow.runtimes", ["runtimes"], api.runtimes, { refetchInterval: () => liveFallback(5_000) }); // agentNow.ts:58 via PromptBar.tsx:145
       mount("prompt.localRepos", ["local-repos"], () => api.localRepos()); // PromptBar.tsx:104 (github-repos at :107 left out: it calls GitHub)
       mount("daemonNotice.runtimes", ["runtimes"], api.runtimes, { refetchInterval: () => liveFallback(5_000) }); // daemon.ts:63 via BoardView.tsx:927

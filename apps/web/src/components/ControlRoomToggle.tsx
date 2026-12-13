@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client.js";
-import { liveFallback } from "../lib/live.js";
+import { liveFallback, usageInterval } from "../lib/live.js";
 import { useSeatAcks } from "../lib/seatAck.js";
 import { chipLabel, chipWords, countSeats, deriveSeats } from "../lib/seats.js";
 
@@ -35,7 +35,7 @@ export function ControlRoomToggle({ active, keysOn, onToggle, waiting: waitingOn
   const limits = useQuery({
     queryKey: ["usage-limits"],
     queryFn: api.usageLimits,
-    refetchInterval: () => liveFallback(60_000),
+    refetchInterval: usageInterval(60_000),
     refetchIntervalInBackground: false,
   });
   const { isAcked } = useSeatAcks();

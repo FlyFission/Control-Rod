@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { daemonSeenAt, liveFallback, resetLiveStatus, scopedInvalidationKeys, useLiveEvents, useLiveStatus } from "./live.js";
+import { daemonSeenAt, liveFallback, markStreamLiveForDriver, resetLiveStatus, scopedInvalidationKeys, untilNextReset, usageInterval, useLiveEvents, useLiveStatus } from "./live.js";
 import { installTabs, settleTabs } from "../test/tabs.js";
 
 /** A stand-in event stream the test can push messages through. */
@@ -425,3 +425,26 @@ describe("live events", () => {
   });
 });
 
+
+describe("usage limits between frames", () => {
+  it("reads usage limits again just after the soonest reset they name", () => {
+    const now = Date.parse("2026-12-01T10:00:00Z");
+    const data = { providers: [{ windows: [{ resets_at: "2026-12-01T12:00:00Z" }, { resets_at: "2026-12-01T09:00:00Z" }] }], used_up: [{ agent: "claude", until: "2026-12-01T10:30:00Z" }] };
+    expect(untilNextReset(data, now)).toBe(30 * 60_000 + 1000);
+    expect(untilNextReset({ providers: [] }, now)).toBe(false);
+  });
+
+  it("polls on the fallback timer while the stream is not live, and only at the next reset while it is", () => {
+    resetLiveStatus();
+    const interval = usageInterval(60_000);
+    const later = new Date(Date.now() + 3_600_000).toISOString();
+    const q = { state: { data: { paused_providers: [{ resets_at: later }] } } };
+    expect(interval(q)).toBe(60_000);
+    markStreamLiveForDriver();
+    const ms = interval(q);
+    expect(typeof ms).toBe("number");
+    expect(ms as number).toBeGreaterThan(3_590_000);
+    expect(interval({ state: { data: { providers: [] } } })).toBe(false);
+    resetLiveStatus();
+  });
+});

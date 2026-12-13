@@ -109,7 +109,7 @@ test.describe("@break double actions", () => {
     try {
       const asked = owner.ceremonies.length;
       await card(page, survey).locator(".bd-title").click();
-      await drawer(page).getByRole("button", { name: "Release", exact: true }).dblclick();
+      await drawer(page).getByRole("button", { name: "Yes, start it", exact: true }).dblclick();
       await expect.poll(async () => (await decisionsOf(page, stack, survey)).length, { timeout: 15000 }).toBeGreaterThan(0);
       await page.waitForTimeout(2000);
       expect((await decisionsOf(page, stack, survey)).map((d) => d.kind)).toEqual(["release"]);
@@ -127,14 +127,14 @@ test.describe("@break two tabs", () => {
     const stale = await context.newPage();
     await stale.goto(stack.url + "/");
     await card(stale, survey).locator(".bd-title").click();
-    await expect(drawer(stale).getByRole("button", { name: "Release", exact: true })).toBeVisible();
+    await expect(drawer(stale).getByRole("button", { name: "Yes, start it", exact: true })).toBeVisible();
 
     await releaseFromBoard(page, stack, survey);
     await expect.poll(async () => (await decisionsOf(page, stack, survey)).length).toBe(1);
 
     // The stale tab still shows the draft's Release button (or has updated live). Pressing it must not
     // record a second release, and must say why.
-    const btn = drawer(stale).getByRole("button", { name: "Release", exact: true });
+    const btn = drawer(stale).getByRole("button", { name: "Yes, start it", exact: true });
     if (await btn.isVisible()) {
       await btn.click();
       await stale.waitForTimeout(2000);

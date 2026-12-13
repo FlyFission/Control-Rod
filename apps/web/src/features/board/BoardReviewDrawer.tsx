@@ -37,6 +37,7 @@ import { TestsLine } from "../../components/TestsLine.js";
 import { WhereThisStands } from "./WhereThisStands.js";
 import { OutcomeBlock } from "./OutcomeBlock.js";
 import { AgentChoices } from "./AgentChoices.js";
+import { ReadBack } from "./ReadBack.js";
 import { FindingsList } from "./FindingsList.js";
 import { DecisionHelpList, InconclusiveNote, isInconclusive } from "./DecisionHelp.js";
 import { currentPre, isFinished } from "../../lib/cardOutcome.js";
@@ -91,7 +92,7 @@ export function stepKey(step: DrawerStep): string {
 const PRIMARY: readonly DecisionKind[] = ["release", "accept", "accept-with-findings"];
 
 const PRIMARY_TEXT: Partial<Record<DecisionKind, string>> = {
-  release: "Ready to hand to an agent.",
+  release: "Here is what the agent heard. Start it if this is right.",
   accept: "Ready for your sign-off.",
   "accept-with-findings": "The check found issues. Accept with a note, or send it back.",
 };
@@ -297,7 +298,7 @@ function CalmBody({ view, mode, onEdit }: { view: PackageView; mode: Engineering
         <WhereThisStands view={view} mode={mode} />
       )}
       {/* A finished card says its result once, in the outcome block above. */}
-      {!isFinished(pkg) && <NextStep key={stepKey(step)} view={view} step={step} d={d} />}
+      {!isFinished(pkg) && <NextStep key={stepKey(step)} view={view} step={step} d={d} onEdit={onEdit} />}
       <AgentChoices view={view} d={d} />
       <DrawerDetails view={view} mode={mode} d={d} onEdit={onEdit} />
       <div className="bd-calm-foot small">
@@ -311,7 +312,7 @@ function CalmBody({ view, mode, onEdit }: { view: PackageView; mode: Engineering
 }
 
 /** The sentence, the one primary step, and the quieter choices one click away. */
-function NextStep({ view, step, d }: { view: PackageView; step: DrawerStep; d: DecisionSigner }) {
+function NextStep({ view, step, d, onEdit }: { view: PackageView; step: DrawerStep; d: DecisionSigner; onEdit: () => void }) {
   const pkg = view.package;
   const qc = useQueryClient();
   const scramLock = useActionLock(pkg.project);
@@ -332,6 +333,9 @@ function NextStep({ view, step, d }: { view: PackageView; step: DrawerStep; d: D
   const disabled = d.busy || !d.current || d.scramLock.locked;
   const otherLabel = (k: DecisionKind) => (k === "return" ? "Send back with a note" : decisionLabel(k));
   const helpKinds = [...(primaryDecision ? [primaryDecision] : []), ...(more ? others : [])];
+  // Three-way communication: a draft waiting to start reads itself back for one confirming press.
+  const readBack = primaryDecision === "release";
+  const askedPlan = wordsPlan(view, d.actions.data);
 
   return (
     <section className={`bd-step bd-step-${step.tone}`} aria-labelledby="bd-step-text">
@@ -364,6 +368,8 @@ function NextStep({ view, step, d }: { view: PackageView; step: DrawerStep; d: D
 
       <InconclusiveNote view={view} />
 
+      {readBack && <ReadBack pkg={pkg} {...(askedPlan.kind === "refused" ? {} : { onFix: onEdit })} />}
+
       <div className="bd-step-actions">
         {step.action?.kind === "requeue" && (
           <button type="button" className="btn primary" disabled={requeue.isPending || scramLock.locked} title={scramLock.why} onClick={() => requeue.mutate((step.action as { runId: string }).runId)}>
@@ -378,7 +384,7 @@ function NextStep({ view, step, d }: { view: PackageView; step: DrawerStep; d: D
         )}
         {step.action?.kind === "decide" && (
           <button type="button" className="btn primary" disabled={disabled} title={d.scramLock.why} aria-describedby={`co-help-${step.action.decision}`} onClick={() => d.choose((step.action as { decision: DecisionKind }).decision)}>
-            {step.action.decision === "return" ? "Send back with a note" : decisionLabel(step.action.decision)}
+            {step.action.decision === "return" ? "Send back with a note" : step.action.decision === "release" ? "Yes, start it" : decisionLabel(step.action.decision)}
           </button>
         )}
         {!step.action && active && (

@@ -12,7 +12,7 @@ describe("Stop for me", () => {
   it("is off when cards pass on their own, and turning it on stops only that step", async () => {
     const onChange = vi.fn();
     render(<StopForMe step="release" steps={light} pending={false} onChange={onChange} />);
-    const box = screen.getByRole("checkbox", { name: "Stop for me" }) as HTMLInputElement;
+    const box = screen.getByRole("checkbox", { name: "Three-way" }) as HTMLInputElement;
     expect(box.checked).toBe(false);
     await userEvent.setup().click(box);
     expect(onChange).toHaveBeenCalledWith({ ...light, release: "click" });
@@ -29,7 +29,12 @@ describe("Stop for me", () => {
 
   it("cannot be pressed while a change is saving", () => {
     render(<StopForMe step="release" steps={light} pending onChange={() => undefined} />);
-    expect((screen.getByRole("checkbox", { name: "Stop for me" }) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "Three-way" }) as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it("names the switch before work three-way communication, and says what it does", () => {
+    render(<StopForMe step="release" steps={{ ...light, release: "click" }} pending={false} onChange={() => undefined} />);
+    expect(screen.getByRole("checkbox", { name: "Three-way" }).closest("label")?.getAttribute("title")).toMatch(/reads its plan back to you, and starts once you confirm/);
   });
 
   it("keeps the other steps as they are", () => {

@@ -17,7 +17,8 @@ import { type DataLane, LANE_ORDER, admitted, hasLaneAuthority, isLane, laneHold
 import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
 import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
-import { CHOICES_GUIDE, QUESTION_FILE, QUESTION_GUIDE, answerSection, answeredFor, openQuestions, questionIn, readAnswer, recordQuestion } from "./questions.js";
+import { noteSameCause } from "./same-cause.js";
+import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, QUESTION_FILE, QUESTION_GUIDE, answerSection, answeredFor, openQuestions, questionIn, readAnswer, recordQuestion } from "./questions.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
@@ -351,6 +352,15 @@ export async function dismissCapture(db: Db, cfg: WorkConfig, { userName: user, 
     await appendEvent(c, "capture.dismissed", id, { kind: "human", id: user }, { previous_disposition: cap.disposition ?? "pending" });
     return next;
   });
+}
+
+/** Whether a person (not the signing policy) released this revision: they confirmed the plan it carries. */
+export async function releasedByPerson(c: Tx, packageId: string, revision: number): Promise<boolean> {
+  const r = await c.query(
+    "select 1 from decisions where package_id = $1 and package_revision = $2 and kind = 'release' and body->'actor'->>'kind' = 'human' limit 1",
+    [packageId, revision],
+  );
+  return r.rows.length > 0;
 }
 
 /** Whether a capture has ever had an intake run or produced a package. */
@@ -1994,6 +2004,8 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
           inputs.push(file(`previous/${o.name}`, o.bytes));
         }
       }
+      // Three-way communication: a person released this revision by hand, so its plan is confirmed.
+      if (await releasedByPerson(c, pkg.id, pkg.revision)) extra.push(CONFIRMED_PLAN_SECTION);
       extra.push(QUESTION_GUIDE, CHOICES_GUIDE);
     }
   }
@@ -4810,7 +4822,7 @@ export async function office(db: Db, orgId: string) {
     }
   }
   const rank: Record<string, number> = { lost: 0, dispute: 0, unfinished: 0, question: 1, accept: 1, release: 2, permission: 3 };
-  return items.sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9) || a.since.localeCompare(b.since));
+  return noteSameCause(items).sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9) || a.since.localeCompare(b.since));
 }
 
 const median = (xs: number[]) => {

@@ -1,4 +1,5 @@
 import { plainItem } from "../lib/plainError.js";
+import { liveFallback } from "../lib/live.js";
 import { Link } from "@tanstack/react-router";
 import { CardLink } from "../components/CardPanel.js";
 import { useQuery } from "@tanstack/react-query";
@@ -26,8 +27,8 @@ const REFRESH_MS = 15000;
  */
 export function Today() {
   const packagesQuery = useQuery({ queryKey: ["packages"], queryFn: () => api.packages() });
-  const floorQuery = useQuery({ queryKey: ["office-figures", false], queryFn: () => api.officeFigures(false), refetchInterval: REFRESH_MS });
-  const inboxQuery = useQuery({ queryKey: ["inbox", "today"], queryFn: () => api.inbox(), refetchInterval: REFRESH_MS });
+  const floorQuery = useQuery({ queryKey: ["office-figures", false], queryFn: () => api.officeFigures(false), refetchInterval: () => liveFallback(REFRESH_MS) });
+  const inboxQuery = useQuery({ queryKey: ["inbox", "today"], queryFn: () => api.inbox(), refetchInterval: () => liveFallback(REFRESH_MS) });
   const packages = packagesQuery.data;
   const inbox = inboxQuery.data;
   const b = brief(floorQuery.data, inbox, { floor: floorQuery.isError, inbox: inboxQuery.isError });

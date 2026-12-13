@@ -1,10 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { api } from "../../api/client.js";
-import { isVisible } from "../../lib/live.js";
+import { isVisible, liveFallback } from "../../lib/live.js";
 import { planStep, planStepText } from "../../lib/planStep.js";
 
-/** How often a running card reads its run's log again for the plan. The full log view reads faster. */
+/**
+ * How often a running card reads its run's log again for the plan when the event stream is down.
+ * While it is live, the stream's run-log frames carry each new line into this shared read.
+ */
 export const PLAN_POLL_MS = 20_000;
 
 /**
@@ -16,7 +19,7 @@ export function PlanStepLine({ packageId, runId }: { packageId: string; runId: s
   const log = useQuery({
     queryKey: ["runlog", packageId, runId],
     queryFn: () => api.runLog(packageId, runId),
-    refetchInterval: () => (isVisible() ? PLAN_POLL_MS : false),
+    refetchInterval: () => (isVisible() ? liveFallback(PLAN_POLL_MS) : false),
     retry: false,
   });
   const step = useMemo(() => (log.data ? planStep(log.data.lines) : undefined), [log.data]);

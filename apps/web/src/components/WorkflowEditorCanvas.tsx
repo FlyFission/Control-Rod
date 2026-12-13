@@ -234,7 +234,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
               {defaultAgentId ? (
                 <AgentMark id={defaultAgentId} name={defaultAgentName} size={18} />
               ) : null}
-              <span>Council seat: {defaultAgentName}</span>
+              <span>Agent: {defaultAgentId ? defaultAgentName : "none ready yet"}</span>
             </span>
           ) : (
             <span className="wfe-seat-badge">{performer === "person" ? "You" : "Control Rod"}</span>
@@ -259,7 +259,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
         {...(stage.skills.length > 0 ? { role: "list", "aria-label": `${stage.label} skills` } : {})}
       >
         {stage.skills.length === 0 ? (
-          takesSkills ? <div className="wfe-stage-empty">Drop skills here from swim lanes</div> : null
+          takesSkills ? <div className="wfe-stage-empty">Drop skills here from the skill library</div> : null
         ) : (
           stage.skills.map((block, idx) => {
             const violations = validation.blockViolations[block.id] ?? [];
@@ -326,7 +326,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
                         <span>{displayNameForAgent(effectiveAgent)}</span>
                       </>
                     ) : (
-                      <span className="muted">Council seat</span>
+                      <span className="muted">Default agent (none ready yet)</span>
                     )}
                   </span>
 
@@ -346,7 +346,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
                       value={block.agent ?? ""}
                       onChange={(e) => onAssignAgentToSkill(block.id, e.target.value || null)}
                     >
-                      <option value="">Council seat ({defaultAgentName})</option>
+                      <option value="">Default agent ({defaultAgentId ? defaultAgentName : "none ready yet"})</option>
                       {AGENTS.map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.name}{a.runnable ? "" : " (not sandboxed yet)"}

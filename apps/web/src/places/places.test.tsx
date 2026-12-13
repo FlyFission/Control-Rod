@@ -375,8 +375,9 @@ describe("shell and palette", () => {
 });
 
 describe("places", () => {
-  it("filters packages by every word and by status, hiding accepted and closed work by default", () => {
+  it("filters cards by every word and by status; Agent working covers released and in-work cards", () => {
     const all = [pkg({ id: "WP-1", title: "Pump skid", status: "in-work" }), pkg({ id: "WP-2", title: "Pump house", status: "accepted" })];
+    expect(filterPackages([...all, pkg({ id: "WP-3", title: "Pump pit", status: "released" })], "pump", "in-work").map((p) => p.id)).toEqual(["WP-1", "WP-3"]);
     expect(filterPackages(all, "pump", "open").map((p) => p.id)).toEqual(["WP-1"]);
     expect(filterPackages(all, "pump", "all").map((p) => p.id)).toEqual(["WP-1", "WP-2"]);
     expect(filterPackages(all, "house", "accepted").map((p) => p.id)).toEqual(["WP-2"]);

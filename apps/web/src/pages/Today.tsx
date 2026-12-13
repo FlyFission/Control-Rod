@@ -99,7 +99,11 @@ export function Today() {
             Needs you{b.needs ? <span className="mono today-count"> {b.needs}</span> : null}
           </h2>
           {inboxQuery.isLoading && <p className="muted">Loading</p>}
-          {inbox !== undefined && !inboxQuery.isError && items.length === 0 && (
+          {/* The headline already says "Nothing needs you.", so the list under it does not say it again. */}
+          {inbox !== undefined && !inboxQuery.isError && items.length === 0 && b.calm && (
+            <p className="muted small today-needs-empty">Decisions and held work arrive here as they need you. The agents carry on.</p>
+          )}
+          {inbox !== undefined && !inboxQuery.isError && items.length === 0 && !b.calm && (
             <div className="calm" role="status">
               <span className="calm-tick" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="22" height="22" focusable="false"><path d="M5 12.5 10 17.5 19 7" /></svg>

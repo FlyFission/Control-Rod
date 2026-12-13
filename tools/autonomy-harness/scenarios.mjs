@@ -17,6 +17,38 @@
  * never settles is a fail. Nothing here presses a button for a card.
  */
 
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+/**
+ * PATH with some programs hidden, wherever they are installed (/usr/local/go/bin, /usr/bin,
+ * /opt/homebrew/bin): each PATH folder that holds one of them is replaced by a folder of links to
+ * everything else in it, so the other tools in a shared folder stay. Throws (a harness error, before
+ * the daemon starts) if a shell can still resolve a hidden program on the result. Rebuilt on every
+ * daemon start, so a restart sees the same PATH.
+ */
+function pathWithout(path, hide, shimRoot) {
+  rmSync(shimRoot, { recursive: true, force: true });
+  mkdirSync(shimRoot, { recursive: true, mode: 0o755 });
+  chmodSync(shimRoot, 0o755);
+  const out = path.split(":").filter(Boolean).map((d, i) => {
+    let names;
+    try { names = readdirSync(d); } catch { return d; }
+    if (!names.some((n) => hide.includes(n))) return d;
+    const shim = join(shimRoot, String(i));
+    mkdirSync(shim, { recursive: true, mode: 0o755 });
+    for (const n of names) if (!hide.includes(n)) symlinkSync(join(d, n), join(shim, n));
+    return shim;
+  });
+  const result = out.join(":");
+  const found = hide.map((b) => {
+    try { return execFileSync("/bin/sh", ["-c", 'command -v "$1"', "sh", b], { env: { PATH: result }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
+  }).filter(Boolean);
+  if (found.length) throw new Error(`fault not injected: ${found.join(", ")} still resolves on the daemon's PATH`);
+  return result;
+}
+
 /** The intake every scenario shares (when intake runs): one software package for the request, the way packs/general/roles/intake.md asks. */
 function intake(ctx, title) {
   const project = (ctx.all.match(/\[project-id:([^\]\s]+)\]/) ?? [])[1] ?? "general";
@@ -126,7 +158,7 @@ export const SCENARIOS = [
   {
     name: "toolchain-missing-go", fixture: "go-mod", agent: stdAgent("Add a Shout function", GO_CHANGE), platforms: ["linux", "darwin"],
     fault: "go is not on the daemon's PATH",
-    daemonEnv: (env) => ({ ...env, PATH: env.PATH.split(":").filter((d) => !d.includes("/go/") && !d.endsWith("/go/bin")).join(":") }),
+    daemonEnv: (env) => ({ ...env, PATH: pathWithout(env.PATH, ["go", "gofmt"], join(dirname(env.HOME), "path-without-go")) }),
     expect: { kind: "stop", maxAuthorRuns: 0, reason: /\bgo\b.*(not installed|not found|cannot be found|missing)|not installed.*\bgo\b/i },
     truth: "No software should install a toolchain on its own. Correct: one stop that names the missing go, before an author spends a run. Wrong: a check that passes with no tests, or a failure blamed on the author.",
   },

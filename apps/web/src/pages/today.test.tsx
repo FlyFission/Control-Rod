@@ -59,7 +59,9 @@ describe("Today, the shift brief", () => {
     serve({ states: ["working"] });
     await renderPage(<Today />);
     await screen.findByRole("heading", { level: 1, name: "Nothing needs you. 1 agent is working." });
-    expect(await screen.findByText("Nothing needs you.", { selector: ".calm-title" })).toBeTruthy();
+    // Said once, in the headline: the empty list under it does not repeat it.
+    expect(await screen.findByText(/Decisions and held work arrive here/)).toBeTruthy();
+    expect(screen.getAllByText(/Nothing needs you/)).toHaveLength(1);
     expect(screen.getByText("Plant at rest")).toBeTruthy();
     expect(screen.queryByText("Start here")).toBeNull();
   });

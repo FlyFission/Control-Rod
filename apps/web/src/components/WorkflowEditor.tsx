@@ -143,6 +143,12 @@ export function WorkflowEditor({
   const [historyPast, setHistoryPast] = useState<WorkflowSpecV1[]>([]);
   const [historyFuture, setHistoryFuture] = useState<WorkflowSpecV1[]>([]);
   const [view, setView] = useState<EditorView>("editor");
+  // More options is the person's to open and close. Leaving the flow editor opens it, since the view
+  // switch lives inside; nothing here ever closes it under the person.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  useEffect(() => {
+    if (view !== "editor") setAdvancedOpen(true);
+  }, [view]);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [selectedPfdStepId, setSelectedPfdStepId] = useState<string | null>(null);
   const [portModalOpen, setPortModalOpen] = useState(false);
@@ -539,28 +545,6 @@ export function WorkflowEditor({
           </div>
 
           <div className="wfe-control">
-            <span className="wfe-control-label">Context depth</span>
-            <div className="seg" role="group" aria-label="Context depth">
-              <button
-                type="button"
-                className={spec.contextDepth === "light" ? "active" : ""}
-                aria-pressed={spec.contextDepth === "light"}
-                onClick={() => handleContextDepth("light")}
-              >
-                Light
-              </button>
-              <button
-                type="button"
-                className={spec.contextDepth === "nuclear" ? "active" : ""}
-                aria-pressed={spec.contextDepth === "nuclear"}
-                onClick={() => handleContextDepth("nuclear")}
-              >
-                Nuclear
-              </button>
-            </div>
-          </div>
-
-          <div className="wfe-control">
             <label htmlFor="wfe-checkin-select" className="wfe-control-label">
               Check-ins
             </label>
@@ -605,6 +589,46 @@ export function WorkflowEditor({
 
           <button
             type="button"
+            className="wfe-btn wfe-btn-primary"
+            disabled={!validation.valid || saving}
+            onClick={() => void handleSave()}
+          >
+            {saving ? "Saving..." : "Save as my workflow"}
+          </button>
+        </div>
+      </div>
+
+      {/* What blocks or weakens a save stays in view, never folded away with the tuning. */}
+      <AnnunciatorStrip spec={spec} councilFlow={councilFlow} validation={validation} />
+
+      {/* Everything past the preset and the check-ins is for tuning: closed until asked for. */}
+      <details className="wfe-advanced" open={advancedOpen} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}>
+        <summary>More options: context depth, other views, importing skills</summary>
+        <div className="wfe-advanced-body">
+          <div className="wfe-control">
+            <span className="wfe-control-label">Context depth</span>
+            <div className="seg" role="group" aria-label="Context depth">
+              <button
+                type="button"
+                className={spec.contextDepth === "light" ? "active" : ""}
+                aria-pressed={spec.contextDepth === "light"}
+                onClick={() => handleContextDepth("light")}
+              >
+                Light
+              </button>
+              <button
+                type="button"
+                className={spec.contextDepth === "nuclear" ? "active" : ""}
+                aria-pressed={spec.contextDepth === "nuclear"}
+                onClick={() => handleContextDepth("nuclear")}
+              >
+                Nuclear
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
             className="wfe-btn"
             onClick={() => setPortModalOpen(true)}
           >
@@ -638,18 +662,8 @@ export function WorkflowEditor({
             </button>
           </div>
 
-          <button
-            type="button"
-            className="wfe-btn wfe-btn-primary"
-            disabled={!validation.valid || saving}
-            onClick={() => void handleSave()}
-          >
-            {saving ? "Saving..." : "Save as my workflow"}
-          </button>
         </div>
-      </div>
-
-      <AnnunciatorStrip spec={spec} councilFlow={councilFlow} validation={validation} />
+      </details>
 
       {(() => {
         const unsaved = baseline !== null && JSON.stringify(spec) !== baseline;
@@ -741,6 +755,10 @@ export function WorkflowEditor({
             }
           />
 
+          <details className="wfe-library">
+            <summary>
+              Skill library <span className="muted small">{spec.lanes.length} packs to add steps from</span>
+            </summary>
           <WorkflowSwimLanes
             spec={spec}
             checkingLaneId={checkingLaneId}
@@ -774,6 +792,7 @@ export function WorkflowEditor({
               setLaneStatus("Imported custom pack from JSON.");
             }}
           />
+          </details>
         </div>
       )}
 

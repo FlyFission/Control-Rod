@@ -83,7 +83,7 @@ export function CouncilStrip({ flow }: { flow: CouncilFlow }) {
       {c.author && <SeatChip seat={c.author} role="Plans and writes" />}
       {c.checker && <SeatChip seat={c.checker} role="Checks blind" />}
       {stand.map((s) => (
-        <SeatChip key={s.id} seat={s} role={s.ready ? "Stands in as author" : "Seated, not ready yet"} />
+        <SeatChip key={s.id} seat={s} role={s.ready ? "Stands in as author" : "Not ready yet"} />
       ))}
       {c.benched.map((s) => (
         <SeatChip key={s.id} seat={{ ...s, ready: false }} role="Benched" />

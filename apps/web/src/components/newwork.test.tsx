@@ -6,7 +6,7 @@ import { server } from "../test/server.js";
 import { pkg } from "../test/fixtures.js";
 import { renderPage } from "../test/render.js";
 import type { NewCapture, Session, WorkspaceProject } from "../api/types.js";
-import { CAPTURE_LIMIT } from "./CaptureBox.js";
+import { CAPTURE_LIMIT } from "../lib/attachments.js";
 import { Shell } from "./Shell.js";
 import { NewWorkModal } from "./NewWorkModal.js";
 import { MODE_COPY, PRO_LANE_SKILLS, saveMode } from "../lib/mode.js";

@@ -3,8 +3,23 @@ import type { Artifact } from "../../api/types.js";
 import { api } from "../../api/client.js";
 import { Preview } from "../../components/OutputPreview.js";
 import { isDiffName } from "../../lib/diff.js";
-import { baseName, shortDigest } from "../../lib/format.js";
+import { baseName } from "../../lib/format.js";
 import { usePanelScreen, type PanelScreen } from "../../components/PanelScreen.js";
+
+/**
+ * A file's name, with its fingerprint (the digest a decision binds) one press away rather than on
+ * every chip. A closed disclosure, so it never depends on hovering.
+ */
+export function FileFingerprint({ artifact, label }: { artifact: Artifact; label: string }) {
+  return (
+    <details className="file-fingerprint">
+      <summary className="mono">{label}</summary>
+      <span className="small muted">
+        Fingerprint <span className="mono wrap">{artifact.digest.algorithm}:{artifact.digest.value}</span>
+      </span>
+    </details>
+  );
+}
 
 /** An output at the side panel's full size: the file is the title, its own viewer the body. */
 export function fileScreen(packageId: string, artifact: Artifact): PanelScreen {
@@ -24,11 +39,7 @@ export function fileScreen(packageId: string, artifact: Artifact): PanelScreen {
         </a>
       </>
     ),
-    meta: (
-      <span className="mono">
-        {artifact.path} · {shortDigest(artifact.digest)}
-      </span>
-    ),
+    meta: <FileFingerprint artifact={artifact} label={artifact.path} />,
     body: <Preview href={`${href}?d=${artifact.digest.value}`} name={name} />,
   };
 }
@@ -65,7 +76,6 @@ export function DrawerOutputs({ packageId, outputs, loading }: { packageId: stri
                 onClick={() => setChosen(o.path)}
               >
                 <span className="mono bd-output-name">{o.path}</span>
-                <span className="mono muted bd-output-digest">{shortDigest(o.digest)}</span>
               </button>
             </li>
           );
@@ -74,7 +84,7 @@ export function DrawerOutputs({ packageId, outputs, loading }: { packageId: stri
       {current && href && (
         <div className="bd-output-view" key={current.path}>
           <div className="bd-output-bar">
-            <span className="mono small">{baseName(current.path)}</span>
+            <FileFingerprint artifact={current} label={baseName(current.path)} />
             <span className="bd-output-links">
               {openScreen && (
                 <button type="button" className="btn ghost small" onClick={() => openScreen(fileScreen(packageId, current))}>

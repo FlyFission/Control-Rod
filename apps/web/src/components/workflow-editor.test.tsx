@@ -341,3 +341,18 @@ describe("WorkflowEditor", () => {
     inspectSpy.mockRestore();
   });
 });
+
+describe("Available agents", () => {
+  it("says each agent's state in Setup's words, never Seated for one that is not installed, and keeps tuning closed", () => {
+    render(
+      <WorkflowEditor rows={rows} initialCheckIn="start-and-merge" initialSpec={buildPresetSpec("superpowers", "light", "start-and-merge")} onSaveSpec={vi.fn()} />,
+    );
+    const tray = screen.getByRole("region", { name: "Available agents" });
+    expect(within(tray).queryByText("Seated")).toBeNull();
+    const codexChip = within(tray).getByRole("button", { name: /Codex/ });
+    expect(codexChip.textContent).toContain("Ready");
+    const grok = within(tray).getByRole("button", { name: /Grok/ });
+    expect(grok.textContent).toContain("Not installed");
+    expect(screen.getByText(/^More options/).closest("details")!.open).toBe(false);
+  });
+});

@@ -1,5 +1,5 @@
 import { useState, type DragEvent, type FormEvent } from "react";
-import { AGENTS, type AgentRow } from "../lib/agents.js";
+import { AGENTS, AGENT_STATE_WORD, type AgentRow } from "../lib/agents.js";
 import { displayNameForAgent } from "../lib/workflowSpec.js";
 import { AgentMark } from "./AgentMark.js";
 
@@ -46,7 +46,7 @@ export function AgentTray({
         <div>
           <h2 className="wfe-tray-title">Available agents</h2>
           <p className="wfe-tray-hint">
-            Drag an agent onto any skill block, or select one here and click a skill to assign it.
+            Drag an agent onto a step, or select one and click a step. Install or sign in to agents in Setup.
           </p>
         </div>
         <div className="wfe-tray-actions">
@@ -121,9 +121,8 @@ export function AgentTray({
                   {!agent.runnable ? (
                     <span className="wfe-pill wfe-pill-coming">Not sandboxed yet</span>
                   ) : (
-                    <span className={`wfe-lamp ${ready ? "ready" : "waiting"}`}>
-                      {ready ? "Ready" : "Seated"}
-                    </span>
+                    // The row Setup reads, in Setup's words: never "Seated" for an agent that is not installed.
+                    <span className={`wfe-lamp ${ready ? "ready" : "waiting"}`}>{AGENT_STATE_WORD[row?.state ?? "not-checked"]}</span>
                   )}
                 </span>
               </button>

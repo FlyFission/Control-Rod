@@ -833,6 +833,42 @@ select {
   margin: 0;
   padding: 0;
 }
+.packages-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.packages-head .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.packages-list,
+.packages-place .captures-panel {
+  max-width: 920px;
+}
+.captures-panel > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  cursor: pointer;
+}
+.captures-panel > summary h2 {
+  margin: 0;
+}
+.captures-panel > summary::-webkit-details-marker {
+  display: none;
+}
+/* The flex summary drops the native marker; this puts the open/closed cue back. */
+.captures-panel > summary::before {
+  content: "▸";
+  color: var(--muted);
+  width: 1em;
+  flex-shrink: 0;
+}
+.captures-panel[open] > summary::before {
+  content: "▾";
+}
 .package-row {
   display: flex;
   flex-direction: column;
@@ -974,16 +1010,53 @@ select {
   color: var(--muted);
 }
 
+/* A file's name, its fingerprint one press away (DrawerOutputs, the side panel's file view). */
+.file-fingerprint {
+  min-width: 0;
+  font-size: var(--fs-small);
+}
+.file-fingerprint > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.file-fingerprint[open] > span {
+  display: block;
+  margin-top: 4px;
+}
+
 /* Case view */
 .case {
   max-width: 920px;
   padding-bottom: 64px;
 }
 .case-head h1 {
-  margin: 2px 0 8px;
+  margin: 6px 0 6px;
 }
 .case-head .btn {
-  margin-top: 6px;
+  margin-top: 10px;
+}
+.case-back {
+  color: var(--muted);
+}
+.case-status {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.case-about summary {
+  cursor: pointer;
+}
+.case-about-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 8px 0 0;
+}
+.case-about-list dt {
+  color: var(--muted);
+}
+.case-about-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .case-steps {
   list-style: none;
@@ -3382,4 +3455,25 @@ select {
 }
 :root[data-window-controls] body:not(:has(.shell)):has(dialog[open])::before {
   display: none;
+}
+.case-facts {
+  margin: 8px 0;
+}
+.case-facts > summary {
+  cursor: pointer;
+}
+
+/* Records: the auditor's layers, closed until asked for. */
+.records-more {
+  margin: 0 0 14px;
+}
+.records-more > summary {
+  cursor: pointer;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+}
+.records-more[open] > summary {
+  margin-bottom: 10px;
 }

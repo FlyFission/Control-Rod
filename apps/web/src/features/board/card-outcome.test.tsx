@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import { server } from "../../test/server.js";
 import { renderPage } from "../../test/render.js";
-import type { PackageView } from "../../api/types.js";
+import type { PackageView, WorkspaceProject } from "../../api/types.js";
+import { WorkspaceProjectUser, deleteProject, hydrateServerProjects } from "../../lib/projects.js";
 import { acceptedView, inconclusiveView } from "../../test/cardOutcomeFixture.js";
 import { BoardReviewDrawer } from "./BoardReviewDrawer.js";
 import { cardFactsOf } from "./cardFacts.js";
@@ -108,6 +109,26 @@ describe("a check another agent took over", () => {
     serve({ ...inconclusiveView(), checker_switch: { from: "codex", to: "agy", reason: "usage-limit", until: "2026-12-10T13:43:00Z" } });
     await open();
     expect((await screen.findByRole("note")).textContent).toBe("Codex's usage limit was used up, so Antigravity checked this instead.");
+  });
+});
+
+describe("the drawer after a practice card is accepted", () => {
+  it("ends the practice run with one next step, to Setup, and keeps the report as a secondary button", async () => {
+    const v = acceptedView();
+    serve(v);
+    const practice = { id: v.package.project, name: "Practice", mode: "software", status: "active", repo: "", lane: "public", practice: true, createdAt: "2026-11-28T09:00:00Z" } as unknown as WorkspaceProject;
+    hydrateServerProjects("ben", [practice]);
+    await renderPage(
+      <WorkspaceProjectUser.Provider value="ben">
+        <BoardReviewDrawer packageId="EE7C39E3-UX-REVIEW" mode="software" onClose={() => {}} />
+      </WorkspaceProjectUser.Provider>,
+    );
+    const next = await screen.findByRole("group", { name: "Next step" });
+    expect(within(next).getByText(/Next: your own code/)).toBeTruthy();
+    expect(within(next).getByRole("link", { name: "Open Setup" }).getAttribute("href")).toBe("/setup");
+    const out = screen.getByRole("region", { name: "Outcome" });
+    expect(within(out).getByRole("button", { name: /^Open the report/ }).className).not.toContain("primary");
+    deleteProject("ben", v.package.project);
   });
 });
 

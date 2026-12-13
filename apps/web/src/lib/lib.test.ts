@@ -70,6 +70,13 @@ describe("attachments", () => {
     });
   });
 
+  it("reads the stored form too, where each fence became an [attachment: name] line", () => {
+    expect(splitAttachments("Add a section.\n\n[attachment: README.md]\n[attachment: hello.py]")).toEqual({
+      text: "Add a section.",
+      files: ["README.md", "hello.py"],
+    });
+  });
+
   it("allows a file with no typed text", () => {
     expect(composeCapture("  ", [{ name: "a.geojson", base64: "e30=" }])).toBe(
       '```attachment name="a.geojson" encoding="base64"\ne30=\n```',

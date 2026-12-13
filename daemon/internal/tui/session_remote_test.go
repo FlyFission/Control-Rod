@@ -190,3 +190,18 @@ func TestSplitTextKeepsCharactersWhole(t *testing.T) {
 		t.Fatalf("%d parts", len(parts))
 	}
 }
+
+// A character cut across two reads of a paste arrives whole.
+func TestSocketWriterKeepsCharactersAcrossWrites(t *testing.T) {
+	whole, rest := completeRunes([]byte("ab\xe2\x9c"))
+	if string(whole) != "ab" || string(rest) != "\xe2\x9c" {
+		t.Fatalf("%q %q", whole, rest)
+	}
+	whole, rest = completeRunes(append(rest, []byte("\x93c")...))
+	if string(whole) != "✓c" || rest != nil {
+		t.Fatalf("%q %q", whole, rest)
+	}
+	if whole, rest := completeRunes([]byte("plain")); string(whole) != "plain" || rest != nil {
+		t.Fatal("plain text passes")
+	}
+}

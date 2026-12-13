@@ -27,7 +27,11 @@ export interface TerminalSocketEvents {
 }
 
 export interface TerminalSocket {
-  /** Sends what the person typed (sent as soon as the connection is open, in order). */
+  /**
+   * Sends what the person typed (sent as soon as the connection is open, in order). The screen's own
+   * answers to the program (a cursor report, focus in or out) go as answers, which never take the
+   * typing from another view.
+   */
   type(data: string): void;
   /** Tells the shell the screen's size (only the latest size is kept while connecting). */
   resize(cols: number, rows: number): void;
@@ -41,6 +45,15 @@ export const TYPE_MAX = 256 * 1024;
 export const TOO_LARGE = "That paste is too large for the terminal. Paste it in parts.";
 
 const bytes = (s: string) => new TextEncoder().encode(s).length;
+
+/**
+ * True for what the screen sends by itself in answer to the program, never typed: cursor position and
+ * device reports, focus in and out, and OSC colour answers.
+ */
+export function isTerminalAnswer(data: string): boolean {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal reports are escape sequences
+  return /^(?:\x1b\[\??\d+(?:;\d+)*R|\x1b\[[?>=]?[\d;]*c|\x1b\[[IO]|\x1b\[\??[\d;]*\$y|\x1b\][\d;]*[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/.test(data);
+}
 
 /** Delays before each reconnection attempt. */
 export const RECONNECT_MS = [250, 500, 1000, 2000, 4000] as const;
@@ -73,7 +86,7 @@ export function connectTerminal(id: string, on: TerminalSocketEvents, make: (url
       attempt = 0;
       on.open(connections++ > 0);
       if (size) send({ r: size });
-      for (const data of typed) send({ i: data });
+      for (const data of typed) send(isTerminalAnswer(data) ? { a: data } : { i: data });
       typed = [];
     };
     socket.onmessage = (ev: MessageEvent) => {
@@ -111,7 +124,7 @@ export function connectTerminal(id: string, on: TerminalSocketEvents, make: (url
       if (data.length > TYPE_MAX / 4 && (bytes(data) > TYPE_MAX || bytes(JSON.stringify({ i: data })) > TYPE_MAX * 2)) {
         return on.note(TOO_LARGE);
       }
-      if (ws?.readyState === WebSocket.OPEN) send({ i: data });
+      if (ws?.readyState === WebSocket.OPEN) send(isTerminalAnswer(data) ? { a: data } : { i: data });
       else typed.push(data);
     },
     resize(cols, rows) {

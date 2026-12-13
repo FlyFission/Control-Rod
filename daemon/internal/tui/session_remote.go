@@ -134,11 +134,13 @@ func joinCardShell(conn *websocket.Conn, title string, cols, rows int) *Session 
 			close(closed)
 		}()
 		finish()
-		select {
-		case <-closed:
-		case <-time.After(time.Second):
-		}
-		cancel()
+		go func() {
+			select {
+			case <-closed:
+			case <-time.After(time.Second):
+			}
+			cancel()
+		}()
 	}
 	return s
 }
@@ -149,6 +151,7 @@ type socketWriter struct {
 	ctx  context.Context
 	conn *websocket.Conn
 	key  string
+	tail []byte // the start of a character whose rest comes in the next write
 }
 
 // maxSocketText is the most raw text in one message: well under the server's input limit
@@ -156,14 +159,29 @@ type socketWriter struct {
 const maxSocketText = 32 << 10
 
 func (w *socketWriter) Write(b []byte) (int, error) {
-	sent := 0
-	for _, part := range splitText(b, maxSocketText) {
+	n := len(b)
+	text := append(w.tail, b...)
+	text, w.tail = completeRunes(text)
+	for _, part := range splitText(text, maxSocketText) {
 		if err := w.send(map[string]any{w.key: string(part)}); err != nil {
-			return sent, err
+			return 0, err
 		}
-		sent += len(part)
 	}
-	return sent, nil
+	return n, nil
+}
+
+// completeRunes splits off a character cut short at the end (its rest arrives in the next read),
+// so a paste read in pieces never sends half a character.
+func completeRunes(b []byte) (whole, rest []byte) {
+	for i := len(b) - 1; i >= 0 && i >= len(b)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				return b[:i], append([]byte(nil), b[i:]...)
+			}
+			break
+		}
+	}
+	return b, nil
 }
 
 // splitText cuts b into parts of at most n bytes, never inside a UTF-8 character.

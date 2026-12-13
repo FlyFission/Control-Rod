@@ -72,6 +72,18 @@ describe("the terminal socket after sign-out", () => {
   });
 });
 
+describe("the terminal socket's sign-in check that fails", () => {
+  it("closes the socket, as a check that says no does", async () => {
+    const { terminals } = fakeTerminals();
+    const ws = new FakeSocket();
+    serveTerminalSocket(terminals, "ben", "t1", ws as never, async () => {
+      throw new Error("database unreachable");
+    }, 10);
+    await tick(30);
+    expect(ws.closed).toEqual({ code: 4401, reason: "signed-out" });
+  });
+});
+
 describe("the terminal socket's output", () => {
   it("sends a long snapshot in bounded frames", () => {
     let sink: { output: (b: Buffer) => boolean } | null = null;

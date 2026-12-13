@@ -498,8 +498,9 @@ export class CardTerminals {
    * it is told where it went. Only the person's own views reach here (terminal-socket.ts).
    */
   inputFrom(owner: string, id: string, sink: TerminalSink, who: TerminalViewer, data: unknown): void {
-    // Checked first, so typing that is refused never takes the typing or the size.
+    // Checked first, so typing that is refused (or empty) never takes the typing or the size.
     const s = this.checked(this.own(owner, id), data);
+    if (data === "") return;
     if (s.driver?.sink !== sink) {
       const before = s.driver;
       s.driver = { sink, who };
@@ -512,12 +513,13 @@ export class CardTerminals {
 
   /**
    * A view's terminal answering the program (a cursor report and the like), not typing: it never takes
-   * the typing, and only the view that types (or any view, while none does) answers, so the program
-   * gets one answer, not one per view.
+   * the typing, and only one view answers, so the program gets one answer, not one per view: the view
+   * that types, or while none does, the view that has been open longest.
    */
   answerFrom(owner: string, id: string, sink: TerminalSink, data: unknown): void {
     const s = this.checked(this.own(owner, id), data);
-    if (!s.driver || s.driver.sink === sink) this.write(s, data as string);
+    const responder = s.driver?.sink ?? s.sinks.values().next().value;
+    if (responder === sink) this.write(s, data as string);
   }
 
   /** A view's size: applied while that view types here, or while no view does; kept for later otherwise. */

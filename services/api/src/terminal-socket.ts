@@ -78,8 +78,8 @@ export function serveTerminalSocket(
   if (elsewhere) sink.note!(`${elsewhere === "room" ? "The terminal room" : "The app"} is typing here and sets the size. Type here to take it over.`);
   // The session was checked when the socket opened; signing out (here or everywhere), a suspension or a
   // revoked passkey ends it later, and the shell must stop taking this socket's typing then too.
-  // One check at a time: a check that does not answer within the interval counts as signed out, and
-  // the socket takes no typing while a check is still out past it.
+  // One check at a time: a check that fails, or does not answer within the interval, counts as signed
+  // out (the socket closes; the page connects again and is checked afresh).
   let signedOut = false;
   let checking: number | null = null;
   const signOut = () => {
@@ -100,6 +100,7 @@ export function serveTerminalSocket(
       },
       () => {
         checking = null;
+        signOut();
       },
     );
   }, checkEveryMs);

@@ -235,6 +235,7 @@ describe("card terminal routes", () => {
     // and refused typing (not text) takes nothing either.
     room.send(JSON.stringify({ a: "\u001b[5;1R" }));
     room.send(JSON.stringify({ i: 7 }));
+    room.send(JSON.stringify({ i: "" }));
     app.send(JSON.stringify({ a: "\u001b[9;9R" }));
     await until(() => lines.some((l) => l.includes("[9;9R")));
     expect(lines.some((l) => l.includes("[5;1R"))).toBe(false);

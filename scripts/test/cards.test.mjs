@@ -172,3 +172,35 @@ test("a card that ends up with no repo says so plainly, with what to do", async 
   );
   assert.doesNotMatch(withRepo, /no repo/);
 });
+
+test("answers a card's question by option number or in words (#494)", async () => {
+  const office = [{ kind: "question", package_id: "P-1", question: { run_id: "R-1", question: "Metric or imperial?", options: [{ label: "Metric" }, { label: "Imperial" }] } }];
+  const { call, calls } = app({ "GET /office": [200, office], "POST /packages/P-1/runs/R-1/answer": [201, { answered: true }] });
+  const { answerCard } = await import("../lib/cards.mjs");
+  assert.match(await answerCard(call, "P-1", { option: "2" }), /Answered "Imperial"/);
+  assert.deepEqual(calls.at(-1).body, { choice: 1 });
+  await answerCard(call, "P-1", { text: "Use mm" });
+  assert.deepEqual(calls.at(-1).body, { text: "Use mm" });
+  await assert.rejects(answerCard(call, "P-1", { option: "3" }), /from 1 to 2/);
+  await assert.rejects(answerCard(call, "P-1", { option: "1.5" }), /from 1 to 2/);
+  await assert.rejects(answerCard(call, "P-1", {}), /Metric or imperial\?[\s\S]*1\. Metric/);
+  await assert.rejects(answerCard(call, "P-2", { option: "1" }), /not waiting on a question/);
+});
+
+test("sends a note to the card's newest working author, and says when none is working (#383)", async () => {
+  const runs = [
+    { id: "R-old", role: "author", status: "stopped", package_revision: 0, queued_at: "2026-12-13T10:00:00Z" },
+    { id: "R-new", role: "author", status: "running", package_revision: 0, queued_at: "2026-12-13T11:00:00Z" },
+    { id: "R-chk", role: "pre-check", status: "running", package_revision: 0, queued_at: "2026-12-13T12:00:00Z" },
+  ];
+  const { call, calls } = app({
+    "GET /packages/P-1": [200, { package: { id: "P-1", revision: 0 }, runs }],
+    "POST /packages/P-1/runs/R-new/follow-up": [201, { restarts: true }],
+    "GET /packages/P-2": [200, { package: { id: "P-2", revision: 0 }, runs: [runs[0]] }],
+  });
+  const { noteCard } = await import("../lib/cards.mjs");
+  assert.match(await noteCard(call, "P-1", "Use the v2 endpoint"), /stops and starts again/);
+  assert.deepEqual(calls.at(-1), { method: "POST", path: "/packages/P-1/runs/R-new/follow-up", auth: "Bearer tok", body: { text: "Use the v2 endpoint" } });
+  await assert.rejects(noteCard(call, "P-2", "x"), /No agent is working/);
+  await assert.rejects(noteCard(call, "P-1", "  "), /Write what/);
+});

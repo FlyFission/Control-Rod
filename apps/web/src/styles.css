@@ -3445,3 +3445,18 @@ select {
 .case-facts > summary {
   cursor: pointer;
 }
+
+/* Records: the auditor's layers, closed until asked for. */
+.records-more {
+  margin: 0 0 14px;
+}
+.records-more > summary {
+  cursor: pointer;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+}
+.records-more[open] > summary {
+  margin-bottom: 10px;
+}

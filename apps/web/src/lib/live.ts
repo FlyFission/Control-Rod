@@ -97,11 +97,13 @@ export function scopedInvalidationKeys(ev: CrEvent): readonly (readonly unknown[
     } else if (subject) {
       keys.push(["package", subject]);
     }
-    // An intake run belongs to a capture, not a card: while it runs it changes no card, no Inbox item
-    // and no card's actions (those read packages and their own runs). Its ending can draft cards, so
-    // an ending refreshes everything below.
+    // An intake run belongs to a capture, not a card: while it runs it changes no card and no card's
+    // actions (those read packages and their own runs). The Inbox does list a held intake run, so
+    // holding it (run.waiting) or letting it go again (run.queued) refreshes the Inbox and the
+    // control room's count of it. Its ending can draft cards, so an ending refreshes everything below.
     if (role === "intake" && !ended) {
-      for (const k of ["captures", "office-figures", "active-runs", "events", "records-head", "control-room-summary"]) keys.push([k]);
+      const inInbox = type === "run.waiting" || type === "run.queued";
+      for (const k of ["captures", "office-figures", "active-runs", "events", "records-head", "control-room-summary", ...(inInbox ? ["inbox"] : [])]) keys.push([k]);
       return keys;
     }
     // What a person may do on a card reads that card and its own runs: a run that has not ended

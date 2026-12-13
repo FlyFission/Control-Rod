@@ -407,10 +407,17 @@ describe("live events", () => {
     expect(keys("run.waiting")).toContain(JSON.stringify(["actions", "WP-1"]));
     expect(keys("run.waiting")).not.toContain(JSON.stringify(["actions"]));
     expect(keys("run.finished")).toContain(JSON.stringify(["actions"]));
-    // An intake run belongs to a capture: while it runs, no card, Inbox item or card action changes.
-    const intake = keys("run.queued", { package: "C-1", role: "intake" });
+    // An intake run belongs to a capture: while it runs, no card or card action changes.
+    const intake = keys("run.started", { package: "C-1", role: "intake" });
     for (const k of ["inbox", "office", "packages", "actions"]) expect(intake).not.toContain(JSON.stringify([k]));
     expect(intake).toContain(JSON.stringify(["captures"]));
+    // The Inbox lists a held intake run: holding it and letting it go refresh the Inbox and the summary.
+    for (const type of ["run.waiting", "run.queued"]) {
+      const held = keys(type, { package: "C-1", role: "intake" });
+      expect(held).toContain(JSON.stringify(["inbox"]));
+      expect(held).toContain(JSON.stringify(["control-room-summary"]));
+      for (const k of ["office", "packages", "actions"]) expect(held).not.toContain(JSON.stringify([k]));
+    }
     expect(keys("run.finished", { package: "C-1", role: "intake" })).toContain(JSON.stringify(["packages"]));
     const capture = scopedInvalidationKeys({ seq: 1, type: "capture.created", subject: "C-1" } as never).map((k) => JSON.stringify(k));
     expect(capture).toContain(JSON.stringify(["captures"]));

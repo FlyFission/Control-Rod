@@ -11,6 +11,7 @@ import type { AgentQuestion, DecisionKind, PackageView, Run, WorkPackage } from 
 import { AgentPanel, pickRun } from "../../components/AgentPanel.js";
 import { Blocked, PasskeyHint, ReasonBox, useDecisionSigner, type DecisionSigner } from "../../components/DecisionBar.js";
 import { DrawerOutputs } from "./DrawerOutputs.js";
+import { LiveChanges } from "./LiveChanges.js";
 import { AcceptanceReceiptAction } from "./AcceptanceReceipt.js";
 import { PanelScreenContext, PanelScreenView, type PanelScreen, usePanelScreen } from "../../components/PanelScreen.js";
 import { CardTerminal } from "../../components/CardTerminal.js";
@@ -326,6 +327,7 @@ function NextStep({ view, step, d, onEdit }: { view: PackageView; step: DrawerSt
   };
   const requeue = useMutation({ mutationFn: (runId: string) => api.requeueRun(pkg.id, runId), onSuccess: refresh });
   const active = (view.runs ?? []).find((r) => canStop(r));
+  const writing = (view.runs ?? []).find((r) => r.role === "author" && r.status === "running");
   const stop = useMutation({ mutationFn: (runId: string) => api.stopRun(pkg.id, runId), onSuccess: refresh });
   // Choices other than the primary one, shown only when asked for: send back and reject.
   const primaryDecision = step.action?.kind === "decide" ? step.action.decision : undefined;
@@ -343,6 +345,7 @@ function NextStep({ view, step, d, onEdit }: { view: PackageView; step: DrawerSt
         <span className="bd-step-dot" aria-hidden="true" />
         {step.text}
       </p>
+      {writing && <LiveChanges packageId={pkg.id} run={writing} />}
       {step.plain && (
         <div className="bd-step-why">
           <p className="small">

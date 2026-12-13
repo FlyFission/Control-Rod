@@ -379,9 +379,9 @@ async function validateExistingRepoDir(baseCloneDir: string, workspaceRoot: stri
   await assertSafeWorkingTree(baseCloneDir, workspaceRoot);
 }
 
-const LFS_POINTER_RE = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\noid sha256:([0-9a-f]{64})\r?\nsize (\d+)\r?\n?$/;
+export const LFS_POINTER_RE = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\noid sha256:([0-9a-f]{64})\r?\nsize (\d+)\r?\n?$/;
 
-function hashFileSha256(filePath: string): string {
+export function hashFileSha256(filePath: string): string {
   const hash = createHash("sha256");
   const fd = openSync(filePath, "r");
   const chunk = Buffer.allocUnsafe(64 * 1024);

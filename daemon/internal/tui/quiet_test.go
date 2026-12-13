@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -339,5 +340,29 @@ func TestTypingNeverBlocks(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("a big paste blocked the room")
+	}
+}
+
+// Clicks land where the program drew: one row up, and none from the top line.
+func TestMouseShiftsPastTheTopLine(t *testing.T) {
+	if got := string(shiftMouse([]byte("a\x1b[<0;10;5Mb\x1b[<0;3;1m"))); got != "a\x1b[<0;10;4Mb" {
+		t.Fatalf("SGR: %q", got)
+	}
+	if got := shiftMouse([]byte{0x1b, '[', 'M', 32, 40, 37}); string(got) != string([]byte{0x1b, '[', 'M', 32, 40, 36}) {
+		t.Fatalf("classic: %q", got)
+	}
+	if got := shiftMouse([]byte{0x1b, '[', 'M', 32, 40, 33}); len(got) != 0 {
+		t.Fatalf("a click on the top line goes nowhere: %q", got)
+	}
+}
+
+// A paste cut short at the cap still ends.
+func TestCutPasteStillEnds(t *testing.T) {
+	q := &inputQueue{}
+	q.cond = sync.NewCond(&q.mu)
+	q.buf = make([]byte, maxQueued)
+	q.put([]byte("more paste\x1b[201~"))
+	if !strings.HasSuffix(string(q.buf), "\x1b[201~") || len(q.buf) != maxQueued+6 {
+		t.Fatal("the end marker is kept")
 	}
 }

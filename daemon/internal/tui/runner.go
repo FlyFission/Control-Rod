@@ -354,6 +354,10 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	var leaveMode func()
 	defer func() {
 		if session != nil {
+			if framed {
+				// Whatever ended the room, the program's mouse and key modes do not outlive it.
+				_, _ = io.WriteString(out, session.Modes(true))
+			}
 			if leaveMode != nil {
 				leaveMode()
 			}

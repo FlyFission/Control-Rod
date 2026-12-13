@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -83,7 +84,50 @@ func (s *Session) Done() <-chan struct{} { return s.done }
 
 // Type sends keys to the session as they were typed. It never waits: a program that is not
 // reading its input cannot hold up the room.
-func (s *Session) Type(b []byte) { s.in.put(b) }
+func (s *Session) Type(b []byte) {
+	if s.modes.mouse() {
+		b = shiftMouse(b)
+	}
+	s.in.put(b)
+}
+
+// shiftMouse moves mouse reports up one row, past the room's top line, so a click lands where
+// the program drew; a click on the top line itself is not passed on.
+func shiftMouse(b []byte) []byte {
+	var out []byte
+	for i := 0; i < len(b); {
+		// SGR form: ESC [ < button ; x ; y (M or m)
+		if i+2 < len(b) && b[i] == 0x1b && b[i+1] == '[' && b[i+2] == '<' {
+			j := i + 3
+			for j < len(b) && b[j] != 'M' && b[j] != 'm' {
+				j++
+			}
+			if j < len(b) {
+				parts := strings.Split(string(b[i+3:j]), ";")
+				if len(parts) == 3 {
+					if y, err := strconv.Atoi(parts[2]); err == nil {
+						if y > 1 {
+							out = append(out, fmt.Sprintf("\x1b[<%s;%s;%d%c", parts[0], parts[1], y-1, b[j])...)
+						}
+						i = j + 1
+						continue
+					}
+				}
+			}
+		}
+		// Classic form: ESC [ M button x y, each byte offset by 32.
+		if i+5 < len(b) && b[i] == 0x1b && b[i+1] == '[' && b[i+2] == 'M' {
+			if b[i+5] > 33 {
+				out = append(out, 0x1b, '[', 'M', b[i+3], b[i+4], b[i+5]-1)
+			}
+			i += 6
+			continue
+		}
+		out = append(out, b[i])
+		i++
+	}
+	return out
+}
 
 // Modes is the escape text that puts the real terminal in the modes the program asked for
 // (bracketed paste, cursor keys, mouse), or back out of them when off is set.
@@ -220,8 +264,14 @@ func (q *inputQueue) put(b []byte) {
 		return
 	}
 	q.mu.Lock()
-	if !q.closed && len(q.buf)+len(b) <= maxQueued {
+	switch {
+	case q.closed:
+	case len(q.buf)+len(b) <= maxQueued:
 		q.buf = append(q.buf, b...)
+		q.cond.Signal()
+	case strings.Contains(string(b), "\x1b[201~"):
+		// A paste cut short still ends, so the program does not wait in paste mode.
+		q.buf = append(q.buf, "\x1b[201~"...)
 		q.cond.Signal()
 	}
 	q.mu.Unlock()
@@ -298,6 +348,13 @@ func (m *modeTracker) scan(b []byte) {
 	} else {
 		m.tail = nil
 	}
+}
+
+// mouse says whether the program asked for mouse reports.
+func (m *modeTracker) mouse() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.on[1000] || m.on[1002] || m.on[1003]
 }
 
 func (m *modeTracker) escape(off bool) string {

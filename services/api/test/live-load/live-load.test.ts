@@ -199,10 +199,11 @@ describe.skipIf(!wanted)("live load: polling and stream cost of the board", () =
     const { QueryClient, QueryObserver } = rq;
     const web = (p: string) => import(pathToFileURL(join(WEB, "src", p)).href);
     const { api } = (await web("api/client.ts")) as WebModule;
-    const { scopedInvalidationKeys } = (await web("lib/live.ts")) as WebModule;
-    const { createEventCoalescer } = (await web("lib/eventCoalescer.ts")) as WebModule;
+    // The stream's frames are handled by the app's own createLiveFrames (lib/live.ts), and every view's
+    // timer by its own liveFallback, which reads the same stream state the app does.
+    const { createLiveFrames, liveFallback, startReconciliation, markStreamLiveForDriver } = (await web("lib/live.ts")) as WebModule;
     const { planStep } = (await web("lib/planStep.ts")) as WebModule;
-    const { LIVE_SAFETY_POLL_MS } = (await web("components/run-tail.ts")) as WebModule;
+    const { FALLBACK_POLL_MS } = (await web("components/run-tail.ts")) as WebModule;
     // PlanStepLine.tsx is JSX; its interval is read from the source rather than imported.
     const PLAN_POLL_MS = Number(/PLAN_POLL_MS = ([\d_]+)/.exec(readFileSync(join(WEB, "src/features/board/PlanStepLine.tsx"), "utf8"))![1]!.replaceAll("_", ""));
 
@@ -236,11 +237,13 @@ describe.skipIf(!wanted)("live load: polling and stream cost of the board", () =
 
     /** Shell (components/Shell.tsx) and the board (features/board), as mounted on the board page on a wide screen. */
     const mountBoard = () => {
-      mount("shell.scrams", ["scrams", false], () => api.scrams(false), { refetchInterval: (q) => ((q.state.data as { scrams?: { stopped?: unknown }[] } | undefined)?.scrams?.some((s) => !s.stopped) ? 2000 : 30_000) }); // features/office/Scram.tsx:275 via Shell.tsx:361
-      mount("shell.scramBanner", ["scrams", false], () => api.scrams(false), { refetchInterval: (q) => ((q.state.data as { scrams?: { stopped?: unknown }[] } | undefined)?.scrams?.some((s) => !s.stopped) ? 2000 : 30_000) }); // Scram.tsx:275 via ScramBanner, Shell.tsx:889
-      mount("shell.crSummary", ["control-room-summary"], api.controlRoomSummary, { refetchInterval: 30_000 }); // ControlRoomToggle.tsx:20
-      mount("shell.crLimits", ["usage-limits"], api.usageLimits, { refetchInterval: 60_000 }); // ControlRoomToggle.tsx:28
-      mount("shell.agentUpdates", ["runtimes"], api.runtimes, { refetchOnMount: "always", refetchInterval: (q) => ((q.state.data as { agent_update_request?: { state?: string } } | undefined)?.agent_update_request ? 2000 : false) }); // AgentUpdates.tsx:98
+      const scramPoll = (q: { state: { data: unknown } }) => ((q.state.data as { scrams?: { stopped?: unknown }[] } | undefined)?.scrams?.some((s) => !s.stopped) ? 2000 : liveFallback(30_000));
+      mount("shell.scrams", ["scrams", false], () => api.scrams(false), { refetchInterval: scramPoll }); // features/office/Scram.tsx:278 via Shell.tsx:361
+      mount("shell.scramBanner", ["scrams", false], () => api.scrams(false), { refetchInterval: scramPoll }); // Scram.tsx:278 via ScramBanner, Shell.tsx:889
+      // ControlRoomToggle.tsx reads the Shell's Inbox and SCRAM reads, so only these two are its own.
+      mount("shell.crRuns", ["active-runs"], api.activeRuns, { refetchInterval: () => liveFallback(30_000) }); // ControlRoomToggle.tsx:28
+      mount("shell.crLimits", ["usage-limits"], api.usageLimits, { refetchInterval: () => liveFallback(60_000) }); // ControlRoomToggle.tsx:36
+      mount("shell.agentUpdates", ["runtimes"], api.runtimes, { refetchOnMount: "always", refetchInterval: (q) => ((q.state.data as { agent_update_request?: { state?: string } } | undefined)?.agent_update_request ? liveFallback(2000) : false) }); // AgentUpdates.tsx:98
       mount("shell.inbox", ["inbox", user, "badge"], () => api.inbox()); // Shell.tsx:336
       mount("shell.projects", ["workspace-projects", user], api.workspaceProjects); // Shell.tsx:338
       mount("board.session", ["session"], api.session); // useBoardData.ts:122
@@ -249,12 +252,12 @@ describe.skipIf(!wanted)("live load: polling and stream cost of the board", () =
       mount("board.admin", ["admin"], api.admin); // useBoardData.ts:125
       mount("board.captures", ["captures"], api.captures); // useBoardData.ts:126
       mount("board.runtimes", ["runtimes"], api.runtimes); // BoardView.tsx:543
-      mount("board.agentNow.usage", ["usage-limits"], api.usageLimits, { refetchInterval: 60_000 }); // agentNow.ts:56 via BoardView.tsx:547
-      mount("board.agentNow.runtimes", ["runtimes"], api.runtimes, { refetchInterval: 5_000 }); // agentNow.ts:57 via BoardView.tsx:547
-      mount("prompt.agentNow.usage", ["usage-limits"], api.usageLimits, { refetchInterval: 60_000 }); // agentNow.ts:56 via PromptBar.tsx:145
-      mount("prompt.agentNow.runtimes", ["runtimes"], api.runtimes, { refetchInterval: 5_000 }); // agentNow.ts:57 via PromptBar.tsx:145
+      mount("board.agentNow.usage", ["usage-limits"], api.usageLimits, { refetchInterval: () => liveFallback(60_000) }); // agentNow.ts:57 via BoardView.tsx:547
+      mount("board.agentNow.runtimes", ["runtimes"], api.runtimes, { refetchInterval: () => liveFallback(5_000) }); // agentNow.ts:58 via BoardView.tsx:547
+      mount("prompt.agentNow.usage", ["usage-limits"], api.usageLimits, { refetchInterval: () => liveFallback(60_000) }); // agentNow.ts:57 via PromptBar.tsx:145
+      mount("prompt.agentNow.runtimes", ["runtimes"], api.runtimes, { refetchInterval: () => liveFallback(5_000) }); // agentNow.ts:58 via PromptBar.tsx:145
       mount("prompt.localRepos", ["local-repos"], () => api.localRepos()); // PromptBar.tsx:104 (github-repos at :107 left out: it calls GitHub)
-      mount("daemonNotice.runtimes", ["runtimes"], api.runtimes, { refetchInterval: 5_000 }); // daemon.ts:48 via BoardView.tsx:927
+      mount("daemonNotice.runtimes", ["runtimes"], api.runtimes, { refetchInterval: () => liveFallback(5_000) }); // daemon.ts:63 via BoardView.tsx:927
     };
     /** Per card (useBoardData.ts:132-133) and, for a card whose run is running, its PlanStepLine (Card.tsx:186). */
     const reconcileCards = () => {
@@ -265,43 +268,25 @@ describe.skipIf(!wanted)("live load: polling and stream cost of the board", () =
         const view = qc.getQueryData(["package", p.id]) as { runs?: { id: string; status: string }[] } | undefined;
         const running = view?.runs?.find((r) => r.status === "running");
         for (const id of [...mounted.keys()].filter((k) => k.startsWith(`card.plan.${p.id}.`) && k !== `card.plan.${p.id}.${running?.id}`)) unmount(id);
-        if (running) mount(`card.plan.${p.id}.${running.id}`, ["runlog", p.id, running.id], () => api.runLog(p.id, running.id), { refetchInterval: PLAN_POLL_MS }); // PlanStepLine.tsx:19
+        if (running) mount(`card.plan.${p.id}.${running.id}`, ["runlog", p.id, running.id], () => api.runLog(p.id, running.id), { refetchInterval: () => liveFallback(PLAN_POLL_MS) }); // PlanStepLine.tsx:22
       }
     };
     qc.getQueryCache().subscribe((e) => {
       if (e.type === "updated" && e.action.type === "success" && (e.query.queryKey[0] === "packages" || e.query.queryKey[0] === "package")) queueMicrotask(reconcileCards);
     });
 
-    /* ----- the event stream, as useLiveEvents (apps/web/src/lib/live.ts:244-405) handles it ----- */
-    const RUN_TERMINAL_EVENTS = new Set(["run.finished", "run.failed", "run.stopped", "run.lost", "run.reconciled", "run.late-completion"]); // live.ts:48
+    /* ----- the event stream, as useLiveEvents (apps/web/src/lib/live.ts) handles it ----- */
+    // The frames go to the app's own createLiveFrames; the stream is marked live on its first frame,
+    // and the slow reconciliation runs, as the hook does. Not modelled: the stall timer, recovery after
+    // a drop and the multi-tab relay (one tab, one stream that does not drop).
     const streamAbort = new AbortController();
     let streamFrames = 0;
+    const frames = createLiveFrames(qc);
+    const stopReconciling = startReconciliation(qc);
     const openStream = async () => {
-      const pendingKeys = new Map<string, readonly unknown[]>();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const flush = () => {
-        timer = undefined;
-        const batch = [...pendingKeys.values()];
-        pendingKeys.clear();
-        for (const queryKey of batch) void qc.invalidateQueries({ queryKey });
-      };
-      const coalescer = createEventCoalescer({
-        onFlush: (frames: { runId: string; packageId: string; maxSeq: number }[]) => {
-          const seen = new Map<string, { packageId: string; runId: string }>();
-          for (const f of frames) seen.set(`${f.packageId}\0${f.runId}`, f);
-          for (const { packageId, runId } of seen.values()) {
-            void qc.invalidateQueries({ queryKey: ["run-transcript", packageId, runId] });
-            void qc.invalidateQueries({ queryKey: ["run-events", packageId, runId] });
-            void qc.invalidateQueries({ queryKey: ["package", packageId] });
-          }
-          void qc.invalidateQueries({ queryKey: ["active-runs"] });
-          void qc.invalidateQueries({ queryKey: ["office"] });
-          void qc.invalidateQueries({ queryKey: ["office-figures"] });
-        },
-        onOverflow: () => void qc.invalidateQueries(),
-      });
       const res = await realFetch(base + "/events/stream", { headers: { cookie, "x-load-source": "web" }, signal: streamAbort.signal });
       if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
+      markStreamLiveForDriver(); // the hook's open handler: alive() marks the stream live
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       let buf = "";
       void (async () => {
@@ -322,17 +307,24 @@ describe.skipIf(!wanted)("live load: polling and stream cost of the board", () =
               }
               if (!data) continue;
               streamFrames++;
+              markStreamLiveForDriver();
+              const body = JSON.parse(data) as { type?: string };
               if (type === "event") {
-                const ev = JSON.parse(data) as { type: string };
-                if (measuring) bump(streamTypes, ev.type);
-                if (RUN_TERMINAL_EVENTS.has(ev.type)) coalescer.flushNow();
-                for (const k of scopedInvalidationKeys(ev as never)) pendingKeys.set(JSON.stringify(k), k);
-                if (timer === undefined) timer = setTimeout(flush, 300);
+                if (measuring) bump(streamTypes, String(body.type));
+                frames.event(body);
               } else if (type === "run-activity") {
                 if (measuring) bump(streamTypes, "(run-activity frame)");
-                coalescer.push(JSON.parse(data));
+                frames.runActivity(body);
+              } else if (type === "run-log") {
+                if (measuring) bump(streamTypes, "(run-log frame)");
+                frames.runLog(body);
+              } else if (type === "runtimes") {
+                if (measuring) bump(streamTypes, "(runtimes frame)");
+                frames.runtimes();
+              } else if (type === "heartbeat") {
+                frames.heartbeat(body);
               } else if (type === "loss") {
-                void qc.invalidateQueries();
+                frames.loss();
               }
             }
           }
@@ -396,7 +388,7 @@ describe.skipIf(!wanted)("live load: polling and stream cost of the board", () =
     // One card terminal open on A's card, Run pane, default condensed detail (CardTerminal.tsx:127,
     // CardTerminalRun.tsx:142 and :222 via run-tail.ts:64), and B's full run log in the side panel (RunLog.tsx:385-397).
     const isLive = (r: { status: string }) => r.status === "running" || r.status === "queued";
-    mount("terminal.package", ["package", A.packageId], () => api.packageView(A.packageId), { refetchInterval: (q) => ((q.state.data as { runs?: { status: string }[] } | undefined)?.runs?.some(isLive) ? 5000 : false) });
+    mount("terminal.package", ["package", A.packageId], () => api.packageView(A.packageId), { refetchInterval: (q) => ((q.state.data as { runs?: { status: string }[] } | undefined)?.runs?.some(isLive) ? liveFallback(5000) : false) });
     const runEvents = (pkgId: string, runId: string, key: readonly unknown[]) => async () => {
       type E = { seq: number; event: { text?: string } }[];
       const held = qc.getQueryData(key) as E | undefined;
@@ -405,11 +397,12 @@ describe.skipIf(!wanted)("live load: polling and stream cost of the board", () =
       return held === undefined ? fresh : fresh.length === 0 ? held : [...held, ...fresh];
     };
     const evKey = ["run-events", A.packageId, A.runId, "running"] as const;
-    mount("terminal.tokens", evKey, runEvents(A.packageId, A.runId, evKey), { refetchInterval: LIVE_SAFETY_POLL_MS });
-    mount("terminal.condensed", evKey, runEvents(A.packageId, A.runId, evKey), { refetchInterval: LIVE_SAFETY_POLL_MS });
+    // run-tail.ts:68: usePollMs() is false while the stream is live, FALLBACK_POLL_MS when not.
+    mount("terminal.tokens", evKey, runEvents(A.packageId, A.runId, evKey), { refetchInterval: () => liveFallback(FALLBACK_POLL_MS) });
+    mount("terminal.condensed", evKey, runEvents(A.packageId, A.runId, evKey), { refetchInterval: () => liveFallback(FALLBACK_POLL_MS) });
     mount("runlog.package", ["package", B.packageId], () => api.packageView(B.packageId));
     mount("runlog.session", ["session"], api.session);
-    mount("runlog.log", ["runlog", B.packageId, B.runId], () => api.runLog(B.packageId, B.runId), { refetchInterval: 2000 });
+    mount("runlog.log", ["runlog", B.packageId, B.runId], () => api.runLog(B.packageId, B.runId), { refetchInterval: () => liveFallback(2000) }); // RunLog.tsx:397
 
     // Each agent's daemon posts a batch about once a second (LogInterval, daemon.go:203), with a
     // few output lines and the normalized events parsed from them; every 10 s the agent moves to
@@ -465,6 +458,8 @@ describe.skipIf(!wanted)("live load: polling and stream cost of the board", () =
     claimStop.done = true;
     await Promise.all([...agents, claiming, adds]);
     streamAbort.abort();
+    stopReconciling();
+    frames.dispose();
     for (const id of [...mounted.keys()]) unmount(id);
     qc.unmount();
 

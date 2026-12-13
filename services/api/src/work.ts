@@ -1864,7 +1864,7 @@ export function claimProtocolRefusal(sent: unknown): Refusal | null {
 }
 
 const CLAIM_PAGE = 50;
-const MAX_LOG_LINES = 500;
+export const MAX_LOG_LINES = 500;
 
 /** The daemon asks for work. Only runs whose package is ready are handed out. */
 /**
@@ -2458,7 +2458,7 @@ export function cutLogLine(line: string, max = MAX_RUN_LOG_LINE_BYTES): string {
   return bytes.subarray(0, end).toString("utf8");
 }
 
-async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown, known?: string[], stored: { seq: number; event: unknown }[] = []): Promise<number | undefined> {
+async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown, known?: string[], stored: { seq: number; event: unknown }[] = [], held?: { n: number; o: number | null }, remember = false): Promise<number | undefined> {
   raw = maskSecretsDeep(withoutNul(raw), { known });
   if (!Array.isArray(raw)) throw new Refusal(400, "invalid", "events must be a list");
   if (raw.length > 500) throw new Refusal(400, "too-many-lines", "Send at most 500 events per batch");
@@ -2468,9 +2468,10 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
   // or the insert fails inside the command's transaction. Every refusal here comes before any query.
   // events_from itself must fit too: an empty batch can still write a dropped marker at it.
   if (from !== undefined && (from as number) + Math.max(raw.length, 1) - 1 > PG_INT_MAX) throw new Refusal(400, "invalid", "events_from is out of range");
-  const last = (await c.query<{ n: number; o: number | null }>(
+  const last = held ?? (await c.query<{ n: number; o: number | null }>(
     "select coalesce(max(seq), 0)::int as n, max(origin)::int as o from run_events where run_id = $1", [row.id])).rows[0]!;
   let seq = last.n;
+  let lastOrigin = last.o;
   let events = raw as Json[];
   let origin: number | undefined;
   if (from !== undefined) {
@@ -2503,6 +2504,7 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
     }
     seq++;
     await c.query("insert into run_events (run_id, seq, body, origin) values ($1, $2, $3, $4)", [row.id, seq, e, origin ?? null]);
+    if (origin !== undefined) lastOrigin = origin;
     stored.push({ seq, event: e });
     if (origin !== undefined) origin++;
     const agent: Actor = { kind: "agent", id: row.body.agent_baseline };
@@ -2512,6 +2514,9 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
     if (e.kind === "notice" && typeof e.text === "string" && e.text.startsWith("Breaker"))
       await appendEvent(c, "run.breaker", row.id, agent, { package: row.package_id, role: row.role, text: e.text });
   }
+  // The log path remembers where the events end; any other writer makes the next batch read them.
+  if (remember) rememberLog(c, row.id, { events: { n: seq, o: lastOrigin } });
+  else afterCommit(c, () => logCursors.delete(row.id));
   return seq > last.n ? seq : undefined;
 }
 
@@ -2890,6 +2895,49 @@ async function lockRun(c: Tx, runId: string): Promise<RunRow> {
   return row;
 }
 
+/**
+ * The hot path of a log batch (about one a second per running agent), in fewer statements than
+ * lockRun, requireCurrentGeneration and the lease check one after another: the same locks in the
+ * same order (the package row, then the run row), and the newest generation of this attempt and
+ * whether its lease lapsed read with the run row. A run's package and role never change, so they
+ * are remembered after the first batch.
+ */
+const runSubjects = new Map<string, { package_id: string; role: string }>();
+async function lockRunForLog(c: Tx, runId: string): Promise<RunRow & { lapsed: boolean; newest: number | null }> {
+  let owner = runSubjects.get(runId);
+  if (!owner) {
+    owner = (await c.query<{ package_id: string; role: string }>("select package_id,role from runs where id=$1", [runId])).rows[0];
+    if (owner) {
+      if (runSubjects.size >= 10_000) runSubjects.delete(runSubjects.keys().next().value!);
+      runSubjects.set(runId, owner);
+    }
+  }
+  if (owner && owner.role !== "intake") await currentPackage(c, owner.package_id, true);
+  const r = await c.query<RunRow & { lapsed: boolean; newest: number | null }>(
+    `select ${RUN_ROW_COLUMNS}, (lease_expires_at is null or lease_expires_at <= clock_timestamp()) as lapsed,
+       (select max((g.body->>'generation')::int) from runs g where g.package_id = runs.package_id and g.package_revision = runs.package_revision
+         and g.role = runs.role and g.round = runs.round) as newest
+     from runs where id = $1 for update`, [runId]);
+  const row = r.rows[0];
+  if (!row) throw new Refusal(404, "not-found", "No such run");
+  return row;
+}
+
+/**
+ * Per run, what the next log batch needs from the last one: whether the stored log ends inside a
+ * private key (keyOpenInLog), and the last event sequence and origin (recordRunEvents). Set only
+ * after a batch commits, from what it stored; dropped when a batch fails, so the next one reads the
+ * database. A missing entry is always read from the database.
+ */
+const logCursors = new Map<string, { keyOpen?: boolean; events?: { n: number; o: number | null } }>();
+function rememberLog(c: Tx, runId: string, next: { keyOpen?: boolean; events?: { n: number; o: number | null } }) {
+  afterCommit(c, () => {
+    const held = logCursors.get(runId) ?? {};
+    if (logCursors.size >= 10_000 && !logCursors.has(runId)) logCursors.delete(logCursors.keys().next().value!);
+    logCursors.set(runId, { ...held, ...next });
+  });
+}
+
 const LABEL_MAX = 120;
 
 /** Which organization may watch a run live: the one that owns the run and its subject (a capture for intake), as run-reads.ts OWNED_RUNS. Ownership is never changed once written, so the answer is kept. */
@@ -2916,13 +2964,25 @@ async function runViewerOrg(c: Tx, row: RunRow): Promise<string | undefined> {
  * the daemon whether the owner asked to stop the run.
  */
 export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unknown, lines: string[], label?: string, receipt?: unknown, events?: unknown, eventsFrom?: unknown, egress?: unknown) {
+  try {
+    return await runLogCommand(db, cfg, runId, token, lines, label, receipt, events, eventsFrom, egress);
+  } catch (e) {
+    // Whatever the remembered cursors were, the next batch reads them from the database.
+    logCursors.delete(runId);
+    throw e;
+  }
+}
+
+async function runLogCommand(db: Db, cfg: WorkConfig, runId: string, token: unknown, lines: string[], label?: string, receipt?: unknown, events?: unknown, eventsFrom?: unknown, egress?: unknown) {
   return command(db, "run.log", async (c) => {
-    const row = await lockRun(c, runId);
+    const row = await lockRunForLog(c, runId);
     requireLegacyRun(row);
     if (!holdsClaim(row.claim_token_hash, token)) throw new Refusal(403, "stale-claim", "This claim token does not hold the run");
     if (row.status !== "running") throw new Refusal(409, "not-running", `The run is ${row.status}`);
-    await requireCurrentGeneration(c, row);
-    if((await c.query("select 1 from runs where id=$1 and (lease_expires_at is null or lease_expires_at<=clock_timestamp())",[runId])).rowCount) {
+    // As requireCurrentGeneration, from the newest generation read with the row.
+    if (row.newest !== null && (row.body.generation ?? 1) < row.newest)
+      throw new Refusal(409, "superseded", "A later attempt of this run has started; this attempt can no longer report");
+    if (row.lapsed) {
       const why = await leaseGrace(c, cfg, runId);
       if (!why) throw new Refusal(409,"run-lost","The run lease expired; a late heartbeat cannot revive it");
       await appendEvent(c, "run.lease-renewed", runId, SYSTEM, { package: row.package_id, reason: `the daemon's heartbeat reached a lapsed lease: ${why}` });
@@ -2952,11 +3012,17 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
     // pull request body built from the log can show them (change record secret-guard).
     const known = environmentSecrets();
     const recorded: { seq: number; event: unknown }[] = [];
-    const maxSeq = events !== undefined ? await recordRunEvents(c, cfg, row, events, eventsFrom, known, recorded) : undefined;
+    const cursor = logCursors.get(runId);
+    const maxSeq = events !== undefined ? await recordRunEvents(c, cfg, row, events, eventsFrom, known, recorded, cursor?.events, true) : undefined;
     // A heartbeat with no lines leaves the log alone: it is not rewritten, so a long log costs nothing per beat.
     let appended: { lines: string[]; total: number; stored: number; marked: boolean } | undefined;
     if (lines.length > 0) {
-      const masked = maskLines(lines.map((l) => withoutNul(l)), { known, open: await keyOpenInLog(c, runId) }).map((l) => cutLogLine(l));
+      const open = cursor?.keyOpen ?? await keyOpenInLog(c, runId);
+      const masked = maskLines(lines.map((l) => withoutNul(l)), { known, open }).map((l) => cutLogLine(l));
+      // Where the stored log ends after this batch, for the next one: the same reading keyOpenInLog
+      // makes of the stored lines, carried on from this batch's (never weaker: a BEGIN line trimmed
+      // away later still counts here).
+      rememberLog(c, runId, { keyOpen: openKeyAfter(masked, open) });
       // Bounded by lines and by bytes: past either, the oldest lines go and the first line says so (review API-10).
       // One statement under the row lock lockRun took, so two beats never interleave; the trim reads
       // the stored lines in the database, so a long log never travels to this process. The same
@@ -5081,13 +5147,34 @@ function cleanModels(raw: unknown): string[] | undefined {
 }
 
 /** Keeps the daemon's latest probe of each runtime, cleaned to plain short fields. */
+/**
+ * The daemon reports its runtimes with every claim, every 2 s. The report is stored when it changes,
+ * and otherwise at most every RUNTIME_STATUS_STORE_MS so a restarted server still knows when the
+ * daemon last spoke; between stores, when it last reported is kept in memory and runtimeStatus
+ * answers with it, so GET /runtimes' reported_at is exactly as fresh as before.
+ */
+export const RUNTIME_STATUS_STORE_MS = 30_000;
+let runtimeReport: { print: string; storedAt: number; reportedAt: string } | undefined;
+/** Forget the remembered report (tests that write the setting themselves). */
+export function forgetRuntimeReport(): void {
+  runtimeReport = undefined;
+}
+
 export async function recordRuntimeStatus(db: Db, raw: unknown): Promise<RuntimeStatus[]> {
   const list = parseRuntimeStatus(raw);
-  const value = JSON.stringify({ reported_at: now(), runtimes: list });
+  const at = now();
+  const print = JSON.stringify(list);
+  const held = runtimeReport;
+  if (held && held.print === print && Date.now() - held.storedAt < RUNTIME_STATUS_STORE_MS) {
+    held.reportedAt = at;
+    return list;
+  }
+  const value = JSON.stringify({ reported_at: at, runtimes: list });
   await command(db, "runtime.report-status", async (c) => {
     await c.query("insert into settings (key, value) values ('runtime_status', $1) on conflict (key) do update set value = excluded.value", [value]);
     await recordProbes(c, list);
   });
+  runtimeReport = { print, storedAt: Date.now(), reportedAt: at };
   return list;
 }
 
@@ -5118,7 +5205,11 @@ export async function runtimeStatus(db: Db, orgId: string): Promise<{ reported_a
   const pins = (await db.query<{ body: Json }>(
     "select body from runtime_pins where body->>'status' = 'active' and body->>'org_id' = $1 order by body->>'runtime', body->>'role'", [orgId])).rows.map((x) => x.body);
   if (!r.rows[0]) return { runtimes: [], pins };
-  return { ...(JSON.parse(r.rows[0].value) as { reported_at?: string; runtimes: RuntimeStatus[] }), pins };
+  const stored = JSON.parse(r.rows[0].value) as { reported_at?: string; runtimes: RuntimeStatus[] };
+  // The same report, received again since it was stored: it was reported then (recordRuntimeStatus).
+  const held = runtimeReport;
+  if (held && held.print === JSON.stringify(stored.runtimes) && stored.reported_at !== undefined && held.reportedAt > stored.reported_at) stored.reported_at = held.reportedAt;
+  return { ...stored, pins };
 }
 
 /* ---------- pull request out ---------- */

@@ -744,3 +744,13 @@ test("check-action refuses criteria from the base when there is no base the bran
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// macOS ships bash 3.2, which calls an empty array unbound under `set -u`: with no trusted key the
+// loop over KEYS stopped the step with "KEYS[@]: unbound variable" (Dec 12, card test run on macOS).
+// A loop over an array that may be empty must use the ${A[@]+"${A[@]}"} form.
+test("check-action loops over possibly empty arrays in a way bash 3.2 accepts under set -u", () => {
+  const yml = readFileSync(ACTION_YML, "utf8");
+  const bare = yml.split("\n").filter((l) => /^\s*for \w+ in "\$\{\w+\[@\]\}"/.test(l));
+  assert.deepEqual(bare, [], `unguarded array loops:\n${bare.join("\n")}`);
+  assert.match(yml, /for KEY in \$\{KEYS\[@\]\+"\$\{KEYS\[@\]\}"\}; do/);
+});

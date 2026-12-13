@@ -46,6 +46,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(helperBridge) == "1" && len(os.Args) > 2 && os.Args[1] == grokBridgeCommand {
 		os.Exit(GrokBridgeMain(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if os.Getenv(helperBridge) == "1" && len(os.Args) > 2 && os.Args[1] == opencodeBridgeCommand {
+		os.Exit(OpencodeBridgeMain(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if os.Getenv(helperSleep) == "1" && len(os.Args) > 1 {
 		if n, err := strconv.Atoi(os.Args[len(os.Args)-1]); err == nil {
 			time.Sleep(time.Duration(n) * time.Second)

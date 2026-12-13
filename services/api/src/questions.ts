@@ -198,6 +198,18 @@ export const QUESTION_GUIDE = [
   "",
 ].join("\n");
 
+/**
+ * Said to the author when a person released the card by hand: they read the plan back and confirmed
+ * it, its criteria and its assumptions (three-way communication), so asking about them again would only
+ * stop the card for nothing.
+ */
+export const CONFIRMED_PLAN_SECTION = [
+  "## The owner confirmed this plan",
+  "",
+  "The owner read this card back before it started and confirmed its objective, criteria and assumptions. Treat them as settled and do not ask about them. Ask only about something new that the plan does not cover and that meets the bar below.",
+  "",
+].join("\n");
+
 /** The output where an author lists the choices it made that the card did not settle. */
 export const CHOICES_FILE = "CHOICES.json";
 

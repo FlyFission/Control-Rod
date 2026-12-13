@@ -26,7 +26,7 @@ test.describe("@functional card lifecycle", () => {
     await journal.step("intake-drafted");
 
     await card(page, survey).locator(".bd-title").click();
-    const release = drawer(page).getByRole("button", { name: "Release", exact: true });
+    const release = drawer(page).getByRole("button", { name: "Yes, start it", exact: true });
     await expect(release).toBeVisible();
     await journal.step("review-drawer-draft");
     const asked = owner.ceremonies.length;
@@ -65,7 +65,7 @@ test.describe("@functional card lifecycle", () => {
 
     // The dependent package now has its input accepted: releasing it must be open.
     await card(page, sow).locator(".bd-title").click();
-    await expect(drawer(page).getByRole("button", { name: "Release", exact: true })).toBeEnabled();
+    await expect(drawer(page).getByRole("button", { name: "Yes, start it", exact: true })).toBeEnabled();
     expect(journal.pageErrors).toEqual([]);
   });
 });

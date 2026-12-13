@@ -135,6 +135,8 @@ describe("park and resume", () => {
     expect(first.inputs.find((i: Json) => i.name === "BRIEF.md")).toBeTruthy();
     const brief1 = Buffer.from(first.inputs.find((i: Json) => i.name === "BRIEF.md").content_base64, "base64").toString();
     expect(brief1).toContain("If you need the owner to decide");
+    // Released by the policy, not by a person: nobody confirmed the plan.
+    expect(brief1).not.toContain("The owner confirmed this plan");
     const question = { question: "Metric or imperial units?", options: [{ label: "Metric", consequence: "SI throughout" }, { label: "Imperial", consequence: "US customary" }], recommended: 0, reason: "The site is in Canada" };
     const done = await asDaemon(`/runner/runs/${first.run.id}/complete`, {
       status: "succeeded",
@@ -190,6 +192,25 @@ describe("park and resume", () => {
     expect(brief).toContain("Your last run stopped to ask: Include a cover page?");
     expect(brief).toContain("They chose: **No**.");
     expect(brief).toContain("- Asked: Metric units? They chose: **Yes**.");
+  });
+
+  it("tells the author the plan is settled when a person released the card (three-way communication)", async () => {
+    const steps = { release: "click", accept: "auto", return: "click", reject: "click" };
+    expect((await signedAdmin("project.set-signing-policy", { project_id: project, steps })).statusCode).toBe(200);
+    try {
+      const id = await drafted("HEARD");
+      expect((await view(id)).package.status).toBe("draft");
+      const o = await asOwner("POST", `/packages/${id}/decisions/options`, { kind: "release", package_revision: 0 });
+      expect(o.statusCode, o.body).toBe(200);
+      const rel = await asOwner("POST", `/packages/${id}/decisions`, { kind: "release", package_revision: 0, assertion: passkey.assert(o.json().options) });
+      expect(rel.statusCode, rel.body).toBe(201);
+      const run = await claimFor("author", ["fake"], id);
+      const brief = Buffer.from(run.inputs.find((i: Json) => i.name === "BRIEF.md").content_base64, "base64").toString();
+      expect(brief).toContain("The owner confirmed this plan");
+      expect(brief.indexOf("The owner confirmed this plan")).toBeLessThan(brief.indexOf("If you need the owner to decide"));
+    } finally {
+      expect((await signedAdmin("project.set-signing-policy", { project_id: project, preset: "light" })).statusCode).toBe(200);
+    }
   });
 
   it("treats a QUESTION.json that is not a question as ordinary output", async () => {

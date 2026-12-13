@@ -148,6 +148,21 @@ type FleetItem struct {
 	GateStage     string
 	Revision      int
 	RevisionKnown bool
+	// ReadBack is a draft's three-way communication: the request in the agent's words, its plan
+	// and the choices to confirm. Shown on the decision card while the draft waits to be released.
+	ReadBack ReadBack
+}
+
+// ReadBack is what the agent heard and plans, from the draft's objective, criteria and assumptions.
+type ReadBack struct {
+	Heard   string
+	Plan    []string
+	Confirm []string
+}
+
+// Empty is true when the draft gave nothing to read back.
+func (r ReadBack) Empty() bool {
+	return strings.TrimSpace(r.Heard) == "" && len(r.Plan) == 0 && len(r.Confirm) == 0
 }
 
 // IsHealthyWorking reports whether the item is quiet, nominal running work eligible

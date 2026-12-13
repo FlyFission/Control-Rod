@@ -55,10 +55,12 @@ export interface CliEcosystem {
 }
 
 /**
- * The runtimes that can author in a repository checkout. Antigravity and Grok are fenced to the
- * workspace folder, so the dispatcher never gives them checkout authoring (daemon docs).
+ * The runtimes a person can pick to author in a repository checkout. Antigravity's file tools can
+ * only be fenced outside the home folder, so it never authors there. Grok CLI and OpenCode author
+ * in a checkout when picked; the dispatcher never seats them there on its own yet (API runtimes.ts
+ * CHECKOUT_AUTHORS_WHEN_PICKED).
  */
-export const CHECKOUT_AUTHORS: readonly CliEcosystemId[] = ["claude", "codex"];
+export const CHECKOUT_AUTHORS: readonly CliEcosystemId[] = ["claude", "codex", "grok", "opencode"];
 
 /**
  * The runtimes Control Rod starts on macOS only: their sandboxes have been checked there alone

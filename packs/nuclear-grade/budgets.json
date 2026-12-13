@@ -15,7 +15,7 @@
     },
     {
       "path": "services/api/src/brief.ts",
-      "sha256": "3547ecc8bdfa7b91d5ee02e27ff8b76214bcc343ee43f16854337c15efba0fc4"
+      "sha256": "b635ba18beb9bb6f722a059415734e5bb7c1d26e4401db56f1d2985a4380cfff"
     },
     {
       "path": "services/api/src/context-profile.ts",
@@ -34,7 +34,7 @@
       "sha256": "7a9a1ced17dcb7af5c834dac471db423ac0ee3ceceae82ec507a0e911050e3cf"
     }
   ],
-  "inputs_sha256": "6895da57786ec23014b825f4268fb619d9073c3dc6e5b5ac9d7bbbfdbc8b48bd",
+  "inputs_sha256": "c26b42f72f704894b7b507285b136d5f659261ca41368ffa4a520e84d6d2d86e",
   "briefs": [
     {
       "fixture": "general-service-quick",

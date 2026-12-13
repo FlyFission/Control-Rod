@@ -171,8 +171,8 @@ func (a opencodeAdapter) Command(run Run, ws *Workspace, p *SandboxPolicy, at Sa
 		return nil, err
 	}
 	// As for Grok: launch by digest puts the verified opencode path just after "--".
-	return exec.Command(self, opencodeBridgeCommand, grokBridgeConfigFlag+base64.StdEncoding.EncodeToString(raw), "--",
-		a.Binary(), "run", "--format", "json"), nil
+	args := append([]string{opencodeBridgeCommand, grokBridgeConfigFlag + base64.StdEncoding.EncodeToString(raw), "--", a.Binary()}, opencodeRunArgs...)
+	return exec.Command(self, args...), nil
 }
 
 // opencodeBridgeFor checks the run against what the bridge can fence and returns its settings. It
@@ -183,9 +183,6 @@ func opencodeBridgeFor(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths
 	}
 	if ws == nil {
 		return nil, errors.New("OpenCode needs a workspace")
-	}
-	if ws.Checkout != nil {
-		return nil, refuse("OpenCode cannot work in a repository checkout yet: its commands are fenced to the workspace folder, and a checkout's history lives outside it. It can check work and do tasks that need no checkout.")
 	}
 	if len(p.AllowedHosts) > 0 || NeedsNetwork(ws) {
 		return nil, refuse("OpenCode's commands run with no network here, so it cannot run a role that needs network.")
@@ -270,13 +267,19 @@ func opencodeBridgeFor(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths
 			}
 		}
 	}
-	var loaded []string
-	for _, h := range hits {
-		if !slices.ContainsFunc(deny, func(d string) bool { return within(h, d) }) {
-			loaded = append(loaded, h)
+	loaded := loadableInstructionHits(hits, deny, dir)
+	// In a checkout, Git's folders are shown read-only and the repository's own committed
+	// instruction files are allowed (checkout_author.go). Project configuration stays off either
+	// way (opencodeProcessEnv), and opencode.json is never allowed.
+	var reads []string
+	if ws.Checkout != nil {
+		if reads, err = checkoutAuthorReadDirs("OpenCode", ws, deny); err != nil {
+			return nil, err
 		}
-	}
-	if len(loaded) > 0 {
+		if err := checkoutInstructionRefusal(context.Background(), "OpenCode", ws, dir, loaded); err != nil {
+			return nil, err
+		}
+	} else if len(loaded) > 0 {
 		return nil, refuse("OpenCode would load instructions or configuration from %s. Remove it to run OpenCode.", strings.Join(loaded, ", "))
 	}
 	var prefixes []string
@@ -296,6 +299,10 @@ func opencodeBridgeFor(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths
 	cfg := &opencodeBridgeConfig{DataDir: own[0], CacheDir: own[1], Model: model, Token: hex.EncodeToString(tok)}
 	cfg.Workspace, cfg.Denied, cfg.DeniedPrefixes, cfg.Checker, cfg.Prompt = dir, deny, prefixes, ws.Checker, Prompt
 	cfg.Hosts = opencodeHosts(provider)
+	cfg.ReadDirs = reads
+	if ws.Checkout != nil {
+		cfg.Prompt = checkoutPrompt(ws)
+	}
 	if ws.Checker {
 		files, evidence, err := checkerWriteTargets(ws)
 		if err != nil {

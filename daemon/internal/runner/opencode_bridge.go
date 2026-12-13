@@ -105,6 +105,9 @@ type opencodeBridgeConfig struct {
 
 func (c *opencodeBridgeConfig) fence() *grokBridgeConfig { return &c.grokBridgeConfig }
 
+// opencodeRunArgs are OpenCode's arguments after its program.
+var opencodeRunArgs = []string{"run", "--format", "json"}
+
 // opencodeConfigContent is the whole OpenCode configuration a seat runs with.
 func opencodeConfigContent(c *opencodeBridgeConfig, mcpURL string) string {
 	provider, _ := opencodeModel(c.Model)
@@ -170,12 +173,13 @@ func opencodeProcessProfile(c *opencodeBridgeConfig, exe string, proxyPort, mcpP
 	sbplRule(&b, "deny", "file-read*", "subpath", c.Denied)
 	sbplRule(&b, "deny", "file-read*", "regex", prefixRegexes(c.DeniedPrefixes))
 	var meta []string
-	for _, p := range []string{c.Workspace, c.RunHome, c.DataDir, c.CacheDir, exe} {
+	for _, p := range append([]string{c.Workspace, c.RunHome, c.DataDir, c.CacheDir, exe}, c.ReadDirs...) {
 		meta = append(meta, ancestors(p)...)
 	}
 	slices.Sort(meta)
 	sbplRule(&b, "allow", "file-read-metadata", "literal", slices.Compact(meta))
-	sbplRule(&b, "allow", "file-read*", "subpath", []string{c.Workspace, c.RunHome, c.DataDir, c.CacheDir})
+	// A checkout's Git folders (ReadDirs) read-only, as for its commands.
+	sbplRule(&b, "allow", "file-read*", "subpath", append([]string{c.Workspace, c.RunHome, c.DataDir, c.CacheDir}, c.ReadDirs...))
 	sbplRule(&b, "allow", "file-read*", "literal", []string{exe})
 	sbplRule(&b, "allow", "file-write*", "subpath", []string{c.RunHome, c.DataDir, c.CacheDir})
 	sbplRule(&b, "allow", "file-write*", "literal", grokDevWrites)

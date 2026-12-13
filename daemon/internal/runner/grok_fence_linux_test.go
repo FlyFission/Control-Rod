@@ -395,3 +395,78 @@ func TestOpencodeLinuxBridgeDrivesOneTurn(t *testing.T) {
 		}
 	}
 }
+
+// A Grok or OpenCode author in a checkout: the checkout's Git folders sit in a denied folder (the
+// home folder, as on a real install) and are shown read-only to commands and to the agent, so git
+// status and git diff work while history, hooks and settings stay unwritable.
+func TestGrokLinuxCheckoutGitFoldersReadOnly(t *testing.T) {
+	lab := newFenceLab(t, false)
+	hostGitTestEnv(t)
+	user := lab.cfg.Denied[0]
+	main := filepath.Join(user, "repo")
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	if err := os.MkdirAll(main, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git(main, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(main, "a.txt"), []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(main, "add", ".")
+	git(main, "commit", "-q", "-m", "init")
+	wt := filepath.Join(filepath.Dir(lab.cfg.Workspace), "card")
+	git(main, "worktree", "add", "-q", "-b", "card", wt)
+	common := filepath.Join(main, ".git")
+	gitDir := filepath.Join(common, "worktrees", "card")
+	probe := filepath.Join(wt, "probe")
+	if err := copyRegularFile(lab.probe, probe); err != nil {
+		t.Fatal(err)
+	}
+	lab.probe = probe
+	lab.cfg.Workspace, lab.cfg.WriteDirs, lab.cfg.ReadDirs = wt, []string{wt}, []string{gitDir, common}
+	run := lab.process(func() string {
+		ef, err := StartEgressFilter([]string{"allowed.invalid:443"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ef.Close() })
+		return ef.Addr()
+	}())
+	for _, fenced := range []func(*testing.T, ...string) bool{lab.command, run} {
+		lab.expect(t, fenced, true, "read", filepath.Join(common, "HEAD"))
+		lab.expect(t, fenced, true, "read", filepath.Join(gitDir, "HEAD"))
+		lab.expect(t, fenced, false, "write", filepath.Join(common, "HEAD"))
+		lab.expect(t, fenced, false, "write", filepath.Join(common, "hooks", "pre-commit"))
+		lab.expect(t, fenced, false, "write", filepath.Join(gitDir, "HEAD"))
+		lab.expect(t, fenced, false, "read", lab.canary)
+	}
+	lab.expect(t, lab.command, true, "write", filepath.Join(wt, "a.txt"))
+	// git itself works in the fence: it sees the edit, and cannot commit it.
+	gitIn := func(args ...string) (string, error) {
+		cmd := lab.fence.Command(lab.cfg, append([]string{"/usr/bin/git", "-c", "core.hooksPath=/dev/null"}, args...), wt)
+		cmd.Env = append(cleanEnv(os.Environ()), "HOME="+lab.cfg.termHome(), "GIT_CONFIG_NOSYSTEM=1")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := gitIn("diff", "--stat"); err != nil || !strings.Contains(out, "a.txt") {
+		t.Errorf("git diff in the fence: %v\n%s", err, out)
+	}
+	if out, err := gitIn("status", "--porcelain"); err != nil || !strings.Contains(out, "a.txt") {
+		t.Errorf("git status in the fence: %v\n%s", err, out)
+	}
+	if out, err := gitIn("commit", "-qam", "x"); err == nil {
+		t.Errorf("git commit worked in the fence:\n%s", out)
+	}
+	if strings.TrimSpace(git(wt, "rev-list", "--count", "HEAD")) != "1" {
+		t.Error("history changed")
+	}
+}

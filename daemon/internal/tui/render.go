@@ -949,13 +949,20 @@ func renderL3Decision(state AppState, w int) string {
 		row("WHAT BLOCKS", blocks[0]+p.Muted(more))
 		return renderL3Rest(state, item, lines, w)
 	}
-	changed := decisionChanged(item, p, 3)
-	for i, c := range changed {
-		name := ""
-		if i == 0 {
-			name = "WHAT CHANGED"
+	if item.GateStage == "release" && !item.ReadBack.Empty() {
+		// Three-way communication: before work starts, the card reads back what it heard and plans.
+		for _, r := range readBackRows(item.ReadBack, p) {
+			row(r[0], r[1])
 		}
-		row(name, c)
+	} else {
+		changed := decisionChanged(item, p, 3)
+		for i, c := range changed {
+			name := ""
+			if i == 0 {
+				name = "WHAT CHANGED"
+			}
+			row(name, c)
+		}
 	}
 	blocks := decisionBlocks(item, p)
 	if len(blocks) > 3 {
@@ -1152,6 +1159,35 @@ func decisionWhy(item FleetItem, p Palette) string {
 		return p.BoldRed(GlyphTrip + " It is stuck: " + strings.Join(stuckCauses(item), ", "))
 	}
 	return p.Slate("Nothing needs you here; this is for reading")
+}
+
+// readBackRows are a draft's read-back as labelled rows: what it heard, up to three plan steps and
+// up to two choices to confirm, each with how many more there are.
+func readBackRows(r ReadBack, p Palette) [][2]string {
+	var rows [][2]string
+	if h := strings.TrimSpace(r.Heard); h != "" {
+		rows = append(rows, [2]string{"I HEARD", PlainText(h)})
+	}
+	list := func(name string, items []string, n int, numbered bool) {
+		for i, it := range items {
+			if i == n {
+				rows = append(rows, [2]string{"", p.Muted(fmt.Sprintf("… %d more in the app", len(items)-n))})
+				break
+			}
+			label := ""
+			if i == 0 {
+				label = name
+			}
+			text := PlainText(it)
+			if numbered {
+				text = fmt.Sprintf("%d. %s", i+1, text)
+			}
+			rows = append(rows, [2]string{label, text})
+		}
+	}
+	list("MY PLAN", r.Plan, 3, true)
+	list("CONFIRM", r.Confirm, 2, false)
+	return rows
 }
 
 // decisionChanged is the first lines of the change, with how much more there is.

@@ -91,7 +91,8 @@ beforeAll(async () => {
   expect((await signed("settings.repo-folders", { folders: [drive] })).statusCode).toBe(200);
   const made = await signed("project.workspace-create", { name: "app", repo: "app", workspaceRoot: drive, signing_preset: "balanced" });
   expect(made.statusCode, made.body).toBeLessThan(300);
-  const r = await post("/prompt", { repo_path: repo, text: "Add a health check" });
+  // Worded so it still goes through intake (a plain "Add ..." skips it, #376).
+  const r = await post("/prompt", { repo_path: repo, text: "The app needs a health check" });
   expect(r.statusCode, r.body).toBe(201);
   const capture = r.json().card_id as string;
   cardPackage = await intake(capture);
@@ -380,6 +381,40 @@ describe("card terminal routes", () => {
     expect((await get("linked-from-log.ts", { authorization: `Bearer ${DAEMON_TOKEN}` })).statusCode).toBe(403);
     const none = await h.app.inject({ method: "GET", url: `/packages/${plainPackage}/folder-file?path=a.ts`, headers: { cookie: ben } });
     expect(none.statusCode).toBe(409);
+  });
+
+  it("shows what the author has changed so far, without writing into the repository (#382)", async () => {
+    const get = (full = false) => h.app.inject({ method: "GET", url: `/packages/${cardPackage}/folder-diff${full ? "?full=1" : ""}`, headers: { cookie: ben } });
+    const head = execFileSync("git", ["-C", cardFolder, "rev-parse", "HEAD"]).toString().trim();
+    const author = (await h.admin.query<{ id: string; body: Record<string, any> }>(
+      "select id, body from runs where package_id = $1 and role = 'author' order by created_at desc limit 1", [cardPackage])).rows[0]!;
+    await h.admin.query("update runs set body = $2 where id = $1", [author.id, { ...author.body, checkout: { ...(author.body.checkout ?? {}), head } }]);
+    const objects = () => execFileSync("git", ["-C", repoPath, "count-objects", "-v"]).toString();
+    const before = objects();
+    const index = () => execFileSync("git", ["-C", cardFolder, "diff", "--cached", "--name-only"]).toString();
+    writeFileSync(join(cardFolder, "README.md"), "hello\nworld\n");
+    writeFileSync(join(cardFolder, "health.ts"), "export const ok = 1;\nexport const up = 2;\n");
+    mkdirSync(join(cardFolder, ".controlrod-run-x"), { recursive: true });
+    writeFileSync(join(cardFolder, ".controlrod-run-x", "brief.md"), "bookkeeping\n");
+    const r = await get();
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.headers["cache-control"]).toBe("no-store");
+    const d = r.json();
+    expect(d.run_id).toBe(author.id);
+    expect(d.base).toBe(head);
+    expect(d.files.map((f: { path: string }) => f.path).sort()).toEqual(expect.arrayContaining(["README.md", "health.ts"]));
+    expect(d.files.some((f: { path: string }) => f.path.includes(".controlrod-run-"))).toBe(false);
+    expect(d.files.find((f: { path: string }) => f.path === "health.ts")).toMatchObject({ added: 2, removed: 0 });
+    expect(d.text).toBeUndefined();
+    const full = (await get(true)).json();
+    expect(full.text).toContain("+export const up = 2;");
+    expect(full.cut).toBeUndefined();
+    // Nothing was written into the repository's objects or the folder's own index.
+    expect(objects()).toBe(before);
+    expect(index()).toBe("");
+    const none = await h.app.inject({ method: "GET", url: `/packages/${plainPackage}/folder-diff`, headers: { cookie: ben } });
+    expect(none.statusCode).toBe(409);
+    expect((await h.app.inject({ method: "GET", url: `/packages/${cardPackage}/folder-diff`, headers: { authorization: `Bearer ${DAEMON_TOKEN}` } })).statusCode).toBe(403);
   });
 
   it("opens a terminal only for the person who set up Control Rod, since the shell runs as their account", async () => {

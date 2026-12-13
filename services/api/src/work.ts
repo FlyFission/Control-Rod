@@ -17,7 +17,8 @@ import { type DataLane, LANE_ORDER, admitted, hasLaneAuthority, isLane, laneHold
 import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
 import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
-import { CHOICES_GUIDE, QUESTION_FILE, QUESTION_GUIDE, answerSection, answeredFor, openQuestions, questionIn, readAnswer, recordQuestion } from "./questions.js";
+import { noteSameCause } from "./same-cause.js";
+import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, QUESTION_FILE, QUESTION_GUIDE, answerSection, answeredFor, openQuestions, questionIn, readAnswer, recordQuestion } from "./questions.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
@@ -43,15 +44,18 @@ import { checkInstructionPaths } from "./instruction-firewall.js";
 import { pullRequestWatcher } from "./pr-watch.js";
 import { fixupTarget } from "./fixup.js";
 import { worktreeRemovedAt } from "./tidy.js";
-import { issueOf } from "./issues.js";
+import { issueOf, namedIssueFile } from "./issues.js";
+import { getOriginRemoteUrl } from "./repo-git.js";
+import { SAFE_OWNER_REPO, parseGithubOwnerRepoFromUrl } from "./repo-paths.js";
 import { ACTION_ROLES, type SignerAction, highConsequence, holdsHardwareKey, lockSigner, needsOf, requireAuthority, requireHardwareKey, signingGaps } from "./authority.js";
 import { teach } from "./refusals.js";
-import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, RUNNABLE, activePin, recordProbes, withFake } from "./runtimes.js";
+import { type ProbeArtifact, CHECKER_ORDER, CHECKOUT_AUTHORS, CHECKOUT_AUTHORS_WHEN_PICKED, RUNNABLE, checkoutAuthorsFor, activePin, recordProbes, withFake } from "./runtimes.js";
 import { exhaustedAgents, usageHoldReason } from "./usage-limits.js";
 import { benchedRuntimes, setupView } from "./setup.js";
-import { projectDefaultLane, projectRuntimePrefs } from "./workspace-projects.js";
+import { projectDefaultLane, projectRuntimePrefs, resolveWorkspaceMode } from "./workspace-projects.js";
 import { currentCredential, ownerOf } from "./tenancy.js";
-import { type SigningPolicy, governingPolicy, modeFor, policyReleasesNow, policyRef, policySignerValid } from "./signing-policy.js";
+import { type SigningPolicy, ROUTINE_LANES, governingPolicy, modeFor, policyForProject, policyReleasesNow, policyRef, policySignerValid } from "./signing-policy.js";
+import { directPackage, simpleChange, taskText } from "./direct-start.js";
 import { PRACTICE_AUTHOR, PRACTICE_CHECKER, PRACTICE_RUNTIME_HOLD, captureProjectId, guardPracticeCapture, isPracticeProject, isPracticeRuntime, practiceOffer } from "./practice.js";
 import { checkerModelAdmitted, countedProvider, defaultCheckerModel, verifyCountedAttestation } from "./run-attestation.js";
 import { mayBeSameRuntime, vendorFamilies } from "./vendor-families.js";
@@ -233,16 +237,33 @@ export async function createCapture(db: Db, cfg: WorkConfig, user: string, text:
     throw new Refusal(400, "too-large", `The text is ${visible.length.toLocaleString("en-US")} characters. A capture holds up to ${limits.visible_text.toLocaleString("en-US")}, not counting attachments`);
   }
   const checkout = checkoutSelection === undefined ? undefined : await bindCheckout(checkoutSelection);
+  // A task in a repository that names a GitHub issue carries the issue's words, so the author, which
+  // has no network, need not stop to ask for them (issues.ts). Typed tasks only: an import brings its own.
+  let text2 = visible;
+  if (checkout && !names.has("issue.md") && files.length < limits.attachments) {
+    const repo = SAFE_OWNER_REPO.test(checkout.repo)
+      ? checkout.repo.replace(/\.git$/i, "").toLowerCase()
+      : parseGithubOwnerRepoFromUrl(await getOriginRemoteUrl(checkout.path, checkout.root).catch(() => ""));
+    const named = await namedIssueFile({}, visible, repo);
+    const said = named ? `${visible}\n\n${named.line}` : visible;
+    if (named && said.length <= limits.visible_text && (!named.file || named.file.bytes.length <= limits.attachment_bytes)) {
+      text2 = said;
+      if (named.file) files.push(named.file);
+    }
+  }
   const capture = {
     schema_version: "0.1.0",
     id: `C-${randomUUID().slice(0, 8)}`,
-    text: visible,
+    text: text2,
     source,
     ...(checkout ? { checkout } : {}),
     created_at: now(),
     disposition: "pending",
   };
   return command(db, "capture.create", async (c) => {
+    // A simple ask may be released in this transaction (startWithoutIntake), so it holds the SCRAM
+    // gate first, as every release does: a SCRAM pull then waits for it or is seen by it.
+    await enterScramGate(c);
     // The disclosure gate: only a classified capture goes on to intake, and only a person with lane
     // authority classifies. Anyone else's capture waits, unclassified, for someone who can.
     await guardPracticeCapture(c, user, visible, checkout);
@@ -262,7 +283,7 @@ export async function createCapture(db: Db, cfg: WorkConfig, user: string, text:
     }
     if (classified) {
       await markObject(c, "capture", capture.id, lane!, `classified at capture by ${user}`);
-      await queueRun(c, cfg, capture.id, 0, "intake", 1);
+      if (!(await startWithoutIntake(c, cfg, body, files.map((f) => f.name)))) await queueRun(c, cfg, capture.id, 0, "intake", 1);
     }
     await appendEvent(c, "capture.created", capture.id, { kind: "human", id: user }, {
       attachments: files.map((f) => f.name),
@@ -351,6 +372,15 @@ export async function dismissCapture(db: Db, cfg: WorkConfig, { userName: user, 
     await appendEvent(c, "capture.dismissed", id, { kind: "human", id: user }, { previous_disposition: cap.disposition ?? "pending" });
     return next;
   });
+}
+
+/** Whether a person (not the signing policy) released this revision: they confirmed the plan it carries. */
+export async function releasedByPerson(c: Tx, packageId: string, revision: number): Promise<boolean> {
+  const r = await c.query(
+    "select 1 from decisions where package_id = $1 and package_revision = $2 and kind = 'release' and body->'actor'->>'kind' = 'human' limit 1",
+    [packageId, revision],
+  );
+  return r.rows.length > 0;
 }
 
 /** Whether a capture has ever had an intake run or produced a package. */
@@ -1994,6 +2024,8 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
           inputs.push(file(`previous/${o.name}`, o.bytes));
         }
       }
+      // Three-way communication: a person released this revision by hand, so its plan is confirmed.
+      if (await releasedByPerson(c, pkg.id, pkg.revision)) extra.push(CONFIRMED_PLAN_SECTION);
       extra.push(QUESTION_GUIDE, CHOICES_GUIDE);
     }
   }
@@ -2061,7 +2093,7 @@ async function pinnedOffer(c: Tx, offer: string[], role: string, artifacts: Map<
 
 const CHECKOUT_DAEMON_KEY = "checkout-daemon";
 const PRACTICE_HOLD_KEY = "practice-runtime";
-const CHECKOUT_RUNTIME_HOLD = "This run is bound to a checkout and waits for Claude Code or Codex on a connected daemon: the runtimes offered here cannot author in a checkout yet.";
+const CHECKOUT_RUNTIME_HOLD = "This run is bound to a checkout and waits for Claude Code or Codex on a connected daemon (or Grok CLI or OpenCode, when picked as the author).";
 const CHECKOUT_RUNTIME_KEY = "checkout-runtime";
 const CHECKOUT_DAEMON_HOLD = "This run is bound to a checkout and waits for a connected daemon that can hold exclusive custody of it. The daemon that asked cannot (older version or a host without custody).";
 
@@ -2239,8 +2271,11 @@ async function claimOnce(
           }
           await releaseHold(c, cfg, row, "lane");
           // A checkout author is pinned only among checkout-capable runtimes, so another runtime's
-          // pin never stands in for theirs (the hold names the real blocker).
-          const seatable = row.body.checkout ? admittedHere.filter((r) => CHECKOUT_AUTHORS.includes(r)) : admittedHere;
+          // pin never stands in for theirs (the hold names the real blocker). Grok CLI and OpenCode
+          // count here; below, they author only when picked.
+          const seatable = row.body.checkout
+            ? admittedHere.filter((r) => CHECKOUT_AUTHORS.includes(r) || CHECKOUT_AUTHORS_WHEN_PICKED.includes(r))
+            : admittedHere;
           if (!seatable.length) {
             await holdRun(c, cfg, row, pkg.id, CHECKOUT_RUNTIME_HOLD, "sandbox", CHECKOUT_RUNTIME_KEY);
             continue;
@@ -2337,8 +2372,10 @@ async function claimOnce(
               specStageAgent(pkgSpec, "author") ??
               projPrefs?.laneAgents?.drafting ??
               projPrefs?.author;
-            // A checkout run goes only to a runtime that can author in a checkout.
-            const authors = row.body.checkout ? offer.filter((r) => CHECKOUT_AUTHORS.includes(r)) : offer;
+            // A checkout run goes only to a runtime that can author in a checkout: Claude Code or Codex,
+            // or Grok CLI or OpenCode when the card picked them.
+            const checkoutAuthors = checkoutAuthorsFor(preferredAuthor ? runtimeName(preferredAuthor) : "");
+            const authors = row.body.checkout ? offer.filter((r) => checkoutAuthors.includes(r)) : offer;
             if (!authors.length && offer.length) {
               // Held, not skipped silently: say why on the run, replacing any older hold.
               await holdRun(c, cfg, row, pkg.id, CHECKOUT_RUNTIME_HOLD, "sandbox", CHECKOUT_RUNTIME_KEY);
@@ -2351,7 +2388,7 @@ async function claimOnce(
             // recorded on the run and said on the card, never silent.
             const chosenAuthor = preferredAuthor ? runtimeName(preferredAuthor) : "";
             if (row.role === "author" && runtime && chosenAuthor && runtime !== chosenAuthor) {
-              const why = whyUnavailable(chosenAuthor, await seatFacts(row.body.checkout ? { checkoutAuthors: CHECKOUT_AUTHORS } : {}));
+              const why = whyUnavailable(chosenAuthor, await seatFacts(row.body.checkout ? { checkoutAuthors } : {}));
               authorSwitch = { from: chosenAuthor, to: runtime, why: unavailablePhrase(why) };
             }
             if (runtime) {
@@ -2807,7 +2844,9 @@ export async function runEvidence(db: Db, cfg: WorkConfig, runId: string, body: 
       : `After a restart the daemon found leader ${r.pid} and its process group gone (boot ${r.boot_id}); process group containment cannot see processes that left the group.`;
     if (row.status === "running") {
       const lost = { ...row.body, status: "lost", finished_at: now(), label: "Lost",
-        error: "The daemon restarted while this run was running; its process is gone and nothing was reported. It can be requeued.",
+        error: whole || row.role === "pre-check"
+          ? "The runner restarted mid-run. Its process is gone and nothing was reported."
+          : "The runner restarted mid-run. A stray process could still be changing files, so it waits for you.",
         outcome_unknown: { since: now(), reason: "the daemon restarted before the run's completion was reported" } };
       delete lost.lease_expires_at;
       validate(cfg, "Run.json", lost);
@@ -2818,11 +2857,57 @@ export async function runEvidence(db: Db, cfg: WorkConfig, runId: string, body: 
     }
     if (!whole) {
       await appendEvent(c, "run.evidence", row.id, agent, { package: row.package_id, observation: "process-gone", containment: r.containment, evidence });
+      // A checker works read-only in its sandbox, so a stray process of it cannot change the work.
+      if (row.role === "pre-check") await retryLostRun(c, cfg, row.id, false);
       return { run_id: runId, reconciled: false };
     }
     const reconciled = await reconcileTx(c, cfg, row, "process-gone", evidence, agent);
+    await retryLostRun(c, cfg, row.id, true);
     return { run_id: runId, reconciled };
   });
+}
+
+/**
+ * A run lost when the runner restarted (issue #438) runs again once on its own, where the signing
+ * policy lets cards run on their own and the restarted runner accounted for the run: an author only
+ * when its scope was proved empty (`proven`), a check also on process group evidence, because a
+ * checker works read-only. A process group cannot prove a writing process that left it stopped, so
+ * a lost author on process group containment keeps waiting for a person. Once per run chain, never
+ * after the owner asked it to stop, and only while the card still waits on this run. Product
+ * default (change record lost-run-retry).
+ */
+async function retryLostRun(c: Tx, cfg: WorkConfig, runId: string, proven: boolean): Promise<void> {
+  const row = (await c.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1`, [runId])).rows[0];
+  if (!row || row.status !== "lost") return;
+  if (row.role !== "pre-check" && !(row.role === "author" && proven)) return;
+  if (row.body.requeued_as || row.body.stop_requested_at) return;
+  if ((row.body.generation ?? 1) !== 1 || row.body.requeue_of) return;
+  const latest = await c.query<{ id: string }>(
+    "select id from runs where package_id = $1 and package_revision = $2 and role = $3 order by round desc, created_at desc limit 1",
+    [row.package_id, row.package_revision, row.role]);
+  if (latest.rows[0]?.id !== row.id) return;
+  const pkg = await currentPackage(c, row.package_id);
+  const want = row.role === "author" ? ["in-work", "released"] : ["in-verification"];
+  if (!pkg || pkg.revision !== row.package_revision || !want.includes(pkg.status)) return;
+  const policy = await governingPolicy(c, pkg);
+  if (!policy || !(await policyReleasesNow(c, policy))) return;
+  const by: Actor = { kind: "system", id: `policy:${policy.id}` };
+  try {
+    await requeueChecks(c, row, row.package_id, true);
+  } catch (e) {
+    if (e instanceof Refusal) return;
+    throw e;
+  }
+  if (row.body.outcome_unknown && !row.body.reconciliation) {
+    await reconcileTx(c, cfg, row, "abandoned",
+      `The runner restarted while this check ran and found its process group gone; a checker works read-only in its sandbox, so Control Rod ran it again once, under signing policy ${policy.id} v${policy.version}.`, by);
+  }
+  const fresh = (await c.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1`, [runId])).rows[0]!;
+  try {
+    await requeueTx(c, cfg, by, fresh, row.package_id);
+  } catch (e) {
+    if (!(e instanceof Refusal)) throw e;
+  }
 }
 
 /** The longest reason a person may sign for an override, a recheck or a reconcile. */
@@ -4157,17 +4242,7 @@ async function finishIntake(c: Tx, cfg: WorkConfig, row: Json, outputs: { name: 
     // A playbook launch is recorded too, so a project default set while intake ran cannot move the
     // drafts onto a pack their tickets were not shaped for.
     pkg.workflow = taggedWorkflow ?? "playbook";
-    // An agent never lowers a lane: a package is at least as sensitive as the request it came from.
-    const capLane = await laneOf(c, "capture", capture.id, capture.lane);
-    if (capLane && isLane(pkg.data_lane) && !covers(pkg.data_lane, capLane)) pkg.data_lane = capLane;
-    validate(cfg, "WorkPackage.json", pkg);
-    await checkDependsOn(c, String(pkg.id), pkg);
-    await c.query("insert into packages (id, revision, status, capture_id, body) values ($1, 0, 'draft', $2, $3)", [pkg.id, capture.id, pkg])
-      .catch((e) => { throw dependencyRefusal(e); });
-    await markObject(c, "package", String(pkg.id), pkg.data_lane, `drafted by intake from capture ${capture.id}`, await packageInputs(c, pkg, capture.id));
-    // Nuclear-grade, as intake judged it, is recorded where no draft edit reaches: the signing floor reads it.
-    await appendEvent(c, "package.drafted", pkg.id, agent, { capture: capture.id, nuclear: isNuclearDraft });
-    if(cfg.guidedPreparation) await enrollPreparationTx(c,cfg,SYSTEM,pkg.id as string,{package_revision:0,idempotency_key:`intake-${capture.id}-${pkg.id}`});
+    await insertDraftTx(c, cfg, capture, pkg, agent, isNuclearDraft, "drafted by intake");
     created.push(pkg.id as string);
   }
   const updated = { ...capture, disposition: "package", package_id: created[0] };
@@ -4177,6 +4252,57 @@ async function finishIntake(c: Tx, cfg: WorkConfig, row: Json, outputs: { name: 
   // completion already holds the SCRAM gate; a card the policy, SCRAM or preparation refuses
   // simply stays a draft for a person.
   for (const id of created) await autoDecide(c, cfg, id, 0, "release");
+}
+
+/** Files one drafted package from a capture: lane floor, schema, dependencies, marking, event, preparation. */
+async function insertDraftTx(c: Tx, cfg: WorkConfig, capture: Json, pkg: Json, agent: Actor, nuclear: boolean, how: string): Promise<void> {
+  // An agent never lowers a lane: a package is at least as sensitive as the request it came from.
+  const capLane = await laneOf(c, "capture", capture.id, capture.lane);
+  if (capLane && isLane(pkg.data_lane) && !covers(pkg.data_lane, capLane)) pkg.data_lane = capLane;
+  validate(cfg, "WorkPackage.json", pkg);
+  await checkDependsOn(c, String(pkg.id), pkg);
+  await c.query("insert into packages (id, revision, status, capture_id, body) values ($1, 0, 'draft', $2, $3)", [pkg.id, capture.id, pkg])
+    .catch((e) => { throw dependencyRefusal(e); });
+  await markObject(c, "package", String(pkg.id), pkg.data_lane, `${how} from capture ${capture.id}`, await packageInputs(c, pkg, capture.id));
+  // Nuclear-grade, as intake judged it, is recorded where no draft edit reaches: the signing floor reads it.
+  await appendEvent(c, "package.drafted", pkg.id, agent, { capture: capture.id, nuclear });
+  if(cfg.guidedPreparation) await enrollPreparationTx(c,cfg,SYSTEM,pkg.id as string,{package_revision:0,idempotency_key:`intake-${capture.id}-${pkg.id}`});
+}
+
+/**
+ * A simple ask skips the intake run (issue #376): a classified software request with a repository
+ * checkout, in a playbook software project whose signed policy releases routine cards on its own,
+ * that reads as exactly one change (direct-start.ts). Its one package is drafted here as intake would
+ * draft it and released at once. Every rule that decides the release is checked before the draft is
+ * filed; if the release still refuses (SCRAM, an administrative change in flight), the card waits as
+ * a draft for a person, exactly as an intake draft would. Returns whether the draft was filed. Three-way
+ * on sets release to a press, so it always keeps intake.
+ */
+async function startWithoutIntake(c: Tx, cfg: WorkConfig, capture: Json, attachments: string[]): Promise<boolean> {
+  if (!capture.checkout || cfg.guidedPreparation || !isLane(capture.lane) || !ROUTINE_LANES.has(capture.lane)) return false;
+  const text = String(capture.text ?? "");
+  const tags = captureTags(text) ?? [];
+  if (tags.some((t) => t.key === "mode" && t.value.toLowerCase() !== "software")) return false;
+  if (captureNamesWorkflow(text)) return false;
+  const projectIds = [...new Set(tags.filter((t) => t.key === "project-id").map((t) => t.value.trim()))];
+  if (projectIds.length !== 1) return false;
+  const task = taskText(text);
+  if (!simpleChange(task)) return false;
+  const owner = await ownerOf(c, "capture", capture.id);
+  const project = (await c.query<{ body: Json }>(
+    "select body from projects where id = $1 and org_id = $2 and coalesce(body->>'status', 'active') = 'active'", [projectIds[0], owner?.org_id])).rows[0]?.body;
+  if (!project || project.mode !== "software" || resolveWorkspaceMode(project) === "nuclear-grade") return false;
+  if (!(await policyReleasesNow(c, await policyForProject(c, project)))) return false;
+  if ((await intakeWorkflow(c, capture.id, text)).workflow !== "playbook") return false;
+  if (await resolveSavedWorkflowSpec(c, { package_id: capture.id, role: "intake" }, undefined)) return false;
+  const pkg = directPackage(`${capture.id.slice(2).toUpperCase()}-1`, task, projectIds[0]!, capture.lane, attachments);
+  await insertDraftTx(c, cfg, capture, pkg, SYSTEM, false, "drafted from the request itself");
+  const updated = { ...capture, disposition: "package", package_id: pkg.id };
+  validate(cfg, "Capture.json", updated);
+  await c.query("update captures set body = $2 where id = $1", [capture.id, updated]);
+  await appendEvent(c, "capture.started-directly", capture.id, SYSTEM, { package: pkg.id });
+  await autoDecide(c, cfg, String(pkg.id), 0, "release");
+  return true;
 }
 
 async function finishAuthor(c: Tx, cfg: WorkConfig, row: Json, agent: Actor, outputs: { name: string; bytes: Buffer }[] = [], tests: TestRun | null = null) {
@@ -4810,7 +4936,7 @@ export async function office(db: Db, orgId: string) {
     }
   }
   const rank: Record<string, number> = { lost: 0, dispute: 0, unfinished: 0, question: 1, accept: 1, release: 2, permission: 3 };
-  return items.sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9) || a.since.localeCompare(b.since));
+  return noteSameCause(items).sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9) || a.since.localeCompare(b.since));
 }
 
 const median = (xs: number[]) => {

@@ -8,19 +8,27 @@ import { RecentCaptures } from "../components/Captures.js";
 import { projectDisplayName, useProjects } from "../lib/projects.js";
 import { readSession, writeSession } from "../lib/storage.js";
 import { useOpenNewWork } from "../lib/newWork.js";
+import { MODE_COPY, useMode, type EngineeringMode } from "../lib/mode.js";
 
 const FILTER_KEY = "cr.packages.filter";
 const STATUS_KEY = "cr.packages.status";
 
-/** The board's words for where a card stands, so a card reads the same here as on the board. */
-const CARD_STATUS: Record<WorkPackage["status"], string> = {
-  draft: "Ready to release",
-  released: "Agent working",
-  "in-work": "Agent working",
-  "in-verification": "Being checked",
-  accepted: "Accepted",
-  closed: "Closed",
-};
+/**
+ * The board's words for where a card stands, in the workspace's engineering mode, so a card reads the
+ * same here as on the board. The list carries no pre-check outcome, so a card in verification may be
+ * with the checker or waiting on the person: it reads a neutral "In review" rather than the column word.
+ */
+export function cardStatusWords(mode: EngineeringMode): Record<WorkPackage["status"], string> {
+  const cols = MODE_COPY[mode].boardColumns;
+  return {
+    draft: cols.ready,
+    released: cols.drafting,
+    "in-work": cols.drafting,
+    "in-verification": "In review",
+    accepted: cols.reached,
+    closed: "Closed",
+  };
+}
 
 /**
  * All cards (specification 12): every card in every project, to find one and open it. New work
@@ -54,6 +62,8 @@ function PackageList() {
   const all = q.data ?? [];
   const shown = useMemo(() => filterPackages(all, text, status), [all, text, status]);
   const projects = useProjects();
+  const mode = useMode();
+  const CARD_STATUS = useMemo(() => cardStatusWords(mode), [mode]);
   return (
     <section className="panel packages-list" aria-labelledby="pkg-list-title">
       <div className="panel-head">

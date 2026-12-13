@@ -326,7 +326,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
                         <span>{displayNameForAgent(effectiveAgent)}</span>
                       </>
                     ) : (
-                      <span className="muted">Council seat</span>
+                      <span className="muted">Default agent (none ready yet)</span>
                     )}
                   </span>
 
@@ -346,7 +346,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
                       value={block.agent ?? ""}
                       onChange={(e) => onAssignAgentToSkill(block.id, e.target.value || null)}
                     >
-                      <option value="">Council seat ({defaultAgentName})</option>
+                      <option value="">Default agent ({defaultAgentId ? defaultAgentName : "none ready yet"})</option>
                       {AGENTS.map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.name}{a.runnable ? "" : " (not sandboxed yet)"}

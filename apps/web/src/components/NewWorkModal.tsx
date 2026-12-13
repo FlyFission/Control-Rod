@@ -7,7 +7,7 @@ import { useActionLock } from "../lib/scramLock.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, explain } from "../api/client.js";
 import type { DataLane, NewCapture, WorkspaceProject } from "../api/types.js";
-import { CAPTURE_LIMIT } from "./CaptureBox.js";
+import { CAPTURE_LIMIT } from "../lib/attachments.js";
 import { LOCAL_ONLY, LanePicker } from "./LanePicker.js";
 import { WORKFLOWS, WORKFLOW_DESCRIPTION, WORKFLOW_LABEL, type Workflow } from "../lib/workflow.js";
 import { useWorkflowInForce } from "../lib/workflowInForce.js";

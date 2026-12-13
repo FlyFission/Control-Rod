@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { captureSummaryText } from "../features/board/CaptureCard.js";
 import { CardLink } from "./CardPanel.js";
 import { Link } from "@tanstack/react-router";
@@ -27,8 +27,18 @@ export function RecentCaptures() {
     [q.data],
   );
   const waiting = items.filter(captureNeedsYou).length;
+  // Opens itself once when a request waits on the person; after that the person's toggle owns it, so
+  // it never collapses under them when the count drops, nor pops open on a later load.
+  const needsYou = waiting > 0;
+  const [open, setOpen] = useState(needsYou);
+  const openedForYou = useRef(needsYou);
+  useEffect(() => {
+    if (!needsYou || openedForYou.current) return;
+    openedForYou.current = true;
+    setOpen(true);
+  }, [needsYou]);
   return (
-    <details className="panel captures-panel" open={waiting > 0 || undefined}>
+    <details className="panel captures-panel" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
         <h2 id="captures-title">Recent requests</h2>
         <span className="muted small">{waiting > 0 ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : items.length}</span>
@@ -117,7 +127,7 @@ function CaptureRow({ c }: { c: CaptureView }) {
         </div>
       )}
       {disposition === "package" && (c.package_ids ?? (c.package_id ? [c.package_id] : [])).map(id => (
-        <p key={id}><CardLink id={id} className="link">Open the card</CardLink></p>
+        <p key={id}><CardLink id={id} className="link">Open the card {id}</CardLink></p>
       ))}
     </li>
   );

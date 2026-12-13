@@ -19,6 +19,9 @@ export const CAPTURE_LIMITS = {
 
 export const FILE_LIMIT = CAPTURE_LIMITS.attachmentBytes;
 
+/** The most visible text one capture may carry, from the same contract. */
+export const CAPTURE_LIMIT = CAPTURE_LIMITS.visibleText;
+
 /** Names cannot carry quotes or line breaks into the fence's info string. */
 export function safeName(name: string): string {
   return name.replace(/["\r\n`]/g, "_");

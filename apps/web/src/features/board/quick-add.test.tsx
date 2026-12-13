@@ -12,7 +12,7 @@ import { hydrateServerProjects, selectProject, WorkspaceProjectUser } from "../.
 import { saveMode } from "../../lib/mode.js";
 import { BoardView } from "./BoardView.js";
 import { NewWorkContext } from "../../lib/newWork.js";
-import { CAPTURE_LIMIT } from "../../components/CaptureBox.js";
+import { CAPTURE_LIMIT } from "../../lib/attachments.js";
 import { inTypingContext, splitPaste } from "./QuickAdd.js";
 import { captureLine } from "./CaptureCard.js";
 import { CaptureDrawer } from "./CaptureDrawer.js";

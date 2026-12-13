@@ -16,6 +16,7 @@ import { type Presentation, TIER_LABEL, presentation } from "./scaling.js";
 import { story, traceFacts } from "./story.js";
 import { StoryLine, allRunEvents } from "./StoryLine.js";
 import { PackageLoadError } from "../../components/PackageLoadError.js";
+import { DaemonNotice } from "../../components/DaemonNotice.js";
 import { FindingDetail } from "../../components/FindingDetail";
 
 const ROLE_WORDS: Record<string, string> = { intake: "Intake", author: "Author", "pre-check": "Pre-check" };
@@ -45,6 +46,7 @@ export function CasePage({ id }: { id: string }) {
         </Link>
         <h1>{pkg.title}</h1>
         <p className="case-status">{decidedLine(view) ?? stageSentence(view)}</p>
+        <DaemonNotice running={view.runs.filter((r) => r.status === "running").length} />
         <details className="case-about">
           <summary className="small muted">About this card</summary>
           <dl className="case-about-list small">

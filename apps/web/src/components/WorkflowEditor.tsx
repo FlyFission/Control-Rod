@@ -143,6 +143,12 @@ export function WorkflowEditor({
   const [historyPast, setHistoryPast] = useState<WorkflowSpecV1[]>([]);
   const [historyFuture, setHistoryFuture] = useState<WorkflowSpecV1[]>([]);
   const [view, setView] = useState<EditorView>("editor");
+  // More options is the person's to open and close. Leaving the flow editor opens it, since the view
+  // switch lives inside; nothing here ever closes it under the person.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  useEffect(() => {
+    if (view !== "editor") setAdvancedOpen(true);
+  }, [view]);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [selectedPfdStepId, setSelectedPfdStepId] = useState<string | null>(null);
   const [portModalOpen, setPortModalOpen] = useState(false);
@@ -592,8 +598,11 @@ export function WorkflowEditor({
         </div>
       </div>
 
+      {/* What blocks or weakens a save stays in view, never folded away with the tuning. */}
+      <AnnunciatorStrip spec={spec} councilFlow={councilFlow} validation={validation} />
+
       {/* Everything past the preset and the check-ins is for tuning: closed until asked for. */}
-      <details className="wfe-advanced" open={view !== "editor" || undefined}>
+      <details className="wfe-advanced" open={advancedOpen} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}>
         <summary>More options: context depth, other views, importing skills</summary>
         <div className="wfe-advanced-body">
           <div className="wfe-control">
@@ -653,7 +662,6 @@ export function WorkflowEditor({
             </button>
           </div>
 
-          <AnnunciatorStrip spec={spec} councilFlow={councilFlow} validation={validation} />
         </div>
       </details>
 

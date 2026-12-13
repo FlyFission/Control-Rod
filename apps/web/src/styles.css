@@ -856,6 +856,19 @@ select {
 .captures-panel > summary h2 {
   margin: 0;
 }
+.captures-panel > summary::-webkit-details-marker {
+  display: none;
+}
+/* The flex summary drops the native marker; this puts the open/closed cue back. */
+.captures-panel > summary::before {
+  content: "▸";
+  color: var(--muted);
+  width: 1em;
+  flex-shrink: 0;
+}
+.captures-panel[open] > summary::before {
+  content: "▾";
+}
 .package-row {
   display: flex;
   flex-direction: column;

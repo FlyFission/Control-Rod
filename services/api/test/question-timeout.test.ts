@@ -1,6 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { DEFAULT_QUESTION_TIMEOUT_SECONDS, answerOverdueQuestions, questionTimeoutFrom } from "../src/question-timeout.js";
+import { tx } from "../src/db/index.js";
+import { appendEvent } from "../src/events.js";
+import { DEFAULT_QUESTION_TIMEOUT_SECONDS, type RefusedQuestions, answerOverdueQuestions, questionTimeoutFrom } from "../src/question-timeout.js";
 import { loadValidator } from "../src/schemas.js";
 import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
@@ -167,6 +169,18 @@ describe("answering by policy", () => {
     expect(next.inputs.some((i: Json) => i.name === "previous/draft.md")).toBe(true);
     await asDaemon(`/runner/runs/${next.run.id}/complete`, { status: "succeeded", outputs: [{ name: "report.md", content_base64: b64("done in metric") }] });
     expect((await view(id)).package.status).toBe("in-verification");
+
+    // Light accepts a pass on its own, but not one built on an answer nobody gave: the card stops at
+    // review with the note, so the person can still send it back with another answer.
+    const check = await claimFor("pre-check", ["codex"], id);
+    const checked = await asDaemon(`/runner/runs/${check.run.id}/complete`, { status: "succeeded", outputs: [], verification: { outcome: "pass", findings: [] } });
+    expect(checked.statusCode, checked.body).toBe(200);
+    const after = await view(id);
+    expect(after.package.status).toBe("in-verification");
+    expect(after.decisions.find((d: Json) => d.kind === "accept")).toBeUndefined();
+    expect(after.policy_answer).toMatchObject({ choice: 1 });
+    const skipped = await h.db.query<{ body: Json }>("select body from events where body->>'subject' = $1 and body->>'type' = 'decision.auto-skipped'", [id]);
+    expect(skipped.rows.map((e) => e.body.data)).toContainEqual(expect.objectContaining({ kind: "accept", reason: "policy-answer" }));
   });
 
   it("never answers a question with no recommended option", async () => {
@@ -183,9 +197,44 @@ describe("answering by policy", () => {
       const id = await drafted(`HC${grade.toUpperCase()}`);
       await asks(id);
       await h.admin.query("update packages set body = jsonb_set(body, '{grade}', to_jsonb($2::text)) where id = $1", [id, grade]);
-      expect(await answerOverdueQuestions(h.db, cfg(), T, later())).toEqual([]);
+      const refused: RefusedQuestions = new Map();
+      expect(await answerOverdueQuestions(h.db, cfg(), T, later(), refused)).toEqual([]);
       expect(await answers(id)).toHaveLength(0);
+      // Refused once, it is skipped from then on without taking the card's lock: a sweep finishes
+      // while another transaction holds the package row.
+      const run = (await view(id)).question.run_id;
+      expect(refused.get(run)).toBeDefined();
+      const holder = await h.admin.connect();
+      try {
+        await holder.query("begin");
+        await holder.query("select 1 from packages where id = $1 for update", [id]);
+        const swept = await Promise.race([
+          answerOverdueQuestions(h.db, cfg(), T, later(), refused),
+          new Promise<"blocked">((r) => setTimeout(() => r("blocked"), 3000)),
+        ]);
+        expect(swept).toEqual([]);
+      } finally {
+        await holder.query("rollback");
+        holder.release();
+      }
     }
+  });
+
+  it("is not crowded out by questions that can never be answered", async () => {
+    // A card whose question a person answered, carrying 30 questions from runs that are not its
+    // latest (a requeue replaced them), all older than the one question that can be answered.
+    const stale = await drafted("STALE");
+    const s = await asks(stale);
+    expect((await asOwner("POST", `/packages/${stale}/runs/${s.run.id}/answer`, { choice: 0 })).statusCode).toBe(201);
+    await tx(h.admin, async (c) => {
+      for (let i = 0; i < 30; i++) {
+        await appendEvent(c, "package.question", stale, { kind: "system", id: "test" }, { ...QUESTION, run: `R-superseded-${i}`, revision: 0, round: 1 });
+      }
+    });
+    const id = await drafted("AFTERSTALE");
+    await asks(id);
+    expect(await answerOverdueQuestions(h.db, cfg(), T, later())).toEqual([id]);
+    expect(await answers(stale)).toHaveLength(1);
   });
 
   it("never answers when three-way communication is on, or a person released the card by hand", async () => {

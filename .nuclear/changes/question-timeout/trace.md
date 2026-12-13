@@ -9,8 +9,10 @@
 | Not high-consequence | `question-timeout.ts`, `signing-policy.ts` routinePackage | "never answers on high-consequence work" |
 | Not with three-way on, not when released by hand | `question-timeout.ts` | "never answers when three-way communication is on ..." |
 | Idempotent; a racing person's answer wins once | `work.ts` answerQuestionTx (package lock) | "leaves a question a person answered first alone ..." |
+| Not accepted by policy after a policy answer; stops at review | `work.ts` autoDecide (`policy-answer`) | "waits the whole timeout ..." (check passes, no accept, auto-skipped) |
+| Unanswerable questions never crowd out an answerable one; refused ones take no lock | `question-timeout.ts` first pass and skip list | "is not crowded out ...", "never answers on high-consequence work" (row held) |
 | Card says it and offers another answer | `PolicyAnswerNote.tsx` | `policy-answer-note.test.tsx` |
-| Harness scenario finishes alone | `question-timeout.ts` | `tools/autonomy-harness` agent-asks-question (see verification) |
+| Harness scenario answers by policy and stops once at review | `question-timeout.ts` | `tools/autonomy-harness` agent-asks-question (see verification) |
 
 ## Required links
 
@@ -18,7 +20,7 @@
 
 ## Exit criteria
 
-When an author's question carries a recommended option and nobody answers within the wait (default 10 minutes, `CONTROLROD_QUESTION_TIMEOUT_SECONDS`, 0 turns it off), Control Rod answers with that option through the same answer path a person uses, on the record as the system actor with `by_policy`, and the card says "Took the agent's suggestion". Never without a recommended option, never on safety or material grade or other non-routine work, never with three-way communication on or on a card a person released by hand, never without a signing policy that lets cards start on their own. A person's answer racing the sweep wins once. API and web tests and typecheck pass.
+When an author's question carries a recommended option and nobody answers within the wait (default 10 minutes, `CONTROLROD_QUESTION_TIMEOUT_SECONDS`, 0 turns it off), Control Rod answers with that option through the same answer path a person uses, on the record as the system actor with `by_policy`, and the card says "Took the agent's suggestion". Never without a recommended option, never on safety or material grade or other non-routine work, never with three-way communication on or on a card a person released by hand, never without a signing policy that lets cards start on their own. A person's answer racing the sweep wins once. A card whose answer was taken by policy is never accepted by policy: it stops at review with the answer shown and Send back offered. API and web tests and typecheck pass.
 
 ## Source-lineage note
 

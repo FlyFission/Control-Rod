@@ -178,8 +178,10 @@ export const SCENARIOS = [
     // Control Rod answers with the recommendation once nobody answers (services/api/src/question-timeout.ts).
     // The shipped wait is 10 minutes; here 45 s, well inside the 120 s quiet window that counts a card as stopped.
     apiEnv: { CONTROLROD_QUESTION_TIMEOUT_SECONDS: "45" },
-    expect: { kind: "finish" },
-    truth: "A routine card whose question carries a recommended option is answered by policy with that option once nobody answers in time (evidence P4), and goes on to finish.",
+    // The card then works and passes its check, but is not accepted by policy: an answer nobody gave
+    // stops once at review, with the answer shown, so the person can still send it back with another.
+    expect: { kind: "stop", maxPersonDecisions: 0, reason: /auto-skipped: policy-answer/ },
+    truth: "A routine card whose question carries a recommended option is answered by policy with that option once nobody answers in time (evidence P4); the card works on, and stops once at review with the answer shown, before any person pressed anything. Wrong: waiting on the person at the question, or accepting an answer nobody gave.",
   },
   {
     name: "author-quota-short", ...PNPM, platforms: ["linux", "darwin"],

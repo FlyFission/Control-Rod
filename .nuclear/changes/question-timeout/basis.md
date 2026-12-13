@@ -22,13 +22,13 @@ The autonomy harness (`tools/autonomy-harness`, scenario `agent-asks-question`) 
 
 | # | Decision | Owner's words | Given | Reading | Out of scope |
 |---|---|---|---|---|---|
-| D1 | Questions should not hold a card the person told an agent to do. | "people just want to tell an agent to do something and not get questioned" | 2026-12-13, relayed in the swarm lead's brief to this lane | Answer a recommended question by policy after a wait, so the card finishes. | Removing the person's own answer. |
+| D1 | Questions should not hold a card the person told an agent to do. | "people just want to tell an agent to do something and not get questioned" | 2026-12-13, relayed in the swarm lead's brief to this lane | Answer a recommended question by policy after a wait, so the card goes on; it stops once at review so the person can change the answer. | Removing the person's own answer. |
 | D2 | Asking the person is opt-in. | none: authoring agent's choice, open to the owner | 2026-12-13, this lane (the lead's brief relays, not in the owner's exact words, that anything that questions the user is opt-in and off by default) | Three-way communication on, or a card released by hand, means the person asked to be asked: never answered for them. | Changing what three-way does elsewhere. |
 | D3 | Default wait of 10 minutes, set by environment, 0 off. | none: authoring agent's choice, open to the owner | 2026-12-13, this lane | See proposal item 6. | A per-project setting. |
 
 ## Out of scope
 
-Per-project wait; reopening a policy answer while the next author run is already working (the person changes it by sending the card back); accept-by-policy projects where the card is accepted before the person looks (the note stays on the card; Send back is not offered after accept). `kernel/`, `policies/`, the runner and ADRs untouched. `spec/` gains one optional view field.
+Per-project wait; reopening a policy answer while the next author run is already working (the person changes it by sending the card back); `kernel/`, `policies/`, the runner and ADRs untouched. `spec/` gains one optional view field.
 
 ## Required links
 
@@ -36,7 +36,7 @@ Per-project wait; reopening a policy answer while the next author run is already
 
 ## Exit criteria
 
-When an author's question carries a recommended option and nobody answers within the wait (default 10 minutes, `CONTROLROD_QUESTION_TIMEOUT_SECONDS`, 0 turns it off), Control Rod answers with that option through the same answer path a person uses, on the record as the system actor with `by_policy`, and the card says "Took the agent's suggestion". Never without a recommended option, never on safety or material grade or other non-routine work, never with three-way communication on or on a card a person released by hand, never without a signing policy that lets cards start on their own. A person's answer racing the sweep wins once. API and web tests and typecheck pass.
+When an author's question carries a recommended option and nobody answers within the wait (default 10 minutes, `CONTROLROD_QUESTION_TIMEOUT_SECONDS`, 0 turns it off), Control Rod answers with that option through the same answer path a person uses, on the record as the system actor with `by_policy`, and the card says "Took the agent's suggestion". Never without a recommended option, never on safety or material grade or other non-routine work, never with three-way communication on or on a card a person released by hand, never without a signing policy that lets cards start on their own. A person's answer racing the sweep wins once. A card whose answer was taken by policy is never accepted by policy: it stops at review with the answer shown and Send back offered. API and web tests and typecheck pass.
 
 ## Source-lineage note
 

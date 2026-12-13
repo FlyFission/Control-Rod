@@ -4740,6 +4740,13 @@ export async function autoDecide(c: Tx, cfg: WorkConfig, pkgId: string, revision
     return false;
   }
   if (kind === "accept") {
+    // Control Rod took the agent's own suggestion for a question nobody answered (question-timeout.ts):
+    // a person sees that answer, and can send the card back with another one, before it is accepted.
+    if ((await policyAnswerOf(c, pkgId, revision)).policy_answer) {
+      await appendEvent(c, "decision.auto-skipped", pkgId, SYSTEM, { kind, revision, policy: policy.id, reason: "policy-answer",
+        detail: "Control Rod answered the agent's question with its own suggestion, so a person accepts the change or sends it back with another answer." });
+      return false;
+    }
     // The deliverable on record is the latest author run that finished (subjectOf).
     const basis = (await c.query<{ id: string }>(
       `select id from runs where package_id = $1 and package_revision = $2 and role = 'author' and status = 'succeeded'

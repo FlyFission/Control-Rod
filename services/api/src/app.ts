@@ -456,8 +456,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // Questions with a recommended option that nobody answered in time are answered with it, on the
   // same timer (question-timeout.ts). A failed pass is logged; the next one tries again.
   const questionTimeout = opts.questionTimeoutSeconds ?? DEFAULT_QUESTION_TIMEOUT_SECONDS;
-  const answerOverdue = () => answerOverdueQuestions(db, cfg, questionTimeout)
-    .catch((e) => (opts.onError ?? ((err) => console.error("[control-rod] question sweep failed:", err)))(e));
+  // Passes that overlap (a slow pass still running when the timer fires again) share one pass.
+  let sharedAnswer: Promise<unknown> | null = null;
+  const answerOverdue = () => (sharedAnswer ??= answerOverdueQuestions(db, cfg, questionTimeout)
+    .catch((e) => (opts.onError ?? ((err) => console.error("[control-rod] question sweep failed:", err)))(e))
+    .finally(() => (sharedAnswer = null)));
   const sweepEvery = opts.sweepSeconds ?? 15;
   cfg.supervision = { startedAt: Date.now(), sweepSeconds: sweepEvery };
   if (sweepEvery > 0) {

@@ -114,6 +114,8 @@ export async function observe({ client, sc, captureId, deadlineMs, minWatchMs = 
         for (const r of [lastAuthor, lastCheck].filter(Boolean)) parts.push(...summarizeRun(r));
         for (const r of rs.filter((x) => x.status === "queued" && x.waiting_reason)) parts.push(...summarizeRun(r));
         if (v.package?.status && v.package.status !== "accepted") parts.push(`package ${v.package.status}`);
+        // The answer Control Rod took for the person (question-timeout), as the card shows it.
+        if (v.policy_answer) parts.push(`took the agent's suggestion: ${v.policy_answer.options?.[v.policy_answer.choice]?.label ?? v.policy_answer.choice}`);
       }
       for (const b of mine) {
         if (/question|dispute|inconclusive|pr-not-opened|auto-skipped|precheck|pre-check/.test(b.type)) {

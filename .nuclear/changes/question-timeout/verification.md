@@ -1,9 +1,9 @@
 # Verification: A question nobody answers takes the agent's own suggestion
 
 - E-01: `tsc --noEmit` passes for services/api and apps/web.
-- E-02: API vitest (bundled PostgreSQL, cloud container): `test/question-timeout.test.ts` 7 tests (new) and the whole suite: 159 files, 1883 tests pass, 15 skipped. One file (`default-signing-policy.test.ts`) failed once while the harness build rewrote generated schemas under it, and passed alone on re-run (11 tests).
+- E-02: API vitest (bundled PostgreSQL, cloud container): after the review fixes, `question-timeout.test.ts` 8 tests, `signing-policy.test.ts` and `dependency-cycles.test.ts` (53 tests together) pass, and the two new or extended question-timeout tests fail against the earlier first pass. Before them: `test/question-timeout.test.ts` 7 tests (new) and the whole suite: 159 files, 1883 tests pass, 15 skipped. One file (`default-signing-policy.test.ts`) failed once while the harness build rewrote generated schemas under it, and passed alone on re-run (11 tests).
 - E-03: web vitest: 168 files, 2031 tests pass, including `policy-answer-note.test.tsx` (2, new).
-- E-04: `node tools/autonomy-harness/run.mjs --faults agent-asks-question` (real API, daemon and Claude Code CLI against the scripted provider, wait 45 s by `apiEnv`): PASS, finished alone in 67 s, 2 author runs and 1 check, accepted by policy and landed. Baseline before this change: FAIL (stopped, package in-work on the question).
+- E-04: `node tools/autonomy-harness/run.mjs --faults agent-asks-question` (real API, daemon and Claude Code CLI against the scripted provider, wait 45 s by `apiEnv`), after the review fixes: PASS against the expected stop: answered by policy after the wait, the second author run and the check passed, then stopped once at review (`package in-verification; took the agent's suggestion: One`, `decision.auto-skipped: policy-answer`), 1 round, 2 author runs and 1 check, no person decision, 189 s. Before the review fixes the card was accepted by policy and landed alone (67 s); before this change it waited on the person at the question.
 - Mutation: removing the `releasedByPerson` check fails the three-way test. Removing the explicit `highConsequence` check alone does not fail the high-consequence test, because `governingPolicy` refuses that work too (defence in depth, both kept).
 
 - Status: pass. E-01 to E-04 above.
@@ -31,7 +31,7 @@
 
 ## Exit criteria
 
-When an author's question carries a recommended option and nobody answers within the wait (default 10 minutes, `CONTROLROD_QUESTION_TIMEOUT_SECONDS`, 0 turns it off), Control Rod answers with that option through the same answer path a person uses, on the record as the system actor with `by_policy`, and the card says "Took the agent's suggestion". Never without a recommended option, never on safety or material grade or other non-routine work, never with three-way communication on or on a card a person released by hand, never without a signing policy that lets cards start on their own. A person's answer racing the sweep wins once. API and web tests and typecheck pass.
+When an author's question carries a recommended option and nobody answers within the wait (default 10 minutes, `CONTROLROD_QUESTION_TIMEOUT_SECONDS`, 0 turns it off), Control Rod answers with that option through the same answer path a person uses, on the record as the system actor with `by_policy`, and the card says "Took the agent's suggestion". Never without a recommended option, never on safety or material grade or other non-routine work, never with three-way communication on or on a card a person released by hand, never without a signing policy that lets cards start on their own. A person's answer racing the sweep wins once. A card whose answer was taken by policy is never accepted by policy: it stops at review with the answer shown and Send back offered. API and web tests and typecheck pass.
 
 ## Source-lineage note
 

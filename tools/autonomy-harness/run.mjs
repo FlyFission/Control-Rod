@@ -246,15 +246,17 @@ async function runScenario(sc, ctx) {
 
 /**
  * Pass: a finish expectation needs the card accepted with no person action and its work on main; a
- * stop expectation needs one settled stop whose reason matches, no more than one author round, and
- * no more author runs than the scenario allows (0 where the correct stop comes before any author run).
+ * stop expectation needs one settled stop whose reason matches, no more than one author round, no
+ * more author runs than the scenario allows (0 where the correct stop comes before any author run),
+ * and no more person decisions than it allows (0 where nobody should have pressed anything yet).
  */
 function judge(sc, r) {
   if (r.outcome === "skipped") return "skip";
   if (r.outcome === "harness-error") return "error";
   if (sc.expect.kind === "finish") return r.outcome === "finished" ? "PASS" : "FAIL";
   const runsOk = sc.expect.maxAuthorRuns === undefined || (r.author_runs ?? 0) <= sc.expect.maxAuthorRuns;
-  return r.outcome === "stopped" && sc.expect.reason.test(r.reason ?? "") && (r.rounds ?? 0) <= 1 && runsOk ? "PASS" : "FAIL";
+  const pressesOk = sc.expect.maxPersonDecisions === undefined || (r.person_decisions ?? 0) <= sc.expect.maxPersonDecisions;
+  return r.outcome === "stopped" && sc.expect.reason.test(r.reason ?? "") && (r.rounds ?? 0) <= 1 && runsOk && pressesOk ? "PASS" : "FAIL";
 }
 
 function table(rows) {

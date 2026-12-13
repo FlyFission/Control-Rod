@@ -7,23 +7,28 @@
  *   node tools/autonomy-harness/run.mjs [--faults all|none|<name,...>] [--threshold 0.5] [--json out.json]
  *                                      [--run-as <user>] [--skip-build] [--keep] [--list]
  *
- * Linux: needs root (or passwordless sudo) for one private mount namespace; the stack runs as
- * --run-as (default: $SUDO_USER, else "ubuntu", else "runner"). Exits 1 below the threshold, 2 on a
- * harness error. See README.md.
+ * Linux: needs root (or passwordless sudo) for one private mount namespace. The build runs first, as
+ * the person who started the harness (before sudo), so nothing in the checkout or their caches ends up
+ * owned by root; the stack runs as --run-as (default: $SUDO_USER, else "ubuntu", else "runner").
+ * Exits 1 below the threshold, 2 on a harness error. See README.md.
+ *
+ * Process levels on Linux: [person] -> sudo -> [root, outside] -> unshare -> [root, inside: the stack].
+ * Each outer level passes a stop signal in and waits for the level below; only the innermost one
+ * handles signals itself (stops the stack). The root-outside level owns the work folder and removes it.
  */
-import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
 import { tmpdir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "./lib/client.mjs";
 import { makeFixtureRepo } from "./lib/fixtures.mjs";
-import { inNamespace, macGlobal, reexecInNamespace } from "./lib/netns.mjs";
+import { awaitChild, inNamespace, macGlobal, reexecInNamespace } from "./lib/netns.mjs";
 import { startProvider } from "./lib/provider.mjs";
 import { observe } from "./lib/observe.mjs";
-import { startStack, userOf, chownTree, runAs } from "./lib/stack.mjs";
+import { startStack, userOf, chownTree, runAs, asUser } from "./lib/stack.mjs";
 import { makeTls } from "./lib/tls.mjs";
-import { SCENARIOS } from "./scenarios.mjs";
+import { SCENARIOS, authorFiles } from "./scenarios.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
@@ -77,38 +82,100 @@ function stackPath() {
   return dirs.filter((d) => !others.some((o) => existsSync(join(d, o)))).join(":");
 }
 
+/**
+ * Versions of the host toolchain. Each probe runs with a throwaway HOME and no XDG folders, so a probe
+ * run as root (`claude --version` in particular) never writes into the person's own ~/.claude or caches.
+ */
 function hostFacts() {
-  const v = (cmd, a) => { try { return execFileSync(cmd, a, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n")[0]; } catch { return "missing"; } };
-  return {
-    os: `${OS} ${v("uname", ["-r"])}`,
-    commit: v("git", ["-C", REPO, "rev-parse", "--short=12", "HEAD"]),
-    claude: v(which("claude") || "claude", ["--version"]),
-    node: process.version, pnpm: v("pnpm", ["--version"]), go: v("go", ["version"]), python: v("python3", ["--version"]),
-    bwrap: OS === "linux" ? v("bwrap", ["--version"]) : "n/a",
-  };
+  const home = mkdtempSync(join(tmpdir(), "autonomy-harness-facts-"));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("XDG_")));
+  Object.assign(env, { HOME: home });
+  const v = (cmd, a) => { try { return execFileSync(cmd, a, { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n")[0]; } catch { return "missing"; } };
+  try {
+    return {
+      os: `${OS} ${v("uname", ["-r"])}`,
+      commit: v("git", ["-c", `safe.directory=${REPO}`, "-C", REPO, "rev-parse", "--short=12", "HEAD"]),
+      claude: v(which("claude") || "claude", ["--version"]),
+      node: process.version, pnpm: v("pnpm", ["--version"]), go: v("go", ["version"]), python: v("python3", ["--version"]),
+      bwrap: OS === "linux" ? v("bwrap", ["--version"]) : "n/a",
+    };
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 }
 
-/** Builds before the network namespace (go may fetch modules). --skip-build reuses services/api/dist and AH_DAEMON_BIN. */
-function build(work) {
-  const daemonBin = join(work, "controlrod");
+/** The checkout's owner, when this process is root and someone else owns the checkout: the build runs as them. */
+function repoOwner() {
+  if (process.getuid?.() !== 0) return null;
+  const { uid, gid } = statSync(REPO);
+  if (uid === 0) return null;
+  let home = "";
+  try { home = execFileSync("getent", ["passwd", String(uid)], { encoding: "utf8" }).split(":")[5] ?? ""; } catch { /* macOS: no getent */ }
+  if (!home) try { home = execFileSync("sh", ["-c", 'eval echo "~$(id -nu "$1")"', "sh", String(uid)], { encoding: "utf8" }).trim(); } catch { /* none */ }
+  return { uid, gid, home };
+}
+
+/**
+ * Builds the spec package, the control plane (services/api/dist) and the daemon into `outDir`, before
+ * any network namespace (go may fetch modules). Run as the person who owns the checkout, with their own
+ * HOME, so dist/ and the go and pnpm caches stay theirs. --skip-build reuses services/api/dist and
+ * AH_DAEMON_BIN.
+ */
+function build(outDir) {
+  const daemonBin = join(outDir, "controlrod");
   if (opts.skipBuild && existsSync(join(REPO, "services/api/dist/server.js")) && process.env.AH_DAEMON_BIN) {
-    execFileSync("cp", [process.env.AH_DAEMON_BIN, daemonBin]);
+    copyFileSync(process.env.AH_DAEMON_BIN, daemonBin);
     return daemonBin;
   }
-  log("building the spec package, the control plane and the daemon");
-  execFileSync("pnpm", ["--filter", "@control-rod/spec", "run", "build"], { cwd: REPO, stdio: ["ignore", "ignore", "inherit"] });
-  execFileSync("pnpm", ["--filter", "@control-rod/api", "run", "build"], { cwd: REPO, stdio: ["ignore", "ignore", "inherit"] });
-  execFileSync("go", ["build", "-o", daemonBin, "./cmd/controlrod"], { cwd: join(REPO, "daemon"), stdio: "inherit" });
+  const owner = repoOwner();
+  const run = (cmd, a, cwd) => {
+    if (!owner) return execFileSync(cmd, a, { cwd, stdio: ["ignore", "ignore", "inherit"] });
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("XDG_") && !k.startsWith("SUDO_")));
+    Object.assign(env, { HOME: owner.home || mkdtempSync(join(tmpdir(), "autonomy-harness-home-")) });
+    const u = asUser({ uid: owner.uid, gid: owner.gid, name: String(owner.uid) }, cmd, a);
+    return execFileSync(u.cmd, u.args, { cwd, env, stdio: ["ignore", "ignore", "inherit"], ...u.opts });
+  };
+  log(`building the spec package, the control plane and the daemon${owner ? ` as uid ${owner.uid}` : ""}`);
+  run("pnpm", ["--filter", "@control-rod/spec", "run", "build"], REPO);
+  run("pnpm", ["--filter", "@control-rod/api", "run", "build"], REPO);
+  // The binary is written where the builder can write, then copied into place.
+  const tmpBin = owner ? join(mkdtempSync(join(tmpdir(), "autonomy-harness-bin-")), "controlrod") : daemonBin;
+  if (owner) chownTree(dirname(tmpBin), { uid: owner.uid, gid: owner.gid });
+  run("go", ["build", "-o", tmpBin, "./cmd/controlrod"], join(REPO, "daemon"));
+  if (tmpBin !== daemonBin) {
+    copyFileSync(tmpBin, daemonBin);
+    rmSync(dirname(tmpBin), { recursive: true, force: true });
+  }
   return daemonBin;
 }
 
+function runAsUser() {
+  const name = opts.runAs || process.env.SUDO_USER || ["ubuntu", "runner"].find((u) => { try { return userOf(u); } catch { return false; } });
+  return process.getuid?.() === 0 ? userOf(name) : null;
+}
+
+/** The work folder when the run ends: removed, or with --keep handed to the stack user. */
+function finishWork(work, as) {
+  if (opts.keep) {
+    if (as) chownTree(work, as);
+    log(`kept ${work}`);
+  } else {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
 let current = null;
-for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-  process.on(sig, async () => {
-    log(`${sig}: stopping the stack`);
-    await current?.stop({ keep: opts.keep }).catch(() => undefined);
-    process.exit(130);
-  });
+const cleanups = [];
+/** Only the process that runs the stack handles stop signals itself: it stops the stack, undoes host changes, then exits. */
+function handleStops() {
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    process.on(sig, async () => {
+      log(`${sig}: stopping the stack`);
+      await current?.stop({ keep: opts.keep }).catch(() => undefined);
+      for (const f of cleanups.splice(0).reverse()) try { f(); } catch { /* best effort */ }
+      process.exit(130);
+    });
+  }
 }
 
 async function runScenario(sc, ctx) {
@@ -131,7 +198,7 @@ async function runScenario(sc, ctx) {
     const baseCommit = makeFixtureRepo(sc.fixture, repo, { PNPM_VERSION: ctx.facts.pnpm, ...(sc.vars ?? {}) }, sc.mutate ? (d) => sc.mutate(d, write) : undefined, ctx.as);
     const project = await client.project(sc.fixture, stack.repos, { author: "claude", checker: "fake" });
     await stack.startDaemon();
-    const typed = `${sc.agent ? "Add a small helper with a test" : "Do the task"} (ah-scenario=${sc.name})`;
+    const typed = `${sc.typed ?? (sc.agent ? "Add a small helper with a test" : "Do the task")} (ah-scenario=${sc.name})`;
     const made = await client.prompt(repo, typed);
     log(`${sc.name}: card ${made.card_id} in project ${project.id ?? made.project_id}`);
     let killed = false;
@@ -150,12 +217,21 @@ async function runScenario(sc, ctx) {
     };
     const result = await observe({ client, sc, captureId: made.card_id, deadlineMs: sc.settleMs || opts.settleMs || 0, minWatchMs: sc.minWatchMs ?? 0, log, onTick });
     if (result.outcome === "finished") {
-      // Proof the work landed: the repository's main branch moved past the fixture base, with the author's files.
+      // Proof the work landed: main moved past the fixture base, holds every file the scripted author
+      // wrote, and holds the commit each landing record names.
       const git = (...a) => runAs(ctx.as, "git", ["-C", repo, ...a]).trim();
       const head = git("rev-parse", "main");
       const files = head === baseCommit ? [] : git("diff", "--name-only", baseCommit, head).split("\n").filter(Boolean);
+      const wanted = authorFiles(sc);
+      const missing = wanted.filter((f) => !files.includes(f));
+      const commits = (result.landed_events ?? []).map((e) => String(e.data?.commit ?? "")).filter(Boolean);
+      const offMain = commits.filter((c) => { try { git("merge-base", "--is-ancestor", c, "main"); return false; } catch { return true; } });
       result.landed_files = files;
+      result.landed_reported_files = (result.landed_events ?? []).reduce((n, e) => n + (Number(e.data?.files) || 0), 0);
       if (!files.length) Object.assign(result, { outcome: "stopped", reason: `the card says it landed, but main is still the fixture base (${baseCommit.slice(0, 10)})` });
+      else if (missing.length) Object.assign(result, { outcome: "stopped", reason: `the card says it landed, but main lacks the author's ${missing.join(", ")}` });
+      else if (!commits.length) Object.assign(result, { outcome: "stopped", reason: "the landing record names no commit" });
+      else if (offMain.length) Object.assign(result, { outcome: "stopped", reason: `the landing record names ${offMain.map((c) => c.slice(0, 10)).join(", ")}, which main does not hold` });
     }
     return { ...result, base_commit: baseCommit, seconds: Math.round((Date.now() - started) / 1000), logs: opts.keep ? base : undefined };
   } catch (e) {
@@ -168,13 +244,17 @@ async function runScenario(sc, ctx) {
   }
 }
 
-/** Pass: a finish expectation needs the card accepted with no person action; a stop expectation needs one settled stop whose reason matches. */
+/**
+ * Pass: a finish expectation needs the card accepted with no person action and its work on main; a
+ * stop expectation needs one settled stop whose reason matches, no more than one author round, and
+ * no more author runs than the scenario allows (0 where the correct stop comes before any author run).
+ */
 function judge(sc, r) {
   if (r.outcome === "skipped") return "skip";
   if (r.outcome === "harness-error") return "error";
   if (sc.expect.kind === "finish") return r.outcome === "finished" ? "PASS" : "FAIL";
-  // Stop once: the named reason, and no more than one author round spent on it.
-  return r.outcome === "stopped" && sc.expect.reason.test(r.reason ?? "") && (r.rounds ?? 0) <= 1 ? "PASS" : "FAIL";
+  const runsOk = sc.expect.maxAuthorRuns === undefined || (r.author_runs ?? 0) <= sc.expect.maxAuthorRuns;
+  return r.outcome === "stopped" && sc.expect.reason.test(r.reason ?? "") && (r.rounds ?? 0) <= 1 && runsOk ? "PASS" : "FAIL";
 }
 
 function table(rows) {
@@ -185,33 +265,65 @@ function table(rows) {
   return [line(cols), w.map((n) => "-".repeat(n)).join("-|-"), ...data.map(line)].join("\n");
 }
 
+/** The person's level (Linux): build as the person, then run the harness again as root through sudo, and wait for it. */
+async function viaSudo() {
+  const user = process.env.USER || userOf(process.env.LOGNAME)?.name;
+  const prebuilt = mkdtempSync(join(tmpdir(), "autonomy-harness-build-"));
+  try {
+    const bin = opts.skipBuild && process.env.AH_DAEMON_BIN ? resolve(process.env.AH_DAEMON_BIN) : build(prebuilt);
+    log("re-running under sudo for a private mount namespace (nothing outside it changes)");
+    // sudo's secure_path would replace PATH; `env` puts the person's PATH (their node, pnpm, go, claude) back.
+    const child = spawn("sudo", ["-n", "-E", "env", `PATH=${process.env.PATH ?? ""}`, `AH_PREBUILT=${bin}`,
+      process.execPath, ...process.argv.slice(1), ...(opts.runAs ? [] : ["--run-as", user])], { stdio: "inherit" });
+    return await awaitChild(child);
+  } finally {
+    rmSync(prebuilt, { recursive: true, force: true });
+  }
+}
+
+/** Root, outside the namespace (Linux): the work folder, the daemon binary and the CA, then the namespace. */
+async function outsideNamespace() {
+  const as = runAsUser();
+  const work = mkdtempSync(join(process.env.AH_TMP ?? tmpdir(), "autonomy-harness-"));
+  chmodSync(work, 0o755);
+  try {
+    const daemonBin = join(work, "controlrod");
+    if (process.env.AH_PREBUILT) copyFileSync(process.env.AH_PREBUILT, daemonBin);
+    else build(work);
+    const tls = makeTls(work);
+    return await reexecInNamespace(work, tls, process.argv.slice(1), { offline: !opts.online });
+  } finally {
+    finishWork(work, as);
+  }
+}
+
 async function main() {
   if (opts.list) {
     for (const s of SCENARIOS) console.log(`${s.name.padEnd(30)} ${s.expect.kind.padEnd(7)} ${s.platforms.join(",").padEnd(13)} ${s.fault}`);
     return 0;
   }
-  if (OS === "linux" && !inNamespace()) {
-    if (process.getuid() !== 0) {
-      const user = process.env.USER || userOf(process.env.LOGNAME)?.name;
-      log("re-running under sudo for a private mount namespace (nothing outside it changes)");
-      const r = execFileSync("sudo", ["-n", "-E", process.execPath, ...process.argv.slice(1), ...(opts.runAs ? [] : ["--run-as", user])], { stdio: "inherit" });
-      return 0;
-    }
-    const work = mkdtempSync(join(process.env.AH_TMP ?? tmpdir(), "autonomy-harness-"));
-    chmodSync(work, 0o755);
-    build(work);
-    const tls = makeTls(work);
-    return await reexecInNamespace(work, tls, process.argv.slice(1), { offline: !opts.online });
-  }
+  if (OS === "linux" && !inNamespace()) return process.getuid() !== 0 ? viaSudo() : outsideNamespace();
 
+  // From here on this process runs the stack.
+  handleStops();
+  const as = runAsUser();
+  const ownWork = !process.env.AH_WORK;
   const work = process.env.AH_WORK ?? mkdtempSync(join(tmpdir(), "autonomy-harness-"));
+  // Outside Linux nothing outside this process owns the work folder: it is removed (or kept) here.
+  if (ownWork) cleanups.push(() => finishWork(work, as));
+  try {
+    return await inside(work, as);
+  } finally {
+    for (const f of cleanups.splice(0).reverse()) try { f(); } catch (e) { log(`cleanup: ${e?.message ?? e}`); }
+  }
+}
+
+async function inside(work, as) {
   const tls = OS === "linux" ? { key: join(work, "server.key"), cert: join(work, "server.crt"), ca: join(work, "ca.crt") } : makeTls(work);
   if (OS === "darwin") {
-    if (!opts.macGlobal) throw new Error("macOS: pass --mac-global on a disposable runner (it edits /etc/hosts and trusts the harness CA machine wide)");
-    macGlobal(tls);
+    if (!opts.macGlobal) throw new Error("macOS: pass --mac-global on a disposable CI runner (it edits /etc/hosts and trusts the harness CA machine wide, and undoes both at the end)");
+    cleanups.push(macGlobal(tls));
   }
-  const runAsName = opts.runAs || process.env.SUDO_USER || ["ubuntu", "runner"].find((u) => { try { return userOf(u); } catch { return false; } });
-  const as = process.getuid?.() === 0 ? userOf(runAsName) : null;
   const facts = hostFacts();
   log("host", JSON.stringify(facts));
   const daemonBin = OS === "linux" ? join(work, "controlrod") : build(work);
@@ -254,8 +366,10 @@ async function main() {
   console.log(`\nfinished alone: ${alone}/${ran.length} = ${score.toFixed(2)}   expected outcome met: ${passed}/${ran.length}   harness errors: ${errors}   threshold: ${opts.threshold}`);
   const report = { date: new Date().toISOString(), host: facts, threshold: opts.threshold, finished_alone: alone, ran: ran.length, score, expected_met: passed, rows };
   writeFileSync(join(work, "report.json"), JSON.stringify(report, null, 1));
-  if (opts.json) writeFileSync(opts.json, JSON.stringify(report, null, 1));
-  if (as) chownTree(work, null);
+  if (opts.json) {
+    writeFileSync(opts.json, JSON.stringify(report, null, 1));
+    if (as) chownTree(opts.json, as);
+  }
   if (errors) return 2;
   return score < opts.threshold ? 1 : 0;
 }

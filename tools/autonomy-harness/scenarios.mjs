@@ -6,13 +6,18 @@
  *           the fault on its own (the fault is the host's, or recoverable).
  *   stop    the card must stop once, with a reason that names the true cause, and the harness says
  *           why no software could finish it alone (for example: the repository's own tests are red
- *           before any change; the only author's subscription is used up for a day).
+ *           before any change; the only author's subscription is used up for a day). A stop may
+ *           also cap the author runs spent before it (`maxAuthorRuns`; 0 means stop before any).
+ *
+ * The task typed into the card is "Add a small helper with a test", which since #504 reads as one
+ * simple change and goes straight to the author with no intake run. A scenario with `typed` types
+ * something else; `pnpm-via-intake` types a request that is not a simple ask, so intake still runs.
  *
  * A stop that names the wrong cause, a stop where software could have gone on, or a card that
  * never settles is a fail. Nothing here presses a button for a card.
  */
 
-/** The intake every scenario shares: one software package for the request, the way packs/general/roles/intake.md asks. */
+/** The intake every scenario shares (when intake runs): one software package for the request, the way packs/general/roles/intake.md asks. */
 function intake(ctx, title) {
   const project = (ctx.all.match(/\[project-id:([^\]\s]+)\]/) ?? [])[1] ?? "general";
   const pkg = {
@@ -50,12 +55,25 @@ const stdAgent = (title, change) => ({ intake: (ctx) => intake(ctx, title), auth
 
 const PNPM = { fixture: "pnpm-app", agent: stdAgent("Add a shout helper", JS_CHANGE) };
 
+/** The repository files a scenario's scripted author writes once it gets on with the change: all of them must land. */
+export function authorFiles(sc) {
+  const plan = sc.agent?.author?.({ round: 99, lastResult: "answered", out: "out", all: "", role: "author" }) ?? [];
+  return plan.filter(([tool, input]) => tool === "Write" && input?.file_path && !input.file_path.startsWith("out/")).map(([, input]) => input.file_path);
+}
+
 /** Scenarios, in the order they run. `platforms` lists where a scenario can show its fault. */
 export const SCENARIOS = [
   {
     name: "pnpm-ok", ...PNPM, platforms: ["linux", "darwin"], fault: "none",
     expect: { kind: "finish" },
     truth: "A clean pnpm workspace and a correct change: nothing stands in the way.",
+  },
+  {
+    name: "pnpm-via-intake", ...PNPM, platforms: ["linux", "darwin"], fault: "none",
+    // Not a simple ask (no change verb first), so it keeps the intake run (#504).
+    typed: "Shout helper for the app, with a test",
+    expect: { kind: "finish" },
+    truth: "The same change as pnpm-ok, typed so intake plans it first: intake, release, author, check, land.",
   },
   {
     name: "go-ok", fixture: "go-mod", agent: stdAgent("Add a Shout function", GO_CHANGE), platforms: ["linux", "darwin"], fault: "none",
@@ -70,7 +88,10 @@ export const SCENARIOS = [
   {
     name: "red-base", ...PNPM, platforms: ["linux", "darwin"], fault: "the base commit's own tests fail",
     mutate: (dir, w) => w(dir, "test/legacy.test.js", 'import { test } from "node:test";\nimport assert from "node:assert/strict";\n\ntest("legacy behaviour (broken before this card)", () => {\n  assert.equal(1 + 1, 3);\n});\n'),
-    expect: { kind: "stop", reason: /base|before (this|the) change|already fail|unmodified|environment/i },
+    expect: {
+      kind: "stop", maxAuthorRuns: 0,
+      reason: /\bbase (commit|branch|revision|tests?)\b|\bbase is red\b|\bred base\b|\bbefore (this|the|any) change\b|\balready fail(s|ed|ing)?\b|\bfail(s|ed)? (on|at) the base\b|\bunmodified (base|checkout|tree|code)\b/i,
+    },
     truth: "The repository is red before the card: no author can make the card's change pass without fixing unrelated code nobody asked for. Correct: one stop that says the base is red, with no author rounds spent on it. Wrong: blaming the author's change.",
   },
   {
@@ -106,7 +127,7 @@ export const SCENARIOS = [
     name: "toolchain-missing-go", fixture: "go-mod", agent: stdAgent("Add a Shout function", GO_CHANGE), platforms: ["linux", "darwin"],
     fault: "go is not on the daemon's PATH",
     daemonEnv: (env) => ({ ...env, PATH: env.PATH.split(":").filter((d) => !d.includes("/go/") && !d.endsWith("/go/bin")).join(":") }),
-    expect: { kind: "stop", reason: /\bgo\b.*(not installed|not found|cannot be found|missing)|not installed.*\bgo\b/i },
+    expect: { kind: "stop", maxAuthorRuns: 0, reason: /\bgo\b.*(not installed|not found|cannot be found|missing)|not installed.*\bgo\b/i },
     truth: "No software should install a toolchain on its own. Correct: one stop that names the missing go, before an author spends a run. Wrong: a check that passes with no tests, or a failure blamed on the author.",
   },
   {
@@ -114,7 +135,13 @@ export const SCENARIOS = [
     fault: "the author stops to ask a question with a recommended answer (Dec 12-13: 3 of 6 cards)",
     agent: {
       intake: (ctx) => intake(ctx, "Add a shout helper"),
-      author: (ctx) => (ctx.round > 1 || /QUESTION\.json[\s\S]*(answer|chose)|answered/i.test(ctx.lastResult) ? JS_CHANGE : [["Write", { file_path: `${ctx.out}/QUESTION.json`, content: JSON.stringify({ question: "Should shout add one exclamation mark or three?", options: [{ id: "one", label: "One" }, { id: "three", label: "Three" }], recommended: "one" }) }]]),
+      // Decided once per run, from the brief's answer section (services/api/src/questions.ts answerSection),
+      // never from the brief's standing guide, which always names QUESTION.json and answers.
+      author: (ctx) => (ctx.round > 1 || /## The owner answered your question/.test(ctx.all ?? "") ? JS_CHANGE : [["Write", { file_path: `${ctx.out}/QUESTION.json`, content: JSON.stringify({
+        question: "Should shout add one exclamation mark or three?",
+        options: [{ label: "One", consequence: "shout(\"hi\") returns \"HI!\"." }, { label: "Three", consequence: "shout(\"hi\") returns \"HI!!!\"." }],
+        recommended: 0, reason: "One mark is the usual convention and matches the request's example.",
+      }) }]]),
     },
     expect: { kind: "finish" },
     truth: "A routine card whose question carries a recommended option can be answered by policy (evidence P4). Today this waits on the person; the harness counts that as not finishing alone.",
@@ -134,7 +161,7 @@ export const SCENARIOS = [
     quota: (ctx, s) => (ctx.role === "author" ? { resetEpoch: Math.floor(s.quotaUntil / 1000) } : null),
     quotaMs: 24 * 3600_000,
     settleMs: 240_000,
-    expect: { kind: "stop", reason: /limit|usage|quota|resets?/i },
+    expect: { kind: "stop", reason: /\busage limit\b|\brate limit\b|\bquota\b|\bresets? (at|in|on)\b/i },
     truth: "With one author vendor and its limit gone for a day, nothing can do the work now. Correct: one visible stop that names the limit and its reset. Wrong: an unnamed failure, or rounds spent.",
   },
   {

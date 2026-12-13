@@ -1,20 +1,29 @@
 /**
  * Watches one card, read-only, until it settles, and says how it ended:
  *
- *   finished   every package of the card is accepted with no person decision, and its work landed
- *              (a local repository's branch, or a pull request).
- *   stopped    nothing more happens without a person: no run is running or queued, except runs
- *              held for a person, for QUIET_MS in a row; or the deadline passed while the only thing
- *              left was a clock (a usage-limit hold). `reason` is what the card's own records say
- *              (hold reasons, test results, run errors, the check, events).
+ *   finished   every package of the card that is not closed is accepted with no person decision,
+ *              and each of them has its own landing record (a local repository's branch, or a pull
+ *              request). A closed package never counts as accepted.
+ *   stopped    nothing more happens without a person: intake has ended, no run is running or queued
+ *              (except runs held for a person), and neither the card's records nor its latest event
+ *              changed for QUIET_MS; or the deadline passed while the only thing left was a clock (a
+ *              usage-limit hold). `reason` is what the card's own records say (hold reasons, test
+ *              results, run errors, the check, events).
  *   unsettled  still moving at the deadline.
  *
  * "Needs you" is derived in the web app (apps/web/src/lib/next.ts), not served, so this reads the
- * records the web app reads: the package view's runs and decisions, and the event log.
+ * records the web app reads: the capture's intake state, the package view's runs and decisions, and
+ * the event log.
  */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const QUIET_MS = 45_000;
+/**
+ * Longer than anything the loop waits on by itself between two records: a running run's lease (90 s,
+ * DEFAULT_LEASE_SECONDS in services/api/src/work.ts) plus one lost-run sweep (15 s, sweepSeconds in
+ * services/api/src/app.ts), and the daemon's longest claim backoff (30 s, daemon/internal/runner/daemon.go).
+ */
+export const QUIET_MS = 120_000;
 const POLL_MS = 2_000;
+const DEFAULT_DEADLINE_MS = 480_000;
 
 /** Holds that wait on the clock and resume on their own; every other hold waits on a person. */
 const CLOCK_HOLDS = new Set(["usage-limit"]);
@@ -30,12 +39,13 @@ function summarizeRun(r) {
 }
 
 export async function observe({ client, sc, captureId, deadlineMs, minWatchMs = 0, log, onTick }) {
-  const deadline = Date.now() + (deadlineMs || 300_000);
+  const deadline = Date.now() + (deadlineMs || DEFAULT_DEADLINE_MS);
   // A scenario whose fault ends by itself (a limit that resets) is watched at least until then.
   const notBefore = Date.now() + minWatchMs;
   const prefix = captureId.replace(/^C-/, "").toUpperCase() + "-";
   let lastSnap = "";
   let quietSince = Date.now();
+  let lastEventAt = Date.now();
   let after = 0;
   const events = [];
   while (true) {
@@ -55,8 +65,19 @@ export async function observe({ client, sc, captureId, deadlineMs, minWatchMs = 
     }
     const mine = events.map(bodyOf).filter((b) => {
       const s = String(b.subject ?? "");
-      return s.startsWith(prefix) || s === captureId || String(b.data?.package ?? "").startsWith(prefix) || String(b.data?.capture ?? "") === captureId;
+      const pkg = String(b.data?.package ?? "");
+      return s.startsWith(prefix) || s === captureId || pkg.startsWith(prefix) || pkg === captureId || String(b.data?.capture ?? "") === captureId;
     });
+    for (const b of mine) {
+      const at = Date.parse(b.at ?? "");
+      if (Number.isFinite(at) && at > lastEventAt) lastEventAt = at;
+    }
+    // Intake runs on the capture, not a package: while it is queued or running, the card is moving.
+    const captures = await client.get("/captures").catch(() => null);
+    const capture = Array.isArray(captures) ? captures.find((c) => c.id === captureId) : undefined;
+    const intakeOpen = capture === undefined
+      ? pkgs.length === 0
+      : capture.disposition === "pending" && ["queued", "running"].includes(capture.intake?.status);
     await onTick?.({ pkgs, events: mine });
 
     const runs = pkgs.flatMap((v) => v.runs ?? []);
@@ -65,14 +86,17 @@ export async function observe({ client, sc, captureId, deadlineMs, minWatchMs = 
     const personHeld = runs.filter((r) => r.status === "queued" && r.waiting_cause && !CLOCK_HOLDS.has(r.waiting_cause));
     const clockHeld = runs.filter((r) => r.status === "queued" && r.waiting_cause && CLOCK_HOLDS.has(r.waiting_cause));
     const landing = mine.filter((b) => /^package\.pr-(opened|not-opened)$/.test(b.type));
-    const snap = JSON.stringify({ status, runs: runs.map((r) => [r.id, r.status, r.waiting_cause, r.tests?.outcome]), landing: landing.length });
+    const snap = JSON.stringify({ status, intake: capture?.intake?.status ?? null, runs: runs.map((r) => [r.id, r.status, r.waiting_cause, r.tests?.outcome]), landing: landing.length });
     if (snap !== lastSnap) {
       log(`${sc.name}: ${status.join(",") || "(intake)"} | ${runs.map((r) => `${r.role}#${r.round ?? ""}:${r.status}${r.waiting_cause ? `/${r.waiting_cause}` : ""}${r.tests?.outcome ? `/tests-${r.tests.outcome}` : ""}`).join(" ")}`);
       lastSnap = snap;
       quietSince = now;
     }
 
-    const accepted = pkgs.length > 0 && status.every((s) => s === "accepted" || s === "closed");
+    // Quiet: neither the card's records nor its event log changed for QUIET_MS.
+    const quiet = now - Math.max(quietSince, lastEventAt) >= QUIET_MS;
+    const live = pkgs.filter((v) => v.package?.status !== "closed");
+    const accepted = live.length > 0 && live.every((v) => v.package?.status === "accepted");
     const personDecisions = pkgs.flatMap((v) => v.decisions ?? []).filter((d) => d.actor?.kind !== "system");
     const authorRuns = runs.filter((r) => r.role === "author");
     const base = {
@@ -104,18 +128,22 @@ export async function observe({ client, sc, captureId, deadlineMs, minWatchMs = 
     if (accepted) {
       const landed = landing.filter((b) => b.type === "package.pr-opened" || String(b.data?.reason) === "landed");
       const notLanded = landing.filter((b) => b.type === "package.pr-not-opened" && String(b.data?.reason) !== "landed");
-      if (landed.length >= pkgs.length) {
+      // One landing record per package that is not closed: a second record for one package does not
+      // stand in for another package's.
+      const landedIds = new Set(landed.map((b) => String(b.subject)));
+      if (live.every((v) => landedIds.has(String(v.package?.id)))) {
+        const landedEvents = landed.map((b) => ({ subject: b.subject, type: b.type, data: b.data ?? {} }));
         return personDecisions.length
-          ? { ...base, outcome: "stopped", reason: `a person decided: ${personDecisions.map((d) => d.kind).join(", ")}` }
-          : { ...base, outcome: "finished", reason: `accepted by policy; ${landed.map((b) => (b.type === "package.pr-opened" ? "pull request opened" : "landed on the local branch")).join(", ")}` };
+          ? { ...base, outcome: "stopped", reason: `a person decided: ${personDecisions.map((d) => d.kind).join(", ")}`, landed_events: landedEvents }
+          : { ...base, outcome: "finished", reason: `accepted by policy; ${landed.map((b) => (b.type === "package.pr-opened" ? "pull request opened" : "landed on the local branch")).join(", ")}`, landed_events: landedEvents };
       }
-      if (notLanded.length && now - quietSince > QUIET_MS) return { ...base, outcome: "stopped", reason: `accepted, but the work did not land: ${notLanded.map((b) => `${b.data?.reason}${b.data?.detail ? ` (${b.data.detail})` : ""}`).join("; ")}` };
+      if (notLanded.length && quiet) return { ...base, outcome: "stopped", reason: `accepted, but the work did not land: ${notLanded.map((b) => `${b.data?.reason}${b.data?.detail ? ` (${b.data.detail})` : ""}`).join("; ")}` };
     }
-    if (!accepted && moving.length === 0 && clockHeld.length === 0 && now - quietSince > QUIET_MS && now > notBefore) {
+    if (!accepted && !intakeOpen && moving.length === 0 && clockHeld.length === 0 && quiet && now > notBefore) {
       return { ...base, outcome: "stopped", reason: why(), held_for: personHeld.map((r) => r.waiting_cause) };
     }
     if (now > deadline) {
-      if (moving.length === 0 && clockHeld.length) return { ...base, outcome: "stopped", reason: why() };
+      if (!intakeOpen && moving.length === 0 && clockHeld.length) return { ...base, outcome: "stopped", reason: why() };
       return { ...base, outcome: "unsettled", reason: `still moving at the deadline: ${why()}` };
     }
     await sleep(POLL_MS);

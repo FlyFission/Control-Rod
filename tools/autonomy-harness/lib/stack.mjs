@@ -88,10 +88,11 @@ export async function startStack(o) {
   const crhome = join(base, "crhome");
   const repos = join(base, "repos");
   for (const d of [home, crhome, repos, join(crhome, "trust-anchors")]) mkdirSync(d, { recursive: true, mode: 0o700 });
-  // The CLI's own login, as `claude login` leaves it: an OAuth token that only the scripted provider accepts.
+  // The CLI's own login, as `claude login` leaves it: an OAuth token that only the scripted provider
+  // accepts. It has no sk-ant- prefix, so secret scanners do not flag the fixture.
   mkdirSync(join(home, ".claude"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, ".claude", ".credentials.json"), JSON.stringify({
-    claudeAiOauth: { accessToken: "sk-ant-oat01-autonomy-harness-fixture", refreshToken: "sk-ant-ort01-autonomy-harness-fixture",
+    claudeAiOauth: { accessToken: "autonomy-harness-fixture-access-token", refreshToken: "autonomy-harness-fixture-refresh-token",
       expiresAt: Date.now() + 7 * 86400_000, scopes: ["user:inference", "user:profile"], subscriptionType: "max" },
   }), { mode: 0o600 });
   writeFileSync(join(home, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true }), { mode: 0o600 });
@@ -144,7 +145,7 @@ export async function startStack(o) {
       launch("api", process.execPath, [join(repoRoot, "services/api/dist/server.js")], env);
       const end = Date.now() + 90_000;
       while (Date.now() < end) {
-        if (await fetch(`${url}/health`).then((r) => r.ok, () => false)) return;
+        if (await fetch(`${url}/health`, { signal: AbortSignal.timeout(15_000) }).then((r) => r.ok, () => false)) return;
         if (procs.api.exitCode !== null) break;
         await sleep(250);
       }

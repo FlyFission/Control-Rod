@@ -9,11 +9,12 @@
  * any real agent session) still reach the real hosts. The stack itself runs as an unprivileged
  * user inside the namespace.
  *
- * macOS: there are no mount namespaces. On a disposable CI runner the harness may edit /etc/hosts
- * and add the CA to the System keychain (--mac-global); see README, this path is not yet proven.
+ * macOS: there are no mount namespaces. On a disposable CI runner (CI=true) the harness may edit
+ * /etc/hosts and add the CA to the System keychain (--mac-global), and undoes both when it ends;
+ * see README, this path is not yet proven.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MODEL_HOSTS } from "./tls.mjs";
 
@@ -33,31 +34,83 @@ const LO_UP = "import socket,fcntl,struct; s=socket.socket(); fcntl.ioctl(s, 0x8
 export function reexecInNamespace(work, tls, argv, { offline = true } = {}) {
   const hosts = join(work, "hosts");
   writeFileSync(hosts, `${readFileSync("/etc/hosts", "utf8")}\n127.0.0.1 ${MODEL_HOSTS.join(" ")}\n::1 ${MODEL_HOSTS.join(" ")}\n`);
-  const mounts = [`mount --bind ${hosts} /etc/hosts`];
+  // Bind mounts as (source, target) pairs, passed as positional arguments so no path is ever parsed by the shell.
+  const binds = [[hosts, "/etc/hosts"]];
   for (const b of CA_BUNDLES) {
     if (!existsSync(b)) continue;
     const copy = join(work, `bundle-${CA_BUNDLES.indexOf(b)}.crt`);
     writeFileSync(copy, readFileSync(b, "utf8") + "\n" + readFileSync(tls.ca, "utf8"));
-    mounts.push(`mount --bind ${copy} ${b}`);
+    binds.push([copy, b]);
   }
   const lo = offline ? `python3 -I -c "${LO_UP}"\n` : "";
-  const script = `set -e\nmount --make-rprivate /\n${mounts.join("\n")}\n${lo}exec "$@"`;
-  const child = spawn("unshare", [offline ? "-mn" : "-m", "sh", "-c", script, "sh", process.execPath, ...argv], {
+  const script = [
+    "set -e",
+    "mount --make-rprivate /",
+    'n="$1"; shift',
+    'while [ "$n" -gt 0 ]; do mount --bind "$1" "$2"; shift 2; n=$((n - 1)); done',
+    `${lo}exec "$@"`,
+  ].join("\n");
+  const child = spawn("unshare", [offline ? "-mn" : "-m", "sh", "-c", script, "sh", String(binds.length), ...binds.flat(), process.execPath, ...argv], {
     stdio: "inherit",
     env: { ...process.env, AH_IN_NS: "1", AH_WORK: work },
   });
-  // A stop (Ctrl-C, a CI timeout) reaches the inner harness, which stops its stack before it exits.
-  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => child.kill(sig));
-  return new Promise((ok) => child.on("exit", (code, sig) => ok(code ?? (sig ? 130 : 1))));
+  return awaitChild(child);
 }
 
-/** macOS on a throwaway runner only: hosts entry and a trusted CA, machine wide. */
+/**
+ * Waits for a child that runs the harness one level in, and returns its exit code. A stop (Ctrl-C,
+ * a CI timeout) is passed on to the child, which stops its stack and exits; this process exits only
+ * after it, with its code.
+ */
+export function awaitChild(child) {
+  const forward = (sig) => { try { child.kill(sig); } catch { /* gone */ } };
+  const sigs = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const sig of sigs) process.on(sig, forward);
+  return new Promise((ok) => {
+    child.on("error", () => ok(2));
+    child.on("exit", (code, sig) => {
+      for (const s of sigs) process.off(s, forward);
+      ok(code ?? (sig ? 130 : 2));
+    });
+  });
+}
+
+const HOSTS_MARK = "# autonomy-harness";
+const HOSTS_BACKUP = "/etc/hosts.autonomy-harness.bak";
+const SYSTEM_KEYCHAIN = "/Library/Keychains/System.keychain";
+
+/**
+ * macOS on a throwaway CI runner only (refused unless CI=true): a hosts entry and a trusted CA,
+ * machine wide. Returns a restore function that removes the CA from the System keychain and puts
+ * /etc/hosts back; the caller runs it in a finally block and on a stop signal.
+ */
 export function macGlobal(tls) {
-  const line = `127.0.0.1 ${MODEL_HOSTS.join(" ")} # autonomy-harness`;
+  if (process.env.CI !== "true") throw new Error("--mac-global edits /etc/hosts and the System keychain: it runs only on a disposable CI runner (CI=true)");
+  const line = `127.0.0.1 ${MODEL_HOSTS.join(" ")} ${HOSTS_MARK}`;
   const cur = readFileSync("/etc/hosts", "utf8");
-  if (!cur.includes("# autonomy-harness")) {
-    copyFileSync("/etc/hosts", "/etc/hosts.autonomy-harness.bak");
+  let hostsChanged = false;
+  if (!cur.includes(HOSTS_MARK)) {
+    copyFileSync("/etc/hosts", HOSTS_BACKUP);
     writeFileSync("/etc/hosts", `${cur}\n${line}\n`);
+    hostsChanged = true;
   }
-  execFileSync("security", ["add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", tls.ca], { stdio: "inherit" });
+  const sha1 = execFileSync("openssl", ["x509", "-in", tls.ca, "-noout", "-fingerprint", "-sha1"], { encoding: "utf8" }).split("=")[1].replace(/:/g, "").trim();
+  let restored = false;
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    try { execFileSync("security", ["remove-trusted-cert", "-d", tls.ca], { stdio: "ignore" }); } catch { /* not trusted */ }
+    try { execFileSync("security", ["delete-certificate", "-Z", sha1, SYSTEM_KEYCHAIN], { stdio: "ignore" }); } catch { /* not there */ }
+    if (hostsChanged && existsSync(HOSTS_BACKUP)) {
+      copyFileSync(HOSTS_BACKUP, "/etc/hosts");
+      rmSync(HOSTS_BACKUP, { force: true });
+    }
+  };
+  try {
+    execFileSync("security", ["add-trusted-cert", "-d", "-r", "trustRoot", "-k", SYSTEM_KEYCHAIN, tls.ca], { stdio: "inherit" });
+  } catch (e) {
+    restore();
+    throw e;
+  }
+  return restore;
 }

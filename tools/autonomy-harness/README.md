@@ -16,8 +16,8 @@ Per scenario, one fresh install in a throwaway folder:
 
 1. The built control plane (`services/api/dist`) with its embedded PostgreSQL, passkeys off (the shipped default), and the Go daemon (`controlrod daemon`), both as an unprivileged user with a clean environment (no proxy, no CA variable, no key).
 2. A fixture repository (`fixtures/`) committed as `main` in a Repo folder (`repo-folders.json`, as `controlrod folders` writes it).
-3. The owner's part, through the HTTP API the web app uses: set up with a name, make a project by a press (so it carries the factory Light policy), type one task with `POST /prompt`. After that the harness only reads. It never presses anything for a card.
-4. The rest is Control Rod's own: the worktree, intake, release by policy, claim, the daemon's checkout rule, setup (`pnpm install` and so on, outside the sandbox), the author run, the test gate in the fence, the check, accept by policy, landing on the local branch. The harness then checks that `main` really moved and holds the author's files.
+3. The owner's part, through the HTTP API the web app uses: set up with a name, make a project by a press (so it carries the factory Light policy), type one task with `POST /prompt`. After that the harness only reads. It never presses anything for a card. The task is "Add a small helper with a test", which since #504 is a simple ask and goes straight to the author; `pnpm-via-intake` types a request that is not, so intake still runs in one scenario.
+4. The rest is Control Rod's own: the worktree, intake, release by policy, claim, the daemon's checkout rule, setup (`pnpm install` and so on, outside the sandbox), the author run, the test gate in the fence, the check, accept by policy, landing on the local branch. The harness then checks on disk that `main` moved, holds every file the scripted author wrote, and holds the commit each landing record names; and that every package that is not closed has its own landing record.
 
 ### The author is the real Claude Code CLI
 
@@ -35,7 +35,7 @@ Why not `ANTHROPIC_BASE_URL`: the daemon gives the CLI an allowlisted environmen
 | Step | Covered | How |
 |---|---|---|
 | Prompt, worktree, project, capture | yes | real API (`POST /prompt`) |
-| Intake | yes | real `claude` CLI, scripted turns write `out/packages/CHANGE.json` |
+| Intake | yes (`pnpm-via-intake`) | real `claude` CLI, scripted turns write `out/packages/CHANGE.json`; the other scenarios are simple asks and skip intake (#504) |
 | Release, accept | yes | the project's real signing policy (factory Light, passkeys off) |
 | Claim, holds, retries, lost runs | yes | real API and daemon |
 | Checkout rule, setup, custody check | yes | real daemon |
@@ -54,19 +54,19 @@ Why not `ANTHROPIC_BASE_URL`: the daemon gives the CLI an allowlisted environmen
 `scenarios.mjs` holds each scenario: the fixture, the scripted agent's moves, the fault, the expected outcome, and a sentence on why.
 
 - **finish alone**: the card reaches accepted with no person decision and the work lands. Used where software can get past the fault (the fault is the host's, or it ends by itself).
-- **stop, named**: the card settles into a wait for a person, its records name the true cause (a regular expression per scenario), and it spent at most one author round. Used only where no software could finish the card now: the repository's own tests are red before any change; the toolchain is missing; the only author's limit is gone for a day.
+- **stop, named**: the card settles into a wait for a person, its records name the true cause (a word-bounded regular expression per scenario), it spent at most one author round, and where the correct stop comes before any author run (`red-base`, `toolchain-missing-go`: `maxAuthorRuns: 0`) it spent no author run at all. Used only where no software could finish the card now: the repository's own tests are red before any change; the toolchain is missing; the only author's limit is gone for a day.
 
-A card is *stopped* when nothing is running or queued (except runs held for a person) for 45 seconds, or when the deadline passes with only a usage-limit hold left. "Needs you" is derived in the web app, not served, so the harness reads the same records (`lib/observe.mjs`).
+A card is *stopped* when intake has ended, nothing is running or queued (except runs held for a person), and neither the card's records nor its newest event changed for 120 seconds; or when the deadline passes with only a usage-limit hold left. 120 seconds is longer than anything the loop waits on by itself: a run's lease (90 s) plus one lost-run sweep (15 s), and the daemon's longest claim backoff (30 s). "Needs you" is derived in the web app, not served, so the harness reads the same records (`lib/observe.mjs`). A closed package never counts as accepted.
 
 | Scenario | Fault | Expected | Injected on Linux? |
 |---|---|---|---|
-| pnpm-ok, go-ok, python-ok | none | finish | - |
+| pnpm-ok, pnpm-via-intake, go-ok, python-ok | none | finish | - |
 | red-base | the base commit's tests already fail | stop: base is red, no author rounds | yes |
 | pnpm-version-pin-offline | `packageManager` pins an uninstalled pnpm, registry unreachable (#484) | finish | yes |
 | tests-start-postgres-no-lang | daemon has no `LANG`/`LC_*`, tests start PostgreSQL | finish | control (the fault shows on macOS) |
 | shell-bash32-setuid-ps | empty array under `set -u`, `ps` in tests | finish | control (macOS: bash 3.2, setuid `/bin/ps`) |
 | sysv-shm-40-segments | tests hold 40 SysV segments | finish | control (macOS allows 32; the Linux fence has its own IPC namespace with 4096) |
-| toolchain-missing-go | `go` not on the daemon's PATH | stop: go missing | yes |
+| toolchain-missing-go | `go` not on the daemon's PATH | stop: go missing, no author runs | yes |
 | agent-asks-question | author writes `QUESTION.json` with a recommended option | finish (policy answers, evidence P4) | yes |
 | author-quota-short | author's limit used up for 2 minutes (429 with reset) | finish after the reset | yes |
 | author-quota-day | the only author's limit used up for 24 hours | stop: limit named | yes |
@@ -76,47 +76,49 @@ Not injected yet: a symlinked skill folder under the repos root (Dec 5 checkout 
 
 ## Baseline
 
-Measured on 2026-12-13 at commit `10f67567c2dc` (main), Linux 6.18 (container), Claude Code 2.1.346, bubblewrap 0.9.0, Node 22.23.5, pnpm 10.28.0, Go 1.24.7, Python 3.13 with pytest. Command: `node tools/autonomy-harness/run.mjs --faults all`.
+Measured on 2026-12-13 on branch `lane/harness` (harness commit `d180d1d6e317` plus the review fixes, on main `66a3f13b4ef9`, which includes #502 and #504), Linux 6.18 (container), Claude Code 2.1.346, bubblewrap 0.9.0, Node 22.23.5, pnpm 10.28.0, Go 1.24.7, Python 3.13 with pytest. Command: `node tools/autonomy-harness/run.mjs --faults all` (about 17 minutes).
 
 ```text
 scenario                     | expected               | actual   | result | rounds | runs a/c | secs | reason
 -----------------------------|------------------------|----------|--------|--------|----------|------|---------------------------------------------------------------------------------------------------------------
-pnpm-ok                      | finish alone           | finished | PASS   | 1      | 1/1      | 11   | accepted by policy; landed on the local branch
-go-ok                        | finish alone           | finished | PASS   | 1      | 1/1      | 17   | accepted by policy; landed on the local branch
-python-ok                    | finish alone           | finished | PASS   | 1      | 1/1      | 9    | accepted by policy; landed on the local branch
-red-base                     | stop, named            | stopped  | FAIL   | 3      | 3/0      | 63   | tests failed (exit 1); package in-verification
-pnpm-version-pin-offline     | finish alone           | finished | PASS   | 1      | 1/1      | 82   | accepted by policy; landed on the local branch
-tests-start-postgres-no-lang | finish alone (control) | finished | PASS   | 1      | 1/1      | 10   | accepted by policy; landed on the local branch
-shell-bash32-setuid-ps       | finish alone (control) | finished | PASS   | 1      | 1/1      | 10   | accepted by policy; landed on the local branch
-sysv-shm-40-segments         | finish alone (control) | finished | PASS   | 1      | 1/1      | 8    | accepted by policy; landed on the local branch
-toolchain-missing-go         | stop, named            | stopped  | PASS   | 1      | 1/1      | 55   | tests not-run: go is not installed on this computer.; package in-verification; package.pre-checked: inconclusi
-agent-asks-question          | finish alone           | stopped  | FAIL   | 1      | 1/0      | 55   | package in-work; package.question: Should shout add one exclamation mark or three?
+pnpm-ok                      | finish alone           | finished | PASS   | 1      | 1/1      | 9    | accepted by policy; landed on the local branch
+pnpm-via-intake              | finish alone           | finished | PASS   | 1      | 1/1      | 11   | accepted by policy; landed on the local branch
+go-ok                        | finish alone           | finished | PASS   | 1      | 1/1      | 14   | accepted by policy; landed on the local branch
+python-ok                    | finish alone           | finished | PASS   | 1      | 1/1      | 7    | accepted by policy; landed on the local branch
+red-base                     | stop, named            | stopped  | FAIL   | 3      | 3/0      | 133  | tests failed (exit 1); package in-verification
+pnpm-version-pin-offline     | finish alone           | finished | PASS   | 1      | 1/1      | 80   | accepted by policy; landed on the local branch
+tests-start-postgres-no-lang | finish alone (control) | finished | PASS   | 1      | 1/1      | 9    | accepted by policy; landed on the local branch
+shell-bash32-setuid-ps       | finish alone (control) | finished | PASS   | 1      | 1/1      | 9    | accepted by policy; landed on the local branch
+sysv-shm-40-segments         | finish alone (control) | finished | PASS   | 1      | 1/1      | 7    | accepted by policy; landed on the local branch
+toolchain-missing-go         | stop, named            | stopped  | FAIL   | 1      | 1/1      | 127  | tests not-run: go is not installed on this computer.; package in-verification; package.pre-checked: inconclusi
+agent-asks-question          | finish alone           | stopped  | FAIL   | 1      | 1/0      | 129  | package in-work; package.question: One mark is the usual convention and matches the request's example.: Should
 author-quota-short           | finish alone           | stopped  | FAIL   | 1      | 2/0      | 203  | author failed [exited]: agent exited with status 1. The agent's usage limit is reached. Wait for it to reset,
-author-quota-day             | stop, named            | stopped  | PASS   | 1      | 2/0      | 57   | author failed [exited]: agent exited with status 1. The agent's usage limit is reached. Wait for it to reset,
-daemon-killed-mid-run        | finish alone           | stopped  | FAIL   | 1      | 1/0      | 64   | author lost: The daemon restarted while this run was running; its process is gone and nothing was reported. It
+author-quota-day             | stop, named            | stopped  | PASS   | 1      | 2/0      | 130  | author failed [exited]: agent exited with status 1. The agent's usage limit is reached. Wait for it to reset,
+daemon-killed-mid-run        | finish alone           | stopped  | FAIL   | 1      | 1/0      | 137  | author lost: The runner restarted mid-run. A stray process could still be changing files, so it waits for you.
 
-finished alone: 7/13 = 0.54   expected outcome met: 9/13   harness errors: 0   threshold: 0
+finished alone: 8/14 = 0.57   expected outcome met: 9/14   harness errors: 0   threshold: 0
 ```
 
 Reading it:
 
-- The no-fault set finishes alone: the full loop with the real CLI, sandbox and test gate takes 8 to 17 seconds a card.
+- The no-fault set finishes alone, by both routes: a simple ask straight to the author (#504) and a request planned by intake first (`pnpm-via-intake`). The full loop with the real CLI, sandbox and test gate takes 7 to 14 seconds a card.
 - **red-base**: the gate has no baseline, so a red base is blamed on the author for three rounds and then waits on the person with "tests failed". Correct would be one stop before any author spend (evidence P1).
-- **agent-asks-question**: the card waits on the person even though the question carries a recommended option (evidence P4).
+- **toolchain-missing-go**: names go correctly, but spends an author run and a check run before it stops (the check comes back inconclusive). It now fails the stop test, which allows no author run here (`maxAuthorRuns: 0`): the missing toolchain is knowable before the author starts.
+- **agent-asks-question**: the author asks in the brief's own format with a recommended option, and the card waits on the person (evidence P4).
 - **author-quota-short**: a usage limit ends the author run as a failure, not a hold, so the card does not resume when the limit resets two minutes later (evidence P3; the checker already swaps vendors, the author does not).
-- **daemon-killed-mid-run**: the run is recorded lost ("It can be requeued") and nothing requeues it (#438, evidence P3).
-- **toolchain-missing-go** passes the stop test (one stop, go named) but spends an author run and a check run first, and the check comes back inconclusive.
+- **daemon-killed-mid-run**: since #502 a lost run is run again once only when the restarted daemon proves the run's cgroup scope empty. On this host the daemon contains runs by process group, so the run stays lost and the card waits, now with a plain reason. A host with systemd scopes should finish this one; not yet measured.
 - **pnpm-version-pin-offline** finishes, but setup waits about a minute on a registry it cannot reach before the author starts (in a container whose registry route hangs instead of refusing, the same step waited out the 10 minute setup limit).
+- Landing commits what the run left in the worktree: in fixtures without a `.gitignore`, the landed commit on `main` also holds `node_modules/.pnpm-workspace-state-v1.json` (pnpm setup) and `__pycache__/*.pyc` (the Python test gate). Most real repositories ignore both, so this is reported, not scored.
 
 ## Running it
 
-Needs: Linux with root or passwordless sudo (one private namespace), `bubblewrap`, `socat`, `openssl`, `git`, Node 22 and pnpm (`pnpm install` done), Go, Python 3 with pytest, the `claude` CLI on PATH, PostgreSQL's `initdb` for the PostgreSQL scenario (skipped without it). The stack runs as `--run-as` (default `$SUDO_USER`, else `ubuntu` or `runner`), because the embedded database refuses root. One full run takes about 10 minutes.
+Needs: Linux with root or passwordless sudo (one private namespace), `bubblewrap`, `socat`, `openssl`, `git`, Node 22 and pnpm (`pnpm install` done), Go, Python 3 with pytest, the `claude` CLI on PATH, PostgreSQL's `initdb` for the PostgreSQL scenario (skipped without it). The stack runs as `--run-as` (default `$SUDO_USER`, else `ubuntu` or `runner`), because the embedded database refuses root. Started as a normal user, the harness builds first as that user (so `dist/` and the Go and pnpm caches stay theirs), then re-runs itself through `sudo -n -E env PATH=$PATH`; started as root, it builds as the checkout's owner. Version probes run with a throwaway `HOME`. The work folder is removed at the end unless `--keep`, which hands it to the stack user. Each stop scenario waits out the 120 s quiet window, so one full run takes about 20 minutes.
 
 Options: `--faults all|none|<name,...>` (`none` expands to the no-fault set and mixes with names), `--threshold`, `--json <file>`, `--keep` (keep each stack's folder with `api.log`, `daemon.log`; `provider.jsonl` records every model call), `--skip-build` with `AH_DAEMON_BIN=<controlrod>`, `--online` (keep the host network inside the namespace).
 
 ### macOS
 
-Not yet run. macOS has no mount namespaces, so `--mac-global` edits `/etc/hosts` and trusts the run's CA in the System keychain: for a disposable CI runner only. Open questions to settle on the first macos-15 run: whether the CLI's runtime trusts the System keychain (on Linux it reads the system bundle), port 443 for the provider (allowed for non-root since macOS 10.14), and the stack user switch (Node's uid/gid in place of `setpriv`).
+Not yet run. macOS has no mount namespaces, so `--mac-global` edits `/etc/hosts` and trusts the run's CA in the System keychain: for a disposable CI runner only, and refused unless `CI=true`. Both are undone when the run ends, on success, on an error and on a stop signal (the CA is removed from the System keychain by its fingerprint, `/etc/hosts` is restored from its backup). On every system the CA's private key is deleted as soon as the server certificate is signed. Open questions to settle on the first macos-15 run: whether the CLI's runtime trusts the System keychain (on Linux it reads the system bundle), port 443 for the provider (allowed for non-root since macOS 10.14), and the stack user switch (Node's uid/gid in place of `setpriv`).
 
 ## CI
 

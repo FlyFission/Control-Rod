@@ -17,6 +17,7 @@ export class Client {
       method,
       headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), origin: this.url.replace("127.0.0.1", "localhost"), cookie: this.cookie },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
     });
     const set = r.headers.getSetCookie?.() ?? [];
     if (set.length) this.cookie = set.map((c) => c.split(";")[0]).join("; ");

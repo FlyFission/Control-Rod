@@ -4,7 +4,7 @@ import type { ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import { CardTerminals, INPUT_MAX, PROMPT_DIR_ENV, type SpawnFn, type TerminalSink, cardPromptDir, cardPromptEnabled, gitLinkIntact, shellEnv, terminalSize, worktreeGitDir } from "../src/card-terminals.js";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Refusal } from "../src/refusal.js";
@@ -452,5 +452,30 @@ describe("card folder's link to its Git history", () => {
     symlinkSync(join(card, ".git"), join(linked, ".git"));
     expect(gitLinkIntact(linked, bound)).toBe(false);
     expect(gitLinkIntact(join(base, "none"), bound)).toBe(false);
+  });
+
+  // macOS: tmpdir() is under /var, a link to /private/var, and a repos folder may itself be a link.
+  // A link above the repository is the system's or the person's, so it must not refuse the card.
+  it("holds when a folder above the repository is a link, and still refuses one below it", () => {
+    const base = mkdtempSync(join(tmpdir(), "cr-link-up-"));
+    mkdirSync(join(base, "real"));
+    symlinkSync(join(base, "real"), join(base, "via"));
+    const bound = join(base, "via", "repo", ".git", "worktrees", "card");
+    mkdirSync(bound, { recursive: true });
+    const card = join(base, "via", "card");
+    mkdirSync(card);
+    writeFileSync(join(card, ".git"), `gitdir: ${bound}\n`);
+    expect(gitLinkIntact(card, bound)).toBe(true);
+    // The same Git folder named by its real path, as git writes it.
+    writeFileSync(join(card, ".git"), `gitdir: ${realpathSync(bound)}\n`);
+    expect(gitLinkIntact(card, bound)).toBe(true);
+    // A link inside the repository's Git folder that leads to the bound folder is still refused.
+    symlinkSync(bound, join(base, "real", "repo", ".git", "worktrees", "alias"));
+    writeFileSync(join(card, ".git"), `gitdir: ${join(base, "via", "repo", ".git", "worktrees", "alias")}\n`);
+    expect(gitLinkIntact(card, bound)).toBe(false);
+    // And a Git folder inside the card's own folder.
+    mkdirSync(join(card, "evil.git"));
+    writeFileSync(join(card, ".git"), "gitdir: evil.git\n");
+    expect(gitLinkIntact(card, bound)).toBe(false);
   });
 });

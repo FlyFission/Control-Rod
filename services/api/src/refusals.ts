@@ -78,6 +78,8 @@ export const REASONS: Record<string, Reason> = {
   "step-up-required": r("Adding a passkey needs a signature from a passkey you already hold.", "Sign with your existing passkey first."),
   "step-up-failed": r("That signature did not come from a passkey on your account.", "Sign with one of your own registered passkeys."),
   "signature-required": r("This command needs your passkey, and no passkey signature came with it.", "Sign it with your passkey. If you have none yet, run controlrod passkey add in a terminal on this computer."),
+  "no-terminal-key": r("No security key is added for signing from the terminal.", "Run controlrod key add in a terminal on this computer, or decide in the app."),
+  "terminal-needs-key": r("From the terminal, a decision is signed with your security key.", "Press a or r in the room to sign with your key, or decide in the app."),
   "not-a-security-key": r("That key is not a hardware security key, so it cannot sign here.", "Make one on your security key with ssh-keygen -t ed25519-sk -O verify-required, then run controlrod key add."),
   "key-revoked": r("This SSH key was revoked, so it cannot be added again.", "Make a new SSH key on your security key with ssh-keygen -t ed25519-sk -O verify-required, then run controlrod key add with it."),
   "key-already-added": r("This security key is already added.", "Nothing to do. Run controlrod sign when a step asks for your signature."),

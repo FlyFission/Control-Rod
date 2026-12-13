@@ -454,6 +454,19 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     sharedSweep ??= sweep().finally(() => (sharedSweep = null));
     await sharedSweep;
   };
+  // The Inbox is the costliest page read, and one change on the stream asks for it twice at once
+  // (the Inbox badge, and the control-room summary that counts it). Requests for the same person
+  // that arrive while it is being worked out share that one answer; nothing is kept once it is
+  // given, so a later change is always read afresh (and is announced on the stream, which asks again).
+  const inboxInFlight = new Map<string, ReturnType<typeof inbox>>();
+  const inboxShared = (user: string): ReturnType<typeof inbox> => {
+    let p = inboxInFlight.get(user);
+    if (!p) {
+      p = inbox(db, cfg, user).finally(() => inboxInFlight.delete(user));
+      inboxInFlight.set(user, p);
+    }
+    return p;
+  };
   const sweepEvery = opts.sweepSeconds ?? 15;
   cfg.supervision = { startedAt: Date.now(), sweepSeconds: sweepEvery };
   if (sweepEvery > 0) {
@@ -1097,7 +1110,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const user = await person(req);
     await sweepForRead();
     const raw = req.query.since;
-    return inbox(db, cfg, user, raw === undefined || raw === "" ? undefined : Number(raw));
+    if (raw === undefined || raw === "") return inboxShared(user);
+    return inbox(db, cfg, user, Number(raw));
   });
   app.get("/office", async (req) => {
     // Scoped to the caller's organization, like the package list and views.
@@ -1255,10 +1269,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get("/control-room/summary", async (req) => {
     const user = await person(req);
     const caller = await callerFor(db, user);
-    await sweep();
+    // A page read like the inbox and the office: it sweeps only when the sweep has something to do
+    // (API-16). The timer and every claim still sweep in full.
+    await sweepForRead();
     const [scrams, box, runs] = await Promise.all([
       activeScramsFor(db, caller.orgId, false),
-      inbox(db, cfg, user),
+      inboxShared(user),
       activeRunSummaries(db, caller.orgId),
     ]);
     const firstScram = scrams.scrams[0]?.scram as { scope?: string; drill?: boolean } | undefined;

@@ -188,6 +188,28 @@ export function answerSection(a: { latest: Answered | null; earlier: Answered[] 
   return lines.join("\n");
 }
 
+/**
+ * The notes the owner sent while an earlier run worked on this card (issue #383), oldest first. Null
+ * when there are none. The owner's words, so they lead; where two notes differ, the newest stands.
+ */
+export function followUpSection(notes: string[]): string | null {
+  if (notes.length === 0) return null;
+  const quote = (t: string) => t.split(/\r?\n/).map((l) => `> ${l}`).join("\n");
+  const body = notes.length === 1
+    ? quote(notes[0]!)
+    : notes.map((t, i) => `${i + 1}.\n${quote(t)}`).join("\n\n");
+  return [
+    notes.length === 1 ? "## The owner's note" : "## The owner's notes",
+    "",
+    `The owner sent ${notes.length === 1 ? "this" : "these, oldest first"} while an earlier run worked on this card. It is the owner's direction: follow it where it differs from the plan above${notes.length === 1 ? "" : ", and where two notes differ, the newest stands"}.`,
+    "",
+    body,
+    "",
+    "The earlier run's edits are still in your checkout. Carry on from them with this direction; do not start over unless the note asks you to.",
+    "",
+  ].join("\n");
+}
+
 /** What tells an author it may ask, and when not to. */
 export const QUESTION_GUIDE = [
   "## If you need the owner to decide",

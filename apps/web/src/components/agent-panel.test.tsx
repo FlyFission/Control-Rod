@@ -119,11 +119,11 @@ describe("AgentPanel", () => {
     expect(screen.getByText("round 2")).toBeTruthy();
   });
 
-  it("says plainly that a controlled run cannot be steered and offers Stop on a live run", async () => {
+  it("says plainly that a note starts the next run, and offers Stop on a live run", async () => {
     const stopped: string[] = [];
     serve([run({ id: "R-2", status: "running", started_at: ago(1) })], { "R-2": [ev(1, { kind: "message", text: "Working" })] }, stopped);
     await renderPage(<AgentPanel packageId="WP-0001" />);
-    expect(await screen.findByText(/cannot be steered/)).toBeTruthy();
+    expect(await screen.findByText(/A note sent from the card stops it/)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Stop this run" }));
     await waitFor(() => expect(stopped).toEqual(["R-2"]));
   });

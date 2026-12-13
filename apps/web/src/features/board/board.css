@@ -3161,3 +3161,8 @@
 /* What a running author has changed so far (LiveChanges). */
 .bd-live-changes { margin: 0.25rem 0 0.5rem; }
 .bd-live-changes > :last-child { max-height: 60vh; overflow: auto; }
+
+/* A note to a running agent (TellAgent). */
+.bd-tell { display: grid; gap: 0.35rem; margin: 0.25rem 0 0.5rem; }
+.bd-tell textarea { width: 100%; resize: vertical; }
+.bd-tell-actions { display: flex; gap: 0.5rem; }

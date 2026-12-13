@@ -119,6 +119,7 @@ import {
   claimProtocolRefusal,
   requeueRun,
   answerQuestion,
+  followUpRun,
   runLog,
   runtimeStatus,
   stopRun,
@@ -1046,6 +1047,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post<{ Params: { id: string; runId: string } }>("/packages/:id/runs/:runId/answer", async (req, reply) => {
     const user = await runUser(req, req.params.id, req.params.runId);
     return reply.code(201).send(await answerQuestion(db, cfg, user, req.params.id, req.params.runId, req.body));
+  });
+
+  /** A note to the card's running author: the run stops and the next one starts with it (work.ts followUpRun). Not in spec/. */
+  app.post<{ Params: { id: string; runId: string }; Body: { text?: unknown } | undefined }>("/packages/:id/runs/:runId/follow-up", async (req, reply) => {
+    const user = await runUser(req, req.params.id, req.params.runId);
+    return reply.code(201).send(await followUpRun(db, cfg, user, req.params.id, req.params.runId, req.body?.text));
   });
 
   /** One press on an accepted card with failing checks or review comments: a follow-up card fixes them on that branch (fixup.ts). */

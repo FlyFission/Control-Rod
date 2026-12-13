@@ -102,9 +102,16 @@ func TestChallengeFileAndSignature(t *testing.T) {
 	if s, ok := readSignature(f); !ok || !strings.Contains(s, "BEGIN") {
 		t.Fatal("the signature is read")
 	}
+	if st, _ := os.Stat(filepath.Dir(f)); st.Mode().Perm() != 0o700 {
+		t.Fatalf("the folder is the person's alone: %v", st.Mode())
+	}
+	_ = os.WriteFile(f+".sig", []byte(strings.Repeat("BEGIN SSH SIGNATURE", 2000)), 0o600)
+	if _, ok := readSignature(f); ok {
+		t.Fatal("a file far bigger than a signature is not read")
+	}
 	removeChallenge(f)
-	if fileExists(f) || fileExists(f+".sig") {
-		t.Fatal("both files go")
+	if _, err := os.Stat(filepath.Dir(f)); err == nil {
+		t.Fatal("the folder goes, with both files")
 	}
 }
 
@@ -117,15 +124,13 @@ func TestDecideKeysFollowTheGate(t *testing.T) {
 	if act.Kind != ActionSignDecision || act.Decision != "accept" || act.Revision != 4 || act.PromptText != "Fix the login" {
 		t.Fatalf("%+v", act)
 	}
-	if _, act := decideKey(st, item, true); act.Decision != "return" {
+	// Return takes a note, which the app asks for: r opens it there.
+	if _, act := decideKey(st, item, true); act.Kind != ActionDecisionReturn {
 		t.Fatalf("%+v", act)
 	}
 	item.GateStage = "release"
 	if _, act := decideKey(st, item, false); act.Decision != "release" {
 		t.Fatalf("%+v", act)
-	}
-	if s, act := decideKey(st, item, true); act.Kind != ActionNone || !strings.Contains(s.StatusToast, "release gate") {
-		t.Fatalf("r at the release gate: %+v %q", act, s.StatusToast)
 	}
 	item.GateStage = "in-work"
 	if s, act := decideKey(st, item, false); act.Kind != ActionNone || !strings.Contains(s.StatusToast, "Nothing to sign") {
@@ -141,7 +146,31 @@ func TestDecideKeysFollowTheGate(t *testing.T) {
 	if s, act := decideKey(held, item, false); act.Kind != ActionNone || !strings.Contains(s.StatusToast, "held") {
 		t.Fatalf("a changed review holds deciding: %+v", act)
 	}
-	if strings.Join(decideKeys(item), " ") != "a accept · your key r return · your key" {
+	if strings.Join(decideKeys(item), " ") != "a accept · your key r return in the app" {
 		t.Fatalf("%v", decideKeys(item))
+	}
+	item.GateStage = "in-work"
+	if strings.Join(decideKeys(item), " ") != "r return in the app" {
+		t.Fatalf("no a where there is nothing to sign: %v", decideKeys(item))
+	}
+}
+
+// What agents and people wrote reaches the screen as text: no control sequence or direction
+// override in a title can move the cursor, retitle the window or disguise a signing prompt.
+func TestTitlesAreText(t *testing.T) {
+	evil := "Fix\x1b]2;pwned\x07 login\x1b[2J\u202e\ttypo\x9b"
+	if got := PlainText(evil); got != "Fix]2;pwned login[2J typo" {
+		t.Fatalf("%q", got)
+	}
+	fleet := []FleetItem{{ID: "P\x1b1", Summary: evil, DiffPreview: []string{"+a\x1b[31m"}, OverlayFindings: []OverlayFinding{{Message: "m\x07"}}}}
+	plainFleet(fleet)
+	f := fleet[0]
+	for _, s := range []string{f.ID, f.Summary, f.DiffPreview[0], f.OverlayFindings[0].Message} {
+		if strings.ContainsAny(s, "\x1b\x07\u202e\x9b") {
+			t.Fatalf("%q", s)
+		}
+	}
+	if cardTitle(FleetItem{Summary: "a\x1bb"}) != "ab" {
+		t.Fatal("the signing frame's title is text too")
 	}
 }

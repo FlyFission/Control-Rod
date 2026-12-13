@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // DefaultClientTimeout bounds each local Control Rod API probe.
@@ -552,7 +553,67 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 			snap.AsOf = workAt
 		}
 	}
+	plainFleet(snap.Fleet)
 	return snap
+}
+
+// plainFleet keeps what agents and people wrote (titles, branches, findings, the diff) as text:
+// a terminal control sequence or a direction override in a card's title must never move the
+// cursor, retitle the window or disguise what a signature is for.
+func plainFleet(fleet []FleetItem) {
+	for i := range fleet {
+		f := &fleet[i]
+		for _, p := range []*string{&f.ID, &f.Repo, &f.Branch, &f.DataLane, &f.Mode, &f.Runtime, &f.CheckerRuntime, &f.Stage,
+			&f.AuditStatus, &f.FirewallDetail, &f.EgressSummary, &f.PrivacyMode, &f.BlindVerdict, &f.RevisionDigest,
+			&f.EvidenceDigest, &f.AIBOMDigest, &f.Summary, &f.GateStage} {
+			*p = PlainText(*p)
+		}
+		for j := range f.DiffPreview {
+			f.DiffPreview[j] = PlainText(f.DiffPreview[j])
+		}
+		for j := range f.OverlayFindings {
+			o := &f.OverlayFindings[j]
+			o.Overlay, o.Severity, o.Message, o.Fingerprint = PlainText(o.Overlay), PlainText(o.Severity), PlainText(o.Message), PlainText(o.Fingerprint)
+		}
+		for j := range f.CRGOControls {
+			f.CRGOControls[j] = PlainText(f.CRGOControls[j])
+		}
+	}
+}
+
+// PlainText drops terminal controls (C0 and C1, DEL) and bidirectional formatting characters;
+// a tab becomes a space.
+func PlainText(s string) string {
+	clean := true
+	for _, r := range s {
+		if !plainRune(r) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\t':
+			b.WriteByte(' ')
+		case plainRune(r):
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func plainRune(r rune) bool {
+	switch {
+	case r < 0x20, r >= 0x7f && r <= 0x9f, r == utf8.RuneError:
+		return false
+	case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r == 0x200e, r == 0x200f, r == 0x061c:
+		return false
+	}
+	return true
 }
 
 // DispatchPrompt submits an inline task prompt to POST /prompt on the local Control Rod API.

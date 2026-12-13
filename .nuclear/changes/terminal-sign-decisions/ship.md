@@ -18,7 +18,7 @@ Release decision: **pending the owner's yes on a card naming this PR and service
 
 ## Exit criteria
 
-In bare `controlrod`, on the decision card, `a` (the gate's decision: release or accept) and `r` (return, at the accept gate) sign that decision for the revision shown, with the person's FIDO2 security key through `ssh-keygen -Y sign`, whose PIN and touch prompts run inside the room's frame. The app checks the signature in full, as it checks a passkey. The command line's token never decides without a security-key signature, whatever the signing policy allows. With no key, or without the gate and revision readings, the room says so or opens the app, as before. Tests pass.
+In bare `controlrod`, on the decision card, `a` signs the gate's decision (release or accept) for the revision shown, with the person's FIDO2 security key through `ssh-keygen -Y sign`, whose PIN and touch prompts run inside the room's frame. The app checks the signature in full, as it checks a passkey. The command line's token never decides without a security-key signature, whatever the signing policy allows; `r` (return) opens the app, where the note is written. With no key, or without the gate and revision readings, the room says so or opens the app, as before. Tests pass.
 
 ## Source-lineage note
 

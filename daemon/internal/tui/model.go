@@ -1383,15 +1383,15 @@ func clampCursor(c, n int) int {
 
 // cardTitle is how the room names a card: its title, else its id.
 func cardTitle(item FleetItem) string {
-	if t := strings.TrimSpace(item.Summary); t != "" {
+	if t := strings.TrimSpace(PlainText(item.Summary)); t != "" {
 		return TruncatePlain(t, 40)
 	}
 	return item.ID
 }
 
 // decideKey is a (the gate's decision: release or accept) and r (return) on the decision card.
-// With the gate and revision known, the room signs it with the person's security key; otherwise
-// it opens the card in the app, as before.
+// With the gate and revision known, a signs it with the person's security key; otherwise, and
+// for r, the card opens in the app, as before.
 func decideKey(state AppState, item FleetItem, back bool) (AppState, Action) {
 	if state.Review.Condition != "" {
 		state.StatusToast = "Deciding is held: " + map[string]string{
@@ -1399,8 +1399,9 @@ func decideKey(state AppState, item FleetItem, back bool) (AppState, Action) {
 		}[state.Review.Condition]
 		return state, Action{Kind: ActionNone}
 	}
-	// Without the gate and revision readings, the app decides, as before.
-	if item.GateStage == "" || !item.RevisionKnown {
+	// Without the gate and revision readings, the app decides, as before. Return always goes to the
+	// app, where it takes the note that says what to change.
+	if back || item.GateStage == "" || !item.RevisionKnown {
 		if back {
 			state.StatusToast = "Opening " + item.ID + " in the app to return it there" + versionNote(item)
 			return state, Action{Kind: ActionDecisionReturn, PackageID: item.ID}
@@ -1410,11 +1411,6 @@ func decideKey(state AppState, item FleetItem, back bool) (AppState, Action) {
 	}
 	kind := ""
 	switch {
-	case back && item.GateStage == "accept":
-		kind = "return"
-	case back:
-		state.StatusToast = "Only finished work goes back with r; this is at its " + fallbackText(item.GateStage, "—") + " gate"
-		return state, Action{Kind: ActionNone}
 	case item.GateStage == "release" || item.GateStage == "accept":
 		kind = item.GateStage
 	default:

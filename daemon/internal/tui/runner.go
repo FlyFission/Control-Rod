@@ -367,6 +367,10 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 			session.End()
 		}
+		// A signing left open when the room ends leaves no challenge or signature behind.
+		if signing != nil {
+			removeChallenge(signing.file)
+		}
 	}()
 	drawFramed := func() error {
 		_, err := io.WriteString(out, session.Modes(false)+FramedFrame(session, topAttn, state.Width, state.Height))

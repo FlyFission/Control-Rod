@@ -49,7 +49,7 @@ func FindSecurityKey(home, sshDir string) (SecurityKey, error) {
 		}
 		switch len(found) {
 		case 0:
-			return SecurityKey{}, errors.New("no security key here: add one in a terminal with controlrod key add, or decide in the app")
+			return SecurityKey{}, errors.New("no security key here: run controlrod key add, or decide in the app")
 		case 1:
 			pub = found[0]
 		default:
@@ -202,29 +202,36 @@ type signResult struct {
 	err    error
 }
 
-// writeChallenge puts the challenge in a private file for ssh-keygen to sign (no newline: the
-// app checks the signature over the challenge's exact text).
+// writeChallenge puts the challenge in a file, in a folder only this person can open, for
+// ssh-keygen to sign; it writes the signature beside it. No newline: the app checks the
+// signature over the challenge's exact text.
 func writeChallenge(challenge string) (string, error) {
-	f, err := os.CreateTemp("", "controlrod-decision-*")
+	dir, err := os.MkdirTemp("", "controlrod-decision-*")
 	if err != nil {
 		return "", err
 	}
-	_, werr := f.WriteString(challenge)
-	cerr := f.Close()
-	if werr != nil || cerr != nil {
-		_ = os.Remove(f.Name())
-		return "", errors.Join(werr, cerr)
+	file := filepath.Join(dir, "challenge")
+	if err := os.WriteFile(file, []byte(challenge), 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
 	}
-	return f.Name(), nil
+	return file, nil
 }
 
+// removeChallenge removes the challenge's folder with everything in it.
 func removeChallenge(file string) {
-	_ = os.Remove(file)
-	_ = os.Remove(file + ".sig")
+	if dir := filepath.Dir(file); strings.HasPrefix(filepath.Base(dir), "controlrod-decision-") {
+		_ = os.RemoveAll(dir)
+	}
 }
 
-// readSignature is the armored signature ssh-keygen wrote beside the challenge, if it signed.
+// readSignature is the armored signature ssh-keygen wrote beside the challenge, if it signed:
+// a regular file of a signature's size, never more.
 func readSignature(file string) (string, bool) {
+	st, err := os.Lstat(file + ".sig")
+	if err != nil || !st.Mode().IsRegular() || st.Size() > 16<<10 {
+		return "", false
+	}
 	b, err := os.ReadFile(file + ".sig")
 	if err != nil || !strings.Contains(string(b), "BEGIN SSH SIGNATURE") {
 		return "", false

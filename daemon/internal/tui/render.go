@@ -2137,12 +2137,14 @@ func signsHere(item FleetItem) bool {
 // decideKeys are the decision card's a and r, as they work for this item.
 func decideKeys(item FleetItem) []string {
 	switch {
+	case item.RevisionKnown && item.GateStage != "" && !signsHere(item):
+		return []string{"r return in the app"} // nothing to sign at this gate yet
 	case !signsHere(item):
 		return []string{"a accept in the app", "r return in the app"}
 	case item.GateStage == "release":
 		return []string{"a release · your key"}
 	}
-	return []string{"a accept · your key", "r return · your key"}
+	return []string{"a accept · your key", "r return in the app"}
 }
 
 // decideBinds says what a signature here binds.
@@ -2150,7 +2152,7 @@ func decideBinds(item FleetItem) string {
 	if !signsHere(item) {
 		return "a and r open the card in the app as it is then: check it shows this version."
 	}
-	return fmt.Sprintf("a and r sign revision %d with your security key; the app refuses it if the work changed.", item.Revision)
+	return fmt.Sprintf("a signs revision %d with your security key; the app refuses it if the work changed.", item.Revision)
 }
 
 func decideHelp(state AppState, back bool) [2]string {
@@ -2163,10 +2165,8 @@ func decideHelp(state AppState, back bool) [2]string {
 		return [2]string{"r", "return: opens it in the app to send it back with a note"}
 	case !signsHere(item):
 		return [2]string{"a", "accept: opens this card in the app, where you sign"}
-	case back && item.GateStage == "accept":
-		return [2]string{"r", "return: sign sending it back, with your security key (touch and PIN)"}
 	case back:
-		return [2]string{"r", "return is for finished work; this is at its release gate"}
+		return [2]string{"r", "return: opens it in the app to send it back with a note"}
 	}
 	return [2]string{"a", DecisionWords(item.GateStage) + ": sign it with your security key (touch and PIN), here in the frame"}
 }

@@ -10,24 +10,37 @@ import { splitAttachments } from "../lib/attachments.js";
 import { time } from "../lib/format.js";
 import { LanePicker, useCaptureDefaultLane } from "./LanePicker.js";
 
-/** The newest captures, with their intake state and what each became. */
+/** True when a request waits on the person: a data lane to pick, or an intake to retry. */
+export function captureNeedsYou(c: CaptureView): boolean {
+  if (!c.lane) return true;
+  return (c.disposition ?? "pending") === "pending" && c.intake !== undefined && RETRYABLE.has(c.intake.status);
+}
+
+/**
+ * The newest requests, with their intake state and what each became. Closed unless one waits on
+ * the person, so the list of cards stays the first thing on the page.
+ */
 export function RecentCaptures() {
   const q = useQuery({ queryKey: ["captures"], queryFn: api.captures });
   const items = useMemo(
     () => [...(q.data ?? [])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 12),
     [q.data],
   );
+  const waiting = items.filter(captureNeedsYou).length;
   return (
-    <section className="panel" aria-labelledby="captures-title">
-      <h2 id="captures-title">Recent captures</h2>
+    <details className="panel captures-panel" open={waiting > 0 || undefined}>
+      <summary>
+        <h2 id="captures-title">Recent requests</h2>
+        <span className="muted small">{waiting > 0 ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : items.length}</span>
+      </summary>
       {q.isLoading && <p className="muted">Loading</p>}
-      {items.length === 0 && !q.isLoading && <p className="muted">Nothing captured yet.</p>}
+      {items.length === 0 && !q.isLoading && <p className="muted">Nothing asked yet.</p>}
       <ul className="captures">
         {items.map((c) => (
           <CaptureRow key={c.id} c={c} />
         ))}
       </ul>
-    </section>
+    </details>
   );
 }
 
@@ -72,8 +85,7 @@ function CaptureRow({ c }: { c: CaptureView }) {
   return (
     <li className="capture-row">
       <div className="capture-head">
-        <span className={`tag ${disposition}`}>{disposition === "package" ? "Package" : disposition === "answered" ? "Answered" : "Intake"}</span>
-        {c.effective_lane !== undefined && <span className="tag" title="Data lane">{c.effective_lane} lane</span>}
+        <span className={`tag ${disposition}`}>{disposition === "package" ? "Card" : disposition === "answered" ? "Answered" : "Being read"}</span>
         <span className="muted small">{time(c.created_at)}</span>
       </div>
       {shown.text.length > 0 && <p className="capture-text">{captureSummaryText(shown.text)}</p>}
@@ -105,7 +117,7 @@ function CaptureRow({ c }: { c: CaptureView }) {
         </div>
       )}
       {disposition === "package" && (c.package_ids ?? (c.package_id ? [c.package_id] : [])).map(id => (
-        <p key={id}><CardLink id={id} className="link">Open package {id}</CardLink></p>
+        <p key={id}><CardLink id={id} className="link">Open the card</CardLink></p>
       ))}
     </li>
   );

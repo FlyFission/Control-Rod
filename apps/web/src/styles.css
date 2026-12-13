@@ -833,6 +833,25 @@ select {
   margin: 0;
   padding: 0;
 }
+.packages-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.packages-list,
+.packages-place .captures-panel {
+  max-width: 920px;
+}
+.captures-panel > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  cursor: pointer;
+}
+.captures-panel > summary h2 {
+  margin: 0;
+}
 .package-row {
   display: flex;
   flex-direction: column;

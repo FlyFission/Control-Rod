@@ -34,13 +34,21 @@ export function composeCapture(text: string, files: Attached[]): string {
 
 const FENCE = /```attachment name="([^"]*)" encoding="base64"\n[\s\S]*?\n?```/g;
 
+const STORED = /^\[attachment: ([^\]\n]+)\][ \t]*$/gm;
+
 /** The visible text and the attached file names, for showing a capture without its base64. */
 export function splitAttachments(text: string): { text: string; files: string[] } {
   const files: string[] = [];
-  const visible = text.replace(FENCE, (_m, name: string) => {
-    files.push(name);
-    return "";
-  });
+  const visible = text
+    .replace(FENCE, (_m, name: string) => {
+      files.push(name);
+      return "";
+    })
+    // Once stored, the control plane leaves "[attachment: name]" where each fence was.
+    .replace(STORED, (_m, name: string) => {
+      files.push(name.trim());
+      return "";
+    });
   return { text: visible.trim(), files };
 }
 

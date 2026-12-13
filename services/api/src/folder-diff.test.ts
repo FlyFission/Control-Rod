@@ -17,6 +17,9 @@ describe("parseNumstat", () => {
   });
 });
 
+// The machine may have git-lfs installed: keep its filters out so the pointers stay as written.
+const NO_LFS = ["-c", "filter.lfs.process=", "-c", "filter.lfs.clean=cat", "-c", "filter.lfs.smudge=cat", "-c", "filter.lfs.required=false"];
+
 describe("folderDiff", () => {
   it("leaves out a hydrated Git LFS file that still matches its pointer, and shows a changed one", async () => {
     const root = mkdtempSync(join(tmpdir(), "cr-fd-lfs-"));
@@ -24,7 +27,7 @@ describe("folderDiff", () => {
       const repo = join(root, "repo");
       const card = join(root, "card");
       const g = (cwd: string, ...args: string[]) =>
-        execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim();
+        execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...NO_LFS, ...args], { cwd, encoding: "utf8" }).trim();
       execFileSync("git", ["init", "-q", repo]);
       const asset = Buffer.from("big binary asset\n");
       const other = Buffer.from("another asset\n");

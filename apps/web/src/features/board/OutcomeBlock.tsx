@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import type { PackageView } from "../../api/types.js";
 import { api } from "../../api/client.js";
 import { PullRequestLine } from "../../components/PullRequestLine.js";
@@ -8,6 +9,7 @@ import { baseName } from "../../lib/format.js";
 import { decidedLine, decisionNote, finishingDecision, isFinished, pickReport, pullRequestWords, workPlace } from "../../lib/cardOutcome.js";
 import { MarkdownView } from "../../components/viewers/MarkdownView.js";
 import { fileScreen } from "./DrawerOutputs.js";
+import { usePracticeProjectIds } from "../../lib/practice.js";
 import "./card-outcome.css";
 
 function CopyButton({ value, what }: { value: string; what: string }) {
@@ -56,6 +58,7 @@ function RemoveFolderButton({ packageId }: { packageId: string }) {
 /** What happened to a finished card: what was decided, the result, the pull request, where the work is. */
 export function OutcomeBlock({ view }: { view: PackageView }) {
   const openScreen = usePanelScreen();
+  const practiceIds = usePracticeProjectIds();
   const pkg = view.package;
   if (!isFinished(pkg)) return null;
   const decision = finishingDecision(view);
@@ -66,6 +69,9 @@ export function OutcomeBlock({ view }: { view: PackageView }) {
   const pr = view.pull_request;
   const words = accepted ? pullRequestWords(pr, report !== undefined) : undefined;
   const place = workPlace(view);
+  // An accepted practice card is the end of the practice run, so the one next step is real work.
+  const practiceDone = accepted && practiceIds.has(pkg.project);
+  const reportClass = practiceDone ? "btn" : "btn primary";
   return (
     <section className="co-section" aria-labelledby="co-outcome-h">
       <h3 id="co-outcome-h" className="co-h muted">
@@ -73,14 +79,25 @@ export function OutcomeBlock({ view }: { view: PackageView }) {
       </h3>
       <p className="co-decided">{line ?? (accepted ? "This card was accepted." : "This card was closed.")}</p>
       {note && <p className="co-line small">Your note: {note}</p>}
+      {practiceDone && (
+        <div className="co-next" role="group" aria-label="Next step">
+          <p className="co-line">
+            <strong>That was the whole loop. Next: your own code.</strong> In Setup, set up an agent and connect a repository. Your next card then
+            changes real files.
+          </p>
+          <Link to="/setup" className="btn primary">
+            Open Setup
+          </Link>
+        </div>
+      )}
       {report && (
         <div className="co-actions">
           {openScreen ? (
-            <button type="button" className="btn primary" onClick={() => openScreen(fileScreen(pkg.id, report))}>
+            <button type="button" className={reportClass} onClick={() => openScreen(fileScreen(pkg.id, report))}>
               Open the report: {baseName(report.path)}
             </button>
           ) : (
-            <a className="btn primary" href={api.outputUrl(pkg.id, report.path)} target="_blank" rel="noreferrer">
+            <a className={reportClass} href={api.outputUrl(pkg.id, report.path)} target="_blank" rel="noreferrer">
               Open the report: {baseName(report.path)}
             </a>
           )}

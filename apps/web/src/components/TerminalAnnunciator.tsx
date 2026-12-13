@@ -4,7 +4,8 @@ import type { Annunciation } from "./terminal-alarms.js";
  * The annunciator under the terminal's control strip: one tile per raised condition, alarms first.
  * Shown only when something is raised, so a normal terminal has none of it. Each tile carries its
  * level three ways (shape, word and colour), the one action that answers it, and Acknowledge (an
- * alarm: stops the flash) or Shelve 1 h (an alert: hides it for an hour). Only the top tile's action
+ * alarm: stops the flash) or Shelve 1 h (an alert: hides it for an hour; never a
+ * blocking question). Only the top tile's action
  * is filled, so one thing on the screen reads as the next step. See terminal-alarms.ts.
  */
 export function TerminalAnnunciator({
@@ -57,9 +58,12 @@ export function TerminalAnnunciator({
                 </button>
               )
             ) : (
-              <button type="button" className="btn ghost small" title="Hide this alert for an hour" onClick={() => onShelve(a)}>
-                Shelve 1 h
-              </button>
+              // A blocking question is never shelved: the run waits on it (terminal-alarms.ts shelvable).
+              a.shelvable !== false && (
+                <button type="button" className="btn ghost small" title="Hide this alert for an hour" onClick={() => onShelve(a)}>
+                  Shelve 1 h
+                </button>
+              )
             )}
           </span>
         </div>

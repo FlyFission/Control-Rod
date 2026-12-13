@@ -16,7 +16,7 @@ import { WorkflowDiagram } from "../components/WorkflowDiagram.js";
 import { CHECK_IN_CHOICES, CHECK_IN_LATER, WRITING_CHOICES, readBack, seatable } from "../lib/agents.js";
 import { buildCouncilFlow } from "../lib/councilFlow.js";
 import { SETUP_SKIPPED_KEY } from "../lib/firstRun.js";
-import { DEFAULT_SIGNING_PRESET, projectSteps, signingPreset, stepsAsMet } from "../lib/signing.js";
+import { ALL_SIGNED, DEFAULT_SIGNING_PRESET, projectSteps, signingPreset, stepsAsMet } from "../lib/signing.js";
 import { usePasskeySetting } from "../lib/passkeySetting.js";
 import { writeSession } from "../lib/storage.js";
 import { setupRequest, useAgents } from "../lib/useAgents.js";
@@ -166,7 +166,7 @@ export function Setup() {
           {!choice.today && " What actually stops a card for you is set under What needs your passkey."}
         </p>
         <p>Agents write to you: {writingChoice.label}.</p>
-        {!agents.loading && <WorkflowDiagram flow={buildCouncilFlow(rows, chosenCheckIn, undefined, signingProject ? stepsAsMet(projectSteps(signingProject), passkeys) : undefined)} />}
+        {!agents.loading && <WorkflowDiagram flow={buildCouncilFlow(rows, chosenCheckIn, undefined, stepsAsMet(signingProject ? projectSteps(signingProject) : ALL_SIGNED, passkeys))} />}
         {agents.save.error && (
           <p role="alert" className="error">
             {explain(agents.save.error, "Could not save setup.")}

@@ -229,11 +229,13 @@ textarea {
   border-color: var(--stuck);
   color: var(--stuck);
 }
+/* Information, not a call to act (lib/severity.ts): an inconclusive round starts again on its own, and a
+   minor finding is read, not answered. Grey, never the changed-input colour. */
 .tag.outcome-inconclusive,
 .tag.sev-minor {
   background-color: var(--surface);
-  border-color: var(--changed);
-  color: var(--changed);
+  border-color: var(--muted);
+  color: var(--muted);
 }
 .small-tag {
   margin-left: 6px;
@@ -2165,8 +2167,13 @@ select {
   border-color: var(--accent);
   font-weight: 600;
 }
+/* A warning the person must act on (lib/severity.ts attention): a checker to change before accept,
+   work signed at every step. Information that asks nothing is .cr-note-text, grey. */
 .cr-warn-text {
-  color: var(--changed);
+  color: var(--needs);
+}
+.cr-note-text {
+  color: var(--muted);
 }
 .cr-modal-foot {
   display: flex;
@@ -2285,6 +2292,21 @@ select {
 .daemon-notice.sev-note {
   padding: 0;
   border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+}
+/* The note's detail, one press away: the summary is the row's words, the detail opens under it. */
+.sev-note-more > summary {
+  cursor: pointer;
+}
+.sev-note-more[open] {
+  flex-basis: 100%;
+}
+.sev-note-more > span {
+  display: block;
+  margin-top: 2px;
 }
 
 /* The one rule's levels (lib/severity.ts). A note is information: one grey line, never red or amber. */

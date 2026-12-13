@@ -60,7 +60,14 @@ export function ShiftAnnunciator({
     condition = summary?.scram.drill ? "person-must-act" : "scram";
   } else if (down) {
     headline = "Not live. These are the last numbers read.";
-    condition = "unknown";
+    // The words say the numbers are old; the loudness still comes from what they last said, so a
+    // dropped connection never greys out depleted reserves or items waiting on the person.
+    condition =
+      depleted || (seatWords && room.allOut)
+        ? "stuck"
+        : (waiting !== undefined && waiting > 0) || seatWords
+          ? "person-must-act"
+          : "unknown";
   } else if (depleted) {
     headline = "All reserves depleted";
     condition = "stuck";

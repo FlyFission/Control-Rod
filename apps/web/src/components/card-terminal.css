@@ -269,7 +269,8 @@
 .ct-answer {
   padding: 10px 12px;
   border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
-  background: color-mix(in srgb, var(--stuck) 5%, var(--surface));
+  /* The answer to a blocking question: a person must act, so amber like the question's alert. */
+  background: color-mix(in srgb, var(--needs) 5%, var(--surface));
 }
 
 .ct-answer > p {
@@ -449,8 +450,9 @@
   background: var(--muted);
 }
 
+/* A lost shell is a person's action (Start again), amber like its shell-lost alert; never red. */
 .ct-seg[data-state="failed"] .ct-dot {
-  background: var(--stuck);
+  background: var(--needs);
 }
 
 /* The status bar is grey while all is normal (a run at work, files changed); only what is off-normal

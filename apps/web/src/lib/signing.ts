@@ -41,16 +41,25 @@ export function signingPreset(id: SigningPreset): (typeof SIGNING_PRESETS)[numbe
 /** What every step is when no settings are saved, or on Nuclear-grade work: signed with the passkey. */
 export const ALL_SIGNED: SigningSteps = signingPreset("everything").steps;
 
-const RELEASE_WORDS: Record<StepMode, string> = {
+/**
+ * A step as the person meets it: the setting's mode, or "sign" while it is not yet known whether a
+ * signed step takes a passkey or a press (the session is still being read). "sign" never names the passkey.
+ */
+export type MetMode = StepMode | "sign";
+export type MetSteps = { [K in keyof SigningSteps]: SigningSteps[K] | "sign" };
+
+const RELEASE_WORDS: Record<MetMode, string> = {
   auto: "It starts on its own once the plan is drafted",
   click: "It starts when you press Release",
   passkey: "Nothing starts until you sign its release with your passkey",
+  sign: "Nothing starts until you approve its release",
 };
 
-const ACCEPT_WORDS: Record<StepMode, string> = {
+const ACCEPT_WORDS: Record<MetMode, string> = {
   auto: "work that passes its check is accepted and handed over on its own",
   click: "you press Accept before the work is handed over",
   passkey: "you sign each accept with your passkey before the work is handed over",
+  sign: "you accept it before the work is handed over",
 };
 
 /**
@@ -58,17 +67,27 @@ const ACCEPT_WORDS: Record<StepMode, string> = {
  * accepts it. Pass ALL_SIGNED where no settings are saved or the work is Nuclear-grade, since the
  * server then asks for the passkey at every step.
  */
-export function cardFlowLine(steps: SigningSteps): string {
+export function cardFlowLine(steps: MetSteps): string {
   return `${RELEASE_WORDS[steps.release]}, and ${ACCEPT_WORDS[steps.accept]}.`;
+}
+
+/** Safety and Material grades: the server signs their decisions with an attested key, whatever the settings (authority.ts highConsequence). */
+export function isHighConsequence(grade: string | undefined): boolean {
+  return grade === "safety" || grade === "material";
 }
 
 /**
  * The steps as a person meets them. While passkeys are off (the session says "off"), the server takes
  * a press for every step its settings sign with a passkey, so the words say "press", not "passkey".
+ * Until the session is read, a signed step says "sign" (neutral words). High-consequence work
+ * (Safety or Material grade) is signed at every step whatever the setting or the project's policy,
+ * as the server requires (work.ts packageActions mustSign, signing-policy.ts), so it is never relaxed.
  */
-export function stepsAsMet(steps: SigningSteps, passkeys: "on" | "off" | undefined): SigningSteps {
-  if (passkeys !== "off") return steps;
-  const met = <M extends StepMode>(m: M): Exclude<M, "passkey"> | "click" => (m === "passkey" ? "click" : (m as Exclude<M, "passkey">));
+export function stepsAsMet(steps: SigningSteps, passkeys: "on" | "off" | undefined, opts: { highConsequence?: boolean } = {}): MetSteps {
+  if (opts.highConsequence) return ALL_SIGNED;
+  if (passkeys === "on") return steps;
+  const as: MetMode = passkeys === "off" ? "click" : "sign";
+  const met = <M extends StepMode>(m: M): Exclude<M, "passkey"> | "click" | "sign" => (m === "passkey" ? (as as "click" | "sign") : (m as Exclude<M, "passkey">));
   return { release: met(steps.release), accept: met(steps.accept), return: met(steps.return), reject: met(steps.reject) };
 }
 

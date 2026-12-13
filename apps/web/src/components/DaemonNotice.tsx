@@ -71,9 +71,14 @@ export function DaemonNotice({ running }: { running: number }) {
   );
   if (text.severity !== "alarm")
     return (
-      <p className="daemon-notice sev-note" data-severity={text.severity} role="status" title={text.detail}>
-        {text.title} {link}
-      </p>
+      // One grey row; the detail is one press away (a disclosure any keyboard or screen reader reaches).
+      <div className="daemon-notice sev-note" data-severity={text.severity} role="status">
+        <details className="sev-note-more">
+          <summary>{text.title}</summary>
+          <span>{text.detail}</span>
+        </details>{" "}
+        {link}
+      </div>
     );
   return (
     <div className="daemon-notice" data-severity={text.severity} role="status">

@@ -15,7 +15,7 @@ import { folderFileScreen } from "./FolderFileView.js";
 import { usePanelBack, usePanelScreen } from "./PanelScreen.js";
 import { AnswerQuestion } from "./AnswerQuestion.js";
 import { TerminalAnnunciator } from "./TerminalAnnunciator.js";
-import { type Annunciation, SHELVE_MS, ackKey, activeAlarms, annunciate, cardLamp, clock, readShelved, writeShelved } from "./terminal-alarms.js";
+import { type Annunciation, SHELVE_MS, ackKey, activeAlarms, annunciate, cardLamp, clock, openFailure, readShelved, writeShelved } from "./terminal-alarms.js";
 import "./card-terminal.css";
 
 /**
@@ -54,6 +54,8 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
   const [attempt, setAttempt] = useState(0);
   // The server named agent settings git hides in the folder: the person may open it anyway, once.
   const [hiddenAsk, setHiddenAsk] = useState(false);
+  // A refusal that may clear once the person acts elsewhere (a folder put back, a terminal closed): Try again.
+  const [refusedRetry, setRefusedRetry] = useState(false);
   const openAnyway = useRef(false);
   const [size, setSize] = useState<{ cols: number; rows: number } | null>(null);
   const [last, setLast] = useState<{ text: string; at: number } | null>(null);
@@ -329,8 +331,11 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
       } catch (e) {
         if (disposed) return;
         setHiddenAsk(e instanceof ApiError && e.code === "card-hidden-agent-config");
-        // Never opened (a card with no folder, say): information in grey, not a lost shell's alarm.
-        setState("refused");
+        // Never opened because it cannot open here (a card with no folder, say): information in grey.
+        // Anything else (the network, a server error, a lost session) is raised as a lost shell.
+        const how = openFailure(e);
+        setRefusedRetry(how.state === "refused" && how.retry);
+        setState(how.state);
         setNote(explain(e, "The terminal could not open."));
         return;
       }
@@ -612,6 +617,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
     setAcked((prev) => new Set(prev).add(ackKey(a)));
   };
   const shelve = (a: Annunciation) => {
+    if (a.shelvable === false) return;
     const next = { ...readShelved(), [a.id]: Date.now() + SHELVE_MS };
     writeShelved(next);
     setShelved(next);
@@ -706,6 +712,10 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
           ) : state === "refused" && hiddenAsk ? (
             <button type="button" className="btn small" title="Start the terminal with those files left as they are." onClick={() => { openAnyway.current = true; setAttempt((n) => n + 1); }}>
               Open anyway
+            </button>
+          ) : state === "refused" && refusedRetry ? (
+            <button type="button" className="btn small" onClick={() => setAttempt((n) => n + 1)}>
+              Try again
             </button>
           ) : null}
         </span>

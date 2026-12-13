@@ -114,6 +114,17 @@ describe("annunciate", () => {
   });
 });
 
+describe("a blocking question", () => {
+  it("stays amber and can never be shelved: the run waits on it", () => {
+    expect(ALARM_KINDS.question.level).toBe("alert");
+    expect(ALARM_KINDS.question.shelvable).toBe(false);
+    const view = { question: { question: "Which?", asked_at: "2026-12-13T10:00:00Z" }, runs: [], package: { revision: 1, status: "draft" } };
+    const raised = activeAlarms({ view: view as never, shell: "live", agentName: "Claude Code" });
+    expect(raised[0]).toMatchObject({ id: "question", level: "alert", shelvable: false });
+    expect(annunciate(raised, new Set(), { question: Date.now() + SHELVE_MS }).map((a) => a.id)).toEqual(["question"]);
+  });
+});
+
 describe("shelving storage", () => {
   afterEach(() => localStorage.clear());
   it("keeps only shelves that have not run out", () => {

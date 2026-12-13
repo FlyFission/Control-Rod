@@ -340,7 +340,7 @@ export function ProjectModal({ open, defaultMode, onClose }: ProjectModalProps) 
         )}
 
         {authorEco === checkerEco && (
-          <p className="cr-warn-text small" role="status">
+          <p className="cr-note-text small" role="status">
             Both roles use {ecosystemById(authorEco).cliCommand}. That works; the check is just less independent, and the card says so before you accept.
           </p>
         )}

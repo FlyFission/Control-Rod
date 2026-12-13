@@ -68,6 +68,7 @@ export function DiffCommentsProvider({
  */
 export function DiffCommentsTray({ view, d }: { view: PackageView; d: DecisionSigner }) {
   const value = useDiffCommenting();
+  const [full, setFull] = useState(false);
   if (!value || value.comments.length === 0) return null;
   const n = value.comments.length;
   const ready = d.current && !d.busy && !d.scramLock.locked;
@@ -75,8 +76,13 @@ export function DiffCommentsTray({ view, d }: { view: PackageView; d: DecisionSi
     // Send back starts from the note in the box, or the card's saved "note for the next run".
     const { id, revision } = view.package;
     const before = d.reason.trim() !== "" ? d.reason : readNote(id, revision);
+    const note = mergeNote(before, value.comments);
     d.choose("return");
-    d.setReason(mergeNote(before, value.comments));
+    if (note === null) setFull(true);
+    else {
+      setFull(false);
+      d.setReason(note);
+    }
   };
   return (
     <section className="bd-diff-comments" aria-labelledby="bd-diff-comments-title">
@@ -96,6 +102,11 @@ export function DiffCommentsTray({ view, d }: { view: PackageView; d: DecisionSi
       <button type="button" className="btn small" disabled={!ready} onClick={send}>
         Send back with {n === 1 ? "this comment" : "these comments"}
       </button>
+      {full && (
+        <p className="small muted" role="status">
+          Your note is too long to add these. Shorten it, then press again.
+        </p>
+      )}
     </section>
   );
 }

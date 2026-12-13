@@ -62,9 +62,12 @@ describe("mergeNote", () => {
     const many = Array.from({ length: 8 }, (_, i) => ({ ...c, line: i + 1, text: "z".repeat(500) }));
     const mine = "m".repeat(430);
     const out = mergeNote(mine, many);
-    expect(out.startsWith(mine)).toBe(true);
-    expect(out.length).toBeLessThanOrEqual(NOTE_MAX);
+    expect(out?.startsWith(mine)).toBe(true);
+    expect(out!.length).toBeLessThanOrEqual(NOTE_MAX);
     expect(out).toMatch(/more comments? that did not fit/);
+  });
+  it("gives no note when the person's own note leaves no room", () => {
+    expect(mergeNote("m".repeat(NOTE_MAX - 50), [c])).toBeNull();
   });
 });
 

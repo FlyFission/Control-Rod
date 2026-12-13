@@ -98,7 +98,8 @@ export async function observe({ client, sc, captureId, deadlineMs, minWatchMs = 
     const live = pkgs.filter((v) => v.package?.status !== "closed");
     const accepted = live.length > 0 && live.every((v) => v.package?.status === "accepted");
     const personDecisions = pkgs.flatMap((v) => v.decisions ?? []).filter((d) => d.actor?.kind !== "system");
-    const authorRuns = runs.filter((r) => r.role === "author");
+    // A base-commit refusal (env-baseline) is recorded as an author run, but no agent started, so it is not counted.
+    const authorRuns = runs.filter((r) => r.role === "author" && r.failure_kind !== "env-baseline");
     const base = {
       rounds: Math.max(0, ...authorRuns.map((r) => r.round ?? 0)), author_runs: authorRuns.length,
       check_runs: runs.filter((r) => r.role === "pre-check").length, person_decisions: personDecisions.length,

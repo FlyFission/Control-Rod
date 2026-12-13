@@ -16,6 +16,7 @@ import { SIGNING_POLICY_DOWN_SQL } from "../src/db/migrations/028-signing-policy
 import { WORKFLOW_SPECS_DOWN_SQL } from "../src/db/migrations/029-workflow-specs.js";
 import { CONTROL_ROOM_V2_DOWN_SQL } from "../src/db/migrations/030-control-room-v2.js";
 import { EVENT_SUBJECT_INDEX_DOWN_SQL } from "../src/db/migrations/031-event-subject-index.js";
+import { RUN_LOG_TOTAL_DOWN_SQL } from "../src/db/migrations/032-run-log-total.js";
 import { verifyChain } from "../src/events.js";
 import { digest } from "../src/kernel.js";
 import { loadValidator } from "../src/schemas.js";
@@ -292,6 +293,7 @@ describe("classes", () => {
 // Last in the file: it takes 019 off and puts it back over the rows the tests above stored.
 describe("migration 019", () => {
   it("refuses startup naming rows 010 allowed to cross links, changes nothing, and runs once they are removed", async () => {
+    await h.admin.query(RUN_LOG_TOTAL_DOWN_SQL);
     await h.admin.query(EVENT_SUBJECT_INDEX_DOWN_SQL);
     await h.admin.query(CONTROL_ROOM_V2_DOWN_SQL);
     await h.admin.query(WORKFLOW_SPECS_DOWN_SQL);

@@ -308,3 +308,16 @@ describe("answering by policy", () => {
     expect(authors).toHaveLength(1);
   });
 });
+
+// Last in this file: the SCRAM it pulls stays in force (earlier cases leave runs running, so no restart).
+describe("under SCRAM", () => {
+  it("passes over a question SCRAM holds and leaves it open for after the restart", async () => {
+    const id = await drafted("HELD");
+    await asks(id);
+    const pull = await signedAdmin("scram.pull", { scope: "organization", reason: "Question sweep check" });
+    expect(pull.statusCode, pull.body).toBe(200);
+    expect(await answerOverdueQuestions(h.db, cfg(), T, later())).toEqual([]);
+    expect(await answers(id)).toHaveLength(0);
+    expect((await view(id)).question).toBeDefined();
+  });
+});

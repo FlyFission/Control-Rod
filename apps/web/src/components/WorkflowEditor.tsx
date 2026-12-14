@@ -20,6 +20,9 @@ import {
   addUserModel,
   applyUpstreamCheck,
   assignAgentToSkill,
+  assignAgentToStage,
+  displayNameForAgent,
+  stageAgentRefusal,
   buildPresetSpec,
   createCustomPack,
   forkLane,
@@ -313,6 +316,37 @@ export function WorkflowEditor({
       return next;
     });
   }, []);
+
+  // One plain line in the stage an agent was last given to: what changed, or why it could not.
+  const [stageNote, setStageNote] = useState<{ stageId: string; text: string; tone: "ok" | "warn" } | null>(null);
+  const handleAssignAgentToStage = useCallback(
+    (stageId: string, agentId: string | null) => {
+      const stage = spec.stages.find((s) => s.id === stageId);
+      if (!stage) return;
+      const refusal = agentId ? stageAgentRefusal(stage) : null;
+      if (refusal) {
+        setStageNote({ stageId, text: refusal, tone: "warn" });
+        return;
+      }
+      const next = assignAgentToStage(spec, stageId, agentId);
+      const clashes = validateWorkflowSpec(next, council).errors.filter((e) => e.code === "BLIND_CHECKER_SAME_AS_AUTHOR");
+      const isChecker = Boolean(stage.isBlindChecker) || stage.role === "pre-check";
+      const name = agentId ? displayNameForAgent(agentId) : null;
+      if (isChecker && agentId && clashes.some((e) => e.stageId === stageId)) {
+        // A blind check needs an agent from a different maker than the author's, so keep the stage as it was.
+        setStageNote({ stageId, text: `${name} comes from the same maker as the author, so it can't check the work blind. Pick an agent from another maker.`, tone: "warn" });
+        return;
+      }
+      mutateSpec(() => next);
+      const hadClash = validation.errors.some((e) => e.code === "BLIND_CHECKER_SAME_AS_AUTHOR");
+      if (clashes.length > 0 && !hadClash) {
+        setStageNote({ stageId, text: `${name ?? "The project's pick"} now runs ${stage.label}. The checker comes from the same maker, so pick a checker from another maker.`, tone: "warn" });
+      } else {
+        setStageNote({ stageId, text: name ? `${name} now runs ${stage.label}.` : `${stage.label} now follows the project's pick.`, tone: "ok" });
+      }
+    },
+    [spec, council, validation, mutateSpec],
+  );
 
   const handleUndo = useCallback(() => {
     setHistoryPast((past) => {
@@ -753,6 +787,8 @@ export function WorkflowEditor({
             onAssignAgentToSkill={(blockId, agentId) =>
               mutateSpec((cur) => assignAgentToSkill(cur, blockId, agentId, council))
             }
+            onAssignAgentToStage={handleAssignAgentToStage}
+            stageNote={stageNote}
           />
 
           <details className="wfe-library">

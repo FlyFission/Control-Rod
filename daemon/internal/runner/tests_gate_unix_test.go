@@ -209,4 +209,14 @@ func TestTestFenceRunsTheInstalledPnpm(t *testing.T) {
 	if !slices.Contains(cmd.Env, "npm_config_manage_package_manager_versions=false") {
 		t.Fatalf("pnpm may still fetch the pinned version: %v", cmd.Env)
 	}
+	// `pnpm run` does not pass that variable to the pnpm a script starts (turbo's per-package
+	// `pnpm run test`; Dec 12-14, macOS), so the fence home's .npmrc says it to every pnpm.
+	home := f.(*testFence).cfg.termHome()
+	if !slices.Contains(cmd.Env, "HOME="+home) {
+		t.Fatalf("HOME is not the fence home %q: %v", home, cmd.Env)
+	}
+	rc, err := os.ReadFile(filepath.Join(home, ".npmrc"))
+	if err != nil || !strings.Contains(string(rc), "manage-package-manager-versions=false") {
+		t.Fatalf("fence home .npmrc = %q (%v), want manage-package-manager-versions=false", rc, err)
+	}
 }

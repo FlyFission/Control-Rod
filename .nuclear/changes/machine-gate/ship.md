@@ -61,6 +61,19 @@ Follow-up PR 493 (this repo's own tests pass inside the macOS card test fence):
 | Limit | Covers PR 493; merged only on green CI |
 | Recorded by | The agent, from the owner's card answer |
 
+Follow-up PR 518 (every pnpm in a card's test run uses the installed version):
+
+| Field | Entry |
+|---|---|
+| Decision | Merge PR 518 to main (daemon/internal/runner/tests_gate_unix.go writes the fence home's .npmrc; its test) |
+| Question | Decision card "Merge PR 518, changing protected daemon/internal/runner/tests_gate_unix.go (and its test)?" (thread "Test Control Rod end to end") |
+| Answer | Ben Huffer pressed "Yes, change those files" |
+| Given | 2026-12-14T16:17:26Z |
+| Head when asked | `c4c55dc` |
+| Later changes | merged with main; this Signature table |
+| Limit | Covers PR 518; merged only on green CI |
+| Recorded by | The agent, from the owner's card answer |
+
 Rollback: revert the merge. No migration: the record lives in the run body, and older daemons send none, which behaves as before.
 
 Monitoring after merge: the "Tests passed / failed / did not run" line on cards and in run logs; `package.tests` events by outcome, and how many failed records are sandbox problems rather than tests (R-02); cards that reach three rounds on failed tests (R-03); not-run reasons such as a tool hidden in the home folder, which say where the sandbox keeps a project from testing at all.

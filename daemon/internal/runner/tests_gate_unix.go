@@ -80,6 +80,15 @@ func newTestFence(dir string, p *SandboxPolicy, at SandboxPaths) (TestFence, err
 		os.RemoveAll(home)
 		return nil, err
 	}
+	// pnpm 9.7+ downloads the version a project's packageManager field pins when the installed one
+	// differs, and the fence has no network. The environment variable below stops only the first
+	// pnpm: `pnpm run` does not pass it to the pnpm a script starts (turbo's per-package
+	// `pnpm run test`), and every card's tests failed before any ran (Dec 12, macOS). The fence home's
+	// own .npmrc is read by every pnpm in the run.
+	if err := os.WriteFile(filepath.Join(cfg.termHome(), ".npmrc"), []byte("manage-package-manager-versions=false\n"), 0o600); err != nil {
+		os.RemoveAll(home)
+		return nil, err
+	}
 	f, err := platformGrokFence(cfg)
 	if err != nil {
 		os.RemoveAll(home)
@@ -98,9 +107,7 @@ func (f *testFence) Command(argv []string, dir string) (*exec.Cmd, error) {
 	// which the fence cannot write (every card works in a worktree), so it gets its own in the fence.
 	cmd.Env = append(env, "HOME="+f.cfg.termHome(), "TMPDIR="+filepath.Join(f.cfg.termHome(), "tmp")+"/",
 		"TURBO_CACHE_DIR="+filepath.Join(f.cfg.termHome(), "turbo-cache"),
-		// pnpm 9.7+ downloads the version a project's packageManager field pins when the one installed
-		// differs, which the fence's missing network turns into a failure before any test runs (Dec 12:
-		// every card failed with ENOTFOUND registry.npmjs.org). The installed pnpm runs the scripts.
+		// The installed pnpm runs the scripts, not the pinned one (see the fence home's .npmrc).
 		"npm_config_manage_package_manager_versions=false",
 		"CI=1", "NO_COLOR=1", "FORCE_COLOR=0")
 	cmd.Env = append(cmd.Env, f.env...)

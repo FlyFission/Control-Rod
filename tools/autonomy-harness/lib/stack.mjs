@@ -79,6 +79,7 @@ export function runAs(as, cmd, args, opts = {}) {
  * @param {string} o.daemonBin a built controlrod binary
  * @param {object|null} o.as   the user to run as (required when the harness runs as root)
  * @param {(env: object) => object} [o.daemonEnv] a fault's change to the daemon's environment
+ * @param {Record<string, string>} [o.apiEnv] a scenario's extra settings for the control plane
  * @param {string} o.path      PATH for the stack (the host toolchain, without agent CLIs other than claude)
  * @param {string} [o.daemonTimeout] the daemon's per-run time limit
  */
@@ -142,7 +143,7 @@ export async function startStack(o) {
   const stack = {
     url, base, home, crhome, repos, env, logs, log, port,
     async startApi() {
-      launch("api", process.execPath, [join(repoRoot, "services/api/dist/server.js")], env);
+      launch("api", process.execPath, [join(repoRoot, "services/api/dist/server.js")], { ...env, ...(o.apiEnv ?? {}) });
       const end = Date.now() + 90_000;
       while (Date.now() < end) {
         if (await fetch(`${url}/health`, { signal: AbortSignal.timeout(15_000) }).then((r) => r.ok, () => false)) return;

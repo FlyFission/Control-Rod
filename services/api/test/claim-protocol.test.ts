@@ -36,7 +36,10 @@ const PINNED: Record<number, string> = {
   // Repinned again when Run gained the optional tests record (change record machine-gate). Version 1
   // stays: the server writes tests onto a run at its completion, and a Job carries only a queued run,
   // so no daemon is handed a Job with it.
-  1: "755daf30397e63b87ca1a5308141bd7b744adb202cf98b7f95af3ffa8c2da7b1",
+  // Repinned when FailureKind gained env-baseline and TestRun the optional baseline record (change
+  // record baseline-first-gate). Version 1 stays for the same reason: both are written onto a run at
+  // its end, and a Job carries only a queued run, so no daemon is handed a Job with either.
+  1: "73745b175dfd7527630587b40ba50df2193fc9792ab6cec7f37aa936ae69002e",
 };
 
 describe("claim protocol", () => {

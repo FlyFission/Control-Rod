@@ -259,6 +259,7 @@ function doctor({ agents = false, fix = false } = {}) {
     // The first run compiles the daemon, which can take minutes with nothing else on screen.
     console.log(`\nChecking each agent the way the run daemon will${existsSync(daemonBinary()) ? "" : " (this compiles the daemon first, which can take a few minutes)"}...`);
     agentChecks();
+    projectReadiness();
   }
   if (!which("codex")) {
     console.log(
@@ -318,6 +319,24 @@ function agentChecks() {
     return;
   }
   console.log("\nAgents, as the daemon will find them:");
+  console.log(out);
+}
+
+/**
+ * The host checks a card in the repository doctor was started from meets on this computer
+ * (`controlrod readiness`: checkout rule, setup programs, test command and sandbox, the kept base
+ * test result), so doctor says whether a card there is expected to finish before one is paid for.
+ * Prints nothing outside a Git repository. Change record baseline-first-gate.
+ */
+function projectReadiness() {
+  const dir = process.env.INIT_CWD || process.cwd();
+  const built = daemonBinary();
+  const r = existsSync(built)
+    ? spawnSync(built, ["readiness", "--dir", dir], { encoding: "utf8", timeout: 120000 })
+    : spawnSync("go", ["run", "./cmd/controlrod", "readiness", "--dir", dir], { cwd: join(root, "daemon"), encoding: "utf8", timeout: 300000 });
+  const out = (r.stdout ?? "").trim();
+  if (r.status !== 0 || !out) return;
+  console.log(`\nCards in ${dir}, as the daemon will run them:`);
   console.log(out);
 }
 

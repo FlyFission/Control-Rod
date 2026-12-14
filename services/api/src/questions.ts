@@ -87,7 +87,17 @@ interface Asked {
   round: number;
   data: Json;
   at: string;
-  answer?: { choice?: number; text?: string; by: Actor; at: string };
+  answer?: { choice?: number; text?: string; by: Actor; at: string; by_policy?: PolicyRecord };
+}
+
+/** What a package.answer event records when Control Rod answered by policy (question-timeout.ts). */
+export interface PolicyRecord {
+  rule: "recommended-after-timeout";
+  /** How long the question had waited, in seconds, and the wait the rule allows. */
+  waited_seconds: number;
+  timeout_seconds: number;
+  /** The signing policy that let cards on this project run on their own, as policyRef records it. */
+  policy?: Json;
 }
 
 /** Every question asked on these packages, with its answer when there is one, oldest first. */
@@ -105,7 +115,7 @@ async function asked(q: Db | Tx, packageIds: string[]): Promise<Map<string, Aske
       list.push({ run: String(d.run), revision: Number(d.revision), round: Number(d.round), data: d, at: String(body.at) });
     } else {
       const it = list.find((x) => x.run === d.run);
-      if (it) it.answer = { ...(d.choice !== undefined ? { choice: d.choice } : {}), ...(d.text ? { text: d.text } : {}), by: body.actor, at: String(body.at) };
+      if (it) it.answer = { ...(d.choice !== undefined ? { choice: d.choice } : {}), ...(d.text ? { text: d.text } : {}), by: body.actor, at: String(body.at), ...(d.by_policy ? { by_policy: d.by_policy } : {}) };
     }
     out.set(body.subject, list);
   }
@@ -143,7 +153,7 @@ export async function openQuestions(q: Db | Tx, current: { id: string; revision:
   return open;
 }
 
-type Answered = OpenQuestion & { answer: { choice?: number; text?: string } };
+type Answered = OpenQuestion & { answer: { choice?: number; text?: string; by_policy?: PolicyRecord } };
 
 /**
  * What the owner has answered at this revision, for the next author run: `latest` is the question
@@ -162,7 +172,44 @@ export async function answeredFor(q: Db | Tx, packageId: string, revision: numbe
 
 function chosen(a: Answered): string[] {
   const chose = a.answer.choice !== undefined ? a.options[a.answer.choice]?.label : undefined;
+  // An answer by policy says so: nobody chose it, the author's own recommendation stood.
+  if (a.answer.by_policy) {
+    return chose ? [`Nobody answered within ${minutes(a.answer.by_policy.timeout_seconds)}, so Control Rod took your own recommendation: **${chose}**. The owner can still change it.`] : [];
+  }
   return [...(chose ? [`They chose: **${chose}**.`] : []), ...(a.answer.text ? [`They added: ${a.answer.text}`] : [])];
+}
+
+const minutes = (s: number) => (s >= 120 ? `${Math.round(s / 60)} minutes` : s >= 60 ? "a minute" : `${s} seconds`);
+
+/** The answer Control Rod took by policy, as the card shows it: "Took the agent's suggestion". */
+export interface PolicyAnswer {
+  run_id: string;
+  question: string;
+  options: QuestionOption[];
+  choice: number;
+  answered_at: string;
+  waited_seconds: number;
+}
+
+/**
+ * The latest answer at this revision, when Control Rod gave it by policy and no person has answered
+ * since, so the card can say which suggestion it took and offer to change it.
+ */
+export async function policyAnswerOf(q: Db | Tx, packageId: string, revision: number): Promise<{ policy_answer?: PolicyAnswer }> {
+  const last = ((await asked(q, [packageId])).get(packageId) ?? []).filter((a) => a.revision === revision && a.answer).at(-1);
+  const p = last?.answer?.by_policy;
+  if (!last || !p || last.answer!.choice === undefined) return {};
+  const s = shape(packageId, last);
+  return { policy_answer: { run_id: s.run_id, question: s.question, options: s.options, choice: last.answer!.choice, answered_at: last.answer!.at, waited_seconds: Math.round(Number(p.waited_seconds)) } };
+}
+
+/**
+ * Whether any question at this revision still stands on an answer Control Rod gave by policy. A later
+ * question a person answered does not replace it, so automatic acceptance checks every answer, not
+ * only the latest one that the card shows.
+ */
+export async function hasPolicyAnswer(q: Db | Tx, packageId: string, revision: number): Promise<boolean> {
+  return ((await asked(q, [packageId])).get(packageId) ?? []).some((a) => a.revision === revision && Boolean(a.answer?.by_policy));
 }
 
 /** The brief section that carries the person's answers to the next author run. */
@@ -170,7 +217,8 @@ export function answerSection(a: { latest: Answered | null; earlier: Answered[] 
   const lines: string[] = [];
   if (a.latest) {
     lines.push(
-      "## The owner answered your question",
+      // Said plainly when nobody answered: the author's own recommendation stood (question-timeout.ts).
+      a.latest.answer.by_policy ? "## Your question was answered with your recommendation" : "## The owner answered your question",
       "",
       `Your last run stopped to ask: ${a.latest.question}`,
       "",

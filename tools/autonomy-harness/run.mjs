@@ -4,7 +4,7 @@
  * setup, author, test gate, checker, accept, landing) with the real Claude Code CLI against a
  * scripted provider, under injected host faults, and scores how many cards finish alone.
  *
- *   node tools/autonomy-harness/run.mjs [--faults all|none|<name,...>] [--threshold 0.5] [--json out.json]
+ *   node tools/autonomy-harness/run.mjs [--faults all|none|<name,...>] [--threshold 0.5] [--gate alone|expected] [--json out.json]
  *                                      [--run-as <user>] [--skip-build] [--keep] [--list]
  *
  * Linux: needs root (or passwordless sudo) for one private mount namespace. The build runs first, as
@@ -16,7 +16,7 @@
  * Each outer level passes a stop signal in and waits for the level below; only the innermost one
  * handles signals itself (stops the stack). The root-outside level owns the work folder and removes it.
  */
-import { copyFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { tmpdir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -35,12 +35,13 @@ const REPO = resolve(HERE, "../..");
 const OS = platform();
 
 function args(argv) {
-  const a = { online: false, faults: "all", threshold: 0, json: "", runAs: "", skipBuild: false, keep: false, list: false, macGlobal: false, settleMs: 0 };
+  const a = { online: false, faults: "all", threshold: 0, json: "", runAs: "", skipBuild: false, keep: false, list: false, macGlobal: false, settleMs: 0, gate: "alone" };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const v = () => argv[++i];
     if (k === "--faults") a.faults = v();
     else if (k === "--threshold") a.threshold = Number(v());
+    else if (k === "--gate") a.gate = v() === "expected" ? "expected" : "alone";
     else if (k === "--json") a.json = resolve(v());
     else if (k === "--run-as") a.runAs = v();
     else if (k === "--skip-build") a.skipBuild = true;
@@ -187,7 +188,7 @@ async function runScenario(sc, ctx) {
   let stack;
   try {
     stack = await startStack({
-      base, repoRoot: REPO, daemonBin: ctx.daemonBin, as: ctx.as, path: ctx.path, daemonEnv: sc.daemonEnv,
+      base, repoRoot: REPO, daemonBin: ctx.daemonBin, as: ctx.as, path: ctx.path, daemonEnv: sc.daemonEnv, apiEnv: sc.apiEnv,
       tmp: ctx.tmp, daemonTimeout: sc.daemonTimeout ?? "20m",
     });
     current = stack;
@@ -246,15 +247,17 @@ async function runScenario(sc, ctx) {
 
 /**
  * Pass: a finish expectation needs the card accepted with no person action and its work on main; a
- * stop expectation needs one settled stop whose reason matches, no more than one author round, and
- * no more author runs than the scenario allows (0 where the correct stop comes before any author run).
+ * stop expectation needs one settled stop whose reason matches, no more than one author round, no
+ * more author runs than the scenario allows (0 where the correct stop comes before any author run),
+ * and no more person decisions than it allows (0 where nobody should have pressed anything yet).
  */
 function judge(sc, r) {
   if (r.outcome === "skipped") return "skip";
   if (r.outcome === "harness-error") return "error";
   if (sc.expect.kind === "finish") return r.outcome === "finished" ? "PASS" : "FAIL";
   const runsOk = sc.expect.maxAuthorRuns === undefined || (r.author_runs ?? 0) <= sc.expect.maxAuthorRuns;
-  return r.outcome === "stopped" && sc.expect.reason.test(r.reason ?? "") && (r.rounds ?? 0) <= 1 && runsOk ? "PASS" : "FAIL";
+  const pressesOk = sc.expect.maxPersonDecisions === undefined || (r.person_decisions ?? 0) <= sc.expect.maxPersonDecisions;
+  return r.outcome === "stopped" && sc.expect.reason.test(r.reason ?? "") && (r.rounds ?? 0) <= 1 && runsOk && pressesOk ? "PASS" : "FAIL";
 }
 
 function table(rows) {
@@ -308,7 +311,9 @@ async function main() {
   handleStops();
   const as = runAsUser();
   const ownWork = !process.env.AH_WORK;
-  const work = process.env.AH_WORK ?? mkdtempSync(join(tmpdir(), "autonomy-harness-"));
+  // The real path: macOS tmpdir() is under /var, a link to /private/var, and Repo folders are
+  // compared by real path, so a linked path is "not inside one of your Repo folders".
+  const work = realpathSync(process.env.AH_WORK ?? mkdtempSync(join(tmpdir(), "autonomy-harness-")));
   // mkdtemp makes the folder 0700 and owned by root; the stack user must reach the daemon binary and
   // the scenario folders inside it, as outsideNamespace() allows on Linux.
   if (ownWork) chmodSync(work, 0o755);
@@ -374,7 +379,10 @@ async function inside(work, as) {
     if (as) chownTree(opts.json, as);
   }
   if (errors) return 2;
-  return score < opts.threshold ? 1 : 0;
+  // --gate expected: the share of cards that met their expected outcome (a correct named stop counts);
+  // the default gates on the share that finished alone.
+  const gated = opts.gate === "expected" ? (ran.length ? passed / ran.length : 0) : score;
+  return gated < opts.threshold ? 1 : 0;
 }
 
 main().then((code) => process.exit(code ?? 0), (e) => { console.error(e?.stack ?? e); process.exit(2); });

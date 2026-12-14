@@ -148,10 +148,15 @@ type Daemon struct {
 	setup SetupRunner
 	// tests runs the project's tests after an author run in a checkout; nil runs them in the
 	// author's command sandbox (runTests). Tests replace it.
-	tests  func(ctx context.Context, ws *Workspace, p *SandboxPolicy, limit time.Duration) TestRun
-	client *Client
-	log    *slog.Logger
-	outbox *Outbox
+	tests func(ctx context.Context, ws *Workspace, p *SandboxPolicy, limit time.Duration) TestRun
+	// baseTests runs the project's tests on the unchanged base before an author starts; nil runs
+	// them in the author's command sandbox. Tests replace it.
+	baseTests func(ctx context.Context, ws *Workspace, p *SandboxPolicy, limit time.Duration) TestRun
+	// baselines keeps base test results per environment (tests_baseline.go).
+	baselines *baselineStore
+	client    *Client
+	log       *slog.Logger
+	outbox    *Outbox
 	// receipts are the spawn receipts of runs whose process exit is not yet observed.
 	receipts *Receipts
 	// quit ends when Run is asked to stop; completion retries stop waiting then.
@@ -255,7 +260,7 @@ func New(cfg Config) *Daemon {
 	if cfg.UpdateRun != nil {
 		client.WithAgentUpdates()
 	}
-	return &Daemon{cfg: cfg, client: client, log: cfg.Logger, outbox: NewOutbox(cfg.Home),
+	return &Daemon{cfg: cfg, client: client, log: cfg.Logger, outbox: NewOutbox(cfg.Home), baselines: newBaselineStore(cfg.Home),
 		receipts: NewReceipts(cfg.Home), container: k, ns: ns, quit: context.Background(),
 		retry: newRetryGate(cfg.OutboxInterval, max(cfg.RetryLimit, cfg.OutboxInterval))}
 }
@@ -1693,6 +1698,8 @@ func failKind(err error) string {
 		return "unfinished-turn"
 	case errors.As(err, new(errBreaker)):
 		return "breaker"
+	case errors.As(err, new(errBaseline)):
+		return "env-baseline"
 	case errors.As(err, &exit):
 		return "exited"
 	}
@@ -1981,8 +1988,22 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	// lockfile pins first, outside the sandbox. Authors only, so a checker's view of the checkout is
 	// exactly what the author left. Nothing runs unless the files that can name a program are as in
 	// the bound commit (an earlier round's agent could have written them). Never fails the run.
+	setupFailed := false
 	if ws.Checkout != nil && !ws.Checker && SetupWanted(ws) {
-		buf.addEvents(PrepareCheckout(runCtx, ws.Dir, gitBaseline(ws.Dir, ws.Checkout.Head), d.setup, time.Now))
+		setupEvents := PrepareCheckout(runCtx, ws.Dir, gitBaseline(ws.Dir, ws.Checkout.Head), d.setup, time.Now)
+		setupFailed = setupDegraded(setupEvents)
+		buf.addEvents(setupEvents)
+	}
+	// The baseline-first gate (change record baseline-first-gate): the project's tests on the
+	// unchanged base, in the same fence, before the author starts. A base whose tests really fail, or
+	// that this computer's toolchain cannot run, stops the run now, before any agent is paid for; a
+	// timeout or a sandbox error is no base result and the author starts. A kept pass or failure for
+	// the same base and environment is read instead of running them again. Setup off keeps the old path: the owner
+	// chose no installs, so the tests could never pass the base.
+	var base baseOutcome
+	if ws.Checkout != nil && job.Run.Role == "author" && !ws.Checker && (sandbox != nil || d.baseTests != nil) && SetupWanted(ws) {
+		base = d.testBase(runCtx, ws, sandbox, started.Add(d.cfg.Timeout), job.Run.PackageID, setupFailed)
+		buf.addEvents(noticeEvents(time.Now(), base.notes...))
 	}
 
 	launch := LaunchFor(runtime, job.Run, ws, sandbox)
@@ -2016,6 +2037,9 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	// Nothing starts once the lease has ended (or anything else stopped the run) during preparation.
 	if err == nil && held.Err() != nil {
 		err = context.Cause(held)
+	}
+	if err == nil && base.stop != "" {
+		err = errBaseline{why: base.stop}
 	}
 	var launched *Digest
 	var verified *VerifiedLaunch
@@ -2246,11 +2270,11 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	// custody check after the run covers the test run too. Only for an author that finished in a
 	// checkout under a sandbox (the fake runtime has none) and did not stop to ask a question.
 	if comp.Status == "succeeded" && ws.Checkout != nil && job.Run.Role == "author" && !ws.Checker && (sandbox != nil || d.tests != nil) && !asked(ws) {
-		tr := d.runProjectTests(ctx, held, job, lease, ws, sandbox, started)
+		tr := withBaseline(d.runProjectTests(ctx, held, job, lease, ws, sandbox, started), base.rec, base.cached)
 		text := "This project names no test command (a test script in package.json, go.mod, Cargo.toml or pytest settings), so there were no tests to run."
 		if tr.Outcome != "" {
 			comp.Tests = &tr
-			text = tr.Summary()
+			text = testsLine(tr, base.keptAt)
 		}
 		finalEvents = append(finalEvents, Event{Kind: EvNotice, At: time.Now().UTC().Format(time.RFC3339Nano), Text: clipText(text)})
 	}
@@ -2441,14 +2465,7 @@ func (d *Daemon) runProjectTests(ctx, held context.Context, job *Job, lease *lea
 	defer stop(nil)
 	stopBeat := d.heartbeatWhile(job, lease, stop, "Running the project's tests")
 	defer stopBeat()
-	if d.tests != nil {
-		return d.tests(tctx, ws, sandbox, limit)
-	}
-	fence, err := newTestFence(ws.Dir, sandbox, d.sandboxPaths(ws))
-	if fence != nil {
-		defer fence.Close()
-	}
-	return RunTests(tctx, ws.Dir, fence, err, limit, time.Now)
+	return d.fencedTests(tctx, ws, sandbox, limit, d.tests)
 }
 
 // asked reports whether the author stopped to ask the person a question (QUESTION.json in out/),

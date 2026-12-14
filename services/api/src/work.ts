@@ -18,7 +18,7 @@ import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
 import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
 import { noteSameCause } from "./same-cause.js";
-import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, QUESTION_FILE, QUESTION_GUIDE, answerSection, followUpSection, answeredFor, openQuestions, questionIn, readAnswer, recordQuestion } from "./questions.js";
+import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, type OpenQuestion, QUESTION_FILE, QUESTION_GUIDE, answerSection, followUpSection, answeredFor, hasPolicyAnswer, openQuestions, policyAnswerOf, questionIn, readAnswer, recordQuestion } from "./questions.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
@@ -754,6 +754,7 @@ export async function packageView(db: Db, id: string, cfg?: WorkConfig) {
     ...(drift?.outside.length ? { scope_drift: drift } : {}),
     decisions: decisions.rows.map((d) => d.body),
     ...(await openQuestionOf(db, pkg, runs.rows.at(-1)?.body?.id)),
+    ...(await policyAnswerOf(db, pkg.id, pkg.revision)),
     ...(await checkerSwitchOf(db, runs.rows.filter((r) => r.body?.role === "pre-check").at(-1)?.body?.id)),
     ...(await authorSwitchOf(db, runs.rows.filter((r) => r.body?.role === "author").at(-1)?.body?.id)),
     ...(await pullRequestOf(db, id, pkg.revision)),
@@ -3331,21 +3332,31 @@ async function openQuestionOf(db: Db, pkg: PackageRow, latestRunId: string | und
  * author run starts at the same round, with the answer and the asking run's work in its brief.
  */
 export async function answerQuestion(db: Db, cfg: WorkConfig, user: string, packageId: string, runId: string, body: unknown) {
-  return command(db, "run.answer-question", async (c) => {
-    await enterScramGate(c);
-    const pkg = await currentPackage(c, packageId, true);
-    if (!pkg) throw new Refusal(404, "not-found", "No such package");
-    const latest = (await c.query<{ id: string }>("select id from runs where package_id = $1 and package_revision = $2 order by created_at desc limit 1", [pkg.id, pkg.revision])).rows[0];
-    const open = pkg.status === "in-work" ? (await openQuestions(c, [{ id: pkg.id, revision: pkg.revision, latestRunId: latest?.id }])).get(pkg.id) : undefined;
-    if (!open || open.run_id !== runId) throw new Refusal(409, "no-question", "This card is not waiting on an answer to that question any more.");
-    const answer = readAnswer(open, body);
-    if (await scramHolding(c, { kind: "package", id: pkg.id, ...(pkg.body.discipline ? { discipline: String(pkg.body.discipline) } : {}) })) {
-      throw new Refusal(409, "scram-stopped", "SCRAM has stopped this work; the answer can be given after a restart.");
-    }
-    await appendEvent(c, "package.answer", pkg.id, { kind: "human", id: user }, { revision: pkg.revision, round: open.round, run: runId, ...answer });
-    const next = await queueRun(c, cfg, pkg.id, pkg.revision, "author", open.round);
-    return { answered: true, run: next };
-  });
+  return command(db, "run.answer-question", (c) => answerQuestionTx(c, cfg, { kind: "human", id: user }, packageId, runId, body));
+}
+
+/**
+ * The one answer path, for a person and for Control Rod answering by policy (question-timeout.ts).
+ * `byPolicy` runs under the package lock after every other check, and returns what the answer event
+ * records about the policy, or null to leave the question for the person.
+ */
+export async function answerQuestionTx(c: Tx, cfg: WorkConfig, by: Actor, packageId: string, runId: string, body: unknown,
+  byPolicy?: (pkg: PackageRow, open: OpenQuestion) => Promise<Json | null>) {
+  await enterScramGate(c);
+  const pkg = await currentPackage(c, packageId, true);
+  if (!pkg) throw new Refusal(404, "not-found", "No such package");
+  const latest = (await c.query<{ id: string }>("select id from runs where package_id = $1 and package_revision = $2 order by created_at desc limit 1", [pkg.id, pkg.revision])).rows[0];
+  const open = pkg.status === "in-work" ? (await openQuestions(c, [{ id: pkg.id, revision: pkg.revision, latestRunId: latest?.id }])).get(pkg.id) : undefined;
+  if (!open || open.run_id !== runId) throw new Refusal(409, "no-question", "This card is not waiting on an answer to that question any more.");
+  const answer = readAnswer(open, body);
+  if (await scramHolding(c, { kind: "package", id: pkg.id, ...(pkg.body.discipline ? { discipline: String(pkg.body.discipline) } : {}) })) {
+    throw new Refusal(409, "scram-stopped", "SCRAM has stopped this work; the answer can be given after a restart.");
+  }
+  const policy = byPolicy ? await byPolicy(pkg, open) : undefined;
+  if (policy === null) return { answered: false };
+  await appendEvent(c, "package.answer", pkg.id, by, { revision: pkg.revision, round: open.round, run: runId, ...answer, ...(policy ? { by_policy: policy } : {}) });
+  const next = await queueRun(c, cfg, pkg.id, pkg.revision, "author", open.round);
+  return { answered: true, run: next };
 }
 
 /** The longest note a person may send to a running author. */
@@ -3527,7 +3538,7 @@ const DAEMON_SHUTDOWN = "daemon shutdown";
  * would likely end the same way, or the person chose it. Product default (change record failure-kinds).
  */
 /** The FailureKind enum in spec/work.tsp. */
-const FAILURE_KINDS: ReadonlySet<unknown> = new Set(["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited"]);
+const FAILURE_KINDS: ReadonlySet<unknown> = new Set(["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited", "env-baseline"]);
 
 const AUTHOR_RETRY_KINDS: ReadonlyMap<string, string> = new Map([
   ["exited", "quit with an error"],
@@ -4727,6 +4738,13 @@ export async function autoDecide(c: Tx, cfg: WorkConfig, pkgId: string, revision
     return false;
   }
   if (kind === "accept") {
+    // Control Rod took the agent's own suggestion for a question nobody answered (question-timeout.ts):
+    // a person sees that answer, and can send the card back with another one, before it is accepted.
+    if (await hasPolicyAnswer(c, pkgId, revision)) {
+      await appendEvent(c, "decision.auto-skipped", pkgId, SYSTEM, { kind, revision, policy: policy.id, reason: "policy-answer",
+        detail: "Control Rod answered the agent's question with its own suggestion, so a person accepts the change or sends it back with another answer." });
+      return false;
+    }
     // The deliverable on record is the latest author run that finished (subjectOf).
     const basis = (await c.query<{ id: string }>(
       `select id from runs where package_id = $1 and package_revision = $2 and role = 'author' and status = 'succeeded'

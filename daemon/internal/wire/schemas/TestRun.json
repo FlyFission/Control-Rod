@@ -56,6 +56,10 @@
             "type": "string",
             "maxLength": 4200,
             "description": "The last part of the output, for the card: at most 4 KB of it."
+        },
+        "baseline": {
+            "$ref": "TestBaseline.json",
+            "description": "The same command on the unchanged base commit, in the same sandbox, before the author started\n(change record baseline-first-gate). Absent when no base result was available. A failed run\nwhose baseline also failed is a failure that was there before this change."
         }
     },
     "required": [

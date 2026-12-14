@@ -53,6 +53,7 @@ export const COMMANDS = {
   "run.requeue": entry("member", "none", "Requeue", "read"),
   "run.answer-question": entry("member", "none", "Answer an agent's question (starts its next run)", "read"),
   "run.follow-up": entry("member", "none", "Send a note to a running agent (starts its next run)", "read"),
+  "run.answer-question-by-policy": entry("system", "none", "Answer an agent's question with its own recommendation once nobody answered in time (starts its next run)", "read"),
   "run.stop": entry("member", "none", "Stop run"),
   "run.override-independence": entry("member", "direct", "Override independence"),
   "check.request": entry("member", "none", "Request checker attempt"),

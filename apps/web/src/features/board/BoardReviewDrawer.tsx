@@ -41,6 +41,7 @@ import { OutcomeBlock } from "./OutcomeBlock.js";
 import { AgentChoices } from "./AgentChoices.js";
 import { DiffCommentsProvider, DiffCommentsTray } from "./DiffCommentsTray.js";
 import { type DiffCommenting, DiffCommentContext } from "../../lib/diffComments.js";
+import { PolicyAnswerNote } from "./PolicyAnswerNote.js";
 import { ReadBack } from "./ReadBack.js";
 import { FindingsList } from "./FindingsList.js";
 import { DecisionHelpList, InconclusiveNote, isInconclusive } from "./DecisionHelp.js";
@@ -317,6 +318,7 @@ function CalmBody({
       )}
       {/* A finished card says its result once, in the outcome block above. */}
       {!isFinished(pkg) && <NextStep key={stepKey(step)} view={view} step={step} d={d} onEdit={onEdit} />}
+      <PolicyAnswerNote view={view} d={d} />
       <AgentChoices view={view} d={d} />
       <DiffCommentsTray view={view} d={d} />
       <DrawerDetails view={view} mode={mode} d={d} onEdit={onEdit} />

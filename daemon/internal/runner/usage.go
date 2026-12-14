@@ -448,20 +448,49 @@ func newestCodexInFile(path string) (UsageProvider, time.Time, bool) {
 // or a percent: a value at or below 1 is taken as a fraction (x100), a larger one as a percent,
 // and the result is clamped to 0..100. A reading of exactly 1 is therefore 100 percent, and a
 // real 1 percent reads as 100; the assumption is recorded in the change's evidence.
+//
+// Claude Code 2.1.346 sends the window's utilization, reset and status under
+// rate_limit_info.unifiedWindows.<rateLimitType> and no top-level utilization, including on the
+// rejected event a 429 gives. The top-level fields win where present (older CLIs); the named
+// window fills what they leave out. A rejected window with no utilization at all reads as 100.
 func parseClaudeRateLimit(line string) (UsageWindow, bool) {
 	if !strings.HasPrefix(line, "{") || !strings.Contains(line, `"rate_limit_event"`) {
 		return UsageWindow{}, false
 	}
+	type claudeWindow struct {
+		Status      string   `json:"status"`
+		ResetsAt    *float64 `json:"resetsAt"`
+		Utilization *float64 `json:"utilization"`
+	}
 	var ev struct {
 		Type string `json:"type"`
 		Info struct {
-			Status        string   `json:"status"`
-			ResetsAt      *float64 `json:"resetsAt"`
-			RateLimitType string   `json:"rateLimitType"`
-			Utilization   *float64 `json:"utilization"`
+			Status         string                  `json:"status"`
+			ResetsAt       *float64                `json:"resetsAt"`
+			RateLimitType  string                  `json:"rateLimitType"`
+			Utilization    *float64                `json:"utilization"`
+			UnifiedWindows map[string]claudeWindow `json:"unifiedWindows"`
 		} `json:"rate_limit_info"`
 	}
-	if json.Unmarshal([]byte(line), &ev) != nil || ev.Type != "rate_limit_event" || ev.Info.Utilization == nil {
+	if json.Unmarshal([]byte(line), &ev) != nil || ev.Type != "rate_limit_event" {
+		return UsageWindow{}, false
+	}
+	if uw, ok := ev.Info.UnifiedWindows[ev.Info.RateLimitType]; ok {
+		if ev.Info.Utilization == nil {
+			ev.Info.Utilization = uw.Utilization
+		}
+		if ev.Info.ResetsAt == nil {
+			ev.Info.ResetsAt = uw.ResetsAt
+		}
+		if ev.Info.Status == "" {
+			ev.Info.Status = uw.Status
+		}
+	}
+	if ev.Info.Utilization == nil && ev.Info.Status == "rejected" {
+		full := 1.0
+		ev.Info.Utilization = &full
+	}
+	if ev.Info.Utilization == nil {
 		return UsageWindow{}, false
 	}
 	w := UsageWindow{ID: ev.Info.RateLimitType}

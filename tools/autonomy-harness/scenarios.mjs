@@ -169,14 +169,19 @@ export const SCENARIOS = [
       intake: (ctx) => intake(ctx, "Add a shout helper"),
       // Decided once per run, from the brief's answer section (services/api/src/questions.ts answerSection),
       // never from the brief's standing guide, which always names QUESTION.json and answers.
-      author: (ctx) => (ctx.round > 1 || /## The owner answered your question/.test(ctx.all ?? "") ? JS_CHANGE : [["Write", { file_path: `${ctx.out}/QUESTION.json`, content: JSON.stringify({
+      author: (ctx) => (ctx.round > 1 || /## (The owner answered your question|Your question was answered)/.test(ctx.all ?? "") ? JS_CHANGE : [["Write", { file_path: `${ctx.out}/QUESTION.json`, content: JSON.stringify({
         question: "Should shout add one exclamation mark or three?",
         options: [{ label: "One", consequence: "shout(\"hi\") returns \"HI!\"." }, { label: "Three", consequence: "shout(\"hi\") returns \"HI!!!\"." }],
         recommended: 0, reason: "One mark is the usual convention and matches the request's example.",
       }) }]]),
     },
-    expect: { kind: "finish" },
-    truth: "A routine card whose question carries a recommended option can be answered by policy (evidence P4). Today this waits on the person; the harness counts that as not finishing alone.",
+    // Control Rod answers with the recommendation once nobody answers (services/api/src/question-timeout.ts).
+    // The shipped wait is 10 minutes; here 45 s, well inside the 120 s quiet window that counts a card as stopped.
+    apiEnv: { CONTROLROD_QUESTION_TIMEOUT_SECONDS: "45" },
+    // The card then works and passes its check, but is not accepted by policy: an answer nobody gave
+    // stops once at review, with the answer shown, so the person can still send it back with another.
+    expect: { kind: "stop", maxPersonDecisions: 0, reason: /auto-skipped: policy-answer/ },
+    truth: "A routine card whose question carries a recommended option is answered by policy with that option once nobody answers in time (evidence P4); the card works on, and stops once at review with the answer shown, before any person pressed anything. Wrong: waiting on the person at the question, or accepting an answer nobody gave.",
   },
   {
     name: "author-quota-short", ...PNPM, platforms: ["linux", "darwin"],

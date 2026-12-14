@@ -39,7 +39,7 @@ describe("plainItem tags", () => {
 
 describe("every stop says why", () => {
   it("has one plain sentence for each way a run can end", () => {
-    const kinds = ["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited"] as const;
+    const kinds = ["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited", "env-baseline"] as const;
     for (const k of kinds) expect(FAILURE_KIND_WORDS[k]?.what).toMatch(/^[A-Z].*\.$/);
     expect(Object.keys(FAILURE_KIND_WORDS).sort()).toEqual([...kinds].sort());
   });
@@ -50,6 +50,17 @@ describe("every stop says why", () => {
     expect(plainStop(undefined, "exited")?.what).toBe("The agent's program quit before it finished.");
     expect(plainStop("panic: x/y", undefined)).toBe(UNRECOGNISED);
     expect(plainStop(undefined, undefined)).toBeUndefined();
+  });
+
+  it("shows the daemon's own reason when the base tests stop a card before its author", () => {
+    const raw = "The project's tests already fail on the unchanged base commit 0123456789ab in this computer's sandbox (go test ./... exited with status 1), so the author was not started and no agent run was spent. Fix the base or this computer's setup, then run this card again (a rerun tests the base again).";
+    const plain = plainStop(raw, "env-baseline");
+    expect(plain?.what).toBe("The project's tests already fail on the unchanged base commit 0123456789ab in this computer's sandbox (go test ./... exited with status 1), so the author was not started and no agent run was spent.");
+    expect(plain?.fix).toBe("Fix the base or this computer's setup, then run this card again (a rerun tests the base again).");
+    const missing = plainError("The project's tests cannot run on the unchanged base commit 0123456789ab in this computer's sandbox, so the author was not started and no agent run was spent. Fix this computer's setup, then run this card again. go is not installed on this computer.");
+    expect(missing?.what).toMatch(/^The project's tests cannot run on the unchanged base commit 0123456789ab/);
+    expect(missing?.fix).toMatch(/go is not installed on this computer\.$/);
+    expect(plainStop(undefined, "env-baseline")?.what).toMatch(/before any change/);
   });
 
   it("never tells the person 'Something went wrong' or 'Failed'", () => {

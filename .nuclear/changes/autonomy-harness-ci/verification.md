@@ -24,7 +24,7 @@
 
 ## Exit criteria
 
-`.github/workflows/autonomy.yml` runs `tools/autonomy-harness` on ubuntu-24.04 and macos-15 for pull requests that touch the card loop and by hand, with no timer, no secret and no model spend. The Linux job fails when fewer than 85% of cards meet their expected outcome; the macOS job reports without blocking until its first run passes.
+`.github/workflows/autonomy.yml` runs `tools/autonomy-harness` on ubuntu-24.04 for pull requests that touch the card loop, and on ubuntu-24.04 and macos-15 when started by hand, with no timer, no secret and no model spend. The Linux job fails when fewer than 85% of cards meet their expected outcome; the macOS job runs only by hand and reports without blocking until its first run passes.
 
 ## Source-lineage note
 

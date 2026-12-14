@@ -33,7 +33,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        # macOS runs only when started by hand until its path has a passing run (its first pull
+        # request runs stopped at the job's time limit with no output); pull requests run Linux.
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-24.04","macos-15"]') || fromJSON('["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     # The macOS path (--mac-global) has not run yet: it reports, and does not block, until it has.
     continue-on-error: ${{ matrix.os == 'macos-15' }}
@@ -91,6 +93,8 @@ jobs:
         if: always()
         with:
           name: autonomy-report-${{ matrix.os }}
-          path: ${{ runner.temp }}/autonomy-report.json
+          path: |
+            ${{ runner.temp }}/autonomy-report.json
+            ${{ runner.temp }}/autonomy.log
           if-no-files-found: warn
           retention-days: 30

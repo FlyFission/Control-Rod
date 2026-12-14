@@ -11,7 +11,7 @@ Release decision: **pending the owner's yes for the trust surfaces daemon/intern
 | Answer | Ben Huffer pressed "Yes, change those files" |
 | Given | 2026-12-14T16:00:12Z |
 | Head when asked | `3c8fbbe` |
-| Later changes | `b1f4bad` (daemon/internal/runner/tests_baseline.go: runtimes in the base-check key resolved through version-manager shims), `c05bed8` (.github/workflows/autonomy.yml keeps the harness exit status; tools/autonomy-harness/run.mjs real work path), a merge of main, and this Signature table; all within the files the card named |
+| Later changes | `b1f4bad` (daemon/internal/runner/tests_baseline.go: runtimes in the base-check key resolved through version-manager shims), `c05bed8` (.github/workflows/autonomy.yml keeps the harness exit status; tools/autonomy-harness/run.mjs real work path), a merge of main, this Signature table, and .github/workflows/autonomy.yml running macOS only when started by hand (its pull request runs reached the time limit) with the harness log kept; all within the files the card named |
 | Limit | Covers PR 515; merged only on green CI |
 
 - Not claimed: a real card through the real fence on macOS (E-03 deferred); the API does not hold the project on a red base (follow-up).

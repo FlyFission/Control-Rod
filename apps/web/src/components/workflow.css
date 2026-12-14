@@ -881,6 +881,25 @@
   font-size: var(--fs-chip);
   color: var(--text-2);
 }
+.wfe-stage-agent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.wfe-stage-agent .wfe-select {
+  flex: 1 1 140px;
+  min-width: 0;
+  font-size: var(--fs-chip);
+}
+.wfe-stage-note {
+  margin: 6px 0 0;
+  font-size: var(--fs-chip);
+  color: var(--text-2);
+}
+.wfe-stage-note-warn {
+  color: var(--needs);
+}
 .wfe-stage-skills {
   display: grid;
   gap: 7px;

@@ -4,8 +4,15 @@ Release decision: **pending the owner's yes for the trust surfaces daemon/intern
 
 ## Signature
 
-| Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
-| --- | --- | --- | --- | --- | --- |
+| Field | Entry |
+|---|---|
+| Decision | Merge PR 515: baseline-first test gate and `controlrod readiness` (daemon/internal/runner, daemon/cmd/controlrod, scripts/cr.mjs, spec/) |
+| Question | Decision card "Yes to PR 515 changing: daemon/internal/runner/ (daemon, readiness, setup, tests_baseline, tests_baseline_test, tests_gate, usage, usage_test .go), daemon/cmd/controlrod/ (main, readiness .go), scripts/cr.mjs, spec/ (work.tsp, api.tsp, generated/**), .github/workflows/autonomy.yml?" (thread "Design the engineering swarm program") |
+| Answer | Ben Huffer pressed "Yes, change those files" |
+| Given | 2026-12-14T16:00:12Z |
+| Head when asked | `3c8fbbe` |
+| Later changes | `b1f4bad` (daemon/internal/runner/tests_baseline.go: runtimes in the base-check key resolved through version-manager shims), `c05bed8` (.github/workflows/autonomy.yml keeps the harness exit status; tools/autonomy-harness/run.mjs real work path), a merge of main, and this Signature table; all within the files the card named |
+| Limit | Covers PR 515; merged only on green CI |
 
 - Not claimed: a real card through the real fence on macOS (E-03 deferred); the API does not hold the project on a red base (follow-up).
 - Rollback: revert; the tests run once after the author, as before. `controlrod readiness --forget` (or deleting `~/.controlrod/test-baselines.json`) drops kept results at any time.

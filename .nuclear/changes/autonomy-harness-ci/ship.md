@@ -6,11 +6,13 @@ Release decision: **pending**. This changes a trust surface, `.github/workflows/
 
 | Field | Entry |
 |---|---|
-| Decision | deferred: the owner has not been asked yet |
-| Question | deferred: the owner has not been asked yet |
-| Answer | deferred: the owner has not been asked yet |
-| When and where | deferred: the owner has not been asked yet |
-| Head when asked | deferred: the owner has not been asked yet |
+| Decision | Merge PR 515: autonomy harness job on pull requests (.github/workflows/autonomy.yml) |
+| Question | Decision card "Yes to PR 515 changing: daemon/internal/runner/ (daemon, readiness, setup, tests_baseline, tests_baseline_test, tests_gate, usage, usage_test .go), daemon/cmd/controlrod/ (main, readiness .go), scripts/cr.mjs, spec/ (work.tsp, api.tsp, generated/**), .github/workflows/autonomy.yml?" (thread "Design the engineering swarm program") |
+| Answer | Ben Huffer pressed "Yes, change those files" |
+| Given | 2026-12-14T16:00:12Z |
+| Head when asked | `3c8fbbe` |
+| Later changes | `b1f4bad` (daemon/internal/runner/tests_baseline.go: runtimes in the base-check key resolved through version-manager shims), `c05bed8` (.github/workflows/autonomy.yml keeps the harness exit status; tools/autonomy-harness/run.mjs real work path), a merge of main, and this Signature table; all within the files the card named |
+| Limit | Covers PR 515; merged only on green CI |
 
 - Rollback: delete the workflow file.
 - Monitoring after merge: the job's summary table on each card-loop pull request.

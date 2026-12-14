@@ -27,7 +27,7 @@ import { FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, 
 import { detectRepoCommands, repoCommandsSection } from "./repo-commands.js";
 import { type NuclearPack, loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
 import { ADDON_PACKS, type AddonPack, type AddonPackId, type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, loadAddonPack, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
-import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, customStageRunRole, diffLaneFromUpstream, mergeLaneUpdate, syncStageSkillsFromLaneUpdate, validateWorkflowSpec } from "./workflow-spec.js";
+import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, customStageRunRole, diffLaneFromUpstream, mergeLaneUpdate, stageAgentChoices, syncStageSkillsFromLaneUpdate, validateWorkflowSpec } from "./workflow-spec.js";
 import { loadSavedWorkflowSpec } from "./workflow-routes.js";
 import { Refusal } from "./refusal.js";
 import { strictBase64 } from "./base64.js";
@@ -1466,14 +1466,12 @@ export function specStagesForRole(spec: WorkflowSpecV1, role: string) {
   return [];
 }
 
-function specStageAgent(spec: WorkflowSpecV1 | null, role: string): string | undefined {
+export function specStageAgent(spec: WorkflowSpecV1 | null, role: string): string | undefined {
   if (!spec) return undefined;
+  // The first agent asked for in run order: a skill's own agent, else its stage's agent.
   for (const st of specStagesForRole(spec, role)) {
-    for (const block of st.skills) {
-      if (typeof block.agent === "string" && block.agent.trim()) {
-        return block.agent.trim();
-      }
-    }
+    const agent = stageAgentChoices(st).find((a) => a !== null);
+    if (agent) return agent;
   }
   return undefined;
 }

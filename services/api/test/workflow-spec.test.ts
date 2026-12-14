@@ -609,7 +609,7 @@ describe("one agent per run", () => {
     author[1]!.agent = "grok";
     const issues = runAgentConflicts(spec);
     expect(issues.map((i) => [i.code, i.blockId])).toEqual([["run_agent_conflict", author[1]!.id]]);
-    expect(issues[0]!.message).toContain('earlier skill chose "codex"');
+    expect(issues[0]!.message).toContain('earlier choice was "codex"');
     expect(validateWorkflowSpec(spec).warnings.some((w) => w.code === "run_agent_conflict")).toBe(true);
   });
 });
@@ -948,3 +948,30 @@ describe("add-on packs (agent-skills, cloudflare-security)", () => {
     });
   });
 });
+
+describe("an agent given to a whole stage", () => {
+  it("is parsed, kept, and decides the run and the blind check like a skill's own agent", async () => {
+    const { specStageAgent } = await import("../src/work.js");
+    const catalog = buildCatalog(REPO_ROOT);
+    const spec = buildPresetSpec("superpowers", "light", catalog);
+    const check = spec.stages.find((s) => s.id === "check")!;
+    const author = spec.stages.find((s) => s.id === "author")!;
+    check.agent = "grok";
+    check.skills.forEach((b) => (b.agent = null));
+    author.agent = "codex";
+    const round = parseWorkflowSpec(serializeWorkflowSpec(spec));
+    expect(round.stages.find((s) => s.id === "check")!.agent).toBe("grok");
+    expect(specStageAgent(round, "pre-check")).toBe("grok");
+    expect(specStageAgent(round, "author")).toBe("codex");
+    // A skill's own agent still wins over its stage's.
+    round.stages.find((s) => s.id === "author")!.skills[0]!.agent = "claude";
+    expect(specStageAgent(round, "author")).toBe("claude");
+
+    round.stages.find((s) => s.id === "author")!.skills[0]!.agent = null;
+    round.stages.find((s) => s.id === "check")!.agent = "openai";
+    expect(validateWorkflowSpec(round).errors.some((e) => e.code === "checker_same_as_author")).toBe(true);
+
+    expect(() => parseWorkflowSpec({ ...round, stages: [{ ...round.stages[0]!, agent: 7 }] })).toThrow(/agent must be a string or null/);
+  });
+});
+

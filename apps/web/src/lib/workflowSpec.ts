@@ -31,6 +31,8 @@ export interface WorkflowStageSpec {
   isBlindChecker?: boolean;
   /** ALWAYS false for blind checker (ADR 0024) */
   allowFallback: boolean;
+  /** The stage's own agent (an agent dropped on the stage). null/undefined => the project's seat. A skill's own agent wins. */
+  agent?: string | null;
   skills: SkillBlockSpec[];
 }
 
@@ -676,6 +678,32 @@ export function reorderSkillInStage(
   };
 }
 
+/**
+ * Gives a stage its agent: every skill in it follows that agent (their own picks are cleared), and a
+ * stage with no skills still keeps it. null hands the stage back to the project's seat.
+ */
+export function assignAgentToStage(spec: WorkflowSpecV1, stageId: string, agentId: string | null): WorkflowSpecV1 {
+  const normalized = agentId && agentId.trim().length > 0 ? agentId.trim() : null;
+  return {
+    ...spec,
+    stages: spec.stages.map((s) =>
+      s.id === stageId ? { ...s, agent: normalized, skills: s.skills.map((b) => ({ ...b, agent: null })) } : s,
+    ),
+  };
+}
+
+/**
+ * The agents a stage asks for, in run order: each skill's own agent, else the stage's agent; a stage
+ * with no skills asks for its stage agent alone. null means "the seat the project picked".
+ * Mirrors services/api/src/workflow-spec.ts stageAgentChoices.
+ */
+export function stageAgentChoices(stage: Pick<WorkflowStageSpec, "agent" | "skills">): (string | null)[] {
+  const clean = (a: unknown) => (typeof a === "string" && a.trim() ? a.trim() : null);
+  const own = clean(stage.agent);
+  if (stage.skills.length === 0) return [own];
+  return stage.skills.map((b) => clean(b.agent) ?? own);
+}
+
 export function assignAgentToSkill(
   spec: WorkflowSpecV1,
   blockId: string,
@@ -1311,11 +1339,28 @@ export function displayNameForAgent(agentId: string): string {
   return agentId.startsWith("user:") ? agentId.slice(5) : agentId;
 }
 
-export function stageDefaultAgent(stage: WorkflowStageSpec, council: Council): string | null {
+/** The project's seat for a stage: the checker for check stages, else the author. */
+export function stageSeatAgent(stage: Pick<WorkflowStageSpec, "role" | "isBlindChecker">, council: Council): string | null {
   if (stage.isBlindChecker || stage.role === "pre-check") {
     return council.checker?.id ?? null;
   }
   return council.author?.id ?? null;
+}
+
+/** The agent a stage's skills run on unless a skill picks its own: the stage's agent, else the project's seat. */
+export function stageDefaultAgent(stage: WorkflowStageSpec, council: Council): string | null {
+  const own = typeof stage.agent === "string" && stage.agent.trim() ? stage.agent.trim() : null;
+  return own ?? stageSeatAgent(stage, council);
+}
+
+/**
+ * Why an agent cannot take a stage, in one plain line, or null when it can. Review is the person's
+ * step and ship is Control Rod's, so neither takes an agent.
+ */
+export function stageAgentRefusal(stage: Pick<WorkflowStageSpec, "label" | "role">): string | null {
+  if (stage.role === "review") return `${stage.label} is your step: you review and decide, so it takes no agent.`;
+  if (stage.role === "ship") return `${stage.label} is Control Rod's step: it opens the pull request, so it takes no agent.`;
+  return null;
 }
 
 const RUN_NAMES = { intake: "Intake", author: "Author", "pre-check": "Check" } as const;
@@ -1337,9 +1382,9 @@ export function runAgentConflicts(spec: Pick<WorkflowSpecV1, "stages">): Workflo
     let chosen: string | null = null;
     for (const st of spec.stages) {
       if (runOf(st) !== run) continue;
-      for (const blk of st.skills) {
-        const agent = typeof blk.agent === "string" && blk.agent.trim() ? blk.agent.trim() : null;
-        if (!agent) continue;
+      stageAgentChoices(st).forEach((agent, i) => {
+        if (!agent) return;
+        const blk = st.skills[i];
         if (chosen === null) {
           chosen = agent;
         } else if (agent !== chosen) {
@@ -1347,11 +1392,11 @@ export function runAgentConflicts(spec: Pick<WorkflowSpecV1, "stages">): Workflo
             code: "RUN_AGENT_CONFLICT",
             severity: "warning",
             stageId: st.id,
-            blockId: blk.id,
-            message: `"${blk.label ?? blk.skill}" asks for ${displayNameForAgent(agent)}, but the ${RUN_NAMES[run]} run is one agent and an earlier skill chose ${displayNameForAgent(chosen)}. Give both the same agent, or this skill runs on ${displayNameForAgent(chosen)}.`,
+            ...(blk ? { blockId: blk.id } : {}),
+            message: `"${blk ? blk.label ?? blk.skill : st.label}" asks for ${displayNameForAgent(agent)}, but the ${RUN_NAMES[run]} run is one agent and an earlier choice was ${displayNameForAgent(chosen)}. Give both the same agent, or this runs on ${displayNameForAgent(chosen)}.`,
           });
         }
-      }
+      });
     }
   }
   return out;
@@ -1371,11 +1416,8 @@ export function validateWorkflowSpec(spec: WorkflowSpecV1, council: Council): Wo
   const authorStages = spec.stages.filter((s) => s.role === "author");
   const effectiveAuthors = new Set<string>();
   for (const st of authorStages) {
-    if (st.skills.length === 0 && council.author) {
-      effectiveAuthors.add(council.author.id);
-    }
-    for (const blk of st.skills) {
-      const eff = blk.agent ?? council.author?.id ?? null;
+    for (const agent of stageAgentChoices(st)) {
+      const eff = agent ?? council.author?.id ?? null;
       if (eff) effectiveAuthors.add(eff);
     }
   }
@@ -1417,8 +1459,9 @@ export function validateWorkflowSpec(spec: WorkflowSpecV1, council: Council): Wo
       });
     }
 
-    if (stage.skills.length === 0 && council.checker) {
-      const effChecker = council.checker.id;
+    const stageChecker = stageDefaultAgent(stage, council);
+    if (stage.skills.length === 0 && stageChecker) {
+      const effChecker = stageChecker;
       if (effectiveAuthors.has(effChecker) || effectiveAuthorVendors.has(vendorForAgent(effChecker))) {
         errors.push({
           code: "BLIND_CHECKER_SAME_AS_AUTHOR",
@@ -1430,7 +1473,7 @@ export function validateWorkflowSpec(spec: WorkflowSpecV1, council: Council): Wo
     }
 
     for (const blk of stage.skills) {
-      const effChecker = blk.agent ?? council.checker?.id ?? null;
+      const effChecker = blk.agent ?? stageChecker;
       if (!effChecker) continue;
       if (effectiveAuthors.has(effChecker) || effectiveAuthorVendors.has(vendorForAgent(effChecker))) {
         const issue: WorkflowValidationIssue = {

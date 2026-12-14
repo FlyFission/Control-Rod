@@ -46,7 +46,7 @@ export function AgentTray({
         <div>
           <h2 className="wfe-tray-title">Available agents</h2>
           <p className="wfe-tray-hint">
-            Drag an agent onto a step, or select one and click a step. Install or sign in to agents in Setup.
+            Drag an agent onto any stage, or select one and press Use it here on a stage. Install or sign in to agents in Setup.
           </p>
         </div>
         <div className="wfe-tray-actions">

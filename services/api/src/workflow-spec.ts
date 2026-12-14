@@ -37,6 +37,8 @@ export interface WorkflowStageSpec {
   built: boolean;
   isBlindChecker?: boolean;
   allowFallback: boolean;
+  /** The stage's own agent (an agent dropped on the stage). A skill's own agent wins over it. */
+  agent?: string | null;
   skills: SkillBlockSpec[];
 }
 
@@ -863,6 +865,17 @@ export function customStageRunRole(spec: Pick<WorkflowSpecV1, "stages">, stageId
   return firstAuthor >= 0 && at >= 0 && at < firstAuthor ? "intake" : "author";
 }
 
+/**
+ * The agents a stage asks for, in run order: each skill's own agent, else the stage's agent; a stage
+ * with no skills asks for its stage agent alone. null means "the seat the project picked".
+ */
+export function stageAgentChoices(stage: Pick<WorkflowStageSpec, "agent" | "skills">): (string | null)[] {
+  const clean = (a: unknown) => (typeof a === "string" && a.trim() ? a.trim() : null);
+  const own = clean(stage.agent);
+  if (stage.skills.length === 0) return [own];
+  return stage.skills.map((b) => clean(b.agent) ?? own);
+}
+
 function parseStage(raw: unknown, idx: number): WorkflowStageSpec {
   const path = `stages[${idx}]`;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Invalid workflow spec: ${path} must be an object`);
@@ -883,6 +896,10 @@ function parseStage(raw: unknown, idx: number): WorkflowStageSpec {
   };
   if (o.isBlindChecker !== undefined) {
     stage.isBlindChecker = assertBoolean(o.isBlindChecker, `${path}.isBlindChecker`);
+  }
+  if (o.agent !== undefined) {
+    if (o.agent !== null && typeof o.agent !== "string") throw new Error(`Invalid workflow spec: ${path}.agent must be a string or null`);
+    stage.agent = o.agent;
   }
   return stage;
 }
@@ -1127,20 +1144,21 @@ export function runAgentConflicts(spec: Pick<WorkflowSpecV1, "stages">): Workflo
     let chosen: string | null = null;
     for (const st of spec.stages) {
       if (runOf(st) !== run) continue;
-      for (const block of st.skills) {
-        const agent = typeof block.agent === "string" && block.agent.trim() ? block.agent.trim() : null;
-        if (!agent) continue;
+      const choices = stageAgentChoices(st);
+      choices.forEach((agent, i) => {
+        if (!agent) return;
+        const block = st.skills[i];
         if (chosen === null) chosen = agent;
         else if (agent !== chosen) {
           out.push({
             code: "run_agent_conflict",
             severity: "warning",
             stageId: st.id,
-            blockId: block.id,
-            message: `Skill "${block.skill}" asks for "${agent}", but the ${names[run]} run is one agent and an earlier skill chose "${chosen}"; it runs on "${chosen}".`,
+            ...(block ? { blockId: block.id } : {}),
+            message: `${block ? `Skill "${block.skill}"` : `Stage "${st.label}"`} asks for "${agent}", but the ${names[run]} run is one agent and an earlier choice was "${chosen}"; it runs on "${chosen}".`,
           });
         }
-      }
+      });
     }
   }
   return out;
@@ -1168,11 +1186,8 @@ export function validateWorkflowSpec(spec: WorkflowSpecV1, council?: CouncilSeat
 
   let authorUsesFallbackSeat = false;
   for (const st of authorStages) {
-    if (st.skills.length === 0) {
-      authorUsesFallbackSeat = true;
-    }
-    for (const block of st.skills) {
-      const v = normalizeAgentVendor(block.agent);
+    for (const agent of stageAgentChoices(st)) {
+      const v = normalizeAgentVendor(agent);
       if (v) {
         authorVendors.add(v);
       } else {
@@ -1196,17 +1211,18 @@ export function validateWorkflowSpec(spec: WorkflowSpecV1, council?: CouncilSeat
       });
     }
 
-    if (st.skills.length === 0 && councilChecker && authorVendors.has(councilChecker)) {
+    const stageChecker = normalizeAgentVendor(st.agent) ?? councilChecker;
+    if (st.skills.length === 0 && stageChecker && authorVendors.has(stageChecker)) {
       errors.push({
         code: "checker_same_as_author",
         severity: "error",
         stageId: st.id,
-        message: `Blind checker stage "${st.label}" resolves to "${councilChecker}", which is the same vendor as the Author stage.`,
+        message: `Blind checker stage "${st.label}" resolves to "${stageChecker}", which is the same vendor as the Author stage.`,
       });
     }
 
     for (const block of st.skills) {
-      const effectiveChecker = normalizeAgentVendor(block.agent) ?? councilChecker;
+      const effectiveChecker = normalizeAgentVendor(block.agent) ?? stageChecker;
       if (effectiveChecker && authorVendors.has(effectiveChecker)) {
         errors.push({
           code: "checker_same_as_author",

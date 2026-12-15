@@ -247,6 +247,14 @@ function vitestArgs(args, platform = process.platform) {
 
 const run = `${process.pid}`;
 try {
+  if (process.platform === "darwin") {
+    // A test database killed outright (an agent's test run stopped mid-way) leaves its System V
+    // interlock segment behind, and macOS allows 32: on Dec 14 one stopped run left 29, and every
+    // test database after it failed with "No space left on device". Free the ones nothing can use.
+    const { freeOrphanedSegments, orphanedSegments } = await import("../scripts/lib/instance.mjs");
+    const dead = orphanedSegments();
+    if (dead.length) console.error(`[test-api] Freed ${freeOrphanedSegments(dead)} shared memory segment(s) left behind by stopped test databases.`);
+  }
   const env = withLocale({ ...process.env, CONTROLROD_TEST_RUN: run });
   if (!env.TEST_DATABASE_URL) {
     // CONTROLROD_TEST_PG_SERVER=bundled insists on the embedded PostgreSQL that

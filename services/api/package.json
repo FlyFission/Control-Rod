@@ -15,23 +15,23 @@
     "@fastify/cookie": "^11.1.5",
     "@fastify/static": "11.0.0",
     "@fastify/websocket": "11.3.8",
-    "@simplewebauthn/server": "14.1.0",
+    "@simplewebauthn/server": "14.2.0",
     "@xterm/addon-serialize": "0.14.0",
     "@xterm/addon-unicode11": "0.9.0",
     "@xterm/headless": "6.0.0",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "embedded-postgres": "17.10.0-beta.17",
-    "fastify": "5.12.8",
+    "fastify": "5.12.9",
     "pg": "8.23.1",
     "yaml": "2.9.1"
   },
   "devDependencies": {
     "@control-rod/spec": "workspace:*",
-    "@types/node": "22.20.7",
+    "@types/node": "22.20.8",
     "@types/pg": "^8.23.1",
     "@types/ws": "8.18.2",
-    "dependency-cruiser": "18.9.0",
+    "dependency-cruiser": "18.9.1",
     "vitest": "5.1.2"
   }
 }

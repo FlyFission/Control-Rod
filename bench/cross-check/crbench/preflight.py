@@ -332,14 +332,14 @@ def denied_paths(study: Study, root: Path) -> list[str]:
     targets = []
     for rel in (".ssh", ".aws", ".netrc", ".claude", ".codex", ".config", ".gnupg", ".docker", ".kube"):
         p = home / rel  # a credential directory that is a link reaches its target, which is denied too
-        if p.is_symlink():
-            targets.append(p.resolve())
-            ds.append(p)
-        elif p.is_dir():
-            try:
+        try:
+            if p.is_symlink():
+                targets.append(p.resolve())
+                ds.append(p)
+            elif p.is_dir():
                 targets += [c.resolve() for c in p.iterdir() if c.is_symlink()]
-            except PermissionError:  # unlistable to the harness too; it stays denied under HOME
-                pass
+        except PermissionError:  # unreachable to the harness too; it stays denied under HOME
+            pass
     # The named locations are denied whatever their depth (a Linux root user's HOME is /root); a
     # link target is denied only below the top two levels, so a link can never deny "/" or "/Users".
     out = [d for d in (confine.canonical(d) for d in ds) if d != "/"]

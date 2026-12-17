@@ -220,7 +220,7 @@ export async function startHarness(
     for (let attempt = 1; ; attempt++) {
       port = await freePort();
       try {
-        execFileSync(join(system, "pg_ctl"), ["-D", dir, "-o", `-p ${port} -k ${dir} -c listen_addresses=127.0.0.1`, "-w", "start"], { stdio: "ignore" });
+        execFileSync(join(system, "pg_ctl"), ["-D", dir, "-o", `-p ${port} -k '' -c listen_addresses=127.0.0.1`, "-w", "start"], { stdio: "ignore" });
         break;
       } catch (error) {
         if (attempt === 3) throw error;

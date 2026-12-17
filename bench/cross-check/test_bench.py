@@ -637,6 +637,11 @@ class Preflight(Tmp):
             d = preflight.denied_paths(s, workspace.workspace_root(s.protocol()["frozen"]["config"], s.dir))
         self.assertIn(confine.canonical("/root"), d)  # a Linux root user's HOME has only two parts
         self.assertNotIn("/", d)
+        with mock.patch("pathlib.Path.home", return_value=self.home), \
+                mock.patch("pathlib.Path.iterdir", side_effect=PermissionError(13, "denied")):
+            (self.home / ".ssh").mkdir(exist_ok=True)
+            d = preflight.denied_paths(s, workspace.workspace_root(s.protocol()["frozen"]["config"], s.dir))
+        self.assertIn(confine.canonical(self.home), d)  # an unlistable credential directory stays denied
 
     def test_auth_status_route(self):
         root = workspace.workspace_root({"caps": {"workspace_root": str(self.d / "ws")}})

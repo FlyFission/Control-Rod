@@ -336,7 +336,10 @@ def denied_paths(study: Study, root: Path) -> list[str]:
             targets.append(p.resolve())
             ds.append(p)
         elif p.is_dir():
-            targets += [c.resolve() for c in p.iterdir() if c.is_symlink()]
+            try:
+                targets += [c.resolve() for c in p.iterdir() if c.is_symlink()]
+            except PermissionError:  # unlistable to the harness too; it stays denied under HOME
+                pass
     # The named locations are denied whatever their depth (a Linux root user's HOME is /root); a
     # link target is denied only below the top two levels, so a link can never deny "/" or "/Users".
     out = [d for d in (confine.canonical(d) for d in ds) if d != "/"]

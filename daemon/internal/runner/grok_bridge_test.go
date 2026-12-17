@@ -437,3 +437,26 @@ func TestCommandProfileLoopbackOnlyForTheTestFence(t *testing.T) {
 		}
 	}
 }
+
+// macOS ships ps setuid and refuses to start it in a sandbox, so a project's tests that read process
+// start times or parents failed only inside the card test step (Dec 16, Mac). The test fence lets
+// /bin/ps run outside the sandbox, and nothing else; Grok's commands never get it.
+func TestCommandProfileProcessListOnlyForTheTestFence(t *testing.T) {
+	cfg := fakeBridgeConfig(t, false)
+	cfg.WriteDirs = []string{cfg.Workspace}
+	if strings.Contains(grokCommandProfile(cfg), "no-sandbox") {
+		t.Fatal("Grok's command profile lets a program out of the sandbox")
+	}
+	cfg.ProcessList = true
+	c := grokCommandProfile(cfg)
+	want := "(allow process-exec (literal \"/bin/ps\") (with no-sandbox))"
+	if !strings.Contains(c, want) {
+		t.Fatalf("the test profile lacks %q:\n%s", want, c)
+	}
+	if strings.Count(c, "no-sandbox") != 1 {
+		t.Fatalf("only /bin/ps may leave the sandbox:\n%s", c)
+	}
+	if strings.Index(c, want) > strings.Index(c, "(deny process-exec") {
+		t.Fatalf("the denied programs must stay last (last match wins):\n%s", c)
+	}
+}

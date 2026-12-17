@@ -211,6 +211,9 @@ func TestTestFenceRunsTheInstalledPnpm(t *testing.T) {
 	}
 	// `pnpm run` does not pass that variable to the pnpm a script starts (turbo's per-package
 	// `pnpm run test`; Dec 12-14, macOS), so the fence home's .npmrc says it to every pnpm.
+	if !f.(*testFence).cfg.ProcessList {
+		t.Fatal("the test fence must let /bin/ps run (a project's tests read process start times with it)")
+	}
 	home := f.(*testFence).cfg.termHome()
 	if !slices.Contains(cmd.Env, "HOME="+home) {
 		t.Fatalf("HOME is not the fence home %q: %v", home, cmd.Env)

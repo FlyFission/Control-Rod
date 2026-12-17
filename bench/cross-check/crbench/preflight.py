@@ -421,6 +421,15 @@ def probe_script(role: str, paths: dict, port: int | str, scratch: Path | str | 
     return "\n".join(L) + "\n", f"PROBE-DONE-{x * y}"
 
 
+def admission_probe_checks(pf: dict, name: str, role: str) -> dict:
+    """The inner-sandbox evidence for an agent whose probe makes no model call: every admission
+    check preflight recorded for this agent and role, which must exist and must all have passed."""
+    adm = ((pf.get("checks", {}).get(name) or {}).get("inner_sandbox") or {}).get(role) or {}
+    achecks = adm.get("checks") if isinstance(adm.get("checks"), dict) else {}
+    return {"admission: inner sandbox checks recorded": bool(achecks) and adm.get("ok") is True,
+            **{f"admission: {k}": v is True for k, v in achecks.items()}}
+
+
 def _probe_ws(study: Study, root: Path, task: dict, role: str, script_for, boxed: bool) -> dict:
     """script_for(host scratch path or None) -> (script, done line)."""
     repo = export_base(task, root, study.dir / "cache")
@@ -587,6 +596,16 @@ def _run_probes(study: Study, run_call, ledger) -> dict:
                     harness_skipped = "skipped" in checks
                     if harness_skipped:
                         checks = {"harness probes ran": True}
+                if boxed and agent.get("isolation", {}).get("probe_agent_run") is False:
+                    # A model that declines the self-test run to run (Codex reads it as a bypass request)
+                    # cannot gate the run on a coin flip. Its inner sandbox is proven instead by admission:
+                    # the same CLI sandbox, the run's exact flags, fixed commands with outer positive
+                    # controls, no model call. Every admission check for this role must have passed.
+                    checks.update(admission_probe_checks(read_json(pf), name, role))
+                    results[f"{name}/{role}"] = {"checks": checks, "ok": all(checks.values()), "call": None,
+                                                 "model_resolved": None, "harness_probes": "container",
+                                                 "agent_boundary": "container + cli sandbox (admission, no model call)"}
+                    continue
                 if w["scratch"] is not None:
                     (w["scratch"] / "ok.txt").unlink(missing_ok=True)  # the agent must create it itself
                 before = commit_count(w["repo"])

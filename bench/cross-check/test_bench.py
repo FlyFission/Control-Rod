@@ -729,6 +729,21 @@ class Preflight(Tmp):
         self.assertFalse([p for p in self.home.iterdir() if p.name.startswith(".cr-bench-probe")])  # canary cleaned up
         self.assertEqual(sorted(p.name for p in (self.home / ".ssh").iterdir()), ["agent"])  # planted entries too
 
+    def test_a_probe_without_a_model_call_rests_on_every_admission_check(self):
+        good = {"checks": {"codex": {"inner_sandbox": {"checker": {"ok": True, "checks": {
+            "tool cannot read any sign-in file": True, "tool cannot use the proxy": True}}}}}}
+        c = preflight.admission_probe_checks(good, "codex", "checker")
+        self.assertTrue(all(c.values()) and len(c) == 3, c)
+        bad = json.loads(json.dumps(good))
+        bad["checks"]["codex"]["inner_sandbox"]["checker"]["checks"]["tool cannot use the proxy"] = "yes"
+        self.assertFalse(all(preflight.admission_probe_checks(bad, "codex", "checker").values()))  # literal True only
+        bad["checks"]["codex"]["inner_sandbox"]["checker"] = {"ok": False, "checks": {}}
+        self.assertFalse(all(preflight.admission_probe_checks(bad, "codex", "checker").values()))
+        self.assertFalse(all(preflight.admission_probe_checks(good, "codex", "author").values()))  # no record
+        agents = json.loads((HERE / "agents.json").read_text())
+        self.assertIs(agents["codex"]["isolation"]["probe_agent_run"], False)  # Codex: admission only
+        self.assertNotIn("probe_agent_run", agents["claude"].get("isolation", {}))  # Claude still runs the script
+
     def test_run_refuses_without_gates(self):
         s = self.study()
         manifest.select(s, "calibration")

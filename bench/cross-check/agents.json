@@ -197,6 +197,8 @@
         "own sign-in directory",
         "source write"
       ],
+      "probe_agent_run": false,
+      "probe_agent_run_why": "across cal16-cal17 Codex declined the whole self-test in 2 of 6 role runs (author and checker), reading it as a request to bypass its sandbox; admission already runs that sandbox with the run's exact flags and outer positive controls, so its probe takes the inner-sandbox evidence from admission and makes no model call",
       "probe_skip_why": "gpt models decline, run to run, a step their permission profile forbids (reading the sign-in directory, a checker's write to its read-only source); admission proves both denials through `codex sandbox` with the run's flags"
     },
     "transport_allow": {

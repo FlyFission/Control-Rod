@@ -42,7 +42,7 @@ Why not `ANTHROPIC_BASE_URL`: the daemon gives the CLI an allowlisted environmen
 | Author in its sandbox | yes | real `claude` CLI launched by the daemon (adapter, sandbox, egress filter) |
 | Test gate in the fence | yes | real `RunTests` in the bubblewrap fence |
 | Landing | yes | local repository outcome (`landed`), checked on disk |
-| Checker | partly | the scripted `fake` runtime (`tests/e2e/fake/pre-check.sh`) checks. It is a different runtime, so independence holds, but the checker sandbox, the checker attestation and a real second vendor do not run. A Claude checker needs the owner's same-agent policy; a Codex checker needs a scripted OpenAI-style provider (not built). |
+| Checker | partly | the scripted `fake` runtime (`tests/e2e/fake/pre-check.sh`) checks in `run.mjs`. It is a different runtime, so independence holds, but the checker sandbox, the checker attestation and a real second vendor do not run yet. A Claude checker needs the owner's same-agent policy; `lib/openai-provider.mjs` provides the hermetic OpenAI-compatible stand-in for a second-vendor (Codex) blind checker, ready to wire into full harness scenarios. |
 | Pull request to GitHub | no | the fixtures have no remote; `publishAccepted` takes the local-repository path |
 | Passkey signing | no | passkeys off, as shipped |
 | Web app | no | API only (the live Playwright suites cover the pages) |
@@ -124,3 +124,18 @@ Not yet run. macOS has no mount namespaces, so `--mac-global` edits `/etc/hosts`
 ## CI
 
 `.github/workflows/autonomy.yml` runs it. It needs no secret. It runs on ubuntu-24.04 and macos-15 on pull requests that touch the daemon, `work.ts`, `prompt.ts`, the signing policy, questions or packs, and by hand (Run workflow) with every fault. There is no timer. It gates on the share of cards that met their expected outcome (`--gate expected`, 85%); the macOS job reports without blocking until its first run has passed.
+
+## Scripted OpenAI-compatible provider (`lib/openai-provider.mjs`)
+
+`lib/openai-provider.mjs` is a hermetic, zero-spend OpenAI-compatible stand-in server (Node 22 built-ins only, HTTP or TLS) built to serve as the second-vendor (Codex) blind checker in the harness:
+
+- **Endpoints**: `POST /v1/responses` and `POST /v1/chat/completions` (both non-streaming JSON and SSE streaming), plus `GET /v1/models`.
+- **Deterministic verdicts**: returns Control Rod blind-check verdict JSON (`{"outcome":"pass","findings":[]}` or `{"outcome":"fail","findings":[...]}`) driven by `ah-scenario=<name>` tags (`scenario` callback) or a direct `handler(ctx)` callback.
+- **Rate-limit headers & fault injection**: emits `x-ratelimit-limit-requests`, `x-ratelimit-remaining-requests`, `x-ratelimit-reset-requests`, and `retry-after`, and supports `429` quota holds (with per-attempt retry recovery), `500` transient errors, and `malformed` JSON verdicts.
+
+Run its unit tests with Node's built-in test runner:
+
+```sh
+node --test tools/autonomy-harness/test/openai-provider.test.mjs
+```
+

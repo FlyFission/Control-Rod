@@ -23,8 +23,8 @@ sys.path.insert(0, str(HERE))
 
 from crbench import adjudicate as adj  # noqa: E402
 from crbench import agents as ag  # noqa: E402
-from crbench import confine, grading, manifest, patches, power, preflight, release, run, score, stats, workspace  # noqa: E402
-from crbench.common import Refused, Study, digest, read_json, read_jsonl, write_json  # noqa: E402
+from crbench import confine, grading, manifest, patches, power, preflight, release, report, run, score, stats, workspace  # noqa: E402
+from crbench.common import Refused, Study, digest, read_json, read_jsonl, sha256_file, write_json  # noqa: E402
 from crbench.ledger import Ledger  # noqa: E402
 
 FIXTURE = read_json(HERE / "configs" / "fixture.json")
@@ -949,6 +949,186 @@ class Cli(Tmp):
             bench_cli.main(["select", "--study", str(self.d / "c"), "--phase", "calibration"])
             bench_cli.main(["status", "--study", str(self.d / "c")])
         self.assertIn("launched", o.getvalue())
+
+
+class Report(Tmp):
+    def _sample_results(self) -> dict:
+        return {
+            "status": "complete",
+            "phase": "calibration",
+            "designation": "calibration (never published as findings)",
+            "study_sha256": "a" * 64,
+            "manifest_sha256": "b" * 64,
+            "authors": ["stub-a", "stub-b"],
+            "directional": {
+                "stub-a": {
+                    "bad": {
+                        "n": 4,
+                        "same_fail": {"k": 1, "n": 4, "rate": 0.25},
+                        "cross_fail": {"k": 3, "n": 4, "rate": 0.75},
+                        "table_same_by_cross": {
+                            "pass": {"pass": 1, "fail": 2, "inconclusive": 0},
+                            "fail": {"pass": 0, "fail": 1, "inconclusive": 0},
+                            "inconclusive": {"pass": 0, "fail": 0, "inconclusive": 0},
+                        },
+                    },
+                    "good": {
+                        "n": 4,
+                        "same_fail": {"k": 1, "n": 4, "rate": 0.25},
+                        "cross_fail": {"k": 0, "n": 4, "rate": 0.0},
+                        "table_same_by_cross": {
+                            "pass": {"pass": 3, "fail": 0, "inconclusive": 0},
+                            "fail": {"pass": 1, "fail": 0, "inconclusive": 0},
+                            "inconclusive": {"pass": 0, "fail": 0, "inconclusive": 0},
+                        },
+                    },
+                },
+                "stub-b": {
+                    "bad": {
+                        "n": 2,
+                        "same_fail": {"k": 0, "n": 2, "rate": 0.0},
+                        "cross_fail": {"k": 1, "n": 2, "rate": 0.5},
+                        "table_same_by_cross": {
+                            "pass": {"pass": 1, "fail": 1, "inconclusive": 0},
+                            "fail": {"pass": 0, "fail": 0, "inconclusive": 0},
+                            "inconclusive": {"pass": 0, "fail": 0, "inconclusive": 0},
+                        },
+                    },
+                    "good": {
+                        "n": 2,
+                        "same_fail": {"k": 0, "n": 2, "rate": 0.0},
+                        "cross_fail": {"k": 1, "n": 2, "rate": 0.5},
+                        "table_same_by_cross": {
+                            "pass": {"pass": 1, "fail": 1, "inconclusive": 0},
+                            "fail": {"pass": 0, "fail": 0, "inconclusive": 0},
+                            "inconclusive": {"pass": 0, "fail": 0, "inconclusive": 0},
+                        },
+                    },
+                },
+            },
+            "equal_author_weight": {
+                "bad": {"point": 0.5},
+                "good": {"point": 0.125},
+            },
+        }
+
+    def test_deterministic_markdown_svg_and_manifest_from_results_dir(self):
+        import xml.etree.ElementTree as ET
+
+        run_dir = self.d / "run"
+        run_dir.mkdir()
+        res_file = run_dir / "results.json"
+        write_json(res_file, self._sample_results())
+
+        out1 = self.d / "out1"
+        out2 = self.d / "out2"
+        report.generate_report(run_dir, out1)
+        report.generate_report(run_dir, out2)
+
+        # Byte-for-byte determinism across repeated runs
+        for name in ("summary.md", "chart.svg", "report-manifest.json"):
+            self.assertEqual((out1 / name).read_bytes(), (out2 / name).read_bytes(), name)
+
+        # Verify Markdown content and computed rates
+        md = (out1 / "summary.md").read_text()
+        self.assertIn("Same-model (self-check)", md)
+        self.assertIn("Cross-vendor (blind check)", md)
+        self.assertIn("1/6 (16.7%", md)  # same catch rate: 1 of 6 bad
+        self.assertIn("4/6 (66.7%", md)  # cross catch rate: 4 of 6 bad
+        self.assertIn("+50.0 pp", md)    # catch-rate delta
+        self.assertIn(sha256_file(res_file), md)
+
+        # Verify SVG is valid XML, self-contained, and has no external URLs
+        svg_text = (out1 / "chart.svg").read_text()
+        root = ET.fromstring(svg_text)
+        self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
+        svg_without_xmlns = svg_text.replace("http://www.w3.org/2000/svg", "")
+        self.assertNotIn("http://", svg_without_xmlns)
+        self.assertNotIn("https://", svg_without_xmlns)
+        self.assertNotIn("@import", svg_text)
+        self.assertIn("66.7%", svg_text)
+
+        # Verify SHA-256 manifest accuracy for both inputs and outputs
+        man = read_json(out1 / "report-manifest.json")
+        self.assertEqual(len(man["inputs"]), 1)
+        self.assertEqual(man["inputs"][0]["path"], "results.json")
+        self.assertEqual(man["inputs"][0]["sha256"], sha256_file(res_file))
+        self.assertEqual(man["inputs"][0]["bytes"], res_file.stat().st_size)
+
+        outputs = {o["path"]: o for o in man["outputs"]}
+        self.assertEqual(set(outputs.keys()), {"summary.md", "chart.svg"})
+        for name in ("summary.md", "chart.svg"):
+            p = out1 / name
+            self.assertEqual(outputs[name]["sha256"], sha256_file(p))
+            self.assertEqual(outputs[name]["bytes"], p.stat().st_size)
+
+    def test_preserves_existing_phase_manifest_when_output_dir_matches_input_dir(self):
+        phase_dir = self.d / "main"
+        phase_dir.mkdir()
+        phase_manifest = phase_dir / "manifest.json"
+        original_phase_manifest = {"phase": "main", "manifest_sha256": "abc123", "tasks": ["t1"]}
+        write_json(phase_manifest, original_phase_manifest)
+        original_bytes = phase_manifest.read_bytes()
+        write_json(phase_dir / "results.json", self._sample_results())
+
+        report.generate_report(phase_dir, phase_dir)
+
+        self.assertEqual(phase_manifest.read_bytes(), original_bytes)
+        self.assertTrue((phase_dir / "report-manifest.json").exists())
+        self.assertTrue((phase_dir / "summary.md").exists())
+        self.assertTrue((phase_dir / "chart.svg").exists())
+
+    def test_jsonl_input_xml_escaping_and_cli(self):
+        import xml.etree.ElementTree as ET
+
+        jsonl_path = self.d / "records.jsonl"
+        rows = [
+            {"arm": "self <A&B>", "verdict": "pass", "grade": "good"},
+            {"arm": "self <A&B>", "verdict": "fail", "grade": "bad"},
+            {"arm": "cross \"v2\"", "verdict": "pass", "grade": "good"},
+            {"arm": "cross \"v2\"", "verdict": "fail", "grade": "bad"},
+        ]
+        jsonl_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+
+        out_dir = self.d / "cli-out"
+        with redirect_stdout(io.StringIO()) as buf:
+            bench_cli.main(["report", "--input", str(jsonl_path), "--out", str(out_dir)])
+        cli_out = json.loads(buf.getvalue())
+        self.assertEqual(cli_out["inputs"], 1)
+        self.assertEqual(cli_out["outputs"], 2)
+
+        svg_text = (out_dir / "chart.svg").read_text()
+        root = ET.fromstring(svg_text)
+        self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
+        self.assertIn("self &lt;A&amp;B&gt;", svg_text)
+        man = read_json(out_dir / "report-manifest.json")
+        self.assertEqual(man["inputs"][0]["sha256"], sha256_file(jsonl_path))
+
+    def test_error_handling_on_missing_or_empty_inputs(self):
+        out_dir = self.d / "err-out"
+        # Missing path
+        with self.assertRaises(Refused):
+            report.generate_report(self.d / "does-not-exist", out_dir)
+        # Empty directory
+        empty_dir = self.d / "empty-dir"
+        empty_dir.mkdir()
+        with self.assertRaises(Refused):
+            report.generate_report(empty_dir, out_dir)
+        # Empty JSONL file
+        empty_file = self.d / "empty.jsonl"
+        empty_file.write_text("   \n")
+        with self.assertRaises(Refused):
+            report.generate_report(empty_file, out_dir)
+        # Incomplete results.json
+        inc = self.d / "incomplete.json"
+        write_json(inc, {"status": "incomplete", "directional": {}})
+        with self.assertRaises(Refused):
+            report.generate_report(inc, out_dir)
+        # No eligible records
+        inelig = self.d / "ineligible.jsonl"
+        inelig.write_text(json.dumps({"eligible": False, "same0": "pass", "cross0": "fail"}) + "\n")
+        with self.assertRaises(Refused):
+            report.generate_report(inelig, out_dir)
 
 
 if __name__ == "__main__":

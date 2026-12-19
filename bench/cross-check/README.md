@@ -38,7 +38,7 @@ $B score     --study $S --phase calibration
 $B size      --study $S                         # power.py: phase-1 count, pilot or stop; frozen once
 $B select    --study $S --phase main            # then the same steps for phase main
 $B release   --study $S --confirm-redistribution   # privacy scan, digests, transcript asset, share.md
-$B report    --input $S/main --out $S/report       # deterministic summary.md, chart.svg and SHA-256 manifest.json
+$B report    --input $S/main --out $S/report       # deterministic summary.md, chart.svg and SHA-256 report-manifest.json
 ```
 
 ### Reporting (`report`)
@@ -47,7 +47,7 @@ $B report    --input $S/main --out $S/report       # deterministic summary.md, c
 
 - `summary.md`: Markdown comparison of checker arms (counts, pass/catch/false-reject rates with 95% Wilson CIs, and input SHA-256 digests).
 - `chart.svg`: Self-contained SVG grouped bar chart comparing arm rates (no external fonts or URLs).
-- `manifest.json`: Auditable manifest listing every input file and generated output file with byte sizes and SHA-256 digests.
+- `report-manifest.json`: Auditable manifest listing every input file and generated output file with byte sizes and SHA-256 digests (kept separate from benchmark phase `manifest.json` files).
 
 Every gate record (preflight, probes, controls) carries the digests of the study, the harness code and, for a phase, its manifest; `run` refuses a record made for anything else, and refuses outright if the harness code changed since `init`. `run` exits non-zero unless the phase is complete.
 
@@ -89,7 +89,7 @@ Download the dataset once to a local JSONL file, pin its SHA-256, row count and 
 python3 -m unittest bench/cross-check/test_bench.py
 ```
 
-70 offline tests, run on Python 3.9 and 3.13, cover the rules the code enforces: the freeze, seeded selection and a reserve that must fill, signed sizing, exclusions closing at the first call, single-commit exports by tree OID, git hooks ignored, capture that never reads the author's `.git`, links and binary files in patches, read-only checker trees, the test-path rule (add, edit, delete, rename, `tests/`), the strict verdict schema, the isolation flags, the outer confinement (deny, allow back, read-only, no network; skipped on a host with neither mechanism), billing-key refusal, sealed, leaky and lazy probes, unique attempt IDs, the run lock, the call cap, the calibration allocation, the frozen phase-0 token gate, quota pauses in ledger order and the 24-hour grace, halts on sign-in and repeated infra errors, exhausted retries, the deadline, interrupted calls, model, CLI and harness changes, a checker that writes to source, grading by test ID, every-task controls, the staged verdict lock and its re-verification, the blind queue, scoring, sizing, the release gate, and deterministic reporting (`summary.md`, `chart.svg`, `manifest.json`). They use no network and make no model calls.
+71 offline tests, run on Python 3.9 and 3.13, cover the rules the code enforces: the freeze, seeded selection and a reserve that must fill, signed sizing, exclusions closing at the first call, single-commit exports by tree OID, git hooks ignored, capture that never reads the author's `.git`, links and binary files in patches, read-only checker trees, the test-path rule (add, edit, delete, rename, `tests/`), the strict verdict schema, the isolation flags, the outer confinement (deny, allow back, read-only, no network; skipped on a host with neither mechanism), billing-key refusal, sealed, leaky and lazy probes, unique attempt IDs, the run lock, the call cap, the calibration allocation, the frozen phase-0 token gate, quota pauses in ledger order and the 24-hour grace, halts on sign-in and repeated infra errors, exhausted retries, the deadline, interrupted calls, model, CLI and harness changes, a checker that writes to source, grading by test ID, every-task controls, the staged verdict lock and its re-verification, the blind queue, scoring, sizing, the release gate, and deterministic reporting (`summary.md`, `chart.svg`, `report-manifest.json`). They use no network and make no model calls.
 
 ## Limits
 

@@ -1026,7 +1026,7 @@ class Report(Tmp):
         report.generate_report(run_dir, out2)
 
         # Byte-for-byte determinism across repeated runs
-        for name in ("summary.md", "chart.svg", "manifest.json"):
+        for name in ("summary.md", "chart.svg", "report-manifest.json"):
             self.assertEqual((out1 / name).read_bytes(), (out2 / name).read_bytes(), name)
 
         # Verify Markdown content and computed rates
@@ -1049,7 +1049,7 @@ class Report(Tmp):
         self.assertIn("66.7%", svg_text)
 
         # Verify SHA-256 manifest accuracy for both inputs and outputs
-        man = read_json(out1 / "manifest.json")
+        man = read_json(out1 / "report-manifest.json")
         self.assertEqual(len(man["inputs"]), 1)
         self.assertEqual(man["inputs"][0]["path"], "results.json")
         self.assertEqual(man["inputs"][0]["sha256"], sha256_file(res_file))
@@ -1061,6 +1061,22 @@ class Report(Tmp):
             p = out1 / name
             self.assertEqual(outputs[name]["sha256"], sha256_file(p))
             self.assertEqual(outputs[name]["bytes"], p.stat().st_size)
+
+    def test_preserves_existing_phase_manifest_when_output_dir_matches_input_dir(self):
+        phase_dir = self.d / "main"
+        phase_dir.mkdir()
+        phase_manifest = phase_dir / "manifest.json"
+        original_phase_manifest = {"phase": "main", "manifest_sha256": "abc123", "tasks": ["t1"]}
+        write_json(phase_manifest, original_phase_manifest)
+        original_bytes = phase_manifest.read_bytes()
+        write_json(phase_dir / "results.json", self._sample_results())
+
+        report.generate_report(phase_dir, phase_dir)
+
+        self.assertEqual(phase_manifest.read_bytes(), original_bytes)
+        self.assertTrue((phase_dir / "report-manifest.json").exists())
+        self.assertTrue((phase_dir / "summary.md").exists())
+        self.assertTrue((phase_dir / "chart.svg").exists())
 
     def test_jsonl_input_xml_escaping_and_cli(self):
         import xml.etree.ElementTree as ET
@@ -1085,7 +1101,7 @@ class Report(Tmp):
         root = ET.fromstring(svg_text)
         self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
         self.assertIn("self &lt;A&amp;B&gt;", svg_text)
-        man = read_json(out_dir / "manifest.json")
+        man = read_json(out_dir / "report-manifest.json")
         self.assertEqual(man["inputs"][0]["sha256"], sha256_file(jsonl_path))
 
     def test_error_handling_on_missing_or_empty_inputs(self):

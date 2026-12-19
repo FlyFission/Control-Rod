@@ -1,7 +1,7 @@
 """Deterministic report, SVG chart, and SHA-256 audit manifest from benchmark results.
 
 Every number in summary.md and chart.svg is computed directly from recorded input files
-whose SHA-256 digests are recorded in both summary.md and manifest.json. No third-party
+whose SHA-256 digests are recorded in both summary.md and report-manifest.json. No third-party
 dependencies and no external assets or URLs."""
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ _IGNORED_JSON = frozenset({
     "models.json",
     "preflight.json",
     "probes.json",
+    "report-manifest.json",
     "run.json",
     "sizing.json",
     "stability.json",
@@ -546,7 +547,7 @@ def render_svg(agg: dict) -> str:
 
 
 def generate_report(input_path: Path, out_dir: Path) -> dict:
-    """Generate summary.md, chart.svg, and manifest.json in out_dir from input_path."""
+    """Generate summary.md, chart.svg, and report-manifest.json in out_dir from input_path."""
     agg = load_results(Path(input_path))
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -556,7 +557,7 @@ def generate_report(input_path: Path, out_dir: Path) -> dict:
 
     summary_path = out_dir / "summary.md"
     chart_path = out_dir / "chart.svg"
-    manifest_path = out_dir / "manifest.json"
+    manifest_path = out_dir / "report-manifest.json"
 
     write_bytes(summary_path, summary_bytes)
     write_bytes(chart_path, chart_bytes)

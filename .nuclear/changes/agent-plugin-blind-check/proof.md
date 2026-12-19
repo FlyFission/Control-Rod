@@ -71,10 +71,18 @@ Made on 2026-12-07 by Claude Code, local commit only, for the maintainer to revi
 - Codex: `codex` 0.172.0 on the author's Mac has `codex plugin marketplace add <owner/repo>` and `codex plugin add <plugin>@<marketplace>`. Nothing was installed. The Codex block is marked untested. `"CLI"` in `capabilities` appears in no installed Codex manifest (only `Read`, `Write`, `Interactive` do), so it was removed.
 - Smaller: `--criteria-ref` prefers `origin/<base>` and shows the commit; only the template's flags are passed and others are shown in the plan; the pattern index entry now matches the note's header about what was not read; two new tests cover the result field names and the exit-1 split.
 
+### Cursor packaging added in #527
+
+Added on 2026-12-19 in PR #527 (`plugins/controlrod/.cursor/rules/controlrod-check.mdc`, `plugins/controlrod/README.md`, and `CursorRules` tests in `tools/test_agent_plugin.py`).
+
+- Autonomous-action boundaries B1 to B6 in `risk.md` apply identically to `controlrod-check.mdc` (`alwaysApply: false`, agent-requested rule only; read-only readiness commands in B1; explicit plan confirmation in B2; user-owned criteria in B3; single run per diff with one identical retry only when `controlrod check` errors with no `outcome` in B4; verbatim reporting in B5; no install/build/push/merge/edit-criteria actions in B6).
+- Automated checks: `python3 -m unittest tools/test_agent_plugin.py -v` ran **14 tests — OK** (including 4 new `CursorRules` tests validating YAML frontmatter, subcommands and flags against `daemon/cmd/controlrod/main.go`, `CheckResult` JSON fields against `daemon/internal/runner/check.go`, and absence of external URLs or hardcoded secrets).
+
 ### Gaps
 
 - Installing from GitHub was not tried; only a local checkout was.
 - Nothing was run in Codex. Its manifest and marketplace file follow OpenAI's published plugin documentation as read on 2026-12-03.
+- Nothing was run in live Cursor. The `.cursor/rules/controlrod-check.mdc` frontmatter and instructions are validated statically by `tools/test_agent_plugin.py` only.
 - No check was started from the skill with live sign-ins.
 - No eval measures whether an agent keeps boundaries B2 to B6. They are instructions. `risk.md` says what `controlrod check` enforces without them and what it does not (a falsely declared author).
 - A person has not checked the pattern note against the donor files for copied wording, as `docs/patterns/README.md` asks. An agent did, with the script above.

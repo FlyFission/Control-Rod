@@ -13,7 +13,7 @@ import { preparationForSubject, preparedReleaseGuard, persistReleaseManifest } f
 import { enrollPreparationTx, advancePreparationRevision } from "./preparation/store.js";
 import { type Db, type Tx, readTx } from "./db/index.js";
 import { command } from "./commands/executor.js";
-import { type DataLane, LANE_ORDER, admitted, hasLaneAuthority, isLane, laneHoldReason, raises } from "./disclosure.js";
+import { type DataLane, admitted, hasLaneAuthority, isLane, laneHoldReason, raises } from "./disclosure.js";
 import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
 import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
@@ -31,7 +31,6 @@ import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, 
 import { loadSavedWorkflowSpec } from "./workflow-routes.js";
 import { Refusal } from "./refusal.js";
 import { strictBase64 } from "./base64.js";
-import { captureLimits } from "./schemas.js";
 import { bindCheckout } from "./repos.js";
 import { type PublishResult, publishCheckout, readPullRequestHead } from "./repo-publish.js";
 import { type LandResult, landCheckout, undoLanding } from "./repo-land.js";
@@ -58,7 +57,7 @@ import { type SigningPolicy, ROUTINE_LANES, governingPolicy, modeFor, policyForP
 import { directPackage, simpleChange, taskText } from "./direct-start.js";
 import { PRACTICE_AUTHOR, PRACTICE_CHECKER, PRACTICE_RUNTIME_HOLD, captureProjectId, guardPracticeCapture, isPracticeProject, isPracticeRuntime, practiceOffer } from "./practice.js";
 import { checkerModelAdmitted, countedProvider, defaultCheckerModel, verifyCountedAttestation } from "./run-attestation.js";
-import { mayBeSameRuntime, vendorFamilies } from "./vendor-families.js";
+import { vendorFamilies } from "./vendor-families.js";
 import { type SeatFacts, independentCheckHold, readyNotes, unavailablePhrase, whyUnavailable } from "./seat-swaps.js";
 import { type Action, type KernelOutcome, type RuntimeIdentity, type Status, decide, digest } from "./kernel.js";
 import { passkeysOn } from "./passkeys.js";
@@ -82,77 +81,54 @@ import {
   preCheckClaimGate,
   recordCheckerAttempt,
 } from "./checker-attempts.js";
+import { type TestRun, inconclusiveDetail, testsFinding, testsOf, testsSentence } from "./work/tests-summary.js";
+import {
+  type ProjectRuntimePrefs,
+  concreteModel,
+  identityOf,
+  normalizeRunModel,
+  parseCaptureRuntimeTags,
+  pickChecker,
+  pickRuntime,
+  resolveRunEffort,
+  resolveRunModel,
+  runtimeName,
+  sharesRuntime,
+} from "./work/runtime-selection.js";
+import {
+  CAPTURE_LIMITS,
+  type CaptureRequest,
+  bareSkillName,
+  captureRequest,
+  findingDetail,
+  findingPath,
+  megabytes,
+  pendingIntake,
+  reviewedCommitSection,
+  safeName,
+  validate,
+} from "./work/capture-helpers.js";
+
+export {
+  CAPTURE_LIMITS,
+  type CaptureRequest,
+  type TestRun,
+  captureRequest,
+  inconclusiveDetail,
+  normalizeRunModel,
+  reviewedCommitSection,
+  testsFinding,
+  testsOf,
+  testsSentence,
+};
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- records are validated JSON */
 
 const SYSTEM: Actor = { kind: "system", id: "control-plane" };
 const MAX_ROUNDS = 3;
 
-/** The words on a card whose checker could not tell: what happened, what it said, and what the person may do. */
-export function inconclusiveDetail(record: Json): string {
-  const first = Array.isArray(record.findings) ? record.findings.find((f: Json) => typeof f?.text === "string" && f.text.trim() !== "") : undefined;
-  const said = first ? ` It said: ${String(first.text).trim().replace(/\s+/g, " ").slice(0, 200)}` : "";
-  return `The checker could not confirm this work.${said} No new agent run was started, because another run cannot change that. Accept with findings if you are satisfied, check again, or Return it to change the request.`;
-}
 const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const now = () => new Date().toISOString();
-
-/**
- * The project's tests as the daemon ran them after an author run (spec TestRun; change record
- * machine-gate). A checker gets the deliverables and no repository, so this is the only run of them
- * nobody had to take on an agent's word.
- */
-export interface TestRun {
-  outcome: "passed" | "failed" | "not-run";
-  reason?: string;
-  command?: string[];
-  chosen_by?: string;
-  exit_code?: number;
-  duration_ms?: number;
-  output_digest?: { algorithm: string; value: string };
-  output_tail?: string;
-}
-
-/** The test record on an author run's body, or null when the run has none (no checkout, an older daemon). */
-export function testsOf(run: Json): TestRun | null {
-  const t = run?.tests;
-  return t && typeof t === "object" && ["passed", "failed", "not-run"].includes(t.outcome) ? (t as TestRun) : null;
-}
-
-const testSeconds = (t: TestRun) => {
-  const ms = Number(t.duration_ms ?? 0);
-  return ms < 1000 ? "under 1 s" : ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
-};
-
-/** The record in one plain line, as the daemon's run log and the card say it. */
-export function testsSentence(t: TestRun): string {
-  const cmd = (t.command ?? []).join(" ");
-  if (t.outcome === "passed") return `Tests passed (${cmd}, ${testSeconds(t)}).`;
-  if (t.outcome === "failed") return `Tests failed (${cmd} exited with ${t.exit_code !== undefined ? `status ${t.exit_code}` : "an error"} after ${testSeconds(t)}).`;
-  return `Tests did not run: ${t.reason ?? "no reason was given."}`;
-}
-
-/** The finding a test record that is not a pass makes: for the author's next round, or the person. */
-export function testsFinding(t: TestRun): Json {
-  const tail = String(t.output_tail ?? "").trim();
-  return {
-    id: "TESTS",
-    severity: "major",
-    text: t.outcome === "failed"
-      ? `${testsSentence(t)} Control Rod ran them after your round, in the same sandbox with no network. Make them pass.`
-      : `${testsSentence(t)} Nobody ran the project's tests on this work, so it cannot pass the check on its own.`,
-    ...(tail ? { evidence: tail.length > 4000 ? `…${tail.slice(-3990)}` : tail } : {}),
-  };
-}
-
-function validate(cfg: WorkConfig, schema: string, value: unknown): void {
-  const v = cfg.ajv.getSchema(schema);
-  if (!v) throw new Error(`schema ${schema} not loaded`);
-  if (!v(value)) {
-    const first = v.errors?.[0];
-    throw new Refusal(400, "invalid", `${schema}: ${first?.instancePath ?? ""} ${first?.message ?? "invalid"}`);
-  }
-}
 
 /**
  * The HTTP status for a kernel denial. Forbidden stays 403; a request that is fine but early or late
@@ -174,44 +150,6 @@ function kernel(outcome: KernelOutcome, what: string): Status {
 /* ---------- captures and attachments ---------- */
 
 const FENCE = /```attachment name="([^"\n]{1,200})" encoding="base64"\n([A-Za-z0-9+/=\s]+?)\n```/g;
-/** The page reads the same generated limits, so neither side accepts what the other refuses. */
-export const CAPTURE_LIMITS = captureLimits();
-const CAPTURE_SOURCES = ["web", "cli", "voice", "chat"] as const;
-
-/** A stage skill reference without its pack prefix: "pocock:tdd" is "tdd". */
-function bareSkillName(skill: string): string {
-  return skill.includes(":") ? skill.slice(skill.indexOf(":") + 1) : skill;
-}
-
-function safeName(name: string): string {
-  const base = name.split(/[\\/]/).pop() ?? "";
-  if (!/^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,150}$/.test(base)) throw new Refusal(400, "invalid", `bad file name ${name}`);
-  return base;
-}
-
-function megabytes(bytes: number): string {
-  return `${Math.round(bytes / (1024 * 1024))} MB`;
-}
-
-export type CaptureRequest = { text: string; source: string; lane?: DataLane; checkout?: unknown };
-
-/**
- * Reads a POST /captures body against the shared CaptureRequest schema. A lane that is sent must be a
- * real lane: a misspelt one is refused, so a capture is never left unclassified by a typo.
- */
-export function captureRequest(cfg: WorkConfig, body: unknown, fromCli: boolean): CaptureRequest {
-  const b = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
-  if (typeof b.text !== "string" || !b.text.trim()) throw new Refusal(400, "invalid", "Say what needs doing");
-  if (b.lane !== undefined && !isLane(b.lane)) {
-    throw new Refusal(400, "invalid", `${JSON.stringify(b.lane)} is not a data lane. Choose one of: ${LANE_ORDER.join(", ")}`);
-  }
-  if (b.source !== undefined && !(CAPTURE_SOURCES as readonly unknown[]).includes(b.source)) {
-    throw new Refusal(400, "invalid", `${JSON.stringify(b.source)} is not a capture source. Use one of: ${CAPTURE_SOURCES.join(", ")}`);
-  }
-  validate(cfg, "CaptureRequest.json", b);
-  const source = fromCli ? "cli" : typeof b.source === "string" ? b.source : "web";
-  return { text: b.text, source, ...(b.lane !== undefined ? { lane: b.lane as DataLane } : {}), ...(b.checkout !== undefined ? { checkout: b.checkout } : {}) };
-}
 
 export async function createCapture(db: Db, cfg: WorkConfig, user: string, text: string, source: string, sent?: unknown, checkoutSelection?: unknown) {
   let lane: DataLane | undefined = isLane(sent) ? sent : undefined;
@@ -339,9 +277,6 @@ export async function classifyCapture(db: Db, cfg: WorkConfig, { userName: user,
   });
 }
 
-function pendingIntake(capture: Json): boolean {
-  return Boolean(capture && (capture.disposition ?? "pending") === "pending");
-}
 
 /** Dismisses an owned capture and stops its intake. */
 export async function dismissCapture(db: Db, cfg: WorkConfig, { userName: user, orgId }: { userName: string; orgId: string }, id: string) {
@@ -579,32 +514,6 @@ async function latestVerification(q: Db | Tx, id: string, rev: number, round?: n
   return r.rows[0] ?? null;
 }
 
-/** A finding path a fix may name: relative, no empty or `..` segment, no backslash or control character. Matches `FindingPath`. */
-function findingPath(v: unknown): string | undefined {
-  if (typeof v !== "string") return undefined;
-  const p = v.trim();
-  if (!p || p.length > 512 || p.startsWith("/") || /[\\\u0000-\u001f]/.test(p)) return undefined;
-  const segs = p.endsWith("/") ? p.slice(0, -1).split("/") : p.split("/");
-  if (segs.some((seg) => seg === "" || seg === "..")) return undefined;
-  return p;
-}
-
-/** The optional evidence, location and scope a checker may add to a finding. Bad values are dropped. */
-function findingDetail(f: Json): Json {
-  const out: Json = {};
-  if (typeof f.evidence === "string" && f.evidence.trim()) out.evidence = f.evidence.slice(0, 4000);
-  const loc = f.location && typeof f.location === "object" ? f.location : undefined;
-  const locPath = findingPath(loc?.path);
-  if (locPath) {
-    out.location = { path: locPath };
-    if (Number.isInteger(loc.line) && loc.line >= 1) out.location.line = loc.line;
-  }
-  if (Array.isArray(f.scope_paths)) {
-    const scope = [...new Set(f.scope_paths.map(findingPath).filter((x: string | undefined): x is string => x !== undefined))].slice(0, 50);
-    if (scope.length) out.scope_paths = scope;
-  }
-  return out;
-}
 
 export { CHANGE_PATCH, changePatches, patchFiles } from "./change-files.js";
 
@@ -626,18 +535,6 @@ async function wholeChangeSection(c: Tx, captureId: string | null | undefined, d
   return `## The whole change\n\nControl Rod opens the pull request from the checked-out commit plus ${named} and nothing else, so ${patches.length > 1 ? "those patches are" : "that patch is"} the complete change to the repository. Every file and line it does not touch stays exactly as it is. It touches:\n\n${list}\n\nJudge any criterion about other files or lines staying unchanged from this: it is met when the patch touches nothing beyond what the card asked for.\n`;
 }
 
-/**
- * The commit the author read, for the checker's brief. The checker has no repository, so it cannot
- * look the commit up; it is told which one the work is about, in full, so it does not ask for more.
- * Null when the author had no checkout or its head is not a commit id.
- */
-export function reviewedCommitSection(checkout: Json | null | undefined): string | null {
-  const head = checkout?.head;
-  if (typeof head !== "string" || !/^[0-9a-f]{40,64}$/.test(head)) return null;
-  const repo = typeof checkout?.repo === "string" && checkout.repo ? ` of ${checkout.repo}` : "";
-  const branch = typeof checkout?.branch === "string" && checkout.branch ? ` (branch ${checkout.branch})` : "";
-  return `## The commit the author read\n\nThe author worked from commit ${head}${repo}${branch}. You do not have the repository. Accept this commit as stated; do not ask for it again.\n`;
-}
 
 async function succeededAuthorRun(q: Db | Tx, id: string, rev: number, round: number) {
   const r = await q.query<{ id: string }>(
@@ -994,169 +891,6 @@ async function stopQueuedRuns(c: Tx, cfg: WorkConfig, packageId: string, revisio
   for (const row of rows.rows) await stopQueuedRun(c, cfg, row, error);
 }
 
-/** Runtime name for a provider, as the daemon names them. */
-function runtimeName(provider: unknown): string {
-  const p = String(provider ?? "").toLowerCase();
-  if (p === "anthropic" || p === "claude" || p === "claude-code") return "claude";
-  if (p === "openai" || p === "codex") return "codex";
-  if (p === "agy" || p === "antigravity" || p === "gemini-cli") return "agy";
-  if (p === "grok" || p === "xai" || p === "grok-cli") return "grok";
-  return p;
-}
-
-/**
- * Picks the runtime an author or intake run should use from what the daemon has, honoring a project
- * preference when offered. When the pick is not the person's, it avoids the card's chosen checker
- * (`keepFree`) while another agent can write it, so the author never takes the checker's seat.
- */
-function pickRuntime(have: string[], preferred?: string, keepFree?: string): string | null {
-  const pref = preferred ? runtimeName(preferred) : "";
-  if (pref && have.includes(pref)) return pref;
-  // The practice author is last: the claim offers it only on the practice project, and only it there.
-  const order = [...withFake(RUNNABLE), PRACTICE_AUTHOR].filter((r) => have.includes(r));
-  const free = keepFree ? runtimeName(keepFree) : "";
-  return (free ? order.find((r) => !mayBeSameRuntime(r, free)) : undefined) ?? order[0] ?? null;
-}
-
-/**
- * Picks the runtime for a pre-check: never the author's, unless the owner recorded an override.
- * Honors a project checker preference when it is offered and independent of the author's runtime.
- * Nothing falls back to the author's runtime on its own.
- */
-function pickChecker(have: string[], authorRuntime: string, override: boolean, preferred?: string, sameAllowed = false): string | null {
-  const pref = preferred ? runtimeName(preferred) : "";
-  if (pref && pref !== authorRuntime && have.includes(pref)) return pref;
-  // The owner picked the author's own agent to check, under a signed policy: honour it as picked.
-  if (pref && pref === authorRuntime && sameAllowed && have.includes(pref)) return pref;
-  const other = [...withFake(CHECKER_ORDER), PRACTICE_CHECKER].find((r) => have.includes(r) && r !== authorRuntime);
-  if (other) return other;
-  return override && have.includes(authorRuntime) ? authorRuntime : null;
-}
-
-/** Provider and model that ran a run: the model the runtime reported, else the one asked for. */
-function identityOf(run: Json, trace?: Json): RuntimeIdentity {
-  return {
-    provider: runtimeName(run?.runtime?.provider),
-    model: String(trace?.reported_model || run?.runtime?.model || "default"),
-  };
-}
-
-/** The kernel's rule: the same provider or vendor family may be the same runtime, whatever the models. For the record only. */
-function sharesRuntime(a: RuntimeIdentity, b: RuntimeIdentity): boolean {
-  return mayBeSameRuntime(a.provider, b.provider);
-}
-
-type ProjectRuntimePrefs = {
-  author?: string;
-  checker?: string;
-  authorModel?: string;
-  checkerModel?: string;
-  authorReasoning?: string;
-  checkerReasoning?: string;
-  laneAgents?: Record<string, string>;
-  setup?: boolean;
-};
-
-type CaptureRuntimeTag = {
-  ecosystem: string;
-  model?: string | undefined;
-  reasoning?: string | undefined;
-};
-
-function concreteModel(m: unknown): string | undefined {
-  if (typeof m !== "string") return undefined;
-  const trimmed = m.trim();
-  return trimmed && trimmed !== "default" && trimmed !== "any" ? trimmed : undefined;
-}
-
-/**
- * Expands a family shorthand (sonnet, opus, haiku, codex) to its registered ID in
- * daemon/internal/runner/models.json. Only shorthands are here. A real model name, such as o3 or
- * gpt-5.4, is a different model and passes through unchanged, so a person never gets another model
- * than the one they named.
- */
-const MODEL_ALIASES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  claude: {
-    sonnet: "claude-sonnet-4-6",
-    "claude-sonnet": "claude-sonnet-4-6",
-    opus: "claude-opus-4-6",
-    "claude-opus": "claude-opus-4-6",
-    haiku: "claude-haiku-4-5",
-    "claude-haiku": "claude-haiku-4-5",
-  },
-  codex: {
-    codex: "gpt-5-codex",
-  },
-};
-
-export function normalizeRunModel(runtime: string, model: string | undefined): string | undefined {
-  const m = concreteModel(model);
-  if (!m) return undefined;
-  return MODEL_ALIASES[runtime]?.[m.toLowerCase()] ?? m;
-}
-
-/**
- * Parses `[author:<eco>/<model>@<reasoning>]` and `[checker:<eco>/<model>@<reasoning>]` from the
- * capture's header line only (top-level tags, as `captureTags` reads them), so prose or pasted text
- * below the header never picks a runtime or model. Two different tags for one role are none.
- */
-function parseCaptureRuntimeTags(text: string | null | undefined): {
-  author?: CaptureRuntimeTag;
-  checker?: CaptureRuntimeTag;
-} {
-  const tags = captureTags(text) ?? [];
-  const out: { author?: CaptureRuntimeTag; checker?: CaptureRuntimeTag } = {};
-  for (const role of ["author", "checker"] as const) {
-    const values = [...new Set(tags.filter((t) => t.key === role).map((t) => t.value))];
-    if (values.length !== 1) continue;
-    const match = /^([a-z0-9-]+)\/([^\s\]]+)$/i.exec(values[0]!);
-    if (!match) continue;
-    const raw = match[2]!;
-    const at = raw.lastIndexOf("@");
-    const rawModel = at > 0 ? raw.slice(0, at) : raw;
-    const reasoning = at > 0 ? raw.slice(at + 1).toLowerCase() : undefined;
-    out[role] = {
-      ecosystem: match[1]!.toLowerCase(),
-      model: concreteModel(rawModel),
-      reasoning,
-    };
-  }
-  return out;
-}
-
-function resolveRunModel(
-  runtime: string,
-  capTag?: CaptureRuntimeTag,
-  projEco?: string,
-  projModel?: string,
-): string | undefined {
-  // A matching capture tag may deliberately leave the choice to the runtime.
-  if (capTag && runtimeName(capTag.ecosystem) === runtime) {
-    return normalizeRunModel(runtime, capTag.model);
-  }
-  if (!projEco || runtimeName(projEco) === runtime) {
-    return normalizeRunModel(runtime, projModel);
-  }
-  return undefined;
-}
-
-/** The reasoning efforts a job may carry (spec/api.tsp ReasoningEffort). "default" and "off" are none. */
-const REASONING_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
-
-/**
- * The reasoning effort for a run, picked the way its model is: a capture tag for the runtime that
- * runs it, else the project's pick when the project's agent is that runtime. Undefined leaves the
- * agent CLI on its own default; the daemon passes it only to a CLI with a flag for it.
- */
-function resolveRunEffort(runtime: string, capTag?: CaptureRuntimeTag, projEco?: string, projReasoning?: string): string | undefined {
-  const pick = (r: string | undefined) => {
-    const v = r?.trim().toLowerCase();
-    return v && REASONING_EFFORTS.has(v) ? v : undefined;
-  };
-  if (capTag && runtimeName(capTag.ecosystem) === runtime) return pick(capTag.reasoning);
-  if (!projEco || runtimeName(projEco) === runtime) return pick(projReasoning);
-  return undefined;
-}
 
 function runtimeRef(name: string, model?: string) {
   if (name === "fake") return { kind: "local", provider: "fake", model: "fake" };

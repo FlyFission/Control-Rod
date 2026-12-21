@@ -86,11 +86,6 @@ type grokBridgeConfig struct {
 	// writable folders to commands. Only the card test fence sets it, on the owner's decision of
 	// 2026-12-11 (a project's tests start their own database or server there); never Grok's commands.
 	Loopback bool `json:"loopback,omitempty"`
-	// ProcessList lets commands run /bin/ps, which macOS ships setuid and a sandbox may not start, so
-	// it runs outside the sandbox. Only the card test fence sets it, on the owner's decision (a
-	// project's own tests read process start times and parents with ps). It reads no more than the
-	// sandbox already can: the same process details and environments are open to sysctl inside it.
-	ProcessList bool `json:"process_list,omitempty"`
 	// ReadDirs are hidden folders shown again read-only: the toolchains and package caches a
 	// project's tests need (tests_toolchain.go). Only the card test fence sets them.
 	ReadDirs []string `json:"read_dirs,omitempty"`
@@ -227,9 +222,6 @@ func grokCommandProfile(c *grokBridgeConfig) string {
 		for _, d := range append(slices.Clone(c.WriteDirs), c.termHome()) {
 			b.WriteString("(allow network*\n    (local unix-socket (subpath " + sbplString(d) + "))\n    (remote unix-socket (subpath " + sbplString(d) + ")))\n")
 		}
-	}
-	if c.ProcessList {
-		b.WriteString("(allow process-exec (literal \"/bin/ps\") (with no-sandbox))\n")
 	}
 	sbplRule(&b, "deny", "process-exec", "literal", grokTermDeniedPrograms)
 	// The services behind those programs too, so a copy of one is refused as well: the Keychain,

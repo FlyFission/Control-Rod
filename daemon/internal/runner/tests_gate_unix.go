@@ -69,7 +69,7 @@ func newTestFence(dir string, p *SandboxPolicy, at SandboxPaths) (TestFence, err
 	if home, err = canonicalPath(home); err != nil {
 		return nil, err
 	}
-	cfg := &grokBridgeConfig{Workspace: ws, RunHome: home, Denied: deny, DeniedPrefixes: prefixes, WriteDirs: []string{ws}, Loopback: true, ProcessList: true}
+	cfg := &grokBridgeConfig{Workspace: ws, RunHome: home, Denied: deny, DeniedPrefixes: prefixes, WriteDirs: []string{ws}, Loopback: true}
 	var tools testToolchain
 	if tc, ok := TestCommandFor(ws); ok {
 		home, _ := canonicalPath(at.Home)

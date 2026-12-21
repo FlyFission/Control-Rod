@@ -5,6 +5,9 @@ import { readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSy
 import lockfile from "proper-lockfile";
 import { join } from "node:path";
 
+// The desktop app starts the launcher through this module too, so it gets the same clean start.
+export { stackStartEnv } from "./stack-env.mjs";
+
 export const recordPath = (home) => join(home, "launcher.json");
 
 export function writeRecord(home, record) {

@@ -139,6 +139,10 @@ const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const { alive, claimRecord, clearRecord, findRunning, freeOrphanedSegments, healthy, orphanedSegments, readRecord, segmentUse, stopLauncher } =
   await import("./lib/instance.mjs");
 const { cleanEnv, gitRunner, update, UpdateError } = await import("./lib/update.mjs");
+const { stackStartEnv } = await import("./lib/stack-env.mjs");
+// An external database was named. On macOS its address reaches the control plane in the secrets file
+// (lib/stack-env.mjs), so a launcher started in the background knows of it only by this marker.
+const externalDatabase = () => Boolean(process.env.CONTROLROD_DATABASE_URL) || process.env.CONTROLROD_EXTERNAL_DATABASE === "1";
 // Resolved once against the folder the command was run in, and handed to every child as an
 // absolute path, so a relative CONTROLROD_HOME means the same folder everywhere.
 const home = resolve(process.env.INIT_CWD ?? process.cwd(), process.env.CONTROLROD_HOME ?? join(homedir(), ".controlrod"));
@@ -205,7 +209,7 @@ function embeddedDatabaseProblem() {
 
 /** Prints the database row for `doctor`; false when the bundled database cannot run and no other is set. */
 function databaseOk() {
-  if (process.env.CONTROLROD_DATABASE_URL) {
+  if (externalDatabase()) {
     console.log("ok    database: using CONTROLROD_DATABASE_URL");
     return true;
   }
@@ -240,7 +244,7 @@ function doctor({ agents = false, fix = false } = {}) {
   for (const l of m.lines) console.log(l);
   let ok = m.ok;
   if (!databaseOk()) ok = false;
-  if (platform() === "darwin" && !process.env.CONTROLROD_DATABASE_URL) {
+  if (platform() === "darwin" && !externalDatabase()) {
     const dead = orphanedSegments();
     if (!dead.length) console.log("ok    database memory: no shared memory left behind by stopped databases");
     else if (fix) {
@@ -340,6 +344,17 @@ function projectReadiness() {
   console.log(out);
 }
 
+/**
+ * Builds the run daemon. On macOS it is then signed (ad hoc, as the Go linker already signs it) with
+ * the restrict flag, which makes macOS hide its start-up environment from every other program.
+ */
+function buildDaemon(out) {
+  run("go", ["build", "-o", out, "./cmd/controlrod"], { cwd: join(root, "daemon") });
+  if (platform() !== "darwin") return;
+  const r = spawnSync("codesign", ["--sign", "-", "--force", "--options", "restrict", out], { encoding: "utf8" });
+  if (r.status !== 0) console.error(`warn  the run daemon could not be signed to hide its environment: ${(r.stderr || r.error?.message || "").trim()}`);
+}
+
 function setup() {
   if (process.env.CONTROLROD_PACKAGED === "1") return;
   mkdirSync(bin, { recursive: true });
@@ -353,7 +368,7 @@ function setup() {
   if (force || newer(join(root, "services", "api", "src"), join(root, "services", "api", "dist", "server.js"))) {
     run("pnpm", ["--filter", "@control-rod/api", "build"]);
   }
-  run("go", ["build", "-o", join(bin, "controlrod"), "./cmd/controlrod"], { cwd: join(root, "daemon") });
+  buildDaemon(join(bin, "controlrod"));
   // A `controlrod` command that points here is rewritten if this version writes it differently.
   try {
     refresh(root);
@@ -387,7 +402,7 @@ async function alreadyRunning({ open = false } = {}) {
  * says what it freed. The owner chose this over a separate `doctor --fix` step (2026-11-24).
  */
 function freeDeadDatabaseMemory() {
-  if (platform() !== "darwin" || process.env.CONTROLROD_DATABASE_URL) return;
+  if (platform() !== "darwin" || externalDatabase()) return;
   const use = segmentUse();
   if (!use || use.used < use.limit - 2) return;
   const dead = orphanedSegments();
@@ -408,7 +423,7 @@ function freeDeadDatabaseMemory() {
  * did, and returns whether it stopped one.
  */
 async function stopLeftoverDatabaseHere(when) {
-  if (process.env.CONTROLROD_DATABASE_URL) return false;
+  if (externalDatabase()) return false;
   const pid = await stopLeftoverDatabase(join(home, "pg"));
   if (!pid) return false;
   const what = `the database (process ${pid})`;
@@ -457,7 +472,7 @@ async function start() {
   if (!databaseOk()) process.exit(1);
   await stopLeftoverDatabaseHere("start");
   freeDeadDatabaseMemory();
-  const env = { ...process.env, CONTROLROD_HOME: home };
+  const env = { ...stackStartEnv(home), CONTROLROD_HOME: home };
   // In GitHub Codespaces the browser reaches the app at a forwarded https address, not localhost, and a
   // passkey is bound to the address it was made on. Use that address unless the caller chose one.
   const csName = process.env.CODESPACE_NAME;
@@ -722,7 +737,7 @@ async function startBackground({ open = false } = {}) {
     cwd: root,
     detached: true,
     stdio: ["ignore", fd, fd],
-    env: { ...process.env, CONTROLROD_LAUNCH_MODE: "background" },
+    env: { ...stackStartEnv(home), CONTROLROD_LAUNCH_MODE: "background" },
   });
   closeSync(fd);
   child.unref();
@@ -1146,7 +1161,7 @@ function daemonCommand(args) {
   }
   if (!existsSync(built)) {
     mkdirSync(bin, { recursive: true });
-    run("go", ["build", "-o", built, "./cmd/controlrod"], { cwd: join(root, "daemon") });
+    buildDaemon(built);
   }
   // The governance commands read Control Rod's own ontology from any folder.
   const ontology = join(root, "governance", "ontology.json");

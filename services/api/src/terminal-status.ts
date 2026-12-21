@@ -355,7 +355,7 @@ export async function agentRunsUnder(pid: number, runtime: string): Promise<bool
   return listing === null ? true : agentInListing(listing, pid, runtime);
 }
 
-/** The processes below `root` as `pid ppid args` lines, read with `pgrep -lf -P`, or null. */
+/** The processes below `root` as `pid ppid args` lines, read with pgrep, or null when unknown. */
 export async function pgrepListing(root: number, limit = 512): Promise<string | null> {
   const lines: string[] = [];
   const queue = [root];
@@ -382,7 +382,8 @@ export async function pgrepListing(root: number, limit = 512): Promise<string | 
       lines.push(`${child} ${parent} ${m[2]}`);
     }
   }
-  return lines.join("\n");
+  // Stopped at the limit with parents left unread: the listing is not whole, so it is unknown.
+  return queue.length ? null : lines.join("\n");
 }
 
 export function agentInListing(listing: string, pid: number, runtime: string): boolean {

@@ -160,6 +160,7 @@ describe("terminal status bar", () => {
       expect(agentInListing(listing, process.pid, "sleep")).toBe(true);
       expect(agentInListing(listing, process.pid, "claude")).toBe(false);
       expect(await pgrepListing(5000001)).toBe("");
+      expect(await pgrepListing(process.pid, 1), "a listing cut short is unknown").toBeNull();
     } finally {
       spawn("pkill", ["-P", String(shell.pid)]);
       shell.kill("SIGKILL");

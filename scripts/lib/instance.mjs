@@ -79,10 +79,33 @@ export function startedOf(pid) {
 }
 
 /** The start time as ps prints it, which records written before Control Rod read /proc hold. */
-function lstartOf(pid) {
-  const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
+function lstartOf(pid, run = spawnSync) {
+  const r = run("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
   if (missing(r)) return procStarted(pid);
+  // A sandbox refuses to start setuid ps (see commandOf). No other macOS command prints a start
+  // time, so read the kernel's process record directly. Its value never equals ps's, so a record
+  // written outside the sandbox only reads as not confirmed here, and is never signalled.
+  if (r.error && r.error.code !== "ENOENT" && process.platform === "darwin") return kinfoStarted(pid, run);
   return r.status === 0 ? r.stdout.trim() || null : null;
+}
+
+// sysctl(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid) fills a kinfo_proc; its first field is the start
+// time as a timeval. A process that is gone fills nothing.
+const KINFO_STARTED = [
+  "import ctypes, struct, sys",
+  "pid = int(sys.argv[1])",
+  "mib = (ctypes.c_int * 4)(1, 14, 1, pid)",
+  "buf = ctypes.create_string_buffer(1024)",
+  "size = ctypes.c_size_t(1024)",
+  "ok = ctypes.CDLL(None).sysctl(mib, 4, buf, ctypes.byref(size), None, 0) == 0 and size.value >= 16",
+  "print('%d.%06d' % struct.unpack_from('<qi', buf.raw, 0) if ok else '')",
+].join("\n");
+
+/** The start time from the kernel's process record on macOS, as "kinfo <sec>.<usec>", or null. */
+export function kinfoStarted(pid, run = spawnSync) {
+  const r = run("python3", ["-I", "-c", KINFO_STARTED, String(pid)], { encoding: "utf8", timeout: 5000 });
+  const t = r.status === 0 ? r.stdout.trim() : "";
+  return /^\d+\.\d{6}$/.test(t) && !t.startsWith("0.") ? `kinfo ${t}` : null;
 }
 
 /** The arguments in /proc/<pid>/cmdline, joined with spaces as ps prints them. */
@@ -263,11 +286,22 @@ function listenerOf(port) {
   return Number.isInteger(pid) && pid > 1 ? pid : null;
 }
 
-function parentOf(pid) {
-  const r = spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" });
+export function parentOf(pid, run = spawnSync) {
+  const r = run("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" });
   if (missing(r)) return procParent(pid);
+  // Refused setuid ps (see commandOf): lsof is not setuid and prints the parent as its R field.
+  if (r.error && r.error.code !== "ENOENT") return lsofParent(pid, run);
   const ppid = Number(r.stdout?.trim());
   return r.status === 0 && Number.isInteger(ppid) && ppid > 1 ? ppid : null;
+}
+
+/** The parent pid from `lsof -FR`, or null. */
+export function lsofParent(pid, run = spawnSync) {
+  const r = run("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-FR"], { encoding: "utf8" });
+  if (r.error || r.status !== 0) return null;
+  const line = r.stdout.split("\n").find((l) => /^R\d+$/.test(l));
+  const ppid = line ? Number(line.slice(1)) : NaN;
+  return Number.isInteger(ppid) && ppid > 1 ? ppid : null;
 }
 
 export async function healthy(port, timeoutMs = 1500) {

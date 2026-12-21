@@ -344,13 +344,45 @@ export async function checkedRunActions(folder: string, gitDir: string | null, e
  * listing failed) reads as running: the bar only ever loses a name it cannot confirm is gone.
  */
 export async function agentRunsUnder(pid: number, runtime: string): Promise<boolean> {
-  let listing: string;
+  let listing: string | null;
   try {
     listing = (await run("ps", ["-A", "-o", "pid=,ppid=,args="], { timeout: 2000, maxBuffer: 8 * 1024 * 1024 })).stdout;
-  } catch {
-    return true;
+  } catch (e) {
+    // macOS ships ps setuid, and a sandbox refuses to start it. pgrep is not setuid: walk down
+    // from the helper with it instead. Any other failure stays unknown.
+    listing = (e as NodeJS.ErrnoException).code === "EPERM" ? await pgrepListing(pid) : null;
   }
-  return agentInListing(listing, pid, runtime);
+  return listing === null ? true : agentInListing(listing, pid, runtime);
+}
+
+/** The processes below `root` as `pid ppid args` lines, read with `pgrep -lf -P`, or null. */
+export async function pgrepListing(root: number, limit = 512): Promise<string | null> {
+  const lines: string[] = [];
+  const queue = [root];
+  const seen = new Set(queue);
+  while (queue.length && lines.length < limit) {
+    const parent = queue.shift()!;
+    let out: string;
+    try {
+      // Each pgrep prints whole command lines with its own flag: -lf on macOS, -a on Linux.
+      const whole = process.platform === "darwin" ? ["-lf"] : ["-a"];
+      out = (await run("pgrep", [...whole, "-P", String(parent)], { timeout: 2000 })).stdout;
+    } catch (e) {
+      // pgrep exits 1 when nothing matches.
+      if ((e as { code?: unknown }).code === 1) continue;
+      return null;
+    }
+    for (const line of out.split("\n")) {
+      const m = /^(\d+)\s+(.*)$/.exec(line);
+      if (!m) continue;
+      const child = Number(m[1]);
+      if (seen.has(child)) continue;
+      seen.add(child);
+      queue.push(child);
+      lines.push(`${child} ${parent} ${m[2]}`);
+    }
+  }
+  return lines.join("\n");
 }
 
 export function agentInListing(listing: string, pid: number, runtime: string): boolean {

@@ -6,6 +6,7 @@
 - R-04: double answer when a person answers as the sweep runs. Both go through `answerQuestionTx` under the package row lock; the second finds no open question and is refused (409 for the person, skipped by the sweep). Tested.
 - R-05: SCRAM. The answer path enters the SCRAM gate and refuses a held package; the sweep skips it.
 - R-07: a sweep that never reaches an answerable question, or holds locks for nothing. The first pass reads only questions asked at the card's current revision by its latest run there, driven from cards in work through the `events_subject_type` index; a question the rule refused is not tried again (no package lock) until the card's policy id or version changes; overlapping passes share one. Tested with 30 unanswerable questions ahead of one answerable one, and with the package row held during a sweep.
+- R-08: a restart or a wake from sleep answers a pile of old questions at once (Dec 16 on the owner's Mac: 17 answered on one restart, each starting an author run that hit a usage limit). The wait counts only time this process watched for answers (`QuestionWatch`: nothing before it started, nothing across a timer tick more than a minute late); a question with more than five minutes unwatched stays for the person; one pass answers at most three questions. Tested.
 - R-06: a stale question. The rule re-reads the open question for the package's latest run at its current revision inside the transaction.
 
 ## Selected mode

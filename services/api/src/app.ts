@@ -69,7 +69,7 @@ import { usageView } from "./budgets.js";
 import { recordSubscriptionReport, subscriptionView } from "./subscriptions.js";
 import { RUNNABLE, withFake } from "./runtimes.js";
 import { sweepNeeded } from "./sweep-check.js";
-import { DEFAULT_QUESTION_TIMEOUT_SECONDS, answerOverdueQuestions } from "./question-timeout.js";
+import { DEFAULT_QUESTION_TIMEOUT_SECONDS, QuestionWatch, answerOverdueQuestions } from "./question-timeout.js";
 import { PRACTICE_RUNTIMES, practiceCardText, startPracticeProject, activePracticeProject, defaultPracticeDir } from "./practice.js";
 import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
@@ -458,13 +458,18 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const questionTimeout = opts.questionTimeoutSeconds ?? DEFAULT_QUESTION_TIMEOUT_SECONDS;
   // Passes that overlap (a slow pass still running when the timer fires again) share one pass.
   let sharedAnswer: Promise<unknown> | null = null;
-  const answerOverdue = () => (sharedAnswer ??= answerOverdueQuestions(db, cfg, questionTimeout)
+  const sweepEvery = opts.sweepSeconds ?? 15;
+  // The wait counts only time this process was up and awake to see an answer come in, so a restart
+  // or a wake from sleep never answers a pile of old questions at once (question-timeout.ts).
+  const watch = new QuestionWatch(Date.now(), sweepEvery * 1000);
+  const refusedQuestions = new Map<string, string>();
+  const answerOverdue = () => (sharedAnswer ??= answerOverdueQuestions(db, cfg, questionTimeout, Date.now(), refusedQuestions, watch)
     .catch((e) => (opts.onError ?? ((err) => console.error("[control-rod] question sweep failed:", err)))(e))
     .finally(() => (sharedAnswer = null)));
-  const sweepEvery = opts.sweepSeconds ?? 15;
   cfg.supervision = { startedAt: Date.now(), sweepSeconds: sweepEvery };
   if (sweepEvery > 0) {
     const timer = setInterval(() => {
+      watch.tick();
       void sweep();
       void answerOverdue();
     }, sweepEvery * 1000);

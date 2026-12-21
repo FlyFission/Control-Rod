@@ -18,6 +18,10 @@ The autonomy harness (`tools/autonomy-harness`, scenario `agent-asks-question`) 
 5. The package view gains `policy_answer` (spec/api.tsp `PolicyAnswer`, regenerated). The board drawer says "Took the agent's suggestion: X. You can change it." and, where Send back is open to the person, each other option opens Send back with that answer as the note.
 6. The wait: `CONTROLROD_QUESTION_TIMEOUT_SECONDS` (default 600, 0 off) read by `server.ts`; `AppOptions.questionTimeoutSeconds`. Ten minutes: a person at the board sees and answers in seconds from the Inbox; a person away for longer gets a finished card instead of a parked one. No per-project setting: projects carry no such setting today and adding one is a contract change for a knob nobody has asked for; it is a follow-up if wanted.
 
+## Amendment: restarts and sleep (2026-12-21)
+
+On 2026-12-16 a restart on the owner's Mac answered 17 open questions at once, because the wait was measured from when each question was asked, including the days Control Rod was closed. Now the wait counts only time Control Rod watched for answers (`QuestionWatch` in `question-timeout.ts`, ticked by the `app.ts` timer): time before this start and time asleep do not count, a question with more than five minutes unwatched (`MAX_UNWATCHED_SECONDS`) is left for the person, and one pass answers at most three (`ANSWERS_PER_PASS`). An update's restart of a minute or two still lets a question be answered, a little later. Authoring agent's choice, open to the owner.
+
 ## Owner decisions (fixed inputs)
 
 | # | Decision | Owner's words | Given | Reading | Out of scope |

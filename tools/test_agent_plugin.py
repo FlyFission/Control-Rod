@@ -1,17 +1,19 @@
 """Keep the agent plugin (plugins/controlrod/) honest about the command it drives.
 
-The plugin is two skill files and a manifest per agent host. Nothing runs them in CI, so
-the ways they can go stale are checked here:
+The plugin ships two skill files, a manifest per agent host (Claude Code, Codex), and a
+Cursor rule file. Nothing runs them in CI, so the ways they can go stale are checked here:
 
 1. The Claude Code and Codex manifests agree, and both marketplace files point at the
    plugin folder.
 2. Each skill folder has a SKILL.md whose frontmatter name matches the folder.
-3. Every `--flag` a skill passes to `controlrod check` is a flag the command defines, and
-   every `controlrod <subcommand>` a skill names is one the command has. Both lists are read
-   from daemon/cmd/controlrod/main.go, so a renamed flag fails this test instead of
+3. Every `--flag` a skill or Cursor rule passes to `controlrod check` is a flag the command
+   defines, and every `controlrod <subcommand>` it names is one the command has. Both lists
+   are read from daemon/cmd/controlrod/main.go, so a renamed flag fails this test instead of
    failing in someone's agent session.
-4. Every JSON field the check skill tells the agent to read from the result is a `json` tag
-   on the CheckResult struct in daemon/internal/runner/check.go.
+4. Every JSON field the check skill or Cursor rule tells the agent to read from the result is
+   a `json` tag on the CheckResult struct in daemon/internal/runner/check.go.
+5. The Cursor rule file has valid YAML frontmatter (`description`, `globs`, `alwaysApply: false`),
+   valid commands/flags, and no hardcoded secrets or external URLs.
 
 Pattern note: docs/patterns/portal-ai-plugins.md, rows 11 and 12.
 """
@@ -23,6 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins" / "controlrod"
+CURSOR_RULE = PLUGIN / ".cursor" / "rules" / "controlrod-check.mdc"
 MAIN_GO = ROOT / "daemon" / "cmd" / "controlrod" / "main.go"
 CHECK_GO = ROOT / "daemon" / "internal" / "runner" / "check.go"
 
@@ -42,6 +45,19 @@ SUBCOMMAND_DEF = re.compile(r'^\tcase "([a-z][a-z-]*)":', re.MULTILINE)
 FLAG_USE = re.compile(r"(?<![\w-])--([a-z][a-z-]*)")
 SUBCOMMAND_USE = re.compile(r"`?controlrod ([a-z][a-z-]*)")
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
+EXTERNAL_URL = re.compile(r"https?://", re.IGNORECASE)
+SECRET_PATTERN = re.compile(
+    r"(?:"
+    r"sk-[A-Za-z0-9_-]{16,}"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}"
+    r"|AKIA[0-9A-Z]{16}"
+    r"|xox[baprs]-[A-Za-z0-9-]{10,}"
+    r"|AIza[0-9A-Za-z_-]{20,}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|Bearer\s+[A-Za-z0-9._-]{16,}"
+    r")"
+)
 
 # Flags a skill mentions that belong to another command, each with the reason it is there.
 OTHER_COMMAND_FLAGS = {
@@ -170,6 +186,54 @@ class Skills(unittest.TestCase):
             "git status --short",
         )
         self.assertEqual(sorted(commands), sorted(allowed))
+
+
+class CursorRules(unittest.TestCase):
+    def _read_rule(self) -> str:
+        self.assertTrue(CURSOR_RULE.is_file(), f"missing Cursor rule: {CURSOR_RULE}")
+        return CURSOR_RULE.read_text(encoding="utf-8")
+
+    def test_cursor_rule_frontmatter(self):
+        text = self._read_rule()
+        match = FRONTMATTER.match(text)
+        self.assertIsNotNone(match, "Cursor rule must start with YAML frontmatter")
+        fields = {}
+        for line in match.group(1).splitlines():
+            key, sep, value = line.partition(":")
+            self.assertEqual(sep, ":", f"malformed frontmatter line: {line!r}")
+            fields[key.strip()] = value.strip()
+        self.assertIn("description", fields)
+        self.assertGreater(len(fields["description"]), 40)
+        self.assertIn("globs", fields)
+        self.assertEqual(fields.get("alwaysApply"), "false")
+
+    def test_cursor_rule_names_only_valid_commands_and_flags(self):
+        text = self._read_rule()
+        known_subs = subcommands() | LAUNCHER_SUBCOMMANDS
+        referenced_subs = set(SUBCOMMAND_USE.findall(text))
+        self.assertLessEqual({"check", "runtimes", "version"}, referenced_subs)
+        for sub in referenced_subs:
+            self.assertIn(sub, known_subs, f"Cursor rule: `controlrod {sub}` is not a command")
+
+        known_flags = check_flags()
+        for flag in set(FLAG_USE.findall(text)):
+            if flag in OTHER_COMMAND_FLAGS:
+                continue
+            self.assertIn(flag, known_flags, f"Cursor rule: --{flag} is not a `controlrod check` flag")
+
+    def test_cursor_rule_reports_valid_result_fields(self):
+        text = self._read_rule()
+        known = result_json_fields()
+        for field in RESULT_FIELDS:
+            self.assertIn(f"`{field}`", text, f"Cursor rule does not name `{field}`")
+            self.assertIn(field, known, f"`{field}` is not a CheckResult json field")
+        self.assertIn("no `outcome`", text)
+        self.assertIn("retry", text)
+
+    def test_cursor_rule_has_no_hardcoded_secrets_or_external_urls(self):
+        text = self._read_rule()
+        self.assertIsNone(EXTERNAL_URL.search(text), "Cursor rule must not contain external URLs")
+        self.assertIsNone(SECRET_PATTERN.search(text), "Cursor rule must not contain hardcoded secrets")
 
 
 if __name__ == "__main__":

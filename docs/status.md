@@ -29,6 +29,27 @@ This page is a map, not a ledger. The evidence for each item is in its change re
 - In the places checked, the web app made no third-party request. Inter and JetBrains Mono ship with the app (`apps/web/public/fonts/`, licences in `OFL-Inter.txt` and `OFL-JetBrainsMono.txt` beside them and in `THIRD_PARTY_NOTICES.md`). Map tiles load only when `CONTROLROD_MAP_TILE_URL` names a source; unset, the GeoJSON preview draws its shapes without tiles. Two checks back this up. First, `pnpm --filter @control-rod/web run check:dist` builds the web app and runs `tools/check_offline_assets.py --dist` on it, and runs in the CI `typescript` job: a text scan of the built `.js`, `.mjs`, `.css` and `.html` files for hard-coded `http`, `https`, `ws` and `wss` URLs against an allowlist. It cannot see a URL that code builds at run time, and it does not scan images, fonts or source maps. (The source-mode check of the HTML and CSS files does run in the CI `gates` job.) Second, `apps/web/e2e/no-third-party.spec.ts` runs in Chromium, by hand and not in CI, with outside requests, websockets, beacons and link hints recorded and failed. Its last saved run had 23 tests, all passing: 14 places, the case view, the themes page, one GeoJSON preview and 6 self-tests that inject an outside request to prove the recorder catches it. It uses a mocked API, so it does not cover what real data might link to, and it covers the map only with the tile setting unset. `/themes.html` (a design-preview page that crashes on mount for an unrelated reason) is loaded and its requests are recorded, but nothing on the page is checked. This is not a guarantee about every page with real data, and the API and daemon still make the outside calls listed in the README.
 - Phase 6 remaining work: the protected red-team suite (6.4), attestation probes (6.5) and the protected kernel changes (6.6 to 6.8). The red-team items and kernel changes need an owner signature.
 
+## Scope focus and frozen areas
+
+To keep engineering effort concentrated on core verification, confinement, and maintainability, current work is split into focus areas and frozen (maintenance-only) areas.
+
+### Focus areas
+
+- **Standalone check, GitHub Action, and editor plugins:** `controlrod check`, the GitHub Action, and editor integrations so teams can run independent checks without adopting the full web stack first.
+- **Two-vendor hermetic autonomy harness and OS confinement:** running independent author and checker sessions under OS-level confinement without unsandboxed fallback.
+- **Reproducible `bench/cross-check` empirical reporting:** repeatable benchmark runs with recorded inputs, outputs, and digests.
+- **Local-model runtime and Cedar policy enforcement:** a generic OpenAI-compatible local runtime paired with real Cedar policy evaluation in `policies/`.
+- **Core API and daemon modularization:** splitting orchestration, repository custody, and run-lifecycle code in `services/api/` and `daemon/` along explicit boundaries ([module-boundaries.md](module-boundaries.md)).
+
+### Frozen (maintenance-only) areas
+
+These areas take bug fixes only; new features are not being added:
+
+- **Archived office themes:** the 15 archived office themes under `apps/web/src/features/office`.
+- **Procedural 3D plant and theme art generators:** `tools/plant3d`, `tools/theme_art_*.py`, and `tools/build_office_worlds.py`.
+- **Long-tail bespoke CLI adapters:** custom CLI adapters beyond tier-1 runtimes plus a generic OpenAI-compatible local runtime.
+- **Full Web-to-TUI feature mirroring:** the TUI stays focused on fast task entry, status, shell, and hardware-key signing rather than mirroring every web view.
+
 ## Known failures and rough edges
 
 These are failures recorded in merged or open pull requests, not guesses.

@@ -62,7 +62,7 @@ export function LocalInferenceModule({ report, now }: LocalInferenceModuleProps)
   if (nodes.length === 0) {
     return (
       <div className="cr-local-empty">
-        <p className="cr-local-empty-title">No on-site generator detected</p>
+        <p className="cr-local-empty-title">No local model server found</p>
         <p className="muted small">
           Start oMLX on localhost to monitor decode throughput (tok/s), KV prefix cache hits, and offload headroom here.
         </p>

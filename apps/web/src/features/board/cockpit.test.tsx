@@ -75,13 +75,14 @@ describe("the drawer, calm", () => {
     expect(await within(drawer).findByRole("heading", { level: 2, name: "Cockpit" })).toBeTruthy();
     expect(await within(drawer).findByText("Ready for your sign-off.")).toBeTruthy();
     expect(await within(drawer).findByRole("button", { name: "Accept" })).toBeTruthy();
-    // Nothing else is on the first screen: no custody, switches, digest, run log or output preview.
+    // It is ready to accept, so the change itself is open beside Accept. Nothing else is on the first
+    // screen: no custody, switches, record digest or run log.
     expect(within(drawer).queryByRole("group", { name: "Custody chain" })).toBeNull();
     expect(within(drawer).queryByRole("combobox", { name: "Workflow" })).toBeNull();
-    expect(within(drawer).queryByText(/sha256:/)).toBeNull();
-    expect(within(drawer).queryByRole("button", { name: /patches\/x\.diff/ })).toBeNull();
+    expect(within(drawer).queryByText(/^Digest/)).toBeNull();
+    expect(await within(drawer).findByRole("button", { name: /patches\/x\.diff/ })).toBeTruthy();
     const details = within(drawer).getByRole("region", { name: "Details" });
-    for (const name of [/What was asked/, /Check result/, /Outputs/, /Agent runs/, /Who and how/, /Signing record/]) {
+    for (const name of [/What was asked/, /Check result/, /Agent runs/, /Who and how/, /Signing record/]) {
       expect(within(details).getByRole("button", { name }).getAttribute("aria-expanded")).toBe("false");
     }    // The same words as the board: the column it sits in, versions from 1, agents by name, no "2 of 1 file".
     // (The stage row repeats the word, so the header line is checked on its own.)
@@ -111,8 +112,8 @@ describe("the drawer, calm", () => {
   it("previews a diff output at once under Outputs, as a unified diff, and lets another output be chosen", async () => {
     serve();
     await renderPage(<BoardReviewDrawer packageId="WP-1" mode="software" onClose={() => {}} />);
-    await userEvent.setup().click(await screen.findByRole("button", { name: /^.?\s*Outputs/ }));
-    const outputs = screen.getByRole("list", { name: "Produced outputs" }).parentElement!;
+    // Ready to accept, so the change is open without a click.
+    const outputs = (await screen.findByRole("list", { name: "Produced outputs" })).parentElement!;
     // The diff is chosen first although the markdown is listed first.
     const diffBtn = await within(outputs).findByRole("button", { name: /patches\/x\.diff/ });
     expect(diffBtn.getAttribute("aria-pressed")).toBe("true");
@@ -129,7 +130,6 @@ describe("the drawer, calm", () => {
     let closed = 0;
     await renderPage(<BoardReviewDrawer packageId="WP-1" mode="software" onClose={() => (closed += 1)} />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: /^.?\s*Outputs/ }));
     await waitFor(() => expect(screen.getByTestId("diff-view")).toBeTruthy());
     await user.click(screen.getByRole("button", { name: "Expand" }));
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("x.diff");

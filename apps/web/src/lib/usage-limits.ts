@@ -338,11 +338,11 @@ export function councilReadiness(
   let summary: string;
   if (reporting.length === 0) {
     summary = localOnline
-      ? "No reading yet from providers; on-site generator online"
+      ? "No reading yet from providers; local models online"
       : "No reading yet";
   } else if (readyFamilies.length === 0) {
     summary = localOnline
-      ? "All cloud reserves depleted — on-site generator online"
+      ? "Every cloud agent is out of usage. Local models are online"
       : "No independent cloud family has reserve left";
   } else if (readyFamilies.length === 1) {
     summary = localOnline

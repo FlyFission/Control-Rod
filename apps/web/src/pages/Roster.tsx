@@ -36,7 +36,7 @@ export function RosterDetails({ passkeys = browserPasskeys }: { passkeys?: Passk
           </div>
         )}
         {known && runtimes.length === 0 && (
-          <p className="muted">No daemon has reported yet. Start Control Rod with pnpm cr start and the daemon checks each runtime it finds.</p>
+          <p className="muted">No daemon has reported yet. Start Control Rod with controlrod start and the daemon checks each runtime it finds.</p>
         )}
         {runtimes.length > 0 && (
           <div className="table-wrap">

@@ -88,10 +88,12 @@ const HIDDEN_KEY = "cr.firstRunGuide.hidden";
 /** Whether this person hid the guide on this browser, and the way to hide it. */
 export function useGuideHidden(user: string): [boolean, () => void] {
   const key = `${HIDDEN_KEY}:${user}`;
-  const [hidden, setHidden] = useState(() => readString(key) === "1");
-  return [hidden, () => {
+  // Read for the person each time: the session often arrives after the board first draws, and a choice
+  // read only then would be read for nobody and the guide would come back on every reload.
+  const [hiddenKey, setHiddenKey] = useState<string>();
+  return [hiddenKey === key || readString(key) === "1", () => {
     writeString(key, "1");
-    setHidden(true);
+    setHiddenKey(key);
   }];
 }
 

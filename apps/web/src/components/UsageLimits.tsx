@@ -254,13 +254,13 @@ function ProviderGroup({
       {showPaceControls && (
         <div className="cr-pace-actions">
           {burningAhead && !isPaused && (
-            <span className="cr-burn-flag small">Burn rate ahead of refueling schedule</span>
+            <span className="cr-burn-flag small">Using it faster than it resets</span>
           )}
           {isPaused && (
             <span className="cr-burn-flag small">
               New runs paused
               {pauseInfo?.resets_at && Number.isFinite(Date.parse(pauseInfo.resets_at))
-                ? ` until refueling (${shortDuration(Math.max(0, Date.parse(pauseInfo.resets_at) - now))})`
+                ? ` until it resets (${shortDuration(Math.max(0, Date.parse(pauseInfo.resets_at) - now))})`
                 : ""}
             </span>
           )}
@@ -478,8 +478,8 @@ export function UsageLimits() {
         <div className="cr-depleted-banner" role="alert">
           <p className="cr-depleted-title mono">ALL RESERVES DEPLETED</p>
           <p className="small">
-            Every reporting cloud provider is at 0% fuel reserve or rejecting runs. New cloud work is held until refueling, or{" "}
-            <Link to="/agents">shift a seat</Link> to an on-site generator.
+            Every reporting cloud provider is out of usage or refusing runs. New cloud work waits for a reset, or{" "}
+            <Link to="/agents">shift a seat</Link> to a local model.
           </p>
         </div>
       )}
@@ -505,7 +505,7 @@ export function UsageLimits() {
       </div>
       {hasReadings && (
         <p className="muted small cr-key">
-          Fuel reserve bar: reserve left. Pace line: share of the window still to come before refueling.
+          Bar: usage left. Pace line: share of the window still to come before it resets.
         </p>
       )}
       <EngineLine engine={q.data.engine} silent={silent} />

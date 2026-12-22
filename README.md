@@ -115,7 +115,7 @@ Recording happens on its own, with no extra steps while you code.
 
 Each project says where it stops for you: **Everything**, **Balanced** (you approve each accept), or **Light** (routine work goes through on its own). Approve with a press, or turn on signing with a passkey (Touch ID, Windows Hello) or a hardware security key from the terminal (`controlrod sign`). **SCRAM** stops every run with one press.
 
-![The Inbox with sample data, open on a fix waiting for sign-off, showing the digest it binds to and the decision buttons.](docs/assets/readme/app/inbox.png)
+![The Inbox with sample data: one fix is ready to accept, with an Open and decide button, above a short list of what changed since you last looked.](docs/assets/readme/app/inbox.png)
 
 *The Inbox, shown with sample data.*
 
@@ -127,7 +127,7 @@ Give the machine an HTTPS address (`controlrod team https://…`), invite people
 
 The **Control Room** shows each agent's 5-hour and 7-day usage windows, read from the agents' own logs, so a limit never surprises you. The **Plant** draws your agents at work across a nuclear facility: calm when healthy, amber where something waits on you.
 
-![The Control Room with sample data: Claude Code and Codex 5-hour and 7-day reserve meters with pace markers above the work metrics module.](docs/assets/readme/app/control-room.png)
+![The Control Room with sample data: what is happening right now and what waits on you, above the 5-hour and 7-day usage left for Claude Code and Codex.](docs/assets/readme/app/control-room.png)
 
 *The Control Room, shown with sample data.*
 

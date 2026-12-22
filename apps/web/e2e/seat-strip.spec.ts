@@ -1,6 +1,6 @@
 /**
  * The Control room says what is true of the room: one tile per seat (one agent CLI), a count in the
- * top-bar chip, and plain words in the FUEL tile and the Usage limits headline. Mocked API, no daemon.
+ * top-bar chip, and plain words in the USAGE tile and the Usage limits headline. Mocked API, no daemon.
  * Pictures go to SEAT_SHOTS_DIR (default: test-results/seat-strip-shots, which works on any machine).
  *   THEME_TEST_RELEASE=true pnpm exec playwright test e2e/seat-strip.spec.ts --project=chromium
  */
@@ -123,12 +123,12 @@ test.describe("seat strip", () => {
     await expect(page.getByRole("button", { name: /^Acknowledge/ })).toHaveCount(0);
     await page.screenshot({ path: `${OUT}/3-topbar-chip.png`, clip: { x: 0, y: 0, width: 1440, height: 64 } });
 
-    // 4. The Usage limits headline and the FUEL tile say the same thing in words.
+    // 4. The Usage limits headline and the USAGE tile say the same thing in words.
     const head = page.locator(".cr-summary");
     await expect(head).toHaveText(
       "2 of 6 seats out: Codex (7-day window, resets in 1d 10h), opencode Go (monthly, resets in 11d 7h). 3 available. Claude Code has no reading yet.",
     );
-    await expect(page.locator('.cr-alarm-tile[title^="FUEL"]')).toContainText("2 out · 3 available");
+    await expect(page.locator('.cr-alarm-tile[title^="USAGE"]')).toContainText("2 out · 3 available");
     const vital = page.locator(".cr-vital", { hasText: "Seats" });
     await expect(vital).toContainText("3 of 6 available");
     await expect(vital).toContainText("Next back: Codex in 1d 10h");

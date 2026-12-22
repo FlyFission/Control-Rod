@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { act } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
@@ -87,6 +87,20 @@ describe("CardActions", () => {
     expect(await screen.findByRole("status")).toHaveProperty("textContent", "Accept recorded.");
     expect(signed).toHaveLength(1);
     expect(sent).toMatchObject({ kind: "accept", package_revision: 2 });
+  });
+
+  it("opens the change instead of signing when the board gives it somewhere to review", async () => {
+    let asked = false;
+    server.use(http.post("*/packages/WP-7/decisions/options", () => { asked = true; return HttpResponse.json({}, { status: 500 }); }));
+    const onReview = vi.fn();
+    await renderPage(<CardActions card={card()} passkeys={passkeys([])} onReview={onReview} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Review and accept" }));
+    // The Move to menu is no way round it.
+    await user.click(screen.getByRole("button", { name: /Move to/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Accept" }));
+    expect(onReview).toHaveBeenCalledTimes(2);
+    expect(asked).toBe(false);
   });
 
   it("shows the server's refusal in the card and sends nothing more", async () => {

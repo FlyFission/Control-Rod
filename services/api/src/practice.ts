@@ -101,7 +101,7 @@ export function practiceOffer(offer: readonly string[], practice: boolean, role:
 
 /** The hold reason for a practice run when the daemon offers no practice runtime. */
 export const PRACTICE_RUNTIME_HOLD =
-  "Waiting for the practice agents. They come with Control Rod's run daemon: start it with `pnpm cr start`, and check that CONTROLROD_PRACTICE is not set to 0.";
+  "Waiting for the practice agents. They come with Control Rod's run daemon: start it with `controlrod start`, and check that CONTROLROD_PRACTICE is not set to 0.";
 
 /** Refuses an agent pick that names a practice runtime: those belong to the practice project only. */
 export function refusePracticePick(values: unknown[]): void {

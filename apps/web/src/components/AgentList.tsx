@@ -175,7 +175,7 @@ function FixCommand({ command, install, label: given }: { command: string; insta
   const label = given ?? (install ? "To install, run" : "To sign in, run");
   // The daemon looks for agents when it starts and checks the ones it found every few minutes, so a
   // sign-in shows up on its own while a new install needs a restart (as the Board's notice says).
-  const after = install ? " in a terminal, then restart Control Rod with pnpm cr start so it finds the new agent." : " in a terminal. Control Rod checks again within a few minutes.";
+  const after = install ? " in a terminal, then restart Control Rod with controlrod restart so it finds the new agent." : " in a terminal. Control Rod checks again within a few minutes.";
   const [result, setResult] = useState<"" | "copied" | "failed">("");
   const copy = () => {
     const done = navigator.clipboard?.writeText(command);

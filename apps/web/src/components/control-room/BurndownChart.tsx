@@ -126,7 +126,7 @@ export function BurndownChart({
         focusable="false"
       >
         <title id={titleId}>
-          {`${providerName} ${windowLabel} fuel reserve burndown curve, currently ${chart.r.left}% left${
+          {`${providerName} ${windowLabel} usage burndown curve, currently ${chart.r.left}% left${
             chart.exhaustInMs !== null ? `, projected exhaustion in ${shortDuration(chart.exhaustInMs)}` : ""
           }`}
         </title>
@@ -193,7 +193,7 @@ export function BurndownChart({
         </text>
         {chart.hasWindowBounds && (
           <text x={W - PAD_R} y={H - 6} textAnchor="end" className="cr-bd-axis">
-            REFUEL
+            RESET
           </text>
         )}
       </svg>

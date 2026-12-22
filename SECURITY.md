@@ -37,4 +37,4 @@ The maintainer may change these targets; this file shows the current ones.
 
 ## Supported versions
 
-Control Rod is pre-alpha. Until the first release, only the default branch is supported.
+Control Rod is pre-alpha. Fixes go to the default branch and the next release. Only the newest release and the default branch are supported.

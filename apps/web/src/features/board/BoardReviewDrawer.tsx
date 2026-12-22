@@ -484,10 +484,14 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
   const copy = MODE_COPY[mode];
   const projects = useProjects();
   const admin = useQuery({ queryKey: ["admin"], queryFn: api.admin });
-  // A check that could not decide opens its findings at once; every other fold starts closed.
-  const startOpen: Section | null = isInconclusive(view) ? "check" : null;
+  // A check that could not decide opens its findings at once, and work ready to accept opens on the
+  // change being accepted; every other fold starts closed.
+  const startOpen: Section | null = isInconclusive(view) ? "check" : d.allowed.includes("accept") && view.outputs.length > 0 ? "outputs" : null;
   const [open, setOpen] = useState<Section | null>(startOpen);
   useEffect(() => setOpen(startOpen), [pkg.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // What may be done is read a moment after the card: open the change then, unless the person has
+  // already opened something else to read.
+  useEffect(() => setOpen((now) => now ?? startOpen), [startOpen]);
   const pre = view.pre_check;
   const runs = [...(view.runs ?? [])].sort((a, b) => (Date.parse(b.finished_at ?? b.started_at ?? b.queued_at) || 0) - (Date.parse(a.finished_at ?? a.started_at ?? a.queued_at) || 0));
   const latest = pickRun(view.runs ?? []);

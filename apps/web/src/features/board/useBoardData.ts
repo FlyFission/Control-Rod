@@ -8,7 +8,7 @@ import { type Kind, kindsOf } from "../../lib/kind.js";
 import { MODE_COPY, useMode } from "../../lib/mode.js";
 import { useLiveStatus } from "../../lib/live.js";
 import { projectContextDefault, resolveContextProfile } from "../../lib/context-profile.js";
-import { type NextLine, hasOtherQualified, nextLine } from "../../lib/next.js";
+import { type NextLine, hasOtherQualified, nextLine, isNoAgentHold } from "../../lib/next.js";
 import { type CardFacts, cardFactsOf } from "./cardFacts.js";
 import { type WaitingOn, waitingOn } from "../../lib/waitingOn.js";
 
@@ -186,8 +186,10 @@ export function useBoardData(): BoardData {
     // Person verifies rather than reading as cleared in Needs signature.
     // A failed refresh of a cached pass is unknown too, never a pass.
     const verified = verifQ ? verificationRead(p, verifQ) === true : false;
-    const column = boardColumn(p, pre, verified);
-    if (column === null) return;
+    const step = boardColumn(p, pre, verified);
+    if (step === null) return;
+    // Released, but no agent is ready to start it: it is still in Ready, never "Agent working".
+    const column = p.status === "released" && (view?.runs ?? []).some((r) => r.status === "queued" && isNoAgentHold(r)) ? "ready" : step;
     // The server lists only the caller's organization's work; a view that answers not-found means the
     // package is not this viewer's to see, so it gets no card even if a list once named it.
     if (viewQ?.error instanceof ApiError && viewQ.error.status === 404) return;

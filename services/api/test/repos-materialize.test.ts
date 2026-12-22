@@ -542,6 +542,20 @@ describe("repos.ts hardening", () => {
       });
     });
 
+    it("says plainly that a repository with no commits has nothing to branch from", async () => {
+      const workspaceRoot = join(tempHome, "projects");
+      const fresh = join(workspaceRoot, "fresh");
+      mkdirSync(fresh, { recursive: true });
+      execFileSync("git", ["init", "-b", "main"], { cwd: fresh, stdio: "ignore" });
+      await withTestApp(async (app) => {
+        const r = await app.inject({ method: "POST", url: "/repos/materialize", payload: { repo: "fresh", branch: "feat/x", strategy: "worktree" } });
+        expect(r.statusCode, r.body).toBe(409);
+        expect(r.json().code).toBe("repo-no-commits");
+        expect(r.json().message).toMatch(/^fresh has no commits yet/);
+        expect(existsSync(join(workspaceRoot, ".worktrees", "fresh-feat-x"))).toBe(false);
+      });
+    });
+
     it("branch strategy refuses dirty baseCloneDir", async () => {
       const ws = join(tempHome, "projects");
       const localRepo = join(ws, "dirty-repo");

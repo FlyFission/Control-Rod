@@ -389,11 +389,11 @@ describe("control room: per-window freshness", () => {
 describe("control room: arranging modules", () => {
   const titles = () => screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
   const DEFAULT_TITLES = [
-    "Shift annunciator",
+    "Right now",
     "Usage limits",
-    "Refueling timeline",
-    "On-site generator",
-    "Hold queue",
+    "Limit resets",
+    "Local models",
+    "Waiting cards",
     "Live runs",
     "Is it earning its place?",
   ];
@@ -403,36 +403,36 @@ describe("control room: arranging modules", () => {
     await renderPage(<ControlRoom />);
     await screen.findByRole("meter", { name: "Codex 5-hour window" });
     expect(titles()).toEqual(DEFAULT_TITLES);
-    const grip = screen.getByRole("button", { name: /^Move Shift annunciator\./ });
+    const grip = screen.getByRole("button", { name: /^Move Right now\./ });
     grip.focus();
     fireEvent.keyDown(grip, { key: "ArrowDown" });
-    expect(titles().slice(0, 2)).toEqual(["Usage limits", "Shift annunciator"]);
-    expect(screen.getByRole("status").textContent).toBe("Shift annunciator moved to position 2 of 7");
+    expect(titles().slice(0, 2)).toEqual(["Usage limits", "Right now"]);
+    expect(screen.getByRole("status").textContent).toBe("Right now moved to position 2 of 7");
     expect(JSON.parse(window.localStorage.getItem(LAYOUT_KEY) ?? "{}").order.slice(0, 2)).toEqual(["usage-limits", "annunciator"]);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Move Shift annunciator\./ }));
-    fireEvent.keyDown(screen.getByRole("button", { name: /^Move Shift annunciator\./ }), { key: "ArrowUp", altKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Move Right now\./ }));
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Move Right now\./ }), { key: "ArrowUp", altKey: true });
     expect(titles()).toEqual(DEFAULT_TITLES);
-    expect(screen.getByRole("status").textContent).toBe("Shift annunciator moved to position 1 of 7");
+    expect(screen.getByRole("status").textContent).toBe("Right now moved to position 1 of 7");
   });
 
   it("moves a module with the earlier and later buttons, keeps focus and announces it", async () => {
     serve(view());
     await renderPage(<ControlRoom />);
     await screen.findByRole("meter", { name: "Codex 5-hour window" });
-    const earlier = () => screen.getByRole("button", { name: "Move Shift annunciator earlier" }) as HTMLButtonElement;
-    const later = () => screen.getByRole("button", { name: "Move Shift annunciator later" }) as HTMLButtonElement;
+    const earlier = () => screen.getByRole("button", { name: "Move Right now earlier" }) as HTMLButtonElement;
+    const later = () => screen.getByRole("button", { name: "Move Right now later" }) as HTMLButtonElement;
     expect(earlier().disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Move Is it earning its place? later" }) as HTMLButtonElement).disabled).toBe(true);
     later().focus();
     fireEvent.click(later());
-    expect(titles().slice(0, 2)).toEqual(["Usage limits", "Shift annunciator"]);
-    expect(screen.getByRole("status").textContent).toBe("Shift annunciator moved to position 2 of 7");
+    expect(titles().slice(0, 2)).toEqual(["Usage limits", "Right now"]);
+    expect(screen.getByRole("status").textContent).toBe("Right now moved to position 2 of 7");
     expect(earlier().disabled).toBe(false);
     expect(document.activeElement).toBe(later());
     earlier().focus();
     fireEvent.click(earlier());
     expect(titles()).toEqual(DEFAULT_TITLES);
-    expect(screen.getByRole("status").textContent).toBe("Shift annunciator moved to position 1 of 7");
+    expect(screen.getByRole("status").textContent).toBe("Right now moved to position 1 of 7");
   });
 
   it("restores a saved order, ignores unknown ids and appends new modules", async () => {
@@ -442,11 +442,11 @@ describe("control room: arranging modules", () => {
     await screen.findByRole("meter", { name: "Codex 5-hour window" });
     expect(titles()).toEqual([
       "Is it earning its place?",
-      "Shift annunciator",
+      "Right now",
       "Usage limits",
-      "Refueling timeline",
-      "On-site generator",
-      "Hold queue",
+      "Limit resets",
+      "Local models",
+      "Waiting cards",
       "Live runs",
     ]);
   });
@@ -513,7 +513,7 @@ describe("control room v2: rack presets, contrast, burndown, pause, and local in
 
     // Switch to Quota Watch preset
     fireEvent.click(screen.getByRole("button", { name: /Quota Watch/ }));
-    expect(titles()).toEqual(["Shift annunciator", "Usage limits", "Refueling timeline", "Hold queue", "On-site generator"]);
+    expect(titles()).toEqual(["Right now", "Usage limits", "Limit resets", "Waiting cards", "Local models"]);
 
     // Toggle High-Contrast Instrument Mode
     const hcBtn = screen.getByRole("button", { name: "High contrast" });
@@ -522,18 +522,18 @@ describe("control room v2: rack presets, contrast, burndown, pause, and local in
     expect(hcBtn.getAttribute("aria-pressed")).toBe("true");
     expect(container.querySelector(".control-room")?.getAttribute("data-contrast")).toBe("high");
 
-    // Toggle width on On-site generator (6 -> 12)
-    const widthBtn = screen.getByRole("button", { name: /Set On-site generator width/ });
+    // Toggle width on Local models (6 -> 12)
+    const widthBtn = screen.getByRole("button", { name: /Set Local models width/ });
     expect(widthBtn.textContent).toBe("6");
     fireEvent.click(widthBtn);
-    expect(screen.getByRole("button", { name: /Set On-site generator width/ }).textContent).toBe("12");
+    expect(screen.getByRole("button", { name: /Set Local models width/ }).textContent).toBe("12");
     expect(widthBtn.closest("section")?.className).toContain("w-12");
 
     // Hide a module via Modules popover
     fireEvent.click(screen.getByRole("button", { name: /Modules \(/ }));
-    const checkbox = screen.getByRole("checkbox", { name: "Hold queue" });
+    const checkbox = screen.getByRole("checkbox", { name: "Waiting cards" });
     fireEvent.click(checkbox);
-    expect(screen.queryByRole("heading", { level: 2, name: "Hold queue" })).toBeNull();
+    expect(screen.queryByRole("heading", { level: 2, name: "Waiting cards" })).toBeNull();
 
     // Keyboard shortcut '1' returns to Operator preset
     fireEvent.keyDown(window, { key: "1" });
@@ -558,7 +558,7 @@ describe("control room v2: rack presets, contrast, burndown, pause, and local in
     await screen.findByRole("meter", { name: "Codex 7-day window" });
     const toggle = screen.getByRole("button", { name: "Burndown curve (Codex 7-day window)" });
     fireEvent.click(toggle);
-    const svgTitle = await screen.findByText(/Codex 7-day window fuel reserve burndown curve/);
+    const svgTitle = await screen.findByText(/Codex 7-day window usage burndown curve/);
     expect(svgTitle).toBeTruthy();
     expect(container.querySelector(".cr-burndown-svg")).toBeTruthy();
     expect(container.querySelector(".cr-bd-now")).toBeTruthy();
@@ -680,7 +680,7 @@ describe("control room v2: rack presets, contrast, burndown, pause, and local in
 
     const { container } = await renderPage(<ControlRoom />);
     await screen.findByText("ALL RESERVES DEPLETED");
-    expect(screen.getByText("All reserves depleted")).toBeTruthy();
+    expect(screen.getByText("Every agent is out of usage")).toBeTruthy();
     expect(screen.getByText("Open Inbox")).toBeTruthy();
     expect(screen.getByText(/Today: \$4\.25/)).toBeTruthy();
     expect(screen.getByText("Throughput degraded")).toBeTruthy();
@@ -728,9 +728,9 @@ describe("control room v2: rack presets, contrast, burndown, pause, and local in
     expect(container.querySelector(".control-room")?.getAttribute("data-arrange")).toBe("true");
 
     // 6-window annunciator bank present and calm when healthy.
-    const bank = screen.getByRole("group", { name: "Plant annunciator windows" });
+    const bank = screen.getByRole("group", { name: "Status lights" });
     expect(within(bank).getByText("SCRAM")).toBeTruthy();
-    expect(within(bank).getByText("FUEL")).toBeTruthy();
+    expect(within(bank).getByText("USAGE")).toBeTruthy();
     expect(within(bank).getByText("RUNS")).toBeTruthy();
     unmount();
 
@@ -780,7 +780,7 @@ describe("control room: seats", () => {
     // Above the annunciator bank and the rest of the rack.
     expect(strip.compareDocumentPosition(container.querySelector(".cr-grid")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(await within(strip).findByText("2 of 6 out")).toBeTruthy();
-    const fuel = container.querySelector<HTMLElement>('.cr-alarm-tile[title^="FUEL"]')!;
+    const fuel = container.querySelector<HTMLElement>('.cr-alarm-tile[title^="USAGE"]')!;
     expect(fuel.textContent).toContain("2 out · 3 available");
     expect(fuel.textContent).not.toMatch(/\d+%/);
     expect(fuel.className).toContain("is-needs");
@@ -800,7 +800,7 @@ describe("control room: seats", () => {
     serve(view({ providers }));
     const { container } = await renderPage(<ControlRoom />);
     await screen.findByRole("region", { name: "Seats" });
-    const fuel = container.querySelector<HTMLElement>('.cr-alarm-tile[title^="FUEL"]')!;
+    const fuel = container.querySelector<HTMLElement>('.cr-alarm-tile[title^="USAGE"]')!;
     expect(fuel.textContent).toContain("5 out · 0 available");
     expect(fuel.className).toContain("is-stuck");
   });
@@ -817,7 +817,7 @@ describe("control room: seats", () => {
     const { container } = await renderPage(<ControlRoom />);
     const head = await screen.findByText("All 2 seats available.");
     expect(head.className).not.toContain("warm");
-    const fuel = container.querySelector<HTMLElement>('.cr-alarm-tile[title^="FUEL"]')!;
+    const fuel = container.querySelector<HTMLElement>('.cr-alarm-tile[title^="USAGE"]')!;
     expect(fuel.textContent).toContain("2 available");
     expect(fuel.className).toContain("is-off");
   });

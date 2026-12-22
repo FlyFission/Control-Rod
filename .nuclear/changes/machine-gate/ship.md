@@ -74,6 +74,19 @@ Follow-up PR 518 (every pnpm in a card's test run uses the installed version):
 | Limit | Covers PR 518; merged only on green CI |
 | Recorded by | The agent, from the owner's card answer |
 
+Follow-up PR 521 (this repo's own tests pass inside the macOS card test fence without ps):
+
+| Field | Entry |
+|---|---|
+| Decision | Merge PR 521 to main (scripts/lib/instance.mjs reads the parent with lsof and the start time from the kernel's process record when ps cannot start; its test in scripts/test/instance-proc.test.mjs) |
+| Question | Decision card "Merge PR 521, changing protected scripts/lib/instance.mjs and scripts/test/instance-proc.test.mjs?" (thread "Test Control Rod end to end") |
+| Answer | Ben Huffer pressed "Yes, change those files" |
+| Given | 2026-12-22T03:13:34Z |
+| Head when asked | `c6703bb` |
+| Later changes | merged with main; this Signature table |
+| Limit | Covers PR 521; merged only on green CI |
+| Recorded by | The agent, from the owner's card answer |
+
 Rollback: revert the merge. No migration: the record lives in the run body, and older daemons send none, which behaves as before.
 
 Monitoring after merge: the "Tests passed / failed / did not run" line on cards and in run logs; `package.tests` events by outcome, and how many failed records are sandbox problems rather than tests (R-02); cards that reach three rounds on failed tests (R-03); not-run reasons such as a tool hidden in the home folder, which say where the sandbox keeps a project from testing at all.

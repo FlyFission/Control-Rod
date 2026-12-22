@@ -58,7 +58,7 @@ export function TelemetryTape({ activeRuns, providers, localInference, readAt, n
       }
       list.push({
         key: `gen-${node.engine}-${node.model_id ?? "local"}`,
-        tag: "GEN",
+        tag: "LOCAL",
         text: parts.join(" · "),
         tone: node.status === "degraded" ? "needs" : "ok",
       });
@@ -92,7 +92,7 @@ export function TelemetryTape({ activeRuns, providers, localInference, readAt, n
     if (soonest) {
       list.push({
         key: "refuel-next",
-        tag: "REFUEL",
+        tag: "RESET",
         text: `${soonest.label} resets in ${shortDuration(soonest.ms)}`,
         tone: soonest.tone,
       });
@@ -127,11 +127,11 @@ export function TelemetryTape({ activeRuns, providers, localInference, readAt, n
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
-      aria-label="Live telemetry bus"
+      aria-label="Live activity"
     >
       <span className="cr-tape-lead mono">
         <span className={`cr-tape-pulse${active ? " is-live" : ""}`} aria-hidden="true" />
-        BUS
+        LIVE
       </span>
       <div className="cr-tape-track">
         {current ? (
@@ -142,7 +142,7 @@ export function TelemetryTape({ activeRuns, providers, localInference, readAt, n
         ) : (
           <span className="cr-tape-entry muted">
             <span className="cr-tape-tag mono">IDLE</span>
-            <span className="cr-tape-text">All telemetry channels quiet</span>
+            <span className="cr-tape-text">Nothing is running</span>
           </span>
         )}
       </div>
@@ -152,13 +152,13 @@ export function TelemetryTape({ activeRuns, providers, localInference, readAt, n
             type="button"
             className="cr-tape-step"
             onClick={() => setIndex((i) => (i + 1) % count)}
-            aria-label={`${(index % count) + 1}/${count} — Next telemetry signal`}
-            title="Cycle telemetry bus"
+            aria-label={`${(index % count) + 1}/${count}, show the next one`}
+            title="Show the next one"
           >
             {(index % count) + 1}/{count}
           </button>
         )}
-        {syncLabel && <span className="cr-tape-sync muted">SYNC {syncLabel}</span>}
+        {syncLabel && <span className="cr-tape-sync muted">Updated {syncLabel}</span>}
       </div>
     </div>
   );

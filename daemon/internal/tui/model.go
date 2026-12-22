@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -141,6 +142,8 @@ type FleetItem struct {
 	AIBOMDigest     string
 	Age             time.Duration
 	NeedsYou        bool
+	Cause           string // why it waits, in the API's words ("" when not reported)
+	NotStarted      bool   // its author run is still queued: nobody has written anything yet
 	Summary         string
 	CRGOControls    []string
 	// GateStage is the nearest gate ("release", "accept", "in-work"...), and Revision the
@@ -366,7 +369,8 @@ const (
 	// ActionCardShell opens the selected card's own shell (the one the app's card drawer shows)
 	// inside the room's frame; PackageID names the card, PromptText its title.
 	ActionCardShell
-	// ActionSignDecision signs the picked work's decision with the person's security key, in the frame.
+	// ActionSignDecision takes the picked work's decision: signed with the person's security key in the
+	// frame, or for a return, with a press where the app takes one.
 	ActionSignDecision
 )
 
@@ -405,6 +409,7 @@ type AppState struct {
 	Audit          AuditCheck
 	Export         AuditExport
 	ShowAllHealthy bool
+	ReturnNote     ReturnNote // the note being typed to send work back; open while its ID is set
 	PromptMode     bool
 	PromptBuffer   string
 	PromptCursor   int // rune position of the cursor in PromptBuffer
@@ -753,7 +758,7 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 	}
 	// Ctrl+] goes back to a session still running behind the room, from any screen without a box.
 	if key.Kind == KeyCtrl && key.Rune == ']' && state.SessionLabel != "" &&
-		!state.ScramConfirm && !state.QuitConfirm && !state.Help && !state.Hist.Open {
+		!state.ScramConfirm && !state.QuitConfirm && !state.Help && !state.Hist.Open && state.ReturnNote.ID == "" {
 		return state, Action{Kind: ActionResumeSession}
 	}
 	// Overlays take every key until they close, so nothing behind them acts by accident.
@@ -778,6 +783,8 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 		return state, none
 	case state.Hist.Open:
 		return updateHistory(state, key)
+	case state.ReturnNote.ID != "":
+		return updateReturnNote(state, key)
 	}
 
 	switch key.Kind {
@@ -1414,8 +1421,9 @@ func cardTitle(item FleetItem) string {
 }
 
 // decideKey is a (the gate's decision: release or accept) and r (return) on the decision card.
-// With the gate and revision known, a signs it with the person's security key; otherwise, and
-// for r, the card opens in the app, as before.
+// With the gate and revision known, a signs it with the person's security key, and r on work at
+// its accept gate asks for the note that says what to change, then sends the work back.
+// Otherwise the card opens in the app, as before.
 func decideKey(state AppState, item FleetItem, back bool) (AppState, Action) {
 	if state.Review.Condition != "" {
 		state.StatusToast = "Deciding is held: " + map[string]string{
@@ -1423,8 +1431,11 @@ func decideKey(state AppState, item FleetItem, back bool) (AppState, Action) {
 		}[state.Review.Condition]
 		return state, Action{Kind: ActionNone}
 	}
-	// Without the gate and revision readings, the app decides, as before. Return always goes to the
-	// app, where it takes the note that says what to change.
+	if back && returnsHere(item) {
+		state.ReturnNote = ReturnNote{ID: item.ID, Revision: item.Revision, Title: cardTitle(item)}
+		return state, Action{Kind: ActionNone}
+	}
+	// Without the gate and revision readings, the app decides, as before.
 	if back || item.GateStage == "" || !item.RevisionKnown {
 		if back {
 			state.StatusToast = "Opening " + item.ID + " in the app to return it there" + versionNote(item)
@@ -1442,4 +1453,80 @@ func decideKey(state AppState, item FleetItem, back bool) (AppState, Action) {
 		return state, Action{Kind: ActionNone}
 	}
 	return state, Action{Kind: ActionSignDecision, PackageID: item.ID, PromptText: cardTitle(item), Decision: kind, Revision: item.Revision}
+}
+
+// ReturnNote is the note typed on the decision card to send work back for another revision. It is
+// bound to the revision on screen when r was pressed.
+type ReturnNote struct {
+	ID       string
+	Title    string
+	Revision int
+	Text     string
+}
+
+// maxReturnNote bounds a note, in characters, so a stray paste cannot flood the box.
+const maxReturnNote = 2000
+
+// updateReturnNote types the note. Enter sends the return with it (signed only where the app asks); Esc or Ctrl+C sends nothing.
+func updateReturnNote(state AppState, key KeyEvent) (AppState, Action) {
+	none := Action{Kind: ActionNone}
+	add := func(text string) {
+		r := append([]rune(state.ReturnNote.Text), []rune(text)...)
+		if len(r) > maxReturnNote {
+			r = r[:maxReturnNote]
+			state.StatusToast = "The note is full: " + strconv.Itoa(maxReturnNote) + " characters at most"
+		}
+		state.ReturnNote.Text = string(r)
+	}
+	switch key.Kind {
+	case KeyEsc, KeyCtrlC:
+		state.ReturnNote = ReturnNote{}
+		state.StatusToast = "Nothing was sent back"
+	case KeyBackspace:
+		if r := []rune(state.ReturnNote.Text); len(r) > 0 {
+			state.ReturnNote.Text = string(r[:len(r)-1])
+		}
+	case KeyCtrl:
+		if key.Rune == 'u' {
+			state.ReturnNote.Text = ""
+		}
+	case KeyPaste:
+		add(cleanPaste(key.Text))
+	case KeyRune:
+		if key.Rune >= 32 {
+			add(string(key.Rune))
+		}
+	case KeyEnter:
+		note := state.ReturnNote
+		reason := strings.TrimSpace(note.Text)
+		if reason == "" {
+			state.StatusToast = "Say what to change first, or Esc to leave it"
+			return state, none
+		}
+		// The work can move on while the note is typed: the note is kept, and nothing is signed.
+		item := state.Review.Item
+		if state.Review.Condition != "" || item.ID != note.ID || item.Revision != note.Revision {
+			state.StatusToast = "This work changed while you typed: Esc, then u reloads the review"
+			return state, none
+		}
+		state.ReturnNote = ReturnNote{}
+		return state, Action{Kind: ActionSignDecision, PackageID: note.ID, PromptText: note.Title, Decision: "return", Revision: note.Revision, Reason: reason}
+	}
+	return state, none
+}
+
+// returnsHere is true when the room can sign a return itself: work at its accept gate, with its
+// revision known. A draft has nothing to send back, and other work goes back in the app.
+func returnsHere(item FleetItem) bool {
+	return item.RevisionKnown && item.GateStage == "accept"
+}
+
+// keepReturnNote puts a note back in its box when its return was not signed or was refused, while
+// the person is still on that work's decision card and has not started another note.
+func keepReturnNote(state AppState, p DecisionPrompt) AppState {
+	if p.Kind != "return" || p.Reason == "" || state.ReturnNote.ID != "" || state.Level != Level3Decision || state.Review.Item.ID != p.PackageID {
+		return state
+	}
+	state.ReturnNote = ReturnNote{ID: p.PackageID, Title: p.Title, Revision: p.Revision, Text: p.Reason}
+	return state
 }

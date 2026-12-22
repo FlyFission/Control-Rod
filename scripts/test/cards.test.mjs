@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { addCard, addCardHere, CardError, client, listCards, pickProject } from "../lib/cards.mjs";
+import { sendPrompt, cardStatus, addCard, addCardHere, CardError, client, listCards, pickProject } from "../lib/cards.mjs";
 
 const projects = [
   { id: "PRJ-1", name: "Sandbox", mode: "software", repo: "FlyFission/control-rod-sandbox", repoStrategy: "worktree", workspaceRoot: "", lane: "public" },
@@ -203,4 +203,57 @@ test("sends a note to the card's newest working author, and says when none is wo
   assert.deepEqual(calls.at(-1), { method: "POST", path: "/packages/P-1/runs/R-new/follow-up", auth: "Bearer tok", body: { text: "Use the v2 endpoint" } });
   await assert.rejects(noteCard(call, "P-2", "x"), /No agent is working/);
   await assert.rejects(noteCard(call, "P-1", "  "), /Write what/);
+});
+
+test("a card whose run ended reads Did not finish, with why; a held one says what holds it (#392)", async () => {
+  const pkg = (id, status) => ({ id, revision: 1, project: "PRJ-1", title: `Card ${id}`, status });
+  const item = (package_id, kind, detail, package_revision = 1) => ({ package_id, package_revision, kind, detail });
+  const office = [
+    item("P-1", "unfinished", "Run failed: timeout"),
+    item("P-2", "lost", "Author run lost: the daemon stopped answering."),
+    item("P-3", "unfinished", "Run failed: an older revision", 0),
+    item("P-4", "permission", "No agent is ready to do this.\u001b[2J\nOpen Setup."),
+    item("P-5", "accept", "Pre-check passed. Review and accept."),
+    item("P-6", "unfinished", `Run failed: ${"x".repeat(300)}`),
+  ];
+  const { call } = app({
+    "GET /workspace/projects": [200, [{ id: "PRJ-1", name: "app" }]],
+    "GET /packages": [200, [pkg("P-1", "in-work"), pkg("P-2", "in-work"), pkg("P-3", "in-work"), pkg("P-4", "released"), pkg("P-5", "in-verification"), pkg("P-6", "in-verification")]],
+    "GET /captures": [200, [{ id: "C-1", text: "[mode:software]\n\nWaiting task", disposition: "pending" }, { id: "C-2", text: "Being planned", disposition: "pending" }]],
+    "GET /office": [200, office],
+    "GET /office/figures": [200, { figures: [{ package_id: "C-1", state: "waiting", cause: "No agent is ready, so intake can't start." }, { package_id: "C-2", state: "working", cause: "Planning" }] }],
+  });
+  const lines = await listCards(call);
+  assert.deepEqual(lines.slice(0, 7), [
+    "New              C-1  Waiting task (No agent is ready, so intake can't start.)",
+    "New              C-2  Being planned",
+    "Did not finish   P-1  Card P-1 (Run failed: timeout)",
+    "Did not finish   P-2  Card P-2 (Author run lost: the daemon stopped answering.)",
+    "Agent working    P-3  Card P-3",
+    "Ready            P-4  Card P-4 (No agent is ready to do this.[2J Open Setup.)",
+    "Ready to accept  P-5  Card P-5",
+  ]);
+  assert.ok(lines[7].endsWith("…)") && lines[7].length < 190, lines[7]);
+  assert.equal(cardStatus(pkg("P-9", "in-work"), null), "Agent working");
+});
+
+test("offers once to add the repository's folder, then sends the task; a no adds nothing (#402)", async () => {
+  const answers = { "GET /workspace/projects": [200, [{ id: "PRJ-1", name: "app" }]] };
+  const refusal = [409, { code: "repo-not-in-folders", message: "That repository is not inside one of your Repo folders." }];
+  const asked = [];
+  let known = false;
+  const { call, calls } = app({ ...answers, "POST /prompt": () => (known ? [201, { card_id: "P-1", project_id: "PRJ-1", expected_to_start: true }] : refusal) });
+  const yes = async (folder) => { asked.push(folder); known = true; return true; };
+  assert.equal(await sendPrompt(call, "/work/app", "fix it", { offerFolder: yes }), "Added to app; it starts on its own.");
+  assert.deepEqual(asked, ["/work"]);
+  assert.equal(calls.filter((c) => c.path === "/prompt").length, 2);
+
+  const still = app({ ...answers, "POST /prompt": refusal });
+  let times = 0;
+  // Added, but still refused: it says so rather than ask again.
+  await assert.rejects(sendPrompt(still.call, "/work/app", "fix it", { offerFolder: async () => { times++; return true; } }), /folders add \/work/);
+  assert.equal(times, 1);
+  const no = app({ ...answers, "POST /prompt": refusal });
+  await assert.rejects(sendPrompt(no.call, "/work/app", "fix it", { offerFolder: async () => false }), /folders add \/work/);
+  assert.equal(no.calls.filter((c) => c.path === "/prompt").length, 1);
 });

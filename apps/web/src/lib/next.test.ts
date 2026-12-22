@@ -19,6 +19,12 @@ function input(over: Partial<Omit<NextInput, "pkg">> & { status?: WorkPackage["s
 }
 
 describe("nextLine", () => {
+  it("asks the person for an agent when none is ready, whatever the lane", () => {
+    const why = "No agent is ready to do this. Open Setup to install or sign in to one; it then starts on its own.";
+    const run = { id: "R-1", role: "author", status: "queued", waiting_cause: "lane", waiting_key: "no-agent:internal", waiting_reason: why } as never;
+    expect(nextLine(input({ status: "released", runActive: true, runs: [run] }))).toEqual({ tone: "needs", text: why });
+  });
+
   it("says a held pre-check needs an independent runtime or an override, not a return for revision", () => {
     const line = nextLine(input({ status: "in-work", actions: [allowed("return", "Return for revision")], heldPreCheck: true }));
     expect(line.tone).toBe("needs");

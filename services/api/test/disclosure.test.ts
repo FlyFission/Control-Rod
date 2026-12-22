@@ -191,6 +191,20 @@ describe("every source a job carries", () => {
   const example = () => parse(readFileSync(new URL("../../../spec/examples/work-package.hvac-load-calc.yaml", import.meta.url), "utf8"));
   const waiting = async (runId: string) => (await h.db.query("select body->>'waiting_reason' as r from runs where id = $1", [runId])).rows[0].r;
 
+  it("holds an author run for want of any agent, never blaming its lane, when only practice agents are ready", async () => {
+    await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
+    await h.admin.query("insert into packages (id, revision, status, body) values ('WP-NO-AGENT', 0, 'released', $1)",
+      [{ ...example(), id: "WP-NO-AGENT", revision: 0, status: "released", data_lane: "internal", design_inputs: [] }]);
+    const runId = await queueAuthor("WP-NO-AGENT");
+    expect((await claim(["practice", "practice-check"])).statusCode).toBe(204);
+    expect(await waiting(runId)).toMatch(/^No agent is ready to do this\. Open Setup/);
+    // Once an agent is ready it starts on its own.
+    const started = await claim(["claude", "codex"]);
+    expect(started.statusCode).toBe(200);
+    expect(started.json().run.id).toBe(runId);
+    await h.admin.query("update runs set status = 'stopped' where status in ('queued', 'running')");
+  });
+
   it("holds a legacy package whose capture was never classified", async () => {
     const c = (await post("/captures", { text: "Never classified" })).json();
     await h.admin.query("insert into packages (id, revision, status, capture_id, body) values ('WP-SRC-1', 0, 'released', $1, $2)",

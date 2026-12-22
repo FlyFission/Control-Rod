@@ -149,6 +149,8 @@ func renderFrameParts(state AppState) (string, string) {
 		box = append(box, renderHelp(state, w))
 	case state.Hist.Open:
 		box = append(box, renderHistory(state, w))
+	case state.ReturnNote.ID != "":
+		box = append(box, renderReturnNote(state, w))
 	}
 	if strings.TrimSpace(state.StatusToast) != "" {
 		box = append(box, renderToast(state, w))
@@ -1151,6 +1153,8 @@ func decisionWhy(item FleetItem, p Palette) string {
 	switch {
 	case item.NeedsYou && item.AssuranceHint != "":
 		return p.BoldAmber(GlyphNeedsYou + " It waits on your decision · " + item.AssuranceHint)
+	case item.NeedsYou && item.NotStarted && item.Cause != "":
+		return p.BoldAmber(GlyphNeedsYou + " " + item.Cause)
 	case item.NeedsYou:
 		return p.BoldAmber(GlyphNeedsYou + " It waits on your decision")
 	case item.State == "changed":
@@ -1234,6 +1238,9 @@ func decisionBlocks(item FleetItem, p Palette) []string {
 			out = append(out, p.BoldRed(GlyphTrip+" "+c))
 		}
 	}
+	if item.NotStarted && item.Cause != "" {
+		out = append(out, p.BoldAmber(GlyphNeedsYou+" not started: "+item.Cause))
+	}
 	for _, c := range item.Checks {
 		if c.Known && !c.Passed {
 			out = append(out, p.BoldRed(GlyphTrip+" check failed: "+c.Name+" "+c.Detail))
@@ -1287,6 +1294,9 @@ func blindPassed(v string) bool {
 
 // decisionChecked names who wrote and who checked, and how the checks came out.
 func decisionChecked(item FleetItem, p Palette) string {
+	if item.NotStarted {
+		return p.Slate("no agent has started it yet")
+	}
 	author := fallbackText(item.Runtime, "an unknown agent")
 	parts := []string{author + " wrote it"}
 	switch {
@@ -1741,6 +1751,29 @@ func renderScramConfirm(state AppState, w int) string {
 	return strings.Join(lines, "\n")
 }
 
+// renderReturnNote is the box the return's note is typed in: its last lines, so the end shows.
+func renderReturnNote(state AppState, w int) string {
+	p := state.Palette
+	inner := w - 2
+	n := state.ReturnNote
+	lines := []string{
+		buildTopBorder("┌", "┐", "─", "[ SEND BACK: WHAT SHOULD CHANGE? ]", "[Esc] Leave it", w, p.Linework, p.BoldSlate),
+		frameRow("│", p.Linework, " "+p.Muted(TruncatePlain(n.Title+" · revision "+strconv.Itoa(n.Revision), inner-2)), inner),
+	}
+	typed := wrapText(PlainText(n.Text)+"▏", inner-2)
+	if len(typed) > 4 {
+		typed = typed[len(typed)-4:]
+	}
+	for _, l := range typed {
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Slate(l), inner))
+	}
+	lines = append(lines,
+		frameRow("│", p.Linework, " "+p.Muted("Enter sends it back with this note · Esc sends nothing"), inner),
+		p.Linework("└"+strings.Repeat("─", inner)+"┘"),
+	)
+	return strings.Join(lines, "\n")
+}
+
 func renderQuitConfirm(state AppState, w int) string {
 	p := state.Palette
 	inner := w - 2
@@ -1994,7 +2027,7 @@ func enterLabel(state AppState) string {
 // footerKeys is the one row that says what works right now, most important first.
 func footerKeys(state AppState) []string {
 	keys := footerKeysFor(state)
-	if state.SessionLabel != "" && !state.ScramConfirm && !state.QuitConfirm && !state.Help && !state.Hist.Open {
+	if state.SessionLabel != "" && !state.ScramConfirm && !state.QuitConfirm && !state.Help && !state.Hist.Open && state.ReturnNote.ID == "" {
 		keys = append([]string{"Ctrl+] back to " + state.SessionLabel}, keys...)
 	}
 	return keys
@@ -2010,6 +2043,8 @@ func footerKeysFor(state AppState) []string {
 		return []string{"Esc closes the keys"}
 	case state.Hist.Open:
 		return []string{"↑↓ choose", "Enter puts it in the prompt", "Esc back to your draft"}
+	case state.ReturnNote.ID != "":
+		return []string{"Enter sends it back", "Esc sends nothing", "Ctrl+U clears"}
 	case state.FilterMode:
 		return []string{"type to filter", "Enter keep", "Esc clear"}
 	case state.PromptMode && IsCommandDraft(state.PromptBuffer):
@@ -2178,9 +2213,9 @@ func decideKeys(item FleetItem) []string {
 	case !signsHere(item):
 		return []string{"a accept in the app", "r return in the app"}
 	case item.GateStage == "release":
-		return []string{"a release · your key"}
+		return []string{"a release"}
 	}
-	return []string{"a accept · your key", "r return in the app"}
+	return []string{"a accept", "r send back"}
 }
 
 // decideBinds says what a signature here binds.
@@ -2188,7 +2223,10 @@ func decideBinds(item FleetItem) string {
 	if !signsHere(item) {
 		return "a and r open the card in the app as it is then: check it shows this version."
 	}
-	return fmt.Sprintf("a signs revision %d with your security key; the app refuses it if the work changed.", item.Revision)
+	if returnsHere(item) {
+		return fmt.Sprintf("a and r decide revision %d; the app refuses it if the work changed.", item.Revision)
+	}
+	return fmt.Sprintf("a decides revision %d; the app refuses it if the work changed.", item.Revision)
 }
 
 func decideHelp(state AppState, back bool) [2]string {
@@ -2201,8 +2239,10 @@ func decideHelp(state AppState, back bool) [2]string {
 		return [2]string{"r", "return: opens it in the app to send it back with a note"}
 	case !signsHere(item):
 		return [2]string{"a", "accept: opens this card in the app, where you sign"}
+	case back && returnsHere(item):
+		return [2]string{"r", "send back: type what to change, then Enter (it asks for your key only if this card needs a signature)"}
 	case back:
 		return [2]string{"r", "return: opens it in the app to send it back with a note"}
 	}
-	return [2]string{"a", DecisionWords(item.GateStage) + ": sign it with your security key (touch and PIN), here in the frame"}
+	return [2]string{"a", DecisionWords(item.GateStage) + ": with your security key here in the frame, or a press in the app if you have none"}
 }

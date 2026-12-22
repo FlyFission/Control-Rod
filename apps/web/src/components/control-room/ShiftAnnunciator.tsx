@@ -56,7 +56,7 @@ export function ShiftAnnunciator({
   let headline: string;
   let condition: Condition = "normal";
   if (scramActive) {
-    headline = summary?.scram.drill ? "SCRAM drill in force — runs held" : "SCRAM in force — plant stopped";
+    headline = summary?.scram.drill ? "SCRAM drill in force, runs held" : "SCRAM in force, all runs stopped";
     condition = summary?.scram.drill ? "person-must-act" : "scram";
   } else if (down) {
     headline = "Not live. These are the last numbers read.";
@@ -69,7 +69,7 @@ export function ShiftAnnunciator({
           ? "person-must-act"
           : "unknown";
   } else if (depleted) {
-    headline = "All reserves depleted";
+    headline = "Every agent is out of usage";
     condition = "stuck";
   } else if (waiting !== undefined && waiting > 0) {
     headline = `${waiting} ${waiting === 1 ? "item waits" : "items wait"} on you`;
@@ -78,16 +78,16 @@ export function ShiftAnnunciator({
     headline = seatWords;
     condition = room.allOut ? "stuck" : "person-must-act";
   } else if (activeRuns !== undefined && activeRuns > 0) {
-    headline = `Plant steady — ${activeRuns} ${activeRuns === 1 ? "run" : "runs"} active`;
+    headline = `All normal, ${activeRuns} ${activeRuns === 1 ? "run" : "runs"} active`;
   } else if (summaryError && !limits) {
-    headline = "Telemetry unavailable";
+    headline = "Status could not be read";
     condition = "unknown";
   } else if (reporting.length === 0) {
     // No usage reading has come in: never say the reserves are healthy on no evidence.
-    headline = `Plant steady — ${NO_READING.toLowerCase()} on usage limits`;
+    headline = `All normal, ${NO_READING.toLowerCase()} on usage limits`;
     condition = "unknown";
   } else {
-    headline = "Plant steady — all reserves healthy";
+    headline = "All normal, usage left on every agent";
   }
   const tone = toneOf(severityOf(condition));
 
@@ -108,7 +108,7 @@ export function ShiftAnnunciator({
     },
     {
       id: "fuel",
-      label: "FUEL",
+      label: "USAGE",
       state: fuelTileState,
       detail: fuelWords ?? NO_READING,
     },
@@ -126,7 +126,7 @@ export function ShiftAnnunciator({
     },
     {
       id: "gen",
-      label: "GEN",
+      label: "LOCAL",
       state: localDegraded ? "needs" : localOnline ? "live" : "off",
       detail: localDegraded ? "Degraded" : localOnline ? "Online" : "Off",
     },
@@ -144,10 +144,10 @@ export function ShiftAnnunciator({
         <div className="cr-annun-primary">
           <RodGauge position={rods.position} {...(rods.caption ? { caption: rods.caption } : {})} />
           <div className="cr-annun-headline-wrap">
-            <p className="cr-annun-eyebrow mono">SHIFT STATUS</p>
+            <p className="cr-annun-eyebrow mono">STATUS</p>
             <p className={`cr-annun-headline tone-${tone}`}>{headline}</p>
             <p className="cr-annun-readiness">
-              <span className="cr-readiness-label mono">Council readiness:</span>{" "}
+              <span className="cr-readiness-label mono">Agents ready:</span>{" "}
               <span className={reporting.length === 0 ? "cr-readiness-none" : readiness.independentReady || readiness.localOnline ? "cr-readiness-ok" : "cr-readiness-warn"}>
                 {readiness.summary}
               </span>
@@ -188,7 +188,7 @@ export function ShiftAnnunciator({
         </dl>
       </div>
 
-      <div className="cr-alarm-bank" role="group" aria-label="Plant annunciator windows">
+      <div className="cr-alarm-bank" role="group" aria-label="Status lights">
         {annunciatorTiles.map((tile) => (
           <div key={tile.id} className={`cr-alarm-tile is-${tile.state}`} title={`${tile.label}: ${tile.detail}`}>
             <span className="cr-alarm-lamp" aria-hidden="true" />

@@ -2,6 +2,7 @@
 // (ssh-keygen -Y sign), on macOS, Windows or Linux. The key's touch and PIN make each signature;
 // this file only finds the key, runs ssh-keygen and talks to the running app.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -109,4 +110,54 @@ export async function signWaiting(call, { home, pick, sign = sshKeygenSign, sshD
   await call("POST", "/auth/cli/sign", { challenge: chosen.challenge, signature });
   say("Signed. The page finishes the step now.");
   return chosen;
+}
+
+/** The app's id for a security key (services/api/src/sshsig.ts): the SHA-256 of its public key blob. */
+export function credentialIdOf(line) {
+  const blob = Buffer.from(String(line).trim().split(/\s+/)[1] ?? "", "base64");
+  return `ssh:SHA256:${createHash("sha256").update(blob).digest("base64").replace(/=+$/, "")}`;
+}
+
+/** The app's refusals that mean this card asks for a signature, so a press is not enough. */
+const NEEDS_SIGNATURE = new Set(["unsigned", "hardware-key-required", "policy-signature-revoked"]);
+
+/**
+ * `controlrod send-back <card> "<note>"` (issue #494): returns a card for another revision, with the
+ * note that says what to change. A press is enough where the board takes one. Where the card asks for
+ * a signature, it is signed with the security key; the app decides which, never this command.
+ */
+export async function sendBack(call, cardId, note, { home, me = "controlrod", sign = sshKeygenSign, sshDir, say = console.log } = {}) {
+  const reason = typeof note === "string" ? note.trim() : "";
+  if (!reason) throw new CardError(`Say what to change, for example: ${me} send-back ${cardId} "Keep the old button label"`);
+  const path = `/packages/${encodeURIComponent(cardId)}`;
+  const { package: pkg, subject_digest: seen } = await call("GET", path);
+  const decision = { kind: "return", package_revision: pkg.revision, reason };
+  try {
+    await call("POST", `${path}/decisions`, { ...decision, expected_subject_digest: seen });
+    return "Sent back with your note.";
+  } catch (e) {
+    if (!(e instanceof CardError) || !NEEDS_SIGNATURE.has(e.code)) throw e;
+  }
+  let key;
+  try {
+    key = pickPublicKey({ home, sshDir });
+  } catch (e) {
+    throw new CardError(`This card asks for a signature to send it back, so nothing was sent. Send it back in the app (\`${me} open\`), or sign here with a security key. ${e.message}`);
+  }
+  const asked = await call("POST", `${path}/decisions/options`, { kind: "return", package_revision: pkg.revision, expected_subject_digest: seen });
+  const challenge = asked.options.challenge;
+  const title = String(pkg.title ?? cardId).replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
+  say(`This card asks for a signature. Sending back: ${title}. Enter the key's PIN and touch it when it blinks.`);
+  const signature = sign(key.pub, asked.namespace, challenge);
+  const id = credentialIdOf(key.line);
+  const b64url = (text) => Buffer.from(text).toString("base64url");
+  await call("POST", `${path}/decisions`, {
+    ...decision,
+    expected_subject_digest: asked.subject_digest,
+    assertion: {
+      id, rawId: id, type: "controlrod-sshsig", clientExtensionResults: {},
+      response: { authenticatorData: "", clientDataJSON: b64url(JSON.stringify({ type: "controlrod.sshsig", challenge })), signature: b64url(signature) },
+    },
+  });
+  return "Sent back with your note, signed with your security key.";
 }

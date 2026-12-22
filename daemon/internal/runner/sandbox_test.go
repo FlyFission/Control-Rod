@@ -217,7 +217,7 @@ func TestPreflightRefusesWithTheFixAndNeverFallsBack(t *testing.T) {
 	var pe *PreflightError
 	// Not signed in: the fix is the CLI's own login.
 	err := Preflight(ctx, RuntimeClaude, preflightRunner(nil), found, safe, nil)
-	if !errors.As(err, &pe) || !strings.Contains(err.Error(), "Run `claude login`") {
+	if !errors.As(err, &pe) || !strings.Contains(err.Error(), "Run `claude` and sign in") {
 		t.Fatalf("claude signed out: %v", err)
 	}
 	if err := Preflight(ctx, RuntimeCodex, preflightRunner(nil), found, safe, nil); err == nil || !strings.Contains(err.Error(), "Run `codex login`") {

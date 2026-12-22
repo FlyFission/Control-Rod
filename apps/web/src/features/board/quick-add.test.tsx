@@ -79,6 +79,9 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", FakeSource);
   resetLiveStatus();
   saveMode("capital-projects");
+  // These boards start with no cards. The first screen leaves the columns out until the guide is
+  // hidden or a card exists (board.test.tsx covers that), so hide it to reach Ready's quick add.
+  localStorage.setItem("cr.firstRunGuide.hidden:ben", "1");
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -304,7 +307,6 @@ describe("QuickAdd on the board", () => {
     const open = vi.fn();
     await renderPage(<NewWorkContext.Provider value={open}><Page /></NewWorkContext.Provider>);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Hide guide" }));
     await user.click(await screen.findByRole("button", { name: /^\+ New deliverable/ }));
     expect(open).toHaveBeenCalledTimes(1);
   });

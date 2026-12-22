@@ -913,10 +913,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const body = req.body ?? ({} as DecisionBody);
     let signed: { subject_digest: string; assertion: Record<string, unknown>; nonce?: string } | null = null;
     const assertionSent = body !== null && typeof body === "object" && "assertion" in body;
-    // From the terminal room a decision is always signed with the person's security key, whatever the
-    // signing policy allows: the command line's token alone (which a program on this computer could
-    // read) never decides anything.
-    if (isCli(auth, req) && !(assertionSent && isSshCredential((body.assertion as { id?: unknown } | undefined)?.id)))
+    // From the terminal, a decision that approves or ends work is signed with the person's security
+    // key, whatever the signing policy allows: the command line's token alone (which a program on this
+    // computer could read) never releases, accepts or rejects anything. Sending work back approves
+    // nothing and only starts another revision, so it follows the board's rule: a press is enough
+    // where the signing policy says so, and applyDecision refuses it where it does not.
+    const pressedReturn = body?.kind === "return" && !assertionSent;
+    if (isCli(auth, req) && !pressedReturn && !(assertionSent && isSshCredential((body.assertion as { id?: unknown } | undefined)?.id)))
       throw new Refusal(403, "terminal-needs-key", "From the terminal, a decision is signed with your security key.");
     // A passkey that came and did not verify is refused with its reason, never taken as a press.
     if (assertionSent) {

@@ -107,7 +107,7 @@ for (const look of ["a"]) {
     // Slice M3: the Safety card offers no Accept button (ruling 16), and a card's Move to menu is
     // clean while open, with a refused item and Stop listed.
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("button", { name: "Accept", exact: true })).toHaveCount(2);
+    await expect(page.getByRole("button", { name: "Review and accept", exact: true })).toHaveCount(2);
     const moveTo = page.getByRole("button", { name: "Move to, Relief valve sizing" });
     // Move to waits until the card is pointed at or focused (reading-comfort focus order, #250), so point at the card first.
     await page.getByRole("article", { name: "Relief valve sizing" }).hover();

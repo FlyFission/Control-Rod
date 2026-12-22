@@ -1151,6 +1151,8 @@ func decisionWhy(item FleetItem, p Palette) string {
 	switch {
 	case item.NeedsYou && item.AssuranceHint != "":
 		return p.BoldAmber(GlyphNeedsYou + " It waits on your decision · " + item.AssuranceHint)
+	case item.NeedsYou && item.NotStarted && item.Cause != "":
+		return p.BoldAmber(GlyphNeedsYou + " " + item.Cause)
 	case item.NeedsYou:
 		return p.BoldAmber(GlyphNeedsYou + " It waits on your decision")
 	case item.State == "changed":
@@ -1234,6 +1236,9 @@ func decisionBlocks(item FleetItem, p Palette) []string {
 			out = append(out, p.BoldRed(GlyphTrip+" "+c))
 		}
 	}
+	if item.NotStarted && item.Cause != "" {
+		out = append(out, p.BoldAmber(GlyphNeedsYou+" not started: "+item.Cause))
+	}
 	for _, c := range item.Checks {
 		if c.Known && !c.Passed {
 			out = append(out, p.BoldRed(GlyphTrip+" check failed: "+c.Name+" "+c.Detail))
@@ -1287,6 +1292,9 @@ func blindPassed(v string) bool {
 
 // decisionChecked names who wrote and who checked, and how the checks came out.
 func decisionChecked(item FleetItem, p Palette) string {
+	if item.NotStarted {
+		return p.Slate("no agent has started it yet")
+	}
 	author := fallbackText(item.Runtime, "an unknown agent")
 	parts := []string{author + " wrote it"}
 	switch {

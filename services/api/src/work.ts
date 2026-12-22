@@ -2013,6 +2013,11 @@ async function claimOnce(
             continue;
           }
           const lane = gate.lane;
+          if (!forProject.length) {
+            // Nothing is on offer at all: the cause is the missing agent, never the lane.
+            await holdRun(c, cfg, row, pkg.id, noAgentHold(row.role), "lane", `no-agent:${lane}`);
+            continue;
+          }
           const admittedHere = admitted(lane, forProject);
           if (admittedHere.length === 0) {
             await holdRun(c, cfg, row, pkg.id, laneHoldReason(lane), "lane", `lane-admission:${lane}`);
@@ -4880,6 +4885,10 @@ export async function listCaptures(db: Db, orgId: string) {
 
 /** Why intake waits when the daemon offers no agent for this work: one cause, one next step. */
 export const NO_AGENT_HOLD = "No agent is ready, so intake can't start. Open Setup to install or sign in to one.";
+
+/** The same for a card's author or checker run, which starts by itself once an agent is ready. */
+export const noAgentHold = (role: string): string =>
+  `No agent is ready to ${role === "pre-check" ? "check this" : "do this"}. Open Setup to install or sign in to one; it then starts on its own.`;
 
 // The practice runtimes are reported too: without them the board could not tell that practice cards can run.
 const KNOWN_RUNTIMES = [...RUNNABLE, "fake", PRACTICE_AUTHOR, PRACTICE_CHECKER];

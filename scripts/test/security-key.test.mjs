@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { CardError } from "../lib/cards.mjs";
-import { absoluteKeyPath, addKey, keyChoiceFile, pickPublicKey, privatePathOf, signWaiting, sshKeygenSign } from "../lib/security-key.mjs";
+import { absoluteKeyPath, addKey, credentialIdOf, sendBack, keyChoiceFile, pickPublicKey, privatePathOf, signWaiting, sshKeygenSign } from "../lib/security-key.mjs";
 
 const SK = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t me@laptop";
 const dirs = () => ({ home: mkdtempSync(join(tmpdir(), "cr-home-")), sshDir: mkdtempSync(join(tmpdir(), "cr-ssh-")) });
@@ -96,4 +96,39 @@ test("a key named by a relative or ~ path is remembered as an absolute path", ()
   assert.equal(absoluteKeyPath("id_ed25519_sk.pub", "/home/me/.ssh", "/home/me"), "/home/me/.ssh/id_ed25519_sk.pub");
   assert.equal(absoluteKeyPath("~/.ssh/k.pub", "/tmp", "/home/me"), "/home/me/.ssh/k.pub");
   assert.equal(absoluteKeyPath("/abs/k.pub", "/tmp", "/home/me"), "/abs/k.pub");
+});
+
+test("send-back signs a return of the card's revision with the key and carries the note (#494)", async () => {
+  const { home, sshDir } = dirs();
+  const calls = [];
+  const call = async (method, path, body) => {
+    calls.push({ method, path, body });
+    if (method === "GET") return { package: { id: "P-1", revision: 3, title: "Fix\u001b[2J the login" } };
+    if (path.endsWith("/options")) return { options: { challenge: "CH4LL" }, namespace: "controlrod-decision-v1", subject_digest: { algorithm: "sha256", value: "ab" } };
+    return {};
+  };
+  const seen = [];
+  const said = [];
+  const opts = { home, sshDir, sign: fakeSign(seen), say: (s) => said.push(s) };
+  // No key, or no note: the app is asked nothing.
+  await assert.rejects(sendBack(call, "P-1", "Keep the label", opts), /No security key found/);
+  writeFileSync(join(sshDir, "id_ed25519_sk.pub"), SK);
+  await assert.rejects(sendBack(call, "P-1", "  ", opts), /Say what to change/);
+  assert.equal(calls.length, 0);
+
+  assert.match(await sendBack(call, "P-1", " Keep the label ", opts), /Sent back with your note/);
+  assert.deepEqual(calls[1], { method: "POST", path: "/packages/P-1/decisions/options", body: { kind: "return", package_revision: 3 } });
+  assert.deepEqual(seen.map((s) => [s.ns, s.msg]), [["controlrod-decision-v1", "CH4LL"]]);
+  const sent = calls[2].body;
+  assert.equal(calls[2].path, "/packages/P-1/decisions");
+  assert.deepEqual([sent.kind, sent.package_revision, sent.reason, sent.expected_subject_digest.value], ["return", 3, "Keep the label", "ab"]);
+  assert.equal(sent.assertion.id, credentialIdOf(SK));
+  assert.match(sent.assertion.id, /^ssh:SHA256:[A-Za-z0-9+/]{43}$/);
+  assert.deepEqual(JSON.parse(Buffer.from(sent.assertion.response.clientDataJSON, "base64url").toString()), { type: "controlrod.sshsig", challenge: "CH4LL" });
+  assert.match(Buffer.from(sent.assertion.response.signature, "base64url").toString(), /sig-of-CH4LL/);
+  assert.equal(said[0].includes("\u001b"), false);
+  // Refused or not signed: nothing is recorded, and the reason comes back.
+  calls.length = 0;
+  await assert.rejects(sendBack(call, "P-1", "x", { ...opts, sign: () => { throw new CardError("ssh-keygen did not sign."); } }), /did not sign/);
+  assert.equal(calls.some((c) => c.path === "/packages/P-1/decisions"), false);
 });

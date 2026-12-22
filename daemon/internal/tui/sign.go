@@ -104,6 +104,7 @@ type DecisionPrompt struct {
 	Revision  int
 	Challenge string
 	Namespace string
+	Reason    string // for a return: the note that says what to change
 }
 
 // AskToDecide asks the app for a decision's challenge, issued to the person, for this revision.
@@ -135,8 +136,11 @@ func SendDecision(ctx context.Context, apiURL, token string, p DecisionPrompt, k
 			"signature":         base64.RawURLEncoding.EncodeToString([]byte(armored)),
 		},
 	}
-	return postJSON(ctx, apiURL, token, "/packages/"+url.PathEscape(p.PackageID)+"/decisions",
-		map[string]any{"kind": p.Kind, "package_revision": p.Revision, "assertion": assertion}, http.StatusCreated, nil)
+	body := map[string]any{"kind": p.Kind, "package_revision": p.Revision, "assertion": assertion}
+	if p.Reason != "" {
+		body["reason"] = p.Reason
+	}
+	return postJSON(ctx, apiURL, token, "/packages/"+url.PathEscape(p.PackageID)+"/decisions", body, http.StatusCreated, nil)
 }
 
 // SigningArgs is the ssh-keygen command that signs the challenge file; it writes file+".sig".

@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { sshAssertion } from "../src/auth.js";
@@ -170,6 +172,33 @@ describe("deciding from the terminal room (plan step 14)", () => {
     expect(d.statusCode, d.body).toBe(201);
     // Once.
     expect((await post(cli, "/packages/WP-T4/decisions", { kind: "release", package_revision: 0, assertion })).statusCode).toBe(403);
+  });
+
+  it("`controlrod send-back` returns a card with its note, signed, as the command itself sends it (#494)", async () => {
+    await h.admin.query("insert into packages (id, revision, status, body) values ('WP-T5', 0, 'in-verification', $1)", [{ ...example, id: "WP-T5", revision: 0, status: "in-verification", title: "Terminal WP-T5" }]);
+    const { sendBack } = (await import(new URL("../../../scripts/lib/security-key.mjs", import.meta.url).href)) as {
+      sendBack: (call: unknown, id: string, note: string, o: object) => Promise<string>;
+    };
+    const home = mkdtempSync(join(tmpdir(), "cr-home-"));
+    const sshDir = mkdtempSync(join(tmpdir(), "cr-ssh-"));
+    writeFileSync(join(sshDir, "id_ed25519_sk.pub"), key.line);
+    const call = async (method: "GET" | "POST", url: string, payload?: object) => {
+      const r = await h.app.inject({ method, url, headers: cli, ...(payload ? { payload } : {}) });
+      if (r.statusCode >= 300) throw new Error(String(r.json().code));
+      return r.json() as unknown;
+    };
+    const revisions = async () => (await h.db.query("select revision, status from packages where id = 'WP-T5' order by revision")).rows;
+    const opts = (sign: (challenge: string) => string) => ({ home, sshDir, say: () => {}, sign: (_pub: string, _ns: string, challenge: string) => sign(challenge) });
+    // Another person's key decides nothing.
+    await expect(sendBack(call, "WP-T5", "Keep the old label", opts((c) => fakeSecurityKey().sign(c, { counter: 600 })))).rejects.toThrow();
+    expect(await revisions()).toEqual([{ revision: 0, status: "in-verification" }]);
+
+    expect(await sendBack(call, "WP-T5", "Keep the old label", opts((c) => key.sign(c, { counter: 600 })))).toMatch(/Sent back/);
+    expect(await revisions()).toEqual([{ revision: 0, status: "closed" }, { revision: 1, status: "draft" }]);
+    const d = (await h.db.query("select kind, body from decisions where package_id = 'WP-T5'")).rows;
+    expect(d).toHaveLength(1);
+    expect(d[0].kind).toBe("return");
+    expect(d[0].body.reason).toBe("Keep the old label");
   });
 });
 

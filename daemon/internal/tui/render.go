@@ -149,6 +149,8 @@ func renderFrameParts(state AppState) (string, string) {
 		box = append(box, renderHelp(state, w))
 	case state.Hist.Open:
 		box = append(box, renderHistory(state, w))
+	case state.ReturnNote.ID != "":
+		box = append(box, renderReturnNote(state, w))
 	}
 	if strings.TrimSpace(state.StatusToast) != "" {
 		box = append(box, renderToast(state, w))
@@ -1741,6 +1743,29 @@ func renderScramConfirm(state AppState, w int) string {
 	return strings.Join(lines, "\n")
 }
 
+// renderReturnNote is the box the return's note is typed in: its last lines, so the end shows.
+func renderReturnNote(state AppState, w int) string {
+	p := state.Palette
+	inner := w - 2
+	n := state.ReturnNote
+	lines := []string{
+		buildTopBorder("┌", "┐", "─", "[ SEND BACK: WHAT SHOULD CHANGE? ]", "[Esc] Leave it", w, p.Linework, p.BoldSlate),
+		frameRow("│", p.Linework, " "+p.Muted(TruncatePlain(n.Title+" · revision "+strconv.Itoa(n.Revision), inner-2)), inner),
+	}
+	typed := wrapText(PlainText(n.Text)+"▏", inner-2)
+	if len(typed) > 4 {
+		typed = typed[len(typed)-4:]
+	}
+	for _, l := range typed {
+		lines = append(lines, frameRow("│", p.Linework, " "+p.Slate(l), inner))
+	}
+	lines = append(lines,
+		frameRow("│", p.Linework, " "+p.Muted("Enter signs with your security key · Esc sends nothing"), inner),
+		p.Linework("└"+strings.Repeat("─", inner)+"┘"),
+	)
+	return strings.Join(lines, "\n")
+}
+
 func renderQuitConfirm(state AppState, w int) string {
 	p := state.Palette
 	inner := w - 2
@@ -1994,7 +2019,7 @@ func enterLabel(state AppState) string {
 // footerKeys is the one row that says what works right now, most important first.
 func footerKeys(state AppState) []string {
 	keys := footerKeysFor(state)
-	if state.SessionLabel != "" && !state.ScramConfirm && !state.QuitConfirm && !state.Help && !state.Hist.Open {
+	if state.SessionLabel != "" && !state.ScramConfirm && !state.QuitConfirm && !state.Help && !state.Hist.Open && state.ReturnNote.ID == "" {
 		keys = append([]string{"Ctrl+] back to " + state.SessionLabel}, keys...)
 	}
 	return keys
@@ -2010,6 +2035,8 @@ func footerKeysFor(state AppState) []string {
 		return []string{"Esc closes the keys"}
 	case state.Hist.Open:
 		return []string{"↑↓ choose", "Enter puts it in the prompt", "Esc back to your draft"}
+	case state.ReturnNote.ID != "":
+		return []string{"Enter signs the return", "Esc sends nothing", "Ctrl+U clears"}
 	case state.FilterMode:
 		return []string{"type to filter", "Enter keep", "Esc clear"}
 	case state.PromptMode && IsCommandDraft(state.PromptBuffer):
@@ -2180,13 +2207,16 @@ func decideKeys(item FleetItem) []string {
 	case item.GateStage == "release":
 		return []string{"a release · your key"}
 	}
-	return []string{"a accept · your key", "r return in the app"}
+	return []string{"a accept · your key", "r send back · your key"}
 }
 
 // decideBinds says what a signature here binds.
 func decideBinds(item FleetItem) string {
 	if !signsHere(item) {
 		return "a and r open the card in the app as it is then: check it shows this version."
+	}
+	if returnsHere(item) {
+		return fmt.Sprintf("a and r sign revision %d with your security key; the app refuses it if the work changed.", item.Revision)
 	}
 	return fmt.Sprintf("a signs revision %d with your security key; the app refuses it if the work changed.", item.Revision)
 }
@@ -2201,6 +2231,8 @@ func decideHelp(state AppState, back bool) [2]string {
 		return [2]string{"r", "return: opens it in the app to send it back with a note"}
 	case !signsHere(item):
 		return [2]string{"a", "accept: opens this card in the app, where you sign"}
+	case back && returnsHere(item):
+		return [2]string{"r", "send back: type what to change, then sign it with your security key"}
 	case back:
 		return [2]string{"r", "return: opens it in the app to send it back with a note"}
 	}

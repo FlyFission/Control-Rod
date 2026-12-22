@@ -119,9 +119,9 @@ export async function addCard(call, text, { project: wanted, rand } = {}) {
  * goes to that repository, as `controlrod "<task>"` does, so it is never made without its repo. A
  * card that ends up with no repo says so, with what to do to give it one.
  */
-export async function addCardHere(call, text, { project, repoTop, me = "controlrod", rand } = {}) {
+export async function addCardHere(call, text, { project, repoTop, me = "controlrod", rand, offerFolder } = {}) {
   if (!text.trim()) throw new CardError(`Say what needs doing, for example: ${me} card add "Fix the login typo"`);
-  if (!project && repoTop) return sendPrompt(call, repoTop, text.trim(), { me });
+  if (!project && repoTop) return sendPrompt(call, repoTop, text.trim(), { me, offerFolder });
   const { capture, project: p } = await addCard(call, text, { project, rand });
   const added = `Added ${capture.id}${p ? ` to ${p.name}` : ""}. Watch it with \`${me} cards\`.`;
   if (capture.checkout) return added;
@@ -131,17 +131,47 @@ export async function addCardHere(call, text, { project, repoTop, me = "controlr
   return `${added}\nThis card has no repo, so it gets no branch or pull request. ${fix}`;
 }
 
+/** Text an agent or a tool wrote, on one line and without control characters, so it cannot move the cursor. */
+const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
+
+/** The office items for this revision of a card. */
+const itemsOf = (pkg, office) => (Array.isArray(office) ? office.filter((o) => o.package_id === pkg.id && o.package_revision === pkg.revision) : []);
+
 /** A card's status in the board's words; a card in checking by its pre-check (apps/web/src/lib/board.ts). */
 export function cardStatus(pkg, office = []) {
-  const mine = Array.isArray(office) ? office.filter((o) => o.package_id === pkg.id && o.package_revision === pkg.revision) : [];
+  const mine = itemsOf(pkg, office);
   // An author that stopped to ask leaves the card in work with no run going: it waits on the person.
   if (pkg.status === "in-work" && mine.some((o) => o.kind === "question")) return "Needs you";
   if (pkg.status === "in-verification") {
     if (mine.some((o) => o.kind === "dispute")) return "Needs you";
     if (mine.some((o) => o.kind === "accept")) return "Ready to accept";
   }
+  // The latest run failed, stopped or was lost (issue #392): nothing is working on it any more.
+  if (mine.some((o) => ENDED.has(o.kind))) return "Did not finish";
   return STATUS[pkg.status] ?? pkg.status;
 }
+
+/** Office items for a run that ended without a result. */
+const ENDED = new Set(["unfinished", "lost"]);
+
+/** Why a card is not moving, in one short line, or "": a run that ended, a question, or a held run. */
+export function cardCause(pkg, office = []) {
+  const mine = itemsOf(pkg, office);
+  const status = cardStatus(pkg, office);
+  const why =
+    status === "Did not finish" ? mine.find((o) => ENDED.has(o.kind))
+    : status === "Needs you" ? mine.find((o) => o.kind === "question" || o.kind === "dispute")
+    : status === "Ready to accept" ? undefined
+    : mine.find((o) => o.kind === "permission"); // a run held before it could start
+  return why ? short(why.detail) : "";
+}
+
+const short = (text) => {
+  const s = oneLine(text);
+  return s.length > 140 ? `${s.slice(0, 139).trimEnd()}…` : s;
+};
+
+const cardLine = (status, id, title, cause) => `${status.padEnd(15)}  ${id}  ${oneLine(title)}${cause ? ` (${cause})` : ""}`;
 
 /** One line per card, newest first: column, id, title. Captures still waiting for intake come first. */
 export async function listCards(call, { project: wanted } = {}) {
@@ -150,19 +180,23 @@ export async function listCards(call, { project: wanted } = {}) {
   const packages = (await call("GET", "/packages")) ?? [];
   const captures = (await call("GET", "/captures")) ?? [];
   const lines = [];
+  // A task still waiting for its plan has no card yet; the office's figures say what holds it, a
+  // missing agent say. An app that does not answer leaves the line without a cause.
+  const waiting = captures.some((c) => c.disposition === "pending") ? ((await call("GET", "/office/figures").catch(() => null))?.figures ?? []) : [];
   for (const c of captures) {
     if (c.disposition !== "pending") continue;
     if (project && !String(c.text).includes(`[project-id:${project.id}]`)) continue;
     const words = String(c.text).replace(/\[[a-z-]+:[^\]]*\]/g, "").trim().split("\n")[0];
-    lines.push(`${"New".padEnd(15)}  ${c.id}  ${words}`);
+    const held = waiting.find((f) => (f.capture_id ?? f.package_id) === c.id && f.state !== "working");
+    lines.push(cardLine("New", c.id, words, held ? short(held.cause) : ""));
   }
   // Where a card stands, as the board reads it: an accept from the pre-check for this revision means
   // it is ready to accept, a dispute (#444) or an author's open question means it waits for you. An app too old to
   // open the office to this token leaves every such card "Being checked", as before.
-  const office = packages.some((p) => p.status === "in-verification" || p.status === "in-work") ? ((await call("GET", "/office").catch(() => [])) ?? []) : [];
+  const office = packages.some((p) => p.status === "in-verification" || p.status === "in-work" || p.status === "released") ? ((await call("GET", "/office").catch(() => [])) ?? []) : [];
   for (const p of packages) {
     if (project && p.project !== project.id) continue;
-    lines.push(`${cardStatus(p, office).padEnd(15)}  ${p.id}  ${p.title ?? ""}`);
+    lines.push(cardLine(cardStatus(p, office), p.id, p.title, cardCause(p, office)));
   }
   return lines;
 }
@@ -193,8 +227,12 @@ export function gitTop(cwd) {
   return top;
 }
 
-/** Sends a task for the repository at `repoPath`. Returns the one line to print; throws CardError when it did not go. */
-export async function sendPrompt(call, repoPath, text, { me = "controlrod" } = {}) {
+/**
+ * Sends a task for the repository at `repoPath`. Returns the one line to print; throws CardError when
+ * it did not go. `offerFolder(folder)` asks the person, once, whether to add the folder that holds a
+ * repository Control Rod does not know yet (issue #402); true means it was added, so the task is sent again.
+ */
+export async function sendPrompt(call, repoPath, text, { me = "controlrod", offerFolder } = {}) {
   const name = basename(repoPath);
   let done;
   try {
@@ -204,6 +242,7 @@ export async function sendPrompt(call, repoPath, text, { me = "controlrod" } = {
       throw new CardError(`${name} has no project yet. Type this task once in the board's prompt in your browser to make it (one press).`, e);
     }
     if (e instanceof CardError && e.code === "repo-not-in-folders") {
+      if (offerFolder && (await offerFolder(dirname(repoPath)))) return sendPrompt(call, repoPath, text, { me });
       throw new CardError(`${e.message}\nAdd its folder with: ${me} folders add ${dirname(repoPath)}`, e);
     }
     throw e;
@@ -214,7 +253,7 @@ export async function sendPrompt(call, repoPath, text, { me = "controlrod" } = {
   } catch {
     // The card is added either way; the folder's name stands in for the project's.
   }
-  return `Added to ${project}; ${done.expected_to_start ? "it starts on its own." : "it waits for you to start it."}`;
+  return `Added to ${project}; ${done.expected_to_start ? "it starts on its own." : `it does not start on its own. \`${me} cards\` shows what it waits for.`}`;
 }
 
 /** The question's options, numbered from 1 as the board numbers them. */
@@ -257,7 +296,7 @@ export async function noteCard(call, cardId, text) {
   const run = (view?.runs ?? [])
     .filter((r) => r.role === "author" && r.package_revision === rev && (r.status === "running" || r.status === "queued"))
     .sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at))[0];
-  if (!run) throw new CardError(`No agent is working on card ${cardId} right now. To change finished work, send it back with a note from the board.`);
+  if (!run) throw new CardError(`No agent is working on card ${cardId} right now. To change finished work, send it back: controlrod send-back ${cardId} "what to change"`);
   const sent = await call("POST", `/packages/${encodeURIComponent(cardId)}/runs/${encodeURIComponent(run.id)}/follow-up`, { text: note });
   return sent?.restarts ? "Sent. The agent stops and starts again with your note and its work so far." : "Sent. The agent reads your note when it starts.";
 }

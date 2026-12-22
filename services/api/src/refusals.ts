@@ -301,6 +301,7 @@ export const REASONS: Record<string, Reason> = {
   "undo-refused": r("The landed work could not be taken back out.", "Read the message for why; nothing in your repository changed."),
   "workspace-exists": r("A workspace or worktree already exists at that target path.", "Choose another branch name or remove the existing worktree."),
   "checkout-not-linked-worktree": r("A card can only work in its own git worktree. A fresh clone or a branch in your main clone keeps Git's own files inside the folder, where the agent could change them.", "Prepare the card's workspace as a new git worktree, which is what New Work and Quick add do."),
+  "repo-no-commits": r("That repository has no commits yet, so there is nothing to start a branch from.", "Commit something in it first, for example a README, then try again."),
   "repo-identity-mismatch": r("An existing folder at that path points to a different repository.", "Use a clean folder or choose a different workspace root."),
   "invalid-strategy": r("The workspace strategy must be 'worktree', 'fresh-clone', or 'branch'.", "Choose one of worktree, fresh-clone, or branch."),
   "worktree-dirty": r("The worktree has uncommitted changes.", "Commit, capture a checkpoint, or pass force=true."),

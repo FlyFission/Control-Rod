@@ -464,6 +464,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 		case ActionSignDecision:
 			words := DecisionWords(act.Decision)
+			signingBefore := signing
 			switch {
 			case !inTTY || !outTTY:
 				state.StatusToast = "Signing needs a terminal"
@@ -488,6 +489,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 					state.StatusToast = "Not signed: " + err.Error()
 					break
 				}
+				prompt.Reason = act.Reason
 				file, err := writeChallenge(prompt.Challenge)
 				if err != nil {
 					state.StatusToast = "Not signed: " + err.Error()
@@ -510,6 +512,10 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				typed := append(append([]byte(nil), unread...), dec.Held()...)
 				unread, handedOff = nil, true
 				enterFramed(typed)
+			}
+			// Nothing started to sign: a typed note comes back to its box, never lost.
+			if signing == signingBefore {
+				state = keepReturnNote(state, DecisionPrompt{PackageID: act.PackageID, Title: act.PromptText, Kind: act.Decision, Revision: act.Revision, Reason: act.Reason})
 			}
 		case ActionShell, ActionCode, ActionResumeSession:
 			if !inTTY || !outTTY {
@@ -655,6 +661,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				removeChallenge(p.file)
 				if !ok {
 					state.StatusToast = "Not signed: nothing was sent to the app"
+					state = keepReturnNote(state, p.prompt)
 				} else {
 					state.StatusToast = "Sending your signature to " + DecisionWords(p.prompt.Kind) + " “" + p.prompt.Title + "”…"
 					signSending = true
@@ -679,6 +686,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			signSending = false
 			if r.err != nil {
 				state.StatusToast = "Not " + pastTense(r.prompt.Kind) + ": " + r.err.Error()
+				state = keepReturnNote(state, r.prompt)
 			} else {
 				state.StatusToast = strings.ToUpper(pastTense(r.prompt.Kind)[:1]) + pastTense(r.prompt.Kind)[1:] + " “" + r.prompt.Title + "”, signed with your security key"
 			}

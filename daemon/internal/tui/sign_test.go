@@ -124,9 +124,9 @@ func TestDecideKeysFollowTheGate(t *testing.T) {
 	if act.Kind != ActionSignDecision || act.Decision != "accept" || act.Revision != 4 || act.PromptText != "Fix the login" {
 		t.Fatalf("%+v", act)
 	}
-	// Return takes a note, which the app asks for: r opens it there.
-	if _, act := decideKey(st, item, true); act.Kind != ActionDecisionReturn {
-		t.Fatalf("%+v", act)
+	// Return takes a note: r asks for it here, and signs nothing until it is typed.
+	if s, act := decideKey(st, item, true); act.Kind != ActionNone || s.ReturnNote.ID != "P-1" || s.ReturnNote.Revision != 4 {
+		t.Fatalf("%+v %+v", act, s.ReturnNote)
 	}
 	item.GateStage = "release"
 	if _, act := decideKey(st, item, false); act.Decision != "release" {
@@ -140,13 +140,16 @@ func TestDecideKeysFollowTheGate(t *testing.T) {
 	if _, act := decideKey(st, item, false); act.Kind != ActionDecisionApprove {
 		t.Fatalf("no revision reading: the app decides: %+v", act)
 	}
+	if _, act := decideKey(st, item, true); act.Kind != ActionDecisionReturn {
+		t.Fatalf("no revision reading: the app takes the return: %+v", act)
+	}
 	held := st
 	held.Review.Condition = "changed"
 	item.RevisionKnown = true
 	if s, act := decideKey(held, item, false); act.Kind != ActionNone || !strings.Contains(s.StatusToast, "held") {
 		t.Fatalf("a changed review holds deciding: %+v", act)
 	}
-	if strings.Join(decideKeys(item), " ") != "a accept · your key r return in the app" {
+	if strings.Join(decideKeys(item), " ") != "a accept · your key r send back · your key" {
 		t.Fatalf("%v", decideKeys(item))
 	}
 	item.GateStage = "in-work"
@@ -172,5 +175,91 @@ func TestTitlesAreText(t *testing.T) {
 	}
 	if cardTitle(FleetItem{Summary: "a\x1bb"}) != "ab" {
 		t.Fatal("the signing frame's title is text too")
+	}
+}
+
+// Sending work back from the room: r opens the note, Enter signs a return of the revision on
+// screen, and nothing is signed without a note, after a change, or on Esc.
+func TestReturnNote(t *testing.T) {
+	open := func() AppState {
+		st := NewAppState(DemoSnapshot(fixedTime()), NewPalette(ColorNone))
+		st.Width, st.Height, st.PromptMode, st.Level = 80, 24, false, Level3Decision
+		item := FleetItem{ID: "P-1", Summary: "Fix the login", GateStage: "accept", Revision: 4, RevisionKnown: true}
+		st.Review = PinnedReview{Item: item, OpenedAt: st.Now}
+		st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: 'r'})
+		if st.ReturnNote.ID != "P-1" {
+			t.Fatalf("r opens the note: %+v %q", st.ReturnNote, st.StatusToast)
+		}
+		return st
+	}
+	typed := func(st AppState, text string) AppState {
+		for _, r := range text {
+			st, _ = Update(st, KeyEvent{Kind: KeyRune, Rune: r})
+		}
+		return st
+	}
+	enter := KeyEvent{Kind: KeyEnter}
+
+	// Letters that are room keys (q, a, S, 1) are only text here.
+	st := typed(open(), "quit as 1 S")
+	if st.ReturnNote.Text != "quit as 1 S" || st.QuitConfirm || st.ScramConfirm || st.Level != Level3Decision {
+		t.Fatalf("%+v", st.ReturnNote)
+	}
+	out := renderFrame(st)
+	if !strings.Contains(out, "WHAT SHOULD CHANGE") || !strings.Contains(out, "quit as 1 S") {
+		t.Fatalf("the box shows the note:\n%s", out)
+	}
+	st, act := Update(st, enter)
+	if act.Kind != ActionSignDecision || act.Decision != "return" || act.Revision != 4 || act.PackageID != "P-1" || act.Reason != "quit as 1 S" || st.ReturnNote.ID != "" {
+		t.Fatalf("%+v", act)
+	}
+	// Not signed, or refused: the note is back in its box, on that work only.
+	p := DecisionPrompt{PackageID: "P-1", Title: "Fix the login", Kind: "return", Revision: 4, Reason: "quit as 1 S"}
+	if back := keepReturnNote(st, p); back.ReturnNote.Text != "quit as 1 S" {
+		t.Fatalf("%+v", back.ReturnNote)
+	}
+	other := st
+	other.Review.Item.ID = "P-2"
+	if back := keepReturnNote(other, p); back.ReturnNote.ID != "" {
+		t.Fatal("never on another work's card")
+	}
+
+	if s, act := Update(typed(open(), "  "), enter); act.Kind != ActionNone || s.ReturnNote.ID == "" {
+		t.Fatalf("an empty note signs nothing: %+v", act)
+	}
+	changed := typed(open(), "Keep the label")
+	changed.Review.Condition = "changed"
+	if s, act := Update(changed, enter); act.Kind != ActionNone || s.ReturnNote.Text != "Keep the label" {
+		t.Fatalf("changed work is not signed for, and the note is kept: %+v", act)
+	}
+	moved := typed(open(), "Keep the label")
+	moved.Review.Item.Revision = 5
+	if _, act := Update(moved, enter); act.Kind != ActionNone {
+		t.Fatalf("only the revision the note was opened on: %+v", act)
+	}
+	if s, act := Update(typed(open(), "x"), KeyEvent{Kind: KeyEsc}); act.Kind != ActionNone || s.ReturnNote.ID != "" {
+		t.Fatalf("Esc sends nothing: %+v", act)
+	}
+	if s := typed(open(), strings.Repeat("a", maxReturnNote+5)); len(s.ReturnNote.Text) != maxReturnNote {
+		t.Fatalf("a note is bounded: %d", len(s.ReturnNote.Text))
+	}
+}
+
+// The note travels with the signed return, and an accept carries none.
+func TestReturnSendsItsNote(t *testing.T) {
+	var sent map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent = nil
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	p := DecisionPrompt{PackageID: "P-1", Kind: "return", Revision: 2, Challenge: "c", Reason: "Keep the label"}
+	if err := SendDecision(context.Background(), srv.URL, "tok", p, SecurityKey{CredentialID: "x"}, "sig"); err != nil || sent["reason"] != "Keep the label" || sent["kind"] != "return" {
+		t.Fatalf("%v %v", sent, err)
+	}
+	p.Kind, p.Reason = "accept", ""
+	if err := SendDecision(context.Background(), srv.URL, "tok", p, SecurityKey{CredentialID: "x"}, "sig"); err != nil || sent["reason"] != nil {
+		t.Fatalf("%v %v", sent, err)
 	}
 }

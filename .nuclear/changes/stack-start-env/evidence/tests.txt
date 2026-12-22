@@ -1,0 +1,17 @@
+# d19683f on Linux, 2026-12-22T03:14:16Z
+## scripts
+# tests 184
+# pass 180
+# fail 0
+# skipped 4
+## api
+ Test Files  2 passed (2)
+      Tests  71 passed (71)
+ Test Files  2 passed (2)
+      Tests  57 passed (57)
+## desktop
+ Test Files  20 passed (20)
+      Tests  107 passed (107)
+## go (Linux fence)
+--- PASS: TestFenceHidesOtherProcesses (0.10s)
+ok  	github.com/flyfission/control-rod/daemon/internal/runner	0.105s

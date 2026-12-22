@@ -16,6 +16,8 @@ const shell = {
   CONTROLROD_SIGNING_KEY_STORE: "/Users/me/.controlrod/keys",
   CONTROLROD_DATABASE_URL: "postgres://app:hunter2hunter2@127.0.0.1:5432/app",
   GH_TOKEN: "ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  GITHUB_TOKEN: "ghp_ffffffffffffffffffffffffffffffffffff",
+  GH_CONFIG_DIR: "/Users/me/.config/gh-work",
   ANTHROPIC_API_KEY: "sk-ant-api03-bbbbbbbbbbbbbbbbbbbb",
   CLAUDE_CODE_OAUTH_TOKEN: "oauth-cccccccccccccccccccc",
   AWS_SECRET_ACCESS_KEY: "dddddddddddddddddddddddd",
@@ -27,12 +29,13 @@ const shell = {
 test("on macOS the stack starts with only what it uses, and no secret", () => {
   const { env, secrets } = stackEnv(shell, "darwin");
   assert.deepEqual(Object.keys(env).sort(), [
-    "CONTROLROD_HOME", "CONTROLROD_SIGNING_KEY_STORE", "HOME", "HTTPS_PROXY", "LANG", "LC_ALL", "PATH", "SSH_AUTH_SOCK",
+    "CONTROLROD_HOME", "CONTROLROD_SIGNING_KEY_STORE", "GH_CONFIG_DIR", "HOME", "HTTPS_PROXY", "LANG", "LC_ALL", "PATH", "SSH_AUTH_SOCK",
   ]);
-  for (const v of Object.values(env)) assert.ok(!/hunter2|ghp_|sk-ant|oauth-|dddd|eeee/.test(v));
+  for (const v of Object.values(env)) assert.ok(!/hunter2|ghp_|ffff|sk-ant|oauth-|dddd|eeee/.test(v));
   // What the control plane needs is handed over beside it; the rest only so run logs hide it.
   assert.equal(secrets.CONTROLROD_DATABASE_URL, shell.CONTROLROD_DATABASE_URL);
   assert.equal(secrets.GH_TOKEN, shell.GH_TOKEN);
+  assert.equal(secrets.GITHUB_TOKEN, shell.GITHUB_TOKEN);
   assert.deepEqual([...secrets.mask].sort(), [shell.ANTHROPIC_API_KEY, shell.AWS_SECRET_ACCESS_KEY, shell.BACKUP_PASSPHRASE, shell.CLAUDE_CODE_OAUTH_TOKEN, shell.NPM_CONFIG__AUTHTOKEN].sort());
 });
 

@@ -3,7 +3,7 @@
 1. `GITHUB_TOKENS` lists every token name gh reads; all go in the secrets file on macOS.
 2. `hostGitEnv` puts each handed-over token back into the child environment of host git and gh calls only, never into `process.env`; a value already in the environment wins, so gh's own precedence holds.
 3. `GH_CONFIG_DIR` and `GH_HOST` (not secrets) are kept in the start-up environment.
-4. Each new macOS launch gets its own `CONTROLROD_STACK_LAUNCH` id, written into the secrets file; a launch with no secrets removes any old file; the control plane takes the file only when the id matches its own and removes it either way.
+4. Each new macOS launch gets its own `CONTROLROD_STACK_LAUNCH` id and its own `stack-secrets-<launch>.json`, so two launches at once never overwrite each other; the control plane reads only its own launch's file and removes it; files a launch left behind are removed by a later launch after ten minutes.
 5. Tests for each; the scripts and API suites pass.
 
 ## Required links

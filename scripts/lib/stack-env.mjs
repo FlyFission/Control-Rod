@@ -10,8 +10,11 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+/** Every token gh reads, highest precedence first (`gh help environment`); host gh calls get them back. */
+export const GITHUB_TOKENS = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
+
 /** Secrets the control plane reads, handed over in the secrets file rather than the environment. */
-export const STACK_SECRETS = ["CONTROLROD_DATABASE_URL", "CONTROLROD_DB_READER_URL", "CONTROLROD_DB_WRITER_URL", "GH_TOKEN"];
+export const STACK_SECRETS = ["CONTROLROD_DATABASE_URL", "CONTROLROD_DB_READER_URL", "CONTROLROD_DB_WRITER_URL", ...GITHUB_TOKENS];
 
 // What the programs, the agent CLIs the daemon starts and each card's setup step read.
 const KEEP = new Set([
@@ -19,7 +22,7 @@ const KEEP = new Set([
   "FORCE_COLOR", "CLICOLOR_FORCE", "CI",
   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
-  "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME", "GIT_CONFIG_GLOBAL", "GNUPGHOME", "SSH_AUTH_SOCK",
+  "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME", "GH_CONFIG_DIR", "GH_HOST", "GIT_CONFIG_GLOBAL", "GNUPGHOME", "SSH_AUTH_SOCK",
   "GOPATH", "GOMODCACHE", "GOCACHE", "GOROOT", "GOPROXY", "GOPRIVATE", "GONOPROXY", "GONOSUMDB", "GONOSUMCHECK",
   "GOSUMDB", "GOINSECURE", "GOFLAGS", "GOTOOLCHAIN", "GOENV", "NVM_DIR",
   "ELECTRON_RUN_AS_NODE",

@@ -12,21 +12,27 @@ describe("secrets handed to the control plane", () => {
     const home = mkdtempSync(join(tmpdir(), "stack-secrets-"));
     const token = "ghp_" + "Z9y8X7w6V5".repeat(4).slice(0, 36);
     const other = "sk-live-" + "q".repeat(24);
+    const token2 = "ghp_" + "W4v3".repeat(9);
     // As on macOS, where the launcher left GH_TOKEN out of the environment.
     const before = process.env.GH_TOKEN;
+    const before2 = process.env.GITHUB_TOKEN;
     delete process.env.GH_TOKEN;
+    delete process.env.GITHUB_TOKEN;
     try {
-      writeFileSync(join(home, "stack-secrets.json"), JSON.stringify({ GH_TOKEN: token, mask: [other] }), { mode: 0o600 });
+      writeFileSync(join(home, "stack-secrets.json"), JSON.stringify({ GH_TOKEN: token, GITHUB_TOKEN: token2, mask: [other] }), { mode: 0o600 });
       loadStackSecrets(home);
       expect(existsSync(join(home, "stack-secrets.json"))).toBe(false);
       expect(stackSecret("GH_TOKEN")).toBe(token);
       expect(process.env.GH_TOKEN).not.toBe(token);
       // Host git and gh still get it, only in their own environment.
       expect(hostGitEnv().GH_TOKEN).toBe(token);
+      expect(hostGitEnv().GITHUB_TOKEN).toBe(token2);
+      expect(process.env.GITHUB_TOKEN).toBeUndefined();
       expect(environmentSecrets()).toEqual(expect.arrayContaining([token, other]));
       expect(maskSecrets(`push with ${other} done`)).not.toContain(other);
     } finally {
       if (before !== undefined) process.env.GH_TOKEN = before;
+      if (before2 !== undefined) process.env.GITHUB_TOKEN = before2;
       rmSync(home, { recursive: true, force: true });
     }
   });

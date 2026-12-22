@@ -14,6 +14,7 @@
  * Masking keeps a recognizable prefix (`ghp_`, `sk-ant-`) so a reader still knows which kind of
  * secret was there. It never shortens a log line to nothing and never touches digests or ids.
  */
+import { handedSecretValues } from "./stack-secrets.js";
 
 /** What replaces a secret. Plain words, so a reader knows nothing broke. */
 export const HIDDEN = "[secret hidden]";
@@ -88,6 +89,8 @@ const SECRET_ENV_NAME = /(?:TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACC
 /** This process's secret-named environment values, longest first so a value inside another is still found. */
 export function environmentSecrets(env: NodeJS.ProcessEnv = process.env): string[] {
   const out = new Set<string>();
+  // On macOS the launcher hands secrets over beside the environment (stack-secrets.ts).
+  if (env === process.env) for (const v of handedSecretValues()) if (v.length >= 12 && !placeholder(v)) out.add(v);
   for (const [k, v] of Object.entries(env)) {
     if (!v || v.length < 12 || !SECRET_ENV_NAME.test(k) || placeholder(v)) continue;
     // A variable that names where a secret lives (GOOGLE_APPLICATION_CREDENTIALS=/home/me/key.json) holds a path, not the secret.

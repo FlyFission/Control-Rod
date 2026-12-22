@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { defaultWorkspaceRoot } from "./repo-paths.js";
+import { stackSecret } from "./stack-secrets.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -69,6 +70,10 @@ export function hostGitEnv(
     if (key.startsWith("GIT_") && !SAFE_GIT_ENV_VARS.has(key)) continue;
     env[key] = value;
   }
+  // On macOS the launcher hands GH_TOKEN over beside the environment (stack-secrets.ts); host git and
+  // gh still get it, as they did when it was inherited.
+  const token = stackSecret("GH_TOKEN");
+  if (token && !env.GH_TOKEN) env.GH_TOKEN = token;
   delete env.SSH_ASKPASS;
   env.SSH_ASKPASS_REQUIRE = "never";
   env.GIT_TERMINAL_PROMPT = "0";

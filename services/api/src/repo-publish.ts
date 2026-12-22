@@ -11,6 +11,7 @@ import {
   resolveSafeWorkspaceRoot,
   resolveWithoutSymlinks,
 } from "./repo-paths.js";
+import { stackSecret } from "./stack-secrets.js";
 
 /** What publishing an accepted card's checkout did. */
 /**
@@ -201,7 +202,7 @@ export async function publishCheckout(input: PublishInput, testing: { pushUrl?: 
     // These git processes run with an empty home of their own, so `gh auth git-credential` cannot
     // find the person's GitHub sign-in there and the push is refused. The token is read once with
     // the person's own environment and given only to these git processes and their helper.
-    const token = process.env.GH_TOKEN || (await gh(["auth", "token", "--hostname", "github.com"], ghOpts).catch(() => ""));
+    const token = stackSecret("GH_TOKEN") || (await gh(["auth", "token", "--hostname", "github.com"], ghOpts).catch(() => ""));
     const pushOpts = token ? { ...opts, extraEnv: { ...env, GH_TOKEN: token } } : opts;
     // The branch is this package revision's own: absent, or already exactly this commit (a retry).
     const remote = await git([...pinned, ...cred, "ls-remote", target, `refs/heads/${branch}`], pushOpts);

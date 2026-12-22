@@ -16,12 +16,14 @@ import { choosePgPort } from "./pg-port.js";
 import { watchDatabase } from "./pg-watch.js";
 import { checkAtStart, updateNoticeFor } from "./update-notice.js";
 import { questionTimeoutFrom } from "./question-timeout.js";
+import { loadStackSecrets, stackSecret } from "./stack-secrets.js";
 
 /**
  * Starts Control Rod on this machine: an embedded Postgres in ~/.controlrod/pg, the control
  * plane on port 7300, and a daemon token in ~/.controlrod/daemon.token (owner read-only).
  */
 const home = process.env.CONTROLROD_HOME ?? join(homedir(), ".controlrod");
+loadStackSecrets(home);
 const port = Number(process.env.CONTROLROD_PORT ?? 7300);
 const root = resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -46,7 +48,13 @@ if (Number.isInteger(launcher) && launcher > 1) {
     if (process.ppid !== launcher) void onLauncherGone();
   }, 1000).unref();
 }
-let dbUrl = process.env.CONTROLROD_DATABASE_URL ?? "";
+let dbUrl = stackSecret("CONTROLROD_DATABASE_URL") ?? "";
+if (!dbUrl && process.env.CONTROLROD_EXTERNAL_DATABASE === "1") {
+  // The launcher named an external database but its address was not handed over: never fall back to
+  // a different, embedded database.
+  console.error("\nThe external database's address did not reach the control plane. Start Control Rod again.\n");
+  process.exit(1);
+}
 if (!dbUrl) {
   const pgPassword = privateFile(join(home, "pg.password"), () => randomBytes(24).toString("hex"));
   const pgDir = join(home, "pg");
@@ -117,8 +125,10 @@ if (!dbUrl) {
 }
 // The app reads and writes through two logins of its own (specification 10.1). An administrator of
 // an external database can issue them; otherwise the app creates them, keeping their passwords here.
-const roleUrls = process.env.CONTROLROD_DB_READER_URL && process.env.CONTROLROD_DB_WRITER_URL
-  ? { readerUrl: process.env.CONTROLROD_DB_READER_URL, writerUrl: process.env.CONTROLROD_DB_WRITER_URL }
+const readerUrl = stackSecret("CONTROLROD_DB_READER_URL");
+const writerUrl = stackSecret("CONTROLROD_DB_WRITER_URL");
+const roleUrls = readerUrl && writerUrl
+  ? { readerUrl, writerUrl }
   : undefined;
 const db = await openDb(dbUrl, roleUrls
   ? { urls: roleUrls }

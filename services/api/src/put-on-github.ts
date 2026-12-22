@@ -10,6 +10,7 @@ import { secretInChange } from "./repo-publish.js";
 import { environmentSecrets, findSecrets } from "./secret-mask.js";
 import { localRepoName } from "./repos.js";
 import { listWorkspaceProjects } from "./workspace-projects.js";
+import { stackSecret } from "./stack-secrets.js";
 
 /**
  * Put on GitHub (folders-or-repos spec, "Switching without losing cards"): a project in a plain folder
@@ -266,7 +267,7 @@ async function pushTo(input: { path: string; root: string; github: string; commi
     const clean = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_SYSTEM: "/dev/null", GIT_NO_REPLACE_OBJECTS: "1", HOME: home, XDG_CONFIG_HOME: home };
     await git(["init", "-q", "--bare", repo], { cwd: scratch, workspaceRoot: scratch, extraEnv: clean });
     writeFileSync(join(repo, "objects", "info", "alternates"), `${join(common, "objects")}\n`, { mode: 0o600 });
-    const token = process.env.GH_TOKEN || (await gh(["auth", "token", "--hostname", "github.com"], { timeout: 30_000, ceilingDir: input.root, host: "github.com" }).catch(() => ""));
+    const token = stackSecret("GH_TOKEN") || (await gh(["auth", "token", "--hostname", "github.com"], { timeout: 30_000, ceilingDir: input.root, host: "github.com" }).catch(() => ""));
     const pinned = ["-c", "push.followTags=false", "-c", "push.recurseSubmodules=no", "-c", "push.gpgSign=false", "-c", "http.followRedirects=false", "-c", "http.sslVerify=true", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
     await git([...pinned, "push", "--no-follow-tags", "--no-recurse-submodules", "--no-verify", input.url, `${input.commit}:refs/heads/${input.branch}`], {
       cwd: scratch, workspaceRoot: scratch, timeout: 10 * 60_000, extraEnv: { ...clean, GIT_DIR: repo, ...(token ? { GH_TOKEN: token } : {}) },

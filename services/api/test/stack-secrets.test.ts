@@ -40,4 +40,26 @@ describe("secrets handed to the control plane", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+  it("use a database address only when this start asked for an external database", () => {
+    const home = mkdtempSync(join(tmpdir(), "stack-secrets-"));
+    const url = "postgres://old:" + "p".repeat(16) + "@127.0.0.1:5432/old";
+    const marker = process.env.CONTROLROD_EXTERNAL_DATABASE;
+    delete process.env.CONTROLROD_EXTERNAL_DATABASE;
+    try {
+      // Left by an earlier start that never reached the control plane.
+      writeFileSync(join(home, "stack-secrets.json"), JSON.stringify({ CONTROLROD_DB_READER_URL: url }), { mode: 0o600 });
+      loadStackSecrets(home);
+      expect(existsSync(join(home, "stack-secrets.json"))).toBe(false);
+      expect(stackSecret("CONTROLROD_DB_READER_URL")).toBe(process.env.CONTROLROD_DB_READER_URL || undefined);
+      process.env.CONTROLROD_EXTERNAL_DATABASE = "1";
+      writeFileSync(join(home, "stack-secrets.json"), JSON.stringify({ CONTROLROD_DB_READER_URL: url }), { mode: 0o600 });
+      loadStackSecrets(home);
+      expect(stackSecret("CONTROLROD_DB_READER_URL")).toBe(url);
+    } finally {
+      if (marker === undefined) delete process.env.CONTROLROD_EXTERNAL_DATABASE;
+      else process.env.CONTROLROD_EXTERNAL_DATABASE = marker;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 });

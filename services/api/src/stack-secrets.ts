@@ -16,6 +16,9 @@ export function loadStackSecrets(home: string): void {
     if (got && typeof got === "object") {
       for (const [k, v] of Object.entries(got)) {
         if (k === "mask" && Array.isArray(v)) maskOnly.push(...v.filter((x): x is string => typeof x === "string" && x.length > 0));
+        // A database address counts only when this start asked for an external database: a file left by
+        // an earlier start that never reached the control plane must not point this one at that database.
+        else if (k.startsWith("CONTROLROD_") && process.env.CONTROLROD_EXTERNAL_DATABASE !== "1") continue;
         else if (typeof v === "string" && v) handed.set(k, v);
       }
     }

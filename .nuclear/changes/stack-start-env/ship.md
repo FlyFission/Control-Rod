@@ -14,11 +14,11 @@ Ben Huffer chose "Yes, merge PR 534 when green" (2026-12-22T13:56:27Z, head `1a0
 | Field | Entry |
 |---|---|
 | Decision | Merge #534 to main once CI is green, after review fixes |
-| Question | Merge PR 534 when green, after review fixes to scripts/lib/stack-env.mjs and scripts/test/stack-env.test.mjs? |
-| Answer | Ben Huffer chose "Yes, merge PR 534 when green" |
-| Given | 2026-12-22T14:03:49Z |
-| Head when asked | `2ea5820` |
-| Later changes | this Signature table only, and a merge of main if main moved |
+| Question | 1: "Merge PR 534 when green, protected files: scripts/cr.mjs, scripts/lib/stack-env.mjs, scripts/lib/instance.mjs, scripts/test/stack-env.test.mjs, apps/desktop/src/main/lifecycle.ts, daemon/internal/runner/procinfo_linux_test.go?" 2: "Merge PR 534 when green, after review fixes to scripts/lib/stack-env.mjs and scripts/test/stack-env.test.mjs?" Together they name every trust surface this PR changes; the files only question 1 names have not changed since it was asked |
+| Answer | 1: Ben Huffer chose "Yes, merge PR 534 when green". 2: Ben Huffer chose "Yes, merge PR 534 when green" |
+| Given | 1: 2026-12-22T13:56:27Z, decision card in the project thread. 2: 2026-12-22T14:03:49Z, same thread |
+| Head when asked | 1: `1a0163d`. 2: `2ea5820` |
+| Later changes | this Signature table, `services/api/src/stack-secrets.ts` (not a trust surface: a handed-over database address is used only when the launch marked an external database), and a merge of main if main moved |
 | Limit | Covers the pull request as it stands when asked |
 | Recorded by | The agent, from the owner's answer. No signature or initials are typed for the owner |
 

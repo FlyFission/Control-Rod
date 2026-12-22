@@ -18,7 +18,7 @@ Ben Huffer chose "Yes, merge PR 534 when green" (2026-12-22T13:56:27Z, head `1a0
 | Answer | 1: Ben Huffer chose "Yes, merge PR 534 when green". 2: Ben Huffer chose "Yes, merge PR 534 when green" |
 | Given | 1: 2026-12-22T13:56:27Z, decision card in the project thread. 2: 2026-12-22T14:03:49Z, same thread |
 | Head when asked | 1: `1a0163d`. 2: `2ea5820` |
-| Later changes | this Signature table, `services/api/src/stack-secrets.ts` (not a trust surface: a handed-over database address is used only when the launch marked an external database), and a merge of main if main moved |
+| Later changes | this Signature table, `scripts/cr.mjs` (background start passes the resolved home; asked again), `services/api/src/stack-secrets.ts` (not a trust surface: a handed-over database address is used only when the launch marked an external database), and a merge of main if main moved |
 | Limit | Covers the pull request as it stands when asked |
 | Recorded by | The agent, from the owner's answer. No signature or initials are typed for the owner |
 

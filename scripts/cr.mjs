@@ -737,7 +737,8 @@ async function startBackground({ open = false } = {}) {
     cwd: root,
     detached: true,
     stdio: ["ignore", fd, fd],
-    env: { ...stackStartEnv(home), CONTROLROD_LAUNCH_MODE: "background" },
+    // The home as resolved here: on macOS INIT_CWD is left out, so a relative CONTROLROD_HOME would resolve elsewhere.
+    env: { ...stackStartEnv(home), CONTROLROD_HOME: home, CONTROLROD_LAUNCH_MODE: "background" },
   });
   closeSync(fd);
   child.unref();

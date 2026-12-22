@@ -328,6 +328,8 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 				AIBOMDigest:     pkg.AIBOMDigest,
 				Age:             age,
 				NeedsYou:        needsYou,
+				Cause:           f.Cause,
+				NotStarted:      f.Role == "author" && f.RunStatus == "queued",
 				Summary:         fallbackText(f.Title, f.Cause),
 				CRGOControls:    pkg.CRGOControls,
 				GateStage:       f.GateStage,
@@ -343,6 +345,17 @@ func BuildSnapshot(base string, r Readings, now time.Time, staleAfter time.Durat
 				if item.NeedsYou {
 					snap.Annunciator.NeedsYou.Count++
 				}
+			}
+		}
+		// A draft has no agent yet, so the figures leave it out; its release still waits on the person,
+		// as the Inbox and Today say.
+		if errEvidence == nil {
+			for _, pkg := range packagesRaw {
+				if pkg.Status != "draft" || seenPkg[pkg.ID] {
+					continue
+				}
+				snap.Fleet = append(snap.Fleet, draftItem(pkg))
+				snap.Annunciator.NeedsYou.Count++
 			}
 		}
 		snap.Annunciator.AuditTrip = AnnunciatorTile{
@@ -567,7 +580,7 @@ func plainFleet(fleet []FleetItem) {
 		f := &fleet[i]
 		for _, p := range []*string{&f.ID, &f.Repo, &f.Branch, &f.DataLane, &f.Mode, &f.Runtime, &f.CheckerRuntime, &f.Stage,
 			&f.AuditStatus, &f.FirewallDetail, &f.EgressSummary, &f.PrivacyMode, &f.BlindVerdict, &f.RevisionDigest,
-			&f.EvidenceDigest, &f.AIBOMDigest, &f.Summary, &f.GateStage} {
+			&f.EvidenceDigest, &f.AIBOMDigest, &f.Summary, &f.Cause, &f.GateStage} {
 			*p = PlainText(*p)
 		}
 		for j := range f.DiffPreview {
@@ -1237,6 +1250,28 @@ func stageFromPlace(place, gateStage string) string {
 	}
 }
 
+// draftItem is a card whose plan waits for the person to release it: nothing has run on it yet.
+func draftItem(pkg apiPackage) FleetItem {
+	return FleetItem{
+		ID:            pkg.ID,
+		Repo:          fallbackText(pkg.Repo, "workspace"),
+		Branch:        pkg.Branch,
+		DataLane:      fallbackText(pkg.DataLane, "internal"),
+		Mode:          fallbackText(pkg.Mode, "Audited"),
+		Stage:         stageFromPlace("your-office", "release"),
+		State:         "needs",
+		Age:           -1, // /packages carries no time: unknown, never 0s.
+		NeedsYou:      true,
+		NotStarted:    true,
+		Cause:         "Its plan is ready: read it, then release it",
+		Summary:       pkg.Title,
+		GateStage:     "release",
+		Revision:      derefInt(pkg.Revision),
+		RevisionKnown: pkg.Revision != nil,
+		ReadBack:      pkg.readBack(),
+	}
+}
+
 func stateFromPackageStatus(status string) string {
 	switch strings.ToLower(status) {
 	case "in-verification", "in-work", "running":
@@ -1271,6 +1306,7 @@ type apiFigure struct {
 	GateStage string `json:"gate_stage"`
 	DataLane  string `json:"data_lane"`
 	ProjectID string `json:"project_id"`
+	RunStatus string `json:"run_status"`
 	Marks     struct {
 		Gate   bool `json:"gate"`
 		Safety bool `json:"safety"`

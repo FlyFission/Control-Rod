@@ -90,6 +90,8 @@ async function holdResolver(db: Db, cfg: WorkConfig, user: string, run: Json, bo
     case "runtime-pin":
       return standing.get("runtime.pin")?.allowed ? null : { who: "an administrator", why: "Pinning a runtime version needs administrator authority" };
     case "lane":
+      // No agent is ready at all: signing in to one is open to anyone at this machine.
+      if (String(run.waiting_key ?? "").startsWith("no-agent:")) return null;
       return authorities.has("lane") ? null : { who: "someone with lane authority", why: "Changing which runtimes a data lane admits needs lane authority" };
     case "budget":
       return standing.get("budget.set")?.allowed ? null : { who: "someone with policy authority", why: "Raising or lifting a budget needs policy authority" };

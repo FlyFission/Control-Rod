@@ -166,6 +166,9 @@ function refusalText(a: ActionDescriptor): string {
  * The one line on a card that says what happens next: the first allowed action, or why the card waits,
  * or that it is blocked for want of a second qualified person (spec 6.2, O6).
  */
+/** A queued run held because no agent at all is ready (services/api work.ts, `no-agent:`), whatever its lane. */
+export const isNoAgentHold = (run: Pick<Run, "waiting_key">): boolean => run.waiting_key?.startsWith("no-agent:") === true;
+
 /** Decisions a person may always take on live work; they never make the card's next line. */
 const ESCAPE_HATCHES: ReadonlySet<string> = new Set(["return", "reject"]);
 
@@ -202,6 +205,10 @@ export function nextLine(i: NextInput): NextLine {
         (i.heldPreCheck || queuedHold?.role === "pre-check") &&
         (holdReason === undefined || /independent runtime/i.test(holdReason)))
     : Boolean(i.heldPreCheck);
+
+  // No agent is ready at all: only the person can fix that, so the card asks for it in the Inbox's words.
+  const noAgent = i.runs?.find((r) => r.status === "queued" && isNoAgentHold(r));
+  if (noAgent) return { tone: "needs", text: noAgent.waiting_reason ?? "No agent is ready. Open Setup." };
 
   if (isIndependenceHold) {
     return {

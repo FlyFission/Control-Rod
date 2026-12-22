@@ -27,6 +27,12 @@ describe("what happens now to work for a chosen agent", () => {
     expect(agentNowNote("codex", "author", undefined, [st("codex", false)], undefined, at)).toBe("Codex isn't ready, so new cards wait until an agent is ready.");
   });
 
+  it("the practice agents stand in for nobody", () => {
+    const practice = [st("claude", false), st("codex", false), st("practice", true), st("practice-check", true)];
+    expect(agentNowNote("claude", "author", undefined, practice, undefined, at)).toBe("Claude Code isn't ready, so new cards wait until an agent is ready.");
+    expect(agentNowNote("codex", "checker", undefined, practice, "claude", at)).toBe("Codex isn't ready, so checks wait until an agent is ready.");
+  });
+
   it("a checker that isn't ready is stood in for only by an agent other than the author", () => {
     expect(agentNowNote("grok", "checker", undefined, [st("grok", false), st("claude", true), st("codex", true)], "claude", at)).toBe("Grok isn't ready, so another agent checks new work for now.");
     expect(agentNowNote("grok", "checker", undefined, [st("grok", false), st("claude", true)], "claude", at)).toBe("Grok isn't ready, so checks wait until an agent is ready.");

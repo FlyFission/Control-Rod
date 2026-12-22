@@ -141,6 +141,8 @@ type FleetItem struct {
 	AIBOMDigest     string
 	Age             time.Duration
 	NeedsYou        bool
+	Cause           string // why it waits, in the API's words ("" when not reported)
+	NotStarted      bool   // its author run is still queued: nobody has written anything yet
 	Summary         string
 	CRGOControls    []string
 	// GateStage is the nearest gate ("release", "accept", "in-work"...), and Revision the

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client.js";
 import type { RuntimeStatus, UsageLimitsView } from "../api/types.js";
 import { agentLabel } from "./council.js";
+import { PRACTICE_NAMES } from "./practice.js";
 
 /**
  * What happens right now to work for a chosen agent, when it isn't what the choice says: the same
@@ -22,8 +23,9 @@ export function agentNowNote(
   const status = runtimes?.find((r) => r.runtime === agent);
   const notReady = status !== undefined && !status.ready;
   // Another agent that can take the work now: ready, not used up, and for a check never the author's.
+  // The practice agents never take real work, so they stand in for nobody.
   const spare = (runtimes ?? []).some(
-    (r) => r.ready && r.runtime !== agent && r.runtime !== "fake" && !usedUp?.some((u) => u.agent === r.runtime) && (role === "author" || r.runtime !== partner),
+    (r) => r.ready && r.runtime !== agent && r.runtime !== "fake" && !PRACTICE_NAMES[r.runtime] && !usedUp?.some((u) => u.agent === r.runtime) && (role === "author" || r.runtime !== partner),
   );
   if (role === "author") {
     // A chosen author that can't run at all is stood in for; one that is ready but used up holds its cards.

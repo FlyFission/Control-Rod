@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { agentInListing, agentRunsUnder, checkedRunActions, gitStatus, parseGitStatus, resumeActions, runActions } from "../src/terminal-status.js";
+import { agentInListing, agentRunsUnder, checkedRunActions, pgrepListing, gitStatus, parseGitStatus, resumeActions, runActions } from "../src/terminal-status.js";
 
 describe("terminal status bar", () => {
   it("reads branch, changes and ahead/behind from git status", () => {
@@ -143,5 +143,27 @@ describe("terminal status bar", () => {
 
   it("reads this machine's own process listing", async () => {
     expect(await agentRunsUnder(process.pid, "claude")).toBe(false);
+  });
+
+  // Inside a macOS sandbox setuid ps cannot start, so the listing is walked down with pgrep.
+  it("lists the processes below a pid with pgrep, nested ones too", async () => {
+    const { spawn } = await import("node:child_process");
+    const shell = spawn("/bin/sh", ["-c", "sleep 31 & sleep 32; wait"], { stdio: "ignore" });
+    try {
+      let listing = "";
+      for (let i = 0; i < 50 && !/sleep 31/.test(listing); i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        listing = (await pgrepListing(process.pid)) ?? "";
+      }
+      expect(listing).toMatch(new RegExp(`^${shell.pid} ${process.pid} /bin/sh -c`, "m"));
+      expect(listing).toMatch(new RegExp(`^\\d+ ${shell.pid} sleep 31$`, "m"));
+      expect(agentInListing(listing, process.pid, "sleep")).toBe(true);
+      expect(agentInListing(listing, process.pid, "claude")).toBe(false);
+      expect(await pgrepListing(5000001)).toBe("");
+      expect(await pgrepListing(process.pid, 1), "a listing cut short is unknown").toBeNull();
+    } finally {
+      spawn("pkill", ["-P", String(shell.pid)]);
+      shell.kill("SIGKILL");
+    }
   });
 });

@@ -143,7 +143,7 @@ export function cardStatus(pkg, office = []) {
   return STATUS[pkg.status] ?? pkg.status;
 }
 
-/** One line per card, newest first: column, id, title. Captures still waiting for intake come first. */
+/** One line per card, newest first: column, id, title. Captures still waiting for intake come first, with no id yet. */
 export async function listCards(call, { project: wanted } = {}) {
   const projects = (await call("GET", "/workspace/projects")) ?? [];
   const project = wanted ? pickProject(projects, wanted) : null;
@@ -154,7 +154,9 @@ export async function listCards(call, { project: wanted } = {}) {
     if (c.disposition !== "pending") continue;
     if (project && !String(c.text).includes(`[project-id:${project.id}]`)) continue;
     const words = String(c.text).replace(/\[[a-z-]+:[^\]]*\]/g, "").trim().split("\n")[0];
-    lines.push(`${"New".padEnd(15)}  ${c.id}  ${words}`);
+    // No id here (#470): the capture's C-<id> is not the card's. Planning gives the card its id, the one
+    // `answer` and `note` take, so printing C-<id> first made one card read as two.
+    lines.push(`${"New".padEnd(15)}  (gets its id once planned)  ${words}`);
   }
   // Where a card stands, as the board reads it: an accept from the pre-check for this revision means
   // it is ready to accept, a dispute (#444) or an author's open question means it waits for you. An app too old to

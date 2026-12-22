@@ -1637,6 +1637,12 @@ describe("usage limits hold work until they reset (change record usage-hold)", (
     expect(await claimWith(["claude", "codex"], reading("codex", { id: "secondary", used_percent: 100, resets_at: future }))).toBeNull();
     const check = (await h.db.query<{ body: Record<string, any> }>("select body from runs where package_id = $1 and role = 'pre-check' order by created_at desc limit 1", [id])).rows[0]!.body;
     expect(check).toMatchObject({ waiting_cause: "usage-limit", waiting_key: "usage-limit:codex" });
+    // #400: the held check says whose limit it waits for, until when, and the one step that moves it,
+    // and the Inbox puts it in front of the person instead of under what waits on someone else.
+    expect(check.waiting_reason).toBe(`Codex's usage limit is used up, so this check waits until it resets, at ${future.slice(11, 16)} UTC on ${future.slice(0, 10)}. To have it checked sooner, open Setup and get another agent ready.`);
+    const inbox = (await asOwner("GET", "/inbox")).json();
+    expect(inbox.items).toContainEqual(expect.objectContaining({ kind: "permission", package_id: id, detail: check.waiting_reason }));
+    expect(inbox.waiting_on_others.some((i: Record<string, unknown>) => i.package_id === id)).toBe(false);
     expect((await asOwner("GET", `/packages/${id}`)).json().checker_switch).toBeUndefined();
     const job = await claimWith(["claude", "codex"], reading("codex", { id: "secondary", used_percent: 100, resets_at: past }));
     await complete(job!, { status: "succeeded", outputs: [], verification: { outcome: "pass", findings: [] } });

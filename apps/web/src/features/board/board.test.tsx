@@ -672,6 +672,20 @@ describe("BoardView", () => {
     await waitFor(() => expect(screen.getByText("2 agents running or queued")).toBeTruthy());
   });
 
+  it("says a check waits for its checker's usage limit, until when, and offers Setup on the card (#400)", async () => {
+    const why = "Codex's usage limit is used up, so this check waits until it resets, at 13:43 UTC on 2026-12-10. To have it checked sooner, open Setup and get another agent ready.";
+    api({
+      packages: [pkg({ id: "WP-L", title: "Check behind a limit", status: "in-verification" })],
+      viewOver: { "WP-L": { runs: [{ id: "R-2", package_id: "WP-L", package_revision: 0, role: "pre-check", status: "queued", waiting_cause: "usage-limit", waiting_key: "usage-limit:codex", waiting_reason: why }] as never } },
+    });
+    await renderPage(<Page />);
+    const card = (await screen.findByText("Check behind a limit")).closest("article")!;
+    await waitFor(() => expect(within(card).getByText(why)).toBeTruthy());
+    expect(within(card).getByText("Needs you:")).toBeTruthy();
+    expect(within(card).getByRole("link", { name: "Open Setup" }).getAttribute("href")).toBe("/setup");
+    expect(screen.getByText("1 needs you")).toBeTruthy();
+  });
+
   it("says a viewer who originated the work needs a second qualified person", async () => {
     api({ packages: [pkg({ id: "WP-S", title: "Relief valve sizing", grade: "safety", status: "in-verification" })], originators: { "WP-S": ["ben"] } });
     server.use(http.get("*/office", () => HttpResponse.json([{ id: "o1", kind: "accept", package_id: "WP-S", package_revision: 0 }])));

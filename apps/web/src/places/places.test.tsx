@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, renderHook, screen, within, waitFor } from "@testing-library/react";
@@ -5,12 +6,14 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
-import type { ActionDescriptor, AdminView, RuntimePin, RuntimeStatus } from "../api/types.js";
+import type { ActionDescriptor, AdminView, OfficeItem, Run, RuntimePin, RuntimeStatus } from "../api/types.js";
 import { Shell } from "../components/Shell.js";
 import { Policies } from "../pages/Policies.js";
 import { Registers } from "../pages/Registers.js";
 import { RosterDetails } from "../pages/Roster.js";
-import { filterPackages } from "../pages/Packages.js";
+import { cardLabel, cardStatusWords, filterPackages } from "../pages/Packages.js";
+import { nextLine } from "../lib/next.js";
+import { plainItem } from "../lib/plainError.js";
 import { ANSWER_POLL_MS, PlaceError, StoppedAnswering } from "../router.js";
 import { DIGEST, pkg } from "../test/fixtures.js";
 import { renderPage } from "../test/render.js";
@@ -381,6 +384,31 @@ describe("places", () => {
     expect(filterPackages(all, "pump", "open").map((p) => p.id)).toEqual(["WP-1"]);
     expect(filterPackages(all, "pump", "all").map((p) => p.id)).toEqual(["WP-1", "WP-2"]);
     expect(filterPackages(all, "house", "accepted").map((p) => p.id)).toEqual(["WP-2"]);
+  });
+
+  // #392: `controlrod cards` and All cards read the package status alone, so a card whose only run
+  // failed still read "Agent working". Both now take it from the office's "unfinished" item.
+  it("reads a card whose only run failed as Did not finish in All cards, on Today, on the board and in `controlrod cards`", async () => {
+    const p = pkg({ id: "WP-1", status: "in-work" });
+    const ended: OfficeItem = { kind: "unfinished", package_id: p.id, package_revision: p.revision, title: p.title, detail: "Run failed: timeout", since: "2026-12-21T10:00:00Z" };
+    const words = cardStatusWords("software");
+    // The command line's own code (scripts/lib/cards.mjs); the path is a variable so the typecheck does not follow it.
+    const cardsPath = resolve(__dirname, "../../../../scripts/lib/cards.mjs");
+    const { cardStatus } = (await import(/* @vite-ignore */ cardsPath)) as { cardStatus: (pkg: unknown, office: unknown[]) => string };
+    const today = plainItem({ ...ended, risk: { label: "Did not finish" } });
+    expect(today.label).toBe("Did not finish");
+    expect(cardStatus(p, [ended])).toBe(`${today.label}: timeout`);
+    expect(cardLabel(p, [ended], words)).toBe(`${today.label}: ${today.detail}`);
+    // The board's card says it as its next step, from the run itself, and never "Agent working".
+    const failed = { id: "R-1", role: "author", status: "failed", error: "timeout", failure_kind: "timeout", package_revision: p.revision, queued_at: "2026-12-21T09:15:00Z" } as Run;
+    const board = nextLine({ pkg: p, actions: [], office: [ended], verifications: [], originators: [], otherQualifiedVerifier: true, runActive: false, runs: [failed] });
+    expect(board).toMatchObject({ tone: "needs", text: "The agent could not finish. Run it again", detail: today.detail });
+    // A stopped run reads the same way; a run still going, or an item of an earlier revision, changes nothing.
+    const stopped: OfficeItem = { ...ended, detail: "Author run stopped. Requeue it, or return or reject the package." };
+    expect(cardLabel(p, [stopped], words)).toBe("Did not finish: Author run stopped. Requeue it, or return or reject the package.");
+    expect(cardLabel(p, [], words)).toBe("Agent working");
+    expect(cardLabel(p, [{ ...ended, package_revision: p.revision + 1 }], words)).toBe("Agent working");
+    expect(cardStatus(p, [])).toBe("Agent working");
   });
 
   it("builds the deliverables register from every package", async () => {

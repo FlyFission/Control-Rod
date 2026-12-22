@@ -131,11 +131,19 @@ export async function addCardHere(call, text, { project, repoTop, me = "controlr
   return `${added}\nThis card has no repo, so it gets no branch or pull request. ${fix}`;
 }
 
-/** A card's status in the board's words; a card in checking by its pre-check (apps/web/src/lib/board.ts). */
+/** A card's status in the board's words; a card in checking by its pre-check (apps/web/src/lib/board.ts), one whose run ended early by the office's word for it. */
 export function cardStatus(pkg, office = []) {
   const mine = Array.isArray(office) ? office.filter((o) => o.package_id === pkg.id && o.package_revision === pkg.revision) : [];
   // An author that stopped to ask leaves the card in work with no run going: it waits on the person.
   if (pkg.status === "in-work" && mine.some((o) => o.kind === "question")) return "Needs you";
+  // #392: a latest run that failed or was stopped leaves the status as it was with nothing going. The
+  // office lists it as "unfinished" (services/api/src/work.ts, office), the item the Inbox and Today
+  // call "Did not finish"; its detail is the reason, said on one line.
+  const ended = mine.find((o) => o.kind === "unfinished");
+  if (ended) {
+    const why = String(ended.detail ?? "").replace(/^Run failed: /, "").split("\n")[0].trim();
+    return why ? `Did not finish: ${why}` : "Did not finish";
+  }
   if (pkg.status === "in-verification") {
     if (mine.some((o) => o.kind === "dispute")) return "Needs you";
     if (mine.some((o) => o.kind === "accept")) return "Ready to accept";
@@ -157,9 +165,10 @@ export async function listCards(call, { project: wanted } = {}) {
     lines.push(`${"New".padEnd(15)}  ${c.id}  ${words}`);
   }
   // Where a card stands, as the board reads it: an accept from the pre-check for this revision means
-  // it is ready to accept, a dispute (#444) or an author's open question means it waits for you. An app too old to
-  // open the office to this token leaves every such card "Being checked", as before.
-  const office = packages.some((p) => p.status === "in-verification" || p.status === "in-work") ? ((await call("GET", "/office").catch(() => [])) ?? []) : [];
+  // it is ready to accept, a dispute (#444) or an author's open question means it waits for you, and a
+  // run that failed or was stopped means it did not finish (#392). An app too old to open the office
+  // to this token leaves every such card "Being checked", as before.
+  const office = packages.some((p) => p.status === "in-verification" || p.status === "in-work" || p.status === "released") ? ((await call("GET", "/office").catch(() => [])) ?? []) : [];
   for (const p of packages) {
     if (project && p.project !== project.id) continue;
     lines.push(`${cardStatus(p, office).padEnd(15)}  ${p.id}  ${p.title ?? ""}`);

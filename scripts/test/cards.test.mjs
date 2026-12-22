@@ -117,6 +117,36 @@ test("says needs you for a card whose author stopped to ask a question", async (
   ]);
 });
 
+// #392: a card whose only author run failed with `timeout` still read "Agent working", because the
+// list read the package status alone. The office items below are what services/api/src/work.ts
+// (office) gives for a failed and for a stopped latest run; a run still going gives no item.
+test("says did not finish, with the reason, for a card whose latest run failed or was stopped", async () => {
+  const { call } = app({
+    "GET /workspace/projects": [200, projects],
+    "GET /packages": [200, [
+      { id: "P-1", title: "Timed out", status: "in-work", revision: 1, project: "PRJ-1" },
+      { id: "P-2", title: "Stopped", status: "in-work", revision: 1, project: "PRJ-1" },
+      { id: "P-3", title: "Still running", status: "in-work", revision: 1, project: "PRJ-1" },
+      { id: "P-4", title: "Failed on an older revision", status: "in-work", revision: 2, project: "PRJ-1" },
+      { id: "P-5", title: "Failed before it started", status: "released", revision: 1, project: "PRJ-1" },
+    ]],
+    "GET /captures": [200, []],
+    "GET /office": [200, [
+      { package_id: "P-1", package_revision: 1, kind: "unfinished", detail: "Run failed: timeout" },
+      { package_id: "P-2", package_revision: 1, kind: "unfinished", detail: "Author run stopped. Requeue it, or return or reject the package." },
+      { package_id: "P-4", package_revision: 1, kind: "unfinished", detail: "Run failed: timeout" },
+      { package_id: "P-5", package_revision: 1, kind: "unfinished", detail: "Run failed: no agent\nstack line" },
+    ]],
+  });
+  assert.deepEqual(await listCards(call, { project: "Sandbox" }), [
+    "Did not finish: timeout  P-1  Timed out",
+    "Did not finish: Author run stopped. Requeue it, or return or reject the package.  P-2  Stopped",
+    "Agent working    P-3  Still running",
+    "Agent working    P-4  Failed on an older revision",
+    "Did not finish: no agent  P-5  Failed before it started",
+  ]);
+});
+
 test("says to start Control Rod when there is no token, and to restart when it is refused", async () => {
   assert.throws(() => client({ home: mkdtempSync(join(tmpdir(), "cr-none-")), port: 1 }), /controlrod start/);
   const { call } = app({ "GET /packages": [403, { message: "Refused: this request did not come from the Control Rod app" }] });

@@ -13,8 +13,12 @@ export function loadStackSecrets(home: string): void {
   const path = join(home, "stack-secrets.json");
   try {
     const got: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (got && typeof got === "object") {
+    // Only the file this start's own launch wrote (scripts/lib/stack-env.mjs): one an earlier launch
+    // left behind is removed unread.
+    const launch = process.env.CONTROLROD_STACK_LAUNCH;
+    if (got && typeof got === "object" && launch && (got as Record<string, unknown>).CONTROLROD_STACK_LAUNCH === launch) {
       for (const [k, v] of Object.entries(got)) {
+        if (k === "CONTROLROD_STACK_LAUNCH") continue;
         if (k === "mask" && Array.isArray(v)) maskOnly.push(...v.filter((x): x is string => typeof x === "string" && x.length > 0));
         // A database address counts only when this start asked for an external database: a file left by
         // an earlier start that never reached the control plane must not point this one at that database.

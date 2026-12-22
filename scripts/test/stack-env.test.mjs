@@ -57,11 +57,20 @@ test("the secrets file is private, marks an external database, and is gone once 
     assert.equal(env.CONTROLROD_DATABASE_URL, undefined);
     assert.equal(statSync(secretsPath(home)).mode & 0o777, 0o600);
     assert.equal(JSON.parse(readFileSync(secretsPath(home), "utf8")).GH_TOKEN, shell.GH_TOKEN);
-    // A launcher started with the clean environment writes nothing over it.
-    stackStartEnv(home, env, "darwin");
-    assert.equal(takeStackSecrets(home).GH_TOKEN, shell.GH_TOKEN);
+    // The launcher that launch starts, with the clean environment, leaves it and keeps the launch id.
+    const hop = stackStartEnv(home, env, "darwin");
+    assert.equal(hop.CONTROLROD_STACK_LAUNCH, env.CONTROLROD_STACK_LAUNCH);
+    const taken = takeStackSecrets(home);
+    assert.equal(taken.GH_TOKEN, shell.GH_TOKEN);
+    assert.equal(taken.CONTROLROD_STACK_LAUNCH, env.CONTROLROD_STACK_LAUNCH);
     assert.equal(existsSync(secretsPath(home)), false);
     assert.deepEqual(takeStackSecrets(home), {});
+    // A launch that stopped before the control plane took its file, then a new launch with no secrets:
+    // the new launch removes the old file.
+    stackStartEnv(home, shell, "darwin");
+    const fresh = stackStartEnv(home, { HOME: "/Users/me", PATH: "/usr/bin" }, "darwin");
+    assert.equal(existsSync(secretsPath(home)), false);
+    assert.ok(fresh.CONTROLROD_STACK_LAUNCH);
   } finally {
     rmSync(base, { recursive: true, force: true });
   }

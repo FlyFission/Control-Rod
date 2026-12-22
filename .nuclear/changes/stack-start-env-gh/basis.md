@@ -1,6 +1,6 @@
 # Basis: GitHub sign-in survives the macOS start-up environment
 
-Follow-up to `stack-start-env` (#534). Review of that change found two ways a macOS start still lost GitHub sign-in: a token in `GITHUB_TOKEN` (or the enterprise token names) was dropped and never handed back, and `GH_CONFIG_DIR`, where gh keeps its login, was left out.
+Follow-up to `stack-start-env` (#534). Review of that change found two ways a macOS start still lost GitHub sign-in: a token in `GITHUB_TOKEN` (or the enterprise token names) was dropped and never handed back, and `GH_CONFIG_DIR`, where gh keeps its login, was left out. A third gap: a secrets file left by a launch that stopped early could be taken by a later launch.
 
 ## Owner decisions
 
@@ -10,7 +10,7 @@ Follow-up to `stack-start-env` (#534). Review of that change found two ways a ma
 
 ## Scope
 
-In scope: `scripts/lib/stack-env.mjs` (every token name gh reads is handed over; `GH_CONFIG_DIR` and `GH_HOST` kept), `services/api/src/repo-git.ts` (host git and gh get each handed-over token back), their tests, this record.
+In scope: `scripts/lib/stack-env.mjs` (every token name gh reads is handed over; `GH_CONFIG_DIR` and `GH_HOST` kept), `services/api/src/repo-git.ts` (host git and gh get each handed-over token back), the launch id that binds the secrets file to the launch that wrote it (`stack-env.mjs`, `services/api/src/stack-secrets.ts`), their tests, this record.
 
 ## Assumptions and invalidation triggers
 

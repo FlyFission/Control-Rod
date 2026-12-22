@@ -8,7 +8,11 @@
 // plane in a private file in its home folder instead, which it reads once and removes, along with
 // the values of the secrets left out, so run logs keep hiding them.
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+
+/** Names the launch that wrote the secrets file; the control plane takes the file only for its own launch. */
+export const STACK_LAUNCH = "CONTROLROD_STACK_LAUNCH";
 
 /** Every token gh reads, highest precedence first (`gh help environment`); host gh calls get them back. */
 export const GITHUB_TOKENS = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
@@ -100,7 +104,15 @@ export function takeStackSecrets(home) {
  */
 export function stackStartEnv(home, env = process.env, platform = process.platform) {
   const { env: out, secrets } = stackEnv(env, platform);
-  writeStackSecrets(home, secrets);
+  if (platform !== "darwin") return out;
+  // A launcher started by a launch that already handed its secrets over (it has that launch's id and
+  // a clean environment) leaves them for the control plane.
+  if (Object.keys(secrets).length === 0 && env[STACK_LAUNCH]) return out;
+  // A new launch: its own id, so the control plane never takes a file an earlier launch left behind.
+  const launch = randomUUID();
+  if (Object.keys(secrets).length) writeStackSecrets(home, { ...secrets, [STACK_LAUNCH]: launch });
+  else rmSync(secretsPath(home), { force: true });
+  out[STACK_LAUNCH] = launch;
   if (secrets.CONTROLROD_DATABASE_URL) out.CONTROLROD_EXTERNAL_DATABASE = "1";
   return out;
 }

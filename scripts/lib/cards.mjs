@@ -119,9 +119,9 @@ export async function addCard(call, text, { project: wanted, rand } = {}) {
  * goes to that repository, as `controlrod "<task>"` does, so it is never made without its repo. A
  * card that ends up with no repo says so, with what to do to give it one.
  */
-export async function addCardHere(call, text, { project, repoTop, me = "controlrod", rand } = {}) {
+export async function addCardHere(call, text, { project, repoTop, me = "controlrod", rand, addFolder } = {}) {
   if (!text.trim()) throw new CardError(`Say what needs doing, for example: ${me} card add "Fix the login typo"`);
-  if (!project && repoTop) return sendPrompt(call, repoTop, text.trim(), { me });
+  if (!project && repoTop) return sendPrompt(call, repoTop, text.trim(), { me, addFolder });
   const { capture, project: p } = await addCard(call, text, { project, rand });
   const added = `Added ${capture.id}${p ? ` to ${p.name}` : ""}. Watch it with \`${me} cards\`.`;
   if (capture.checkout) return added;
@@ -193,8 +193,12 @@ export function gitTop(cwd) {
   return top;
 }
 
-/** Sends a task for the repository at `repoPath`. Returns the one line to print; throws CardError when it did not go. */
-export async function sendPrompt(call, repoPath, text, { me = "controlrod" } = {}) {
+/**
+ * Sends a task for the repository at `repoPath`. Returns the one line to print; throws CardError when it did not go.
+ * `addFolder(folder)`, when given, is asked once to add the repository's folder to the Repo folders (#402);
+ * when it says it did, the task is sent again.
+ */
+export async function sendPrompt(call, repoPath, text, { me = "controlrod", addFolder } = {}) {
   const name = basename(repoPath);
   let done;
   try {
@@ -204,6 +208,7 @@ export async function sendPrompt(call, repoPath, text, { me = "controlrod" } = {
       throw new CardError(`${name} has no project yet. Type this task once in the board's prompt in your browser to make it (one press).`, e);
     }
     if (e instanceof CardError && e.code === "repo-not-in-folders") {
+      if (await addFolder?.(dirname(repoPath))) return sendPrompt(call, repoPath, text, { me });
       throw new CardError(`${e.message}\nAdd its folder with: ${me} folders add ${dirname(repoPath)}`, e);
     }
     throw e;

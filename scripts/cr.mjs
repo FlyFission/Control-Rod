@@ -981,12 +981,34 @@ async function foldersCommand(run) {
   }
 }
 
+/**
+ * A repository outside the Repo folders (#402): asks, in a terminal, to add the folder that holds it.
+ * True when it was added. With no one to ask (a script, a pipe, CI) it is false and the refusal stands.
+ */
+async function offerRepoFolder(folder) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.CI) return false;
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = (await rl.question(`This repository is not inside one of your Repo folders. Add ${folder} to them? [Y/n] `)).trim();
+  rl.close();
+  if (!/^(y|yes)?$/i.test(answer)) return false;
+  const f = await import("./lib/folders.mjs");
+  const { CardError } = await import("./lib/cards.mjs");
+  try {
+    f.addFolder(home, folder);
+  } catch (e) {
+    if (e instanceof f.FolderError) throw new CardError(e.message);
+    throw e;
+  }
+  return true;
+}
+
 async function promptCommand(text) {
   const m = await import("./lib/cards.mjs");
   return cardsCommand(async (call) => {
     const top = m.gitTop(process.cwd());
     if (!top) throw new m.CardError("This folder isn't in a git repository.");
-    console.log(await m.sendPrompt(call, top, text, { me }));
+    console.log(await m.sendPrompt(call, top, text, { me, addFolder: offerRepoFolder }));
   });
 }
 
@@ -1291,7 +1313,7 @@ card.command("add").description("add a card, as the board's quick add does; insi
   .argument("<text...>", "what needs doing")
   .option("-p, --project <name>", "the project's name or id (needed when there is more than one)")
   .action(async (words, o) => exit(await cardsCommand(async (call, m) => {
-    console.log(await m.addCardHere(call, words.join(" "), { project: o.project, repoTop: m.gitTop(process.cwd()), me }));
+    console.log(await m.addCardHere(call, words.join(" "), { project: o.project, repoTop: m.gitTop(process.cwd()), me, addFolder: offerRepoFolder }));
   })));
 program.command("cards").description("list cards and where each one is")
   .option("-p, --project <name>", "only this project (name or id)")

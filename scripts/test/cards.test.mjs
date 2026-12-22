@@ -160,6 +160,42 @@ test("card add inside a repository outside the Repo folders says so and names th
   );
 });
 
+// #402: the first card in a new folder is one confirm, not a separate `folders add`.
+test("a repository outside the Repo folders is sent again once its folder is added, and refused as before when it is not", async () => {
+  let saved = false;
+  const refusal = [400, { code: "repo-not-in-folders", message: "That repository is not inside one of your Repo folders." }];
+  const answers = {
+    "GET /workspace/projects": [200, projects],
+    "POST /prompt": (b) => (saved ? [201, { project_id: "PRJ-1", expected_to_start: true, ...b }] : refusal),
+  };
+  const send = (a, addFolder) => addCardHere(a.call, "Fix the login typo", { repoTop: "/home/x/elsewhere/app", addFolder });
+  const sent = (a) => a.calls.filter((c) => c.path === "/prompt").length;
+
+  const asked = [];
+  const yes = app(answers);
+  const line = await send(yes, async (folder) => {
+    asked.push(folder);
+    saved = true;
+    return true;
+  });
+  assert.equal(line, "Added to Sandbox; it starts on its own.");
+  assert.deepEqual(asked, ["/home/x/elsewhere"]);
+  assert.equal(sent(yes), 2);
+
+  // Said no: the refusal and the command, as before, and nothing is sent twice.
+  saved = false;
+  const no = app(answers);
+  await assert.rejects(send(no, async () => false), /Add its folder with: controlrod folders add \/home\/x\/elsewhere/);
+  assert.equal(sent(no), 1);
+
+  // Added, yet still refused: asked once only, never in a loop.
+  const stuck = app(answers);
+  let times = 0;
+  await assert.rejects(send(stuck, async () => ++times), /not inside one of your Repo folders/);
+  assert.equal(times, 1);
+  assert.equal(sent(stuck), 2);
+});
+
 test("a card that ends up with no repo says so plainly, with what to do", async () => {
   const answers = { "GET /workspace/projects": [200, projects], "POST /captures": (b) => [201, { id: "C-9", ...b }] };
   const outside = await addCardHere(app(answers).call, "Write a memo", { project: "Notes" });

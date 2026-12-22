@@ -20,6 +20,7 @@ const shell = {
   CLAUDE_CODE_OAUTH_TOKEN: "oauth-cccccccccccccccccccc",
   AWS_SECRET_ACCESS_KEY: "dddddddddddddddddddddddd",
   NPM_CONFIG__AUTHTOKEN: "eeeeeeeeeeeeeeeeeeee",
+  BACKUP_PASSPHRASE: "correct horse battery staple",
   SOME_TOOL_SETTING: "x",
 };
 
@@ -32,7 +33,7 @@ test("on macOS the stack starts with only what it uses, and no secret", () => {
   // What the control plane needs is handed over beside it; the rest only so run logs hide it.
   assert.equal(secrets.CONTROLROD_DATABASE_URL, shell.CONTROLROD_DATABASE_URL);
   assert.equal(secrets.GH_TOKEN, shell.GH_TOKEN);
-  assert.deepEqual([...secrets.mask].sort(), [shell.ANTHROPIC_API_KEY, shell.AWS_SECRET_ACCESS_KEY, shell.CLAUDE_CODE_OAUTH_TOKEN, shell.NPM_CONFIG__AUTHTOKEN].sort());
+  assert.deepEqual([...secrets.mask].sort(), [shell.ANTHROPIC_API_KEY, shell.AWS_SECRET_ACCESS_KEY, shell.BACKUP_PASSPHRASE, shell.CLAUDE_CODE_OAUTH_TOKEN, shell.NPM_CONFIG__AUTHTOKEN].sort());
 });
 
 test("off macOS the environment is unchanged and nothing is handed over", () => {
@@ -44,7 +45,9 @@ test("off macOS the environment is unchanged and nothing is handed over", () => 
 });
 
 test("the secrets file is private, marks an external database, and is gone once taken", () => {
-  const home = mkdtempSync(join(tmpdir(), "stack-env-"));
+  const base = mkdtempSync(join(tmpdir(), "stack-env-"));
+  // A first start: the home does not exist yet.
+  const home = join(base, "home");
   try {
     const env = stackStartEnv(home, shell, "darwin");
     assert.equal(env.CONTROLROD_EXTERNAL_DATABASE, "1");
@@ -57,6 +60,6 @@ test("the secrets file is private, marks an external database, and is gone once 
     assert.equal(existsSync(secretsPath(home)), false);
     assert.deepEqual(takeStackSecrets(home), {});
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
   }
 });

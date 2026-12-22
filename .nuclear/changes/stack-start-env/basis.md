@@ -10,7 +10,7 @@ On macOS a program's start-up environment is readable by other programs the same
 
 ## Scope
 
-In scope: `scripts/lib/stack-env.mjs` (new), `scripts/cr.mjs` (start, background start, daemon build), `scripts/lib/instance.mjs` (re-export), `apps/desktop/src/main/lifecycle.ts`, `services/api/src/stack-secrets.ts` (new), `server.ts`, `repo-publish.ts`, `put-on-github.ts`, `secret-mask.ts`, tests, one Linux runner test, this record.
+In scope: `scripts/lib/stack-env.mjs` (new), `scripts/cr.mjs` (start, background start, daemon build), `scripts/lib/instance.mjs` (re-export), `apps/desktop/src/main/lifecycle.ts`, `services/api/src/stack-secrets.ts` (new), `server.ts`, `repo-publish.ts`, `put-on-github.ts`, `repo-git.ts` (host git and gh get the handed-over `GH_TOKEN`), `secret-mask.ts`, tests, one Linux runner test, this record.
 
 ## Assumptions and invalidation triggers
 

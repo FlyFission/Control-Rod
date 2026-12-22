@@ -3,7 +3,7 @@
 | Requirement | Change | Tests and checks | Disposition |
 |---|---|---|---|
 | FR-01 On macOS the stack starts with only the variables it uses. | `stack-env.mjs`, `cr.mjs`, `lifecycle.ts` | `scripts/test/stack-env.test.mjs`, `apps/desktop` suite | implemented |
-| FR-02 The control plane still gets the secrets it uses, and run logs still hide them. | `stack-secrets.ts`, `server.ts`, `repo-publish.ts`, `put-on-github.ts`, `secret-mask.ts` | `services/api/test/stack-secrets.test.ts`, `secret-mask.test.ts`, publish tests | implemented |
+| FR-02 The control plane still gets the secrets it uses, and run logs still hide them. | `stack-secrets.ts`, `server.ts`, `repo-publish.ts`, `put-on-github.ts`, `repo-git.ts`, `secret-mask.ts` | `services/api/test/stack-secrets.test.ts`, `secret-mask.test.ts`, publish tests | implemented |
 | FR-03 The run daemon built on macOS hides its environment. | `cr.mjs` `buildDaemon` | real Mac (see verification) | implemented |
 | FR-04 Linux card fences already hide other processes. | none | `TestFenceHidesOtherProcesses` | unchanged, now tested |
 

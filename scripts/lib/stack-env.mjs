@@ -7,7 +7,7 @@
 // Rod itself needs (an external database's address, a GitHub token) are handed to the control
 // plane in a private file in its home folder instead, which it reads once and removes, along with
 // the values of the secrets left out, so run logs keep hiding them.
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** Secrets the control plane reads, handed over in the secrets file rather than the environment. */
@@ -27,7 +27,11 @@ const KEEP = new Set([
 const KEEP_PREFIXES = ["CONTROLROD_", "LC_", "XDG_", "CARGO_", "RUSTUP_", "UV_", "PNPM_", "NPM_CONFIG_", "BUN_", "MISE_", "ASDF_", "COREPACK_", "VOLTA_"];
 // A name kept by its prefix that reads as a secret is still left out (the daemon's setup step uses
 // the same words).
-const SECRET_WORDS = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "AUTH", "CREDENTIAL", "_KEY", "APIKEY", "SESSION", "COOKIE"];
+const SECRET_WORDS = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "AUTH", "CREDENTIAL", "_KEY", "APIKEY", "SESSION", "COOKIE"];
+// Names whose values run logs hide: the words above, and every name the control plane's own masking
+// reads as a secret (services/api/src/secret-mask.ts, SECRET_ENV_NAME).
+const MASK_NAME = /(?:TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIALS?)$/i;
+const maskedName = (name) => MASK_NAME.test(name) || SECRET_WORDS.some((w) => name.toUpperCase().includes(w));
 
 function kept(name) {
   if (STACK_SECRETS.includes(name)) return false;
@@ -55,7 +59,7 @@ export function stackEnv(env = process.env, platform = process.platform) {
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue;
     if (kept(k)) out[k] = v;
-    else if (!STACK_SECRETS.includes(k) && SECRET_WORDS.some((w) => k.toUpperCase().includes(w)) && v.length >= 12) mask.push(v);
+    else if (!STACK_SECRETS.includes(k) && maskedName(k) && v.length >= 12) mask.push(v);
   }
   if (mask.length) secrets.mask = mask;
   return { env: out, secrets };
@@ -66,6 +70,8 @@ export const secretsPath = (home) => join(home, "stack-secrets.json");
 /** Writes the secrets file for the control plane to pick up (nothing when there are none). */
 export function writeStackSecrets(home, secrets) {
   if (!secrets || Object.keys(secrets).length === 0) return;
+  // On a first start nothing has made the home yet.
+  mkdirSync(home, { recursive: true, mode: 0o700 });
   const path = secretsPath(home);
   const tmp = `${path}.tmp.${process.pid}`;
   writeFileSync(tmp, JSON.stringify(secrets), { mode: 0o600 });

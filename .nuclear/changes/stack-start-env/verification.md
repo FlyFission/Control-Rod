@@ -4,7 +4,7 @@ Evidence status: **pass** on Linux (E-01) and on a real Mac (E-02, E-03).
 
 | Evidence ID | Status | Claim and limit | Artifact |
 |---|---|---|---|
-| E-01 | pass | scripts 180/180 (4 skipped), API stack-secrets + secret-mask 71, publish tests 57, desktop 107, Linux fence test. Linux only. | `evidence/tests.txt` |
+| E-01 | pass | After review fixes: scripts 186 (5 skipped), API stack-secrets + secret-mask + dependency cycles 73, publish and repo tests 140, desktop 107, Linux fence test. Linux only. | `evidence/tests.txt` |
 | E-02 | pass | macOS 27.2.1: a Go binary signed `codesign -s - -f -o restrict` shows only its path to other programs (`ps -E`, kern.procargs2) and runs normally; a copy of the real daemon signed the same way starts. | owner's project thread, 2026-12-21 |
 | E-03 | pass | macOS, branch at `6485cc8`: a throwaway Control Rod (temp home, port 7399) started from a shell holding three fake secrets (`GH_TOKEN`, an API key, an arbitrary `*_TOKEN`); `/health` 200. `ps -Eww` shows none of them in the launcher, control plane, embedded PostgreSQL or its children; the daemon shows no environment at all (`codesign -dv`: `flags=0x802(adhoc,restrict)`). `stack-secrets.json` was gone once the control plane was up; `stop` left no process. | owner's project thread, 2026-12-22 |
 

@@ -5,16 +5,20 @@ Release decision: **merge to main once the owner's sign-off is recorded below.**
 - **Decided:** merge the pull request that carries this record.
 - **Not claimed:** independent review; the packaged desktop app's daemon is signed by the app build and does not get the restrict flag yet; a launcher started in the foreground straight from a shell keeps that shell's environment (everything it starts is clean).
 
+## Earlier sign-off
+
+Ben Huffer chose "Yes, merge PR 534 when green" (2026-12-22T13:56:27Z, head `1a0163d`). The automated review then found three gaps, fixed in `scripts/lib/stack-env.mjs` (home created before the secrets file; passphrase-style names still masked), its test, and `services/api/src/repo-git.ts` (host `gh` gets the handed-over token), so the yes is asked again.
+
 ## Signature
 
 | Field | Entry |
 |---|---|
-| Decision | Merge #534 to main once CI is green |
-| Question | "Merge PR 534 when green, protected files: scripts/cr.mjs, scripts/lib/stack-env.mjs, scripts/lib/instance.mjs, scripts/test/stack-env.test.mjs, apps/desktop/src/main/lifecycle.ts, daemon/internal/runner/procinfo_linux_test.go?" (decision card in the owner's project thread "Stop cards reading other programs' secrets", 2026-12-22) |
-| Answer | Ben Huffer chose "Yes, merge PR 534 when green" |
-| Given | 2026-12-22T13:56:27Z (UTC) |
-| Head when asked | `1a0163d` |
-| Later changes | this Signature table only, and a merge of main if main moved |
+| Decision | (pending: asked again after review fixes changed scripts/lib/stack-env.mjs and its test) |
+| Question | (pending) |
+| Answer | (pending) |
+| Given | (pending) |
+| Head when asked | (pending) |
+| Later changes | (pending) |
 | Limit | Covers the pull request as it stands when asked |
 | Recorded by | The agent, from the owner's answer. No signature or initials are typed for the owner |
 

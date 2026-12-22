@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -149,7 +150,7 @@ func TestDecideKeysFollowTheGate(t *testing.T) {
 	if s, act := decideKey(held, item, false); act.Kind != ActionNone || !strings.Contains(s.StatusToast, "held") {
 		t.Fatalf("a changed review holds deciding: %+v", act)
 	}
-	if strings.Join(decideKeys(item), " ") != "a accept · your key r send back · your key" {
+	if strings.Join(decideKeys(item), " ") != "a accept r send back" {
 		t.Fatalf("%v", decideKeys(item))
 	}
 	item.GateStage = "in-work"
@@ -261,5 +262,47 @@ func TestReturnSendsItsNote(t *testing.T) {
 	p.Kind, p.Reason = "accept", ""
 	if err := SendDecision(context.Background(), srv.URL, "tok", p, SecurityKey{CredentialID: "x"}, "sig"); err != nil || sent["reason"] != nil {
 		t.Fatalf("%v %v", sent, err)
+	}
+}
+
+// A return needs a signature only where the app says so; every other refusal is said as it is.
+func TestSendReturn(t *testing.T) {
+	refuse := ""
+	var sent map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"package":{"revision":4},"subject_digest":{"algorithm":"sha256","value":"ab"}}`))
+			return
+		}
+		sent = nil
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		if refuse != "" {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"code":"` + refuse + `","message":"The app says no."}`))
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	if err := SendReturn(ctx, srv.URL, "tok", "P-1", 4, "Keep the label"); err != nil {
+		t.Fatal(err)
+	}
+	if sent["kind"] != "return" || sent["reason"] != "Keep the label" || sent["assertion"] != nil || sent["expected_subject_digest"].(map[string]any)["value"] != "ab" {
+		t.Fatalf("%v", sent)
+	}
+	for _, code := range []string{"unsigned", "hardware-key-required"} {
+		refuse = code
+		if err := SendReturn(ctx, srv.URL, "tok", "P-1", 4, "x"); !errors.Is(err, errNeedsSignature) {
+			t.Fatalf("%s: %v", code, err)
+		}
+	}
+	refuse = "forbidden"
+	if err := SendReturn(ctx, srv.URL, "tok", "P-1", 4, "x"); err == nil || errors.Is(err, errNeedsSignature) || err.Error() != "The app says no." {
+		t.Fatalf("%v", err)
+	}
+	sent, refuse = nil, ""
+	if err := SendReturn(ctx, srv.URL, "tok", "P-1", 3, "x"); err == nil || sent != nil {
+		t.Fatalf("another revision than the one on screen is never sent back: %v %v", err, sent)
 	}
 }

@@ -1760,7 +1760,7 @@ func renderReturnNote(state AppState, w int) string {
 		lines = append(lines, frameRow("│", p.Linework, " "+p.Slate(l), inner))
 	}
 	lines = append(lines,
-		frameRow("│", p.Linework, " "+p.Muted("Enter signs with your security key · Esc sends nothing"), inner),
+		frameRow("│", p.Linework, " "+p.Muted("Enter sends it back with this note · Esc sends nothing"), inner),
 		p.Linework("└"+strings.Repeat("─", inner)+"┘"),
 	)
 	return strings.Join(lines, "\n")
@@ -2036,7 +2036,7 @@ func footerKeysFor(state AppState) []string {
 	case state.Hist.Open:
 		return []string{"↑↓ choose", "Enter puts it in the prompt", "Esc back to your draft"}
 	case state.ReturnNote.ID != "":
-		return []string{"Enter signs the return", "Esc sends nothing", "Ctrl+U clears"}
+		return []string{"Enter sends it back", "Esc sends nothing", "Ctrl+U clears"}
 	case state.FilterMode:
 		return []string{"type to filter", "Enter keep", "Esc clear"}
 	case state.PromptMode && IsCommandDraft(state.PromptBuffer):
@@ -2205,9 +2205,9 @@ func decideKeys(item FleetItem) []string {
 	case !signsHere(item):
 		return []string{"a accept in the app", "r return in the app"}
 	case item.GateStage == "release":
-		return []string{"a release · your key"}
+		return []string{"a release"}
 	}
-	return []string{"a accept · your key", "r send back · your key"}
+	return []string{"a accept", "r send back"}
 }
 
 // decideBinds says what a signature here binds.
@@ -2216,9 +2216,9 @@ func decideBinds(item FleetItem) string {
 		return "a and r open the card in the app as it is then: check it shows this version."
 	}
 	if returnsHere(item) {
-		return fmt.Sprintf("a and r sign revision %d with your security key; the app refuses it if the work changed.", item.Revision)
+		return fmt.Sprintf("a and r decide revision %d; the app refuses it if the work changed.", item.Revision)
 	}
-	return fmt.Sprintf("a signs revision %d with your security key; the app refuses it if the work changed.", item.Revision)
+	return fmt.Sprintf("a decides revision %d; the app refuses it if the work changed.", item.Revision)
 }
 
 func decideHelp(state AppState, back bool) [2]string {
@@ -2232,9 +2232,9 @@ func decideHelp(state AppState, back bool) [2]string {
 	case !signsHere(item):
 		return [2]string{"a", "accept: opens this card in the app, where you sign"}
 	case back && returnsHere(item):
-		return [2]string{"r", "send back: type what to change, then sign it with your security key"}
+		return [2]string{"r", "send back: type what to change, then Enter (it asks for your key only if this card needs a signature)"}
 	case back:
 		return [2]string{"r", "return: opens it in the app to send it back with a note"}
 	}
-	return [2]string{"a", DecisionWords(item.GateStage) + ": sign it with your security key (touch and PIN), here in the frame"}
+	return [2]string{"a", DecisionWords(item.GateStage) + ": with your security key here in the frame, or a press in the app if you have none"}
 }

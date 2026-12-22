@@ -1284,12 +1284,12 @@ program.command("note").description("tell a card's working agent something: it s
   .argument("<card>", "the card's id, as `controlrod cards` shows it")
   .argument("<words...>", "what the agent should know")
   .action(async (card, words) => exit(await cardsCommand(async (call, m) => console.log(await m.noteCard(call, card, words.join(" "))))));
-program.command("send-back").description("send a card back for another revision, with a note; signed with your security key")
+program.command("send-back").description("send a card back for another revision, with a note that says what to change")
   .argument("<card>", "the card's id, as `controlrod cards` shows it")
   .argument("<words...>", "what to change")
   .action(async (card, words) => exit(await cardsCommand(async (call) => {
     const sk = await import("./lib/security-key.mjs");
-    console.log(await sk.sendBack(call, card, words.join(" "), { home }));
+    console.log(await sk.sendBack(call, card, words.join(" "), { home, me }));
   })));
 const passkey = program.command("passkey").description("your passkeys");
 passkey.command("add").description("add a passkey from this computer, for example when the old one is lost").action(async () => exit(await passkeyAddCommand()));

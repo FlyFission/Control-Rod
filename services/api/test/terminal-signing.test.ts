@@ -179,17 +179,23 @@ describe("deciding from the terminal room (plan step 14)", () => {
     const { sendBack } = (await import(new URL("../../../scripts/lib/security-key.mjs", import.meta.url).href)) as {
       sendBack: (call: unknown, id: string, note: string, o: object) => Promise<string>;
     };
+    const { CardError } = (await import(new URL("../../../scripts/lib/cards.mjs", import.meta.url).href)) as { CardError: new (m: string, o: object) => Error };
     const home = mkdtempSync(join(tmpdir(), "cr-home-"));
     const sshDir = mkdtempSync(join(tmpdir(), "cr-ssh-"));
     writeFileSync(join(sshDir, "id_ed25519_sk.pub"), key.line);
     const call = async (method: "GET" | "POST", url: string, payload?: object) => {
       const r = await h.app.inject({ method, url, headers: cli, ...(payload ? { payload } : {}) });
-      if (r.statusCode >= 300) throw new Error(String(r.json().code));
+      if (r.statusCode >= 300) throw new CardError(String(r.json().message), { status: r.statusCode, code: r.json().code });
       return r.json() as unknown;
     };
     const revisions = async () => (await h.db.query("select revision, status from packages where id = 'WP-T5' order by revision")).rows;
     const opts = (sign: (challenge: string) => string) => ({ home, sshDir, say: () => {}, sign: (_pub: string, _ns: string, challenge: string) => sign(challenge) });
-    // Another person's key decides nothing.
+    // This project has no signing policy and passkeys are on, so a press is not enough...
+    const seen = (await get(cli, "/packages/WP-T5")).json().subject_digest as object;
+    const bare = await post(cli, "/packages/WP-T5/decisions", { kind: "return", package_revision: 0, reason: "x", expected_subject_digest: seen });
+    expect(bare.statusCode).toBe(403);
+    expect(bare.json().code).toBe("unsigned");
+    // ...and another person's key decides nothing.
     await expect(sendBack(call, "WP-T5", "Keep the old label", opts((c) => fakeSecurityKey().sign(c, { counter: 600 })))).rejects.toThrow();
     expect(await revisions()).toEqual([{ revision: 0, status: "in-verification" }]);
 
@@ -199,6 +205,41 @@ describe("deciding from the terminal room (plan step 14)", () => {
     expect(d).toHaveLength(1);
     expect(d[0].kind).toBe("return");
     expect(d[0].body.reason).toBe("Keep the old label");
+  });
+
+  it("where the board takes a press, the terminal sends work back with one, and still never releases, accepts or rejects with one", async () => {
+    for (const id of ["WP-T6", "WP-T7"])
+      await h.admin.query("insert into packages (id, revision, status, body) values ($1, 0, 'in-verification', $2)", [id, { ...example, id, revision: 0, status: "in-verification", title: `Terminal ${id}` }]);
+    const seen = async (id: string) => (await get(cli, `/packages/${id}`)).json().subject_digest as object;
+    process.env.CONTROLROD_PASSKEYS = "off";
+    try {
+      for (const kind of ["release", "accept", "accept-with-findings", "reject"]) {
+        const r = await post(cli, "/packages/WP-T7/decisions", { kind, package_revision: 0, reason: "x", expected_subject_digest: await seen("WP-T7") });
+        expect(r.json().code, kind).toBe("terminal-needs-key");
+      }
+      // An empty or foreign answer in place of a signature is not a press.
+      for (const assertion of [null, { id: "a-passkey" }])
+        expect((await post(cli, "/packages/WP-T6/decisions", { kind: "return", package_revision: 0, reason: "x", expected_subject_digest: await seen("WP-T6"), assertion })).json().code).toBe("terminal-needs-key");
+      // It must say which version was seen, and why.
+      expect((await post(cli, "/packages/WP-T6/decisions", { kind: "return", package_revision: 0, reason: "x" })).statusCode).toBe(400);
+      expect((await post(cli, "/packages/WP-T6/decisions", { kind: "return", package_revision: 0, expected_subject_digest: await seen("WP-T6") })).statusCode).toBeGreaterThanOrEqual(400);
+      // The command itself, with no key on this computer.
+      const { sendBack } = (await import(new URL("../../../scripts/lib/security-key.mjs", import.meta.url).href)) as {
+        sendBack: (call: unknown, id: string, note: string, o: object) => Promise<string>;
+      };
+      const call = async (method: "GET" | "POST", url: string, payload?: object) => {
+        const r = await h.app.inject({ method, url, headers: cli, ...(payload ? { payload } : {}) });
+        if (r.statusCode >= 300) throw new Error(r.body);
+        return r.json() as unknown;
+      };
+      const empty = mkdtempSync(join(tmpdir(), "cr-nokey-"));
+      expect(await sendBack(call, "WP-T6", "Keep the old label", { home: empty, sshDir: empty, say: () => {} })).toBe("Sent back with your note.");
+    } finally {
+      process.env.CONTROLROD_PASSKEYS = "on";
+    }
+    expect((await h.db.query("select id, revision, status from packages where id in ('WP-T6','WP-T7') order by id, revision")).rows).toEqual([
+      { id: "WP-T6", revision: 0, status: "closed" }, { id: "WP-T6", revision: 1, status: "draft" }, { id: "WP-T7", revision: 0, status: "in-verification" },
+    ]);
   });
 });
 

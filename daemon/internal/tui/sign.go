@@ -49,7 +49,7 @@ func FindSecurityKey(home, sshDir string) (SecurityKey, error) {
 		}
 		switch len(found) {
 		case 0:
-			return SecurityKey{}, errors.New("no security key here: run controlrod key add, or decide in the app")
+			return SecurityKey{}, errNoSecurityKey
 		case 1:
 			pub = found[0]
 		default:
@@ -143,6 +143,64 @@ func SendDecision(ctx context.Context, apiURL, token string, p DecisionPrompt, k
 	return postJSON(ctx, apiURL, token, "/packages/"+url.PathEscape(p.PackageID)+"/decisions", body, http.StatusCreated, nil)
 }
 
+// errNoSecurityKey means this person has no key set up here, so the app is where they decide.
+var errNoSecurityKey = errors.New("no security key here: run controlrod key add, or decide in the app")
+
+// errNeedsSignature means the app takes this return only with a signature, as the board would.
+var errNeedsSignature = errors.New("this card asks for a signature to send it back")
+
+// SendReturn sends work back with a press, as the board does: the app takes it where the project's
+// signing settings say a press is enough, and answers errNeedsSignature where they do not. It binds
+// the revision on screen and the digest the app holds for it now.
+func SendReturn(ctx context.Context, apiURL, token, packageID string, revision int, note string) error {
+	base := strings.TrimRight(strings.TrimSpace(apiURL), "/")
+	if base == "" || token == "" {
+		return errors.New("the room is not signed in to Control Rod")
+	}
+	path := "/packages/" + url.PathEscape(packageID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := (&http.Client{Timeout: DefaultClientTimeout}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var view struct {
+		Package struct {
+			Revision *int `json:"revision"`
+		} `json:"package"`
+		SubjectDigest json.RawMessage `json:"subject_digest"`
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("the app answered %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&view); err != nil {
+		return errors.New("the app's answer could not be read")
+	}
+	if view.Package.Revision == nil || *view.Package.Revision != revision || len(view.SubjectDigest) == 0 {
+		return errors.New("this work changed: press u to reload the review")
+	}
+	err = postJSON(ctx, apiURL, token, path+"/decisions", map[string]any{
+		"kind": "return", "package_revision": revision, "reason": note, "expected_subject_digest": view.SubjectDigest,
+	}, http.StatusCreated, nil)
+	var refused *refusedError
+	if errors.As(err, &refused) {
+		switch refused.code {
+		case "unsigned", "hardware-key-required", "policy-signature-revoked":
+			return errNeedsSignature
+		}
+	}
+	return err
+}
+
+// refusedError is the app's own refusal: its words, and the code that says which one it is.
+type refusedError struct{ code, message string }
+
+func (e *refusedError) Error() string { return e.message }
+
 // SigningArgs is the ssh-keygen command that signs the challenge file; it writes file+".sig".
 func SigningArgs(key SecurityKey, namespace, file string) []string {
 	return []string{"ssh-keygen", "-Y", "sign", "-n", namespace, "-f", key.Private, file}
@@ -179,11 +237,12 @@ func postJSON(ctx context.Context, apiURL, token, path string, body any, want in
 	_ = resp.Body.Close()
 	if resp.StatusCode != want {
 		var refusal struct {
+			Code    string `json:"code"`
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(data, &refusal)
 		if m := strings.TrimSpace(refusal.Message); m != "" {
-			return errors.New(m)
+			return &refusedError{code: refusal.Code, message: m}
 		}
 		return fmt.Errorf("the app answered %d", resp.StatusCode)
 	}

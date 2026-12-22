@@ -98,37 +98,50 @@ test("a key named by a relative or ~ path is remembered as an absolute path", ()
   assert.equal(absoluteKeyPath("/abs/k.pub", "/tmp", "/home/me"), "/abs/k.pub");
 });
 
-test("send-back signs a return of the card's revision with the key and carries the note (#494)", async () => {
-  const { home, sshDir } = dirs();
+/** An app that takes a press, or refuses it with `needs` and then takes a signature. */
+function returnApp(needs) {
   const calls = [];
   const call = async (method, path, body) => {
     calls.push({ method, path, body });
-    if (method === "GET") return { package: { id: "P-1", revision: 3, title: "Fix\u001b[2J the login" } };
+    if (method === "GET") return { package: { id: "P-1", revision: 3, title: "Fix\u001b[2J the login" }, subject_digest: { algorithm: "sha256", value: "ab" } };
     if (path.endsWith("/options")) return { options: { challenge: "CH4LL" }, namespace: "controlrod-decision-v1", subject_digest: { algorithm: "sha256", value: "ab" } };
+    if (needs && !body.assertion) throw new CardError("refused", { status: 403, code: needs });
     return {};
   };
+  return { call, calls };
+}
+
+test("send-back takes a press where the app does: no key, no signature (#494)", async () => {
+  const { home, sshDir } = dirs();
+  const { call, calls } = returnApp();
+  const opts = { home, sshDir, say: quiet, sign: () => assert.fail("nothing to sign") };
+  await assert.rejects(sendBack(call, "P-1", "  ", opts), /Say what to change/);
+  assert.equal(calls.length, 0);
+  assert.equal(await sendBack(call, "P-1", " Keep the label ", opts), "Sent back with your note.");
+  assert.deepEqual(calls[1], { method: "POST", path: "/packages/P-1/decisions", body: { kind: "return", package_revision: 3, reason: "Keep the label", expected_subject_digest: { algorithm: "sha256", value: "ab" } } });
+  // Any other refusal is said as it is, and never answered with a signature.
+  const stale = returnApp("stale");
+  await assert.rejects(sendBack(stale.call, "P-1", "x", opts), /refused/);
+  assert.equal(stale.calls.length, 2);
+});
+
+test("send-back signs with the key only when the app asks for a signature", async () => {
+  const { home, sshDir } = dirs();
+  const { call, calls } = returnApp("unsigned");
   const seen = [];
   const said = [];
   const opts = { home, sshDir, sign: fakeSign(seen), say: (s) => said.push(s) };
-  // No key, or no note: the app is asked nothing.
-  await assert.rejects(sendBack(call, "P-1", "Keep the label", opts), /No security key found/);
+  await assert.rejects(sendBack(call, "P-1", "Keep the label", opts), /nothing was sent[\s\S]*controlrod open[\s\S]*No security key found/);
   writeFileSync(join(sshDir, "id_ed25519_sk.pub"), SK);
-  await assert.rejects(sendBack(call, "P-1", "  ", opts), /Say what to change/);
-  assert.equal(calls.length, 0);
-
-  assert.match(await sendBack(call, "P-1", " Keep the label ", opts), /Sent back with your note/);
-  assert.deepEqual(calls[1], { method: "POST", path: "/packages/P-1/decisions/options", body: { kind: "return", package_revision: 3 } });
+  calls.length = 0;
+  assert.match(await sendBack(call, "P-1", "Keep the label", opts), /signed with your security key/);
   assert.deepEqual(seen.map((s) => [s.ns, s.msg]), [["controlrod-decision-v1", "CH4LL"]]);
-  const sent = calls[2].body;
-  assert.equal(calls[2].path, "/packages/P-1/decisions");
+  const sent = calls.at(-1).body;
   assert.deepEqual([sent.kind, sent.package_revision, sent.reason, sent.expected_subject_digest.value], ["return", 3, "Keep the label", "ab"]);
   assert.equal(sent.assertion.id, credentialIdOf(SK));
   assert.match(sent.assertion.id, /^ssh:SHA256:[A-Za-z0-9+/]{43}$/);
   assert.deepEqual(JSON.parse(Buffer.from(sent.assertion.response.clientDataJSON, "base64url").toString()), { type: "controlrod.sshsig", challenge: "CH4LL" });
   assert.match(Buffer.from(sent.assertion.response.signature, "base64url").toString(), /sig-of-CH4LL/);
   assert.equal(said[0].includes("\u001b"), false);
-  // Refused or not signed: nothing is recorded, and the reason comes back.
-  calls.length = 0;
   await assert.rejects(sendBack(call, "P-1", "x", { ...opts, sign: () => { throw new CardError("ssh-keygen did not sign."); } }), /did not sign/);
-  assert.equal(calls.some((c) => c.path === "/packages/P-1/decisions"), false);
 });

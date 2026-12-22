@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -475,14 +476,38 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			case signSending:
 				state.StatusToast = "Your last signature is still being sent: wait for its answer"
 			default:
-				key, err := FindSecurityKey(controlRodHome(), sshDir())
-				if err != nil {
-					state.StatusToast = "Not signed: " + err.Error()
-					break
-				}
 				apiURL := cfg.APIURL
 				if apiURL == "" {
 					apiURL = "http://localhost:7300"
+				}
+				if act.Decision == "return" {
+					// A press is enough where the board takes one; the key is only for work that asks for it.
+					err := SendReturn(ctx, apiURL, cfg.Token, act.PackageID, act.Revision, act.Reason)
+					if err == nil {
+						act.Reason = "" // sent: the note does not come back
+						state.StatusToast = "Sent back “" + act.PromptText + "” with your note"
+						startFetch()
+						break
+					}
+					if !errors.Is(err, errNeedsSignature) {
+						state.StatusToast = "Not sent back: " + err.Error()
+						break
+					}
+				}
+				key, err := FindSecurityKey(controlRodHome(), sshDir())
+				if err != nil && !errors.Is(err, errNoSecurityKey) {
+					state.StatusToast = "Not signed: " + err.Error()
+					break
+				}
+				if err != nil {
+					// No key is no dead end: the app takes this step, with a press where that is enough.
+					page := strings.TrimRight(cfg.AppURL, "/") + "/packages/" + act.PackageID
+					if openErr := openBrowser(page); openErr != nil {
+						state.StatusToast = "Open " + page + " to " + words + " it there"
+					} else {
+						state.StatusToast = "Opened " + act.PackageID + " in the app: " + words + " it there"
+					}
+					break
 				}
 				prompt, err := AskToDecide(ctx, apiURL, cfg.Token, act.PackageID, act.PromptText, act.Decision, act.Revision)
 				if err != nil {

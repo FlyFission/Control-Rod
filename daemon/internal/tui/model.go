@@ -367,7 +367,8 @@ const (
 	// ActionCardShell opens the selected card's own shell (the one the app's card drawer shows)
 	// inside the room's frame; PackageID names the card, PromptText its title.
 	ActionCardShell
-	// ActionSignDecision signs the picked work's decision with the person's security key, in the frame.
+	// ActionSignDecision takes the picked work's decision: signed with the person's security key in the
+	// frame, or for a return, with a press where the app takes one.
 	ActionSignDecision
 )
 
@@ -1419,7 +1420,7 @@ func cardTitle(item FleetItem) string {
 
 // decideKey is a (the gate's decision: release or accept) and r (return) on the decision card.
 // With the gate and revision known, a signs it with the person's security key, and r on work at
-// its accept gate asks for the note that says what to change, then signs the return the same way.
+// its accept gate asks for the note that says what to change, then sends the work back.
 // Otherwise the card opens in the app, as before.
 func decideKey(state AppState, item FleetItem, back bool) (AppState, Action) {
 	if state.Review.Condition != "" {
@@ -1464,7 +1465,7 @@ type ReturnNote struct {
 // maxReturnNote bounds a note, in characters, so a stray paste cannot flood the box.
 const maxReturnNote = 2000
 
-// updateReturnNote types the note. Enter signs the return with it; Esc or Ctrl+C sends nothing.
+// updateReturnNote types the note. Enter sends the return with it (signed only where the app asks); Esc or Ctrl+C sends nothing.
 func updateReturnNote(state AppState, key KeyEvent) (AppState, Action) {
 	none := Action{Kind: ActionNone}
 	add := func(text string) {

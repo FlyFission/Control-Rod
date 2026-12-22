@@ -1,9 +1,9 @@
 # Verification: Send work back, and see why it stopped, from the terminal
 
-- E-01: `tsc --noEmit` passes for services/api. The API suite in three shards: 1,949 pass, 3 skipped. One file (`preparation-grants`) hit its teardown time limit with three shards at once, after its tests; run alone, its 19 tests pass.
-- E-02: `node --test scripts/test/*.test.mjs`: 180 pass, 4 skipped, 0 fail.
-- E-03: `go vet` and `go test` pass for `internal/tui` and `cmd`. In `internal/runner` one test, TestOpencodeLinuxBridgeDrivesOneTurn, fails when HOME is under `/tmp` (as this throwaway home was), on `main` too; it passes with HOME elsewhere. The rest pass.
-- E-04: On a throwaway install: the folder question appears in a terminal and not outside one, y adds the folder, and `send-back` with no key records nothing.
+- E-01: `tsc --noEmit` passes for services/api. The API suite was run in two shards at once with the Go tests, which overloaded the machine: 46 of 169 files hit the 10 second setup limit, and every test that ran passed. Those 46 files, rerun with five workers and the same limit, all pass (496 tests, 1 skipped).
+- E-02: `node --test scripts/test/*.test.mjs`: 181 pass, 4 skipped, 0 fail.
+- E-03: `go vet` and `go test` pass for `internal/tui` and `cmd`. For `internal/runner`, run before the rework and unchanged by it, one test, TestOpencodeLinuxBridgeDrivesOneTurn, fails when HOME is under `/tmp` (as this throwaway home was), on `main` too; it passes with HOME elsewhere. The rest pass.
+- E-04: On a throwaway install, with the first version of this change: the folder question appears in a terminal and not outside one, y adds the folder, and `send-back` with no key recorded nothing. The press was not repeated on that install; it is tested through the real command against the real API in E-01.
 - Status: pass within the limits in ship.md.
 - Blind check: none yet; the owner's review stands as the independent check.
 
@@ -29,7 +29,7 @@
 
 ## Exit criteria
 
-`controlrod send-back <card> "<note>"` and r on the terminal room's decision card return work with a note, and only with a security key signature the server checks; without a key, a note or a signature nothing is recorded. `controlrod cards` says "Did not finish" with the reason for a card whose run ended, and what holds a card that has not started. In a terminal, a task for a repository outside the Repo folders asks once before adding its folder; anywhere else nothing is added. Launcher, terminal, daemon and API tests pass.
+`controlrod send-back <card> "<note>"` and r on the terminal room's decision card return work with a note, by a press where the project's signing settings take one and by a checked security key signature where they ask for one; without a note nothing is recorded. From the terminal, release, accept and reject still need the signature. `controlrod cards` says "Did not finish" with the reason for a card whose run ended, and what holds a card that has not started. In a terminal, a task for a repository outside the Repo folders asks once before adding its folder; anywhere else nothing is added. Launcher, terminal, daemon and API tests pass.
 
 ## Source-lineage note
 

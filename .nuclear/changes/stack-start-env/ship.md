@@ -13,12 +13,12 @@ Ben Huffer chose "Yes, merge PR 534 when green" (2026-12-22T13:56:27Z, head `1a0
 
 | Field | Entry |
 |---|---|
-| Decision | (pending: asked again after review fixes changed scripts/lib/stack-env.mjs and its test) |
-| Question | (pending) |
-| Answer | (pending) |
-| Given | (pending) |
-| Head when asked | (pending) |
-| Later changes | (pending) |
+| Decision | Merge #534 to main once CI is green, after review fixes |
+| Question | Merge PR 534 when green, after review fixes to scripts/lib/stack-env.mjs and scripts/test/stack-env.test.mjs? |
+| Answer | Ben Huffer chose "Yes, merge PR 534 when green" |
+| Given | 2026-12-22T14:03:49Z |
+| Head when asked | `2ea5820` |
+| Later changes | this Signature table only, and a merge of main if main moved |
 | Limit | Covers the pull request as it stands when asked |
 | Recorded by | The agent, from the owner's answer. No signature or initials are typed for the owner |
 

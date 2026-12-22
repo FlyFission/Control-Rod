@@ -3,7 +3,7 @@
 | Requirement | Change | Tests and checks | Disposition |
 |---|---|---|---|
 | FR-05 Host gh calls on macOS get every token gh reads. | `stack-env.mjs` `GITHUB_TOKENS`, `repo-git.ts` `hostGitEnv` | `scripts/test/stack-env.test.mjs`, `services/api/test/stack-secrets.test.ts` | implemented |
-| FR-07 A secrets file left by an earlier launch is never taken. | `stack-env.mjs` `stackStartEnv`, `stack-secrets.ts` | `scripts/test/stack-env.test.mjs`, `services/api/test/stack-secrets.test.ts` | implemented |
+| FR-07 A launch's secrets are taken only by that launch's control plane, even with two launches at once; leftovers are removed. | `stack-env.mjs` `stackStartEnv`, `stack-secrets.ts` | `scripts/test/stack-env.test.mjs`, `services/api/test/stack-secrets.test.ts` | implemented |
 | FR-06 A custom gh configuration folder still applies on macOS. | `stack-env.mjs` `KEEP` | `scripts/test/stack-env.test.mjs` | implemented |
 
 ## Required links

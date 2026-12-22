@@ -7,7 +7,8 @@ import { environmentSecrets, maskSecrets } from "../src/secret-mask.js";
 import { loadStackSecrets, stackSecret } from "../src/stack-secrets.js";
 
 /** Secrets the launcher hands over in a file on macOS (scripts/lib/stack-env.mjs). Fake values built from parts. */
-const LAUNCH = "launch-" + "4f".repeat(8);
+const LAUNCH = "4f4f4f4f-4f4f-4f4f-4f4f-" + "4f".repeat(6);
+const FILE = `stack-secrets-${LAUNCH}.json`;
 
 describe("secrets handed to the control plane", () => {
   beforeEach(() => {
@@ -17,13 +18,12 @@ describe("secrets handed to the control plane", () => {
     delete process.env.CONTROLROD_STACK_LAUNCH;
   });
 
-  it("are taken only from the file this start's own launch wrote", () => {
+  it("are taken only from this start's own launch's file", () => {
     const home = mkdtempSync(join(tmpdir(), "stack-secrets-"));
     const stale = "ghp_" + "S7a1e".repeat(8);
     try {
-      writeFileSync(join(home, "stack-secrets.json"), JSON.stringify({ GITHUB_ENTERPRISE_TOKEN: stale, CONTROLROD_STACK_LAUNCH: "an-earlier-launch" }), { mode: 0o600 });
+      writeFileSync(join(home, "stack-secrets-5e5e5e5e-5e5e-5e5e-5e5e-5e5e5e5e5e5e.json"), JSON.stringify({ GITHUB_ENTERPRISE_TOKEN: stale }), { mode: 0o600 });
       loadStackSecrets(home);
-      expect(existsSync(join(home, "stack-secrets.json"))).toBe(false);
       expect(stackSecret("GITHUB_ENTERPRISE_TOKEN")).not.toBe(stale);
     } finally {
       rmSync(home, { recursive: true, force: true });
@@ -41,9 +41,9 @@ describe("secrets handed to the control plane", () => {
     delete process.env.GH_TOKEN;
     delete process.env.GITHUB_TOKEN;
     try {
-      writeFileSync(join(home, "stack-secrets.json"), JSON.stringify({ GH_TOKEN: token, GITHUB_TOKEN: token2, mask: [other], CONTROLROD_STACK_LAUNCH: LAUNCH }), { mode: 0o600 });
+      writeFileSync(join(home, FILE), JSON.stringify({ GH_TOKEN: token, GITHUB_TOKEN: token2, mask: [other] }), { mode: 0o600 });
       loadStackSecrets(home);
-      expect(existsSync(join(home, "stack-secrets.json"))).toBe(false);
+      expect(existsSync(join(home, FILE))).toBe(false);
       expect(stackSecret("GH_TOKEN")).toBe(token);
       expect(process.env.GH_TOKEN).not.toBe(token);
       // Host git and gh still get it, only in their own environment.
@@ -76,12 +76,12 @@ describe("secrets handed to the control plane", () => {
     delete process.env.CONTROLROD_EXTERNAL_DATABASE;
     try {
       // Left by an earlier start that never reached the control plane.
-      writeFileSync(join(home, "stack-secrets.json"), JSON.stringify({ CONTROLROD_DB_READER_URL: url, CONTROLROD_STACK_LAUNCH: LAUNCH }), { mode: 0o600 });
+      writeFileSync(join(home, FILE), JSON.stringify({ CONTROLROD_DB_READER_URL: url }), { mode: 0o600 });
       loadStackSecrets(home);
-      expect(existsSync(join(home, "stack-secrets.json"))).toBe(false);
+      expect(existsSync(join(home, FILE))).toBe(false);
       expect(stackSecret("CONTROLROD_DB_READER_URL")).toBe(process.env.CONTROLROD_DB_READER_URL || undefined);
       process.env.CONTROLROD_EXTERNAL_DATABASE = "1";
-      writeFileSync(join(home, "stack-secrets.json"), JSON.stringify({ CONTROLROD_DB_READER_URL: url, CONTROLROD_STACK_LAUNCH: LAUNCH }), { mode: 0o600 });
+      writeFileSync(join(home, FILE), JSON.stringify({ CONTROLROD_DB_READER_URL: url }), { mode: 0o600 });
       loadStackSecrets(home);
       expect(stackSecret("CONTROLROD_DB_READER_URL")).toBe(url);
     } finally {

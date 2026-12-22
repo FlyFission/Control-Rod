@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { secretsPath, stackEnv, stackStartEnv, takeStackSecrets } from "../lib/stack-env.mjs";
@@ -47,30 +47,32 @@ test("off macOS the environment is unchanged and nothing is handed over", () => 
   }
 });
 
-test("the secrets file is private, marks an external database, and is gone once taken", () => {
+test("each launch's secrets file is private, its own, and gone once taken", () => {
   const base = mkdtempSync(join(tmpdir(), "stack-env-"));
   // A first start: the home does not exist yet.
   const home = join(base, "home");
   try {
     const env = stackStartEnv(home, shell, "darwin");
+    const launch = env.CONTROLROD_STACK_LAUNCH;
     assert.equal(env.CONTROLROD_EXTERNAL_DATABASE, "1");
     assert.equal(env.CONTROLROD_DATABASE_URL, undefined);
-    assert.equal(statSync(secretsPath(home)).mode & 0o777, 0o600);
-    assert.equal(JSON.parse(readFileSync(secretsPath(home), "utf8")).GH_TOKEN, shell.GH_TOKEN);
+    assert.equal(statSync(secretsPath(home, launch)).mode & 0o777, 0o600);
     // The launcher that launch starts, with the clean environment, leaves it and keeps the launch id.
-    const hop = stackStartEnv(home, env, "darwin");
-    assert.equal(hop.CONTROLROD_STACK_LAUNCH, env.CONTROLROD_STACK_LAUNCH);
-    const taken = takeStackSecrets(home);
-    assert.equal(taken.GH_TOKEN, shell.GH_TOKEN);
-    assert.equal(taken.CONTROLROD_STACK_LAUNCH, env.CONTROLROD_STACK_LAUNCH);
-    assert.equal(existsSync(secretsPath(home)), false);
-    assert.deepEqual(takeStackSecrets(home), {});
-    // A launch that stopped before the control plane took its file, then a new launch with no secrets:
-    // the new launch removes the old file.
-    stackStartEnv(home, shell, "darwin");
-    const fresh = stackStartEnv(home, { HOME: "/Users/me", PATH: "/usr/bin" }, "darwin");
-    assert.equal(existsSync(secretsPath(home)), false);
-    assert.ok(fresh.CONTROLROD_STACK_LAUNCH);
+    assert.equal(stackStartEnv(home, env, "darwin").CONTROLROD_STACK_LAUNCH, launch);
+    // A second launch at the same time gets its own file.
+    const other = stackStartEnv(home, shell, "darwin").CONTROLROD_STACK_LAUNCH;
+    assert.notEqual(other, launch);
+    assert.equal(takeStackSecrets(home, launch).GH_TOKEN, shell.GH_TOKEN);
+    assert.equal(existsSync(secretsPath(home, launch)), false);
+    assert.deepEqual(takeStackSecrets(home, launch), {});
+    assert.equal(takeStackSecrets(home, other).GH_TOKEN, shell.GH_TOKEN);
+    assert.deepEqual(takeStackSecrets(home, "../x"), {});
+    // A file a launch left behind is removed by a later launch once it is old.
+    const left = stackStartEnv(home, shell, "darwin").CONTROLROD_STACK_LAUNCH;
+    const old = new Date(Date.now() - 11 * 60 * 1000);
+    utimesSync(secretsPath(home, left), old, old);
+    stackStartEnv(home, { HOME: "/Users/me", PATH: "/usr/bin" }, "darwin");
+    assert.equal(existsSync(secretsPath(home, left)), false);
   } finally {
     rmSync(base, { recursive: true, force: true });
   }

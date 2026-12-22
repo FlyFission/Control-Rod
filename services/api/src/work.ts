@@ -2157,7 +2157,7 @@ async function claimOnce(
           }
           const resets = spent.get(runtime);
           if (resets) {
-            await holdRun(c, cfg, row, pkg.id, usageHoldReason(runtime, resets), "usage-limit", `usage-limit:${runtime}`);
+            await holdRun(c, cfg, row, pkg.id, usageHoldReason(runtime, resets, row.role === "pre-check"), "usage-limit", `usage-limit:${runtime}`);
             continue;
           }
           await releaseHold(c, cfg, row, "usage-limit");

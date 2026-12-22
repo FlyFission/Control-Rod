@@ -1,12 +1,12 @@
 # Verification: Control Rod's own programs start on macOS without the shell's secrets
 
-Evidence status: **pass** locally (Linux). macOS: the restrict-flag behaviour was measured on a real Mac (E-02); the whole stack on a real Mac is E-03, pending.
+Evidence status: **pass** on Linux (E-01) and on a real Mac (E-02, E-03).
 
 | Evidence ID | Status | Claim and limit | Artifact |
 |---|---|---|---|
 | E-01 | pass | scripts 180/180 (4 skipped), API stack-secrets + secret-mask 71, publish tests 57, desktop 107, Linux fence test. Linux only. | `evidence/tests.txt` |
 | E-02 | pass | macOS 27.2.1: a Go binary signed `codesign -s - -f -o restrict` shows only its path to other programs (`ps -E`, kern.procargs2) and runs normally; a copy of the real daemon signed the same way starts. | owner's project thread, 2026-12-21 |
-| E-03 | pending | A throwaway Control Rod from this branch on a real Mac starts, and its programs' environments hold no test token. | to be added |
+| E-03 | pass | macOS, branch at `6485cc8`: a throwaway Control Rod (temp home, port 7399) started from a shell holding three fake secrets (`GH_TOKEN`, an API key, an arbitrary `*_TOKEN`); `/health` 200. `ps -Eww` shows none of them in the launcher, control plane, embedded PostgreSQL or its children; the daemon shows no environment at all (`codesign -dv`: `flags=0x802(adhoc,restrict)`). `stack-secrets.json` was gone once the control plane was up; `stop` left no process. | owner's project thread, 2026-12-22 |
 
 ## Evidence custody and coupling
 
@@ -14,11 +14,13 @@ Evidence status: **pass** locally (Linux). macOS: the restrict-flag behaviour wa
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | E-01 | FR-01, FR-02, FR-04 | yes | evidence/tests.txt | Implementing agent | node --test, vitest, go test | Implementing agent | Implementing agent | Local toolchain | Packet and export | Implementing agent | Self-check |
 | E-02 | FR-03 | yes | thread report | Implementing agent | codesign, ps, sysctl probe | Implementing agent | Implementing agent | Agent on the owner's Mac | Owner's project thread | Implementing agent | Self-check |
+| E-03 | FR-01, FR-02, FR-03 | yes | thread report | Implementing agent | cr.mjs, ps, codesign | Implementing agent | Implementing agent | Agent on the owner's Mac | Owner's project thread | Implementing agent | Self-check |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
 |---|---|---|---|---|---|---|---|
 | E-01 | coupled: implementing agent | coupled: implementation session | separated: deterministic local tools | separated: owner retains merge decision | coupled: local machine | self-check | the author also wrote the tests  [Ship limits](ship.md) |
 | E-02 | coupled: implementing agent | separated: owner's Mac | separated: macOS tools | separated: owner retains merge decision | separated: owner's Mac | self-check | measured on one macOS version  [Ship limits](ship.md) |
+| E-03 | coupled: implementing agent | separated: owner's Mac | separated: macOS tools | separated: owner retains merge decision | separated: owner's Mac | self-check | one macOS version, source install only  [Ship limits](ship.md) |
 
 No independent review was done yet.
 

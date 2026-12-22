@@ -981,12 +981,40 @@ async function foldersCommand(run) {
   }
 }
 
+/**
+ * Asks once, in a terminal, to add the folder that holds the repository the person is standing in.
+ * Anywhere else (a script, an agent) it adds nothing, and the caller prints the command instead.
+ */
+async function offerFolder(folder) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  let answer;
+  try {
+    answer = await rl.question(`Control Rod does not use the folder ${folder} yet. Add it, so agents can work on the repositories in it? [y/N] `);
+  } catch {
+    return false; // Ctrl+C or Ctrl+D: nothing is added
+  } finally {
+    rl.close();
+  }
+  if (!/^y(es)?$/i.test(answer.trim())) return false;
+  const m = await import("./lib/folders.mjs");
+  try {
+    m.addFolder(home, folder);
+    return true;
+  } catch (e) {
+    if (!(e instanceof m.FolderError)) throw e;
+    console.error(e.message);
+    return false;
+  }
+}
+
 async function promptCommand(text) {
   const m = await import("./lib/cards.mjs");
   return cardsCommand(async (call) => {
     const top = m.gitTop(process.cwd());
     if (!top) throw new m.CardError("This folder isn't in a git repository.");
-    console.log(await m.sendPrompt(call, top, text, { me }));
+    console.log(await m.sendPrompt(call, top, text, { me, offerFolder }));
   });
 }
 
@@ -1256,8 +1284,15 @@ program.command("note").description("tell a card's working agent something: it s
   .argument("<card>", "the card's id, as `controlrod cards` shows it")
   .argument("<words...>", "what the agent should know")
   .action(async (card, words) => exit(await cardsCommand(async (call, m) => console.log(await m.noteCard(call, card, words.join(" "))))));
+program.command("send-back").description("send a card back for another revision, with a note that says what to change")
+  .argument("<card>", "the card's id, as `controlrod cards` shows it")
+  .argument("<words...>", "what to change")
+  .action(async (card, words) => exit(await cardsCommand(async (call) => {
+    const sk = await import("./lib/security-key.mjs");
+    console.log(await sk.sendBack(call, card, words.join(" "), { home, me }));
+  })));
 const passkey = program.command("passkey").description("your passkeys");
-passkey.command("add").description("add a passkey from this Mac, for example when the old one is lost").action(async () => exit(await passkeyAddCommand()));
+passkey.command("add").description("add a passkey from this computer, for example when the old one is lost").action(async () => exit(await passkeyAddCommand()));
 // A FIDO2 security key signs from the terminal wherever a passkey signs (scripts/lib/security-key.mjs).
 const key = program.command("key").description("your security keys, for signing from the terminal (no Touch ID needed)");
 key.command("add").description("add a security key made with ssh-keygen -t ed25519-sk -O verify-required")
@@ -1291,7 +1326,7 @@ card.command("add").description("add a card, as the board's quick add does; insi
   .argument("<text...>", "what needs doing")
   .option("-p, --project <name>", "the project's name or id (needed when there is more than one)")
   .action(async (words, o) => exit(await cardsCommand(async (call, m) => {
-    console.log(await m.addCardHere(call, words.join(" "), { project: o.project, repoTop: m.gitTop(process.cwd()), me }));
+    console.log(await m.addCardHere(call, words.join(" "), { project: o.project, repoTop: m.gitTop(process.cwd()), me, offerFolder }));
   })));
 program.command("cards").description("list cards and where each one is")
   .option("-p, --project <name>", "only this project (name or id)")

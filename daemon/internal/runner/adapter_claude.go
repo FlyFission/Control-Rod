@@ -111,7 +111,7 @@ func (claudeAdapter) PrepareHook(ws *Workspace, daemonHome, runID string) bool {
 
 func (claudeAdapter) PreflightCLI(ctx context.Context, run CommandRunner) error {
 	if _, code, err := run(ctx, claudeAdapter{}.Binary(), "auth", "status"); err != nil || code != 0 {
-		return refuse("Claude Code is not signed in. Run `claude login`; Control Rod never signs in for you.")
+		return refuse("Claude Code is not signed in. Run `claude` and sign in; Control Rod never signs in for you.")
 	}
 	return nil
 }

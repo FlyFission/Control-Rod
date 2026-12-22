@@ -156,7 +156,7 @@ func (r Receipt) Line() string {
 		if r.Starts {
 			return "Sent “" + short + "” as " + r.CardID + ": it starts on its own and shows here soon"
 		}
-		return "Sent “" + short + "” as " + r.CardID + ": it waits on the board until it is released"
+		return "Sent “" + short + "” as " + r.CardID + ": it does not start on its own; the list says what it waits for"
 	case "listed":
 		return "Sent “" + short + "” as " + r.CardID + ": it is in the list (selected)"
 	case "failed":

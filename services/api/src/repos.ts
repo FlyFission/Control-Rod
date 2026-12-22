@@ -1279,6 +1279,11 @@ async function checkoutOrCreateBranch(
     git(["branch", "--list", branch], { cwd: repoDir, workspaceRoot }),
     filterDisableEnv(repoDir, workspaceRoot, "safecrlf-only"),
   ]);
+  // A repository made by `git init` a moment ago has nothing to branch from; Git's own words for it
+  // ("Needed a single revision") tell nobody what to do.
+  if (!existing && !options.baseBranch && !(await git(["rev-parse", "-q", "--verify", "HEAD^{commit}"], { cwd: repoDir, workspaceRoot }).catch(() => ""))) {
+    throw new Refusal(409, "repo-no-commits", `${basename(repoDir)} has no commits yet, so there is nothing to start a branch from. Commit something in it first, for example a README, then try again.`);
+  }
   if (options.worktreeTargetDir) {
     const args = existing
       ? ["worktree", "add", options.worktreeTargetDir, branch]

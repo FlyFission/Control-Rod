@@ -625,8 +625,9 @@ export function isDaemon(cfg: AuthConfig, request: FastifyRequest): boolean {
  * (`controlrod key add`, `controlrod sign`): the key's touch and PIN make the signature, never the
  * token. It also reads what the terminal control room (`controlrod`, daemon/internal/tui) shows: the
  * office figures, active SCRAMs, usage and limits, and the governance matrix and oversight readouts.
- * It answers an agent's question and sends a note to a running agent. Nothing the token alone can
- * sign, accept, release or change.
+ * It answers an agent's question and sends a note to a running agent. The token alone can
+ * never sign, release, accept or reject. It can send a card back with a note, only where the
+ * project's signing policy lets the person do that with a press.
  */
 export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /workspace/projects",
@@ -660,8 +661,9 @@ export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /packages/:id",
   "POST /packages/:id/runs/:runId/answer",
   "POST /packages/:id/runs/:runId/follow-up",
-  // Deciding from the terminal room (plan step 14): always signed with a security key added from the
-  // terminal, never a press (app.ts refuses this token's decision without one).
+  // Deciding from the terminal (plan step 14): signed with a security key added from the terminal,
+  // never a press (app.ts refuses this token's decision without one). The one exception is sending a
+  // card back, which approves nothing and follows the project's signing policy as the board does.
   "POST /packages/:id/decisions/options",
   "POST /packages/:id/decisions",
   "POST /auth/cli/sign-in-link",

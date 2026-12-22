@@ -1,6 +1,6 @@
 # Ship: See the change before accepting it
 
-Release decision: **deferred**. Waiting for the owner's review and yes.
+Release decision: **approved by the owner, 2026-12-21**, on green CI.
 
 - Rollback: revert the merge. No data, route or migration.
 - Monitoring after merge: accept one real card from the board and confirm the change was on screen before the press.
@@ -8,7 +8,17 @@ Release decision: **deferred**. Waiting for the owner's review and yes.
 
 ## Signature
 
-Pending. Not signed.
+Recorded by the authoring agent, not signed for the owner.
+
+| Field | Entry |
+|---|---|
+| Decision | Merge PR 530: the review before Accept and the first screen |
+| Question | "Do you approve #531 changing `scripts/` and `daemon/internal/runner/`, and #532 changing `spec/` (only the compiler version in `spec/package.json`), and do you want me to merge all five pull requests into `main`?" (Claude Code session) |
+| Answer | Ben Huffer: "sounds good. execute" |
+| Given | 2026-12-21, shortly before 22:14 EST |
+| Head when asked | `fceac18e` |
+| Later changes | This record only |
+| Limit | Covers PR 530; merged only on green CI |
 
 ## Required links
 

@@ -9,12 +9,12 @@ Release decision: **merge to main once the owner's sign-off is recorded below.**
 
 | Field | Entry |
 |---|---|
-| Decision | (pending) |
-| Question | (pending) |
-| Answer | (pending) |
-| Given | (pending) |
-| Head when asked | (pending) |
-| Later changes | (pending) |
+| Decision | Merge #534 to main once CI is green |
+| Question | "Merge PR 534 when green, protected files: scripts/cr.mjs, scripts/lib/stack-env.mjs, scripts/lib/instance.mjs, scripts/test/stack-env.test.mjs, apps/desktop/src/main/lifecycle.ts, daemon/internal/runner/procinfo_linux_test.go?" (decision card in the owner's project thread "Stop cards reading other programs' secrets", 2026-12-22) |
+| Answer | Ben Huffer chose "Yes, merge PR 534 when green" |
+| Given | 2026-12-22T13:56:27Z (UTC) |
+| Head when asked | `1a0163d` |
+| Later changes | this Signature table only, and a merge of main if main moved |
 | Limit | Covers the pull request as it stands when asked |
 | Recorded by | The agent, from the owner's answer. No signature or initials are typed for the owner |
 

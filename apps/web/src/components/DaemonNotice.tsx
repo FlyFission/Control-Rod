@@ -30,12 +30,12 @@ function daemonWords(p: DaemonPresence): Omit<DaemonNoticeWords, "severity"> | n
     case "never":
       return {
         title: "No run daemon has connected yet, so no agent can start.",
-        detail: "Start Control Rod with pnpm cr start on this machine; it starts the daemon too. Cards wait in Ready until then.",
+        detail: "Start Control Rod with controlrod start on this machine; it starts the daemon too. Cards wait in Ready until then.",
       };
     case "silent":
       return {
         title: `The run daemon has not answered since ${clock(p.since)}.`,
-        detail: "Runs cannot start or report until it is back. Restart Control Rod with pnpm cr start; a run that was going is marked lost and can be run again.",
+        detail: "Runs cannot start or report until it is back. Restart Control Rod with controlrod restart; a run that was going is marked lost and can be run again.",
       };
     case "practice-only":
       return {

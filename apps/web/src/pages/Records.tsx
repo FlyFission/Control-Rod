@@ -305,7 +305,7 @@ function Proof() {
           )}
           {href && (
             <p className="muted small">
-              Anyone holding the file can check it without this app: <code>pnpm cr verify {p.bundle.package_id}-inclusion-proof.json</code>
+              Anyone holding the file can check it without this app: <code>controlrod verify {p.bundle.package_id}-inclusion-proof.json</code>
             </p>
           )}
         </div>
@@ -390,7 +390,7 @@ function Export() {
             Download the export
           </button>
           <p className="muted small">
-            Check it without this app: <code>pnpm cr verify {file}</code>
+            Check it without this app: <code>controlrod verify {file}</code>
           </p>
         </div>
       )}

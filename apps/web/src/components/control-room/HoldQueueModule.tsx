@@ -38,7 +38,7 @@ export function HoldQueueModule({ activeRuns, isError, providers, now, readAt }:
         </span>
         <div>
           <p className="cr-calm-title">No cards held on limits</p>
-          <p className="muted small">Queued work runs immediately while seated fuel reserves stay above threshold.</p>
+          <p className="muted small">Queued work starts right away while your agents have usage left.</p>
         </div>
       </div>
     );
@@ -75,7 +75,7 @@ export function HoldQueueModule({ activeRuns, isError, providers, now, readAt }:
             </div>
             <div className="cr-queue-actions">
               {refuelMs !== null && (
-                <span className="tag mono">Refueling in {shortDuration(refuelMs)}</span>
+                <span className="tag mono">Resets in {shortDuration(refuelMs)}</span>
               )}
               <Link to="/agents" className="btn small">
                 Shift seat

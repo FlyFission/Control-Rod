@@ -299,6 +299,9 @@ export function BoardView() {
   };
   const onPractice = activeProject?.practice === true;
   const showGuide = !data.loading && data.problems.length === 0 && !agents.loading && data.me !== "" && guideOpen(guide, guideHidden);
+  // Until the first card exists the board has nothing to filter, sort or show: the task line, the
+  // agents' state and the guide are the whole first screen. Hiding the guide brings the board back.
+  const firstVisit = showGuide && !onPractice && empty && data.cards.length === 0;
   const guideCard = guide.released
     ? scopedCards.find((c) => c.column === "needs-signature" || c.column === "person-verifies")
     : scopedCards.find((c) => c.pkg.status === "draft");
@@ -729,6 +732,12 @@ export function BoardView() {
                     setSelectedId(x.pkg.id);
                     setEditing({ kind: "card", id: x.pkg.id });
                   }}
+                  onReview={() => {
+                    triggerRef.current = document.activeElement as HTMLElement | null;
+                    setSelectedCaptureId(null);
+                    setSelectedId(x.pkg.id);
+                    setEditing(null);
+                  }}
                 />
               }
               {...(data.unknownSince ? { unknownSince: data.unknownSince } : {})}
@@ -799,7 +808,7 @@ export function BoardView() {
           ) : (
             <p className="bd-counts">Counts unknown until the work is read</p>
           )}
-          <div className="bd-head-controls">
+          {!firstVisit && <div className="bd-head-controls">
             <input
               ref={searchRef}
               type="search"
@@ -827,7 +836,7 @@ export function BoardView() {
                 List
               </button>
             </div>
-          </div>
+          </div>}
         </div>
         {activeProject && (
           <div className="bd-project-bar" role="region" aria-label="Active project settings">
@@ -918,7 +927,7 @@ export function BoardView() {
             </div>
           </div>
         )}
-        <LensBar
+        {!firstVisit && <LensBar
           lens={lens}
           cards={scopedCards}
           countsStatus={data.counts}
@@ -926,7 +935,7 @@ export function BoardView() {
           onChange={updateLens}
           onSaveView={handleSaveView}
           onDeleteView={handleDeleteView}
-        />
+        />}
         <DaemonNotice running={data.agentsRunning} />
         {unknown && (
           <p className="bd-unknown" role="status">
@@ -1070,7 +1079,7 @@ export function BoardView() {
           </div>
         </section>
       )}
-      <div className={hasDrawer ? "bd-workspace has-drawer" : "bd-workspace"}>
+      {!firstVisit && <div className={hasDrawer ? "bd-workspace has-drawer" : "bd-workspace"}>
         {viewMode === "list" ? (
           <BoardListView
             cards={filteredCards}
@@ -1133,7 +1142,7 @@ export function BoardView() {
             onClose={closeDrawer}
           />
         )}
-      </div>
+      </div>}
       {draggingCard && (
         <div
           className={trashOver ? "bd-trash-zone active" : "bd-trash-zone"}
@@ -1160,7 +1169,7 @@ export function BoardView() {
           </span>
         </div>
       )}
-      <div className="bd-legend" aria-label="Color legend">
+      {!firstVisit && <div className="bd-legend" aria-label="Color legend">
         <span className="bd-legend-title">Color: {COLOR_BY_LABEL[lens.colorBy]}</span>
         {legendItems.map((item) => (
           <span key={item.label} className="bd-legend-item">
@@ -1175,7 +1184,7 @@ export function BoardView() {
               ? `Last known: ${filteredCards.length} of ${scopedCards.length}`
               : `${filteredCards.length} of ${scopedCards.length}`}
         </span>
-      </div>
+      </div>}
       {closedHere.length > 0 && (
         <details className="bd-closed">
           <summary className="bd-link small">Closed cards ({closedHere.length})</summary>

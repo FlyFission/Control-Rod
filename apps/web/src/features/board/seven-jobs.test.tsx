@@ -123,7 +123,8 @@ describe("seven jobs on one board", () => {
         continue;
       }
       expect(outputsRow.textContent, job.title).toContain(job.outputs.length === 1 ? "1 file" : `${job.outputs.length} files`);
-      await user.click(outputsRow);
+      // Work ready to accept opens on its change; any other opens with a click.
+      if (outputsRow.getAttribute("aria-expanded") !== "true") await user.click(outputsRow);
       const list = await within(drawer).findByRole("list", { name: "Produced outputs" });
       for (const path of job.outputs) expect(within(list).getByRole("button", { name: new RegExp(path.replace(".", "\\.")) }), `${job.title}: ${path}`).toBeTruthy();
       // A diff output is shown as a diff at once, and it is this card's own diff.
@@ -162,7 +163,8 @@ describe("seven jobs on one board", () => {
       const entry = await within(drawer).findByRole("button", { name: `Terminal, opens in ${sevenFolderOf(job.id).split("/").pop()}, for ${job.title}` });
       expect(entry.textContent).toContain(sevenFolderOf(job.id).split("/").pop());
       if (job.outputs.length > 0) {
-        await user.click(await within(drawer).findByRole("button", { name: /^.?\s*Outputs/ }));
+        const row = await within(drawer).findByRole("button", { name: /^.?\s*Outputs/ });
+        if (row.getAttribute("aria-expanded") !== "true") await user.click(row);
         await within(drawer).findByRole("list", { name: "Produced outputs" });
       }
     }

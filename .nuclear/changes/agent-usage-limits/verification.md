@@ -2,7 +2,7 @@
 
 - E-01: `go test ./internal/runner ./internal/wire` passes but for `TestRunCheckGitDiffNeutralizesTextconvOverridesAndReadsBaseCriteria`, which fails the same way without this change in the same container.
 - E-02: `signing-policy` and `claim-protocol` API tests pass (50).
-- Not tested: a real limit message from either CLI. The samples are hand-written in each stream's shape.
+- Not tested: a real limit message from either CLI; a search of the existing daemon logs found none. The samples are hand-written in each stream's shape.
 
 ## Required links
 

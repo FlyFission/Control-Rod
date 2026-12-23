@@ -4,7 +4,9 @@ name: readme-shots-commit
 # workflow_run always runs this file as it is on the default branch, so a pull request cannot change
 # what holds the write token. It runs no code from the branch: it checks the branch out, downloads
 # the artifact outside the workspace, accepts only flat, small, real PNG files with plain names,
-# copies them to docs/assets/readme/app/ and pushes that one commit.
+# copies them to docs/assets/readme/app/ and pushes that one commit. It adds and replaces pictures
+# and never deletes one: docs/assets/readme/app/terminal.png is a hand-made crop that the artifact
+# does not carry (docs/assets/readme/tour.md), and a picture the spec stops making is removed by hand.
 #
 # The artifact was made by pull request code, so it is untrusted, and the branch, commit and
 # repository come from GitHub's event, not from the artifact. Only pull requests from this
@@ -90,7 +92,6 @@ jobs:
             echo "::error::Expected 1 to 20 pictures, found $count."; exit 1
           fi
           mkdir -p docs/assets/readme/app
-          rm -f docs/assets/readme/app/*.png
           cp -- "$SHOTS"/*.png docs/assets/readme/app/
           git add -- docs/assets/readme/app
           if git diff --cached --quiet; then echo "No change to the pictures."; exit 0; fi

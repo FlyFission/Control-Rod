@@ -360,6 +360,8 @@ const (
 	ActionShell
 	// ActionOpenApp opens the Control Rod app in the browser, at Action.Path when set.
 	ActionOpenApp
+	// ActionOpenSetup opens the app in the browser signed in, where an unconfirmed setup shows first.
+	ActionOpenSetup
 	// ActionCode starts the person's coding agent (Claude Code, Codex, ...) in this terminal, in the
 	// repository the session started in: the single-agent "build fast" session, inside the control
 	// room. The control room comes back when the agent exits.
@@ -416,6 +418,8 @@ type AppState struct {
 	PromptRepo     string
 	PromptRepoName string // name of the repository PromptRepo is in (what `c` opens)
 	NoRepo         string // set when there is no repository to send a task to: why, and what to do (repo.go)
+	SetupHold      bool   // setup is not confirmed in the app: the setup box holds the room (setup.go)
+	SetupSkipped   bool   // the person chose to go on without confirming setup, for this session
 	QuitLabel      string
 	ScramConfirm   bool
 	Unsent         []string // tasks that failed to send while another draft was in the prompt
@@ -776,6 +780,8 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 			state.StatusToast = "Still here"
 		}
 		return state, none
+	case state.SetupHold:
+		return updateSetupHold(state, key)
 	case state.Help:
 		if key.Kind == KeyEsc || key.Kind == KeyF1 || key.Kind == KeyEnter || key.Kind == KeyCtrlC ||
 			(key.Kind == KeyRune && (key.Rune == 'q' || key.Rune == '?')) {

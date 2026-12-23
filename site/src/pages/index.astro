@@ -7,8 +7,8 @@ const seats = [
   { name: "Claude Code", mark: "claude", status: "Builds · checks", on: true },
   { name: "Codex", mark: "codex", status: "Builds · checks", on: true },
   { name: "Antigravity", mark: "agy", status: "Checks", on: true },
-  { name: "Grok", mark: "grok", status: "Checks", on: true },
-  { name: "OpenCode", mark: "opencode", status: "Open models", on: true },
+  { name: "Grok", mark: "grok", status: "Builds · checks", on: true },
+  { name: "OpenCode", mark: "opencode", status: "Builds · open models", on: true },
   { name: "Your model", mark: null, status: "Planned", on: false },
 ];
 
@@ -40,7 +40,7 @@ const osLinks = {
 ---
 <Page
   title="Control Rod | One coding agent builds. Another checks. You decide."
-  description="Turn a task into a draft pull request with an independent review. Run Claude Code, Codex and other coding agents together on your computer. Free and open source."
+  description="Turn a task into a draft pull request with an independent review. Run your choice of coding agents together on your computer. Free and open source."
 >
   <section class="hero" id="hero">
     <div class="hero-art" aria-hidden="true">
@@ -54,8 +54,8 @@ const osLinks = {
     <div class="wrap launch">
       <div class="hero-copy">
         <p class="eyebrow">Free · Open source · Pre-alpha</p>
-        <h1>Claude builds.<br />Codex checks.<br /><span>You decide.</span></h1>
-        <p class="lede">Turn a GitHub issue or a one-line task into a draft pull request. Control Rod pairs coding agents from different companies to write and independently review the change.</p>
+        <h1>One builds.<br />Another checks.<br /><span>You decide.</span></h1>
+        <p class="lede">Give your coding agents a task. Control Rod turns it into a draft pull request with a second opinion from another agent. Use the subscriptions you already have.</p>
         <div class="actions">
           <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
           <a class="link" href="#workflow">See how it works ↓</a>
@@ -66,11 +66,11 @@ const osLinks = {
         <header>Example review <span>Checkout</span></header>
         <h2>Give shoppers free shipping on orders of $50 or more.</h2>
         <div class="entry">
-          <strong>Claude Code</strong> · Author
+          <strong>Builder</strong> · Example change
           <p>Added free shipping. Tests pass for $49 and $51.</p>
         </div>
         <div class="entry finding">
-          <strong>Codex</strong> · Independent review
+          <strong>Reviewer</strong> · Independent check
           <p>What about exactly $50? Those shoppers still pay for shipping.</p>
           <details>
             <summary>See the fix</summary>
@@ -78,6 +78,10 @@ const osLinks = {
             <p>Add a test for $50 so this stays fixed.</p>
           </details>
         </div>
+        <details class="limits">
+          <summary>Why use a second agent?</summary>
+          <p class="small">In <a class="link" href="https://arxiv.org/abs/2612.33947">ProgramBench Pro</a>, coding agents often misjudged how much work remained when rebuilding apps. Control Rod gives the reviewer the change and test results without the builder’s explanation.</p>
+        </details>
       </article>
     </div>
   </section>
@@ -126,8 +130,8 @@ const osLinks = {
     <section class="area" aria-labelledby="seats-title">
       <div class="wrap">
         <p class="tag">Supported agents</p>
-        <h2 id="seats-title">Pick your own pair.</h2>
-        <p class="plain">Use your existing subscriptions. Choose a builder and a reviewer from different companies.</p>
+        <h2 id="seats-title">Build your own team.</h2>
+        <p class="plain">Let Claude Code build and Grok review, or have Codex build and Antigravity check. By default, the reviewer comes from a different company.</p>
         <div class="desk">
           {seats.map((s) => (
             <div class={`station${s.on ? "" : " off"}`}>
@@ -142,7 +146,7 @@ const osLinks = {
             </div>
           ))}
         </div>
-        <details class="limits"><summary>Which agents can build in my repo?</summary><p class="small note">Claude Code and Codex build inside your repo and check; Antigravity (macOS) and Grok (macOS, Linux) check; OpenCode, Antigravity and Grok build in a scratch folder. If an author is signed out, the next agent in your lineup takes over. If a checker runs out of usage before its verdict, another ready agent that isn't the author steps in. Either way, the card says so.</p>
+        <details class="limits"><summary>Which agents can build in my repo?</summary><p class="small note">Claude Code and Codex can build in your repo automatically. On macOS and Linux, you can also select Grok or OpenCode to build there. Antigravity runs on macOS and builds outside the checkout. If an author is signed out, the next agent in your lineup takes over. If a checker runs out of usage before its verdict, another ready agent that isn't the author steps in. Either way, the card says so.</p>
         </details>
       </div>
     </section>
@@ -189,7 +193,7 @@ const osLinks = {
   padding-block: clamp(4rem, 8vw, 8rem);
 }
 .launch .hero-copy { padding: 0; }
-.launch h1 { font-size: clamp(2.4rem, 5.45vw, 4.65rem); }
+.launch h1 { font-size: clamp(2.4rem, 5.1vw, 4.3rem); }
 .launch h1 span { color: var(--text-2); }
 .review {
   background: #0a101af7;
@@ -227,7 +231,7 @@ const osLinks = {
 .walk .area { padding-block: clamp(3rem, 5vw, 5rem); }
 @media (max-width: 900px) {
   .launch { grid-template-columns: 1fr; gap: 2.25rem; max-width: 38rem; padding-block: 3rem; }
-  .launch h1 { font-size: clamp(2.15rem, 10.65vw, 4.2rem); }
+  .launch h1 { font-size: clamp(2.15rem, 10vw, 4.2rem); }
 }
 </style>
 

@@ -98,6 +98,9 @@ async function holdResolver(db: Db, cfg: WorkConfig, user: string, run: Json, bo
     case "usage-limit":
       // Nobody resolves it: the card starts on its own when the agent's limit resets.
       return { who: "the agent's usage limit to reset", why: "It starts on its own then, with nothing for anyone to do" };
+    case "service-outage":
+      // Nobody resolves it: the card tries again on its own after a short wait.
+      return { who: "the agent's service to recover", why: "It tries again on its own, with nothing for anyone to do" };
     case "sandbox":
       // A role's network needs live in its pack's tools file; changing a lane needs lane authority.
       return authorities.has("administrator") ? null : { who: "an administrator", why: "A role's network needs are set in its pack's tools file, which an administrator maintains" };

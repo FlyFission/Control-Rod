@@ -39,7 +39,7 @@ describe("plainItem tags", () => {
 
 describe("every stop says why", () => {
   it("has one plain sentence for each way a run can end", () => {
-    const kinds = ["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited", "env-baseline"] as const;
+    const kinds = ["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited", "env-baseline", "service-outage"] as const;
     for (const k of kinds) expect(FAILURE_KIND_WORDS[k]?.what).toMatch(/^[A-Z].*\.$/);
     expect(Object.keys(FAILURE_KIND_WORDS).sort()).toEqual([...kinds].sort());
   });

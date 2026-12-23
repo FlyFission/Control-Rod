@@ -119,7 +119,9 @@ enum RunRole {
  * stopped it; stopped: the owner stopped it; breaker: the runaway breaker tripped; unfinished-turn:
  * the runtime reported a failed result and did not exit; exited: the agent exited with an error status;
  * env-baseline: the project's tests did not pass on the unchanged base commit in this machine's sandbox
- * (or could not run there), so the author never started (change record baseline-first-gate).
+ * (or could not run there), so the author never started (change record baseline-first-gate);
+ * service-outage: the agent reported that its vendor's service was down or overloaded (change record
+ * outage-retry).
  */
 enum FailureKind {
   shutdown: "shutdown",
@@ -131,6 +133,7 @@ enum FailureKind {
   `unfinished-turn`: "unfinished-turn",
   exited: "exited",
   `env-baseline`: "env-baseline",
+  `service-outage`: "service-outage",
 }
 
 enum RunStatus {
@@ -323,7 +326,12 @@ model Run {
   waiting_reason?: string;
 
   /** The kind of hold, so it reaches whoever may resolve it (the Inbox routes on it). */
-  waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit";
+  waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit" | "service-outage";
+
+  /**
+   * For a run queued again after a service outage: it is not handed out before this time.
+   */
+  retry_after?: utcDateTime;
 
   /**
    * What the hold waits on, where one decision resolves it for every run that names it: a lane's
@@ -453,8 +461,11 @@ model NormalizedEvent {
   ok?: boolean;
   @maxLength(2100) path?: string;
   @maxLength(2100) text?: string;
+  /** All the input the model read, cached input included. */
   @minValue(0) input_tokens?: int32;
   @minValue(0) output_tokens?: int32;
+
+  /** The part of input_tokens read from the vendor's cache. */
   @minValue(0) cached_tokens?: int32;
 
   /**

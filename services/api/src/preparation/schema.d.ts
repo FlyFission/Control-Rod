@@ -2169,7 +2169,7 @@ export interface components {
              * @description The kind of hold, so it reaches whoever may resolve it (the Inbox routes on it).
              * @enum {string}
              */
-            waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit";
+            waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit" | "service-outage";
             /** @enum {string} */
             status: "queued" | "running";
             /** @description The beginning of the recorded package title, bounded for the switcher. */
@@ -3236,10 +3236,12 @@ export interface components {
          *     stopped it; stopped: the owner stopped it; breaker: the runaway breaker tripped; unfinished-turn:
          *     the runtime reported a failed result and did not exit; exited: the agent exited with an error status;
          *     env-baseline: the project's tests did not pass on the unchanged base commit in this machine's sandbox
-         *     (or could not run there), so the author never started (change record baseline-first-gate).
+         *     (or could not run there), so the author never started (change record baseline-first-gate);
+         *     service-outage: the agent reported that its vendor's service was down or overloaded (change record
+         *     outage-retry).
          * @enum {string}
          */
-        "ControlRod.Records.FailureKind": "shutdown" | "timeout" | "lost" | "out-of-contact" | "stopped" | "breaker" | "unfinished-turn" | "exited" | "env-baseline";
+        "ControlRod.Records.FailureKind": "shutdown" | "timeout" | "lost" | "out-of-contact" | "stopped" | "breaker" | "unfinished-turn" | "exited" | "env-baseline" | "service-outage";
         "ControlRod.Records.Finding": {
             id: string;
             /** @enum {string} */
@@ -3336,11 +3338,17 @@ export interface components {
             ok?: boolean;
             path?: string;
             text?: string;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description All the input the model read, cached input included.
+             */
             input_tokens?: number;
             /** Format: int32 */
             output_tokens?: number;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description The part of input_tokens read from the vendor's cache.
+             */
             cached_tokens?: number;
             /**
              * @description Usage: true when the counts are the whole run's so far (a runtime's final result), not one
@@ -3637,7 +3645,12 @@ export interface components {
              * @description The kind of hold, so it reaches whoever may resolve it (the Inbox routes on it).
              * @enum {string}
              */
-            waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit";
+            waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit" | "service-outage";
+            /**
+             * Format: date-time
+             * @description For a run queued again after a service outage: it is not handed out before this time.
+             */
+            retry_after?: string;
             /**
              * @description What the hold waits on, where one decision resolves it for every run that names it: a lane's
              *     admission, a runtime pin for a role and the runtimes it was offered, or a budget's hard cap. Absent when the hold is

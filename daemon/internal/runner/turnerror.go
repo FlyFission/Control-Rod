@@ -17,7 +17,15 @@ type TurnError struct {
 	Reason string
 	// Said is the CLI's own words, on one line and at most maxSaid bytes.
 	Said string
+	// Outage is set when the CLI's own report says the vendor's service was down or overloaded: a
+	// server error or an overload, not every service problem (a refused connection can be this
+	// computer's own).
+	Outage bool
 }
+
+// outagePattern matches a vendor's service failing on its side. A bare number is not enough: "500"
+// counts only beside a word that makes it an HTTP status.
+var outagePattern = regexp.MustCompile(`(?i)overloaded|internal server error|service unavailable|bad gateway|gateway timeout|\b(status|http|api error)\b[^0-9]{0,16}5\d\d\b`)
 
 const (
 	turnReasonRateLimit = "rate-limit"
@@ -142,7 +150,8 @@ func TurnErrorOf(line string) (TurnError, bool) {
 	if said == "" && reason == "" {
 		return TurnError{}, false
 	}
-	return TurnError{Reason: reason, Said: said}, true
+	outage := reason == turnReasonService && (ev.Status >= 500 || outagePattern.MatchString(said))
+	return TurnError{Reason: reason, Said: said, Outage: outage}, true
 }
 
 // stderrTurnError reads a stderr line that names a known reason, so an agent that exits with an

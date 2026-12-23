@@ -153,9 +153,18 @@
                 {
                     "type": "string",
                     "const": "usage-limit"
+                },
+                {
+                    "type": "string",
+                    "const": "service-outage"
                 }
             ],
             "description": "The kind of hold, so it reaches whoever may resolve it (the Inbox routes on it)."
+        },
+        "retry_after": {
+            "type": "string",
+            "format": "date-time",
+            "description": "For a run queued again after a service outage: it is not handed out before this time."
         },
         "waiting_key": {
             "type": "string",

@@ -414,7 +414,7 @@ async function provenanceLane(c: Tx, cfg: WorkConfig, ref: Ref, seen = new Set<s
 
 /** Records once, on the run and in the log, why a run waits; repeated scans add nothing. */
 /** Why a queued run is held, as a code, so the Inbox can route it to whoever may resolve it. */
-type WaitingCause = "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit";
+type WaitingCause = "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit" | "service-outage";
 
 /**
  * Clears a hold whose cause no longer applies, so a stale reason never masks the next one (or
@@ -1972,6 +1972,13 @@ async function claimOnce(
           }
           if (row.body.waiting_key === CHECKOUT_DAEMON_KEY) await releaseHold(c, cfg, row, "sandbox");
           await releaseHold(c, cfg, row, "scram");
+          // Queued again after a service outage: nothing is handed out until its wait is over.
+          const retryAt = row.body.retry_after;
+          if (typeof retryAt === "string" && Date.parse(retryAt) > Date.now()) {
+            await holdRun(c, cfg, row, pkg.id, outageHoldReason(retryAt), "service-outage", OUTAGE_KEY);
+            continue;
+          }
+          await releaseHold(c, cfg, row, "service-outage");
           let preparation;
           try {preparation=await preparedExecutionGuard(c,cfg,pkg,row.body);} catch(error) {
             if(!(error instanceof Refusal)) throw error;
@@ -2793,6 +2800,7 @@ async function startRun(c: Tx, cfg: WorkConfig, row: Json, runtime: string, base
   delete body.waiting_reason;
   delete body.waiting_cause;
   delete body.waiting_key;
+  delete body.retry_after;
   validate(cfg, "Run.json", body);
   await c.query("update runs set status = 'running', body = $2, claim_token_hash = $3, lease_expires_at = $4 where id = $1", [
     row.id,
@@ -3277,12 +3285,37 @@ const DAEMON_SHUTDOWN = "daemon shutdown";
  * would likely end the same way, or the person chose it. Product default (change record failure-kinds).
  */
 /** The FailureKind enum in spec/work.tsp. */
-const FAILURE_KINDS: ReadonlySet<unknown> = new Set(["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited", "env-baseline"]);
+const FAILURE_KINDS: ReadonlySet<unknown> = new Set(["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited", "env-baseline", "service-outage"]);
 
 const AUTHOR_RETRY_KINDS: ReadonlyMap<string, string> = new Map([
   ["exited", "quit with an error"],
   ["out-of-contact", "was stopped when the daemon lost contact with Control Rod"],
+  ["service-outage", "was cut short by a problem at its vendor's service"],
 ]);
+
+/**
+ * How long a run waits before each try after a service outage, in minutes: three tries, about twenty
+ * minutes in all, then it stops for the person. Product default (change record outage-retry).
+ */
+const OUTAGE_WAITS_MIN = [1, 5, 15] as const;
+const OUTAGE_KEY = "service-outage";
+
+/** What a card waiting out a service outage says, in plain words. */
+export function outageHoldReason(retryAt: string): string {
+  return `The agent's service had a problem on its side. This card tries again on its own at ${new Date(retryAt).toISOString().slice(11, 16)} UTC.`;
+}
+
+/** How many runs in a row, ending at this one, a service outage ended. Bounded by the waits. */
+async function outagesInARow(c: Tx, runId: string): Promise<number> {
+  const r = await c.query<{ n: number }>(
+    `with recursive chain as (
+       select id, body, 1 as n from runs where id = $1 and body->>'failure_kind' = 'service-outage'
+       union all
+       select p.id, p.body, chain.n + 1 from chain join runs p on p.id = chain.body->>'requeue_of'
+        where p.body->>'failure_kind' = 'service-outage' and chain.n <= $2)
+     select coalesce(max(n), 0)::int as n from chain`, [runId, OUTAGE_WAITS_MIN.length]);
+  return r.rows[0]?.n ?? 0;
+}
 
 async function retryFailedRun(c: Tx, cfg: WorkConfig, runId: string, containment?: string): Promise<void> {
   const row = (await c.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1`, [runId])).rows[0];
@@ -3298,12 +3331,17 @@ async function retryFailedRun(c: Tx, cfg: WorkConfig, runId: string, containment
   // boundary) and its record says so.
   const proven = provesEnded(row, { containment });
   const grouped = !proven && (containment ?? row.body.receipt?.containment) === "process-group";
+  // A service outage gets its own few tries, each after a longer wait, for authors and checks alike.
+  const outage = !shutdown && kind === "service-outage";
   const passing = row.role === "author" && !shutdown && kind !== undefined && AUTHOR_RETRY_KINDS.has(kind)
     && containment !== undefined && (proven || grouped);
   if (row.role !== "pre-check" && !(row.role === "author" && (shutdown || passing))) return;
-  // Once per run chain for a failure; every time for a restart, which is never the run's doing.
+  // Once per run chain for a failure; every time for a restart, which is never the run's doing; as
+  // many times as there are waits for an outage.
   if (row.body.requeued_as || row.body.stop_requested_at) return;
-  if (!shutdown && ((row.body.generation ?? 1) !== 1 || row.body.requeue_of)) return;
+  const outages = outage ? await outagesInARow(c, runId) : 0;
+  const waitMinutes = outage ? OUTAGE_WAITS_MIN[outages - 1] : undefined;
+  if (outage ? waitMinutes === undefined : !shutdown && ((row.body.generation ?? 1) !== 1 || row.body.requeue_of)) return;
   const pkg = await currentPackage(c, row.package_id);
   const want = row.role === "author" ? ["in-work", "released"] : ["in-verification"];
   if (!pkg || pkg.revision !== row.package_revision || !want.includes(pkg.status)) return;
@@ -3323,12 +3361,19 @@ async function retryFailedRun(c: Tx, cfg: WorkConfig, runId: string, containment
       shutdown
         ? `Control Rod stopped this run itself while restarting and ran it again once, under signing policy ${policy.id} v${policy.version}.`
         : passing
-          ? `The agent ${AUTHOR_RETRY_KINDS.get(kind!)}, and the daemon ${proven ? "proved every process of the run ended" : "stopped the run's process group (which cannot prove a process that left the group stopped)"}, so Control Rod ran it again once, under signing policy ${policy.id} v${policy.version}.`
+          ? `The agent ${AUTHOR_RETRY_KINDS.get(kind!)}, and the daemon ${proven ? "proved every process of the run ended" : "stopped the run's process group (which cannot prove a process that left the group stopped)"}, so Control Rod ran it again${outage ? ` after a wait of ${waitMinutes} min` : " once"}, under signing policy ${policy.id} v${policy.version}.`
           : `Control Rod ran this failed check again once, under signing policy ${policy.id} v${policy.version}; a checker works read-only in its sandbox.`, by);
   }
   const fresh = (await c.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1`, [runId])).rows[0]!;
   try {
-    await requeueTx(c, cfg, by, fresh, row.package_id);
+    const again = await requeueTx(c, cfg, by, fresh, row.package_id);
+    if (waitMinutes !== undefined && again.status === "queued" && again.requeue_of === runId) {
+      const retryAt = new Date(Date.now() + waitMinutes * 60_000).toISOString();
+      const held = { ...again, retry_after: retryAt };
+      validate(cfg, "Run.json", held);
+      await c.query("update runs set body = $2 where id = $1 and status = 'queued'", [again.id, held]);
+      await holdRun(c, cfg, { id: again.id, role: row.role, body: held }, row.package_id, outageHoldReason(retryAt), "service-outage", OUTAGE_KEY);
+    }
   } catch (e) {
     // queueRun found a standing fail after all: nothing was queued, and the settled run waits for the person.
     if (!(e instanceof Refusal)) throw e;

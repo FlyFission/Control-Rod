@@ -8,8 +8,9 @@ Release decision: **owner signed off on PR #429; merge on green CI.** It changes
 | --- | --- | --- | --- | --- | --- |
 | Merge PR #429, which changes `daemon/internal/runner/`, `spec/` and `scripts/generate-runner-schemas.mjs` (sole-maintainer sign-off) | Decision card: "Merge PR 429, the one-button agent updates, now that CI is green?" | Chose "Codex check first, then merge" | 2026-12-10 22:25 America/New_York (2026-12-11 03:25 UTC) | Ben's project thread with the agent | Recorded by the agent; not the maintainer's signature or initials |
 | Merge PR #429 after the round-1 Codex fixes, without a second Codex check | Decision card: "Run Codex's second check on your PC before merging PR 429?" | Chose "Merge now" | 2026-12-10 22:46 America/New_York (2026-12-11 03:46 UTC) | Ben's project thread with the agent | Recorded by the agent; not the maintainer's signature or initials |
+| Merge PR #557, which changes `daemon/internal/runner/` (`daemon.go`, `updates.go`, `updates_test.go`) and `daemon/cmd/controlrod/` (`agents.go`, `agents_test.go`) (sole-maintainer sign-off) | Decision card: "Merge PR 557, the Codex update fix, once CI is green? It changes protected files daemon/internal/runner/ (daemon.go, updates.go, updates_test.go) and daemon/cmd/controlrod/ (agents.go, agents_test.go)." | Chose "Yes, merge when green" | 2026-12-23 17:10 America/New_York (22:10 UTC) | Ben's project thread with the agent | Recorded by the agent; not the maintainer's signature or initials |
 
-Follow-up of 2026-12-23 (interrupted and broken updates): changes `daemon/internal/runner/` and `daemon/cmd/controlrod/`. **Not signed yet**; it waits for the owner's recorded yes.
+Follow-up of 2026-12-23 (interrupted and broken updates): changes `daemon/internal/runner/` and `daemon/cmd/controlrod/`. Signed off on PR #557 (last row above); merge on green CI.
 
 ## Rollback and monitoring
 

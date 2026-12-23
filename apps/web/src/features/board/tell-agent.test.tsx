@@ -8,6 +8,7 @@ import { TellAgent } from "./TellAgent.js";
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -28,6 +29,17 @@ describe("tell the agent something (#383)", () => {
     await user.click(send);
     expect(spy).toHaveBeenCalledWith("P-1", "R-1", "Use the v2 endpoint");
     expect(await screen.findByText(/The agent stops and starts again with your note/)).toBeTruthy();
+  });
+
+  it("keeps a note that was not sent, and offers to finish it", async () => {
+    const user = userEvent.setup();
+    const first = show();
+    await user.click(screen.getByRole("button", { name: "Tell the agent something" }));
+    await user.type(screen.getByRole("textbox"), "Check the v2");
+    first.unmount();
+    show();
+    await user.click(screen.getByRole("button", { name: "Finish your note to the agent" }));
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Check the v2");
   });
 
   it("tells a queued run's note plainly, and shows a refusal", async () => {

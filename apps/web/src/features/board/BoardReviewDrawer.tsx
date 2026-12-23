@@ -1,3 +1,4 @@
+import { useRememberCard } from "../../lib/lastCard.js";
 import { seatSwapLines } from "../../lib/seatSwap.js";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { CloseX } from "../../components/CloseX.js";
@@ -162,6 +163,7 @@ export function drawerStep(view: PackageView, allowed: readonly DecisionKind[], 
  * switches, the signing digest) is one click away under Details, and in full on the case page.
  */
 export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = true, openRunLog, openRunLogRequest, startEditing = false, onClose }: BoardReviewDrawerProps) {
+  useRememberCard(packageId);
   const [editing, setEditing] = useState(startEditing);
   // Line comments reach a diff opened full size too (DiffCommentsProvider hands its value up).
   const [commenting, setCommenting] = useState<DiffCommenting | null>(null);

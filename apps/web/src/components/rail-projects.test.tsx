@@ -4,9 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import { server } from "../test/server.js";
 import { renderPage } from "../test/render.js";
-import type { WorkspaceProject } from "../api/types.js";
+import type { WorkPackage, WorkspaceProject } from "../api/types.js";
 import { browserPasskeys } from "../lib/decide.js";
-import { WorkspaceProjectUser, hydrateServerProjects, selectProject, useActiveProject, useProjects } from "../lib/projects.js";
+import { WorkspaceProjectUser, hydrateServerProjects, needsByProject, selectProject, useActiveProject, useProjects } from "../lib/projects.js";
 import { RailProjects } from "./RailProjects.js";
 
 const project: WorkspaceProject = {
@@ -52,6 +52,20 @@ function serve() {
   );
   return writes;
 }
+
+describe("RailProjects: a project with something waiting on you says so", () => {
+  it("marks only that project, whether its cards name it by id or by name", async () => {
+    const other = { ...project, id: "prj_api", name: "API" };
+    const quiet = { ...project, id: "prj_docs", name: "Docs" };
+    server.use(http.get("*/workspace/projects", () => HttpResponse.json([project, other, quiet])));
+    hydrateServerProjects("ben", [project, other, quiet]);
+    const card = (id: string, ref: string) => ({ id, project: ref }) as WorkPackage;
+    const needs = needsByProject(["C-1", "C-2", "C-3", "C-gone"], [card("C-1", "prj_web"), card("C-2", "website refresh"), card("C-3", "PRJ_API"), card("C-4", "prj_docs")]);
+    await renderPage(<WorkspaceProjectUser value="ben"><RailProjects projects={[project, other, quiet]} active={null} allLabel="Software" needsYou={needs} onNew={() => undefined} /></WorkspaceProjectUser>);
+    expect(screen.getAllByRole("img", { name: /waiting on you/ }).map((d) => d.getAttribute("aria-label"))).toEqual(["2 waiting on you", "1 waiting on you"]);
+    expect(within(screen.getByRole("button", { name: /^Docs/ })).queryByRole("img")).toBeNull();
+  });
+});
 
 describe("RailProjects: every project can be renamed, archived and brought back", () => {
   it("archives with a press, offers Undo, and Undo brings it back", async () => {

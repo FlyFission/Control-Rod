@@ -47,6 +47,18 @@ describe("signing out", () => {
     await waitFor(() => expect(button.disabled).toBe(false));
   });
 
+  it("signing out forgets what was typed and not sent on this browser", async () => {
+    const held = heldLogout();
+    window.localStorage.setItem("cr.draft:ben:prompt", "half a thought");
+    window.localStorage.setItem("cr.lastCard:ben", "WP-1");
+    await renderPage(<Shell session={ben}><p>app</p></Shell>);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Sign out" }));
+    await held.begun;
+    held.release();
+    await waitFor(() => expect(window.localStorage.getItem("cr.draft:ben:prompt")).toBeNull());
+    expect(window.localStorage.getItem("cr.lastCard:ben")).toBe("WP-1");
+  });
+
   it("Sign out everywhere ends every session of the person, with one press", async () => {
     let everywhere = 0, plain = 0;
     server.use(

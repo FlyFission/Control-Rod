@@ -11,6 +11,7 @@ import { InstrumentFrame } from "../design/instruments/InstrumentFrame.js";
 import { STATUS_LABEL } from "../lib/format.js";
 import { age } from "../lib/office.js";
 import { attentionKey } from "../lib/attention.js";
+import { useLastCard } from "../lib/lastCard.js";
 import { brief } from "../lib/today.js";
 import "./screens.css";
 
@@ -37,6 +38,8 @@ export function Today() {
   // Drafts and cards being checked that no Inbox item already covers. None of them waits on the person
   // yet (that would be in the Inbox), so they are listed as still open, each with its own state.
   const stillOpen = (packages ?? []).filter((p) => (p.status === "in-verification" || p.status === "draft") && !inInbox.has(p.id));
+  // The way back to what the person had open. Not offered when it is already where to start.
+  const last = useLastCard(packages);
   const tone = b.stuck !== undefined && b.stuck > 0 ? "trip" : b.needs !== undefined && b.needs > 0 ? "needs" : "normal";
 
   return (
@@ -67,6 +70,14 @@ export function Today() {
                   <span className="today-start-label small muted">Start here</span>
                   <span className="today-start-title">{first.title}</span>
                   <AttentionTarget item={first} />
+                </p>
+              )}
+              {last && last.id !== first?.package_id && (
+                <p className="today-last small muted">
+                  Continue:{" "}
+                  <CardLink id={last.id} className="today-link">
+                    {last.title || last.id}
+                  </CardLink>
                 </p>
               )}
               <dl className="readouts">

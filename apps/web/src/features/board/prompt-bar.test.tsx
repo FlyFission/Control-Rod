@@ -65,6 +65,47 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+describe("PromptBar: words not sent yet", () => {
+  it("are there after a reload, and gone once sent", async () => {
+    const { prompts } = setup();
+    const user = userEvent.setup();
+    const first = await renderPage(<PromptBar />);
+    await user.type(await ready(), "Fix the login page");
+    first.unmount();
+    const second = await renderPage(<PromptBar />);
+    const box = (await ready()) as HTMLTextAreaElement;
+    expect(box.value).toBe("Fix the login page");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(prompts).toHaveLength(1));
+    await waitFor(() => expect(box.value).toBe(""));
+    second.unmount();
+    await renderPage(<PromptBar />);
+    expect(((await ready()) as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("keep a pasted list as a list", async () => {
+    setup();
+    const user = userEvent.setup();
+    const first = await renderPage(<PromptBar />);
+    await user.click(await ready());
+    await user.paste("first task\nsecond task");
+    first.unmount();
+    await renderPage(<PromptBar />);
+    await ready();
+    expect(screen.getByRole("button", { name: "Add 2 cards" })).toBeTruthy();
+  });
+
+  it("belong to the person who typed them", async () => {
+    setup();
+    const user = userEvent.setup();
+    const first = await renderPage(<WorkspaceProjectUser value="ana"><PromptBar /></WorkspaceProjectUser>);
+    await user.type(await ready(), "Ana's idea");
+    first.unmount();
+    await renderPage(<WorkspaceProjectUser value="ben"><PromptBar /></WorkspaceProjectUser>);
+    expect(((await ready()) as HTMLTextAreaElement).value).toBe("");
+  });
+});
+
 describe("PromptBar", () => {
   it("focuses on load and on /", async () => {
     setup();

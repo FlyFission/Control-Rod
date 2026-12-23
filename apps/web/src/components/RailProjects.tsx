@@ -13,7 +13,7 @@ import { WorkspaceProjectUser, deleteProject, hydrateServerProjects, loadProject
  * Every project has the same "⋯" menu beside it: Rename, Project settings, Archive. Archive is undone
  * from the line it leaves behind, and every archived project stays listed under Archived with Restore.
  */
-export function RailProjects({ projects, active, allLabel, onNew }: { projects: WorkspaceProject[]; active: WorkspaceProject | null; allLabel: string; onNew: () => void }) {
+export function RailProjects({ projects, active, allLabel, needsYou, onNew }: { projects: WorkspaceProject[]; active: WorkspaceProject | null; allLabel: string; needsYou?: ReadonlyMap<string, number>; onNew: () => void }) {
   const user = useContext(WorkspaceProjectUser);
   const qc = useQueryClient();
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -126,6 +126,7 @@ export function RailProjects({ projects, active, allLabel, onNew }: { projects: 
                 onClick={() => selectProject(user, proj.id)}
               >
                 <span className="rail-proj-name">{proj.name}</span>
+                <NeedsDot count={(needsYou?.get(proj.id.toLowerCase()) ?? 0) + (needsYou?.get(proj.name.toLowerCase()) ?? 0)} />
                 {proj.repo && <span className="rail-proj-repo mono">{proj.repo.split("/").pop()}</span>}
               </button>
             )}
@@ -258,4 +259,11 @@ function RenameField({ project, onDone }: { project: WorkspaceProject; onDone: (
       />
     </form>
   );
+}
+
+/** One amber dot on a project with something waiting on the person; nothing at all otherwise. */
+function NeedsDot({ count }: { count: number }) {
+  if (count === 0) return null;
+  const words = `${count} waiting on you`;
+  return <span className="rail-proj-needs" role="img" aria-label={words} title={words} />;
 }

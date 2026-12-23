@@ -189,3 +189,17 @@ export function packageMatchesScope(
   if (!activeProject) return true;
   return matchesActiveProject;
 }
+
+/**
+ * How many waiting cards each project has, by the project reference on the card (its id, or for older
+ * cards its name), lower-cased. A card the list does not have counts nowhere rather than somewhere wrong.
+ */
+export function needsByProject(waiting: readonly string[], packages: readonly WorkPackage[] | undefined): ReadonlyMap<string, number> {
+  const out = new Map<string, number>();
+  const ids = new Set(waiting);
+  for (const p of packages ?? []) {
+    const ref = (p.project ?? "").trim().toLowerCase();
+    if (ref && ids.has(p.id)) out.set(ref, (out.get(ref) ?? 0) + 1);
+  }
+  return out;
+}

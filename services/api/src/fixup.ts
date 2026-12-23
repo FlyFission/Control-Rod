@@ -177,7 +177,7 @@ export function startReviewFix(deps: FixupDeps, packageId: string): Promise<{ ca
 }
 
 /** The accepted card's open-pull-request record and the checkout it worked in, or a refusal. */
-async function openedPullRequest(db: Db, packageId: string): Promise<{ revision: number; captureId: string; cap: Json; checkout: Json; prUrl: string; prBranch: string; owner: string; repoName: string; prNumber: string; title: string }> {
+async function openedPullRequest(db: Db, packageId: string): Promise<{ revision: number; cap: Json; checkout: Json; prUrl: string; prBranch: string; owner: string; repoName: string; prNumber: string; title: string }> {
   const pkg = (await db.query<{ revision: number; status: string; body: Json; capture_id: string | null }>(
     "select revision, status, body, capture_id from packages where id = $1 order by revision desc limit 1", [packageId])).rows[0];
   if (!pkg) throw new Refusal(404, "not-found", "No such card");
@@ -193,7 +193,7 @@ async function openedPullRequest(db: Db, packageId: string): Promise<{ revision:
   const cap = (await db.query<{ body: Json }>("select body from captures where id = $1", [pkg.capture_id])).rows[0]?.body;
   const checkout = cap?.checkout;
   if (!checkout?.repo || !checkout?.root) throw new Refusal(409, "no-checkout", "This card did not work in a repository, so there is no branch to fix.");
-  return { revision: pkg.revision, captureId: String(pkg.capture_id), cap, checkout, prUrl, prBranch, owner, repoName, prNumber, title: String(pkg.body?.title ?? "") };
+  return { revision: pkg.revision, cap, checkout, prUrl, prBranch, owner, repoName, prNumber, title: String(pkg.body?.title ?? "") };
 }
 
 /** The mode, project and repository tags the original card started with, carried to its follow-up. */
@@ -304,7 +304,7 @@ export function redoText(prUrl: string, title: string, patch: Buffer): string {
 /** Starts a card that makes a conflicting pull request's change again on the newest base. */
 export async function startRedo(deps: FixupDeps, packageId: string): Promise<{ card_id: string }> {
   const { db } = deps;
-  const { revision, captureId, cap, checkout, prUrl, title } = await openedPullRequest(db, packageId);
+  const { revision, cap, checkout, prUrl, title } = await openedPullRequest(db, packageId);
   const facts = redoFacts(await (deps.readRedoFacts ?? ((u: string) => gh(["pr", "view", u, "--json", "state,mergeable,baseRefName,headRefOid"], { timeout: 15_000, host: "github.com" })))(prUrl));
   if (!facts) throw new Refusal(409, "github-unreadable", "GitHub did not say where the pull request stands. Try again.");
   if (facts.state !== "OPEN") throw new Refusal(409, "pull-request-not-open", "The pull request is not open, so there is nothing to redo.");
@@ -339,18 +339,32 @@ export async function startRedo(deps: FixupDeps, packageId: string): Promise<{ c
     throw e;
   }
   await command(db, "package.redo", (c) => appendEvent(c, REDO_EVENT, packageId, deps.actor, {
-    revision, capture: card.id, pr_url: prUrl, head, base, from_capture: captureId,
+    revision, capture: card.id, pr_url: prUrl, head, base,
   }));
   return { card_id: card.id };
 }
 
-/** The pull request a redo card replaces, and the capture it came from (its issue, if any, still closes). */
-export async function redoOf(db: Db, captureId: string | null): Promise<{ prUrl: string; fromCapture: string } | null> {
+/**
+ * The pull request a redo card replaces, and the capture its line of cards began with. A redo can
+ * follow a fix or another redo, and only the first card's capture knows the issue the work closes.
+ */
+export async function redoOf(db: Db, captureId: string | null): Promise<{ prUrl: string; firstCapture: string } | null> {
   if (!captureId) return null;
   const e = (await db.query<{ body: Json }>(
     `select body from events where body->>'type' = $1 and body->'data'->>'capture' = $2 order by seq desc limit 1`, [REDO_EVENT, captureId])).rows[0]?.body;
   const prUrl = String(e?.data?.pr_url ?? "");
-  return PR_URL.test(prUrl) ? { prUrl, fromCapture: String(e?.data?.from_capture ?? "") } : null;
+  if (!PR_URL.test(prUrl)) return null;
+  const seen = new Set([captureId]);
+  let firstCapture = captureId;
+  for (;;) {
+    // Both events are recorded on the card the follow-up was started from.
+    const from = (await db.query<{ capture_id: string | null }>(
+      `select p.capture_id from events e join packages p on p.id = e.body->>'subject' and p.revision = (e.body->'data'->>'revision')::int
+       where e.body->>'type' in ($1, $2) and e.body->'data'->>'capture' = $3 order by e.seq desc limit 1`, [REDO_EVENT, FIXUP_EVENT, firstCapture])).rows[0]?.capture_id;
+    if (!from || seen.has(from)) return { prUrl, firstCapture };
+    seen.add(from);
+    firstCapture = from;
+  }
 }
 
 /** The pull request a follow-up card's accepted work goes to, when its capture is a fix-up. */

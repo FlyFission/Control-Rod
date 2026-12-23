@@ -9,12 +9,12 @@ Release decision: **merge to main once the owner's sign-off is recorded below.**
 
 | Field | Entry |
 |---|---|
-| Decision | (pending) |
-| Question | (pending) |
-| Answer | (pending) |
-| Given | (pending) |
-| Head when asked | (pending) |
-| Later changes | (pending) |
+| Decision | Merge #544 to main once CI is green |
+| Question | Merge PR 544 when green, protected files: scripts/lib/stack-env.mjs and scripts/test/stack-env.test.mjs? |
+| Answer | Ben Huffer chose "Yes, merge PR 544 when green" |
+| Given | 2026-12-23T14:05:08Z, decision card in the owner's project thread "Stop cards reading other programs' secrets" |
+| Head when asked | `e07e007` |
+| Later changes | this Signature table only, and a merge of main if main moved |
 | Limit | Covers the pull request as it stands when asked |
 | Recorded by | The agent, from the owner's answer. No signature or initials are typed for the owner |
 

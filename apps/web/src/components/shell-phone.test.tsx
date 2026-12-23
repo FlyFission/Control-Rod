@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import { server } from "../test/server.js";
 import { renderPage } from "../test/render.js";
+import { attentionItem } from "../test/fixtures.js";
 import type { Session } from "../api/types.js";
 import { Shell } from "./Shell.js";
 
@@ -12,7 +13,7 @@ const ben = { registered: true, signed_in: true, user: "ben" } as Session;
 function media(matches: boolean) {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }));
 }
-beforeEach(() => server.use(http.get("*/inbox", () => HttpResponse.json({ items: [{}, {}] }))));
+beforeEach(() => server.use(http.get("*/inbox", () => HttpResponse.json({ items: [attentionItem(), attentionItem({ package_id: "WP-2" })] }))));
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the shell on a phone", () => {

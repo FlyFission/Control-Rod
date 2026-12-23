@@ -1,9 +1,10 @@
 import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import { server } from "../test/server.js";
+import { attentionItem } from "../test/fixtures.js";
 import { renderPage } from "../test/render.js";
 import { adoptSession } from "../lib/session.js";
 import type { Session } from "../api/types.js";
@@ -107,6 +108,66 @@ describe("signing out", () => {
     await screen.findByRole("button", { name: "Sign in with passkey" });
     expect(reads).toBeGreaterThan(readsBefore);
     expect(qc.getQueryData(["session"])).toMatchObject({ signed_in: false });
+  });
+});
+
+describe("the next thing waiting on you", () => {
+  const items = ["WP-1", "WP-2", "WP-3"].map((id) => attentionItem({ package_id: id, title: `Accept ${id}`, href: { to: "/packages/$id", id } }));
+  const waiting = (list = items) => http.get("*/inbox", () => HttpResponse.json({ items: list, waiting_on_others: [], digest: { head: 0, lines: [] } }));
+  /** The card ids asked for since the page opened, each once in a row. */
+  const opened = () => {
+    const ids: string[] = [];
+    server.use(http.get("*/packages/:id", ({ params }) => {
+      const id = String(params["id"]);
+      if (ids.at(-1) !== id) ids.push(id);
+      return HttpResponse.json({ error: "not in this test" }, { status: 404 });
+    }));
+    return ids;
+  };
+
+  it("opens each with N, in Inbox order and wrapping, and says which is next", async () => {
+    server.use(waiting());
+    const ids = opened();
+    await renderPage(<Shell session={ben}><input aria-label="Notes" /></Shell>);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: /^Next: Accept WP-1/ });
+    for (const [open, next] of [["WP-1", "WP-2"], ["WP-2", "WP-3"], ["WP-3", "WP-1"], ["WP-1", "WP-2"]] as const) {
+      await user.keyboard("n");
+      await waitFor(() => expect(ids.at(-1)).toBe(open));
+      screen.getByRole("button", { name: new RegExp(`^Next: Accept ${next}`) });
+    }
+    expect(ids).toEqual(["WP-1", "WP-2", "WP-3", "WP-1"]);
+  });
+
+  it("opens from the rail's button and comes first in the palette, and N types in a field", async () => {
+    server.use(waiting());
+    const ids = opened();
+    await renderPage(<Shell session={ben}><input aria-label="Notes" /></Shell>);
+    const user = userEvent.setup();
+    const next = await screen.findByRole("button", { name: /^Next: Accept WP-1/ });
+    await user.click(screen.getByLabelText("Notes"));
+    await user.keyboard("n");
+    expect((screen.getByLabelText("Notes") as HTMLInputElement).value).toBe("n");
+    expect(ids).toEqual([]);
+    await user.click(screen.getByRole("button", { name: /^Search/ }));
+    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    expect(within(palette).getAllByRole("option")[0]!.textContent).toContain("Next: Accept WP-1");
+    await user.keyboard("{Escape}");
+    await user.click(next);
+    await waitFor(() => expect(ids).toEqual(["WP-1"]));
+  });
+
+  it("offers nothing when nothing waits or the Inbox could not be read", async () => {
+    server.use(waiting([]));
+    const { qc } = await renderPage(<Shell session={ben}><p>app</p></Shell>);
+    await waitFor(() => expect(qc.isFetching({ queryKey: ["inbox"] })).toBe(0));
+    expect(screen.queryByRole("button", { name: /^Next:/ })).toBeNull();
+    server.use(waiting());
+    await act(() => qc.invalidateQueries({ queryKey: ["inbox"] }));
+    await screen.findByRole("button", { name: /^Next:/ });
+    server.use(http.get("*/inbox", () => HttpResponse.json({ error: "down" }, { status: 500 })));
+    await act(() => qc.invalidateQueries({ queryKey: ["inbox"] }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Next:/ })).toBeNull());
   });
 });
 

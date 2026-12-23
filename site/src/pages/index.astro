@@ -39,8 +39,8 @@ const osLinks = {
 };
 ---
 <Page
-  title="Control Rod: your coding agents, at one table"
-  description="A free, open-source app for Mac, Ubuntu and Windows. Coding agents from different companies build and check each other's work, and you step in only where you choose."
+  title="Control Rod | One coding agent builds. Another checks. You decide."
+  description="Turn a task into a draft pull request with an independent review. Run Claude Code, Codex and other coding agents together on your computer. Free and open source."
 >
   <section class="hero" id="hero">
     <div class="hero-art" aria-hidden="true">
@@ -51,68 +51,45 @@ const osLinks = {
         <div class="glow"></div>
       </div>
     </div>
-    <div class="wrap">
+    <div class="wrap launch">
       <div class="hero-copy">
-        {download.version
-          ? <a class="pill" href={download.page}><b>{download.version}</b>Pre-alpha</a>
-          : <p class="eyebrow">Free · Open source</p>}
-        <h1>Your coding agents, <span class="dim">at one table.</span></h1>
-        <p class="lede"><b>Build fast. Audit slow.</b> Your agents work at full speed, another company's agent checks every change blind, and each change you accept leaves a receipt anyone can verify.</p>
+        <p class="eyebrow">Free · Open source · Pre-alpha</p>
+        <h1>Claude builds.<br />Codex checks.<br /><span>You decide.</span></h1>
+        <p class="lede">Turn a GitHub issue or a one-line task into a draft pull request. Control Rod pairs coding agents from different companies to write and independently review the change.</p>
         <div class="actions">
           <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
-          <a class="link" href={facts.repo}>View on GitHub</a>
+          <a class="link" href="#workflow">See how it works ↓</a>
         </div>
-        <p class="under-cta">
-          Free for Mac, Ubuntu and Windows. <a href={download.primary}>All downloads</a>
-        </p>
+        <p class="under-cta"><a href={download.primary}>Mac, Ubuntu and Windows via WSL</a> · <a href={facts.repo}>GitHub</a></p>
       </div>
-    </div>
-    <div class="scram" role="group" aria-label="Try the stop switch (demo)">
-      <span class="lamp" aria-hidden="true"></span>
-      <span class="scram-text" aria-live="polite">Demo: agents are working.</span>
-      <button type="button" aria-pressed="false">SCRAM</button>
+      <article class="review" aria-label="Example of an independent review">
+        <header>Example review <span>Checkout</span></header>
+        <h2>Give shoppers free shipping on orders of $50 or more.</h2>
+        <div class="entry">
+          <strong>Claude Code</strong> · Author
+          <p>Added free shipping. Tests pass for $49 and $51.</p>
+        </div>
+        <div class="entry finding">
+          <strong>Codex</strong> · Independent review
+          <p>What about exactly $50? Those shoppers still pay for shipping.</p>
+          <details>
+            <summary>See the fix</summary>
+            <code><del>− subtotal &gt; 50</del><ins>+ subtotal &gt;= 50</ins></code>
+            <p>Add a test for $50 so this stays fixed.</p>
+          </details>
+        </div>
+      </article>
     </div>
   </section>
 
   <div class="walk" id="walk">
     <div class="spine" aria-hidden="true"><i></i></div>
 
-    <section class="area" aria-labelledby="value-title">
+    <section class="area" id="workflow" aria-labelledby="board-title">
       <div class="wrap">
-        <p class="tag"><b>Area 01</b> What you get</p>
-        <h2 id="value-title">Fast agents. Work that holds up.</h2>
-        <p class="plain">A neutral referee for whichever AI you use. The proof builds itself while you work, with no extra clicks.</p>
-        <div class="value">
-          <div class="v">
-            <span class="v-n">01</span>
-            <h3>A second opinion from another company</h3>
-            <p>Whichever agent builds a change, an agent from a different company checks it. The checker judges the diff and the tests alone, so one model's blind spot meets another model's eye.</p>
-          </div>
-          <div class="v">
-            <span class="v-n">02</span>
-            <h3>Idea in, finished change out</h3>
-            <p>Type one line or bring in a GitHub issue. It becomes a plan, a build and a blind check, then a draft PR, or the change written back to your folder. It stops for you only where your project says.</p>
-          </div>
-          <div class="v">
-            <span class="v-n">03</span>
-            <h3>A receipt for every accepted change</h3>
-            <p>Every commit Control Rod makes names the agent that wrote it and the check it passed. Each accepted change also gets a sealed receipt you can verify offline with <code>pnpm cr verify</code>.</p>
-          </div>
-          <div class="v">
-            <span class="v-n">04</span>
-            <h3>Any vendor, one control room</h3>
-            <p>Agents from Anthropic, OpenAI, Google and xAI, and open models, under one set of rules, on your own machine, with the subscriptions you already pay for.</p>
-          </div>
-        </div>
-        <p class="small note"><b class="coming">Next release</b> Governance built in: a flight recorder for every card run, an AI bill of materials for each change, a control matrix on the Records screen, audit export views, and signing with a hardware security key from the terminal. On main now.</p>
-      </div>
-    </section>
-
-    <section class="area" aria-labelledby="board-title">
-      <div class="wrap">
-        <p class="tag"><b>Area 02</b> Control room</p>
-        <h2 id="board-title">Every card, at a glance.</h2>
-        <p class="plain">Amber means it needs you. Everything else keeps going.</p>
+        <p class="tag">The board</p>
+        <h2 id="board-title">See what needs your attention.</h2>
+        <p class="plain">Each task gets its own workspace. The reviewer sees the change and test results without the author’s explanation. Amber marks decisions waiting for you.</p>
         <figure class="console">
           <div class="console-bar" aria-hidden="true">
             <span class="leds"><i></i><i></i><i></i></span>
@@ -136,32 +113,21 @@ const osLinks = {
             <span>Real screens, shown with sample data: <a class="link" href={`${facts.repo}#readme`}>watch the tour</a></span>
           </figcaption>
         </figure>
-        <script is:inline type="application/json" id="board-data" set:html={JSON.stringify({ tasks, marks: href("shared/agent-marks/") })}></script>
-      </div>
-    </section>
-
-    <section class="area" aria-labelledby="loop-title">
-      <div class="wrap">
-        <p class="tag"><b>Area 03</b> Process line</p>
-        <h2 id="loop-title">No agent grades its own homework.</h2>
-        <div class="pid">
-          <div class="pipe" aria-hidden="true"><i></i><i></i><i></i></div>
-          <ol>
-            <li class="you"><span class="bubble"><b>YOU</b><s>01</s></span><h3>Write the task</h3><p>One line is enough.</p></li>
-            <li><span class="bubble"><b>AUT</b><s>02</s></span><h3>One agent builds</h3><p>In its own copy of your repo.</p></li>
-            <li class="blind"><span class="bubble"><b>CHK</b><s>03</s></span><h3>Another checks, blind</h3><p>Sees only the change and the test results.</p></li>
-            <li class="you"><span class="bubble"><b>YOU</b><s>04</s></span><h3>Accepted, then it lands</h3><p>As a draft PR, on your branch or in your folder. You sign, or your project's setting lets routine work through.</p></li>
-          </ol>
-          <div class="wall" aria-hidden="true"><span>Blind wall</span></div>
+        <div class="scram" role="group" aria-label="Try the stop switch (demo)">
+          <span class="lamp" aria-hidden="true"></span>
+          <span class="scram-text" aria-live="polite">Demo: agents are working.</span>
+          <button type="button" aria-pressed="false">SCRAM</button>
         </div>
+        <p class="small">Try SCRAM to stop the demo. In the app, it stops all agents.</p>
+        <script is:inline type="application/json" id="board-data" set:html={JSON.stringify({ tasks, marks: href("shared/agent-marks/") })}></script>
       </div>
     </section>
 
     <section class="area" aria-labelledby="seats-title">
       <div class="wrap">
-        <p class="tag"><b>Area 04</b> The council</p>
-        <h2 id="seats-title">Bring the agents you already pay for.</h2>
-        <p class="plain">It drives the agents already signed in on your computer, on the subscriptions you already have. Setup shows when one needs an update, and how to update it.</p>
+        <p class="tag">Supported agents</p>
+        <h2 id="seats-title">Pick your own pair.</h2>
+        <p class="plain">Use your existing subscriptions. Choose a builder and a reviewer from different companies.</p>
         <div class="desk">
           {seats.map((s) => (
             <div class={`station${s.on ? "" : " off"}`}>
@@ -176,71 +142,18 @@ const osLinks = {
             </div>
           ))}
         </div>
-        <p class="small note">Each agent takes the seats it can fill today: Claude Code and Codex build inside your repo and check; Antigravity (macOS) and Grok (macOS, Linux) check; OpenCode, Antigravity and Grok build in a scratch folder. If an author is signed out, the next agent in your lineup takes over. If a checker runs out of usage before its verdict, another ready agent that isn't the author steps in. Either way, the card says so.</p>
-      </div>
-    </section>
-
-    <section class="area" aria-labelledby="bench-title">
-      <div class="wrap">
-        <p class="tag"><b>Area 05</b> Workbench</p>
-        <h2 id="bench-title">Your folders, your terminal, your team.</h2>
-        <p class="plain">The everyday parts, on Mac, Ubuntu and Windows through WSL.</p>
-        <div class="value">
-          <div class="v">
-            <span class="v-n">01</span>
-            <h3>Any folder is a project</h3>
-            <p>A GitHub repo, a local Git repo or a plain folder. Accepted work lands as a pull request, on your branch, or back in the folder, with Undo. Move a project to GitHub later with one press.</p>
-          </div>
-          <div class="v">
-            <span class="v-n">02</span>
-            <h3>A terminal on every card</h3>
-            <p>Each card has its own shell, with a status line for the branch, the agent and its model. <b>Resume</b> picks up an agent's last session. One page lists every open terminal. macOS and Linux.</p>
-          </div>
-          <div class="v">
-            <span class="v-n">03</span>
-            <h3>Room for a team</h3>
-            <p>Serve Control Rod from one machine at a team address. Give people Contributor, Reviewer or Administrator, and export the record when someone asks for an audit.</p>
-          </div>
-          <div class="v">
-            <span class="v-n">04</span>
-            <h3>Plain words when plans change</h3>
-            <p>If one agent stands in for another, the card says who and why: "Claude Code wrote this because Codex needs an update." A check that waits names the one fix.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="area" aria-labelledby="why-title">
-      <div class="wrap">
-        <p class="tag"><b>Area 06</b> Annunciator</p>
-        <h2 id="why-title">Why one brief and a separate check.</h2>
-        <p class="plain">From published studies. Control Rod's own benchmark is built, and its first results are next.</p>
-        <div class="annun">
-          <div class="tile lit">
-            <div class="big">39%</div>
-            <p>average drop across 15 models and six tasks when instructions arrive piece by piece instead of as one brief.</p>
-            <cite><a href="https://arxiv.org/abs/2505.06120">Laban et al., 2025</a></cite>
-          </div>
-          <div class="tile lit">
-            <div class="big">2% <small>vs</small> 38%</div>
-            <p>GPT-4 solving graph coloring when it checked itself, against an exact outside checker.</p>
-            <cite><a href="https://arxiv.org/abs/2402.08115">Stechly et al., 2024, Table 1</a></cite>
-          </div>
-          <div class="tile lit">
-            <div class="big">About half</div>
-            <p>of the test-passing AI pull requests METR studied that maintainers would not have merged.</p>
-            <cite><a href="https://metr.org/notes/2026-03-10-many-swe-bench-passing-prs-would-not-be-merged-into-main/">METR, 2026</a></cite>
-          </div>
-        </div>
+        <details class="limits"><summary>Which agents can build in my repo?</summary><p class="small note">Claude Code and Codex build inside your repo and check; Antigravity (macOS) and Grok (macOS, Linux) check; OpenCode, Antigravity and Grok build in a scratch folder. If an author is signed out, the next agent in your lineup takes over. If a checker runs out of usage before its verdict, another ready agent that isn't the author steps in. Either way, the card says so.</p>
+        </details>
       </div>
     </section>
 
     <section class="area" aria-labelledby="method-title">
       <div class="wrap">
         <div class="core-head">
-          <p class="tag"><b>Area 07</b> The core</p>
-          <h2 id="method-title">Rigor you can dial in.</h2>
-          <p class="plain">Seven habits from how nuclear plants handle risk, written for agents. Light keeps a card fast for routine changes. Nuclear drives every habit into the work, so you get a change you can defend.</p>
+          <p class="tag">Review settings</p>
+          <h2 id="method-title">Choose when to step in.</h2>
+          <p class="plain">Sign off at each step, review the final change or let routine work through. Every accepted change comes with a receipt you can verify offline.</p>
+          <p class="plain">Compare Light and Nuclear to see how much guidance your agents get.</p>
         </div>
         <Reactor id="core-home" />
         <div class="actions"><a class="btn btn-quiet" href={href("method/")}>Read the method</a></div>
@@ -250,12 +163,12 @@ const osLinks = {
     <section class="closing" aria-labelledby="closing-title">
       <div class="closing-art" aria-hidden="true"><img src={href("shared/plant/base-1440.webp")} alt="" width="1440" height="900" loading="lazy" /></div>
       <div class="wrap">
-        <p class="tag center"><b>Start-up</b> checklist</p>
-        <h2 id="closing-title">Seat your council.</h2>
+
+        <h2 id="closing-title">Start with a practice run.</h2>
+        <p>On the board, choose <b>Try a practice run</b>. Built-in scripts walk you through a sample project before you connect real agents.</p>
         <ol class="checklist" aria-label="Get started">
           <li><span class="lamp" aria-hidden="true"></span>Download the app</li>
-          <li><span class="lamp" aria-hidden="true"></span><a href={href("docs/install/#3-sign-in-your-agents")}>Sign in your agents</a></li>
-          <li><span class="lamp" aria-hidden="true"></span><a href={href("docs/first-card/")}>Add your first card</a></li>
+          <li><span class="lamp" aria-hidden="true"></span><a href={href("docs/first-card/")}>Follow the walkthrough</a></li>
         </ol>
         <div class="actions">
           <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
@@ -266,6 +179,57 @@ const osLinks = {
     </section>
   </div>
 </Page>
+
+<style>
+.launch {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  align-items: center;
+  gap: 5%;
+  padding-block: clamp(4rem, 8vw, 8rem);
+}
+.launch .hero-copy { padding: 0; }
+.launch h1 { font-size: clamp(2.4rem, 5.45vw, 4.65rem); }
+.launch h1 span { color: var(--text-2); }
+.review {
+  background: #0a101af7;
+  border: 1px solid var(--rule-hi);
+  border-radius: 18px;
+  box-shadow: 0 24px 64px #0008;
+  padding: clamp(1.2rem, 2.5vw, 2rem);
+}
+.review header {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  text-transform: uppercase;
+  font: 600 .75rem var(--mono);
+  letter-spacing: .1em;
+}
+.review h2 { margin: 1rem 0 0; font-size: clamp(1.35rem, 2vw, 1.75rem); line-height: 1.22; }
+.entry {
+  margin-top: 1.35rem;
+  padding-top: 1.15rem;
+  border-top: 1px solid var(--rule-hi);
+  color: var(--muted);
+  font-size: .875rem;
+}
+.entry strong { color: var(--text); }
+.entry p { margin: .4rem 0 0; color: var(--text-2); font-size: 1rem; }
+.finding strong { color: var(--needs); }
+.finding summary, .limits summary { cursor: pointer; color: var(--accent); padding-block: .75rem; }
+.finding code { display: block; background: var(--ground); padding: .7rem; }
+.finding del, .finding ins { display: block; text-decoration: none; }
+.finding ins { color: var(--done); }
+#workflow .scram { position: static; width: fit-content; margin: 1rem 0 .5rem; flex-wrap: wrap; gap: .6rem; }
+#workflow .scram-text { min-width: 0; }
+#workflow { scroll-margin-top: 4rem; }
+.walk .area { padding-block: clamp(3rem, 5vw, 5rem); }
+@media (max-width: 900px) {
+  .launch { grid-template-columns: 1fr; gap: 2.25rem; max-width: 38rem; padding-block: 3rem; }
+  .launch h1 { font-size: clamp(2.15rem, 10.65vw, 4.2rem); }
+}
+</style>
 
 <script>
   // Download buttons: the visitor's OS, when the browser says which. The download page stays one tap away.
@@ -282,7 +246,7 @@ const osLinks = {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const scrammed = () => root.dataset.state === "scram";
 
-  // SCRAM: the hero switch trips the whole page, as the real one stops every agent.
+  // SCRAM: the board switch trips the whole page, as the real one stops every agent.
   const btn = document.querySelector<HTMLButtonElement>(".scram button");
   const text = document.querySelector(".scram-text");
   // The demo trip clears itself quietly after a few seconds, so a stray press never leaves the page stopped.

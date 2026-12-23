@@ -843,8 +843,8 @@ describe("repos Wave 1 hardening", () => {
         url: "/repos/remove",
         payload: { worktree_path: wtPath, repo_path: repoDir, workspace_root: workspaceRoot },
       });
-      expect(rmCleanSubRes.statusCode).toBe(400);
-      expect(rmCleanSubRes.json().code).toBe("git-failed");
+      expect(rmCleanSubRes.statusCode).toBe(409);
+      expect(rmCleanSubRes.json().code).toBe("worktree-dirty");
       expect(existsSync(join(wtPath, "sub", "lib.txt"))).toBe(true);
 
       // Dirty submodule hidden behind diff.ignoreSubmodules=all must fail with 409 worktree-dirty.

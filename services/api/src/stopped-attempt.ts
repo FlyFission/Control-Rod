@@ -64,7 +64,7 @@ export async function leftoverPaths(checkout: string, workspaceRoot: string): Pr
     const raw = await gitWithBytes(
       // New folders are listed once, not file by file, so a big untracked tree stays quick: this
       // runs while the run is being handed to the daemon.
-      ["status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none", "--no-renames", "-z"],
+      ["status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=dirty", "--no-renames", "-z"],
       { cwd: checkout, workspaceRoot, extraEnv: filterEnv, timeout: 5_000 },
     );
     const paths = new Set<string>();

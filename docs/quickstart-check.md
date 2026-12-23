@@ -90,7 +90,7 @@ The action builds or finds `controlrod`, but it does not install the checker CLI
 
 ## Option 3: Generate & verify a human-signed PR receipt offline
 
-When you run work through the full Control Rod workspace (`pnpm cr start`), accepting a package with your passkey seals the author trace, the blind checker's verdict, and your WebAuthn signature into an append-only SHA-256 event chain.
+When you run work through the full Control Rod workspace (`pnpm cr start`), accepting a package with your passkey writes the author trace, the blind checker's verdict and your WebAuthn signature to an append-only SHA-256 event chain, which you then seal from **Records**.
 
 Export the package's inclusion proof (`GET /packages/:id/proof` or from the **Records** page) and generate a tamper-evident Markdown PR receipt:
 

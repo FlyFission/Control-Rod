@@ -2,6 +2,7 @@ package runner
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -216,6 +217,7 @@ func grokCommandProfile(c *grokBridgeConfig) string {
 	sbplRule(&b, "allow", "file-read*", "subpath", append([]string{c.Workspace, c.termHome()}, c.ReadDirs...))
 	sbplRule(&b, "allow", "file-write*", "subpath", append(slices.Clone(c.WriteDirs), c.termHome()))
 	sbplRule(&b, "allow", "file-write*", "literal", append(slices.Clone(c.WriteFiles), grokDevWrites...))
+	sbplRule(&b, "deny", "file-write*", "literal", gitLinks(c.WriteDirs))
 	if c.Loopback {
 		// macOS has no private loopback per sandbox: this is the machine's own, internet still denied.
 		b.WriteString("(allow network*\n    (local ip \"localhost:*\")\n    (remote ip \"localhost:*\"))\n")
@@ -228,6 +230,20 @@ func grokCommandProfile(c *grokBridgeConfig) string {
 	// the clipboard, Apple Events and Launch Services (which starts programs outside the sandbox).
 	sbplRule(&b, "deny", "mach-lookup", "global-name", grokTermDeniedServices)
 	return b.String()
+}
+
+// gitLinks are the .git files at the top of the writable folders. A card's checkout is a linked
+// worktree, whose .git file names the Git folder that belongs to it; a command has no reason to
+// change it.
+func gitLinks(dirs []string) []string {
+	var out []string
+	for _, d := range dirs {
+		link := filepath.Join(d, ".git")
+		if st, err := os.Lstat(link); err == nil && st.Mode().IsRegular() {
+			out = append(out, link)
+		}
+	}
+	return out
 }
 
 // grokEnvDropped are variables neither Grok nor a command receives from the daemon's environment

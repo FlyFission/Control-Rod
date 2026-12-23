@@ -272,6 +272,8 @@ export function WorkflowEditor({
     };
   }, [councilFlow, pfdStreamFilter]);
   const validation = useMemo(() => validateWorkflowSpec(spec, council), [spec, council]);
+  const skillNotes = validation.warnings.filter((w) => w.code === "SKILL_NEED_UNMET");
+  const warnings = validation.warnings.filter((w) => w.code !== "SKILL_NEED_UNMET");
 
   const livePlant = useMemo(() => mapPackagesToLiveStations(livePackages), [livePackages]);
 
@@ -752,12 +754,21 @@ export function WorkflowEditor({
         </div>
       )}
 
-      {validation.warnings.length > 0 && (
+      {warnings.length > 0 && (
         <div className="wfe-banner wfe-banner-warn" role="status">
-          {validation.warnings.map((w, idx) => (
+          {warnings.map((w, idx) => (
             <div key={`${w.code}-${idx}`}>{w.message}</div>
           ))}
         </div>
+      )}
+      {/* A skill that names a helper a run does not have still runs, so it is a note, not an alarm. */}
+      {skillNotes.length > 0 && (
+        <details className="wfe-banner">
+          <summary>{skillNotes.length === 1 ? "1 skill mentions" : `${skillNotes.length} skills mention`} helpers a run does not have</summary>
+          {skillNotes.map((w, idx) => (
+            <div key={`${w.code}-${idx}`}>{w.message}</div>
+          ))}
+        </details>
       )}
 
       {view === "editor" && (

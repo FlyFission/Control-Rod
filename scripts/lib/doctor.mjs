@@ -123,13 +123,13 @@ export function agentCliRows(d) {
     );
   } else rows.push(`ok    claude (Claude Code, your login): ${d.version("claude") ?? "found"}`);
   const codex = d.which("codex");
-  rows.push(codex ? `ok    codex (Codex, an independent pre-check runtime): ${d.version("codex") ?? "found"}` : "--    codex (optional, for an independent pre-check runtime): not installed. npm install -g @openai/codex");
-  for (const [cmd, name] of [
-    ["agy", "Antigravity"],
-    ["grok", "Grok CLI"],
+  rows.push(codex ? `ok    codex (Codex, your login): ${d.version("codex") ?? "found"}` : "--    codex (Codex): not installed. With npm: npm install -g @openai/codex");
+  for (const [cmd, name, linux] of [
+    ["agy", "Antigravity", false],
+    ["grok", "Grok CLI", true],
   ]) {
     if (!d.which(cmd)) continue;
-    rows.push(os === "darwin" ? `ok    ${cmd} (${name}): ${d.version(cmd) ?? "found"}` : `--    ${cmd} (${name}): found, but Control Rod runs it on macOS only (its sandbox is checked there alone)`);
+    rows.push(os === "darwin" || (linux && os === "linux") ? `ok    ${cmd} (${name}): ${d.version(cmd) ?? "found"}` : `--    ${cmd} (${name}): found, but Control Rod runs it on macOS only (its sandbox is checked there alone)`);
   }
   const opencode = d.which("opencode");
   if (opencode) rows.push(`ok    opencode (OpenCode, open models): ${d.version("opencode") ?? "found"}`);
@@ -140,9 +140,10 @@ export function agentCliRows(d) {
  * The machine rows of `doctor`. Returns the tool rows (lines), the rows that bear on agent runs
  * (agentLines, which a background start always prints), the notes that follow them, whether the app
  * can start (ok), whether agent runs can start (agentsOk, which `doctor --strict` also requires) and
- * whether this platform can never run agents (blocking, native Windows).
+ * whether this platform can never run agents (blocking, native Windows). An installed app (`packaged`)
+ * carries its own runtime and is already built, so the tools a checkout builds with are not looked for.
  */
-export function checkMachine(d, { me = "controlrod" } = {}) {
+export function checkMachine(d, { me = "controlrod", packaged = false } = {}) {
   const lines = [];
   const agentLines = [];
   let ok = true;
@@ -156,26 +157,29 @@ export function checkMachine(d, { me = "controlrod" } = {}) {
     );
     ok = false;
   }
-  // `node` on PATH is what the build and the server run; the version check reads the node running this.
-  const nodeFound = d.version("node");
-  const floor = d.nodeFloor;
-  if (nodeFound && !atLeast(d.node, floor)) {
-    lines.push(`MISSING  node ${floor}+: found ${nodeFound}, need >= v${floor}`);
-    ok = false;
-  } else if (!nodeFound) {
-    lines.push(`MISSING  node ${floor}+`);
-    ok = false;
-  } else lines.push(`ok    node ${floor}+: ${nodeFound}`);
-  for (const [name, found, required] of [
-    // The pnpm update runs, started where update starts it; not whatever `pnpm` is in the current folder.
-    ["pnpm", d.version(d.pnpm.cmd, ["--version"], d.pnpm.opts), true],
-    ["go", d.version("go", ["version"]), true],
-    // The web build runs tools/check_theme_assets.py, so the first start needs Python 3.
-    ["python3 (the web build runs a Python check)", d.version("python3"), true],
-    ["uv (optional, for Python SDK and contributor checks)", d.version("uv"), false],
-  ]) {
-    lines.push(`${found ? "ok  " : required ? "MISSING" : "--  "}  ${name}${found ? `: ${found}` : ""}`);
-    if (!found && required) ok = false;
+  if (packaged) lines.push(`ok    runtime: built in (node ${d.node})`);
+  else {
+    // `node` on PATH is what the build and the server run; the version check reads the node running this.
+    const nodeFound = d.version("node");
+    const floor = d.nodeFloor;
+    if (nodeFound && !atLeast(d.node, floor)) {
+      lines.push(`MISSING  node ${floor}+: found ${nodeFound}, need >= v${floor}`);
+      ok = false;
+    } else if (!nodeFound) {
+      lines.push(`MISSING  node ${floor}+`);
+      ok = false;
+    } else lines.push(`ok    node ${floor}+: ${nodeFound}`);
+    for (const [name, found, required] of [
+      // The pnpm update runs, started where update starts it; not whatever `pnpm` is in the current folder.
+      ["pnpm", d.version(d.pnpm.cmd, ["--version"], d.pnpm.opts), true],
+      ["go", d.version("go", ["version"]), true],
+      // The web build runs tools/check_theme_assets.py, so the first start needs Python 3.
+      ["python3 (the web build runs a Python check)", d.version("python3"), true],
+      ["uv (optional, for Python SDK and contributor checks)", d.version("uv"), false],
+    ]) {
+      lines.push(`${found ? "ok  " : required ? "MISSING" : "--  "}  ${name}${found ? `: ${found}` : ""}`);
+      if (!found && required) ok = false;
+    }
   }
   const problems = agentRunProblems(d);
   if (problems.length === 0) agentLines.push("ok    agent runs: the sandbox can start on this platform");
@@ -184,7 +188,7 @@ export function checkMachine(d, { me = "controlrod" } = {}) {
   const cliRows = agentCliRows(d);
   agentLines.push(...cliRows);
   // At least one agent Control Rod can start here, found on PATH.
-  const startable = d.platform() === "darwin" ? ["claude", "codex", "agy", "grok"] : ["claude", "codex"];
+  const startable = d.platform() === "darwin" ? ["claude", "codex", "agy", "grok"] : ["claude", "codex", "grok"];
   if (!startable.some((c) => d.which(c))) agentsOk = false;
   const notes = [];
   if (problems.some((p) => !p.blocking)) {

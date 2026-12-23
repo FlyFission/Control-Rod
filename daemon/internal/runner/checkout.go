@@ -249,7 +249,11 @@ func validateCheckoutHost(b *CheckoutBinding, at SandboxPaths, p *SandboxPolicy)
 // returned with a branch or HEAD error, but never when the Git identity could not be confirmed.
 func checkoutAfterRun(b *CheckoutBinding) (*CheckoutObserved, error) {
 	// Identity first: branch and HEAD read from a repository that is not the bound one say nothing
-	// about the bound one, so nothing is reported when it differs.
+	// about the bound one, so nothing is reported when it differs. The .git entry is read as a file
+	// before any git command uses it.
+	if err := checkoutGitDirs(b); err != nil {
+		return nil, fmt.Errorf("checkout Git entry changed during the run: %w", err)
+	}
 	for _, check := range []struct {
 		args []string
 		want string
@@ -262,9 +266,6 @@ func checkoutAfterRun(b *CheckoutBinding) (*CheckoutObserved, error) {
 		if gerr != nil || got != check.want {
 			return nil, errors.New("checkout identity changed during the run")
 		}
-	}
-	if err := checkoutGitDirs(b); err != nil {
-		return nil, fmt.Errorf("checkout Git entry changed during the run: %w", err)
 	}
 	var obs CheckoutObserved
 	var err error

@@ -14,7 +14,7 @@ The idea comes from symphony and open-code-review (both Apache-2.0); ideas only,
 ## Proposal
 
 1. The check of a later round gets `inputs/previous-findings.json` and a short section in its brief: check the whole work as new first, then say for each earlier finding whether it is still there or was never a real defect. A fixed one is left out.
-2. The author's RESPONSE.md is named as a claim, not evidence.
+2. The author's RESPONSE.md is named as a claim, not evidence. Replaced by [go-public](../go-public/basis.md): the checker no longer gets RESPONSE.md at all.
 3. The software checker writes down the failing case for each blocking finding and tries to disprove it before reporting it.
 4. ADR 0024 decision 2 ("stays blind") gets a dated amendment saying this.
 

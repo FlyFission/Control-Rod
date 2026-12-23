@@ -12,6 +12,7 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 bin/
+/daemon/controlrod
 
 # Local data and secrets
 .env

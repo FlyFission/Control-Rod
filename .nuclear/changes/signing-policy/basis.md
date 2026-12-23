@@ -7,7 +7,7 @@
 
 ## Mission / need
 
-The owner, 2026-11-25 01:29 UTC: "I haven't had any card actually make it all the way through... I want this to be autonomous, and having to sign with passkeys and click a bunch of damn buttons just to have stuff not finish is unacceptable."
+The owner, 2026-11-25 01:29 UTC: "I haven't had any card actually make it all the way through... I want this to be autonomous"
 
 Then, 01:37 UTC: "people should only need to sign when they change major settings or do gross things... we can probably just have settings: give someone the flexibility to figure out the things that they want to sign off on, which could be nothing. Or everything... Let's give folks options with a default that doesn't seem overwhelming like it currently is."
 

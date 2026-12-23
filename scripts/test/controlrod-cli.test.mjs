@@ -728,6 +728,9 @@ test("a one-word non-command says a task needs more than one word; help for a no
   assert.notEqual(one.status, 0);
   assert.match(one.stderr, /A task needs more than one word/);
   assert.match(one.stderr, /unknown command 'fix'/);
+  const plain = spawnSync(process.execPath, [cr, "help"], { encoding: "utf8", env });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.doesNotMatch(plain.stderr, /is not a command/);
   const help = spawnSync(process.execPath, [cr, "help", "nosuch"], { encoding: "utf8", env });
   assert.notEqual(help.status, 0);
   assert.match(help.stderr, /^nosuch is not a command\./);

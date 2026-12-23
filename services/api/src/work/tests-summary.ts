@@ -42,6 +42,12 @@ export function testsSentence(t: TestRun): string {
   return `Tests did not run: ${t.reason ?? "no reason was given."}`;
 }
 
+/** The record as the summary before merge says it: whose run it was, and what it found. */
+export function testsLine(t: TestRun | null): string {
+  if (!t) return "none on record.";
+  return t.outcome === "not-run" ? testsSentence(t) : `${testsSentence(t)} Control Rod ran them after the writer finished.`;
+}
+
 /** The finding a test record that is not a pass makes: for the author's next round, or the person. */
 export function testsFinding(t: TestRun): Json {
   const tail = String(t.output_tail ?? "").trim();

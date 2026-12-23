@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { publishCheckout } from "../src/repo-publish.js";
-import { commitTrailers, prBody } from "../src/work-contracts.js";
+import { commitTrailers, prBody, ranAs, writerSentence } from "../src/work-contracts.js";
+import { type TestRun, testsLine } from "../src/work/tests-summary.js";
 import { patchStats } from "../src/change-files.js";
 
 /** Accepted work goes out as a draft pull request (change record pr-on-accept). */
@@ -287,6 +288,26 @@ describe("the commit's trailers", () => {
     expect(again).toMatchObject({ opened: true, reused: true, head: (first as { head: string }).head });
   });
 
+  it("name the model the runtime reported, and the agent alone when none is on record", () => {
+    const pkg = { id: "WP-1", revision: 0 };
+    const author = { runtime: { provider: "claude", model: "default" }, trace: { reported_model: "claude-sonnet-5-5" } };
+    const ver = { outcome: "pass", findings: [], independence: { checker_runtime: { provider: "codex", model: "default" } } };
+    expect(ranAs(author)).toBe("claude (claude-sonnet-5-5)");
+    expect(ranAs({ runtime: { provider: "claude", model: "default" } })).toBe("claude");
+    expect(ranAs({ runtime: { provider: "claude", model: "opus" }, trace: {} })).toBe("claude (opus)");
+    expect(commitTrailers({ pkg, author, ver })).toContain("Control-Rod-Author: claude (claude-sonnet-5-5)\nControl-Rod-Check: pass by codex, 0 findings");
+    expect(commitTrailers({ pkg, author, ver }, true)).toContain("Control-Rod-Author: claude (default)\nControl-Rod-Check: pass by codex (default), 0 findings");
+  });
+
+  it("let a retry reuse a commit pushed when they said default", async () => {
+    writeFileSync(join(worktree, "README.md"), "# app\nchanged\n");
+    const record = { pkg: { id: "WP-1", revision: 0 }, author: { runtime: { provider: "claude", model: "default" }, trace: { reported_model: "claude-sonnet-5-5" } } };
+    const first = await publishCheckout(accepted({ trailers: commitTrailers(record, true) }), t());
+    expect(first).toMatchObject({ opened: true });
+    const again = await publishCheckout(accepted({ trailers: commitTrailers(record), trailersBefore: commitTrailers(record, true) }), t());
+    expect(again).toMatchObject({ opened: true, reused: true, head: (first as { head: string }).head });
+  });
+
   it("land on the pushed commit after the accepted line, so git reads them as trailers", async () => {
     writeFileSync(join(worktree, "README.md"), "# app\nchanged\n");
     const trailers = commitTrailers({ pkg: { id: "WP-1", revision: 0 }, decision: { kind: "accept", id: "dec_9" } });
@@ -306,7 +327,29 @@ describe("the pull request's description", () => {
     expect(text).toContain("**Add x** (WP-1 r0)");
     expect(text).toContain("- x is 1");
     expect(text).toContain("Blind check: **pass** by codex (gpt-5), 0 findings.");
-    expect(prBody({ id: "WP-1" }, undefined, { author: "claude (claude-sonnet-5-5)" })).toContain("## Checked by\n\nNo blind check on record.\n\nWritten by claude (claude-sonnet-5-5).");
+    expect(prBody({ id: "WP-1" }, undefined, { author: "claude (claude-sonnet-5-5)" })).toContain("## Checked by\n\nNo blind check on record.\n\nTests: none on record.\n\nWritten by claude (claude-sonnet-5-5).");
+  });
+
+  it("opens with the writer's sentence, marked as theirs, and says what Control Rod's own test run found", () => {
+    const passed: TestRun = { outcome: "passed", command: ["pnpm", "test"], duration_ms: 42_000 };
+    const text = prBody({ id: "W" }, undefined, { said: writerSentence("The board loads faster.\n"), tests: testsLine(passed) });
+    expect(text.startsWith("## What changed\n\nIn the writer's words: The board loads faster.\n\n")).toBe(true);
+    expect(text).toContain("Tests: Tests passed (pnpm test, 42 s). Control Rod ran them after the writer finished.");
+    expect(testsLine({ outcome: "failed", command: ["go", "test"], exit_code: 1, duration_ms: 10 })).toMatch(/^Tests failed \(go test/);
+    expect(testsLine({ outcome: "not-run", reason: "No test command was found." })).toBe("Tests did not run: No test command was found.");
+    expect(prBody({ id: "W" }, undefined)).toMatch(/^## What changed\n\nNo file list on record\./);
+    expect(prBody({ id: "W" }, undefined)).toContain("Tests: none on record.");
+  });
+
+  it("takes one short plain line from the writer, which can notify, link, close or format nothing", () => {
+    expect(writerSentence("")).toBe("");
+    expect(writerSentence("\n \n")).toBe("");
+    expect(writerSentence("\n  Search\u0007 works.  \nSecond line")).toBe("Search works.");
+    expect(writerSentence("Closes #5 and GH-7, thanks @ben, see https://example.com/issues/9 now")).toBe("Closes 5 and 7, thanks ben, see now");
+    expect(writerSentence("![x](y) <img src=a> **bold**")).toBe("!\\[x\\](y) \\<img src=a\\> \\*\\*bold\\*\\*");
+    const long = writerSentence("word ".repeat(60));
+    expect(long.length).toBeLessThanOrEqual(120);
+    expect(long.endsWith("…")).toBe(true);
   });
 
   it("leads with what changed and why: the files from the patch and the request in the person's words", () => {

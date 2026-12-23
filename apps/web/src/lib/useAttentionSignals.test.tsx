@@ -93,6 +93,22 @@ describe("notifications", () => {
     expect(second.close).toHaveBeenCalled();
   });
 
+  it("closes its notification once a successful read shows everything in it was handled", () => {
+    const one = item({ package_id: "WP-1" });
+    const two = item({ package_id: "WP-2" });
+    const { rerender } = mount("ben", ok([]));
+    rerender({ u: "ben", read: ok([one, two]) });
+    const alert = last!;
+    rerender({ u: "ben", read: ok([two]) });
+    expect(alert.close).not.toHaveBeenCalled();
+    rerender({ u: "ben", read: failed([]) });
+    expect(alert.close).not.toHaveBeenCalled();
+    rerender({ u: "ben", read: ok([]) });
+    expect(alert.close).toHaveBeenCalledTimes(1);
+    rerender({ u: "ben", read: ok([]) });
+    expect(alert.close).toHaveBeenCalledTimes(1);
+  });
+
   it("stays quiet while the tab is in view", () => {
     hidden = false;
     const { rerender } = mount("ben", ok([]));
@@ -144,10 +160,13 @@ describe("notifications", () => {
         body: "Open Control Rod to see it.",
         route: "/inbox",
       });
+      expect(closeNotification).not.toHaveBeenCalled();
+      rerender({ u: "ben", read: ok([]) });
+      expect(closeNotification).toHaveBeenCalledTimes(1);
       openHandler?.("/inbox");
       expect(open).toHaveBeenCalledOnce();
       unmount();
-      expect(closeNotification).toHaveBeenCalled();
+      expect(closeNotification).toHaveBeenCalledTimes(2);
     } finally {
       delete (window as unknown as { controlrodDesktop?: unknown }).controlrodDesktop;
     }

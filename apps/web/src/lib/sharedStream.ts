@@ -39,6 +39,11 @@ export interface SharedStreamOptions {
 export interface SharedStream {
   /** Closes the stream if this tab holds it and tells the other tabs it dropped. Does nothing in a tab that follows. */
   drop: () => void;
+  /**
+   * Opens a fresh stream if this tab holds it. A tab that follows leaves that to the tab that leads,
+   * unless `ask` is set: then it asks the leader once, as the Reconnect control does.
+   */
+  redial: (ask?: boolean) => void;
   /** Leaves: closes this tab's stream and channel and gives up the lock, so another tab can lead. */
   close: () => void;
 }
@@ -162,6 +167,11 @@ export function openSharedStream(opts: SharedStreamOptions): SharedStream {
       source.close();
       source = undefined;
       channel?.postMessage({ kind: "frame", type: "error" } satisfies TabMessage);
+    },
+    redial: (ask = false) => {
+      if (closed) return;
+      if (leading || !channel) connect();
+      else if (ask) channel.postMessage({ kind: "reconnect" } satisfies TabMessage);
     },
     close: () => {
       closed = true;

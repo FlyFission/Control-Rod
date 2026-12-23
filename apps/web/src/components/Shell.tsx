@@ -37,13 +37,15 @@ import { NewWorkModal } from "./NewWorkModal.js";
 import { ProjectModal } from "./ProjectModal.js";
 import { ShortcutHelp } from "./ShortcutHelp.js";
 import { OPEN_MODAL, singleKeysOn, useSingleKeysOn } from "../lib/singleKeys.js";
+import { attentionKey } from "../lib/attention.js";
+import { nextWaiting } from "../lib/nextWaiting.js";
 import { useAttentionSignals } from "../lib/useAttentionSignals.js";
 import { adoptSession, sessionGeneration, stillCurrent } from "../lib/session.js";
 import { mayRecordSetup, useFirstRunSetup } from "../lib/firstRun.js";
 import { readString, writeString } from "../lib/storage.js";
 import { PHONE_QUERY, useMedia } from "../lib/useMedia.js";
 import { SidePanelProvider, SidePanelSlot, useSidePanelHost } from "./SidePanel.js";
-import { CardPanelContext, type CardOpen } from "./CardPanel.js";
+import { CardPanelContext, runFromHash, type CardOpen } from "./CardPanel.js";
 import { NewWorkContext, type NewWorkPrefill } from "../lib/newWork.js";
 import { BoardReviewDrawer } from "../features/board/BoardReviewDrawer.js";
 import { SIDE_MAX_PX, SIDE_MIN_PX, loadSideWidth, saveSideWidth } from "../lib/sidePanelLayout.js";
@@ -386,6 +388,10 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
     }
   }, [projectUser, serverProjects.data]);
   const needs = inbox.data?.items.length ?? 0;
+  // The next thing waiting on this person, from any screen: N, the rail's button and the palette open
+  // it. After a failed read the Inbox badge says so, and nothing is offered from the old list.
+  const [lastOpened, setLastOpened] = useState<string | undefined>(undefined);
+  const nextItem = inbox.isError ? undefined : nextWaiting(inbox.data?.items ?? [], lastOpened);
   // Which projects those items sit in, for the rail's marks. The list of cards is read only when
   // something waits; both reads are the ones the Board and Inbox already share.
   const waitingCards = inbox.data?.items.flatMap((i) => (i.package_id ? [i.package_id] : [])) ?? [];
@@ -611,6 +617,17 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   const panelRequests = useRef(0);
   const openPanelCard = useCallback((o: CardOpen) => setPanelCard({ ...o, request: ++panelRequests.current }), []);
   useEffect(() => setPanelCard(undefined), [path]);
+  const openNext = () => {
+    if (!nextItem) return;
+    setLastOpened(attentionKey(nextItem));
+    const { to, id, hash } = nextItem.href;
+    if (to === "/packages/$id" && id !== undefined) {
+      const runLog = runFromHash(hash);
+      openPanelCard(runLog ? { id, runLog } : { id });
+    } else void navigate({ to, ...(hash ? { hash } : {}) });
+  };
+  const openNextRef = useRef(openNext);
+  openNextRef.current = openNext;
   const closePanelCard = useCallback(() => setPanelCard(undefined), []);
   // A web page opened from a link (BrowserPanel.tsx) sits over whatever the panel showed; closing it
   // shows that again. It stays open across pages: it is reading, not a selection on one page.
@@ -704,6 +721,14 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
         toggleRailRef.current();
         return;
       }
+      // On the Board, N moves between marked cards first (BoardView prevents the default). Where the side
+      // panel slides over the page it is modal, yet N still moves on from the card it shows.
+      const behindModal = [...document.querySelectorAll(OPEN_MODAL)].some((m) => !m.classList.contains("side-panel"));
+      if (!inField && !behindModal && e.key.toLowerCase() === "n" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        openNextRef.current();
+        return;
+      }
       if (!inField && !hasBoardQuickAdd && !hasOpenOverlay && !newLocked.current && e.key.toLowerCase() === "c" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         e.preventDefault();
         setNewWorkOpen(true);
@@ -755,6 +780,19 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           {/* On the Board, C adds a card in Ready (QuickAdd), so this button does not claim it there. */}
           {!onBoard && <kbd>C</kbd>}
         </button>
+
+        {nextItem && (
+          <button
+            type="button"
+            className="next-waiting"
+            title={`Open the next thing waiting on you: ${nextItem.title}`}
+            aria-keyshortcuts={keysOn && !onBoard ? "N" : undefined}
+            onClick={openNext}
+          >
+            <span className="next-waiting-title">Next: {nextItem.title}</span>
+            {keysOn && !onBoard && <kbd>N</kbd>}
+          </button>
+        )}
 
         <RailProjects projects={modeProjects} active={activeProject} allLabel={modeCopy.label} needsYou={needsYou} onNew={() => setNewProjectOpen(true)} />
 
@@ -1028,7 +1066,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
         </Panel>
       </Group>
 
-      <CommandPalette open={palette} onClose={() => setPalette(false)} />
+      <CommandPalette open={palette} next={nextItem} onClose={() => setPalette(false)} />
       <NewWorkModal open={newWorkOpen} mode={mode} prefill={newWorkPrefill} onClose={() => { setNewWorkOpen(false); setNewWorkPrefill(undefined); }} />
       {newProjectOpen && <ProjectModal open={newProjectOpen} defaultMode={mode} onClose={() => setNewProjectOpen(false)} />}
       <ShortcutHelp open={helpOpen} mac={isMac()} onClose={() => setHelpOpen(false)} />

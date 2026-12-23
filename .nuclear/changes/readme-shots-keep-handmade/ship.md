@@ -12,13 +12,13 @@ Pending. The agent fills this table from the owner's own answer; it never signs 
 
 | Field | Entry |
 |---|---|
-| Decision | Merge PR the new PR to main once CI is green: `.github/workflows/readme-shots-commit.yml` |
+| Decision | Merge PR 556 to main once CI is green: `.github/workflows/readme-shots-commit.yml` |
 | Question | Not asked yet. The agent asks it after the PR is open, naming this PR and `.github/workflows/readme-shots-commit.yml`. |
 | Answer | Pending |
 | Given | Pending |
 | Head when asked | Pending |
 | Later changes | This record only (`.nuclear/` is not a trust surface) |
-| Limit | Covers PR the new PR as it stood when asked; merged only on green CI |
+| Limit | Covers PR 556 as it stood when asked; merged only on green CI |
 
 ## Required links
 

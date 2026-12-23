@@ -22,6 +22,7 @@ import { gh, git, gitWithBytes } from "./repo-git.js";
 import { MAX_FAILING_NAMES } from "./pr-watch.js";
 import { captureLimits } from "./schemas.js";
 import { readPullRequestHead } from "./repo-publish.js";
+import { withFolderLock } from "./folder-history.js";
 import { materializeCheckout, removeWorktreeSafely, type HeldCheckout } from "./repos.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- records are validated JSON */
@@ -202,12 +203,23 @@ function headerOf(cap: Json): { header: string; mode: "capital-projects" | "soft
   return { header, mode: /\[mode:capital-projects\]/.test(header) ? "capital-projects" : "software" };
 }
 
+type Opened = Awaited<ReturnType<typeof openedPullRequest>>;
+/** One follow-up is set up at a time for a pull request, so two presses at once still make one card. */
+async function forPullRequest<T>(db: Db, packageId: string, work: (o: Opened) => Promise<T>): Promise<T> {
+  const o = await openedPullRequest(db, packageId);
+  return withFolderLock(String(o.checkout.root), `.follow-up:${o.owner}/${o.repoName}/${o.prNumber}`.toLowerCase(), () => work(o));
+}
+
 const followUpBranch = (kind: "fix" | "redo", packageId: string, head: string) =>
   `${kind}/${packageId.toLowerCase().replace(/[^a-z0-9-]+/g, "-")}-${head.slice(0, 7)}-${randomUUID().slice(0, 4)}`;
 
-async function startFix(deps: FixupDeps, packageId: string, kind: FixKind): Promise<{ card_id: string }> {
+function startFix(deps: FixupDeps, packageId: string, kind: FixKind): Promise<{ card_id: string }> {
+  return forPullRequest(deps.db, packageId, (o) => fixCard(deps, packageId, kind, o));
+}
+
+async function fixCard(deps: FixupDeps, packageId: string, kind: FixKind, opened: Opened): Promise<{ card_id: string }> {
   const { db } = deps;
-  const { revision, cap, checkout, prUrl, prBranch, owner, repoName, prNumber } = await openedPullRequest(db, packageId);
+  const { revision, cap, checkout, prUrl, prBranch, owner, repoName, prNumber } = opened;
 
   const rollup = await (deps.readRollup ?? ((u: string) => gh(["pr", "view", u, "--json", "state,statusCheckRollup"], { timeout: 15_000, host: "github.com" })))(prUrl);
   let state = "";
@@ -302,9 +314,13 @@ export function redoText(prUrl: string, title: string, patch: Buffer): string {
 }
 
 /** Starts a card that makes a conflicting pull request's change again on the newest base. */
-export async function startRedo(deps: FixupDeps, packageId: string): Promise<{ card_id: string }> {
+export function startRedo(deps: FixupDeps, packageId: string): Promise<{ card_id: string }> {
+  return forPullRequest(deps.db, packageId, (o) => redoCard(deps, packageId, o));
+}
+
+async function redoCard(deps: FixupDeps, packageId: string, opened: Opened): Promise<{ card_id: string }> {
   const { db } = deps;
-  const { revision, cap, checkout, prUrl, title } = await openedPullRequest(db, packageId);
+  const { revision, cap, checkout, prUrl, title } = opened;
   const facts = redoFacts(await (deps.readRedoFacts ?? ((u: string) => gh(["pr", "view", u, "--json", "state,mergeable,baseRefName,headRefOid"], { timeout: 15_000, host: "github.com" })))(prUrl));
   if (!facts) throw new Refusal(409, "github-unreadable", "GitHub did not say where the pull request stands. Try again.");
   if (facts.state !== "OPEN") throw new Refusal(409, "pull-request-not-open", "The pull request is not open, so there is nothing to redo.");

@@ -197,7 +197,7 @@ describe("redo a conflicting pull request (change record conflict-redo)", () => 
         if (sql.startsWith("select revision")) return { rows: [{ revision: 0, status: "accepted", body: { title: "Say ours" }, capture_id: "c1" }] };
         if (sql.includes("package.pr-opened")) return { rows: [{ body: { data: { url: prUrl, branch: "controlrod/WP-1-r0" } } }] };
         if (sql.startsWith("select body from captures")) return { rows: [{ body: { text: "[mode:software] [project-id:p] [repo:app] x", lane: "open", checkout: { repo: "app", root: join(root, "work") } } }] };
-        if (sql.includes("count(*)")) return { rows: [{ n: over.before ?? 0 }] };
+        if (sql.includes("count(*)")) return { rows: [{ n: over.before ?? made.length }] };
         throw new Error(`unexpected query ${sql}`);
       },
     };
@@ -241,6 +241,13 @@ describe("redo a conflicting pull request (change record conflict-redo)", () => 
     await expect(startRedo(deps, "WP-1")).rejects.toMatchObject({ code });
     expect(made).toHaveLength(0);
     expect(worktrees()).toEqual([]);
+  });
+
+  it("makes one card when it is pressed twice at once", async () => {
+    const { deps, made } = setup();
+    const results = await Promise.allSettled([startRedo(deps, "WP-1"), startRedo(deps, "WP-1")]);
+    expect(made).toHaveLength(1);
+    expect((results[1] as PromiseRejectedResult).reason).toMatchObject({ code: "redo-already-started" });
   });
 
   it("reads only GitHub's own shape, and keeps the patch out of the card's words", () => {

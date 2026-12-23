@@ -1,6 +1,6 @@
 # Ship: Redo a conflicting pull request on the latest code
 
-Release decision: **pending the owner's yes for `spec/`.**
+Release decision: **approved to merge, `spec/` included; see the signature below.**
 
 - Rollback: revert the merge. No migration. Redo cards already on the board stay ordinary cards.
 - Monitoring after merge: the next conflicting pull request should offer "Redo on the latest code", and the card it makes should open its own pull request.
@@ -10,7 +10,7 @@ Release decision: **pending the owner's yes for `spec/`.**
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
-| Merge, changing `spec/` | not asked yet | no answer yet | deferred | deferred | deferred |
+| Merge, changing `spec/` | "Merge PR 545, including its addition to the protected spec/ folder?" | "Yes, merge it" | 2026-12-23 10:03 AM ET | Decision card in the project thread, asked at `0ad10ef`. `spec/` is the same at `cccb8cf`, which fixes a review finding outside it | Claude (this pull request's author) |
 
 ## Required links
 

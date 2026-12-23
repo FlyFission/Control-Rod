@@ -10,7 +10,7 @@ function openedWords(w: NonNullable<PackageView["pull_request"]>["watch"]): stri
   const when = Number.isNaN(at.getTime()) ? "" : ` (checked ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})`;
   if (w.state === "merged") return `Pull request merged${when}`;
   if (w.state === "closed") return `Pull request closed without merging${when}`;
-  if (w.conflicts) return `Pull request open, conflicting with its base; nothing merges on its own, resolve the branch yourself${when}`;
+  if (w.conflicts) return `Pull request open, it conflicts with work merged since${when}`;
   if (w.checks === "failing") return `Pull request open, checks failing${w.failing_checks?.length ? ` (${w.failing_checks.join(", ")})` : ""}${when}`;
   if (w.changes_requested) return `Pull request open, a reviewer asked for changes${when}`;
   if (w.checks === "pending") return `Pull request open, checks running${when}`;
@@ -22,11 +22,12 @@ function openedWords(w: NonNullable<PackageView["pull_request"]>["watch"]): stri
 const FIXES = {
   checks: { start: (id: string) => api.fixChecks(id), label: "Fix the failing checks", done: "A card to fix the checks is on the board." },
   review: { start: (id: string) => api.fixReview(id), label: "Fix from review comments", done: "A card to answer the review is on the board." },
+  redo: { start: (id: string) => api.redo(id), label: "Redo on the latest code", done: "A card to redo this is on the board. It opens its own pull request; close this one when that is ready." },
 } as const;
 
 /**
  * One press: a follow-up card that fixes the failing checks, or answers the review, on this pull
- * request's own branch. It goes through the board like any card; nothing is pushed until it is
+ * request's own branch, or redoes a conflicting one on the latest code. It goes through the board like any card; nothing is pushed until it is
  * accepted (change record check-fixup).
  */
 function FixButton({ packageId, kind }: { packageId: string; kind: keyof typeof FIXES }) {
@@ -83,6 +84,12 @@ export function PullRequestLine({ pr, packageId }: { pr: PackageView["pull_reque
           </a>
         ) : (
           <span>{text}</span>
+        )}
+        {packageId && pr.watch?.state === "open" && pr.watch.conflicts && (
+          <>
+            {" "}
+            <FixButton packageId={packageId} kind="redo" />
+          </>
         )}
         {packageId && pr.watch?.state === "open" && !pr.watch.conflicts && pr.watch.checks === "failing" && (
           <>

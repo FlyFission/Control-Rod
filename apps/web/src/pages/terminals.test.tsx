@@ -34,6 +34,30 @@ describe("Terminals", () => {
     expect(within(second!).queryByRole("button", { name: "End" })).toBeNull();
   });
 
+  it("puts a terminal whose card waits in the Inbox first and says so, never a repository shell", async () => {
+    server.use(
+      http.get("*/terminals", () => HttpResponse.json([
+        row({}),
+        row({ id: "t3", package_id: "repo:/work/app", kind: "repo", title: "app", folder: "/work/app" }),
+        row({ id: "t2", package_id: "WP-2", title: "Lighting layout", running: false, exit_code: 0 }),
+      ])),
+      http.get("*/inbox", () => HttpResponse.json({ items: [{ kind: "question", package_id: "WP-2", title: "Lighting layout", detail: "Which one?", since: "2026-12-23T10:00:00Z" }, { kind: "accept", package_id: "repo:/work/app", title: "x", detail: "", since: "2026-12-23T10:00:00Z" }] })),
+    );
+    await renderPage(<Terminals />);
+    expect(await screen.findByText("Waiting for you.")).toBeTruthy();
+    const rows = screen.getAllByRole("listitem");
+    expect(rows.map((r) => r.querySelector(".terminal-title")!.textContent)).toEqual(["Lighting layout", "Controller patch", "app"]);
+    expect(rows[0]!.textContent).toContain("Waiting for you. Ended, exit 0");
+    expect(rows[2]!.textContent).not.toContain("Waiting for you");
+  });
+
+  it("marks nothing when the Inbox cannot be read", async () => {
+    server.use(http.get("*/terminals", () => HttpResponse.json([row({})])), http.get("*/inbox", () => new HttpResponse(null, { status: 500 })));
+    await renderPage(<Terminals />);
+    expect((await screen.findByRole("listitem")).textContent).toMatch(/Running, started 4m ago/);
+    expect(screen.queryByText("Waiting for you.")).toBeNull();
+  });
+
   it("ends a running terminal and reads the list again", async () => {
     let ended = "";
     let rows = [row({})];

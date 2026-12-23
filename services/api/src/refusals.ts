@@ -110,13 +110,19 @@ export const REASONS: Record<string, Reason> = {
   conflict: r("That already exists.", "Use the existing record, or choose a different name or id."),
   invalid: r("The request is missing something or has a value outside what is allowed.", "Correct the field named in the message and send it again."),
   // Fix the failing check (fixup.ts, change record check-fixup).
-  "not-accepted": r("Only an accepted card has a pull request to fix.", "Accept the card first, or send it back with direction."),
+  "not-accepted": r("Only an accepted card has a pull request to work on.", "Accept the card first, or send it back with direction."),
   "no-pull-request": r("Control Rod did not open a pull request for this card.", "Open the pull request from the card, or fix it on GitHub yourself."),
   "no-checkout": r("This card did not work in a repository, so there is no branch to fix.", "Fix the pull request on GitHub yourself."),
   "pull-request-not-open": r("The pull request is merged or closed.", "Nothing to fix on it; reopen it on GitHub if it still matters."),
   "checks-not-failing": r("GitHub shows no failing check on the pull request now.", "Reload the card; if checks are still running, wait for them."),
   "github-unreadable": r("GitHub did not answer with the pull request's current commit.", "Check the GitHub sign-in with gh auth status, then press again."),
   "fix-already-started": r("A card fixing this pull request's current failure is already on the board.", "Open that card instead of starting another."),
+  // Redo on the latest code (fixup.ts, change record conflict-redo).
+  "not-conflicting": r("The pull request does not conflict with its base now.", "Reload the card; it can merge as it is."),
+  "redo-already-started": r("A card redoing this pull request is already on the board.", "Open that card instead of starting another."),
+  "change-unreadable": r("The pull request's change could not be read from this repository.", "Press again. If it keeps happening, check that the pull request's branch is still on GitHub."),
+  "nothing-to-redo": r("The newest code already holds this change.", "Close the pull request on GitHub."),
+  "change-too-large": r("The change is larger than a card's attachment may be.", "Resolve the conflict on GitHub or on your computer."),
   "review-rounds-used": r("This pull request has had three review fixes from Control Rod already.", "Take the remaining comments yourself on GitHub."),
   "no-review-comments": r("No new review comments from people who can write to the repository.", "Wait for a review, or write the change you want as a new card."),
   // Remove a finished card's folder (tidy.ts).

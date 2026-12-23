@@ -1,8 +1,10 @@
 # Control Rod
 
-**Your coding agents, at one table. Build fast. Audit slow.**
+**Your AI shouldn’t grade its own homework.**
 
-One agent builds. An agent from another company checks the work blind. You step in only where you choose, and every accepted change leaves proof behind.
+One agent builds. Another checks. You decide.
+
+Turn a GitHub issue or a one-line task into an independently reviewed draft pull request using the coding agents you already pay for. By default, a different provider’s agent reviews the change and test results without seeing the builder’s explanation. Every accepted change comes with a receipt you can verify offline.
 
 [![CI](https://github.com/FlyFission/Control-Rod/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/FlyFission/Control-Rod/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-0a8b99)](LICENSE)

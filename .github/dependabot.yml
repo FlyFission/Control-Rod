@@ -30,6 +30,11 @@ updates:
     groups:
       go-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      # 1.8.16 needs `go 1.26`; the toolchain is pinned to 1.24.7 in mise.toml, and go-licenses built with it
+      # cannot read the newer standard library, so the licenses job fails. Drop this when the toolchain moves.
+      - dependency-name: github.com/coder/websocket
+        versions: ["1.8.16"]
   - package-ecosystem: uv
     directory: /sdk/python
     schedule: { interval: weekly }

@@ -3,7 +3,7 @@
 **Change slug:** `readme-shots-keep-handmade`
 **Owner:** Ben Huffer
 **Date:** 2026-12-23
-**Status:** Approved by the owner, 2026-12-23, for head `e5910c66`; the changed workflow awaits a fresh yes (see ship.md).
+**Status:** Approved by the owner, 2026-12-23, at head `7f9352f3`.
 
 ## Mission / need
 

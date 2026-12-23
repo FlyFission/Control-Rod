@@ -1,6 +1,6 @@
 # Ship: The checker sees what the last check found
 
-Release decision: **waiting for the owner. It changes how work is checked, and edits `docs/adr/`.**
+Release decision: **owner signed off on `docs/adr/` and the checker seeing its last findings in PR #549; merge on green CI.**
 
 - Rollback: revert the merge. No migration.
 - Monitoring after merge: compare how often round 2 passes before and after.
@@ -8,7 +8,9 @@ Release decision: **waiting for the owner. It changes how work is checked, and e
 
 ## Signature
 
-None yet.
+| Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
+| --- | --- | --- | --- | --- | --- |
+| Merge PR #549, changing `daemon/internal/runner/`, `spec/` and `docs/adr/`, at head `58d87bb` (sole-maintainer sign-off) | Decision card: "Merge PR 549, changing daemon/internal/runner/, spec/ and docs/adr/, when green?" (option: "All three go to main, including the checker seeing its last findings. Your yes is recorded for daemon/internal/runner/, spec/ and docs/adr/.") | Chose "Yes, merge all three when green" | 2026-12-23 15:18 America/New_York (20:18 UTC) | Ben's project thread with the agent | Recorded by the agent; not the maintainer's signature or initials |
 
 ## Required links
 

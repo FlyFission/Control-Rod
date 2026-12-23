@@ -55,6 +55,31 @@ describe("Today, the shift brief", () => {
     expect(within(start).queryByText("Second")).toBeNull();
   });
 
+  it("offers the way back to the card last opened, unless it is finished or already where to start", async () => {
+    const cards = (status: string) => http.get("*/packages", () => HttpResponse.json([{ id: "WP-7", title: "Pump sizing", status, revision: 1 }]));
+    window.localStorage.setItem("cr.lastCard:", "WP-7");
+    serve();
+    server.use(cards("in-work"));
+    const open = await renderPage(<Today />);
+    const line = (await screen.findByText(/^Continue:/)) as HTMLElement;
+    expect(within(line).getByRole("link", { name: "Pump sizing" }).getAttribute("href")).toBe("/packages/WP-7");
+    open.unmount();
+
+    serve({ items: [item({ package_id: "WP-7", title: "Accept the pump" })] });
+    server.use(cards("in-work"));
+    const start = await renderPage(<Today />);
+    await screen.findByText("Start here");
+    expect(screen.queryByText(/^Continue:/)).toBeNull();
+    start.unmount();
+
+    serve({ states: ["working"] });
+    server.use(cards("accepted"));
+    await renderPage(<Today />);
+    await screen.findByRole("heading", { level: 1, name: /Nothing needs you/ });
+    expect(screen.queryByText(/^Continue:/)).toBeNull();
+    window.localStorage.clear();
+  });
+
   it("is calm and finished when nothing needs you, with the plant at rest", async () => {
     serve({ states: ["working"] });
     await renderPage(<Today />);

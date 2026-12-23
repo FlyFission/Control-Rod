@@ -71,6 +71,9 @@ describe("buildRunStory", () => {
     expect(done.usage).toEqual({ total: 412 + 61_300 + 1_140_000, cached: 1_140_000 });
     expect(closingUsageText(done.usage!)).toBe("Used 1.2M tokens in all, most of them cached.");
     expect(done.ended).toBe("The run ended.");
+    // Input counts the cached part already: it is not added a second time.
+    const whole = buildRunStory([ev(1, { kind: "usage", input_tokens: 1_000, output_tokens: 50, cached_tokens: 900, cumulative: true })]);
+    expect(whole.usage).toEqual({ total: 1_050, cached: 900 });
     const all = JSON.stringify(done.groups);
     expect(all).not.toMatch(/Used \d+ input/);
     expect(all).not.toMatch(/output tokens/);

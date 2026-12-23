@@ -1706,6 +1706,20 @@ func failKind(err error) string {
 	return ""
 }
 
+// runFailKind is failKind, except that a run the agent's service cut short is a service outage: the
+// CLI's own failed report (never a stderr line, never the model's text) named an outage on the
+// vendor's side. It is the one failure that waiting usually fixes (change record outage-retry).
+func runFailKind(err error, buf *logBuffer) string {
+	kind := failKind(err)
+	if kind != "exited" && !errors.Is(err, errTurnFailed) {
+		return kind
+	}
+	if why, ok := turnErrorFor(err, buf); ok && why.Outage {
+		return "service-outage"
+	}
+	return kind
+}
+
 // Handle runs one job and reports its completion. It never returns an error: every failure
 // becomes a failed completion. The completion is written to the outbox first and kept there
 // until the control plane confirms or refuses it.
@@ -2261,7 +2275,7 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		comp.Receipt, comp.Containment = &w, spawned.Containment
 	}
 	if err != nil {
-		comp.Status, comp.Error, comp.FailureKind = "failed", runErr, failKind(err)
+		comp.Status, comp.Error, comp.FailureKind = "failed", runErr, runFailKind(err, buf)
 		if errors.Is(err, errStopped) {
 			comp.Status = "stopped"
 		}

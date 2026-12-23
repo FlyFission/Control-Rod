@@ -45,7 +45,8 @@ func TestNormalizesClaudeStreamJSON(t *testing.T) {
 	if !*got[3].OK || *got[4].OK || got[4].Text != "Output redirection needs approval" {
 		t.Fatalf("tool_end %+v %+v", got[3], got[4])
 	}
-	if *got[2].InputTokens != 10 || *got[2].CachedTokens != 3 {
+	// All the input: what was fresh and what came from the cache.
+	if *got[2].InputTokens != 13 || *got[2].CachedTokens != 3 {
 		t.Fatalf("usage %+v", got[2])
 	}
 }
@@ -278,6 +279,28 @@ func TestUsageKeepsReportedZeroAndOmitsMissing(t *testing.T) {
 	s := string(b)
 	if !strings.Contains(s, `"input_tokens":12`) || !strings.Contains(s, `"output_tokens":0`) || strings.Contains(s, "cached_tokens") {
 		t.Fatalf("usage serialized as %s", s)
+	}
+}
+
+// Input is everything the model read, whichever way a vendor splits it, so agents' totals compare:
+// Claude reports the cache read and the cache write beside its fresh input, Codex counts them inside.
+func TestInputTokensAreAllTheInput(t *testing.T) {
+	for _, c := range []struct {
+		line          string
+		input, cached int
+	}{
+		{`{"type":"assistant","message":{"content":[],"usage":{"input_tokens":2,"output_tokens":5,"cache_read_input_tokens":1000,"cache_creation_input_tokens":300}}}`, 1302, 1000},
+		{`{"type":"result","subtype":"success","result":"ok","usage":{"input_tokens":4,"output_tokens":9,"cache_read_input_tokens":2000,"cache_creation_input_tokens":500}}`, 2504, 2000},
+		{`{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":9}}`, 100, 40},
+	} {
+		got := Normalize(c.line, t0)
+		if len(got) != 1 || got[0].InputTokens == nil || *got[0].InputTokens != c.input || *got[0].CachedTokens != c.cached {
+			t.Errorf("%s: %+v, want input %d, cached %d", c.line, got, c.input, c.cached)
+		}
+	}
+	// Input the vendor did not report stays unreported; the cache alone is not the input.
+	if got := Normalize(`{"type":"assistant","message":{"content":[],"usage":{"output_tokens":5,"cache_read_input_tokens":7}}}`, t0); len(got) != 1 || got[0].InputTokens != nil {
+		t.Errorf("missing input read as %+v", got)
 	}
 }
 

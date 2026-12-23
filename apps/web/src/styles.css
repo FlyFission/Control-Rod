@@ -2098,6 +2098,15 @@ select {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.rail-proj-needs {
+  flex-shrink: 0;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  margin-right: auto;
+  border-radius: 50%;
+  background: var(--needs);
+}
 .rail-proj-repo {
   flex-shrink: 0;
   max-width: 40%;

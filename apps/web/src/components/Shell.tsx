@@ -28,6 +28,8 @@ import { MORE_GROUPS, PLACES, type Place } from "../places/places.js";
 import { ActiveRuns } from "./ActiveRuns.js";
 import { ControlRoomToggle } from "./ControlRoomToggle.js";
 import { RailProjects } from "./RailProjects.js";
+import { clearDrafts } from "../lib/drafts.js";
+import { needsByProject } from "../lib/projects.js";
 import { closeAllPopovers, usePopover } from "../lib/popover.js";
 import { ScramSwitch } from "./ScramSwitch.js";
 import { CommandPalette } from "./CommandPalette.js";
@@ -384,6 +386,11 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
     }
   }, [projectUser, serverProjects.data]);
   const needs = inbox.data?.items.length ?? 0;
+  // Which projects those items sit in, for the rail's marks. The list of cards is read only when
+  // something waits; both reads are the ones the Board and Inbox already share.
+  const waitingCards = inbox.data?.items.flatMap((i) => (i.package_id ? [i.package_id] : [])) ?? [];
+  const cardList = useQuery({ queryKey: ["packages"], queryFn: () => api.packages(), enabled: waitingCards.length > 0 });
+  const needsYou = needsByProject(waitingCards, cardList.data);
   // The same read the first-run redirect makes (lib/firstRun.ts): until setup is confirmed, Setup sits
   // with the daily places.
   const setupRead = useQuery({ queryKey: ["setup"], queryFn: api.setup });
@@ -718,6 +725,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
         void qc.invalidateQueries({ queryKey: ["session"] });
         return;
       }
+      clearDrafts();
       await adoptSession(qc, s);
     } catch {
       void qc.invalidateQueries({ queryKey: ["session"] });
@@ -748,7 +756,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           {!onBoard && <kbd>C</kbd>}
         </button>
 
-        <RailProjects projects={modeProjects} active={activeProject} allLabel={modeCopy.label} onNew={() => setNewProjectOpen(true)} />
+        <RailProjects projects={modeProjects} active={activeProject} allLabel={modeCopy.label} needsYou={needsYou} onNew={() => setNewProjectOpen(true)} />
 
         <nav aria-label="Places" className="places nav-scroll">
           <div className="places-group">

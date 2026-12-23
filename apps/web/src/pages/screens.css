@@ -527,6 +527,9 @@ main.signin .signin-card h1 {
   gap: 0.5rem 0.75rem;
   margin: 0.5rem 0 1rem;
 }
+.today-last {
+  margin: -0.5rem 0 1rem;
+}
 .today-start-label {
   text-transform: uppercase;
   letter-spacing: 0.06em;

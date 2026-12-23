@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, explain } from "../../api/client.js";
 import type { Run } from "../../api/types.js";
+import { useDraft } from "../../lib/drafts.js";
 
 /** The longest note the server takes (work.ts FOLLOW_UP_MAX). */
 const MAX = 4000;
@@ -14,7 +15,8 @@ const MAX = 4000;
 export function TellAgent({ packageId, run }: { packageId: string; run: Run }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
+  // Kept by card, not by run, so a note typed as one run ends is there for the next.
+  const [text, setText] = useDraft(`tell:${packageId}`);
   const send = useMutation({
     mutationFn: () => api.followUp(packageId, run.id, text.trim()),
     onSuccess: () => {
@@ -37,7 +39,7 @@ export function TellAgent({ packageId, run }: { packageId: string; run: Run }) {
     return (
       <p className="small">
         <button type="button" className="bd-link small" onClick={() => setOpen(true)}>
-          Tell the agent something
+          {text.trim() ? "Finish your note to the agent" : "Tell the agent something"}
         </button>
       </p>
     );

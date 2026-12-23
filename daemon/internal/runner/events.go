@@ -31,7 +31,9 @@ type Event struct {
 	// Text is message or error text, clipped to MaxEventText bytes.
 	Text string `json:"text,omitempty"`
 	// Token counts as the runtime reported them: nil when it reported none, so a reported zero is
-	// sent as zero and never mistaken for a missing count.
+	// sent as zero and never mistaken for a missing count. InputTokens is all the input the model
+	// read, and CachedTokens is the part of it read from the vendor's cache, so runs of different
+	// agents add up the same way (see wholeInput).
 	InputTokens  *int `json:"input_tokens,omitempty"`
 	OutputTokens *int `json:"output_tokens,omitempty"`
 	CachedTokens *int `json:"cached_tokens,omitempty"`
@@ -153,7 +155,7 @@ func Normalize(line string, now time.Time) []Event {
 			}
 		}
 		if usage, ok := msg["usage"].(map[string]any); ok {
-			out = append(out, Event{Kind: EvUsage, At: at, InputTokens: num(usage, "input_tokens"), OutputTokens: num(usage, "output_tokens"),
+			out = append(out, Event{Kind: EvUsage, At: at, InputTokens: claudeInput(usage), OutputTokens: num(usage, "output_tokens"),
 				CachedTokens: num(usage, "cache_read_input_tokens")})
 		}
 	case "user":
@@ -179,7 +181,7 @@ func Normalize(line string, now time.Time) []Event {
 		// The result's usage is the whole run's, not this step's (Claude's cost tracking documents it
 		// as cumulative), so it is marked to replace the steps' counts, never to add to them.
 		if usage, ok := ev["usage"].(map[string]any); ok {
-			out = append(out, Event{Kind: EvUsage, At: at, InputTokens: num(usage, "input_tokens"), OutputTokens: num(usage, "output_tokens"),
+			out = append(out, Event{Kind: EvUsage, At: at, InputTokens: claudeInput(usage), OutputTokens: num(usage, "output_tokens"),
 				CachedTokens: num(usage, "cache_read_input_tokens"), Cumulative: true})
 		}
 	// Codex --json.
@@ -312,4 +314,34 @@ func (a *Admission) Admit(events []Event, now time.Time) []Event {
 		a.tokens -= cost
 	}
 	return out
+}
+
+// wholeInput is a runtime's fresh input plus the cached input it reports beside it (read from the
+// cache, written to it). Codex counts cached input inside its input already and needs none of this;
+// Claude Code, OpenCode and OMP report the parts apart. nil when the fresh input was not reported.
+func wholeInput(fresh *int, cached ...*int) *int {
+	if fresh == nil {
+		return nil
+	}
+	n := *fresh
+	for _, c := range cached {
+		if c != nil && *c > 0 {
+			n += *c
+		}
+	}
+	return &n
+}
+
+// claudeInput is all the input of a Claude Code usage block: its input_tokens leaves out both what
+// was read from the cache and what was written to it.
+func claudeInput(usage map[string]any) *int {
+	n := func(k string) *int {
+		v, ok := usage[k].(float64)
+		if !ok {
+			return nil
+		}
+		i := int(v)
+		return &i
+	}
+	return wholeInput(n("input_tokens"), n("cache_read_input_tokens"), n("cache_creation_input_tokens"))
 }

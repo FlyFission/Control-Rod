@@ -512,6 +512,77 @@ describe("signing policy on a project", () => {
     expect(runs.filter((r: Json) => r.status === "queued")).toHaveLength(0);
   });
 
+  describe("a service outage (change record outage-retry)", () => {
+    const outage = { status: "failed", error: "the agent reported: API Error 529 overloaded", failure_kind: "service-outage", outputs: [], containment: "process-group" };
+    const ofRole = async (id: string, role: string) => (await view(id)).runs.filter((r: Json) => r.role === role);
+    /** The wait is over: the clock cannot be moved, so the recorded time is. */
+    const waitOver = (runId: string) =>
+      h.admin.query("update runs set body = jsonb_set(body, '{retry_after}', to_jsonb($2::text)) where id = $1", [runId, new Date(Date.now() - 1000).toISOString()]);
+
+    it("runs an author again after each of three growing waits, then stops for the person", async () => {
+      const id = await drafted("OUTAGE");
+      let job = await claimFor("author", ["fake"], id);
+      for (const minutes of [1, 5, 15]) {
+        const before = Date.now();
+        const done = await asDaemon(`/runner/runs/${job.run.id}/complete`, outage);
+        expect(done.statusCode, done.body).toBe(200);
+        const runs = await ofRole(id, "author");
+        const old = runs.find((r: Json) => r.id === job.run.id);
+        const next = runs.find((r: Json) => r.id === old.requeued_as);
+        expect(old.failure_kind).toBe("service-outage");
+        expect(JSON.stringify(old.reconciliation)).toContain(`after a wait of ${minutes} min`);
+        expect(next).toMatchObject({ status: "queued", waiting_cause: "service-outage" });
+        const wait = Date.parse(next.retry_after) - before;
+        expect(wait).toBeGreaterThanOrEqual(minutes * 60_000);
+        expect(wait).toBeLessThan(minutes * 60_000 + 30_000);
+        // Not handed out before its time, and nobody is asked to do anything.
+        expect(await claimFor("author", ["fake"], id)).toBeNull();
+        const inbox = (await asOwner("GET", "/inbox")).json();
+        expect(inbox.items.filter((i: Json) => i.package_id === id)).toEqual([]);
+        expect(inbox.waiting_on_others).toContainEqual(expect.objectContaining({ waiting_on: "the agent's service to recover", detail: next.waiting_reason }));
+        await waitOver(next.id);
+        job = await claimFor("author", ["fake"], id);
+        expect(job.run.id).toBe(next.id);
+        // An older daemon refuses fields it does not know, so the Job carries none of the wait.
+        expect(job.run.retry_after).toBeUndefined();
+        expect(job.run.waiting_cause).toBeUndefined();
+        const running = (await ofRole(id, "author")).find((r: Json) => r.id === next.id);
+        expect(running.waiting_cause).toBeUndefined();
+        expect(running.retry_after).toBeUndefined();
+      }
+      await asDaemon(`/runner/runs/${job.run.id}/complete`, outage);
+      const runs = await ofRole(id, "author");
+      expect(runs.find((r: Json) => r.id === job.run.id).requeued_as).toBeUndefined();
+      expect(runs.filter((r: Json) => r.status === "queued")).toHaveLength(0);
+    });
+
+    it("gives a check the same waits", async () => {
+      const id = await drafted("OUTCHECK");
+      const author = await claimFor("author", ["fake"], id);
+      await asDaemon(`/runner/runs/${author.run.id}/complete`, { status: "succeeded", outputs: [{ name: "report.md", content_base64: b64("done") }] });
+      const first = await claimFor("pre-check", ["codex"], id);
+      await asDaemon(`/runner/runs/${first.run.id}/complete`, outage);
+      const next = (await ofRole(id, "pre-check")).find((r: Json) => r.status === "queued");
+      expect(next).toMatchObject({ waiting_cause: "service-outage" });
+      expect(next.retry_after).toBeDefined();
+      expect(await claimFor("pre-check", ["codex"], id)).toBeNull();
+      await waitOver(next.id);
+      const second = await claimFor("pre-check", ["codex"], id);
+      expect(second.run.id).toBe(next.id);
+      await asDaemon(`/runner/runs/${second.run.id}/complete`, outage);
+      expect((await ofRole(id, "pre-check")).filter((r: Json) => r.status === "queued")).toHaveLength(1);
+    });
+
+    it("does not run an author again without proof its processes are gone", async () => {
+      const id = await drafted("OUTNOPROOF");
+      const run = await claimFor("author", ["fake"], id);
+      await asDaemon(`/runner/runs/${run.run.id}/complete`, { ...outage, containment: undefined });
+      const runs = await ofRole(id, "author");
+      expect(runs.find((r: Json) => r.id === run.run.id).requeued_as).toBeUndefined();
+      expect(runs.filter((r: Json) => r.status === "queued")).toHaveLength(0);
+    });
+  });
+
   it("does not run an author run again for a timeout, the breaker, an unplaced error, or without proof its processes are gone", async () => {
     for (const [name, extra] of [
       // A completion without containment carries no proof (the harness otherwise assumes a cgroup).

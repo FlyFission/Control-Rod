@@ -1,3 +1,4 @@
+import { useRememberCard } from "../../lib/lastCard.js";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -27,6 +28,7 @@ const ROLE_WORDS: Record<string, string> = { intake: "Intake", author: "Author",
  * Presentation scales with rigor and grade; floors do not, and the pre-check is shown in every tier.
  */
 export function CasePage({ id }: { id: string }) {
+  useRememberCard(id);
   const q = useQuery({ queryKey: ["package", id], queryFn: () => api.packageView(id) });
   const actions = useQuery({ queryKey: ["actions", id], queryFn: () => api.packageActions(id) });
   const [everything, setEverything] = useState(false);

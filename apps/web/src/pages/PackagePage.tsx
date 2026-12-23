@@ -1,3 +1,4 @@
+import { useRememberCard } from "../lib/lastCard.js";
 import { useEffect, useState } from "react";
 import { PullRequestLine } from "../components/PullRequestLine.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,6 +26,7 @@ import { FindingDetail, ScopeDriftNote } from "../components/FindingDetail";
 const RUNGS: WorkPackage["status"][] = ["draft", "released", "in-work", "in-verification", "accepted"];
 
 export function PackagePage({ id }: { id: string }) {
+  useRememberCard(id);
   const projects = useProjects();
   const q = useQuery({ queryKey: ["package", id], queryFn: () => api.packageView(id) });
 

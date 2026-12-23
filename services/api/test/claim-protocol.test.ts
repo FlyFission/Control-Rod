@@ -39,7 +39,10 @@ const PINNED: Record<number, string> = {
   // Repinned when FailureKind gained env-baseline and TestRun the optional baseline record (change
   // record baseline-first-gate). Version 1 stays for the same reason: both are written onto a run at
   // its end, and a Job carries only a queued run, so no daemon is handed a Job with either.
-  1: "73745b175dfd7527630587b40ba50df2193fc9792ab6cec7f37aa936ae69002e",
+  // Repinned when FailureKind and waiting_cause gained service-outage and Run the optional
+  // retry_after (change record outage-retry). Version 1 stays: the kind is written at a run's end,
+  // and the claim removes the hold and its time before the Job is built.
+  1: "d7f9c5d8479bbe2606d95e5b76b52436e4a55296e0d1075e2e0840ed22123931",
 };
 
 describe("claim protocol", () => {

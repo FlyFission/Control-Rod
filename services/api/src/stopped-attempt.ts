@@ -30,6 +30,7 @@ export function stoppedWhy(status: string, kind: unknown): string {
     case "shutdown": return "Control Rod restarted";
     case "exited": return "the agent quit with an error";
     case "breaker": return "it was stopped for repeating itself";
+    case "service-outage": return "the agent's service had a problem";
     case "unfinished-turn": return "the agent ended before it finished";
     default: return "it ended without finishing";
   }

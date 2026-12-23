@@ -81,7 +81,8 @@
         "input_tokens": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647
+            "maximum": 2147483647,
+            "description": "All the input the model read, cached input included."
         },
         "output_tokens": {
             "type": "integer",
@@ -91,7 +92,8 @@
         "cached_tokens": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647
+            "maximum": 2147483647,
+            "description": "The part of input_tokens read from the vendor's cache."
         },
         "cumulative": {
             "type": "boolean",

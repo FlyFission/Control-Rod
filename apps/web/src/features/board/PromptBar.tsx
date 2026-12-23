@@ -9,6 +9,7 @@ import { useOpenNewWork } from "../../lib/newWork.js";
 import { useActiveProject } from "../../lib/projects.js";
 import { CLI_ECOSYSTEMS } from "../../lib/runtimes.js";
 import { pairNowNote, useAgentNow } from "../../lib/agentNow.js";
+import { useDraft } from "../../lib/drafts.js";
 import { useActionLock } from "../../lib/scramLock.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { OPEN_MODAL, singleKeysOn } from "../../lib/singleKeys.js";
@@ -88,8 +89,12 @@ export function PromptBar({ mode = "software", onEditSent }: { mode?: Engineerin
   // Set the moment a send starts, so a second Enter in the same tick finds it taken.
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [text, setText] = useState("");
-  const [many, setMany] = useState<string[] | null>(null);
+  // Kept until sent, so an interrupted thought is still here after a reload. A pasted list is kept as
+  // a list: the mark beside it says each line is its own card.
+  const [text, setText] = useDraft("prompt");
+  const [listMark, setListMark] = useDraft("prompt-list");
+  const many = listMark && text.includes("\n") ? text.split("\n") : null;
+  const setMany = (lines: string[] | null) => setListMark(lines ? "1" : "");
   const activeProject = useActiveProject();
   const pickKey = promptRepoKey(activeProject?.id);
   // Picks made in this view, by remembered-pick key, so switching projects switches the pick too.

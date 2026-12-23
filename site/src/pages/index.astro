@@ -54,8 +54,8 @@ const osLinks = {
     <div class="wrap launch">
       <div class="hero-copy">
         <p class="eyebrow">Free · Open source · Pre-alpha</p>
-        <h1>One builds.<br />Another checks.<br /><span>You decide.</span></h1>
-        <p class="lede">Give your coding agents a task. Control Rod turns it into a draft pull request with a second opinion from another agent. Use the subscriptions you already have.</p>
+        <h1>Your AI shouldn’t grade its own <span>homework.</span></h1>
+        <p class="lede"><b>One builds. Another checks. You decide.</b><br />Turn a task into an independently reviewed draft pull request with the coding agents you already pay for.</p>
         <div class="actions">
           <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
           <a class="link" href="#workflow">See how it works ↓</a>
@@ -130,7 +130,7 @@ const osLinks = {
     <section class="area" aria-labelledby="seats-title">
       <div class="wrap">
         <p class="tag">Supported agents</p>
-        <h2 id="seats-title">Build your own team.</h2>
+        <h2 id="seats-title">Your agents. Your subscriptions. Your rules.</h2>
         <p class="plain">Let Claude Code build and Grok review, or have Codex build and Antigravity check. By default, the reviewer comes from a different company.</p>
         <div class="desk">
           {seats.map((s) => (
@@ -193,7 +193,7 @@ const osLinks = {
   padding-block: clamp(4rem, 8vw, 8rem);
 }
 .launch .hero-copy { padding: 0; }
-.launch h1 { font-size: clamp(2.4rem, 5.1vw, 4.3rem); }
+.launch h1 { font-size: clamp(2.4rem, 5.1vw, 4.3rem); text-wrap: balance; }
 .launch h1 span { color: var(--text-2); }
 .review {
   background: #0a101af7;

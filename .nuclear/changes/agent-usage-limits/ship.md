@@ -3,7 +3,8 @@
 Release decision: **waiting for the owner. It changes `daemon/internal/runner/` and `spec/`.**
 
 - Rollback: revert the merge. No migration.
-- After merge: the first real limit from either agent shows whether its wording is recognised.
+- Monitoring after merge: the first real limit from either agent shows whether its wording is recognised.
+- Limits: no real agent has exercised this yet.
 
 ## Signature
 

@@ -3,7 +3,8 @@
 Release decision: **waiting for the owner. It adds to what the checker is told.**
 
 - Rollback: revert the merge. No migration.
-- After merge: watch for notes on changes that did nothing wrong.
+- Monitoring after merge: watch for notes on changes that did nothing wrong.
+- Limits: no real agent has exercised this yet.
 
 ## Signature
 

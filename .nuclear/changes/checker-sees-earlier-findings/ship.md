@@ -3,7 +3,8 @@
 Release decision: **waiting for the owner. It changes how work is checked, and edits `docs/adr/`.**
 
 - Rollback: revert the merge. No migration.
-- After merge: compare how often round 2 passes before and after.
+- Monitoring after merge: compare how often round 2 passes before and after.
+- Limits: no real agent has exercised this yet.
 
 ## Signature
 

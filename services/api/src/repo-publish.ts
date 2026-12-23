@@ -98,6 +98,8 @@ interface PublishInput {
   acceptedAt: string;
   /** Git trailers naming the card, its agents and its acceptance (commitTrailers). */
   trailers?: string;
+  /** The same trailers in the words an earlier version used, so a retry finds a commit made with them. */
+  trailersBefore?: string;
   /** Asked right before anything leaves: may this work still go out (its lane)? */
   stillAllowed: () => Promise<boolean>;
   /** Epoch ms after which nothing new is sent: the attempt's claim (the lane barrier) may have run out. */
@@ -207,9 +209,10 @@ export async function publishCheckout(input: PublishInput, testing: { pushUrl?: 
     // The branch is this package revision's own: absent, or already exactly this commit (a retry).
     const remote = await git([...pinned, ...cred, "ls-remote", target, `refs/heads/${branch}`], pushOpts);
     const there = remote.split(/\s+/)[0] ?? "";
-    // A retry of an attempt made before commits carried trailers finds that attempt's commit: the same
-    // tree, parent, message and time without them. It is this card's own work, so it is used as is.
-    if (there && there !== head && input.trailers && there === (await build())) head = there;
+    // A retry of an attempt made before commits carried trailers, or carried today's words in them,
+    // finds that attempt's commit: the same tree, parent, message and time. It is this card's own
+    // work, so it is used as is.
+    if (there && there !== head && input.trailers && (there === (await build(input.trailersBefore)) || there === (await build()))) head = there;
     if (input.update) return await pushToPullRequest(input.update.prUrl, { there, head, branch, boundHead: input.boundHead, target, pinned, cred, pushOpts, ghOpts, gate: () => gateFor(input, late) });
     if (there && there !== head) return { opened: false, reason: "failed", detail: `The branch ${branch} already exists on GitHub with other work; nothing was pushed.` };
     // Before anything is sent: the lane first, then the deadline, so a slow lane read cannot outlast the claim.

@@ -1,6 +1,6 @@
 import { MAX_RUN_EVENTS } from "./run-limits.js";
 import type { Json, PackageRow, WorkConfig } from "./work-types.js";
-import { draftEtag, fixScope, modelMismatch, outsideScope, agentName, commitTrailers, prBody, publishBranchOf } from "./work-contracts.js";
+import { draftEtag, fixScope, modelMismatch, outsideScope, commitTrailers, prBody, publishBranchOf, ranAs, splitFindings, writerSentence } from "./work-contracts.js";
 import { authorOutputIntegrity } from "./preparation/artifacts.js";
 import type { VerificationRecord } from "./preparation/types.js";
 import { prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, currentCriterionResults, criterionResultFlags, criterionResultSchemaInputs } from "./preparation/results.js";
@@ -18,12 +18,12 @@ import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
 import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
 import { noteSameCause } from "./same-cause.js";
-import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, type OpenQuestion, QUESTION_FILE, QUESTION_GUIDE, answerSection, followUpSection, answeredFor, hasPolicyAnswer, openQuestions, policyAnswerOf, questionIn, readAnswer, recordQuestion } from "./questions.js";
+import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, SUMMARY_FILE, SUMMARY_GUIDE, type OpenQuestion, QUESTION_FILE, QUESTION_GUIDE, answerSection, followUpSection, answeredFor, hasPolicyAnswer, openQuestions, policyAnswerOf, questionIn, readAnswer, recordQuestion } from "./questions.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
 import { bindingSentence } from "./binding.js";
-import { FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, briefPath, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
+import { type EarlierRound, FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, briefPath, earlierFindingsSection, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
 import { detectRepoCommands, repoCommandsSection } from "./repo-commands.js";
 import { type NuclearPack, loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
 import { ADDON_PACKS, type AddonPack, type AddonPackId, type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, loadAddonPack, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
@@ -81,7 +81,7 @@ import {
   preCheckClaimGate,
   recordCheckerAttempt,
 } from "./checker-attempts.js";
-import { type TestRun, inconclusiveDetail, testsFinding, testsOf, testsSentence } from "./work/tests-summary.js";
+import { type TestRun, inconclusiveDetail, testsFinding, testsLine, testsOf, testsSentence } from "./work/tests-summary.js";
 import {
   type ProjectRuntimePrefs,
   concreteModel,
@@ -551,7 +551,7 @@ async function succeededAuthorRun(q: Db | Tx, id: string, rev: number, round: nu
 async function scopeDrift(q: Db | Tx, id: string, rev: number, round: number, authorRunId?: string) {
   if (round < 2) return null;
   const prevVer = await latestVerification(q, id, rev, round - 1);
-  const scope = fixScope(prevVer?.body.findings);
+  const scope = fixScope(splitFindings(prevVer?.body.findings ?? []).must);
   if (!scope.length) return null;
   const prev = await succeededAuthorRun(q, id, rev, round - 1);
   const cur = authorRunId ? { id: authorRunId } : await succeededAuthorRun(q, id, rev, round);
@@ -1622,6 +1622,16 @@ async function checkoutFolder(c: Tx, run: Json, captureId: string | null | undef
   return r.rows[0]?.path ?? "";
 }
 
+/** What a round was sent back for: its check's findings, or its failed test run, which no check followed. */
+async function sentBackFor(c: Tx, id: string, rev: number, round: number): Promise<Json[]> {
+  const ver = await latestVerification(c, id, rev, round);
+  if (ver) return ver.body.findings ?? [];
+  const tests = testsOf((await c.query<{ body: Json }>(
+    "select body from runs where package_id = $1 and package_revision = $2 and role = 'author' and round = $3 and status = 'succeeded' order by created_at desc, id desc limit 1",
+    [id, rev, round])).rows[0]?.body);
+  return tests?.outcome === "failed" ? [testsFinding(tests)] : [];
+}
+
 async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, hosts: string[]) {
   const inputs: Input[] = fakeScript(run, runtime);
   const header = briefHeader(run);
@@ -1704,15 +1714,15 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
     }
   } else {
     if (run.round > 1) {
-      const prevVer = await latestVerification(c, pkg.id, pkg.revision, run.round - 1);
-      // A round whose tests failed had no check: its finding is the tests' own.
-      const prevTests = prevVer ? null : testsOf((await c.query<{ body: Json }>(
-        "select body from runs where package_id = $1 and package_revision = $2 and role = 'author' and round = $3 and status = 'succeeded' order by created_at desc, id desc limit 1",
-        [pkg.id, pkg.revision, run.round - 1])).rows[0]?.body);
-      findings = prevVer?.body.findings ?? (prevTests?.outcome === "failed" ? [testsFinding(prevTests)] : []);
+      findings = await sentBackFor(c, pkg.id, pkg.revision, run.round - 1);
       inputs.push(file("findings.json", Buffer.from(JSON.stringify(findings, null, 2))));
-      extra.push(findingsSection(findings ?? []));
-      const scope = fixScope(findings);
+      const { must, optional } = splitFindings(findings);
+      extra.push(findingsSection(must, optional));
+      const earlier: EarlierRound[] = [];
+      for (let round = run.round - 2; round >= 1; round--) earlier.push({ round, findings: await sentBackFor(c, pkg.id, pkg.revision, round) });
+      const history = earlierFindingsSection(earlier);
+      if (history) extra.push(history);
+      const scope = fixScope(must);
       if (scope.length)
         extra.push(
           `## Scope of this fix\n\nChange only these files:\n\n${scope.map(scopePathItem).join("\n")}\n\nKeep every other file as it is in previous/. If the fix truly needs another file, change it and say why. Control Rod reports any file changed outside this list to the checker and on the card.\n`,
@@ -1776,6 +1786,7 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
       const section = followUpSection(notes.rows.map((r) => r.text).filter(Boolean));
       if (section) extra.push(section);
       extra.push(QUESTION_GUIDE, CHOICES_GUIDE);
+      if (run.checkout?.path) extra.push(SUMMARY_GUIDE);
     }
   }
   const commands = repoCommandsSection(detectRepoCommands(await checkoutFolder(c, run, pkg.capture_id)), run.role);
@@ -5156,14 +5167,19 @@ async function publishClaimed(
   }
   // A card brought in from a GitHub issue closes it when its pull request merges (issues.ts).
   const issue = fix ? null : await issueOf(db, row.capture_id, String(checkout.repo ?? ""));
+  // A checked output like any other, so its bytes must be the ones that were accepted.
+  const said = (await db.query<{ bytes: Buffer; sha256: string }>("select bytes, sha256 from outputs where run_id = $1 and name = $2", [s.author.id, SUMMARY_FILE])).rows[0];
+  if (said) await verifyRecordedOutput(db, { packageId: id, revision, runId: s.author.id, path: SUMMARY_FILE }, said);
   // The description is the card's summary before merge: what changed, why, who checked it (issue 395).
-  const summary = maskSecrets(`${prBody(pkg.body, s.verification ?? undefined, { idea: await ideaOf(db, row.capture_id), files: patch ? patchStats(patch.toString("utf8")) : [], author: agentName(s.author.body?.runtime) })}${issue ? `\n\nCloses #${issue}` : ""}`);
-  const trailers = maskSecrets(commitTrailers({ pkg: pkg.body, author: s.author.body, ver: s.verification ?? undefined, decision: accepted, subjectDigest: decided }));
+  const summary = maskSecrets(`${prBody(pkg.body, s.verification ?? undefined, { idea: await ideaOf(db, row.capture_id), files: patch ? patchStats(patch.toString("utf8")) : [], author: ranAs(s.author.body), said: writerSentence(maskSecrets(said?.bytes.toString("utf8") ?? "")), tests: testsLine(testsOf(s.author.body)) })}${issue ? `\n\nCloses #${issue}` : ""}`);
+  const onRecord = { pkg: pkg.body, author: s.author.body, ver: s.verification ?? undefined, decision: accepted, subjectDigest: decided };
+  const trailers = maskSecrets(commitTrailers(onRecord));
+  const trailersBefore = maskSecrets(commitTrailers(onRecord, true));
   const published = (testing.publish ?? publishCheckout)({
     repo: String(checkout.repo ?? ""), root: String(checkout.root ?? ""), path: String(checkout.path ?? ""),
     boundHead: String(checkout.head ?? ""), finalHead, patch, publishBranch: fix ? fix.branch : publishBranchOf(id, revision),
     ...(fix ? { update: { prUrl: fix.prUrl } } : {}),
-    title: String(pkg.body.title ?? id), body: summary, acceptedAt: String(accepted.decided_at), trailers,
+    title: String(pkg.body.title ?? id), body: summary, acceptedAt: String(accepted.decided_at), trailers, trailersBefore,
     stillAllowed: async () => (await routine()).ok, deadline: sendBy,
   });
   // A repository with no GitHub origin gets the work in its own branch instead (repo-land.ts). The
@@ -5172,7 +5188,7 @@ async function publishClaimed(
     if (r.opened || r.reason !== "not-github" || legacy || fix) return r;
     const landed = await (testing.land ?? landCheckout)({
       root: String(checkout.root ?? ""), path: String(checkout.path ?? ""), commonDir: String(checkout.common_dir ?? ""), boundHead: String(checkout.head ?? ""), finalHead, patch,
-      title: String(pkg.body.title ?? id), acceptedAt: String(accepted.decided_at), trailers, keepBranch: publishBranchOf(id, revision),
+      title: String(pkg.body.title ?? id), acceptedAt: String(accepted.decided_at), trailers, trailersBefore, keepBranch: publishBranchOf(id, revision),
     });
     return landed.landed || landed.reason !== "not-local" ? landOutcome(landed) : r;
   });

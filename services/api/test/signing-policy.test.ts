@@ -224,6 +224,7 @@ describe("signing policy on a project", () => {
       expect((await view(id)).package.status).toBe("released");
       const author = await claimFor("author", ["fake"], id);
       const frozen = author.run.checkout;
+      expect(Buffer.from(author.inputs.find((x: Json) => x.name === "BRIEF.md").content_base64, "base64").toString()).toContain("Write SUMMARY.txt in your outputs");
       const done = await asDaemon(`/runner/runs/${author.run.id}/complete`, {
         status: "succeeded",
         trace: {
@@ -231,7 +232,7 @@ describe("signing policy on a project", () => {
           tool: { name: "fake", version: "test" }, inputs: [], outputs: [], started_at: new Date().toISOString(), finished_at: new Date().toISOString(),
           checkout: frozen, checkout_final: { branch: "topic", head: frozen.head },
         },
-        outputs: [{ name: "report.md", content_base64: b64("done") }],
+        outputs: [{ name: "report.md", content_base64: b64("done") }, { name: "SUMMARY.txt", content_base64: b64("Search finds old cards. Closes #5") }],
       });
       expect(done.statusCode, done.body).toBe(200);
       expect(done.json().status, done.body).toBe("succeeded");
@@ -330,7 +331,8 @@ describe("signing policy on a project", () => {
         return { opened: true, url: "https://github.com/example/demo/pull/9", branch: a.publishBranch, head: "abc", reused: false };
       },
     });
-    expect(sent).toMatch(/^## What changed\n/);
+    expect(sent).toMatch(/^## What changed\n\nIn the writer's words: Search finds old cards\. Closes 5\n/);
+    expect(sent).toContain("Tests: none on record.");
     expect(sent).toContain("## Why");
     expect(sent).toContain("## Checked by\n\nBlind check: **pass**");
     expect((await view(id)).pull_request).toMatchObject({ state: "opened", url: "https://github.com/example/demo/pull/9", summary: sent });

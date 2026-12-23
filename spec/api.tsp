@@ -796,6 +796,17 @@ namespace Packages {
   } | Refused;
 
   /**
+   * Starts a card that makes a conflicting pull request's change again on the newest base. One per
+   * head; once accepted it opens a pull request of its own, and the old one is left as it is.
+   */
+  @route("/{id}/redo")
+  @post
+  op redo(@path id: string): {
+    @statusCode _: 201;
+    @body result: { card_id: string };
+  } | Refused;
+
+  /**
    * Takes accepted work that landed on the person's own branch back out, with a new commit on top
    * (never by rewriting history). Refused when the branch is not checked out, no longer holds the
    * work, or changed in the same places since.

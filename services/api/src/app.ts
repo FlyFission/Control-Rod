@@ -76,7 +76,7 @@ import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { firstPromptProject, listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
 import { cloneGithubRepo, githubRepoChoices } from "./github-clone.js";
 import { putOnGithub, whereWorkLands } from "./put-on-github.js";
-import { startCheckFix, startReviewFix } from "./fixup.js";
+import { startCheckFix, startRedo, startReviewFix } from "./fixup.js";
 import { removeCardWorktree } from "./tidy.js";
 import { importIssue, listIssues } from "./issues.js";
 import { pullRequestWatcher } from "./pr-watch.js";
@@ -1076,8 +1076,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return reply.code(201).send(await followUpRun(db, cfg, user, req.params.id, req.params.runId, req.body?.text));
   });
 
-  /** One press on an accepted card with failing checks or review comments: a follow-up card fixes them on that branch (fixup.ts). */
-  for (const [path, start] of [["fix-checks", startCheckFix], ["fix-review", startReviewFix]] as const) {
+  /** One press on an accepted card with failing checks or review comments: a follow-up card fixes them on that branch; on a conflicting one, a card redoes it on the latest code (fixup.ts). */
+  for (const [path, start] of [["fix-checks", startCheckFix], ["fix-review", startReviewFix], ["redo", startRedo]] as const) {
     app.post<{ Params: { id: string } }>(`/packages/:id/${path}`, async (req, reply) => {
       const user = await packageUser(req, req.params.id);
       const done = await start({

@@ -364,6 +364,8 @@ export const api = {
   undoLanding: (id: string) => call<{ undone: boolean; commit: string }>("POST", `/packages/${enc(id)}/undo-landing`),
   removeFolder: (id: string) => call<{ removed: string; saved?: string }>("POST", `/packages/${enc(id)}/remove-folder`),
   fixReview: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/fix-review`),
+  /** Starts a card that makes a conflicting pull request's change again on the latest code. */
+  redo: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/redo`),
   requeueRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/requeue`),
   /** Answers the question an author run stopped on; the next author run starts with the answer. */
   answerQuestion: (id: string, runId: string, answer: { choice?: number; text?: string }) =>

@@ -321,6 +321,19 @@ describe("signing policy on a project", () => {
     await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM_ACTOR, { revision: 0, reason: "failed", detail: "x", claim: "old3" }));
   });
 
+  it("sends a redo card's work to a pull request of its own, naming the one it replaces (change record conflict-redo)", async () => {
+    const id = (await asOwner("GET", "/packages")).json().find((p: { id: string }) => p.id.endsWith("-PROUT")).id;
+    const capture = (await h.db.query<{ capture_id: string }>("select capture_id from packages where id = $1", [id])).rows[0]!.capture_id;
+    await command(h.db, "capture.from-issue", (c) => appendEvent(c, "capture.from-issue", "first-capture", SYSTEM_ACTOR, { repo: "demo", number: 12 }));
+    await command(h.db, "package.redo", (c) => appendEvent(c, "package.redo-started", "WP-OLD", SYSTEM_ACTOR, { revision: 0, capture, pr_url: "https://github.com/example/demo/pull/3", head: "a".repeat(40), base: "main", from_capture: "first-capture" }));
+    let sent: Json = {};
+    await publishAccepted(h.db, id, 0, false, { publish: async (a) => { sent = a; return { opened: false, reason: "failed", detail: "x" }; } });
+    expect(sent.update).toBeUndefined();
+    expect(sent.publishBranch).toMatch(/^controlrod\/.+-r0$/);
+    expect(sent.body).toContain("Replaces https://github.com/example/demo/pull/3, which conflicted with newer work.");
+    expect(sent.body).toContain("Closes #12");
+  });
+
   it("opens the pull request with the card's summary, and the card shows that same text (issue 395)", async () => {
     const id = (await asOwner("GET", "/packages")).json().find((p: { id: string }) => p.id.endsWith("-PROUT")).id;
     let sent = "";

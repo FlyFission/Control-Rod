@@ -41,7 +41,7 @@ import { verifyRecordedOutput } from "./run-outputs.js";
 import { CHANGE_PATCH, changePatches, changedRepoFiles, joinPatches, patchFiles, patchStats, touchedFiles } from "./change-files.js";
 import { checkInstructionPaths } from "./instruction-firewall.js";
 import { pullRequestWatcher } from "./pr-watch.js";
-import { fixupTarget } from "./fixup.js";
+import { fixupTarget, redoOf } from "./fixup.js";
 import { worktreeRemovedAt } from "./tidy.js";
 import { issueOf, namedIssueFile } from "./issues.js";
 import { getOriginRemoteUrl } from "./repo-git.js";
@@ -5155,9 +5155,11 @@ async function publishClaimed(
     return;
   }
   // A card brought in from a GitHub issue closes it when its pull request merges (issues.ts).
-  const issue = fix ? null : await issueOf(db, row.capture_id, String(checkout.repo ?? ""));
+  // A redo of a conflicting pull request keeps the first card's issue, and names the one it replaces.
+  const redo = fix ? null : await redoOf(db, row.capture_id);
+  const issue = fix ? null : await issueOf(db, redo ? redo.fromCapture : row.capture_id, String(checkout.repo ?? ""));
   // The description is the card's summary before merge: what changed, why, who checked it (issue 395).
-  const summary = maskSecrets(`${prBody(pkg.body, s.verification ?? undefined, { idea: await ideaOf(db, row.capture_id), files: patch ? patchStats(patch.toString("utf8")) : [], author: agentName(s.author.body?.runtime) })}${issue ? `\n\nCloses #${issue}` : ""}`);
+  const summary = maskSecrets(`${prBody(pkg.body, s.verification ?? undefined, { idea: await ideaOf(db, row.capture_id), files: patch ? patchStats(patch.toString("utf8")) : [], author: agentName(s.author.body?.runtime) })}${redo ? `\n\nReplaces ${redo.prUrl}, which conflicted with newer work.` : ""}${issue ? `\n\nCloses #${issue}` : ""}`);
   const trailers = maskSecrets(commitTrailers({ pkg: pkg.body, author: s.author.body, ver: s.verification ?? undefined, decision: accepted, subjectDigest: decided }));
   const published = (testing.publish ?? publishCheckout)({
     repo: String(checkout.repo ?? ""), root: String(checkout.root ?? ""), path: String(checkout.path ?? ""),

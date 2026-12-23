@@ -1,7 +1,7 @@
 # Verification: Bump jdx/mise-action from 5.5.0 to 5.6.1
 
 - E-01: `gh api` shows the `v5.6.1` tag is the commit `ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd`; no use of the old SHA remains under `.github`.
-- E-02: CI on PR 547, merged only when every check on the final head is green. The `readme-shots` workflow, one of the six edited, ran with 5.6.1 and succeeded at `4d8790d3` (run 51351619313). Its bot then pushed `46661e96`, which deleted `docs/assets/readme/app/terminal.png` (a hand-made crop that README.md uses); that commit is reverted in this PR.
+- E-02: CI on PR 547, merged only when every check on the final head is green. The `readme-shots` workflow, one of the six edited, ran with 5.6.1 and succeeded at `4d8790d3` (run 51351619313). Its bot then pushed `46661e96`, which deleted `docs/assets/readme/app/terminal.png` (a hand-made crop that README.md uses); a second bot commit did the same, so `terminal.png` was restored from the previous version in the follow-up docs PR right after the merge (the bot's refreshed pictures were kept).
 - Status: pass.
 - Blind check: none; the owner's review stands as the independent check.
 

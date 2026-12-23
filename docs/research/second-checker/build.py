@@ -192,7 +192,7 @@ def build_evidence_board_svg(data: dict) -> str:
                 (f'GPT-4 spotted its own text {f["panickssery_gpt4_self_recognition"]["value"]}% (Panickssery 2024); judge scores track', MUTED),
                 (f'mistake overlap at average Pearson r = {f["goel_judge_similarity_r"]["value"]} (Goel et al., 2025).', MUTED),
             ],
-            "control": "Control Rod -> Checker comes from another vendor and never sees reasoning.",
+            "control": "Control Rod -> By default the checker comes from another vendor, without the author's notes.",
         },
         {
             "x": 570,
@@ -210,7 +210,7 @@ def build_evidence_board_svg(data: dict) -> str:
                 (f'Estimate: {f["metr_not_merged"]["value"]} of test-passing PRs would not have been merged,', MUTED),
                 ("even after adjusting for noise in maintainer merge decisions.", MUTED),
             ],
-            "control": "Control Rod -> Nothing is Accepted until your passkey signs the bound digest.",
+            "control": "Control Rod -> You choose which steps wait for your signature.",
         },
     ]
 
@@ -360,7 +360,7 @@ def build_pr_receipt_svg() -> str:
         f'<line x1="16" x2="{W - 16}" y1="54" y2="54" stroke="{LINE_2}"/>',
         f'<circle cx="38" cy="35" r="5" fill="{DONE}"/>',
         f'<text x="52" y="39" font-family="{MONO}" font-size="11.5" font-weight="600" fill="{TEXT}">CONTROL ROD PROVENANCE RECEIPT // ATTACH TO ANY PULL REQUEST OR CLIENT DROP</text>',
-        f'<text x="{W - 34}" y="39" text-anchor="end" font-family="{MONO}" font-size="11" fill="{DONE}">SEAL AUTHENTICATED</text>',
+        f'<text x="{W - 34}" y="39" text-anchor="end" font-family="{MONO}" font-size="11" fill="{DONE}">SAMPLE</text>',
         # Left receipt body
         f'<rect x="36" y="72" width="556" height="224" rx="6" fill="{PANEL}" stroke="{LINE}"/>',
         f'<text x="54" y="98" font-family="{SANS}" font-size="16" font-weight="700" fill="{TEXT}">WP-0042 · rev 1 — Fix OAuth PKCE state validation</text>',
@@ -370,7 +370,7 @@ def build_pr_receipt_svg() -> str:
         f'<text x="54" y="160" font-family="{MONO}" font-size="12" fill="{MUTED}">BLIND CHECKER</text>',
         f'<text x="200" y="160" font-family="{MONO}" font-size="12" font-weight="600" fill="{ACCENT}">codex (OpenAI · distinct vendor) -> PASS (1 minor)</text>',
         f'<text x="54" y="186" font-family="{MONO}" font-size="12" fill="{MUTED}">ACCEPTED BY</text>',
-        f'<text x="200" y="186" font-family="{MONO}" font-size="12" font-weight="600" fill="{NEEDS}">Ben Huffer (WebAuthn passkey signature)</text>',
+        f'<text x="200" y="186" font-family="{MONO}" font-size="12" font-weight="600" fill="{NEEDS}">Alex Reviewer (WebAuthn passkey signature)</text>',
         f'<text x="54" y="212" font-family="{MONO}" font-size="12" fill="{MUTED}">DIFF SHA-256</text>',
         f'<text x="200" y="212" font-family="{MONO}" font-size="11.5" fill="{TEXT_2}">sha256:8f4c2e91b07d4a62c1e8…d307a41b7c68e502</text>',
         f'<rect x="54" y="232" width="520" height="48" rx="4" fill="{GROUND}" stroke="{LINE}"/>',
@@ -386,7 +386,7 @@ def build_pr_receipt_svg() -> str:
         f'<text x="626" y="213" font-family="{MONO}" font-size="11" font-weight="600" fill="{NEEDS}">MODE B // 30s STANDALONE CLI / CI</text>',
         f'<text x="626" y="234" font-family="{SANS}" font-size="12" fill="{TEXT_2}">Run blind cross-vendor check on any git</text>',
         f'<text x="626" y="251" font-family="{SANS}" font-size="12" fill="{TEXT_2}">diff or GitHub PR (honestly marked unaccepted):</text>',
-        f'<text x="626" y="276" font-family="{MONO}" font-size="11.5" fill="{TEXT}">controlrod check --base main</text>',
+        f'<text x="626" y="276" font-family="{MONO}" font-size="11.5" fill="{TEXT}">controlrod check --author-runtime claude --base main</text>',
         # Bottom note
         f'<text x="36" y="332" font-family="{SANS}" font-size="12" fill="{MUTED}">Every governed receipt embeds a machine-checked binding comment; editing a single character of the verdict, author, or digest fails offline verification.</text>',
         "</svg>",

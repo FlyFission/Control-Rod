@@ -402,6 +402,38 @@ const boardCards = [
   { ...boardBase, id: "WP-0030", title: "Cache symbol search index", status: "accepted", grade: "general-service", deliverables: patch },
 ];
 const running = new Set(["WP-0033", "WP-0034", "WP-0035"]);
+/** Cards whose author and blind check both finished: written by Claude Code, passed by Codex. */
+const checked = new Set(["WP-0036", "WP-0037", "WP-0030"]);
+const patchDigest = { algorithm: "sha256", value: "8f4c2e91b07d4a62".repeat(4) };
+const finishedRun = (id: string, role: "author" | "pre-check", from: number, to: number) => ({
+  id: `R-${id}-${role}`,
+  package_id: id,
+  package_revision: 1,
+  role,
+  status: "succeeded",
+  round: 1,
+  agent_baseline: role === "author" ? "software-author" : "checker-codex",
+  runtime: { kind: "local", provider: role === "author" ? "claude" : "codex", model: "any" },
+  queued_at: nowIso(from * MIN),
+  started_at: nowIso(from * MIN),
+  finished_at: nowIso(to * MIN),
+});
+const passedCheck = (id: string) => ({
+  schema_version: "0.1.0",
+  package_id: id,
+  package_revision: 1,
+  output: { path: "out/changes.patch", digest: patchDigest },
+  method: "agent-pre-check",
+  verifier: "checker-codex",
+  evidence: [],
+  findings: [],
+  outcome: "pass",
+  independence: {
+    runtime: "independent",
+    author_runtime: { kind: "local", provider: "claude", model: "any" },
+    checker_runtime: { kind: "local", provider: "codex", model: "any" },
+  },
+});
 
 async function mockBoard(page: import("@playwright/test").Page) {
   const html = (r: import("@playwright/test").Route) => (r.request().headers()["accept"] ?? "").includes("text/html");
@@ -425,8 +457,11 @@ async function mockBoard(page: import("@playwright/test").Page) {
             started_at: nowIso(-880e3),
           },
         ]
-      : [];
-    return r.fulfill(json({ package: pkg, runs, outputs: [], decisions: [], subject_digest: { algorithm: "sha256", value: "0".repeat(64) }, originators: ["you"] }));
+      : checked.has(id ?? "")
+        ? [finishedRun(id!, "author", -40, -28), finishedRun(id!, "pre-check", -27, -20)]
+        : [];
+    const done = checked.has(id ?? "") ? { outputs: [{ path: "out/changes.patch", digest: patchDigest }], pre_check: passedCheck(id!) } : { outputs: [] };
+    return r.fulfill(json({ package: pkg, runs, ...done, decisions: [], subject_digest: { algorithm: "sha256", value: "0".repeat(64) }, originators: ["you"] }));
   });
   await page.route("**/packages/WP-003*/actions", (r) => {
     const id = new URL(r.request().url()).pathname.split("/")[2];
@@ -444,6 +479,25 @@ async function mockBoard(page: import("@playwright/test").Page) {
       ),
     );
   });
+  await page.route("**/packages/*/outputs/**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "text/plain",
+      body: [
+        "diff --git a/src/auth/oauth-callback.ts b/src/auth/oauth-callback.ts",
+        "--- a/src/auth/oauth-callback.ts",
+        "+++ b/src/auth/oauth-callback.ts",
+        "@@ -12,3 +12,5 @@ export async function callback(req) {",
+        "   const state = req.query.state;",
+        "-  return exchange(req.query.code);",
+        "+  const saved = readStateCookie(req);",
+        "+  if (!saved || saved !== state) throw new AuthError(\"state-mismatch\");",
+        "+  return exchange(req.query.code, saved.verifier);",
+        " }",
+        "",
+      ].join("\n"),
+    }),
+  );
   await page.route("**/packages/*/person-verifications", (r) => r.fulfill(json([])));
   await page.route("**/packages/*/runs/*/log", (r) => r.fulfill(json({ lines: [] })));
   await page.route("**/office", (r) =>
@@ -625,7 +679,7 @@ test.describe("demo tour", () => {
     await page.waitForTimeout(1500);
     await stop("Your coding agents, at one table.", "Claude Code, Codex, Antigravity and Grok. Shown with sample data.");
     await stop("One agent builds. A different one checks it, blind.", "Cards move on their own. Amber means it needs you.");
-    await page.getByText("Fix OAuth PKCE state validation").first().click();
+    await page.locator("button.bd-title", { hasText: "Fix OAuth PKCE state validation" }).click();
     await page.waitForTimeout(1200);
     await stop("Open a card to see where it stands and what it needs from you.");
     await page.keyboard.press("Escape");

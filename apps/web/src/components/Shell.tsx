@@ -721,10 +721,11 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
         toggleRailRef.current();
         return;
       }
-      // On the Board, N moves between marked cards first (BoardView prevents the default). Where the side
-      // panel slides over the page it is modal, yet N still moves on from the card it shows.
+      // On the Board, N moves between marked cards (BoardView's own listener, whichever of the two runs first).
+      const onBoard = document.querySelector(".bd-board, .bd-list") !== null && !(e.target as HTMLElement | null)?.closest?.(".side-panel") && !hasOpenOverlay;
+      // Where the side panel slides over the page it is modal, yet N still moves on from the card it shows.
       const behindModal = [...document.querySelectorAll(OPEN_MODAL)].some((m) => !m.classList.contains("side-panel"));
-      if (!inField && !behindModal && e.key.toLowerCase() === "n" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      if (!inField && !behindModal && !onBoard && e.key.toLowerCase() === "n" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         e.preventDefault();
         openNextRef.current();
         return;

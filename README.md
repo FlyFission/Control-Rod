@@ -13,14 +13,14 @@ One agent builds. An agent from another company checks the work blind. You step 
 
 ![A 30-second tour of Control Rod with sample data: the board where cards move on their own, a card opened to show what it needs, the workflow view where you pick which agent writes and which checks, the Inbox where you sign off, the Control Room with subscription gauges, and the Plant view with its SCRAM switch.](docs/assets/readme/tour.gif)
 
-*A 30-second tour, shown with sample data.*
+*A short tour, shown with sample data.*
 
 Control Rod is a free, open-source app for your own computer. It drives the coding agents you already sign in to, on the subscriptions you already pay for. Your work and your records stay on your machine.
 
 - **A council of agents.** Seat the agents you already use, from Anthropic, OpenAI, Google, xAI and open models, and mix them freely.
-- **A second opinion from another company.** The checker sees only the change and the test results.
-- **You choose where you step in.** Sign every step, only the final accept, or let routine work through. One SCRAM press stops everything.
-- **Proof that builds itself.** Every accepted change carries a receipt anyone can check offline.
+- **A second opinion from another company.** The checker gets the task, the change and the test results, and judges the work on its own.
+- **You choose where you step in.** Sign every step, only the final accept, or let routine work through. One SCRAM press stops every run.
+- **Proof that builds itself.** Every step goes into a hash-chained record. Seal it with a passkey and anyone can check it offline.
 
 ---
 
@@ -34,7 +34,7 @@ Control Rod is a free, open-source app for your own computer. It drives the codi
 
    It picks the build for your computer, checks it, installs the app and the `controlrod` command. Run it again any time to update. On **Windows 11**, run `wsl --install -d Ubuntu-24.04` in PowerShell first, then paste the line in the Ubuntu window. Guides: [Mac](https://flyfission.github.io/Control-Rod/docs/install/), [Ubuntu](https://flyfission.github.io/Control-Rod/docs/install-ubuntu/), [Windows](https://flyfission.github.io/Control-Rod/docs/install-windows/), or [download the files](https://flyfission.github.io/Control-Rod/download/).
 2. **Sign in two or more agents** from different companies: Claude Code, Codex, Antigravity, Grok or OpenCode. Setup shows which ones it found.
-3. **Type a task** on the Board, such as "fix the login redirect loop". The card goes from plan to build to blind check to your accept.
+3. **Type a task** on the Board, such as "fix the login redirect loop". The card goes from plan to build to blind check to accepted. Turn on **Stop for me** on a column to approve each change yourself.
 
 More: [your first card](https://flyfission.github.io/Control-Rod/docs/first-card/) · [install from source](#install-from-source)
 
@@ -46,8 +46,8 @@ More: [your first card](https://flyfission.github.io/Control-Rod/docs/first-card
 | --- | --- | --- |
 | 1 | **You write the task** | One line is enough. It becomes a locked brief before any agent starts. |
 | 2 | **One agent builds** | In its own copy of your repo, inside a sandbox. |
-| 3 | **Another agent checks, blind** | From a different company. It sees the diff and the test results, and none of the author's reasoning. |
-| 4 | **You accept** | Or your project's setting lets routine work through. A GitHub repo gets a draft pull request; a local repo or folder gets the change written back. |
+| 3 | **Another agent checks, blind** | From a different company by default. It gets the task, the diff and the test results. The author's notes and transcript stay out. |
+| 4 | **It's accepted** | On a new install, routine work that passes is accepted on its own. You can have it wait for you. A GitHub repo gets a draft pull request; a local repo or folder gets the change written back. |
 
 Amber on the board means a card needs you. Everything else keeps moving.
 
@@ -70,8 +70,8 @@ Seat the agents on your machine once in **Setup**. Pick who writes and who check
 | **Claude Code** | Anthropic | Plans, builds in your repo, checks blind |
 | **Codex** | OpenAI | Plans, builds in your repo, checks blind |
 | **Antigravity** | Google | Checks blind, and builds in a scratch folder (macOS) |
-| **Grok** | xAI | Checks blind, and builds in a scratch folder (macOS, Linux) |
-| **OpenCode** | Open models | Builds in a scratch folder (macOS, Linux) |
+| **Grok** | xAI | Checks blind, and builds in your repo when you pick it (macOS, Linux) |
+| **OpenCode** | Open models | Builds in your repo when you pick it (Linux; [macOS is being fixed](https://github.com/FlyFission/Control-Rod/issues/505)) |
 
 When an agent has a new version, press **Update** in Setup (or **Update all**). Control Rod waits until the agent is between runs, then it's ready at once. From the terminal: `controlrod agents update`.
 
@@ -104,7 +104,7 @@ Every card has a live terminal beside it. Switch between the agent's **Run** (to
 
 Recording happens on its own, with no extra steps while you code.
 
-- **Receipts.** Each accepted change exports a sealed receipt: who built it, who checked it, which tests ran, who signed. Check it anywhere with `pnpm cr verify`.
+- **Receipts.** Export a receipt for any accepted change: who built it, who checked it and how it was accepted. Seal the record with a passkey and the receipt can be verified offline with `pnpm cr verify`, from a copy of this repo.
 - **Commits that name their agents.** Accepted work ends with trailers such as `Control-Rod-Author: claude` and `Control-Rod-Check: pass by codex`.
 - **Flight recorder.** Every card run goes into a hash-chained log on your machine.
 - **AI bill of materials.** `controlrod aibom` lists the agents, models and instruction files behind your work.
@@ -113,7 +113,7 @@ Recording happens on its own, with no extra steps while you code.
 
 ### You choose where you step in
 
-Each project says where it stops for you: **Everything**, **Balanced** (you approve each accept), or **Light** (routine work goes through on its own). Approve with a press, or turn on signing with a passkey (Touch ID, Windows Hello) or a hardware security key from the terminal (`controlrod sign`). **SCRAM** stops every run with one press.
+A new install starts on **Light**: routine work that passes its check is accepted on its own, and a GitHub repo gets a draft pull request for you to merge. Press **Stop for me** on a column to approve each change, or add a passkey and choose **Balanced** (you approve each accept) or **Everything**. Safety work and restricted data always wait for you. Approve with a press, or turn on signing with a passkey (Touch ID, Windows Hello) or a hardware security key from the terminal (`controlrod sign`). **SCRAM** stops every run with one press. Shells you open yourself keep running.
 
 ![The Inbox with sample data: one fix is ready to accept, with an Open and decide button, above a short list of what changed since you last looked.](docs/assets/readme/app/inbox.png)
 
@@ -125,7 +125,7 @@ Give the machine an HTTPS address (`controlrod team https://…`), invite people
 
 ### Control Room and Plant
 
-The **Control Room** shows each agent's 5-hour and 7-day usage windows, read from the agents' own logs, so a limit never surprises you. The **Plant** draws your agents at work across a nuclear facility: calm when healthy, amber where something waits on you.
+The **Control Room** shows how much is left of your 5-hour and 7-day usage windows, for agents that report them. The **Plant** draws your agents at work across a nuclear facility: calm when healthy, amber where something waits on you.
 
 ![The Control Room with sample data: what is happening right now and what waits on you, above the 5-hour and 7-day usage left for Claude Code and Codex.](docs/assets/readme/app/control-room.png)
 
@@ -133,7 +133,7 @@ The **Control Room** shows each agent's 5-hour and 7-day usage windows, read fro
 
 ---
 
-## Check any branch in 30 seconds
+## Check any branch with one command
 
 Run the blind check on its own, on any git branch or pull request, with [`controlrod check`](docs/quickstart-check.md) or the [GitHub Action](packages/check-action/README.md):
 
@@ -202,9 +202,9 @@ Type your name, confirm your agents, and you land on the Board. Your data stays 
 ## Built to keep your work yours
 
 - **On your machine.** The app, the database and the records live in `~/.controlrod`. It sends no telemetry.
-- **Agents in a sandbox.** Each author run starts inside an operating-system sandbox, with outbound traffic filtered by default.
+- **Agents in a sandbox.** The commands an agent runs are held in an operating-system sandbox. An outbound filter adds a second layer for author runs ([how it works](docs/daemon.md#egress-filter)). Shells you open run as you.
 - **A referee no agent can talk past.** Every state change is decided by a small Rust kernel compiled to WebAssembly. An agent can't accept its own work, weaken the criteria, or clear a SCRAM.
-- **What it contacts.** At start it asks your git remote whether main moved, and the npm registry for newer agent versions; `CONTROLROD_UPDATE_CHECK=0` turns both off. It talks to GitHub through `gh` only for what you ask, such as opening a pull request. Your agents talk to their own companies as they always do.
+- **What it contacts.** At start it asks GitHub for a newer version, and the npm registry for newer agent versions; `CONTROLROD_UPDATE_CHECK=0` turns both off. Before a run it installs your project's locked dependencies from their registries. It uses `git` and `gh` for your repositories, such as fetching main or opening a pull request. Your agents talk to their own companies as they always do.
 
 For teams that work under a QA program, [docs/qa-standards.md](docs/qa-standards.md) maps Control Rod's controls to NQA-1, ISO 9001 and 10 CFR 50 Appendix B, gaps included. The [threat model](docs/threat-model.md) and [red-team catalog](tests/redteam/catalog.yaml) are open too.
 
@@ -239,5 +239,7 @@ For teams that work under a QA program, [docs/qa-standards.md](docs/qa-standards
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Agent names and logos belong to their owners. Control Rod is an independent project.
 
 Built by [FlyFission Consulting Group](https://flyfission.com).

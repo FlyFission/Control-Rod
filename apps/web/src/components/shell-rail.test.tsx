@@ -11,13 +11,13 @@ import { setSingleKeys } from "../lib/singleKeys.js";
 import { RAIL_DEFAULT_PX, RAIL_MAX_PX, RAIL_MIN_PX, loadRailLayout, railLayoutKey, saveRailLayout } from "../lib/railLayout.js";
 
 const ben = { registered: true, signed_in: true, user: "ben" } as Session;
-const longName = "Hanford Tank Side Cesium Removal Ion Exchange Column Redesign";
+const longName = "Northside Water Plant Filter and Pump Skid Controls Redesign";
 
 function api() {
   server.use(
     http.get("*/inbox", () => HttpResponse.json({ items: [] })),
     http.get("*/workspace/projects", () =>
-      HttpResponse.json([{ id: "p1", name: longName, mode: "software", repo: "FlyFission/tank-side-cesium" }]),
+      HttpResponse.json([{ id: "p1", name: longName, mode: "software", repo: "FlyFission/water-plant" }]),
     ),
   );
 }
@@ -196,7 +196,7 @@ describe("the navigation rail", () => {
     api();
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const btn = await screen.findByRole("button", { name: new RegExp(longName) });
-    expect(btn.getAttribute("title")).toBe(`${longName} (FlyFission/tank-side-cesium)`);
+    expect(btn.getAttribute("title")).toBe(`${longName} (FlyFission/water-plant)`);
   });
 
   it("names the drag handle for assistive tech", async () => {

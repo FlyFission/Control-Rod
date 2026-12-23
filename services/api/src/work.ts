@@ -18,7 +18,7 @@ import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
 import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
 import { noteSameCause } from "./same-cause.js";
-import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, SUMMARY_FILE, SUMMARY_GUIDE, type OpenQuestion, QUESTION_FILE, QUESTION_GUIDE, answerSection, followUpSection, answeredFor, hasPolicyAnswer, openQuestions, policyAnswerOf, questionIn, readAnswer, recordQuestion } from "./questions.js";
+import { AUTHOR_NOTES, CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, SUMMARY_FILE, SUMMARY_GUIDE, type OpenQuestion, QUESTION_FILE, QUESTION_GUIDE, answerSection, followUpSection, answeredFor, hasPolicyAnswer, openQuestions, policyAnswerOf, questionIn, readAnswer, recordQuestion } from "./questions.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
@@ -1709,7 +1709,8 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
   if (run.role === "pre-check") {
     const author = await latestAuthorRun(c, pkg.id, pkg.revision);
     const delivered = author ? await outputsOf(c, author.id) : [];
-    for (const o of delivered) inputs.push(file(`deliverables/${o.name}`, o.bytes));
+    // The check is blind: the author's own notes about its work stay with the person.
+    for (const o of delivered) if (!AUTHOR_NOTES.has(o.name)) inputs.push(file(`deliverables/${o.name}`, o.bytes));
     const whole = await wholeChangeSection(c, pkg.capture_id, delivered);
     if (whole) extra.push(whole);
     const reviewed = reviewedCommitSection(author?.body.checkout);

@@ -1,6 +1,6 @@
 # Ship: readme-shots-commit keeps pictures it did not make
 
-Release decision: **pending the owner's recorded yes**; merge on green CI after it.
+Release decision: **approved by the owner, 2026-12-23**, merge on green CI.
 
 - Rollback: revert the merge. No data; the bot would delete hand-made pictures again.
 - Monitoring: the next pull request that touches `readme-shots.yml` or `readme-shots.spec.ts`: `terminal.png` stays and the other pictures refresh.
@@ -8,15 +8,15 @@ Release decision: **pending the owner's recorded yes**; merge on green CI after 
 
 ## Signature
 
-Pending. The agent fills this table from the owner's own answer; it never signs for the owner.
+Recorded by the authoring agent, not signed for the owner.
 
 | Field | Entry |
 |---|---|
 | Decision | Merge PR 556 to main once CI is green: `.github/workflows/readme-shots-commit.yml` |
-| Question | Not asked yet. The agent asks it after the PR is open, naming this PR and `.github/workflows/readme-shots-commit.yml`. |
-| Answer | Pending |
-| Given | Pending |
-| Head when asked | Pending |
+| Question | "Reply with your yes naming #556 (`.github/workflows/readme-shots-commit.yml`)." (the agent's closing line of its report; trust surface `.github/workflows/readme-shots-commit.yml`; Claude Code session) |
+| Answer | Ben Huffer: "Yes, I approve #556 (.github/workflows/readme-shots-commit.yml). Record it and merge once CI is green." |
+| Given | 2026-12-23T21:36Z (UTC), in the authoring session |
+| Head when asked | `e5910c66` |
 | Later changes | This record only (`.nuclear/` is not a trust surface) |
 | Limit | Covers PR 556 as it stood when asked; merged only on green CI |
 

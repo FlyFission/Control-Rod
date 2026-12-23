@@ -3,7 +3,7 @@
 **Change slug:** `readme-shots-keep-handmade`
 **Owner:** Ben Huffer
 **Date:** 2026-12-23
-**Status:** Authored 2026-12-23; the sign-off is pending (see ship.md).
+**Status:** Approved by the owner, 2026-12-23.
 
 ## Mission / need
 

@@ -96,7 +96,7 @@ Every card has a live terminal beside it. Switch between the agent's **Run** (to
 - **Resume** picks up an agent's last session in one press, for each agent you have installed.
 - The **Terminals** page lists every open shell. Open one full window, or start a shell in any of your repos.
 
-![A card's terminal with sample data: Claude Code paused with an alarm asking which PostgreSQL version to pin, with Answer and Acknowledge buttons, an alert that usage is nearly used up, and a shell below.](docs/assets/readme/app/terminal.png)
+![A card's terminal with sample data: Claude Code paused with an alarm asking which PostgreSQL version to pin, with Answer and Acknowledge buttons, an alert that usage is nearly used up, and a shell below.](docs/assets/readme/terminal.png)
 
 *A card's terminal, shown with sample data.*
 

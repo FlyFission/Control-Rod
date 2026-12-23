@@ -3,6 +3,7 @@
 - E-01: API suite: 1,990 of 1,996 passed, 4 skipped, 2 failed. One failure was an old assertion for the removed `RESPONSE.md` sentence, updated and rerun: pass. The other, in `terminal-status.test.ts`, fails the same way on unchanged main in this container and does not touch this change; CI decides it.
 - E-02: scripts, web, desktop and check-action suites, type checks, the site build and the repository checks pass locally. Browser tests (Chromium): 227 passed, 23 skipped.
 - E-03: a fresh install on clean Ubuntu, from the installer and from source, took the practice card to Accepted before these edits; the wrong `doctor` rows were seen there. The fix was tested with unit tests, not on a new packaged build.
+- E-04: daemon suite on Linux with the real sandbox: all pass except one test in `check_test.go` whose precondition needs an unwrapped `git`, which this container does not offer; CI decides it. The read-only link, the patch and the card diff tests each fail when their fix is taken out.
 - Status: pass locally, pending CI.
 - Blind check: none yet; the owner's review stands as the independent check.
 
@@ -13,12 +14,14 @@
 | E-01 | PR-01 | yes | API test output | Implementing agent | Vitest | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
 | E-02 | PR-01 | yes | Test, build and gate output | Implementing agent | Local toolchain | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
 | E-03 | PR-01 | yes | Install walk notes | Implementing agent | Install walk | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
+| E-04 | PR-01 | yes | Go and API test output | Implementing agent | Go test, Vitest | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
 |---|---|---|---|---|---|---|---|
 | E-01 | coupled: implementing agent | coupled: implementation session | separated: deterministic local tools | separated: owner retains merge decision | coupled: local machine | self-check | local checks only [Ship limits](ship.md) |
 | E-02 | coupled: implementing agent | coupled: implementation session | separated: deterministic local tools | separated: owner retains merge decision | coupled: local machine | self-check | local checks only [Ship limits](ship.md) |
 | E-03 | coupled: implementing agent | coupled: implementation session | separated: deterministic local tools | separated: owner retains merge decision | coupled: local machine | self-check | local checks only [Ship limits](ship.md) |
+| E-04 | coupled: implementing agent | coupled: implementation session | separated: deterministic local tools | separated: owner retains merge decision | coupled: local machine | self-check | local checks only [Ship limits](ship.md) |
 
 ## Required links
 

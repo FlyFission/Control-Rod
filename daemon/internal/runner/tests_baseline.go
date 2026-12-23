@@ -302,7 +302,7 @@ var runDirsExcluded = []string{"--", ".", ":(exclude,glob).controlrod-run-*", ":
 // no new file git does not ignore (the run folders aside). An earlier round's work, or a file the
 // person left, means the tests here would not be the base's.
 func checkoutAtBase(dir string) (bool, error) {
-	out, err := checkoutGitRaw(dir, append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=normal"}, runDirsExcluded...)...)
+	out, err := checkoutGitRaw(dir, append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=dirty"}, runDirsExcluded...)...)
 	if err != nil {
 		return false, err
 	}
@@ -312,8 +312,13 @@ func checkoutAtBase(dir string) (bool, error) {
 // restoreBase puts a checkout that was at its base back there after the base tests: tracked files
 // the tests changed are restored and files they created that git does not ignore are removed, so the
 // author starts on the commit and the author's change holds nothing the base tests wrote. Ignored
-// files (installed packages, caches) stay.
-func restoreBase(dir string) error {
+// files (installed packages, caches) stay. The checkout must still lead to its bound Git folder:
+// nothing is read or restored through any other.
+func restoreBase(b *CheckoutBinding) error {
+	if err := checkoutGitDirs(b); err != nil {
+		return err
+	}
+	dir := b.Path
 	at, err := checkoutAtBase(dir)
 	if err != nil {
 		return fmt.Errorf("reading the checkout's status: %w", err)
@@ -438,10 +443,17 @@ func (d *Daemon) testBase(ctx context.Context, ws *Workspace, sandbox *SandboxPo
 		return baseOutcome{notes: append(notes, "Base tests: not run, because too little of the run's time is left. The author starts, and its tests are judged without a base result.")}
 	}
 	tr := d.fencedTests(ctx, ws, sandbox, limit, d.baseTests)
-	restoreErr := restoreBase(ws.Dir)
+	restoreErr := restoreBase(ws.Checkout)
+	notUndone := ""
+	if restoreErr != nil {
+		notUndone = clipReason(fmt.Sprintf("The files the base tests wrote in the checkout could not be undone (%v), so the author was not started: its change would have included them. No agent run was spent; run this card again.", restoreErr))
+	}
 	if ctx.Err() != nil || tr.Outcome == "" {
 		// Stopped with the run (or nothing ran): nothing is kept, and the run's own end says why.
-		return baseOutcome{notes: append(notes, "Base tests: stopped with the run; nothing was kept.")}
+		if ctx.Err() != nil {
+			notUndone = ""
+		}
+		return baseOutcome{stop: notUndone, notes: append(notes, "Base tests: stopped with the run; nothing was kept.")}
 	}
 	notes = append(notes, fmt.Sprintf("Base tests on the unchanged commit %s, before the author: %s", shortCommit(commit), tr.Summary()))
 	out := baseOutcome{notes: notes}
@@ -464,8 +476,8 @@ func (d *Daemon) testBase(ctx context.Context, ws *Workspace, sandbox *SandboxPo
 			d.log.Warn("could not keep the base test result", "err", perr)
 		}
 	}
-	if restoreErr != nil && out.stop == "" {
-		out.stop = clipReason(fmt.Sprintf("The files the base tests wrote in the checkout could not be undone (%v), so the author was not started: its change would have included them. No agent run was spent; run this card again.", restoreErr))
+	if out.stop == "" {
+		out.stop = notUndone
 	}
 	return out
 }

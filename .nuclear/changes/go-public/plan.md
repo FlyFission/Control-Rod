@@ -3,8 +3,9 @@
 1. Name the author's notes in one set and leave them out of the checker's inputs.
 2. Drop the later-round sentence about `RESPONSE.md`.
 3. Tell `doctor` when it runs from a packaged app.
-4. Correct the public pages, redraw the pictures, remove leftovers.
-5. Merge on green CI and the owner's recorded yes.
+4. Keep the checkout's Git link fixed during a run, and confirm it before using it.
+5. Correct the public pages, redraw the pictures, remove leftovers.
+6. Merge on green CI and the owner's recorded yes.
 
 ## Required links
 

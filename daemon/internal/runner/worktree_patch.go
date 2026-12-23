@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -52,7 +53,15 @@ func worktreePatch(ctx context.Context, b *CheckoutBinding, maxBytes int64) ([]b
 	if _, err := git("read-tree", "--end-of-options", b.Head); err != nil {
 		return nil, err
 	}
-	if _, err := git("add", "--all", "--", ".", ":(exclude,glob).controlrod-run-*/**", ":(exclude,glob).controlrod-run-*"); err != nil {
+	add := []string{"add", "--all", "--", ".", ":(exclude,glob).controlrod-run-*/**", ":(exclude,glob).controlrod-run-*"}
+	entries, err := git("ls-files", "-s", "-z")
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range filledSubmodules(b.Path, entries) {
+		add = append(add, ":(exclude,literal)"+p)
+	}
+	if _, err := git(add...); err != nil {
 		return nil, err
 	}
 	out, err := git("diff", "--cached", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--end-of-options", b.Head, "--")
@@ -63,6 +72,24 @@ func worktreePatch(ctx context.Context, b *CheckoutBinding, maxBytes int64) ([]b
 		return nil, fmt.Errorf("the changes are %d bytes, over the %d byte limit for one output", len(out), maxBytes)
 	}
 	return out, nil
+}
+
+// filledSubmodules lists the submodules in index entries (`git ls-files -s -z`) whose folder in the
+// checkout holds a Git entry. A card's checkout starts with its submodules empty, so what is there
+// was made during the run. Git would open it as a repository with settings of its own, so it stays
+// out of the patch and the submodule keeps its committed version.
+func filledSubmodules(dir string, entries []byte) []string {
+	var out []string
+	for _, e := range strings.Split(string(entries), "\x00") {
+		meta, path, ok := strings.Cut(e, "\t")
+		if !ok || !strings.HasPrefix(meta, "160000 ") {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(dir, path, ".git")); err == nil {
+			out = append(out, path)
+		}
+	}
+	return out
 }
 
 // withWorktreePatch puts the daemon's own patch of the checkout in the outputs as changes.patch.

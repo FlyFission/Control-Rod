@@ -90,6 +90,18 @@ async function keepUnchangedLfs(git: Git, env: Record<string, string>, folder: s
 }
 
 /**
+ * Submodules (from `git ls-files -s -z`) whose folder holds a Git entry. A card's folder starts with
+ * its submodules empty, so what is there was made during the run: Git would open it as a repository
+ * with settings of its own, so it is left out, as the daemon's patch leaves it out.
+ */
+export function filledSubmodules(folder: string, entries: Buffer): string[] {
+  return splitNullRecords(entries).map((b) => b.toString("utf8"))
+    .filter((e) => e.startsWith("160000 "))
+    .map((e) => e.slice(e.indexOf("\t") + 1))
+    .filter((p) => lstatSync(join(folder, p, ".git"), { throwIfNoEntry: false }) !== undefined);
+}
+
+/**
  * The folder's change against `base` (the commit the author run started from). Refuses when the
  * folder's `.git` no longer leads to the bound Git folder.
  */
@@ -116,7 +128,7 @@ export async function folderDiff(folder: string, gitDir: string, base: string, r
       GIT_ALTERNATE_OBJECT_DIRECTORIES: objects,
     };
     await git(["read-tree", base], isolated);
-    await git(["add", "--all", "--", ".", RUN_DIR_PATHSPEC], isolated);
+    await git(["add", "--all", "--", ".", RUN_DIR_PATHSPEC, ...filledSubmodules(folder, await git(["ls-files", "-s", "-z"], isolated)).map((p) => `:(exclude,literal)${p}`)], isolated);
     await keepUnchangedLfs(git, isolated, folder, base);
     const files = parseNumstat(await git(["diff", "--cached", "--no-renames", "--no-textconv", "--no-ext-diff", "--numstat", "-z", base], isolated));
     const diff: FolderDiff = {

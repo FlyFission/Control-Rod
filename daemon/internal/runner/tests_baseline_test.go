@@ -469,7 +469,7 @@ func TestCheckoutAtBaseLeavesInstalledPackagesOut(t *testing.T) {
 	if at, _ := checkoutAtBase(b.Path); at {
 		t.Fatal("a file the person left was not counted as a change")
 	}
-	if err := restoreBase(b.Path); err != nil {
+	if err := restoreBase(b); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(b.Path, "node_modules/.pnpm-workspace-state-v1.json")); err != nil {

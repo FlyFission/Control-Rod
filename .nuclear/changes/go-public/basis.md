@@ -7,16 +7,18 @@
 
 ## Mission / need
 
-The owner asked whether everything is ready to go public, with a deep review and polish first. Six reviews compared the public pages, a fresh install and the code. Two results touch how work is checked or a protected path, so they have this record:
+The owner asked whether everything is ready to go public, with a deep review and polish first. Six reviews compared the public pages, a fresh install and the code. Three results touch how work is checked or a protected path, so they have this record:
 
 1. The README and site say the checker works without the author's notes. The checker did get `SUMMARY.txt`, `CHOICES.json` and `RESPONSE.md` along with the work.
 2. On a packaged install, `controlrod doctor` reported Node, pnpm, Go and Python as missing, though the app brings what it needs.
+3. A checkout's Git link should have the same protection as the rest of the sandbox gives.
 
 ## Proposal
 
 1. The checker's inputs leave out the three files an author writes about its own work. They still reach the person on the card. The later-round brief no longer points at `RESPONSE.md`. This replaces step 2 of [checker-sees-earlier-findings](../checker-sees-earlier-findings/basis.md).
 2. `doctor` skips the build tools on a packaged install and prints one line for the built-in runtime. It accepts Grok on Linux. `controlrod help` no longer reports itself as an unknown command.
-3. The rest needs no record: corrected README, site and docs, removed leftovers, small app fixes, new pictures.
+3. The checkout keeps its own Git link. The test sandbox and Grok's command sandbox keep a checkout's `.git` file read-only. After the base tests the daemon confirms the link before it restores files, and after a run it confirms the link before any git command. A submodule folder filled during a run stays out of the patch and the card's diff. The card's status reads do not open it.
+4. The rest needs no record: corrected README, site and docs, removed leftovers, small app fixes, new pictures.
 
 ## Owner decisions (fixed inputs)
 

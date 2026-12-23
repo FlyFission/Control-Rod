@@ -37,6 +37,10 @@ type Exec func(ctx context.Context, argv []string) (string, error)
 // catalog and the resolved path, never from the request, which names agents only. Right before
 // each command the agent is read again (Recheck), and right after it the version is read again,
 // so the result says what is installed now. Unknown or repeated names are left out.
+//
+// An update never leaves an agent that worked not working, as far as Control Rod can help it: once
+// an updater has started it is not stopped because Control Rod stops (npm stopped part way leaves
+// no agent at all), and an npm copy that does not start afterwards gets its old version back.
 func Update(ctx context.Context, env Env, agents []Agent, names []string, run Exec) []Result {
 	var chosen []Agent
 	for _, n := range names {
@@ -54,6 +58,10 @@ func Update(ctx context.Context, env Env, agents []Agent, names []string, run Ex
 	sts := Check(check, env, chosen)
 	cancel()
 	for _, a := range chosen {
+		if ctx.Err() != nil {
+			out = append(out, Result{Agent: a.ID, Outcome: OutcomeFailed, Message: fmt.Sprintf("%s was not updated: Control Rod was stopping. Press Update again.", a.Name)})
+			continue
+		}
 		i := slices.IndexFunc(sts, func(s Status) bool { return s.Agent.ID == a.ID })
 		if i < 0 {
 			out = append(out, Result{Agent: a.ID, Outcome: OutcomeManual, Message: fmt.Sprintf("%s was not found on this computer.", a.Name)})
@@ -89,34 +97,100 @@ func updateOne(ctx context.Context, env Env, s Status, run Exec) Result {
 	}
 	// The version read just before the updater runs is the one it is measured against.
 	r.Installed = before
+	// From here the update runs to its end, or to its own time limit, even when Control Rod stops.
+	ctx = context.WithoutCancel(ctx)
 	c, cancel := context.WithTimeout(ctx, RunTimeout)
 	output, err := run(c, s.Updater())
 	timedOut := c.Err() != nil
 	cancel()
 	// The version is read again whatever the updater said: some updaters exit non-zero after a
 	// good install, and some exit zero having changed nothing.
-	now := ""
-	vc, cancel := context.WithTimeout(ctx, CheckTimeout)
-	if p, perr := resolve(env, s.Agent.Binary); perr == nil {
-		if v, verr := env.Version(vc, p); verr == nil {
-			now = ParseVersion(v)
-		}
-	}
-	cancel()
+	now, restored := Settle(ctx, env, s, before, run)
 	r.Installed = now
 	switch {
+	case restored:
+		r.Outcome, r.Message = OutcomeFailed, RestoredMessage(s, now)
 	case now != "" && Newer(now, before):
 		r.Outcome, r.Message = OutcomeUpdated, fmt.Sprintf("%s updated to %s.", s.Agent.Name, now)
+	case now == "":
+		r.Outcome, r.Message = OutcomeFailed, clip(BrokenMessage(s, before))
 	case timedOut:
 		r.Outcome, r.Message = OutcomeFailed, fmt.Sprintf("%s's update took longer than %d minutes and was stopped.", s.Agent.Name, int(RunTimeout.Minutes()))
 	case err != nil:
 		r.Outcome, r.Message = OutcomeFailed, clip(failure(s, output, err))
-	case now == "":
-		r.Outcome, r.Message = OutcomeFailed, clip(fmt.Sprintf("The updater finished, but %s's version could not be read. Run `%s --version` in a terminal to see why.", s.Agent.Name, s.Agent.Binary))
 	default:
 		r.Outcome, r.Message = OutcomeFailed, clip(fmt.Sprintf("The updater finished, but %s still reports %s.", s.Agent.Name, now))
 	}
 	return r
+}
+
+// settleReads is how often an updated agent is asked for its version before it counts as not
+// starting, and settleWait the pause between: a new build's first start can be slow.
+const settleReads = 3
+
+var settleWait = 2 * time.Second
+
+// Settle reads the version of an agent whose updater has just run. When the agent does not answer
+// and npm installed it, the version it had before is installed again, so a failed or unfinished
+// update leaves the person with the agent they had. now is the version that answers at the end, ""
+// when none does; restored says the old version was put back.
+func Settle(ctx context.Context, env Env, s Status, before string, run Exec) (now string, restored bool) {
+	if now = readBack(ctx, env, s.Agent.Binary); now != "" {
+		return now, false
+	}
+	argv := restoreCommand(s, before)
+	if argv == nil {
+		return "", false
+	}
+	c, cancel := context.WithTimeout(ctx, RunTimeout)
+	_, _ = run(c, argv) // what answers afterwards decides, not the exit code
+	cancel()
+	now = readBack(ctx, env, s.Agent.Binary)
+	return now, now != ""
+}
+
+// readBack is the version the agent on PATH reports, "" when it does not start.
+func readBack(ctx context.Context, env Env, binary string) string {
+	for i := range settleReads {
+		if i > 0 {
+			time.Sleep(settleWait)
+		}
+		c, cancel := context.WithTimeout(ctx, CheckTimeout)
+		p, err := resolve(env, binary)
+		v := ""
+		if err == nil {
+			v, err = env.Version(c, p)
+		}
+		cancel()
+		if err == nil {
+			if v = ParseVersion(v); v != "" {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+// restoreCommand installs the version npm's global copy had before; nil for any other copy, whose
+// own updater keeps or replaces its versions itself.
+func restoreCommand(s Status, before string) []string {
+	if s.Command == nil || !StrictVersion(before) {
+		return nil
+	}
+	return []string{"npm", "install", "--global", s.Agent.Package + "@" + before}
+}
+
+// RestoredMessage says the update was undone.
+func RestoredMessage(s Status, now string) string {
+	return clip(fmt.Sprintf("%s %s did not start on this computer, so Control Rod put %s back. It works as before.", s.Agent.Name, s.Latest, now))
+}
+
+// BrokenMessage says the agent does not start after its update, and the one command to repair it.
+func BrokenMessage(s Status, before string) string {
+	if argv := restoreCommand(s, before); argv != nil {
+		return fmt.Sprintf("%s does not start after its update, and Control Rod could not put %s back. Run this in a terminal: %s", s.Agent.Name, before, strings.Join(argv, " "))
+	}
+	return fmt.Sprintf("%s does not start after its update. Run `%s --version` in a terminal to see why.", s.Agent.Name, s.Agent.Binary)
 }
 
 // failure says in one sentence why an updater failed, from the last line it printed.

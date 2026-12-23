@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -71,7 +72,13 @@ func (u *agentUpdates) set(sts []agentupdate.Status) {
 	u.checked = true
 	u.changed = false
 	next, unchecked := []AgentUpdate{}, []UncheckedAgent{}
+	seen := u.seen
 	u.seen = map[string][2]string{}
+	// An agent seen before and gone now stays watched, so it is noticed when it comes back (npm
+	// removes the old copy before it puts the new one in place).
+	for id, was := range seen {
+		u.seen[id] = [2]string{was[0], ""}
+	}
 	for _, s := range sts {
 		u.seen[s.Agent.ID] = [2]string{s.Agent.Binary, s.Stamp}
 		switch {
@@ -166,15 +173,20 @@ func (d *Daemon) runAgentUpdate(ctx context.Context) {
 	}
 	d.log.Info("updating agents the person asked for", "agents", strings.Join(task.Agents, ","))
 	results := []AgentUpdateResult{}
+	was := ReadyRuntimes(d.runtimeStatus())
 	for _, r := range d.cfg.UpdateRun(ctx, task.Agents) {
 		results = append(results, AgentUpdateResult{Agent: r.Agent, Outcome: r.Outcome, Installed: strictOrEmpty(r.Installed), Message: clipTo(r.Message, 300)})
 		d.log.Info(r.Message, "agent", r.Agent, "outcome", r.Outcome)
 	}
 	// The new builds are probed before the result is sent, so the app's re-read already shows
 	// whether each agent is ready for work.
-	d.recheckAgents(ctx)
+	if ctx.Err() == nil {
+		d.recheckAgents(ctx)
+		d.settle.watch(was, ReadyRuntimes(d.runtimeStatus()))
+	}
+	// Reported even when Control Rod is stopping: the control plane stops after this daemon.
 	for i := 0; i < 3; i++ {
-		rc, cancel := context.WithTimeout(ctx, 30*time.Second)
+		rc, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		err = d.client.ReportAgentUpdate(rc, task.ID, results)
 		cancel()
 		if err == nil || ctx.Err() != nil {
@@ -191,6 +203,45 @@ func (d *Daemon) recheckAgents(ctx context.Context) {
 	if d.cfg.UpdateCheck != nil {
 		d.checkAgentUpdates(ctx)
 	}
+}
+
+// settling holds the runtimes that stopped being ready when an agent CLI changed. An install still
+// under way looks like a missing or broken agent, so these are probed again soon, a bounded number
+// of times, rather than left out of work until the next scheduled probe. Only the claim loop uses it.
+type settling struct {
+	runtimes []string
+	left     int
+	next     time.Time
+}
+
+// settleProbes and settleEvery bound the extra probes: about a minute in all.
+const settleProbes = 12
+
+var settleEvery = 5 * time.Second
+
+// watch adds the runtimes that were ready before a change and are not now.
+func (s *settling) watch(before, now []string) {
+	for _, rt := range before {
+		if !slices.Contains(now, rt) && !slices.Contains(s.runtimes, rt) {
+			s.runtimes = append(s.runtimes, rt)
+			s.left, s.next = settleProbes, time.Now().Add(settleEvery)
+		}
+	}
+	s.runtimes = slices.DeleteFunc(s.runtimes, func(rt string) bool { return slices.Contains(now, rt) })
+}
+
+// due reports whether it is time to probe the watched runtimes again, and counts that probe.
+func (s *settling) due() bool {
+	if len(s.runtimes) == 0 || time.Now().Before(s.next) {
+		return false
+	}
+	if s.left == 0 {
+		s.runtimes = nil
+		return false
+	}
+	s.left--
+	s.next = time.Now().Add(settleEvery)
+	return true
 }
 
 func strictOrEmpty(v string) string {

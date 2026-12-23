@@ -28,6 +28,10 @@
 
 Not done here: a live Update press on a real Mac, Ubuntu or WSL install.
 
+## Follow-up, 2026-12-23
+
+Tests: `TestAnUpdateThatBreaksAnNpmAgentPutsTheOldVersionBack`, `TestASlowFirstStartIsNotUndone`, `TestStoppingControlRodLetsAStartedUpdateFinish`, `TestStoppingDuringAnUpdateStillReportsIt`, `TestAnAgentGoneMidInstallIsNoticedWhenItReturns`, `TestSettlingProbesAgainSoonAndStops`, `TestUpdateSaysWhenTheAgentNoLongerStarts`, and a web test for the failed heading. Live runs with real npm and Codex packages: [evidence/interrupted-update.md](evidence/interrupted-update.md). Not run: the same live cases on macOS, and Codex's standalone installer, whose host this environment cannot reach.
+
 ## Required links
 
 [Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).

@@ -1,6 +1,6 @@
 # Verification: readme-shots-commit keeps pictures it did not make
 
-- E-01: `git diff` shows one removed `rm -f` line and a header comment; `python3 tools/check_workflow_timeouts.py` and YAML parse pass.
+- E-01: `git diff` shows the removed `rm -f` line, `cp --remove-destination`, a folder check and a header comment; a local trial shows plain `cp` writes through a symlinked picture name and `--remove-destination` does not, and an omitted picture is untouched; `python3 tools/check_workflow_timeouts.py` and YAML parse pass.
 - E-02: CI on PR 556: see the PR checks.
 - Status: pass.
 - Blind check: none; the owner's review stands as the independent check.

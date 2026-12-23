@@ -3,7 +3,7 @@
 **Change slug:** `readme-shots-keep-handmade`
 **Owner:** Ben Huffer
 **Date:** 2026-12-23
-**Status:** Approved by the owner, 2026-12-23.
+**Status:** Approved by the owner, 2026-12-23, for head `e5910c66`; the changed workflow awaits a fresh yes (see ship.md).
 
 ## Mission / need
 
@@ -11,7 +11,7 @@ A pull request that touches `readme-shots.yml` or its spec makes the readme-shot
 
 ## Proposal
 
-Remove the `rm -f docs/assets/readme/app/*.png` line from `.github/workflows/readme-shots-commit.yml` and say in the file's header why. No other check changes: the artifact is still validated, and the commit still may touch only `docs/assets/readme/app/*.png`.
+Remove the `rm -f docs/assets/readme/app/*.png` line from `.github/workflows/readme-shots-commit.yml` and say in the file's header why. The copy becomes `cp --remove-destination`, because the removed `rm` also kept the job from writing through a symlink the branch committed under a picture's name, and the job refuses a symlinked `docs/assets/readme/app` folder. No other check changes: the artifact is still validated, and the commit still may touch only `docs/assets/readme/app/*.png`.
 
 ## Owner decisions (fixed inputs)
 

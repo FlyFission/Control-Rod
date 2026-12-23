@@ -1,6 +1,6 @@
 # Ship: readme-shots-commit keeps pictures it did not make
 
-Release decision: **approved by the owner, 2026-12-23**, merge on green CI.
+Release decision: **needs a fresh owner yes**. The owner's yes of 2026-12-23 covers head `e5910c66`; the workflow changed afterwards (`cp --remove-destination`, folder check), so it is asked again.
 
 - Rollback: revert the merge. No data; the bot would delete hand-made pictures again.
 - Monitoring: the next pull request that touches `readme-shots.yml` or `readme-shots.spec.ts`: `terminal.png` stays and the other pictures refresh.
@@ -17,8 +17,8 @@ Recorded by the authoring agent, not signed for the owner.
 | Answer | Ben Huffer: "Yes, I approve #556 (.github/workflows/readme-shots-commit.yml). Record it and merge once CI is green." |
 | Given | 2026-12-23T21:36Z (UTC), in the authoring session |
 | Head when asked | `e5910c66` |
-| Later changes | This record only (`.nuclear/` is not a trust surface) |
-| Limit | Covers PR 556 as it stood when asked; merged only on green CI |
+| Later changes | The workflow changed after this yes: `cp --remove-destination` and a plain-folder check, added after a review found plain `cp` writes through a branch symlink. This yes does not cover it. |
+| Limit | Covers PR 556 at `e5910c66` only. Not enough to merge the current head; a fresh yes is recorded below once given. |
 
 ## Required links
 

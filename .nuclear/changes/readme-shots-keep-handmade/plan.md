@@ -1,6 +1,7 @@
 # Plan: readme-shots-commit keeps pictures it did not make
 
 1. Delete the `rm -f` line and update the header comment.
+1a. Copy with `cp --remove-destination` and refuse a symlinked picture folder, so the branch's symlinks are never written through.
 2. Check the workflow still parses and passes the repository's workflow checks.
 3. Merge on green CI and the owner's recorded yes.
 

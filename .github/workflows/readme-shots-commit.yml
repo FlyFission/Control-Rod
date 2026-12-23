@@ -92,7 +92,13 @@ jobs:
             echo "::error::Expected 1 to 20 pictures, found $count."; exit 1
           fi
           mkdir -p docs/assets/readme/app
-          cp -- "$SHOTS"/*.png docs/assets/readme/app/
+          # The branch is untrusted. The folder must be a real folder in this checkout, and
+          # --remove-destination unlinks a name before it is written, so a symlink the branch
+          # committed under a picture's name is replaced and never written through.
+          if [ "$(realpath docs/assets/readme/app)" != "$PWD/docs/assets/readme/app" ]; then
+            echo "::error::docs/assets/readme/app is not a plain folder of this checkout."; exit 1
+          fi
+          cp --remove-destination -- "$SHOTS"/*.png docs/assets/readme/app/
           git add -- docs/assets/readme/app
           if git diff --cached --quiet; then echo "No change to the pictures."; exit 0; fi
           if git diff --cached --name-only | grep -v '^docs/assets/readme/app/[^/]*\.png$' | grep -q .; then

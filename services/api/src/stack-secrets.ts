@@ -8,16 +8,23 @@ import { join } from "node:path";
 const handed = new Map<string, string>();
 const maskOnly: string[] = [];
 
-/** Reads and removes <home>/stack-secrets.json, if the launcher wrote one. */
+const LAUNCH_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Reads and removes this start's own <home>/stack-secrets-<launch>.json, if its launch wrote one
+ * (scripts/lib/stack-env.mjs names the launch in CONTROLROD_STACK_LAUNCH). Files other launches
+ * wrote are never read.
+ */
 export function loadStackSecrets(home: string): void {
-  const path = join(home, "stack-secrets.json");
+  const launch = process.env.CONTROLROD_STACK_LAUNCH ?? "";
+  if (!LAUNCH_ID.test(launch)) return;
+  const path = join(home, `stack-secrets-${launch}.json`);
   try {
     const got: unknown = JSON.parse(readFileSync(path, "utf8"));
     if (got && typeof got === "object") {
       for (const [k, v] of Object.entries(got)) {
         if (k === "mask" && Array.isArray(v)) maskOnly.push(...v.filter((x): x is string => typeof x === "string" && x.length > 0));
-        // A database address counts only when this start asked for an external database: a file left by
-        // an earlier start that never reached the control plane must not point this one at that database.
+        // A database address counts only when this start asked for an external database.
         else if (k.startsWith("CONTROLROD_") && process.env.CONTROLROD_EXTERNAL_DATABASE !== "1") continue;
         else if (typeof v === "string" && v) handed.set(k, v);
       }

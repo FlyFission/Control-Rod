@@ -22,15 +22,16 @@ export function testsSentence(t: TestRun): string {
 
 /**
  * One line on the card: what happened when Control Rod ran the project's tests after the author
- * finished. A failed or not-run line opens the end of the output. Renders nothing without a record.
+ * finished, and whether the change edits those tests (services/api test-changes.ts). A failed or not-run line opens the end of the output. Renders nothing without a record.
  */
-export function TestsLine({ runs }: { runs: readonly Run[] | undefined }) {
+export function TestsLine({ runs, findings }: { runs: readonly Run[] | undefined; findings?: readonly { id: string }[] | undefined }) {
   const t = latestTests(runs);
   if (t === undefined) return null;
   const tail = t.output_tail?.trim();
+  const edited = findings?.some((f) => f.id === "TEST-CHANGES") === true;
   return (
     <div className="small tests-line" role="status">
-      <p className="small">{testsSentence(t)}</p>
+      <p className="small">{testsSentence(t)}{edited ? ". This change also edits its tests." : ""}</p>
       {t.outcome !== "passed" && tail ? (
         <details>
           <summary className="small muted">End of the test output</summary>

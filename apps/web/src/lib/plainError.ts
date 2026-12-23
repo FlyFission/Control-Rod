@@ -101,6 +101,7 @@ export const FAILURE_KIND_WORDS: Record<FailureKind, PlainError> = {
   "unfinished-turn": { what: "The agent said it was done but did not exit, so Control Rod ended it." },
   exited: { what: "The agent's program quit before it finished." },
   "service-outage": { what: "The agent's service had a problem on its side.", fix: "Wait a little, then run it again, or pick another agent." },
+  "usage-limit": { what: "The agent's usage limit was used up partway through.", fix: "Wait for it to reset, or pick another agent." },
   "env-baseline": {
     what: "Control Rod tried the project's tests on this computer before any change, and they don't pass yet, so the agent was not started and no agent run was spent.",
     fix: "Get the tests passing on this computer (the reason is under Details), then run the card again.",

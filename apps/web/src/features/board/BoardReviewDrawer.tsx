@@ -593,7 +593,7 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
         "Check result",
         checkSummary,
         <>
-          <TestsLine runs={runs} />
+          <TestsLine runs={runs} findings={pre?.findings} />
           {pre ? (
             <>
               <ScopeDriftNote drift={view.scope_drift} />

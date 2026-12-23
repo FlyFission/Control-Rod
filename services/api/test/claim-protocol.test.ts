@@ -42,7 +42,9 @@ const PINNED: Record<number, string> = {
   // Repinned when FailureKind and waiting_cause gained service-outage and Run the optional
   // retry_after (change record outage-retry). Version 1 stays: the kind is written at a run's end,
   // and the claim removes the hold and its time before the Job is built.
-  1: "d7f9c5d8479bbe2606d95e5b76b52436e4a55296e0d1075e2e0840ed22123931",
+  // Repinned when FailureKind gained usage-limit (change record agent-usage-limits). Version 1 stays:
+  // the kind is written at a run's end, never on a queued run.
+  1: "051a4430b05615a6d8def7ead7f5b6cf7ea8b44d781c063da594763b4c94cb05",
 };
 
 describe("claim protocol", () => {

@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
 // TurnError is what an agent CLI itself said about a failed turn: a fixed reason Control Rod can
 // put in plain words, and the CLI's own text, clipped. It is read from the CLI's end-of-turn report
-// (Claude Code's error result, Codex's turn.failed or error event) or, after an error exit, from a
-// stderr line that matches a known reason. It only explains a failure the daemon already found; it
+// (Claude Code's error result, Codex's turn.failed or error event, Antigravity's or Grok's failed
+// result) or, after an error exit, from a stderr line that matches a known reason. It only explains a failure the daemon already found; it
 // never decides one.
 type TurnError struct {
 	// Reason is one of the turnReason* values, or "" when the text matched none of them.
@@ -21,6 +22,8 @@ type TurnError struct {
 	// server error or an overload, not every service problem (a refused connection can be this
 	// computer's own).
 	Outage bool
+	// ResetKnown is set when the report names a usage limit and when it resets (limit_notice.go).
+	ResetKnown bool
 }
 
 // outagePattern matches a vendor's service failing on its side. A bare number is not enough: "500"
@@ -92,10 +95,16 @@ func oneLine(s string) string {
 }
 
 // TurnErrorOf reads a failed turn's report from one stdout line: a Claude Code result with is_error
-// or an error subtype, a Codex turn.failed, or a Codex error event. ok is false for any other line.
+// or an error subtype, a Codex turn.failed, a Codex error event, or the failed result of Antigravity
+// or the Grok bridge. ok is false for any other line.
 func TurnErrorOf(line string) (TurnError, bool) {
 	if !strings.HasPrefix(line, "{") {
 		return TurnError{}, false
+	}
+	if text, ok := failureReport(line); ok {
+		said := oneLine(text)
+		_, known := limitNotice(line, time.Now())
+		return TurnError{Reason: classifyTurnText(said), Said: said, ResetKnown: known}, true
 	}
 	var ev struct {
 		Type    string          `json:"type"`

@@ -34,6 +34,11 @@ describe("the tests line", () => {
     expect(screen.getByText("Tests did not run: pnpm is not installed on this computer")).toBeTruthy();
   });
 
+  it("says when the change also edits its tests", async () => {
+    await renderPage(<TestsLine runs={[run("author", { outcome: "passed", command: ["pnpm", "test"], exit_code: 0, duration_ms: 41_000 })]} findings={[{ id: "TEST-CHANGES" }]} />);
+    expect(screen.getByText("Tests passed (pnpm test, 41 s). This change also edits its tests.")).toBeTruthy();
+  });
+
   it("shows nothing for a card with no test record", async () => {
     const { container } = await renderPage(<TestsLine runs={[run("author"), run("pre-check")]} />);
     expect(container.querySelector(".tests-line")).toBeNull();

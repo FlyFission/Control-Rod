@@ -106,6 +106,8 @@ describe("a failed check sends back a scoped fix", () => {
     });
     const check = await claim(["codex"]);
     expect(check.run.role).toBe("pre-check");
+    expect(input(check, "BRIEF.md")).not.toContain("## What the last check found");
+    expect(input(check, "previous-findings.json")).toBeUndefined();
     const done = await asDaemon(`/runner/runs/${check.run.id}/complete`, {
       status: "succeeded",
       outputs: [],
@@ -169,6 +171,12 @@ describe("a failed check sends back a scoped fix", () => {
     expect(check2.run.role).toBe("pre-check");
     expect(JSON.parse(input(check2, "scope-drift.json") ?? "null")).toEqual(drift);
     expect(input(check2, "BRIEF.md")).toContain("## Changes outside the fix scope");
+    // The second check is told what the first one found, as claims to look at after its own reading.
+    const recheck = input(check2, "BRIEF.md") ?? "";
+    expect(recheck).toContain("## What the last check found");
+    expect(recheck).toContain("the check of round 1");
+    expect(recheck).toContain("Rating has no source");
+    expect(JSON.parse(input(check2, "previous-findings.json") ?? "null")).toMatchObject({ round: 1, findings: [{ id: "F-001" }, { id: "F-002" }] });
 
     // A third round knows what the first was sent back for, so it does not undo that fix.
     await asDaemon(`/runner/runs/${check2.run.id}/complete`, {

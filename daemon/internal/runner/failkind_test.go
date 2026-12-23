@@ -67,3 +67,27 @@ func TestRunFailKindNamesAServiceOutage(t *testing.T) {
 		}
 	}
 }
+
+// A usage limit whose report says when it resets is its own kind, so the card can wait for it (change
+// record agent-usage-limits). Without a reset time it stays what it was.
+func TestRunFailKindNamesAUsageLimitWithAReset(t *testing.T) {
+	exitErr := exec.Command("false").Run()
+	for _, c := range []struct {
+		name  string
+		adapt Adapter
+		line  string
+		err   error
+		want  string
+	}{
+		{"antigravity, clean exit", agyAdapter{}, agyFailed("Usage limit reached. Resets in 2h"), errTurnFailed, "usage-limit"},
+		{"grok, error exit", grokAdapter{}, grokFailed("Usage limit reached. Resets in 2h"), exitErr, "usage-limit"},
+		{"no reset time", agyAdapter{}, agyFailed("Usage limit reached."), errTurnFailed, ""},
+		{"stopped by the person", agyAdapter{}, agyFailed("Usage limit reached. Resets in 2h"), errStopped, "stopped"},
+	} {
+		buf := &logBuffer{adapt: c.adapt, admit: NewAdmission(20, 200)}
+		buf.add(c.line)
+		if got := runFailKind(c.err, buf); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}

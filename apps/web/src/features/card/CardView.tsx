@@ -229,7 +229,7 @@ function ReviewTab({ view }: { view: PackageView }) {
         <Decisions view={view} />
       </div>
       <div className="pkg-col">
-        <TestsLine runs={view.runs} />
+        <TestsLine runs={view.runs} findings={view.pre_check?.findings} />
         <PreCheck record={view.pre_check} />
         <ScopeDriftNote drift={view.scope_drift} />
         <CriterionCoverage view={view} />

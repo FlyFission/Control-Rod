@@ -121,7 +121,9 @@ enum RunRole {
  * env-baseline: the project's tests did not pass on the unchanged base commit in this machine's sandbox
  * (or could not run there), so the author never started (change record baseline-first-gate);
  * service-outage: the agent reported that its vendor's service was down or overloaded (change record
- * outage-retry).
+ * outage-retry);
+ * usage-limit: the agent reported that its usage limit is used up and when it resets (change record
+ * agent-usage-limits).
  */
 enum FailureKind {
   shutdown: "shutdown",
@@ -134,6 +136,7 @@ enum FailureKind {
   exited: "exited",
   `env-baseline`: "env-baseline",
   `service-outage`: "service-outage",
+  `usage-limit`: "usage-limit",
 }
 
 enum RunStatus {

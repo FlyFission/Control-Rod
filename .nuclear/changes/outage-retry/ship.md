@@ -1,6 +1,6 @@
 # Ship: Wait and try again after a service outage; whole token counts
 
-Release decision: **pending** the owner's yes, which must cover `daemon/internal/runner/` and `spec/`.
+Release decision: **owner signed off on `daemon/internal/runner/` and `spec/` in PR #543; merge on green CI.**
 
 - Rollback: revert the merge. No migration. A run still waiting at that moment would keep an unknown field; let waiting cards start, or stop them, first.
 - Monitoring after merge: the next vendor outage should show "The agent's service had a problem on its side" with a time on the card, and the card should start again on its own.
@@ -8,7 +8,9 @@ Release decision: **pending** the owner's yes, which must cover `daemon/internal
 
 ## Signature
 
-Pending.
+| Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
+| --- | --- | --- | --- | --- | --- |
+| Merge PR #543, changing `daemon/internal/runner/` and `spec/`, at head `b9b9eeb` (sole-maintainer sign-off) | Decision card: "Merge PR 543, including changes to daemon/internal/runner/ and spec/?" (option: "All four fixes go to main, with your yes recorded for the protected daemon/internal/runner/ and spec/ files.") | Chose "Yes, merge it" | 2026-12-23 08:14 America/New_York (13:14 UTC) | Ben's project thread with the agent | Recorded by the agent; not the maintainer's signature or initials |
 
 ## Required links
 

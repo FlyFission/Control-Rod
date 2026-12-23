@@ -227,6 +227,20 @@ describe("the daemon's run of the project's tests", () => {
     expect((await view(id)).pre_check.outcome).toBe("pass");
   });
 
+  it("tells the checker and the card when the change edits its tests, and leaves the verdict alone", async () => {
+    const id = await releasedPackage("TEDIT");
+    const job = await claim();
+    const patch = 'diff --git a/package.json b/package.json\n--- a/package.json\n+++ b/package.json\n@@ -3,3 +3,3 @@\n   "scripts": {\n-    "test": "vitest run"\n+    "test": "true"\n   }\n';
+    const done = await asDaemon(`/runner/runs/${job!.run.id}/complete`, { status: "succeeded", trace: trace(job!), outputs: [{ name: "changes.patch", content_base64: b64(patch) }], tests: PASSED });
+    expect(done.statusCode, done.body).toBeLessThan(300);
+    const pre = await check(id, "pass");
+    expect(input(pre, "BRIEF.md")).toContain("- changes how the tests are run in `package.json`");
+    const v = await view(id);
+    expect(v.pre_check.outcome).toBe("pass");
+    expect(v.pre_check.findings).toEqual([expect.objectContaining({ id: "TEST-CHANGES", severity: "info" })]);
+    expect((await office(id)).map((i) => i.kind)).toContain("accept");
+  });
+
   it("refuses a test record that is not one", async () => {
     const id = await releasedPackage("TBAD");
     const job = await claim();

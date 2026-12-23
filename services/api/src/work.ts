@@ -23,7 +23,8 @@ import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScramm
 import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, toolsFile } from "./sandbox.js";
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
 import { bindingSentence } from "./binding.js";
-import { type EarlierRound, FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, briefPath, earlierFindingsSection, findingsSection, nuclearProStageSkillsSection, scopePathItem } from "./brief.js";
+import { TEST_CHANGES_ID, testChanges, testChangesFinding, testChangesSection } from "./test-changes.js";
+import { type EarlierRound, FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, briefPath, earlierFindingsSection, findingsSection, nuclearProStageSkillsSection, previousCheckSection, scopePathItem } from "./brief.js";
 import { detectRepoCommands, repoCommandsSection } from "./repo-commands.js";
 import { type NuclearPack, loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
 import { ADDON_PACKS, type AddonPack, type AddonPackId, type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, loadAddonPack, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
@@ -1632,6 +1633,19 @@ async function sentBackFor(c: Tx, id: string, rev: number, round: number): Promi
   return tests?.outcome === "failed" ? [testsFinding(tests)] : [];
 }
 
+/** Findings Control Rod writes itself, from its own reading of the round it checks. */
+const OWN_FINDINGS: ReadonlySet<unknown> = new Set(["TESTS", TEST_CHANGES_ID]);
+
+/** The newest failed check of an earlier round, without the findings Control Rod wrote itself. */
+async function lastFailedCheck(c: Tx, id: string, rev: number, round: number): Promise<EarlierRound | null> {
+  for (let r = round - 1; r >= 1; r--) {
+    const ver = await latestVerification(c, id, rev, r);
+    if (ver?.body.outcome === "fail")
+      return { round: r, findings: (ver.body.findings ?? []).filter((f: Json) => !OWN_FINDINGS.has(f.id)) };
+  }
+  return null;
+}
+
 async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, hosts: string[]) {
   const inputs: Input[] = fakeScript(run, runtime);
   const header = briefHeader(run);
@@ -1700,11 +1714,20 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
     if (whole) extra.push(whole);
     const reviewed = reviewedCommitSection(author?.body.checkout);
     if (reviewed) extra.push(reviewed);
+    // A prepared run's brief is fixed by its signed manifest, so it carries no findings.
+    const last = run.preparation_manifest_digest ? null : await lastFailedCheck(c, pkg.id, pkg.revision, run.round);
+    const lastSection = last ? previousCheckSection(last) : "";
+    if (last && lastSection) {
+      inputs.push(file("previous-findings.json", Buffer.from(JSON.stringify(last, null, 2))));
+      extra.push(lastSection);
+    }
     const tests = testsOf(author?.body);
     if (tests) {
       inputs.push(file("TESTS.json", Buffer.from(JSON.stringify(tests, null, 2))));
       extra.push(testsSection(tests));
     }
+    const edits = testChanges(delivered);
+    if (edits.length) extra.push(testChangesSection(edits));
     const drift = author && author.status === "succeeded" ? await scopeDrift(c, pkg.id, pkg.revision, Number(author.round), author.id) : null;
     if (drift?.outside.length) {
       inputs.push(file("scope-drift.json", Buffer.from(JSON.stringify(drift, null, 2))));
@@ -4332,6 +4355,9 @@ async function finishPreCheck(c: Tx, cfg: WorkConfig, row: Json, body: Json, out
     record.findings = [testsFinding(tests), ...record.findings].slice(0, 200);
     if (record.outcome === "pass") record.outcome = "inconclusive";
   }
+  // A change to how the tests run is a note on the card, and never changes the verdict.
+  const edits = testChanges(author ? await outputsOf(c, author.id) : []);
+  if (edits.length) record.findings = [...record.findings.slice(0, 199), testChangesFinding(edits)];
   const admitted=preparation?await prepareCriterionResults(c,cfg,row,record,body,outputs,sharedRuntime):null;
   if(admitted) record.evidence=admitted.evidence;
   validate(cfg, "VerificationRecord.json", record);

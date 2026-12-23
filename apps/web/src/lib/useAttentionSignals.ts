@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
 import type { InboxView } from "../api/types.js";
 import { attentionKey, desktopBridge, newArrivals, notificationText, notifySupport, readNotifyChoice, titleWithCount } from "./attention.js";
 
@@ -7,6 +7,14 @@ export type InboxRead = { data: InboxView | undefined; isSuccess: boolean; isErr
 
 const COUNT_PREFIX = /^\(\d+\)\s+/;
 
+/** Takes the notification this tab showed off the screen, in the browser or the desktop app. */
+function closeShown(shown: RefObject<Notification | null>, keys: RefObject<ReadonlySet<string>>): void {
+  shown.current?.close();
+  shown.current = null;
+  keys.current = new Set();
+  void desktopBridge()?.closeNotification?.();
+}
+
 /**
  * Keeps the tab title's count in step with what waits on the viewer, and, when they turned it on,
  * shows one browser notification for items that arrive while the tab is hidden (pattern AW1, AW2).
@@ -14,7 +22,8 @@ const COUNT_PREFIX = /^\(\d+\)\s+/;
  *
  * The count shows only after a successful read; after a failed refresh the title drops it rather
  * than show a number that may be stale. The first successful read for a person is the baseline, so
- * opening the app never notifies about work that was already waiting.
+ * opening the app never notifies about work that was already waiting. The notification closes itself
+ * once a successful read shows that everything it was about has been handled.
  */
 export function useAttentionSignals(user: string | undefined, inbox: InboxRead, onOpenInbox: () => void): void {
   const base = useRef<string | null>(null);
@@ -24,6 +33,8 @@ export function useAttentionSignals(user: string | undefined, inbox: InboxRead, 
   // The one notification this tab showed, closed again when the person changes or the shell unmounts
   // (sign-out), so nothing stays up for the next person at this browser.
   const shown = useRef<Notification | null>(null);
+  // What that notification was about (attentionKey); empty when none is up.
+  const shownKeys = useRef<ReadonlySet<string>>(new Set());
 
   if (base.current === null && typeof document !== "undefined") base.current = document.title.replace(COUNT_PREFIX, "");
 
@@ -49,14 +60,7 @@ export function useAttentionSignals(user: string | undefined, inbox: InboxRead, 
     });
   }, []);
 
-  useEffect(
-    () => () => {
-      shown.current?.close();
-      shown.current = null;
-      void desktopBridge()?.closeNotification?.();
-    },
-    [user],
-  );
+  useEffect(() => () => closeShown(shown, shownKeys), [user]);
 
   useEffect(() => {
     if (!fresh) return;
@@ -65,6 +69,7 @@ export function useAttentionSignals(user: string | undefined, inbox: InboxRead, 
     const before = seen.current;
     seen.current = { user, keys };
     if (before === null || before.user !== user) return;
+    if (shownKeys.current.size > 0 && ![...shownKeys.current].some((k) => keys.has(k))) closeShown(shown, shownKeys);
     const arrived = newArrivals(before.keys, items);
     if (arrived.length === 0) return;
     if (!readNotifyChoice(user) || notifySupport() !== "granted") return;
@@ -75,7 +80,9 @@ export function useAttentionSignals(user: string | undefined, inbox: InboxRead, 
     if (!away) return;
     const text = notificationText(arrived);
     if (text === null) return;
+    const about = new Set(arrived.map(attentionKey));
     if (bridge?.notify) {
+      shownKeys.current = about;
       void bridge.notify({ title: text.title, body: text.body, route: "/inbox" });
       return;
     }
@@ -83,6 +90,7 @@ export function useAttentionSignals(user: string | undefined, inbox: InboxRead, 
       shown.current?.close();
       const n = new window.Notification(text.title, { body: text.body, tag: "cr-inbox" });
       shown.current = n;
+      shownKeys.current = about;
       n.onclick = () => {
         window.focus();
         open.current();

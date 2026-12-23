@@ -198,6 +198,9 @@ const REQUIRED_READS: readonly string[] = ["packages", "office"];
 /** A stream that sends nothing for this long is treated as dropped. The server sends a heartbeat about every 15 s. */
 export const STALL_MS = 45_000;
 
+/** How long a page without its stream waits before each new try; the last wait repeats until a stream answers. */
+export const REDIAL_MS: readonly number[] = [1_000, 2_000, 5_000, 10_000, 30_000];
+
 /** Back to the state before any stream has opened. Called by tests and by the identity transition (lib/session.ts), so signing out or in as someone else starts clean. */
 export function resetLiveStatus() {
   lastEventId = undefined;
@@ -246,20 +249,45 @@ export function useLiveEvents(enabled: boolean): void {
     let recovering = false;
     let closed = false;
     let epoch = 0;
+    let down = false;
+    let tries = 0;
+    let redial: ReturnType<typeof setTimeout> | undefined;
+    let lastFrameAt = Date.now();
 
     // Any frame means the stream is alive. A frame that ends a drop also refreshes everything on
     // screen: replay covers missed events, but a reconnect that could not resume (or a native retry
     // that started at the head) must not leave the outage's changes unseen.
-    // A stream that never opens, or goes quiet, is closed and read as unknown; Reconnect opens another.
+    // A stream that never opens, or goes quiet, is closed and read as unknown, and another is opened
+    // after each REDIAL_MS wait until one answers. The Reconnect control still opens one at once.
+    const scheduleRedial = () => {
+      down = true;
+      if (redial !== undefined) return;
+      redial = setTimeout(() => {
+        redial = undefined;
+        tries++;
+        stream.redial();
+        scheduleRedial();
+      }, REDIAL_MS[Math.min(tries, REDIAL_MS.length - 1)]);
+    };
+    const redialNow = (ask: boolean) => {
+      clearTimeout(redial);
+      redial = undefined;
+      tries = 0;
+      stream.redial(ask);
+      scheduleRedial();
+    };
+    const onStall = () => {
+      clearTimeout(stall);
+      stall = undefined;
+      epoch++;
+      markUnknown();
+      window.dispatchEvent(new Event(LIVE_GAP_EVENT));
+      stream.drop();
+      scheduleRedial();
+    };
     const armStall = () => {
       if (stall !== undefined) clearTimeout(stall);
-      stall = setTimeout(() => {
-        stall = undefined;
-        epoch++;
-        markUnknown();
-        window.dispatchEvent(new Event(LIVE_GAP_EVENT));
-        stream.drop();
-      }, STALL_MS);
+      stall = setTimeout(onStall, STALL_MS);
     };
     armStall();
     // After a drop the stream stays unknown until everything on screen has been read again and the
@@ -297,6 +325,10 @@ export function useLiveEvents(enabled: boolean): void {
     };
     const alive = (msg?: { lastEventId?: string }) => {
       if (msg?.lastEventId) lastEventId = msg.lastEventId;
+      down = false;
+      lastFrameAt = Date.now();
+      clearTimeout(redial);
+      redial = undefined;
       armStall();
       if (liveState.status !== "unknown") return markLive();
       if (!recovering) void recover();
@@ -383,6 +415,13 @@ export function useLiveEvents(enabled: boolean): void {
       stall = undefined;
       markUnknown();
       window.dispatchEvent(new Event(LIVE_GAP_EVENT));
+      scheduleRedial();
+    };
+    // Only a heartbeat, seconds into a stream, shows that it holds; a stream that opens and drops
+    // again keeps its longer wait.
+    const onHeartbeat = (msg: MessageEvent<string>) => {
+      tries = 0;
+      alive(msg);
     };
     const onFrame = (msg: MessageEvent<string>) => alive(msg);
     const stream = openSharedStream({
@@ -393,7 +432,7 @@ export function useLiveEvents(enabled: boolean): void {
       handlers: {
         open: () => alive(),
         checkpoint: onFrame,
-        heartbeat: onFrame,
+        heartbeat: onHeartbeat,
         loss: onLoss,
         error: onError,
         message: onMessage,
@@ -401,8 +440,24 @@ export function useLiveEvents(enabled: boolean): void {
         "run-activity": onRunActivity,
       },
     });
+    // The network coming back, or someone returning to the tab, is worth a try at once. Every tab hears
+    // "online", so only the one that holds the stream acts on it. Timers rest while a computer sleeps,
+    // so a tab that comes back also counts the silence it slept through.
+    const onOnline = () => {
+      if (down) redialNow(false);
+    };
+    const onVisible = () => {
+      if (!isVisible()) return;
+      if (!down && Date.now() - lastFrameAt >= STALL_MS) onStall();
+      if (down) redialNow(true);
+    };
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       closed = true;
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
+      clearTimeout(redial);
       activityCoalescer.dispose();
       if (timer !== undefined) clearTimeout(timer);
       if (stall !== undefined) clearTimeout(stall);

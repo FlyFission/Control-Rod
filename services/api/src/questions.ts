@@ -280,6 +280,17 @@ export const CONFIRMED_PLAN_SECTION = [
   "",
 ].join("\n");
 
+/** The output where the author says in one sentence what changed. */
+export const SUMMARY_FILE = "SUMMARY.txt";
+
+/** Asks a card that ends in a pull request for the sentence its summary opens with (work-contracts.ts writerSentence). */
+export const SUMMARY_GUIDE = [
+  "## Say what changed in one sentence",
+  "",
+  `Write ${SUMMARY_FILE} in your outputs: one plain sentence, at most 120 characters, on what works differently now for someone using it. Name no files and claim no test results; Control Rod adds both. The owner reads it first, before merging.`,
+  "",
+].join("\n");
+
 /** The output where an author lists the choices it made that the card did not settle. */
 export const CHOICES_FILE = "CHOICES.json";
 

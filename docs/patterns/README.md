@@ -15,6 +15,7 @@ Each pattern file starts with a provenance header: the source, its license, the 
 
 ## Files
 
+- `agent-workspaces.md`: six agent workspaces (MIT or Apache-2.0). Ideas on live updates that reconnect, alerts that close when handled, one key to the next waiting item, real model names, a one-sentence summary and tighter fix rounds (adopted). Ideas only.
 - `headroom.md`: Headroom, a local layer that shrinks what coding agents send to a model (Apache-2.0). Ideas on instruction files written from transcripts, fail-closed release evidence, paired benchmarks and byte-for-byte gateway forwarding; read only part of the repo. Change record: `headroom-patterns`.
 - `herdr.md`: herdr, a terminal runtime for coding agents (Apache-2.0). Ideas on background terminals, remote machines, agent state and owning the terminal instead of plugging into the agent; read the README and issue titles only. Decision input for ADR 0024.
 - `kandev.md`: Kandev, an open workbench for coding agents (AGPL-3.0). Decision: ADR 0019.

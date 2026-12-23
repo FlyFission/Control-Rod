@@ -188,7 +188,7 @@ export function checkMachine(d, { me = "controlrod", packaged = false } = {}) {
   const cliRows = agentCliRows(d);
   agentLines.push(...cliRows);
   // At least one agent Control Rod can start here, found on PATH.
-  const startable = d.platform() === "darwin" ? ["claude", "codex", "agy", "grok"] : ["claude", "codex"];
+  const startable = d.platform() === "darwin" ? ["claude", "codex", "agy", "grok"] : ["claude", "codex", "grok"];
   if (!startable.some((c) => d.which(c))) agentsOk = false;
   const notes = [];
   if (problems.some((p) => !p.blocking)) {

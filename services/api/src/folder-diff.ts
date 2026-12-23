@@ -90,6 +90,12 @@ async function keepUnchangedLfs(git: Git, env: Record<string, string>, folder: s
 }
 
 /**
+ * A pathspec that leaves out exactly `path`. It is a pattern with its first character escaped: git add
+ * refuses a plain path, even an excluded one, that lies in an ignored folder.
+ */
+const excludeSpec = (path: string) => `:(exclude,glob)${/^[*?[\]\\]/.test(path) ? "" : "\\"}${path.replace(/[*?[\]\\]/g, "\\$&")}`;
+
+/**
  * Submodules (from `git ls-files -s -z`) whose folder holds a Git entry. A card's folder starts with
  * its submodules empty, so what is there was made during the run: Git would open it as a repository
  * with settings of its own, so it is left out, as the daemon's patch leaves it out.
@@ -128,7 +134,7 @@ export async function folderDiff(folder: string, gitDir: string, base: string, r
       GIT_ALTERNATE_OBJECT_DIRECTORIES: objects,
     };
     await git(["read-tree", base], isolated);
-    await git(["add", "--all", "--", ".", RUN_DIR_PATHSPEC, ...filledSubmodules(folder, await git(["ls-files", "-s", "-z"], isolated)).map((p) => `:(exclude,literal)${p}`)], isolated);
+    await git(["add", "--all", "--", ".", RUN_DIR_PATHSPEC, ...filledSubmodules(folder, await git(["ls-files", "-s", "-z"], isolated)).map(excludeSpec)], isolated);
     await keepUnchangedLfs(git, isolated, folder, base);
     const files = parseNumstat(await git(["diff", "--cached", "--no-renames", "--no-textconv", "--no-ext-diff", "--numstat", "-z", base], isolated));
     const diff: FolderDiff = {

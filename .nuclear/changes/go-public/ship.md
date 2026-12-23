@@ -17,7 +17,7 @@ Recorded by the authoring agent, not signed for the owner.
 | Answer | Ben Huffer chose "Yes, add the fix, merge on green" |
 | Given | 2026-12-23T22:10:49Z (UTC) |
 | Head when asked | `180dddc4`, with the added change held as a patch at that time |
-| Later changes | The added change as asked, and this record |
+| Later changes | The added change as asked, review fixes within the named files and `services/api/`, and this record |
 | Limit | Covers PR 558 and the files named in the question; merged only on green CI |
 
 ## Required links

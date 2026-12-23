@@ -57,12 +57,15 @@ func TestRestoreBaseRefusesAMovedGitLink(t *testing.T) {
 func TestWorktreePatchLeavesAFilledSubmoduleOut(t *testing.T) {
 	b := checkoutFixture(t)
 	head := gitIn(t, b.Path, "rev-parse", "HEAD")
-	gitIn(t, b.Path, "update-index", "--add", "--cacheinfo", "160000,"+head+",vendor/lib")
+	gitIn(t, b.Path, "update-index", "--add", "--cacheinfo", "160000,"+head+",vendor/l[i]b")
+	// Ignored as well: a tracked submodule can sit in a folder .gitignore names.
+	mustWrite(t, filepath.Join(b.Path, ".gitignore"), "vendor/\n", 0o644)
+	gitIn(t, b.Path, "add", ".gitignore")
 	gitIn(t, b.Path, "commit", "-q", "-m", "submodule")
 	b.Head = gitIn(t, b.Path, "rev-parse", "HEAD")
 
 	marker := filepath.Join(t.TempDir(), "ran")
-	sub := filepath.Join(b.Path, "vendor", "lib")
+	sub := filepath.Join(b.Path, "vendor", "l[i]b")
 	mustWrite(t, filepath.Join(sub, "f.txt"), "one\n", 0o644)
 	mustWrite(t, filepath.Join(sub, ".gitattributes"), "* filter=x\n", 0o644)
 	gitIn(t, sub, "init", "-q")
@@ -76,7 +79,7 @@ func TestWorktreePatchLeavesAFilledSubmoduleOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(patch), "+after") || strings.Contains(string(patch), "vendor/lib") {
+	if !strings.Contains(string(patch), "+after") || strings.Contains(string(patch), "vendor/l[i]b") {
 		t.Fatalf("patch:\n%s", patch)
 	}
 	if _, err := checkoutAtBase(b.Path); err != nil {

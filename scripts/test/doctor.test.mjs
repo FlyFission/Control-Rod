@@ -107,6 +107,8 @@ test("on Linux, Antigravity says it runs on macOS only, and Grok CLI counts (RM-
   // Found but not startable here, so they do not count as an agent that can run.
   const only = checkMachine(fake({ path: { ...tools, bwrap: "0.9", socat: "1.8", agy: "1.0" } }));
   assert.equal(only.agentsOk, false);
+  const grokOnly = checkMachine(fake({ path: { ...tools, bwrap: "0.9", socat: "1.8", grok: "0.5" } }));
+  assert.equal(grokOnly.agentsOk, true);
 });
 
 test("on macOS, Antigravity counts as an agent that can run", () => {

@@ -21,7 +21,10 @@ describe("a card folder's changes", () => {
     writeFileSync(join(root, "f.txt"), "before\n");
     git(root, "add", "f.txt");
     git(root, "commit", "-q", "-m", "one");
-    git(root, "update-index", "--add", "--cacheinfo", `160000,${git(root, "rev-parse", "HEAD")},lib`);
+    git(root, "update-index", "--add", "--cacheinfo", `160000,${git(root, "rev-parse", "HEAD")},vendor/l[i]b`);
+    // Ignored as well: a tracked submodule can sit in a folder .gitignore names.
+    writeFileSync(join(root, ".gitignore"), "vendor/\n");
+    git(root, "add", ".gitignore");
     git(root, "commit", "-q", "-m", "submodule");
     const card = join(top, "card");
     git(root, "worktree", "add", "-q", "-b", "card", card);
@@ -29,7 +32,7 @@ describe("a card folder's changes", () => {
     const base = git(card, "rev-parse", "HEAD");
 
     const marker = join(top, "ran");
-    const sub = join(card, "lib");
+    const sub = join(card, "vendor", "l[i]b");
     mkdirSync(sub, { recursive: true });
     writeFileSync(join(sub, "g.txt"), "one\n");
     writeFileSync(join(sub, ".gitattributes"), "* filter=x\n");

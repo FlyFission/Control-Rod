@@ -59,7 +59,7 @@ func worktreePatch(ctx context.Context, b *CheckoutBinding, maxBytes int64) ([]b
 		return nil, err
 	}
 	for _, p := range filledSubmodules(b.Path, entries) {
-		add = append(add, ":(exclude,literal)"+p)
+		add = append(add, excludeSpec(p))
 	}
 	if _, err := git(add...); err != nil {
 		return nil, err
@@ -72,6 +72,21 @@ func worktreePatch(ctx context.Context, b *CheckoutBinding, maxBytes int64) ([]b
 		return nil, fmt.Errorf("the changes are %d bytes, over the %d byte limit for one output", len(out), maxBytes)
 	}
 	return out, nil
+}
+
+// excludeSpec is a pathspec that leaves out exactly path. It is written as a pattern with its first
+// character escaped: git add refuses a plain path, even an excluded one, that lies in an ignored
+// folder.
+func excludeSpec(path string) string {
+	var b strings.Builder
+	b.WriteString(":(exclude,glob)")
+	for i := 0; i < len(path); i++ {
+		if i == 0 || strings.IndexByte(`*?[]\`, path[i]) >= 0 {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(path[i])
+	}
+	return b.String()
 }
 
 // filledSubmodules lists the submodules in index entries (`git ls-files -s -z`) whose folder in the

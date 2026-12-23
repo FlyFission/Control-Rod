@@ -755,6 +755,15 @@ export async function removeWorktreeSafely(opts: {
     }
     filterEnv = await filterDisableEnv(resolvedWt, workspaceRoot);
     if (!force) {
+      // Git refuses to remove a worktree with a submodule checked out in it, changed or not. Refuse
+      // first, without git opening the submodule, whose settings are its own.
+      if (await hasInitializedSubmodule(resolvedWt, workspaceRoot, filterEnv)) {
+        throw new Refusal(
+          409,
+          "worktree-dirty",
+          "Worktree has a submodule checked out in it. Save what you need from it, or pass force=true.",
+        );
+      }
       const { dirty, hasHydratedLfsClean } = await inspectRepoDirtiness(resolvedWt, workspaceRoot, filterEnv);
       if (dirty) {
         throw new Refusal(
@@ -763,7 +772,7 @@ export async function removeWorktreeSafely(opts: {
           "Worktree has uncommitted changes. Commit, checkpoint, or pass force=true.",
         );
       }
-      if (hasHydratedLfsClean && !(await hasInitializedSubmodule(resolvedWt, workspaceRoot, filterEnv))) {
+      if (hasHydratedLfsClean) {
         // Hydrated LFS files match their indexed pointer bytes; single --force still preserves worktree locks.
         passSingleForce = true;
       }

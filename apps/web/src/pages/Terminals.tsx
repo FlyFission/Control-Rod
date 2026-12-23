@@ -9,7 +9,8 @@ import { isVisible } from "../lib/live.js";
 import "./terminals.css";
 
 /**
- * Terminals: every shell this person has open, one row each, running ones first. A row names its card
+ * Terminals: every shell this person has open, one row each. A row whose card has something in the
+ * Inbox says "Waiting for you" and comes first; then running ones. A row names its card
  * (or, for a shell with no card, its repository), its folder and how long it has run; Open shows the
  * terminal on a page of its own, End stops it and everything it started. "Open a shell" starts one in a
  * repository of the person's Repo folders. Nothing here types into a shell.
@@ -21,7 +22,11 @@ export function Terminals() {
   const navigate = useNavigate();
   const [picking, setPicking] = useState(false);
   const [note, setNote] = useState("");
-  const list = q.data ?? [];
+  // The Inbox's own items, never the terminal's text, say which card waits. Unread, no row is marked.
+  const inbox = useQuery({ queryKey: ["inbox", "terminals"], queryFn: () => api.inbox(), enabled: (q.data ?? []).some((t) => t.kind !== "repo"), refetchInterval: () => (isVisible() ? 10_000 : false) });
+  const waitingCards = new Set((inbox.isError ? [] : (inbox.data?.items ?? [])).flatMap((i) => (i.package_id ? [i.package_id] : [])));
+  const waits = (t: TerminalListItem) => t.kind !== "repo" && waitingCards.has(t.package_id);
+  const list = [...(q.data ?? [])].sort((x, y) => Number(waits(y)) - Number(waits(x)));
   const running = list.filter((t) => t.running).length;
   const end = async (t: TerminalListItem) => {
     setNote("");
@@ -80,7 +85,7 @@ export function Terminals() {
       {list.length > 0 && (
         <ul className="terminal-list" aria-label="Your terminals">
           {list.map((t) => (
-            <li key={t.id} className="terminal-row" data-running={t.running ? "" : undefined}>
+            <li key={t.id} className="terminal-row" data-running={t.running ? "" : undefined} data-waiting={waits(t) ? "" : undefined}>
               <span className="terminal-lamp" aria-hidden="true" />
               <span className="terminal-what">
                 <span className="terminal-title">{t.title}</span>
@@ -90,6 +95,7 @@ export function Terminals() {
                 </span>
               </span>
               <span className="terminal-state small muted">
+                {waits(t) && <strong className="terminal-waiting">Waiting for you. </strong>}
                 {t.running ? (t.started_at ? `Running, started ${ago(Date.parse(t.started_at))}` : "Running") : t.exit_code === null ? "Ended" : `Ended, exit ${t.exit_code}`}
               </span>
               <span className="terminal-actions">

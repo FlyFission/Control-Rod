@@ -1,5 +1,6 @@
 import { type CSSProperties, Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type DiffFile, type DiffHunk, type DiffLine, type ParsedDiff, parseUnifiedDiff } from "../lib/diff.js";
+import { readingOrder } from "../lib/diffOrder.js";
 import { pairDiffLines } from "../lib/diffPairs.js";
 import { codeLang } from "../lib/format.js";
 import { useDiffCommenting } from "../lib/diffComments.js";
@@ -139,7 +140,8 @@ export function DiffView({
     if (!diff) return [];
     let budget = all ? Infinity : DIFF_LINE_CAP;
     const out: VisibleFile[] = [];
-    for (let fi = 0; fi < diff.files.length; fi++) {
+    // Main code first, so a long lock file never uses up the lines before it (diffOrder.ts).
+    for (const fi of readingOrder(diff.files)) {
       const f = diff.files[fi]!;
       // The line cap applies to text hunks only: a binary, rename or mode-only file is always shown, so the
       // preview never hides a file without offering "Show all".

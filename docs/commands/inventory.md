@@ -40,7 +40,8 @@ checks the static rules and that this catalog matches the commands executed.
 | `capture.from-issue` | member | none | Bring in a GitHub issue as an unclassified card | `issues.ts` importIssue | `POST /captures/from-issue` |
 | `package.land-undo` | member | none | Take accepted work that landed in a local repository back out with a new commit | `work.ts` undoLanded | `POST /packages/:id/undo-landing` |
 | `package.tidy` | member | none | Remove a finished card's worktree folder after saving its files as a checkpoint | `tidy.ts` removeCardWorktree | `POST /packages/:id/remove-folder` |
-| `package.fixup` | member | none | Start a follow-up card that fixes an accepted card's failing pull request checks or answers its review comments | `fixup.ts` startFix | no production caller yet (declared seam) |
+| `package.fixup` | member | none | Start a follow-up card that fixes an accepted card's failing pull request checks or answers its review comments | `fixup.ts` fixCard | no production caller yet (declared seam) |
+| `package.redo` | member | none | Start a card that makes a conflicting pull request's change again on the latest code | `fixup.ts` redoCard | no production caller yet (declared seam) |
 | `verification.record-person` | member | direct | Record person verification | `person-verification.ts` recordPersonVerification | `POST /packages/:id/person-verifications` |
 | `preparation.confirm` | member | direct | Confirm requirements | `preparation/subjects.ts` confirmRequirements | `POST /packages/:id/preparation/confirm` |
 | `migration.backfill-tenancy` | system | none | Migration data change (ownership, members, credential records) | `db/index.ts` openDb | startup (after migrations) |

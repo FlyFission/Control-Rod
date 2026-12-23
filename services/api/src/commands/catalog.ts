@@ -73,6 +73,7 @@ export const COMMANDS = {
   "package.land-undo": entry("member", "none", "Take accepted work that landed in a local repository back out with a new commit"),
   "package.tidy": entry("member", "none", "Remove a finished card's worktree folder after saving its files as a checkpoint"),
   "package.fixup": entry("member", "none", "Start a follow-up card that fixes an accepted card's failing pull request checks or answers its review comments"),
+  "package.redo": entry("member", "none", "Start a card that makes a conflicting pull request's change again on the latest code"),
   "verification.record-person": entry("member", "direct", "Record person verification"),
 
   // Preparation.

@@ -58,6 +58,17 @@ describe("DiffView", () => {
     expect(container.querySelectorAll("tr.diff-line")).toHaveLength(DIFF_LINE_CAP + 40);
   });
 
+  it("opens on the main code, with a lock file that fills the line cap last", () => {
+    highlightLinesMock.mockResolvedValue(undefined);
+    const lock = Array.from({ length: DIFF_LINE_CAP + 5 }, (_, i) => `+dep ${i}`).join("\n");
+    const one = (p: string) => `diff --git a/${p} b/${p}\n--- a/${p}\n+++ b/${p}\n@@ -1 +1 @@\n-old\n+new ${p}\n`;
+    const text = `diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -0,0 +1,${DIFF_LINE_CAP + 5} @@\n${lock}\n${one("src/a.test.ts")}${one("src/a.ts")}`;
+    render(<DiffView text={text} />);
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["src/a.ts", "src/a.test.ts", "pnpm-lock.yaml"]);
+    expect(screen.getByText("new src/a.ts")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Show all \(9 more lines\)/ })).toBeTruthy();
+  });
+
   it("still shows a binary file that comes after the line cap", () => {
     const body = Array.from({ length: DIFF_LINE_CAP }, (_, i) => `+line ${i}`).join("\n");
     const text = `diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -0,0 +1,${DIFF_LINE_CAP} @@\n${body}\ndiff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n`;

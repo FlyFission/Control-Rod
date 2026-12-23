@@ -30,6 +30,15 @@
   background: var(--muted);
 }
 
+.terminal-row[data-waiting] .terminal-lamp {
+  border-color: var(--needs);
+  background: var(--needs);
+}
+
+.terminal-waiting {
+  color: var(--text);
+}
+
 .terminal-what {
   display: flex;
   flex-direction: column;

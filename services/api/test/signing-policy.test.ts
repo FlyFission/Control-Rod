@@ -322,6 +322,28 @@ describe("signing policy on a project", () => {
     await command(h.db, "package.open-pr", (c) => appendEvent(c, "package.pr-not-opened", id, SYSTEM_ACTOR, { revision: 0, reason: "failed", detail: "x", claim: "old3" }));
   });
 
+  it("sends a redo card's work to a pull request of its own, naming the one it replaces (change record conflict-redo)", async () => {
+    const id = (await asOwner("GET", "/packages")).json().find((p: { id: string }) => p.id.endsWith("-PROUT")).id;
+    const capture = (await h.db.query<{ capture_id: string }>("select capture_id from packages where id = $1", [id])).rows[0]!.capture_id;
+    // Its line of cards: one from an issue, a fix on that pull request, a redo, and now a redo of that.
+    for (const n of ["ISSUE", "FIX", "REDO"]) {
+      await h.admin.query("insert into captures (id, body, created_at) values ($1, '{}', now())", [`cap-${n}`]);
+      await h.admin.query("insert into packages (id, revision, status, body, capture_id) values ($1, 0, 'accepted', '{}', $2)", [`WP-LINE-${n}`, `cap-${n}`]);
+    }
+    await command(h.db, "capture.from-issue", (c) => appendEvent(c, "capture.from-issue", "cap-ISSUE", SYSTEM_ACTOR, { repo: "demo", number: 12 }));
+    const step = (type: string, from: string, made: string, pr: number) => command(h.db, "package.redo", (c) =>
+      appendEvent(c, type, from, SYSTEM_ACTOR, { revision: 0, capture: made, pr_url: `https://github.com/example/demo/pull/${pr}`, head: "a".repeat(40) }));
+    await step("package.fixup-started", "WP-LINE-ISSUE", "cap-FIX", 2);
+    await step("package.redo-started", "WP-LINE-FIX", "cap-REDO", 2);
+    await step("package.redo-started", "WP-LINE-REDO", capture, 3);
+    let sent: Json = {};
+    await publishAccepted(h.db, id, 0, false, { publish: async (a) => { sent = a; return { opened: false, reason: "failed", detail: "x" }; } });
+    expect(sent.update).toBeUndefined();
+    expect(sent.publishBranch).toMatch(/^controlrod\/.+-r0$/);
+    expect(sent.body).toContain("Replaces https://github.com/example/demo/pull/3, which conflicted with newer work.");
+    expect(sent.body).toContain("Closes #12");
+  });
+
   it("opens the pull request with the card's summary, and the card shows that same text (issue 395)", async () => {
     const id = (await asOwner("GET", "/packages")).json().find((p: { id: string }) => p.id.endsWith("-PROUT")).id;
     let sent = "";

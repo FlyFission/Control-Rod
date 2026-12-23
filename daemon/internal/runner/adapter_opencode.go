@@ -394,7 +394,7 @@ func (opencodeAdapter) Normalize(line string, now time.Time) []Event {
 		}
 	case "step_finish":
 		if tk := l.Part.Tokens; tk != nil {
-			return []Event{{Kind: EvUsage, At: at, InputTokens: tk.Input, OutputTokens: tk.Output, CachedTokens: tk.Cache.Read}}
+			return []Event{{Kind: EvUsage, At: at, InputTokens: wholeInput(tk.Input, tk.Cache.Read, tk.Cache.Write), OutputTokens: tk.Output, CachedTokens: tk.Cache.Read}}
 		}
 	case "error":
 		return []Event{{Kind: EvError, At: at, Text: clipText(l.errorText())}}

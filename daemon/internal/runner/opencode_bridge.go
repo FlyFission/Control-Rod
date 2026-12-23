@@ -206,7 +206,8 @@ type opencodeLine struct {
 			Input  *int `json:"input"`
 			Output *int `json:"output"`
 			Cache  struct {
-				Read *int `json:"read"`
+				Read  *int `json:"read"`
+				Write *int `json:"write"`
 			} `json:"cache"`
 		} `json:"tokens"`
 	} `json:"part"`

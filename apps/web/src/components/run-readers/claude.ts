@@ -1,5 +1,5 @@
 /** Claude Code `--output-format stream-json` (daemon/internal/runner/adapter_claude.go). */
-import { arr, call, field, labelOf, leadingPairs, num, pretty, readString, resultText, str, tokens, isRec } from "./shared.js";
+import { arr, call, field, labelOf, leadingPairs, num, pretty, readString, resultText, str, tokens, isRec, wholeInput } from "./shared.js";
 import type { Draft, ReaderState, Rec, RunReader } from "./types.js";
 
 /** Seconds since 1970 as "2026-12-14 07:00 UTC", the same in every locale. */
@@ -91,7 +91,7 @@ function readClaude(ev: Rec, state: ReaderState): Draft[] | null {
       if (ms !== undefined) bits.push(`${(ms / 1000).toFixed(1)} s`);
       const cost = num(ev, "total_cost_usd");
       if (cost !== undefined) bits.push(`$${cost.toFixed(4)}`);
-      if (usage) bits.push(`in all, ${tokens(num(usage, "input_tokens"), num(usage, "output_tokens"), num(usage, "cache_read_input_tokens"))}`);
+      if (usage) bits.push(`in all, ${tokens(wholeInput(num(usage, "input_tokens"), num(usage, "cache_read_input_tokens"), num(usage, "cache_creation_input_tokens")), num(usage, "output_tokens"), num(usage, "cache_read_input_tokens"))}`);
       out.push({ kind: "usage", text: bits.join(" · ") });
       return out;
     }

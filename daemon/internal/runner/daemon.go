@@ -1708,14 +1708,21 @@ func failKind(err error) string {
 
 // runFailKind is failKind, except that a run the agent's service cut short is a service outage: the
 // CLI's own failed report (never a stderr line, never the model's text) named an outage on the
-// vendor's side. It is the one failure that waiting usually fixes (change record outage-retry).
+// vendor's side. It is the one failure that waiting usually fixes (change record outage-retry). A run
+// the agent's usage limit cut short is a usage limit when the report says when it resets, so the card
+// can wait for that (change record agent-usage-limits).
 func runFailKind(err error, buf *logBuffer) string {
 	kind := failKind(err)
 	if kind != "exited" && !errors.Is(err, errTurnFailed) {
 		return kind
 	}
-	if why, ok := turnErrorFor(err, buf); ok && why.Outage {
-		return "service-outage"
+	if why, ok := turnErrorFor(err, buf); ok {
+		switch {
+		case why.Outage:
+			return "service-outage"
+		case why.ResetKnown:
+			return "usage-limit"
+		}
 	}
 	return kind
 }

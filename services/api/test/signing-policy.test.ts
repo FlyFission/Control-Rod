@@ -8,6 +8,7 @@ import { command } from "../src/commands/executor.js";
 import { appendEvent } from "../src/events.js";
 import { pullRequestWatcher } from "../src/pr-watch.js";
 import { PR_CLAIM_MS } from "../src/publish-claim.js";
+import { exhaustedAgents } from "../src/usage-limits.js";
 import { publishAccepted, undoLanded } from "../src/work.js";
 import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, addOwnPasskey, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
@@ -556,6 +557,32 @@ describe("signing policy on a project", () => {
       const runs = await ofRole(id, "author");
       expect(runs.find((r: Json) => r.id === job.run.id).requeued_as).toBeUndefined();
       expect(runs.filter((r: Json) => r.status === "queued")).toHaveLength(0);
+    });
+
+    it("runs an author stopped by its usage limit again once, and marks the agent used up until the reset", async () => {
+      const id = await drafted("LIMIT");
+      const limited = { ...outage, error: "usage limit", failure_kind: "usage-limit" };
+      const resets = new Date(Date.now() + 2 * 3600_000).toISOString();
+      const report = (resets_at: string) => ({
+        read_at: new Date().toISOString(),
+        providers: [{ id: "agy", source: "cli-stream", observed_at: new Date().toISOString(),
+          windows: [{ id: "primary", used_percent: 100, status: "rejected", resets_at }] }],
+      });
+      const job = await claimFor("author", ["fake"], id);
+      await asDaemon(`/runner/runs/${job.run.id}/complete`, limited);
+      const runs = await ofRole(id, "author");
+      const next = runs.find((r: Json) => r.requeue_of === job.run.id);
+      expect(runs.find((r: Json) => r.id === job.run.id).failure_kind).toBe("usage-limit");
+      expect(next).toMatchObject({ status: "queued" });
+      // The same claim that reports the limit already counts it.
+      await asDaemon("/runner/claim", { runtimes: [], usage_limits: report(resets) });
+      expect([...(await exhaustedAgents(h.admin)).keys()]).toContain("agy");
+      expect((await exhaustedAgents(h.admin, Date.parse(resets) + 1)).size).toBe(0);
+      await h.admin.query("delete from settings where key = 'usage_limits'");
+      const again = await claimFor("author", ["fake"], id);
+      expect(again.run.id).toBe(next.id);
+      await asDaemon(`/runner/runs/${again.run.id}/complete`, limited);
+      expect((await ofRole(id, "author")).filter((r: Json) => r.status === "queued")).toHaveLength(0);
     });
 
     it("gives a check the same waits", async () => {

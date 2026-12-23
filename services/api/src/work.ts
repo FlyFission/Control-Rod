@@ -3296,12 +3296,14 @@ const DAEMON_SHUTDOWN = "daemon shutdown";
  * would likely end the same way, or the person chose it. Product default (change record failure-kinds).
  */
 /** The FailureKind enum in spec/work.tsp. */
-const FAILURE_KINDS: ReadonlySet<unknown> = new Set(["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited", "env-baseline", "service-outage"]);
+const FAILURE_KINDS: ReadonlySet<unknown> = new Set(["shutdown", "timeout", "lost", "out-of-contact", "stopped", "breaker", "unfinished-turn", "exited", "env-baseline", "service-outage", "usage-limit"]);
 
 const AUTHOR_RETRY_KINDS: ReadonlyMap<string, string> = new Map([
   ["exited", "quit with an error"],
   ["out-of-contact", "was stopped when the daemon lost contact with Control Rod"],
   ["service-outage", "was cut short by a problem at its vendor's service"],
+  // The next try waits for the reset on its own, or goes to a free agent (exhaustedAgents).
+  ["usage-limit", "reached its usage limit"],
 ]);
 
 /**

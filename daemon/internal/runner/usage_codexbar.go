@@ -932,7 +932,7 @@ func (u *usageSources) startEngine(ctx context.Context) {
 
 // keepNewerBuiltIn lists the ids the daemon also reads without CodexBar. For these the reading
 // with the later observed_at wins; every other id comes from CodexBar.
-var keepNewerBuiltIn = map[string]bool{RuntimeClaude: true, RuntimeCodex: true}
+var keepNewerBuiltIn = map[string]bool{RuntimeClaude: true, RuntimeCodex: true, RuntimeAgy: true, RuntimeGrok: true}
 
 func observedTime(s string) time.Time {
 	t, _ := time.Parse(time.RFC3339, s)

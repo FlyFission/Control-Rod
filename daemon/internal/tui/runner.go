@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"strconv"
@@ -42,7 +43,11 @@ type Config struct {
 	// Optional hooks for dependency injection in tests and custom embeds.
 	Fetcher    func(ctx context.Context) PlantSnapshot
 	Dispatcher func(ctx context.Context, repoPath, text string) (DispatchResult, error)
-	Now        func() time.Time
+	// Repos lists the repositories the app can put a task in; the room picks the one it was
+	// started in (repo.go). Empty means ask the app, except in the demo or with a Dispatcher of
+	// your own, where tasks go to DefaultRepo as given.
+	Repos func(ctx context.Context) ([]LocalRepo, error)
+	Now   func() time.Time
 	// VerifyRecord checks the flight record on this machine (v on the audit level);
 	// ExportAudit writes an audit bundle and returns what happened (e).
 	VerifyRecord func() AuditCheck
@@ -87,6 +92,18 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				apiURL = "http://localhost:7300"
 			}
 			fetcher = NewLiveFetcher(apiURL, cfg.Token, refresh+10*time.Second)
+		}
+	}
+
+	listRepos := cfg.Repos
+	if listRepos == nil && cfg.Dispatcher == nil && !cfg.Demo {
+		apiURL := cfg.APIURL
+		if apiURL == "" {
+			apiURL = "http://localhost:7300"
+		}
+		hc := &http.Client{Timeout: DefaultClientTimeout}
+		listRepos = func(lctx context.Context) ([]LocalRepo, error) {
+			return ListLocalRepos(lctx, hc, apiURL, cfg.Token)
 		}
 	}
 
@@ -294,6 +311,46 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		topAttn = Carry(topAttn, AttentionOf(state.Snapshot))
 		signal(false)
 	}
+	// Where tasks go is asked of the app off the loop as well, and asked again until a
+	// repository is found: a Repo folder added in Setup shows here without restarting the room.
+	var finder *repoFinder
+	repoCh := make(chan RepoPick)
+	if listRepos != nil {
+		finder = newRepoFinder()
+		go func() {
+			var last RepoPick
+			told := false
+			for {
+				repos, err := listRepos(pollCtx)
+				if pollCtx.Err() != nil {
+					finder.tried(RepoPick{}, false)
+					return
+				}
+				if err != nil {
+					finder.tried(RepoPick{}, false)
+				} else {
+					pick := ChooseRepo(cfg.DefaultRepo, repos)
+					finder.tried(pick, true)
+					if !told || pick != last {
+						select {
+						case repoCh <- pick:
+						case <-pollCtx.Done():
+							return
+						}
+						last, told = pick, true
+					}
+					if pick.Note == "" {
+						return
+					}
+				}
+				select {
+				case <-pollCtx.Done():
+					return
+				case <-time.After(refresh):
+				}
+			}
+		}()
+	}
 	// Sending a task runs off the loop too; its result comes back on dispatchCh.
 	type dispatchDone struct {
 		res  DispatchResult
@@ -433,6 +490,13 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		case ActionDispatchPrompt:
 			sending++
 			go func(repo, text string) {
+				if finder != nil {
+					var err error
+					if repo, err = finder.repoFor(ctx, repo); err != nil {
+						dispatchCh <- dispatchDone{DispatchResult{}, err, text}
+						return
+					}
+				}
 				res, err := dispatcher(ctx, repo, text)
 				dispatchCh <- dispatchDone{res, err, text}
 			}(act.RepoPath, act.PromptText)
@@ -745,6 +809,12 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				saveHistory(histPath, state.History)
 				startFetch()
 			}
+			if err := redraw(); err != nil {
+				return err
+			}
+		case pick := <-repoCh:
+			state = ApplyRepoPick(state, pick)
+			signal(false)
 			if err := redraw(); err != nil {
 				return err
 			}

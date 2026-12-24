@@ -1,5 +1,4 @@
 import { acceptedPackageOutputs } from "./inputs.js";
-import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createReadStream } from "node:fs";
@@ -10,6 +9,7 @@ import { digest } from "../kernel.js";
 import { currentPackage } from "../work.js";
 import { Refusal } from "../refusal.js";
 import type { WorkConfig } from "../work-types.js";
+import { rawSha256 } from "./raw-digest.js";
 import type { PreparationContent } from "./types.js";
 const exec = promisify(execFile);
 const MAX_SOURCE = 5 * 1024 * 1024,
@@ -25,8 +25,6 @@ export async function readBasisFile(path: string) {
   }
   return Buffer.concat(chunks, size);
 }
-export const rawSha256 = (bytes: Buffer) =>
-  createHash("sha256").update(bytes).digest("hex");
 /** Capture routing/answer fields change during intake; the human input does not. */
 export function captureInput(c: Record<string, unknown>) {
   const { schema_version, id, text, source, created_at } = c;

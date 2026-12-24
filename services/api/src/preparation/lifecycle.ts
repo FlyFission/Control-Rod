@@ -6,7 +6,8 @@ import { appendEvent } from "../events.js";
 import { digest, type PreparationGuard } from "../kernel.js";
 import { Refusal } from "../refusal.js";
 import type { PackageRow, WorkConfig } from "../work-types.js";
-import { rawSha256, resolveBasis } from "./basis.js";
+import { resolveBasis } from "./basis.js";
+import { rawSha256 } from "./raw-digest.js";
 import { preparationForSubject } from "./release.js";
 
 export async function preparedExecutionGuard(

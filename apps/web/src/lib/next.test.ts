@@ -31,6 +31,14 @@ describe("nextLine", () => {
     expect(line.text).toMatch(/Check waiting/);
     expect(line.command).toBeUndefined();
   });
+  it("says a check held for its checker's usage limit waits, until when, and offers Setup (#400)", () => {
+    const why = "Codex's usage limit is used up, so this check waits until it resets, at 13:43 UTC on 2026-12-10. To have it checked sooner, open Setup and get another agent ready.";
+    const held = { id: "R-2", role: "pre-check", status: "queued", waiting_cause: "usage-limit", waiting_key: "usage-limit:codex", waiting_reason: why } as never;
+    expect(nextLine(input({ status: "in-verification", runActive: true, heldPreCheck: true, runs: [held] }))).toEqual({ tone: "needs", text: why, command: "open-setup" });
+    // An author held for its own agent's limit starts by itself at the reset: it stays a plain wait.
+    const author = { id: "R-1", role: "author", status: "queued", waiting_cause: "usage-limit", waiting_reason: "Codex's usage limit is used up." } as never;
+    expect(nextLine(input({ status: "released", runActive: true, runs: [author] }))).toEqual({ tone: "wait", text: "Held: Codex's usage limit is used up." });
+  });
   it("does not mark work in progress as Needs you just because Return is open", () => {
     const acts = [refused("release"), refused("accept"), allowed("return", "Return for revision"), allowed("reject", "Reject")];
     expect(nextLine(input({ status: "in-work", actions: acts, runActive: true })).tone).not.toBe("needs");

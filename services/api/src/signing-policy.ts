@@ -139,18 +139,21 @@ export async function policyForProject(q: Db | Tx, projectBody: Record<string, u
 
 /** What a factory default's record says it is, in place of a passkey's subject digest. */
 export const FACTORY_SUBJECT = "factory default: Light, adopted by pressing Create project while passkeys are off";
+/** The same, for a project the person's first `controlrod "..."` request in its repository made: nobody pressed Create project. */
+export const FACTORY_SUBJECT_CLI = "factory default: Light, adopted by a controlrod command-line request that made the project while passkeys are off";
 
 /**
  * The factory Light default for a software project that has no signed policy while passkeys are off,
- * adopted by the person whose press created the project (its project.created event). None otherwise:
+ * adopted by the person whose press or command-line request created the project (its project.created
+ * event, which says which). None otherwise:
  * passkeys on, another mode, the practice project, or no person on record.
  */
 export async function factoryPolicy(q: Db | Tx, projectBody: Record<string, unknown>): Promise<SigningPolicy | null> {
   // The practice project walks a person through each press on purpose.
   if (passkeysOn() || typeof projectBody.id !== "string" || projectBody.practice === true) return null;
   if (resolveWorkspaceMode(projectBody) !== "software") return null;
-  const made = (await q.query<{ who: string | null; at: string }>(
-    `select body->'actor'->>'id' as who, body->>'at' as at from events
+  const made = (await q.query<{ who: string | null; at: string; via: string | null }>(
+    `select body->'actor'->>'id' as who, body->>'at' as at, body->'data'->>'via' as via from events
       where body->>'type' = 'project.created' and body->>'subject' = $1 and body->'actor'->>'kind' = 'human'
       order by seq limit 1`, [projectBody.id])).rows[0];
   if (!made?.who) return null;
@@ -161,7 +164,7 @@ export async function factoryPolicy(q: Db | Tx, projectBody: Record<string, unkn
     steps: { ...PRESETS.light },
     signed_by: made.who,
     signed_at: made.at,
-    subject_digest: FACTORY_SUBJECT,
+    subject_digest: made.via === "cli" ? FACTORY_SUBJECT_CLI : FACTORY_SUBJECT,
     assertion: { credential_id: "", authenticator_data: "", client_data_json: "", signature: "" },
     factory: true,
   };

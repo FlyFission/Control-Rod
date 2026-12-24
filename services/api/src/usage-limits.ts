@@ -565,10 +565,17 @@ export async function exhaustedAgents(q: Pick<Db, "query">, at: number = Date.no
   return out;
 }
 
-/** What a card held for a used-up limit says, in plain words. */
-export function usageHoldReason(agent: string, resetsAt: string): string {
+/**
+ * What a card held for a used-up limit says, in plain words. A held check also names the one step
+ * that moves it sooner (#400): it is held only while no other independent agent is ready, and the
+ * claim hands it to one as soon as one is.
+ */
+export function usageHoldReason(agent: string, resetsAt: string, check = false): string {
   const iso = new Date(resetsAt).toISOString();
-  return `${AGENT_NAMES[agent] ?? agent}'s usage limit is used up. This card starts on its own when it resets, at ${iso.slice(11, 16)} UTC on ${iso.slice(0, 10)}.`;
+  const name = AGENT_NAMES[agent] ?? agent;
+  const when = `at ${iso.slice(11, 16)} UTC on ${iso.slice(0, 10)}`;
+  if (check) return `${name}'s usage limit is used up, so this check waits until it resets, ${when}. To have it checked sooner, open Setup and get another agent ready.`;
+  return `${name}'s usage limit is used up. This card starts on its own when it resets, ${when}.`;
 }
 
 export interface ControlRoomSummary {

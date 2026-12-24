@@ -256,10 +256,11 @@ export async function recordDelegation(c: Tx, d: Delegation, actor: Actor): Prom
   return { record: d, digest: value };
 }
 
-export async function createProject(c: Tx, p: Project, actor: Actor): Promise<Project> {
+/** `via` records a project the command line's first request made, so no record says the person pressed Create project. */
+export async function createProject(c: Tx, p: Project, actor: Actor, via?: "cli"): Promise<Project> {
   checkSchema("Project.json", p);
   await c.query("insert into projects (body) values ($1)", [p]);
-  await appendEvent(c, "project.created", p.id, actor, { org_id: p.org_id, mode: p.mode });
+  await appendEvent(c, "project.created", p.id, actor, { org_id: p.org_id, mode: p.mode, ...(via ? { via } : {}) });
   return p;
 }
 

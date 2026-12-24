@@ -3,7 +3,8 @@ import { CardLink } from "../components/CardPanel.js";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client.js";
-import type { WorkPackage } from "../api/types.js";
+import type { OfficeItem, WorkPackage } from "../api/types.js";
+import { plainItem } from "../lib/plainError.js";
 import { RecentCaptures } from "../components/Captures.js";
 import { projectDisplayName, useProjects } from "../lib/projects.js";
 import { readSession, writeSession } from "../lib/storage.js";
@@ -28,6 +29,17 @@ export function cardStatusWords(mode: EngineeringMode): Record<WorkPackage["stat
     accepted: cols.reached,
     closed: "Closed",
   };
+}
+
+/**
+ * A card's words in this list. A card whose latest run failed or was stopped (the office's "unfinished"
+ * item, as the Inbox and Today read it) says so with the reason, never the column word alone (#392).
+ */
+export function cardLabel(p: WorkPackage, office: readonly OfficeItem[], words: Record<WorkPackage["status"], string>): string {
+  const ended = office.find((o) => o.kind === "unfinished" && o.package_id === p.id && o.package_revision === p.revision);
+  if (!ended) return words[p.status];
+  const said = plainItem({ ...ended, risk: { label: "" } });
+  return said.detail ? `${said.label}: ${said.detail}` : said.label;
 }
 
 /**
@@ -57,6 +69,7 @@ export function Packages() {
 
 function PackageList() {
   const q = useQuery({ queryKey: ["packages"], queryFn: api.packages });
+  const office = useQuery({ queryKey: ["office"], queryFn: api.office });
   const [text, setText] = useState(() => readSession(FILTER_KEY));
   const [status, setStatus] = useState(() => readSession(STATUS_KEY, "all"));
   const all = q.data ?? [];
@@ -137,7 +150,7 @@ function PackageList() {
             <CardLink id={p.id} className="package-row">
               <span className="package-row-title">{p.title}</span>
               <span className="small muted">
-                {CARD_STATUS[p.status]} · {projectDisplayName(p.project, projects)}
+                {cardLabel(p, office.data ?? [], CARD_STATUS)} · {projectDisplayName(p.project, projects)}
               </span>
             </CardLink>
           </li>

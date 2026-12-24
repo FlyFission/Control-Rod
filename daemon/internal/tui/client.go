@@ -679,6 +679,15 @@ func DispatchPromptWithClient(ctx context.Context, hc *http.Client, baseURL, tok
 		return DispatchResult{}, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// The app refuses in words ({"message": ...}): the person reads those, not a status and JSON.
+		var refusal struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(raw, &refusal) == nil {
+			if msg := strings.TrimSpace(PlainText(refusal.Message)); msg != "" {
+				return DispatchResult{}, errors.New(msg)
+			}
+		}
 		return DispatchResult{}, fmt.Errorf("POST /prompt returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 

@@ -101,7 +101,7 @@ export async function gitStatus(folder: string, gitDir: string | null, env: Node
     // no index lock taken. Git's own GIT_DIR-style settings from the environment are dropped too.
     const { stdout } = await run(
       "git",
-      ["--git-dir", gitDir, "--work-tree", folder, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"],
+      ["--git-dir", gitDir, "--work-tree", folder, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch", "--ignore-submodules=dirty"],
       {
         cwd: folder,
         timeout: 5000,
@@ -298,7 +298,7 @@ export async function changedSince(folder: string, gitDir: string | null, names:
   try {
     const { stdout } = await run(
       "git",
-      ["--git-dir", gitDir, "--work-tree", folder, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--no-renames", "--", ...names.map((n) => `:(literal)${n}`)],
+      ["--git-dir", gitDir, "--work-tree", folder, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--no-renames", "--ignore-submodules=dirty", "--", ...names.map((n) => `:(literal)${n}`)],
       { cwd: folder, timeout: 5000, maxBuffer: 4 * 1024 * 1024, env: cardGitEnv(env) },
     );
     const changed = new Set<string>();

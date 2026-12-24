@@ -352,3 +352,93 @@ func TestCodexDaemonUpdatesDoesNotRefuseCodex(t *testing.T) {
 		t.Fatalf("refused: %v", extra)
 	}
 }
+
+// npm removes the old copy before it puts the new one in place. An agent looked at in that gap is
+// noticed again when it comes back.
+func TestAnAgentGoneMidInstallIsNoticedWhenItReturns(t *testing.T) {
+	codex := agentupdate.Catalog[1]
+	var u agentUpdates
+	u.set([]agentupdate.Status{{Agent: codex, Installed: "0.179.0", Latest: "0.180.0", Stamp: "old"}})
+	u.set(nil) // checked in the gap: not on PATH
+	stamp := ""
+	u.report(func(string) string { return stamp })
+	if u.takeChanged() {
+		t.Fatal("still gone, reported as changed")
+	}
+	stamp = "new"
+	u.report(func(string) string { return stamp })
+	if !u.takeChanged() {
+		t.Fatal("the agent came back unnoticed")
+	}
+}
+
+// A runtime that stopped being ready when its files changed is probed again soon, until it is
+// ready or the bounded number of probes is used up.
+func TestSettlingProbesAgainSoonAndStops(t *testing.T) {
+	old := settleEvery
+	settleEvery = 0
+	t.Cleanup(func() { settleEvery = old })
+	var s settling
+	s.watch([]string{"claude"}, []string{"claude"})
+	if s.due() {
+		t.Fatal("nothing was lost, yet a probe is due")
+	}
+	s.watch([]string{"claude", "codex"}, []string{"claude"})
+	if !s.due() {
+		t.Fatal("codex was lost and no probe is due")
+	}
+	s.watch([]string{"claude"}, []string{"claude", "codex"})
+	if s.due() {
+		t.Fatal("codex is ready again, yet a probe is due")
+	}
+	s.watch([]string{"codex"}, nil)
+	n := 0
+	for s.due() {
+		n++
+	}
+	if n != settleProbes {
+		t.Fatalf("%d probes, want %d", n, settleProbes)
+	}
+}
+
+// Control Rod stopping during an update waits for it and still reports what it did.
+func TestStoppingDuringAnUpdateStillReportsIt(t *testing.T) {
+	reported := make(chan string, 1)
+	ctx, stop := context.WithCancel(context.Background())
+	taken := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/runner/agent-updates/take":
+			taken = true
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"aur_1","agents":["codex"]}`)
+		case "/runner/agent-updates/aur_1/result":
+			b, _ := io.ReadAll(r.Body)
+			reported <- string(b)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.Header().Set(AgentUpdateHeader, "pending")
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	d := New(Config{
+		API: srv.URL, Token: "t", Home: t.TempDir(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Container: &Container{}, PollInterval: 20 * time.Millisecond, Runtimes: []string{RuntimeFake},
+		UpdateRun: func(context.Context, []string) []agentupdate.Result {
+			stop()
+			return []agentupdate.Result{{Agent: "codex", Outcome: agentupdate.OutcomeUpdated, Installed: "0.180.0", Message: "Codex CLI updated to 0.180.0."}}
+		},
+	})
+	if err := d.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case b := <-reported:
+		if !strings.Contains(b, `"outcome":"updated"`) {
+			t.Fatalf("reported %s", b)
+		}
+	default:
+		t.Fatalf("nothing reported (taken %v)", taken)
+	}
+}

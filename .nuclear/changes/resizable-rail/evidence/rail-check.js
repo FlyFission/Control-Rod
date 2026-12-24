@@ -4,9 +4,9 @@ const { chromium } = require('playwright');
 const out = process.argv[2] || '.';
 const json = (b) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(b) });
 const projects = [
-  { id: 'p1', name: 'Hanford Tank Side Cesium Removal Ion Exchange Column Redesign', mode: 'software', repo: 'FlyFission/tank-side-cesium' },
+  { id: 'p1', name: 'Northside Water Plant Filter and Pump Skid Controls Redesign', mode: 'software', repo: 'FlyFission/water-plant' },
   { id: 'p2', name: 'Control Rod web app', mode: 'software', repo: 'FlyFission/Control-Rod' },
-  { id: 'p3', name: 'Caddis Solutions marketing site and lead funnel', mode: 'software' },
+  { id: 'p3', name: 'Bakery marketing site and order form', mode: 'software' },
 ];
 let fail = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) fail++; };
@@ -37,7 +37,7 @@ const truncated = (page) => page.evaluate(() => [...document.querySelectorAll('.
   const b = await chromium.launch();
   let { ctx, page } = await open(b, 1440, 900);
   check((await railW(page)) === 248, `default width 248 px (got ${await railW(page)})`);
-  check(await page.locator('.rail-proj-btn[title^="Hanford"]').count() === 1, 'long project name has a full-name tooltip');
+  check(await page.locator('.rail-proj-btn[title^="Northside"]').count() === 1, 'long project name has a full-name tooltip');
   const before = await truncated(page);
   await page.screenshot({ path: `${out}/rail-default-1440.png` });
   const sep = page.locator('[role="separator"][aria-label="Navigation width"]');
@@ -175,9 +175,9 @@ const truncated = (page) => page.evaluate(() => [...document.querySelectorAll('.
   check(touch.group === 'auto' && touch.panel === 'auto' && touch.sep === 'none', `wide screen touch-action: group ${touch.group}, panel ${touch.panel}, handle ${touch.sep}`);
   // A focused project row shows its repository even on a narrow rail.
   { const bx = await hsep.boundingBox(); await page.mouse.dblclick(bx.x + bx.width / 2, 400); await page.waitForTimeout(300); }
-  await page.locator('.rail-proj-btn[title^="Hanford"]').focus(); await page.waitForTimeout(100);
-  const repoShown = await page.evaluate(() => { const b = document.querySelector('.rail-proj-btn[title^="Hanford"]'); const c = b.querySelector('.rail-proj-repo'); return { w: Math.round(document.getElementById('rail').getBoundingClientRect().width), vis: !!c && getComputedStyle(c).display !== 'none' }; });
-  const repoFull = await page.evaluate(() => { const c = document.querySelector('.rail-proj-btn[title^="Hanford"] .rail-proj-repo'); return c.scrollWidth <= c.clientWidth + 1; });
+  await page.locator('.rail-proj-btn[title^="Northside"]').focus(); await page.waitForTimeout(100);
+  const repoShown = await page.evaluate(() => { const b = document.querySelector('.rail-proj-btn[title^="Northside"]'); const c = b.querySelector('.rail-proj-repo'); return { w: Math.round(document.getElementById('rail').getBoundingClientRect().width), vis: !!c && getComputedStyle(c).display !== 'none' }; });
+  const repoFull = await page.evaluate(() => { const c = document.querySelector('.rail-proj-btn[title^="Northside"] .rail-proj-repo'); return c.scrollWidth <= c.clientWidth + 1; });
   check(repoShown.vis && repoFull, `focused project row shows its full repository on a ${repoShown.w} px rail`);
   // Focus on the handle survives the phone breakpoint by moving to the workspace.
   await page.locator('[role="separator"][aria-label="Navigation width"]').focus();

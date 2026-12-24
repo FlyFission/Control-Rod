@@ -387,6 +387,18 @@ describe("Agent updates: Update button", () => {
     expect(sent[0]?.body).toEqual({ agents: ["codex", "grok"] });
   });
 
+  it("a failed update with nothing left to offer is not headed as updated", async () => {
+    updates = [];
+    request = {
+      id: "aur_3", agents: ["codex"], state: "done", requested_at: "2026-12-11T03:00:00Z", finished_at: "2026-12-11T03:01:00Z",
+      results: [{ agent: "codex", outcome: "failed", message: "Codex CLI does not start after its update." }],
+    };
+    await renderPage(<AgentUpdates />);
+    const panel = await screen.findByRole("region", { name: "Update did not finish" });
+    expect(panel.textContent).toContain("Codex CLI does not start after its update.");
+    expect(panel.textContent).not.toContain("newest versions");
+  });
+
   it("while running says which agents, then shows each result in plain words and hides what is done", async () => {
     request = { id: "aur_2", agents: ["codex", "grok"], state: "running", requested_at: "2026-12-11T03:00:00Z", started_at: "2026-12-11T03:00:05Z" };
     const view = await renderPage(<AgentUpdates />);

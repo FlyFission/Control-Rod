@@ -46,35 +46,36 @@ func hostEnv() agentupdate.Env {
 }
 
 // execUpdater runs an updater with no input (one that asks a question reads end of file and
-// stops) and keeps the last 16 KiB of what it printed. The updater runs in its own process group:
-// when it is stopped, every process it started is stopped too and confirmed gone before claims
-// resume.
+// stops) and returns the last 16 KiB of what it printed. The updater runs in its own session and
+// prints to a file, so it finishes even if this process is killed meanwhile: npm stopped part way
+// leaves no agent at all. When its time is up, every process it started is stopped and confirmed
+// gone before claims resume.
 func execUpdater(ctx context.Context, argv []string) (string, error) {
+	out, err := os.CreateTemp("", "controlrod-update-*.log")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(out.Name())
+	defer out.Close()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdin = nil
-	out := &tailBuffer{max: 16 << 10}
 	cmd.Stdout, cmd.Stderr = out, out
-	cmd.WaitDelay = 5 * time.Second
 	ownGroup(cmd)
-	err := cmd.Run()
+	err = cmd.Run()
 	if ctx.Err() != nil && !endGroup(cmd) {
-		return string(out.b), fmt.Errorf("processes the updater started would not stop: %w", err)
+		err = fmt.Errorf("processes the updater started would not stop: %w", err)
 	}
-	return string(out.b), err
+	return tail(out, 16<<10), err
 }
 
-// tailBuffer keeps the last max bytes written to it.
-type tailBuffer struct {
-	b   []byte
-	max int
-}
-
-func (t *tailBuffer) Write(p []byte) (int, error) {
-	t.b = append(t.b, p...)
-	if len(t.b) > t.max {
-		t.b = append([]byte(nil), t.b[len(t.b)-t.max:]...)
+// tail is the last max bytes of a file.
+func tail(f *os.File, max int64) string {
+	fi, err := f.Stat()
+	if err != nil {
+		return ""
 	}
-	return len(p), nil
+	b, _ := io.ReadAll(io.NewSectionReader(f, fi.Size()-min(fi.Size(), max), max))
+	return string(b)
 }
 
 // updateCheckOff reports whether the person turned the startup check off.
@@ -116,7 +117,18 @@ func agents(args []string) int {
 		_, why := agentupdate.Recheck(c, env, s)
 		return why
 	}
-	return update(os.Stdout, os.Stdin, sts, fs.Args(), *all, *yes, isTerminal(os.Stdin), run, recheck)
+	// An update that leaves the agent not starting is undone where npm can, and said plainly.
+	settle := func(s agentupdate.Status) string {
+		now, restored := agentupdate.Settle(context.Background(), env, s, s.Installed, execUpdater)
+		switch {
+		case restored:
+			return agentupdate.RestoredMessage(s, now)
+		case now == "":
+			return agentupdate.BrokenMessage(s, s.Installed)
+		}
+		return ""
+	}
+	return update(os.Stdout, os.Stdin, sts, fs.Args(), *all, *yes, isTerminal(os.Stdin), run, recheck, settle)
 }
 
 // update chooses the agents to update, shows each command, asks, and runs only what was agreed.
@@ -125,7 +137,7 @@ func agents(args []string) int {
 // Each agent is updated at most once, however often it is named. recheck, when set, looks at the
 // agent again right before its install, after the yes (agentupdate.Recheck: the same executable on
 // PATH, still npm's global copy, still older than latest) and returns why not to install, or "".
-func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string, all, yes, tty bool, run func(string, []string) error, recheck func(agentupdate.Status) string) int {
+func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string, all, yes, tty bool, run func(string, []string) error, recheck, settle func(agentupdate.Status) string) int {
 	outdated := agentupdate.Outdated(sts)
 	var chosen []agentupdate.Status
 	switch {
@@ -208,7 +220,15 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 				continue
 			}
 		}
-		if err := run(cmd[0], cmd[1:]); err != nil {
+		err := run(cmd[0], cmd[1:])
+		if settle != nil {
+			if why := settle(s); why != "" {
+				fmt.Fprintf(w, "  not updated: %s\n", why)
+				failed++
+				continue
+			}
+		}
+		if err != nil {
 			fmt.Fprintf(w, "  failed: %v\n", err)
 			failed++
 			continue

@@ -28,6 +28,14 @@ The card listed each outdated agent with a command to copy, a terminal step, and
 - **Pickers**: an agent this machine's daemon found but refused reads "update needed" (or "not ready here") in the column, card and project pickers, with the reason as its tooltip.
 - **Wording**: the "run controlrod doctor ... not offered for work until it has" line is gone from the app and `controlrod agents update`.
 
+## Follow-up, 2026-12-23: an update never leaves an agent broken
+
+The owner: "when I clicked update, my codex CLI wouldn't be working." Reproduced in [evidence/interrupted-update.md](evidence/interrupted-update.md). Three changes:
+
+- Once an updater has started, stopping Control Rod waits for it (up to its own 10-minute limit) instead of killing it, and the result is still reported. The updater prints to a file, so it also finishes if the daemon is killed.
+- When an npm-installed agent does not answer `--version` after its update (asked three times), the version it had is installed again and the app says so. The same holds for `controlrod agents update`. Agents with their own updater or from Homebrew get a plain message instead.
+- An agent that disappears or stops being ready when its files change is probed again every 5 seconds, 12 times at most, rather than waiting for the next 5-minute probe.
+
 ## Required links
 
 [Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).

@@ -8,7 +8,8 @@
     "prepare-assets": "node prepare-assets.mjs",
     "dev": "node prepare-assets.mjs && astro dev",
     "build": "node prepare-assets.mjs && astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "test": "node --test download-target.test.mjs"
   },
   "devDependencies": {
     "@astrojs/starlight": "0.43.2",

@@ -29,14 +29,9 @@ const cols = [
   { id: "done", name: "Accepted", tag: "DRAFT PR" },
 ];
 
-// The hero's button goes to the download page; on a known OS the script below points it at that OS's file.
-const osLinks = {
-  mac: { href: download.mac.arm64, label: "Download for Mac" },
-  linux: download.hasLinux
-    ? { href: download.ubuntu.amd64, arm: download.ubuntu.arm64, label: "Download for Ubuntu" }
-    : { href: download.primary, label: "Download for Ubuntu" },
-  windows: { href: download.windows.guide, label: "Get it on Windows" },
-};
+// Identify the OS, but let people choose their own architecture and package.
+// Mac user agents can report Intel on Apple silicon; Linux UAs do not establish Ubuntu.
+const osLinks = { page: download.primary, windowsGuide: download.windows.guide };
 ---
 <Page
   title="Control Rod | One coding agent builds. Another checks. You decide."
@@ -55,12 +50,12 @@ const osLinks = {
       <div class="hero-copy">
         <p class="eyebrow">Free · Open source · Pre-alpha</p>
         <h1>Your AI shouldn’t grade its own <span>homework.</span></h1>
-        <p class="lede"><b>One builds. Another checks. You decide.</b><br />Turn a task into an independently reviewed draft pull request with the coding agents you already pay for.</p>
+        <p class="lede"><b>One builds. Another checks. You decide.</b><br />Turn a task into a draft pull request with a second provider reviewing the change by default. Use the coding agents and subscriptions you already have.</p>
         <div class="actions">
           <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
           <a class="link" href="#workflow">See how it works ↓</a>
         </div>
-        <p class="under-cta"><a href={download.primary}>Mac, Ubuntu and Windows via WSL</a> · <a href={facts.repo}>GitHub</a></p>
+        <p class="under-cta"><a href={download.primary}>Mac, Ubuntu and Windows via WSL</a> · <a href={facts.repo}>GitHub</a> · <a href={`${facts.repo}/blob/main/docs/quickstart-check.md`}>Check an existing branch instead</a></p>
       </div>
       <article class="review" aria-label="Example of an independent review">
         <header>Example review <span>Checkout</span></header>
@@ -94,7 +89,7 @@ const osLinks = {
       <div class="wrap">
         <p class="tag">The board</p>
         <h2 id="board-title">See what needs your attention.</h2>
-        <p class="plain">Each task gets its own workspace. The reviewer sees the change and test results without the author’s explanation. Amber marks decisions waiting for you.</p>
+        <p class="plain">Each task gets its own workspace. The reviewer sees the task, change and test evidence without the author’s own notes. Amber marks decisions waiting for you.</p>
         <figure class="console">
           <div class="console-bar" aria-hidden="true">
             <span class="leds"><i></i><i></i><i></i></span>
@@ -123,7 +118,7 @@ const osLinks = {
           <span class="scram-text" aria-live="polite">Demo: agents are working.</span>
           <button type="button" aria-pressed="false">SCRAM</button>
         </div>
-        <p class="small">Try SCRAM to stop the demo. In the app, it stops all agents.</p>
+        <p class="small">Try SCRAM to stop the sample board. In the app, it stops Control Rod’s managed runs; shells you opened yourself keep running.</p>
         <script is:inline type="application/json" id="board-data" set:html={JSON.stringify({ tasks, marks: href("shared/agent-marks/") })}></script>
       </div>
     </section>
@@ -147,7 +142,7 @@ const osLinks = {
             </div>
           ))}
         </div>
-        <details class="limits"><summary>Which agents can build in my repo?</summary><p class="small note">Claude Code and Codex can build in your repo automatically. On macOS and Linux, you can also select Grok or OpenCode to build there. Antigravity runs on macOS and builds outside the checkout. If an author is signed out, the next agent in your lineup takes over. If a checker runs out of usage before its verdict, another ready agent that isn't the author steps in. Either way, the card says so.</p>
+        <details class="limits"><summary>Which agents can build in my repo?</summary><p class="small note">Claude Code and Codex can build in your repo automatically. Grok can build on macOS and Linux; OpenCode can build on Linux. OpenCode on macOS is not working yet. Antigravity runs on macOS and builds outside the checkout. If an author is signed out, the next agent in your lineup takes over. If a checker runs out of usage before its verdict, another ready agent that isn't the author steps in. Either way, the card says so.</p>
         </details>
       </div>
     </section>
@@ -157,7 +152,7 @@ const osLinks = {
         <div class="core-head">
           <p class="tag">Review settings</p>
           <h2 id="method-title">Choose when to step in.</h2>
-          <p class="plain">Sign off at each step, review the final change or let routine work through. Every accepted change comes with a receipt you can verify offline.</p>
+          <p class="plain">Sign off at each step, review the final change or let routine work through. Accepted changes have receipts. Seal the record with a passkey to verify it offline, and check the seal key separately.</p>
           <p class="plain">Compare Light and Nuclear to see how much guidance your agents get.</p>
         </div>
         <Reactor id="core-home" />
@@ -170,7 +165,7 @@ const osLinks = {
       <div class="wrap">
 
         <h2 id="closing-title">Start with a practice run.</h2>
-        <p>On the board, choose <b>Try a practice run</b>. Built-in scripts walk you through a sample project before you connect real agents.</p>
+        <p>On the board, choose <b>Try a practice run</b>. Built-in scripts walk you through a sample project before you connect real agents. Already have agent-written changes? <a class="link" href={`${facts.repo}/blob/main/docs/quickstart-check.md`}>Run an independent branch check</a> instead.</p>
         <ol class="checklist" aria-label="Get started">
           <li><span class="lamp" aria-hidden="true"></span>Download the app</li>
           <li><span class="lamp" aria-hidden="true"></span><a href={href("docs/first-card/")}>Follow the walkthrough</a></li>
@@ -183,6 +178,93 @@ const osLinks = {
       </div>
     </section>
   </div>
+  <script>
+  import { downloadTarget } from "../../download-target.mjs";
+
+  // A platform-specific group or guide, not a guessed binary.
+  document.querySelectorAll<HTMLAnchorElement>("[data-download]").forEach((a) => {
+    const pick = downloadTarget(navigator.userAgent, JSON.parse(a.dataset.download!));
+    if (!pick) return;
+    a.href = pick.href;
+    a.textContent = pick.label;
+  });
+
+  const root = document.documentElement;
+  root.classList.add("js");
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const scrammed = () => root.dataset.state === "scram";
+
+  // SCRAM: the board switch trips the whole page, as the real one stops every agent.
+  const btn = document.querySelector<HTMLButtonElement>(".scram button");
+  const text = document.querySelector(".scram-text");
+  // The demo trip clears itself quietly after a few seconds, so a stray press never leaves the page stopped.
+  const RESET_MS = 8000;
+  let timer = 0;
+  const setTrip = (trip: boolean) => {
+    clearTimeout(timer);
+    root.dataset.state = trip ? "scram" : "normal";
+    btn!.setAttribute("aria-pressed", String(trip));
+    btn!.textContent = trip ? "RESTART" : "SCRAM";
+    text!.textContent = trip ? "Demo: SCRAM. Agents stopped." : "Demo: agents are working.";
+    if (trip) timer = window.setTimeout(() => setTrip(false), RESET_MS);
+  };
+  btn?.addEventListener("click", () => setTrip(!scrammed()));
+  // Choosing Light or Nuclear restarts the demo too, so the switch always answers.
+  document.querySelectorAll(".mode button").forEach((b) => b.addEventListener("click", () => { if (scrammed()) setTrip(false); }));
+
+  // The process line down the page fills as you walk the plant.
+  const walk = document.getElementById("walk")!;
+  const fill = () => {
+    const r = walk.getBoundingClientRect();
+    const p = Math.min(1, Math.max(0, (innerHeight * 0.6 - r.top) / r.height));
+    walk.style.setProperty("--fill", String(p));
+  };
+  if (!reduce) addEventListener("scroll", fill, { passive: true });
+  addEventListener("resize", fill);
+  if (reduce) walk.style.setProperty("--fill", "1"); else fill();
+
+  // Areas light up once as they come into view.
+  const io = new IntersectionObserver((es) => es.forEach((e) => {
+    if (e.isIntersecting) { e.target.classList.add("on"); io.unobserve(e.target); }
+  }), { rootMargin: "0px 0px -20% 0px" });
+  document.querySelectorAll(".area, .closing").forEach((el) => io.observe(el));
+
+  // The drawn board: cards step build → check → (sometimes) you → done.
+  const data = JSON.parse(document.getElementById("board-data")!.textContent!);
+  const tpl = document.getElementById("card-tpl") as HTMLTemplateElement;
+  const body = (c: string) => document.querySelector(`[data-col="${c}"] .col-body`)!;
+  type Card = { el: HTMLElement; stage: number; task: any; needsYou: boolean };
+  const flow = ["build", "check", "you", "done"];
+  const cards: Card[] = data.tasks.map((task: any, i: number) => {
+    const el = (tpl.content.firstElementChild!.cloneNode(true)) as HTMLElement;
+    el.querySelector(".t")!.textContent = task.t;
+    return { el, stage: [0, 0, 1, 1, 2, 3][i], task, needsYou: i % 3 === 1 };
+  });
+  const paint = (c: Card) => {
+    const col = flow[c.stage];
+    const mark = col === "check" ? c.task.c : c.task.a;
+    const img = c.el.querySelector("img")!;
+    img.src = `${data.marks}${mark}.svg`;
+    c.el.querySelector("s")!.textContent = col === "build" ? "building" : col === "check" ? "checking" : col === "you" ? "needs your sign-off" : "accepted · draft PR";
+    c.el.dataset.col = col;
+    body(col).appendChild(c.el);
+  };
+  cards.forEach(paint);
+  let k = 0;
+  const step = () => {
+    if (scrammed() || document.hidden) return;
+    const c = cards[k++ % cards.length];
+    c.el.classList.remove("moved");
+    if (c.stage === 3) { c.stage = 0; c.needsYou = !c.needsYou; }
+    else if (c.stage === 1 && !c.needsYou) c.stage = 3;
+    else c.stage += 1;
+    paint(c);
+    void c.el.offsetWidth;
+    c.el.classList.add("moved");
+  };
+  if (!reduce) setInterval(step, 1500);
+
+</script>
 </Page>
 
 <style>
@@ -235,90 +317,3 @@ const osLinks = {
   .launch h1 { font-size: clamp(2.15rem, 10vw, 4.2rem); }
 }
 </style>
-
-<script>
-  // Download buttons: the visitor's OS, when the browser says which. The download page stays one tap away.
-  const ua = navigator.userAgent;
-  const os = /Windows/.test(ua) ? "windows" : /Mac OS X|Macintosh/.test(ua) && !/iPhone|iPad/.test(ua) ? "mac" : /Linux/.test(ua) && !/Android|CrOS/.test(ua) ? "linux" : null;
-  if (os) document.querySelectorAll<HTMLAnchorElement>("[data-download]").forEach((a) => {
-    const pick = JSON.parse(a.dataset.download!)[os];
-    a.href = os === "linux" && /aarch64|arm64/.test(ua) && pick.arm ? pick.arm : pick.href;
-    a.textContent = pick.label;
-  });
-
-  const root = document.documentElement;
-  root.classList.add("js");
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const scrammed = () => root.dataset.state === "scram";
-
-  // SCRAM: the board switch trips the whole page, as the real one stops every agent.
-  const btn = document.querySelector<HTMLButtonElement>(".scram button");
-  const text = document.querySelector(".scram-text");
-  // The demo trip clears itself quietly after a few seconds, so a stray press never leaves the page stopped.
-  const RESET_MS = 8000;
-  let timer = 0;
-  const setTrip = (trip: boolean) => {
-    clearTimeout(timer);
-    root.dataset.state = trip ? "scram" : "normal";
-    btn!.setAttribute("aria-pressed", String(trip));
-    btn!.textContent = trip ? "RESTART" : "SCRAM";
-    text!.textContent = trip ? "Demo: SCRAM. Agents stopped." : "Demo: agents are working.";
-    if (trip) timer = window.setTimeout(() => setTrip(false), RESET_MS);
-  };
-  btn?.addEventListener("click", () => setTrip(!scrammed()));
-  // Choosing Light or Nuclear restarts the demo too, so the switch always answers.
-  document.querySelectorAll(".mode button").forEach((b) => b.addEventListener("click", () => { if (scrammed()) setTrip(false); }));
-
-  // The process line down the page fills as you walk the plant.
-  const walk = document.getElementById("walk")!;
-  const fill = () => {
-    const r = walk.getBoundingClientRect();
-    const p = Math.min(1, Math.max(0, (innerHeight * 0.6 - r.top) / r.height));
-    walk.style.setProperty("--fill", String(p));
-  };
-  if (!reduce) addEventListener("scroll", fill, { passive: true });
-  addEventListener("resize", fill);
-  if (reduce) walk.style.setProperty("--fill", "1"); else fill();
-
-  // Areas light up once as they come into view.
-  const io = new IntersectionObserver((es) => es.forEach((e) => {
-    if (e.isIntersecting) { e.target.classList.add("on"); io.unobserve(e.target); }
-  }), { threshold: 0.25 });
-  document.querySelectorAll(".area, .closing").forEach((el) => io.observe(el));
-
-  // The drawn board: cards step build → check → (sometimes) you → done.
-  const data = JSON.parse(document.getElementById("board-data")!.textContent!);
-  const tpl = document.getElementById("card-tpl") as HTMLTemplateElement;
-  const body = (c: string) => document.querySelector(`[data-col="${c}"] .col-body`)!;
-  type Card = { el: HTMLElement; stage: number; task: any; needsYou: boolean };
-  const flow = ["build", "check", "you", "done"];
-  const cards: Card[] = data.tasks.map((task: any, i: number) => {
-    const el = (tpl.content.firstElementChild!.cloneNode(true)) as HTMLElement;
-    el.querySelector(".t")!.textContent = task.t;
-    return { el, stage: [0, 0, 1, 1, 2, 3][i], task, needsYou: i % 3 === 1 };
-  });
-  const paint = (c: Card) => {
-    const col = flow[c.stage];
-    const mark = col === "check" ? c.task.c : c.task.a;
-    const img = c.el.querySelector("img")!;
-    img.src = `${data.marks}${mark}.svg`;
-    c.el.querySelector("s")!.textContent = col === "build" ? "building" : col === "check" ? "checking" : col === "you" ? "needs your sign-off" : "accepted · draft PR";
-    c.el.dataset.col = col;
-    body(col).appendChild(c.el);
-  };
-  cards.forEach(paint);
-  let k = 0;
-  const step = () => {
-    if (scrammed() || document.hidden) return;
-    const c = cards[k++ % cards.length];
-    c.el.classList.remove("moved");
-    if (c.stage === 3) { c.stage = 0; c.needsYou = !c.needsYou; }
-    else if (c.stage === 1 && !c.needsYou) c.stage = 3;
-    else c.stage += 1;
-    paint(c);
-    void c.el.offsetWidth;
-    c.el.classList.add("moved");
-  };
-  if (!reduce) setInterval(step, 1500);
-
-</script>

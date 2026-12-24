@@ -7,7 +7,7 @@
 
 ## Mission / need
 
-The owner, 2026-11-25, on a card whose Codex check failed: "This is overwhelming and most info isn't necessary. I have ADHD and this is brutal. The buttons don't even work either." The drawer showed custody, criteria, pre-check, switches, the raw run log with policy errors, script source in the outputs preview, a signing digest readout and a list of refused decisions, all at once.
+The owner, 2026-11-25, on a card whose Codex check failed: "This is overwhelming and most info isn't necessary." The drawer showed custody, criteria, pre-check, switches, the raw run log with policy errors, script source in the outputs preview, a signing digest readout and a list of refused decisions, all at once.
 
 Why the buttons seemed dead (reproduced on the live stack): Return with direction and Reject both open a note box first. The decision bar sat in a footer capped at 34% of the screen; the box opened below everything in it, below the screen edge, unfocused, so pressing either button changed nothing visible. Its Sign button was further down still.
 

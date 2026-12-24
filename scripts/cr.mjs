@@ -240,7 +240,7 @@ function databaseOk() {
  */
 function doctor({ agents = false, fix = false } = {}) {
   // The desktop app and the .deb run on the Node inside Electron, so only a checkout has a floor to meet.
-  const m = checkMachine(machine(process.env, checkoutPnpm(root, cleanEnv()), process.env.CONTROLROD_PACKAGED === "1" ? process.versions.node : checkoutNodeFloor(root)), { me });
+  const m = checkMachine(machine(process.env, checkoutPnpm(root, cleanEnv()), process.env.CONTROLROD_PACKAGED === "1" ? process.versions.node : checkoutNodeFloor(root)), { me, packaged: process.env.CONTROLROD_PACKAGED === "1" });
   for (const l of m.lines) console.log(l);
   let ok = m.ok;
   if (!databaseOk()) ok = false;
@@ -1416,7 +1416,7 @@ if (args.length === 0 && cli && process.stdin.isTTY && process.stdout.isTTY && !
   exit(await promptCommand(taskFromArgs(args, known)));
 } else {
   if (args[0] === "help" && args[1] && !args[1].startsWith("-") && !known.has(args[1])) console.error(`${args[1]} is not a command.`);
-  else if (args.length === 1 && !args[0].startsWith("-") && !known.has(args[0])) {
+  else if (args.length === 1 && args[0] !== "help" && !args[0].startsWith("-") && !known.has(args[0])) {
     console.error(`A task needs more than one word, like ${me} "${args[0]} the login typo". ${args[0]} is not a command.`);
   }
   await program.parseAsync(args, { from: "user" });

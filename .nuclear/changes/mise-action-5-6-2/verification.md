@@ -1,7 +1,7 @@
 # Verification: Bump jdx/mise-action from 5.6.1 to 5.6.2
 
 - E-01: `grep` shows 17 uses of `409a78585f16b1cb5a75497118d8054c35839b01` in 6 workflows and no use of an older SHA under `.github`. The SHA comes from Dependabot's own commit on this PR, and the PR description lists `409a785` as "chore: release v5.6.2". The agent's session has no access to `jdx/mise-action` through the GitHub API, so it did not look the tag up. A reviewer should run `gh api repos/jdx/mise-action/git/ref/tags/v5.6.2`.
-- E-02: CI on PR 552: see the PR checks.
+- E-02: CI on PR 552: every check passed at `88fdcbf2` (`attach`, which runs only for a release, was skipped). The `readme-shots` bot then pushed `6411e3b4`, which refreshes three README pictures and starts no CI run. See the PR checks for the final head.
 - Status: gap. The tag lookup is open.
 - Blind check: none; the owner's review stands as the independent check.
 

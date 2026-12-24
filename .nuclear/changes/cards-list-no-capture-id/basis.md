@@ -3,7 +3,7 @@
 **Change slug:** `cards-list-no-capture-id`
 **Owner:** Ben Huffer
 **Date:** 2026-12-23
-**Status:** Authored 2026-12-23; the sign-off is pending (see ship.md).
+**Status:** Authored 2026-12-23; the sign-off was recorded 2026-12-24 (see ship.md).
 
 ## Mission / need
 

@@ -1,6 +1,6 @@
 # Ship: `controlrod cards` lists a capture that is not planned yet without a C-id (#470)
 
-Release decision: **pending the owner's recorded yes**; merge on green CI after it.
+Release decision: **the owner signed off the trust-surface change on 2026-12-24** (see Signature); the owner merges on green CI.
 
 - Rollback: revert the merge. No data; `controlrod cards` would list `C-<id>` again.
 - Monitoring: the next `controlrod cards` run with a capture waiting for intake: the placeholder shows and no card reads as two.
@@ -8,15 +8,15 @@ Release decision: **pending the owner's recorded yes**; merge on green CI after 
 
 ## Signature
 
-Pending. The agent fills this table from the owner's own answer; it never signs for the owner.
+Recorded by the agent from the owner's own answer. The agent does not sign for the owner.
 
 | Field | Entry |
 |---|---|
-| Decision | Merge PR 541 to main once CI is green: `scripts/lib/cards.mjs` and `scripts/test/cards.test.mjs` |
-| Question | Not asked yet. The agent asks it after the record is pushed, naming this PR and `scripts/lib/cards.mjs` and `scripts/test/cards.test.mjs`. |
-| Answer | Pending |
-| Given | Pending |
-| Head when asked | Pending |
+| Decision | Sign off the trust-surface change in PR 541: `scripts/lib/cards.mjs` and `scripts/test/cards.test.mjs`. The merge itself is left to the owner |
+| Question | "Start the 17 things you sent from the dashboard at 7:34 AM?" (decision card in the owner's project thread, 2026-12-24). The message posted with the card named this pull request and said, in plain words, what it changes: "Control-Rod 541 and 561 change protected files, so its rules need your recorded sign-off. 541 changes a script, and 561 moves one GitHub action to a newer version." That is `scripts/lib/cards.mjs` and `scripts/test/cards.test.mjs`. The option read: "Merges 7 (3 update live sites), records your yes on Control-Rod 541 and 561, updates the 7 stuck branches, and opens drafts on new claude/ branches." |
+| Answer | Ben Huffer chose "Do all 17 and sign off 541 and 561" |
+| Given | 2026-12-24T12:34:51Z, decision card in the project thread. Recorded by the agent |
+| Head when asked | 31e488930c28b6505c4ca9e8b6ce6b08e75d7414 |
 | Later changes | This record only (`.nuclear/` is not a trust surface) |
 | Limit | Covers PR 541 as it stood when asked; merged only on green CI |
 

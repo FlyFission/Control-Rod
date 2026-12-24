@@ -18,6 +18,7 @@ const ogImage = new URL(href("og.jpg"), Astro.site);
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script is:inline>document.documentElement.classList.add("js");</script>
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
@@ -40,7 +41,7 @@ const ogImage = new URL(href("og.jpg"), Astro.site);
         </a>
         <nav class="nav-links" aria-label="Main">
           <a class="method-link" href={href("method/")} aria-current={current === "method" ? "page" : undefined}>The method</a>
-          <a class="hide-xs" href={href("docs/install/")}>Docs</a>
+          <a href={href("docs/install/")}>Docs</a>
           <a class="gh hide-sm" href={facts.repo} aria-label={starLabel ? `GitHub, ${starLabel} stars` : "Star on GitHub"}><Fragment set:html={star} />{starLabel ?? "Star"}</a>
           <a class="btn btn-primary" href={download.primary}>Download</a>
         </nav>

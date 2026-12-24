@@ -28,6 +28,13 @@ const cols = [
   { id: "you", name: "Needs you", tag: "YOU" },
   { id: "done", name: "Accepted", tag: "DRAFT PR" },
 ];
+const startStage = [0, 0, 1, 1, 2, 3];
+const stageName = ["build", "check", "you", "done"] as const;
+const stageLabel = ["building", "checking", "needs your sign-off", "accepted · draft PR"];
+const boardCards = tasks.map((task, i) => {
+  const stage = startStage[i];
+  return { ...task, i, stage, col: stageName[stage], mark: stage === 1 ? task.c : task.a, label: stageLabel[stage] };
+});
 
 // The hero's button goes to the download page; on a known OS the script below points it at that OS's file.
 const osLinks = {
@@ -57,7 +64,7 @@ const osLinks = {
           ? <a class="pill" href={download.page}><b>{download.version}</b>Pre-alpha</a>
           : <p class="eyebrow">Free · Open source</p>}
         <h1>Your coding agents, <span class="dim">at one table.</span></h1>
-        <p class="lede"><b>Build fast. Audit slow.</b> Your agents work at full speed, another company's agent checks every change blind, and each change you accept leaves a receipt anyone can verify.</p>
+        <p class="lede"><b>Build fast. Audit slow.</b> Your agents work at full speed, an agent from another company checks the work blind, and every step goes into a record you can seal and verify.</p>
         <div class="actions">
           <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
           <a class="link" href={facts.repo}>View on GitHub</a>
@@ -86,7 +93,7 @@ const osLinks = {
           <div class="v">
             <span class="v-n">01</span>
             <h3>A second opinion from another company</h3>
-            <p>Whichever agent builds a change, an agent from a different company checks it. The checker judges the diff and the tests alone, so one model's blind spot meets another model's eye.</p>
+            <p>Whichever agent builds a change, by default an agent from a different company checks it. The checker judges the task, the diff and the tests, without the author's notes, so one model's blind spot meets another model's eye.</p>
           </div>
           <div class="v">
             <span class="v-n">02</span>
@@ -96,7 +103,7 @@ const osLinks = {
           <div class="v">
             <span class="v-n">03</span>
             <h3>A receipt for every accepted change</h3>
-            <p>Every commit Control Rod makes names the agent that wrote it and the check it passed. Each accepted change also gets a sealed receipt you can verify offline with <code>pnpm cr verify</code>.</p>
+            <p>Every commit Control Rod makes names the agent that wrote it and the check it passed. Seal the record with a passkey, and each accepted change has a receipt you can verify offline with <code>pnpm cr verify</code>.</p>
           </div>
           <div class="v">
             <span class="v-n">04</span>
@@ -104,7 +111,7 @@ const osLinks = {
             <p>Agents from Anthropic, OpenAI, Google and xAI, and open models, under one set of rules, on your own machine, with the subscriptions you already pay for.</p>
           </div>
         </div>
-        <p class="small note"><b class="coming">Next release</b> Governance built in: a flight recorder for every card run, an AI bill of materials for each change, a control matrix on the Records screen, audit export views, and signing with a hardware security key from the terminal. On main now.</p>
+        <p class="small note">Governance built in: a flight recorder for every card run, an AI bill of materials for each change, a control matrix on the Records screen, audit export views, and signing with a hardware security key from the terminal.</p>
       </div>
     </section>
 
@@ -124,7 +131,17 @@ const osLinks = {
             {cols.map((c) => (
               <div class={`col col-${c.id}`} data-col={c.id}>
                 <div class="col-head"><span>{c.name}</span><em>{c.tag}</em></div>
-                <div class="col-body"></div>
+                <div class="col-body">
+                  {boardCards.filter((card) => card.col === c.id).map((card) => (
+                    <div class="card" data-task={card.i} data-col={card.col}>
+                      <span class="t">{card.t}</span>
+                      <span class="who">
+                        <img alt="" width="16" height="16" src={href(`shared/agent-marks/${card.mark}.svg`)} />
+                        <s>{card.label}</s>
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
             ))}
             <template id="card-tpl">
@@ -149,7 +166,7 @@ const osLinks = {
           <ol>
             <li class="you"><span class="bubble"><b>YOU</b><s>01</s></span><h3>Write the task</h3><p>One line is enough.</p></li>
             <li><span class="bubble"><b>AUT</b><s>02</s></span><h3>One agent builds</h3><p>In its own copy of your repo.</p></li>
-            <li class="blind"><span class="bubble"><b>CHK</b><s>03</s></span><h3>Another checks, blind</h3><p>Sees only the change and the test results.</p></li>
+            <li class="blind"><span class="bubble"><b>CHK</b><s>03</s></span><h3>Another checks, blind</h3><p>Gets the task, the change and the test results.</p></li>
             <li class="you"><span class="bubble"><b>YOU</b><s>04</s></span><h3>Accepted, then it lands</h3><p>As a draft PR, on your branch or in your folder. You sign, or your project's setting lets routine work through.</p></li>
           </ol>
           <div class="wall" aria-hidden="true"><span>Blind wall</span></div>
@@ -176,7 +193,7 @@ const osLinks = {
             </div>
           ))}
         </div>
-        <p class="small note">Each agent takes the seats it can fill today: Claude Code and Codex build inside your repo and check; Antigravity (macOS) and Grok (macOS, Linux) check; OpenCode, Antigravity and Grok build in a scratch folder. If an author is signed out, the next agent in your lineup takes over. If a checker runs out of usage before its verdict, another ready agent that isn't the author steps in. Either way, the card says so.</p>
+        <p class="small note">Each agent takes the seats it can fill today: Claude Code and Codex build inside your repo and check; Antigravity (macOS) and Grok (macOS, Linux) check; Antigravity builds in a scratch folder; Grok, and OpenCode on Linux, build in your repo when you pick them. If an author is signed out, the next agent in your lineup takes over. If a checker runs out of usage before its verdict, another ready agent that isn't the author steps in. Either way, the card says so.</p>
       </div>
     </section>
 
@@ -265,9 +282,7 @@ const osLinks = {
       </div>
     </section>
   </div>
-</Page>
-
-<script>
+  <script>
   // Download buttons: the visitor's OS, when the browser says which. The download page stays one tap away.
   const ua = navigator.userAgent;
   const os = /Windows/.test(ua) ? "windows" : /Mac OS X|Macintosh/.test(ua) && !/iPhone|iPad/.test(ua) ? "mac" : /Linux/.test(ua) && !/Android|CrOS/.test(ua) ? "linux" : null;
@@ -314,8 +329,12 @@ const osLinks = {
   // Areas light up once as they come into view.
   const io = new IntersectionObserver((es) => es.forEach((e) => {
     if (e.isIntersecting) { e.target.classList.add("on"); io.unobserve(e.target); }
-  }), { threshold: 0.25 });
-  document.querySelectorAll(".area, .closing").forEach((el) => io.observe(el));
+  }), { rootMargin: "0px 0px -20% 0px" });
+  if (reduce || !("IntersectionObserver" in window)) {
+    document.querySelectorAll(".area, .closing").forEach((el) => el.classList.add("on"));
+  } else {
+    document.querySelectorAll(".area, .closing").forEach((el) => io.observe(el));
+  }
 
   // The drawn board: cards step build → check → (sometimes) you → done.
   const data = JSON.parse(document.getElementById("board-data")!.textContent!);
@@ -324,7 +343,9 @@ const osLinks = {
   type Card = { el: HTMLElement; stage: number; task: any; needsYou: boolean };
   const flow = ["build", "check", "you", "done"];
   const cards: Card[] = data.tasks.map((task: any, i: number) => {
-    const el = (tpl.content.firstElementChild!.cloneNode(true)) as HTMLElement;
+    const existing = document.querySelector<HTMLElement>(`.board .card[data-task="${i}"]`);
+    const el = existing ?? ((tpl.content.firstElementChild!.cloneNode(true)) as HTMLElement);
+    el.dataset.task = String(i);
     el.querySelector(".t")!.textContent = task.t;
     return { el, stage: [0, 0, 1, 1, 2, 3][i], task, needsYou: i % 3 === 1 };
   });
@@ -351,5 +372,6 @@ const osLinks = {
     c.el.classList.add("moved");
   };
   if (!reduce) setInterval(step, 1500);
-
 </script>
+</Page>
+

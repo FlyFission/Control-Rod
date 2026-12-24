@@ -28,6 +28,14 @@
 
 Not done here: a live Update press on a real Mac, Ubuntu or WSL install.
 
+## Follow-up, 2026-12-23
+
+Tests: `TestAnUpdateThatBreaksAnNpmAgentPutsTheOldVersionBack`, `TestASlowFirstStartIsNotUndone`, `TestStoppingControlRodLetsAStartedUpdateFinish`, `TestStoppingDuringAnUpdateStillReportsIt`, `TestAnAgentGoneMidInstallIsNoticedWhenItReturns`, `TestSettlingProbesAgainSoonAndStops`, `TestUpdateSaysWhenTheAgentNoLongerStarts`, and a web test for the failed heading. Live runs with real npm and Codex packages: [evidence/interrupted-update.md](evidence/interrupted-update.md). Not run: the same live cases on macOS, and Codex's standalone installer, whose host this environment cannot reach.
+
+## Follow-up: the custody tests' lease (2026-12-23)
+
+CI on PR #557 failed once in `TestFinalFlushSendsEveryLineBeforeCompletion` (1073 of 1201 lines). The run had been stopped with "no contact with the control plane for a whole lease". `custodyDaemon` in `daemon/internal/runner/custody_test.go` set a 60 ms heartbeat, so the lease was three heartbeats, 180 ms, which a busy machine can use up before the script finishes. The helper now uses 2 s. Under the same load (eight copies at once, race detector on) that test failed 5 of 200 runs before and 0 of 200 after. Test code only; the daemon is unchanged.
+
 ## Required links
 
 [Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).

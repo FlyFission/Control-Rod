@@ -29,7 +29,7 @@
 }
 
 * { box-sizing: border-box; }
-html { background: var(--ground); scroll-behavior: smooth; }
+html { background: var(--ground); scroll-behavior: smooth; scroll-padding-top: 4.75rem; }
 body {
   margin: 0;
   background: var(--ground);
@@ -113,7 +113,7 @@ h3 { font-size: 1.15rem; line-height: 1.3; letter-spacing: -.01em; }
   .nav-links { gap: 1.1rem; }
 }
 @media (max-width: 440px) {
-  .nav-links a.hide-xs { display: none; }
+  .nav-links a.method-link { display: none; }
 }
 
 /* ---------- Hero ---------- */
@@ -471,6 +471,7 @@ html[data-state="scram"] .on .tile.lit { background: radial-gradient(ellipse at 
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  .js .area > .wrap > *:not(script),
   .area > .wrap > * { opacity: 1; transform: none; }
 }
 html.paused *, html.paused *::before, html.paused *::after { animation-play-state: paused !important; }
@@ -493,7 +494,6 @@ html[data-state="scram"] img[src$="grok.svg"], html[data-state="scram"] img[src$
   .plant { opacity: .8; }
 }
 @media (max-width: 440px) {
-  .nav-links a.gh.hide-sm { display: inline-flex; }
   .nav-links a.method-link { display: none; }
 }
 

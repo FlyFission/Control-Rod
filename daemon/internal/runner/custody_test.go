@@ -71,7 +71,7 @@ func custodyDaemon(t *testing.T, srv *httptest.Server, home string, logs io.Writ
 	return New(Config{
 		API: srv.URL, Token: testToken, Home: home, Parallel: 1, Timeout: 30 * time.Second,
 		PollInterval: 20 * time.Millisecond, LogInterval: 20 * time.Millisecond, Grace: 2 * time.Second,
-		Heartbeat: 60 * time.Millisecond, RetryBase: 10 * time.Millisecond, CompleteRetries: 6, OutboxInterval: 50 * time.Millisecond,
+		Heartbeat: 2 * time.Second, RetryBase: 10 * time.Millisecond, CompleteRetries: 6, OutboxInterval: 50 * time.Millisecond,
 		Runtimes: []string{RuntimeFake}, Version: "test", Logger: slog.New(slog.NewTextHandler(logs, nil)),
 	})
 }

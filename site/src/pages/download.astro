@@ -47,7 +47,10 @@ const groups = [
     <div class="wrap one-line">
       <h2 id="one-line-title">Install in one line</h2>
       <p>Open Terminal (on Windows, the Ubuntu window from <a href={download.windows.guide}>these two steps</a>) and paste:</p>
-      <pre class="mono"><code>{installLine}</code></pre>
+      <div class="install-line">
+        <pre class="mono" id="install-line"><code>{installLine}</code></pre>
+        <button type="button" class="btn btn-quiet copy-install" data-copy="#install-line">Copy</button>
+      </div>
       <p class="small">It picks the right file for your computer, checks it against the release's checksums, and installs it. Run it again any time to update.</p>
     </div>
   </section>
@@ -75,6 +78,27 @@ const groups = [
       </p>
     </div>
   </section>
+  <script>
+    const btn = document.querySelector<HTMLButtonElement>("[data-copy]");
+    btn?.addEventListener("click", async () => {
+      const text = document.querySelector(btn.dataset.copy!)?.textContent?.trim() ?? "";
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = "Copied";
+      } catch {
+        btn.textContent = "Select and copy";
+        const range = document.createRange();
+        const node = document.querySelector(btn.dataset.copy!);
+        if (node) {
+          range.selectNodeContents(node);
+          const sel = getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+        }
+      }
+      window.setTimeout(() => { btn.textContent = "Copy"; }, 2000);
+    });
+  </script>
 </Page>
 
 <style>
@@ -85,5 +109,7 @@ const groups = [
   .dl-group .btn { width: 100%; justify-content: space-between; }
   .dl-foot { grid-column: 1 / -1; }
   .one-line { display: grid; gap: .75rem; }
-  .one-line pre { margin: 0; padding: 1rem 1.25rem; border-radius: .75rem; overflow-x: auto; box-shadow: inset 0 0 0 1px var(--rule-hi); user-select: all; }
+  .install-line { display: flex; flex-wrap: wrap; gap: .75rem; align-items: stretch; }
+  .one-line pre { flex: 1 1 16rem; margin: 0; padding: 1rem 1.25rem; border-radius: .75rem; overflow-x: auto; box-shadow: inset 0 0 0 1px var(--rule-hi); user-select: all; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .copy-install { flex: none; }
 </style>

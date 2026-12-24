@@ -294,6 +294,12 @@ export const SUMMARY_GUIDE = [
 /** The output where an author lists the choices it made that the card did not settle. */
 export const CHOICES_FILE = "CHOICES.json";
 
+/** The output where an author says how it dealt with each finding of the last check. */
+export const RESPONSE_FILE = "RESPONSE.md";
+
+/** What the author wrote for the person about its own work. The checker judges the work itself, so these never reach it. */
+export const AUTHOR_NOTES: ReadonlySet<string> = new Set([SUMMARY_FILE, CHOICES_FILE, RESPONSE_FILE]);
+
 /**
  * Asks the author to name the choices a reviewer should check, so the person reviews a few decisions
  * instead of a whole diff. Shown on the card; "This is wrong" on one sends the card back with it.

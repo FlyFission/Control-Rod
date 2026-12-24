@@ -54,7 +54,7 @@
 <text x="58" y="436" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12" fill="#9eb0c4">GPT-4 spotted its own text 73.5% (Panickssery 2024); judge scores track</text>
 <text x="58" y="453" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12" fill="#9eb0c4">mistake overlap at average Pearson r = 0.84 (Goel et al., 2025).</text>
 <rect x="54" y="472" width="482" height="22" rx="4" fill="#0b111b" stroke="#1a2739"/>
-<text x="64" y="487" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8" font-weight="500" fill="#22f59e">Control Rod -&gt; Checker comes from another vendor and never sees reasoning.</text>
+<text x="64" y="487" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8" font-weight="500" fill="#22f59e">Control Rod -&gt; By default the checker comes from another vendor, without the author&#x27;s notes.</text>
 <rect x="570" y="318" width="510" height="184" rx="6" fill="#101926" stroke="#2b3f59"/>
 <path d="M570,325 V318 H577" fill="none" stroke="#2b3f59" stroke-width="1.5"/>
 <path d="M1073,318 H1080 V325" fill="none" stroke="#2b3f59" stroke-width="1.5"/>
@@ -69,7 +69,7 @@
 <text x="588" y="436" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12" fill="#9eb0c4">Estimate: roughly half of test-passing PRs would not have been merged,</text>
 <text x="588" y="453" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12" fill="#9eb0c4">even after adjusting for noise in maintainer merge decisions.</text>
 <rect x="584" y="472" width="482" height="22" rx="4" fill="#0b111b" stroke="#1a2739"/>
-<text x="594" y="487" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8" font-weight="500" fill="#22f59e">Control Rod -&gt; Nothing is Accepted until your passkey signs the bound digest.</text>
+<text x="594" y="487" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.8" font-weight="500" fill="#22f59e">Control Rod -&gt; You choose which steps wait for your signature.</text>
 <rect x="40" y="514" width="1040" height="22" rx="4" fill="#06090f"/>
 <text x="48" y="529" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#9eb0c4">HONESTY BOUNDARY: Stechly 2024 outside checker is a deterministic program, not a 2nd LLM. Measure real cross-vendor code checks yourself with pnpm cr bench.</text>
 </svg>

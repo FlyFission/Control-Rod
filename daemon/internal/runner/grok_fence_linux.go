@@ -313,6 +313,9 @@ func (f *bwrapFence) Command(c *grokBridgeConfig, argv []string, dir string) *ex
 	for _, file := range c.WriteFiles {
 		p.show(file, true)
 	}
+	for _, link := range gitLinks(c.WriteDirs) {
+		p.show(link, false)
+	}
 	p.show(c.termHome(), true)
 	p.add("--chdir", dir, "--")
 	p.add(argv...)

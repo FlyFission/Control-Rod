@@ -175,7 +175,9 @@ export function AgentUpdates() {
     }
   };
   const noun = shown.length === 1 ? "agent update" : "agent updates";
-  const title = open(request) ? "Updating agents" : shown.length > 0 ? `${shown.length} ${noun}` : "Agents updated";
+  // A failed update is never headed "Agents updated", even when no newer version is listed any more.
+  const failed = !!result?.results?.some((r) => r.outcome === "failed");
+  const title = open(request) ? "Updating agents" : shown.length > 0 ? `${shown.length} ${noun}` : failed ? "Update did not finish" : "Agents updated";
   const names = (ids: string[]) => ids.map((id) => q.data?.agent_updates?.find((u) => u.agent === id)?.name ?? AGENT_NAMES[id] ?? id).join(" and ");
 
   return (
@@ -192,7 +194,9 @@ export function AgentUpdates() {
                   ? refusalText(start.error)
                   : shown.length > 0
                     ? "Newer versions bring bug fixes, new models and features."
-                    : "Your agents are on their newest versions."}
+                    : failed
+                      ? "What happened is below."
+                      : "Your agents are on their newest versions."}
           </p>
         </div>
         <CloseX

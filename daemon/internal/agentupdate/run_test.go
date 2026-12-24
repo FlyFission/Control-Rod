@@ -163,11 +163,92 @@ func TestUpdateMeasuresAgainstTheVersionReadJustBefore(t *testing.T) {
 		t.Fatalf("no-op updater after a change in a terminal: %+v", got)
 	}
 
+	settleWait = 0
 	versions[npmCodex] = "codex-cli 0.175.0"
 	calls = 0
 	gone := func(context.Context, []string) (string, error) { delete(versions, npmCodex); return "", nil }
 	got = Update(context.Background(), env, Catalog, []string{"codex"}, gone)
-	if len(got) != 1 || got[0].Outcome != OutcomeFailed || got[0].Installed != "" || !strings.Contains(got[0].Message, "could not be read") {
+	if len(got) != 1 || got[0].Outcome != OutcomeFailed || got[0].Installed != "" || !strings.Contains(got[0].Message, "does not start after its update") {
 		t.Fatalf("unreadable after the update: %+v", got)
+	}
+}
+
+// An npm update that leaves the agent not starting (npm stopped part way, or a build that does not
+// run here) puts the version it had back, whatever the updater's exit code said.
+func TestAnUpdateThatBreaksAnNpmAgentPutsTheOldVersionBack(t *testing.T) {
+	settleWait = 0
+	npmCodex := "/usr/lib/node_modules/@openai/codex/bin/codex.js"
+	for name, exit := range map[string]error{"exit 0": nil, "killed": errors.New("signal: killed")} {
+		versions := map[string]string{npmCodex: "codex-cli 0.179.0"}
+		env := fakeEnv(map[string]string{"codex": npmCodex}, versions, map[string]string{"@openai/codex": "0.180.0"})
+		var ran []string
+		run := func(_ context.Context, argv []string) (string, error) {
+			ran = append(ran, strings.Join(argv, " "))
+			if len(ran) == 1 {
+				delete(versions, npmCodex)
+				return "", exit
+			}
+			versions[npmCodex] = "codex-cli 0.179.0"
+			return "", nil
+		}
+		got := Update(context.Background(), env, Catalog, []string{"codex"}, run)
+		if len(ran) != 2 || ran[1] != "npm install --global @openai/codex@0.179.0" {
+			t.Fatalf("%s: ran %q", name, ran)
+		}
+		want := Result{Agent: "codex", Outcome: OutcomeFailed, Installed: "0.179.0",
+			Message: "Codex CLI 0.180.0 did not start on this computer, so Control Rod put 0.179.0 back. It works as before."}
+		if len(got) != 1 || got[0] != want {
+			t.Fatalf("%s: %+v", name, got)
+		}
+	}
+}
+
+// A new build whose first start is slow is asked again before it counts as broken.
+func TestASlowFirstStartIsNotUndone(t *testing.T) {
+	settleWait = 0
+	npmCodex := "/usr/lib/node_modules/@openai/codex/bin/codex.js"
+	versions := map[string]string{npmCodex: "codex-cli 0.179.0"}
+	env := fakeEnv(map[string]string{"codex": npmCodex}, versions, map[string]string{"@openai/codex": "0.180.0"})
+	read, slow, ran := env.Version, 0, 0
+	env.Version = func(ctx context.Context, p string) (string, error) {
+		if slow > 0 {
+			slow--
+			return "", context.DeadlineExceeded
+		}
+		return read(ctx, p)
+	}
+	run := func(context.Context, []string) (string, error) {
+		ran++
+		versions[npmCodex], slow = "codex-cli 0.180.0", 2
+		return "", nil
+	}
+	got := Update(context.Background(), env, Catalog, []string{"codex"}, run)
+	if ran != 1 || len(got) != 1 || got[0].Outcome != OutcomeUpdated {
+		t.Fatalf("ran %d, %+v", ran, got)
+	}
+}
+
+// Control Rod stopping (its context ends) does not stop an updater that has started, and starts no
+// further one.
+func TestStoppingControlRodLetsAStartedUpdateFinish(t *testing.T) {
+	npmCodex := "/usr/lib/node_modules/@openai/codex/bin/codex.js"
+	npmClaude := "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"
+	versions := map[string]string{npmCodex: "codex-cli 0.179.0", npmClaude: "2.1.0"}
+	env := fakeEnv(map[string]string{"codex": npmCodex, "claude": npmClaude}, versions,
+		map[string]string{"@openai/codex": "0.180.0", "@anthropic-ai/claude-code": "2.2.0"})
+	ctx, stop := context.WithCancel(context.Background())
+	ran := 0
+	run := func(c context.Context, _ []string) (string, error) {
+		ran++
+		stop()
+		if c.Err() != nil {
+			t.Error("the updater's context ended with Control Rod's")
+		}
+		versions[npmCodex] = "codex-cli 0.180.0"
+		return "", nil
+	}
+	got := Update(ctx, env, Catalog, []string{"codex", "claude"}, run)
+	if ran != 1 || len(got) != 2 || got[0].Outcome != OutcomeUpdated || got[1].Outcome != OutcomeFailed || !strings.Contains(got[1].Message, "stopping") {
+		t.Fatalf("ran %d, %+v", ran, got)
 	}
 }

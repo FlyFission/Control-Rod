@@ -184,6 +184,7 @@ type Daemon struct {
 	retry *retryGate
 	// updates is what the startup agent-update check found.
 	updates agentUpdates
+	settle  settling
 	// workspaces maps a run id to the run folder to remove once its completion is in the outbox.
 	workspaces sync.Map
 	// flightLog is the governance flight recorder (flight.go), opened on first use.
@@ -363,8 +364,16 @@ claim:
 				// An agent CLI replaced while the daemon runs (updated in a terminal, say) is
 				// probed and checked again now, so it is offered for work without waiting for
 				// the next probe.
-				if d.updates.takeChanged() {
-					d.recheckAgents(ctx)
+				if changed := d.updates.takeChanged(); changed || d.settle.due() {
+					// A runtime that stopped being ready may only be part way through an install, so
+					// it is probed again soon (settling).
+					was := ReadyRuntimes(d.runtimeStatus())
+					if changed {
+						d.recheckAgents(ctx)
+					} else {
+						d.probe(ctx)
+					}
+					d.settle.watch(was, ReadyRuntimes(d.runtimeStatus()))
 					continue
 				}
 				sleepCtx(ctx, d.cfg.PollInterval)

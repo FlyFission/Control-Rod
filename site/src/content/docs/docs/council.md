@@ -10,7 +10,7 @@ Control Rod seats several coding agents at one table and gives each a job.
 - **Author** builds the change, in its own copy of your repo.
 - **Checker** reviews it. By default the checker comes from a **different company** than the author, so a model never grades its own work. You can override that in writing if you only have one company's agents.
 
-The checker sees only the change and the test results, so it judges the work on its own merits.
+The checker gets the task, its criteria, the change and the test results, and from the second round the last check's findings. The author's notes and transcript stay out, so it judges the work on its own merits.
 
 ## Who can sit where
 
@@ -20,7 +20,7 @@ The checker sees only the change and the test results, so it judges the work on 
 | Codex | Builds and checks |
 | Antigravity | Checks. Builds outside a repo checkout. macOS only |
 | Grok | Checks. Builds anywhere, in a repo checkout when you pick it. macOS and Linux |
-| OpenCode | Builds on open models, in a repo checkout when you pick it. macOS and Linux |
+| OpenCode | Builds on open models, in a repo checkout when you pick it. Linux; macOS is being fixed |
 | Your own local or hosted model | Planned |
 
 ## Picking agents

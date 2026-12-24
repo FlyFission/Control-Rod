@@ -100,7 +100,7 @@ test("agent CLIs that are missing are marked --, not MISSING, with how to instal
   const r = doctor();
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /-- {4}claude \(Claude Code\): not installed\. Install the native build/);
-  assert.match(r.out, /-- {4}codex \(optional/);
+  assert.match(r.out, /-- {4}codex \(Codex\): not installed/);
   assert.match(r.out, /Agent runs can't start on this machine yet/);
 });
 

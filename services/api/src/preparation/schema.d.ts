@@ -3237,9 +3237,10 @@ export interface components {
             started_at: string;
             /**
              * @description How the connection ended: completed (both sides finished), refused (the filter blocked it),
-             *     upstream_failed (the filter allowed it but the destination could not be reached), idle_timeout
-             *     (it sat idle too long and was cut), filter_stopped (the run ended and the filter cut it) or
-             *     error (it broke for another reason).
+             *     upstream_failed (the filter allowed it but no connection to the destination was made),
+             *     idle_timeout (it sat idle too long and was cut), filter_stopped (the run ended and the filter
+             *     cut it) or error (it broke for another reason). A plain HTTP request that failed after its
+             *     connection was made ends filter_stopped or error, never upstream_failed.
              * @enum {string}
              */
             end: "completed" | "refused" | "upstream_failed" | "idle_timeout" | "filter_stopped" | "error";

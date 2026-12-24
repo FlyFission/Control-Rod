@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"regexp"
 	"strconv"
 	"strings"
@@ -20,7 +21,7 @@ const (
 
 	EgressEndCompleted      = "completed"       // both directions finished cleanly
 	EgressEndRefused        = "refused"         // the filter blocked it; nothing was dialled
-	EgressEndUpstreamFailed = "upstream_failed" // allowed, but the destination could not be reached
+	EgressEndUpstreamFailed = "upstream_failed" // allowed, but no connection to the destination was made
 	EgressEndIdleTimeout    = "idle_timeout"    // the idle limit closed the tunnel
 	EgressEndFilterStopped  = "filter_stopped"  // the filter was stopped while the connection was open
 	EgressEndError          = "error"           // a transport error ended it
@@ -468,7 +469,13 @@ func (ef *EgressFilter) serveHTTPForward(w http.ResponseWriter, r *http.Request)
 		http.Error(w, fmt.Sprintf("Egress blocked for %s", hostPort), http.StatusForbidden)
 		return
 	}
-	outReq := r.Clone(r.Context())
+	// Set once the request has a connection to the destination. From then on the destination may
+	// have received it, so a failure is not "could not be reached". It is never unset: when the
+	// transport tries again on a new connection, the first one still counts as contact.
+	var connected atomic.Bool
+	outReq := r.Clone(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	}))
 	outReq.RequestURI = ""
 	outReq.URL.Scheme = "http"
 	outReq.URL.Host = hostPort
@@ -486,7 +493,14 @@ func (ef *EgressFilter) serveHTTPForward(w http.ResponseWriter, r *http.Request)
 
 	resp, err := ef.transport.RoundTrip(outReq)
 	if err != nil {
-		rec.End = EgressEndUpstreamFailed
+		switch {
+		case !connected.Load():
+			rec.End = EgressEndUpstreamFailed
+		case ef.isClosed():
+			rec.End = EgressEndFilterStopped
+		default:
+			rec.End = EgressEndError
+		}
 		http.Error(w, fmt.Sprintf("Upstream request failed: %v", err), http.StatusBadGateway)
 		return
 	}

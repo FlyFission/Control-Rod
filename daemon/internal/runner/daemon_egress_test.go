@@ -479,6 +479,24 @@ func newEgressAPI(t *testing.T, answer func(n int) (int, string)) *egressAPI {
 	return a
 }
 
+// egressOnlyAPI takes the egress record and answers 503 to everything else, so a run's events stay
+// with its completion, where a test can read them.
+func egressOnlyAPI(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var probe struct {
+			Egress json.RawMessage `json:"egress"`
+		}
+		if json.NewDecoder(r.Body).Decode(&probe) != nil || probe.Egress == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, `{"stop":false,"lease_expires_at":"2099-01-01T00:00:00Z"}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
 func (a *egressAPI) got() []egressPost {
 	a.mu.Lock()
 	defer a.mu.Unlock()

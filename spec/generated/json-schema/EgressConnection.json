@@ -72,7 +72,7 @@
                     "const": "error"
                 }
             ],
-            "description": "How the connection ended: completed (both sides finished), refused (the filter blocked it),\nupstream_failed (the filter allowed it but the destination could not be reached), idle_timeout\n(it sat idle too long and was cut), filter_stopped (the run ended and the filter cut it) or\nerror (it broke for another reason)."
+            "description": "How the connection ended: completed (both sides finished), refused (the filter blocked it),\nupstream_failed (the filter allowed it but no connection to the destination was made),\nidle_timeout (it sat idle too long and was cut), filter_stopped (the run ended and the filter\ncut it) or error (it broke for another reason). A plain HTTP request that failed after its\nconnection was made ends filter_stopped or error, never upstream_failed."
         }
     },
     "required": [

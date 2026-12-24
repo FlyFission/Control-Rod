@@ -233,7 +233,7 @@ func TestRunTestsNeverRunsAProgramFromTheCheckoutByName(t *testing.T) {
 // completion and in the run log.
 func TestCheckoutAuthorRunReportsItsTests(t *testing.T) {
 	b := checkoutFixtureWith(t, map[string]string{"go.mod": "module x\n"})
-	d := New(Config{Home: t.TempDir(), Runtimes: []string{"fake"}, Timeout: time.Hour, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	d := New(Config{API: egressOnlyAPI(t), Home: t.TempDir(), Runtimes: []string{"fake"}, Timeout: time.Hour, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	var edited string
 	code := 1
 	took := int64(2000)
@@ -263,7 +263,7 @@ func TestCheckoutAuthorRunReportsItsTests(t *testing.T) {
 // A failed author run, and setup turned off, are reported honestly: no tests, or tests not run.
 func TestCheckoutAuthorRunTestsOnlyAfterSuccess(t *testing.T) {
 	b := checkoutFixtureWith(t, nil)
-	d := New(Config{Home: t.TempDir(), Runtimes: []string{"fake"}, Timeout: time.Hour, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	d := New(Config{API: egressOnlyAPI(t), Home: t.TempDir(), Runtimes: []string{"fake"}, Timeout: time.Hour, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	ran := false
 	d.tests = func(context.Context, *Workspace, *SandboxPolicy, time.Duration) TestRun {
 		ran = true

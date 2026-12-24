@@ -83,7 +83,7 @@ The list is the policy's `network:` hosts, the model hosts in `models.json` for 
 
 #### The egress record
 
-The proxy keeps a list of every connection it handled during the run: the host, the port, whether it was allowed or refused, the bytes each way, the start time, and how it ended. At most 1000 connections are listed one by one; the rest are only counted. A host that is not a plain host name is recorded as `unreadable-host`. The record holds no content: no path, query, header or body.
+The proxy keeps a list of every connection it handled during the run: the host, the port, whether it was allowed or refused, the bytes each way, the start time, and how it ended. At most 1000 connections are listed one by one; the rest are only counted. A host that is not a plain host name is recorded as `unreadable-host`. The record holds no content: no path, query, header or body. An allowed connection ends `upstream_failed` only when no connection to the destination was made; one that failed after it was made ends `filter_stopped`, `idle_timeout` or `error`, because the destination may have received something.
 
 When an author run has started its agent process, the daemon sends one egress record to the API before it sends the run's completion. The API checks it against the contract, adds the package's own data lane beside the lane the daemon reported, and writes a `run.egress` event to the chain. A second, different record for the same run is refused. The record is read at `GET /packages/:id/runs/:runId/egress`, shown in the review drawer and on the case page, and checked offline by `pnpm cr verify` ([auditing.md](auditing.md)).
 

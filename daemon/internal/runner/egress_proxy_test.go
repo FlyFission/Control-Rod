@@ -792,7 +792,7 @@ func TestEgressLedgerSaysFilterStoppedWhenCloseCutsAPlainHTTPTransfer(t *testing
 	}
 }
 
-func TestEgressLedgerSaysUpstreamFailedWhenCloseCutsAPlainHTTPRequestBeforeTheReply(t *testing.T) {
+func TestEgressLedgerSaysFilterStoppedWhenCloseCutsAPlainHTTPRequestBeforeTheReply(t *testing.T) {
 	release := make(chan struct{})
 	arrived := make(chan struct{})
 	var once sync.Once
@@ -820,8 +820,46 @@ func TestEgressLedgerSaysUpstreamFailedWhenCloseCutsAPlainHTTPRequestBeforeTheRe
 		t.Fatal("the request never reached the upstream")
 	}
 	ledger := ef.Stop()
-	if len(ledger.Records) != 1 || ledger.Records[0].End != EgressEndUpstreamFailed || ledger.Records[0].Decision != EgressAllowed {
+	if len(ledger.Records) != 1 || ledger.Records[0].End != EgressEndFilterStopped || ledger.Records[0].Decision != EgressAllowed {
 		t.Fatalf("ledger = %+v", ledger)
+	}
+}
+
+// A plain HTTP request the destination received and then dropped was real traffic; one whose
+// destination could not be dialled was not. The ledger must tell them apart.
+func TestEgressLedgerTellsAPlainHTTPDialFailureFromAFailureAfterConnecting(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		panic(http.ErrAbortHandler) // cuts the connection without an answer
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := ln.Addr().String()
+	_ = ln.Close()
+	ef, err := StartEgressFilter([]string{u.Host, dead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ef.Close()
+	proxyURL, _ := url.Parse("http://" + ef.Addr())
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}, Timeout: 5 * time.Second}
+	for _, target := range []string{u.Host, dead} {
+		resp, err := client.Post("http://"+target+"/x", "text/plain", strings.NewReader("hello"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("%s answered %d", target, resp.StatusCode)
+		}
+	}
+	got := ef.Stop().Records
+	if len(got) != 2 || got[0].End != EgressEndError || got[0].BytesSent != 5 || got[1].End != EgressEndUpstreamFailed {
+		t.Fatalf("ledger = %+v", got)
 	}
 }
 

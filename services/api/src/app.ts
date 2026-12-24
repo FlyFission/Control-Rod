@@ -746,7 +746,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         if (!(first instanceof ProjectNeedsPasskey)) throw first;
         const payload = firstPromptProject(first.detail, req.body);
         try {
-          await runAdmin(db, { root: cfg.root, work: cfg, ...(cfg.preparationLanes ? { preparationLanes: cfg.preparationLanes } : {}) }, "project.workspace-create", caller, payload, null);
+          await runAdmin(db, { root: cfg.root, work: cfg, ...(cfg.preparationLanes ? { preparationLanes: cfg.preparationLanes } : {}), ...(deps.source === "cli" ? { via: "cli" as const } : {}) }, "project.workspace-create", caller, payload, null);
         } catch (e) {
           if (e instanceof Refusal && e.status === 403) throw first;
           throw e;

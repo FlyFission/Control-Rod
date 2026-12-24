@@ -1,6 +1,6 @@
 # Verification: egress record for author runs
 
-Every output below is pasted in [evidence/checks.txt](evidence/checks.txt), from runs made after the last code change.
+Every output below is pasted in [evidence/checks.txt](evidence/checks.txt), from runs made before the merge with main of 2026-12-24. The checks run again after the merge with main and the later fixes are in [evidence/checks-2026-12-24.txt](evidence/checks-2026-12-24.txt).
 
 - E-01: `cd daemon && go test ./internal/runner -count=1` and the Egress tests under `-race` pass.
 - E-02: the API tests for the egress record, the run reads, the bundle verifier, seals and refusals pass, and the API typechecks.

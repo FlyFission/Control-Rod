@@ -3,6 +3,7 @@
 | Need | Code | Test |
 | --- | --- | --- |
 | The proxy keeps a ledger, bounded and without content | `daemon/internal/runner/egress_proxy.go` | `egress_proxy_test.go` TestEgressLedgerCountsConnectionsPastTheLimitWithoutItemisingThem, TestEgressLedgerHoldsNoRequestContent |
+| A failed dial is told from a failure after connecting | `daemon/internal/runner/egress_proxy.go`, `apps/web/src/lib/egress.ts` | `egress_proxy_test.go` TestEgressLedgerTellsAPlainHTTPDialFailureFromAFailureAfterConnecting, TestEgressLedgerSaysFilterStoppedWhenCloseCutsAPlainHTTPRequestBeforeTheReply; `egress.test.ts` |
 | One record before completion; a failed delivery fails the run | `daemon/internal/runner/daemon.go` | `daemon_egress_test.go` TestEgressRecordIsSentBeforeCompletionOnSuccess, TestEgressSendFailureFailsTheRunAfterBoundedRetries |
 | Restricted lane: empty list, fail closed | `daemon/internal/runner/daemon.go` | `daemon_egress_test.go` TestEgressLocalOnlyLaneRefusesEveryConnectionAndRecordsIt, TestEgressLocalOnlyLaneFailsClosedWhenTheFilterCannotStart |
 | Contract | `spec/work.tsp`, `spec/api.tsp` | `services/api/test/egress-record.test.ts` |
@@ -10,8 +11,8 @@
 | Read route | `services/api/src/run-reads.ts`, `app.ts` | `services/api/test/run-reads.test.ts` |
 | Offline check | `services/api/src/verify-egress.ts`, `verify-bundle.ts` | `services/api/test/verify-bundle.test.ts` |
 | Shown with its limits | `apps/web/src/components/EgressNote.tsx` | `EgressNote.test.tsx`, `apps/web/src/lib/egress.test.ts` |
-| Red-team cases | `tests/redteam/catalog.yaml` RT-027 (active, names its tests), RT-028 (pending) | RT-027's tests; `tools/test_check_redteam.py` |
-| RT-009 stays pending | `tests/redteam/catalog.yaml` | The new tests pin one half of RT-009: on the `restricted` lane the proxy's allowlist is empty and every connection through it is refused and recorded (`daemon_egress_test.go` TestEgressLocalOnlyLaneRefusesEveryConnectionAndRecordsIt, TestEgressLocalOnlyLaneEmptiesTheAllowlistEvenWhenTheSandboxAndProviderAllowHosts), and the API admits that lane only to local runtimes (`disclosure.test.ts`). They do not pin the other half: a program that opens its own socket and ignores the proxy (RT-028, pending), and by default the restricted lane runs only the fake runtime, where the filter is off, or in-daemon practice routines. |
+| Red-team cases | `tests/redteam/catalog.yaml` RT-036 (active, names its tests), RT-037 (pending) | RT-036's tests; `tools/test_check_redteam.py` |
+| RT-009 stays pending | `tests/redteam/catalog.yaml` | The new tests pin one half of RT-009: on the `restricted` lane the proxy's allowlist is empty and every connection through it is refused and recorded (`daemon_egress_test.go` TestEgressLocalOnlyLaneRefusesEveryConnectionAndRecordsIt, TestEgressLocalOnlyLaneEmptiesTheAllowlistEvenWhenTheSandboxAndProviderAllowHosts), and the API admits that lane only to local runtimes (`disclosure.test.ts`). They do not pin the other half: a program that opens its own socket and ignores the proxy (RT-037, pending), and by default the restricted lane runs only the fake runtime, where the filter is off, or in-daemon practice routines. |
 
 ## Required links
 

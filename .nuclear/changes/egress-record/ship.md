@@ -1,6 +1,6 @@
 # Ship: egress record for author runs
 
-Release decision: **approved for merge on the sole maintainer's recorded yes (see Signature), once CI is green on the final head.**
+Release decision: **not approved yet. The owner's yes of 2026-12-10 covers head `0196e53d`. The trust-surface files changed after it, so a new yes is needed (see Pending signature).**
 
 ## Signature
 
@@ -12,7 +12,19 @@ Recorded under [sole-maintainer sign-off](../../../docs/collaboration.md#sole-ma
 | approve merge: `spec/` | Asked by the agent (omp) in the owner's omp session on 2026-12-10, after the review of #361, #332, #331 and #316: the paragraph quoted word for word below, at head `0196e53d` | "Yes, I approve merging #330. Record it, merge main into the branch, then merge once CI is green.", Ben Huffer, project owner and sole maintainer | 2026-12-10, in the owner's omp session, answered after the question and before 00:53 UTC on 2026-12-11 (19:53 America/New_York on 2026-12-10); the chat has no finer timestamp | The owner's omp session on 2026-12-10 | An agent (omp) working for the owner, from the owner's answer. Ben Huffer did not write this entry |
 | approve merge: `tests/redteam/` | Asked by the agent (omp) in the owner's omp session on 2026-12-10, after the review of #361, #332, #331 and #316: the paragraph quoted word for word below, at head `0196e53d` | "Yes, I approve merging #330. Record it, merge main into the branch, then merge once CI is green.", Ben Huffer, project owner and sole maintainer | 2026-12-10, in the owner's omp session, answered after the question and before 00:53 UTC on 2026-12-11 (19:53 America/New_York on 2026-12-10); the chat has no finer timestamp | The owner's omp session on 2026-12-10 | An agent (omp) working for the owner, from the owner's answer. Ben Huffer did not write this entry |
 
-The question covered all three surfaces at once. Head when asked: `0196e53d`. Later changes after the yes: this record, and a merge of `main` into the branch (no change to the three surfaces by the pull request itself).
+### Pending signature
+
+These changes came after the yes above, so it does not cover them ([condition 2](../../../docs/collaboration.md#sole-maintainer-sign-off)).
+
+| Trust surface | What changed after the yes | Decision |
+|---|---|---|
+| `daemon/internal/runner/` | `egress_proxy.go`: a plain HTTP request that fails after its connection was made is recorded `filter_stopped` or `error`, not `upstream_failed`. `daemon.go`: merged with main, so the undelivered-record check runs before the project's tests, and a run it fails does not run them. Tests: the ends above, and a stub API for main's newer author-run tests (`tests_baseline_test.go`, `tests_gate_test.go`, `checkout_test.go`). | Pending |
+| `spec/` | The comment on `EgressConnection.end` in `work.tsp` now says `upstream_failed` means no connection was made. The generated files follow. No field or value changed. | Pending |
+| `tests/redteam/` | The two new cases are RT-036 (active) and RT-037 (pending). They were RT-027 and RT-028 in the question below; main took those ids for other cases. Their text is unchanged. | Pending |
+
+### The question of 2026-12-10
+
+The question covered all three surfaces at once. Head when asked: `0196e53d`. Later changes are listed under Pending signature.
 
 The question, word for word:
 
@@ -56,7 +68,7 @@ The question, word for word:
 - A `restricted` (or missing-lane) author run on a runtime that needs the sandbox is refused before it starts when the filter is switched off with `CONTROLROD_EGRESS_FILTER=0`. `docs/daemon.md` suggests that setting for hosts behind a corporate proxy, so on such a host these runs no longer start.
 - The `lane` the daemon reports is the package body's `data_lane`. `package_lane`, filled in by the API, is the lane in force from the package's marking.
 - Two more test files on the trust surface changed, with a stub API only: `daemon/internal/runner/checkout_test.go` and `daemon/internal/runner/checkout_hardening_test.go`.
-- `tests/redteam/catalog.yaml`: RT-027 is active, RT-028 is pending, and RT-009 is left pending (see the trace). A new `tests:` key lists the tests a case rests on, and `tools/check_redteam.py` now checks that each named test exists.
+- `tests/redteam/catalog.yaml`: RT-036 is active, RT-037 is pending, and RT-009 is left pending (see the trace). A new `tests:` key lists the tests a case rests on, and `tools/check_redteam.py` now checks that each named test exists.
 - The issue's bullet "checker runs go through the same proxy" is not delivered. The pull request addresses #129 in part.
 - The version-skew gap above: a newer daemon with an older API loses the record without knowing.
 

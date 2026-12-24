@@ -751,7 +751,7 @@ func renderL2Fleet(state AppState, w int) string {
 	}
 	titleW := max(12, inner-(2+2+1+repoW+1+stageW+1+agentW+1+ageW+1))
 	hdr := fmt.Sprintf("  %-2s %-*s %-*s %-*s %-*s %*s",
-		"ST", titleW, "WORK", repoW, "REPO", stageW, "STAGE", agentW, "AGENT", ageW, "AGE")
+		"ST", titleW, "WORK", repoW, "REPO", stageW, "STATUS", agentW, "AGENT", ageW, "AGE")
 	lines = append(lines, frameRow("│", p.Linework, p.Muted(hdr), inner))
 
 	if snap.Unavailable {
@@ -790,7 +790,7 @@ func renderL2Fleet(state AppState, w int) string {
 				glyph,
 				titleW, TruncatePlain(fallbackText(item.Summary, item.ID), titleW),
 				repoW, TruncatePlain(item.Repo, repoW),
-				stageW, TruncatePlain(fallbackText(item.Stage, "WORK BAY"), stageW),
+				stageW, TruncatePlain(fleetStatus(item), stageW),
 				agentW, TruncatePlain(fallbackText(item.Runtime, "—"), agentW),
 				ageW, formatAge(item.Age),
 			)
@@ -808,28 +808,11 @@ func renderL2Fleet(state AppState, w int) string {
 		}
 	}
 
-	// Selected summary strip
+	// Show the selected work's next step in everyday language. The full audit, lane,
+	// firewall, and checker details stay on the decision card (Enter).
 	lines = append(lines, p.Linework("├"+strings.Repeat("─", inner)+"┤"))
 	if item, ok := state.SelectedFleetItem(); ok && !snap.Unavailable {
-		chk := fallbackText(item.CheckerRuntime, "—")
-		fw := "FW: —"
-		if item.FirewallKnown {
-			fw = "FW: CLEAR"
-		}
-		if item.FirewallHeld {
-			fw = p.BoldRed(GlyphTrip + " FW: HELD")
-		} else {
-			fw = p.Muted(fw)
-		}
-		selLine := fmt.Sprintf(" %s · %s/%s · %s · %s · audit %s · %s",
-			p.BoldSlate(TruncatePlain(item.ID, 18)),
-			fallbackText(item.Runtime, "—"), chk,
-			fallbackText(item.DataLane, "—"),
-			fallbackText(item.Mode, "—"),
-			formatAuditCell(item, 12, p),
-			fw,
-		)
-		lines = append(lines, frameRow("│", p.Linework, selLine, inner))
+		lines = append(lines, frameRow("│", p.Linework, selectedWorkLine(state, item, inner), inner))
 	} else {
 		lines = append(lines, frameRow("│", p.Linework, " "+p.Muted("No item selected."), inner))
 	}
@@ -841,6 +824,75 @@ func renderL2Fleet(state AppState, w int) string {
 	}
 	lines = append(lines, p.Linework("└"+strings.Repeat("─", inner)+"┘"))
 	return strings.Join(lines, "\n")
+}
+
+// fleetStatus uses reported work state, rather than the facility's room names.
+// A missing state or stage cannot establish that work is being done or checked.
+func fleetStatus(item FleetItem) string {
+	if len(stuckCauses(item)) > 0 || item.State == "stuck" {
+		return "Blocked"
+	}
+	if item.State == "changed" {
+		return "Input changed"
+	}
+	if item.NeedsYou || item.State == "needs" {
+		switch item.GateStage {
+		case "release":
+			return "Review plan"
+		case "accept":
+			return "Review change"
+		default:
+			return "Needs you"
+		}
+	}
+	if item.NotStarted {
+		return "Queued"
+	}
+	switch item.State {
+	case "working":
+		if strings.EqualFold(item.Stage, "VERIFICATION") {
+			return "Checking"
+		}
+		return "Working"
+	case "waiting":
+		return "Waiting"
+	default:
+		return "Unknown"
+	}
+}
+
+// selectedWorkLine puts the actual next step before a possibly long cause, so it
+// remains readable in a small terminal. Stale or unread evidence never reads as clear.
+func selectedWorkLine(state AppState, item FleetItem, inner int) string {
+	p := state.Palette
+	label := "Enter details"
+	if item.NeedsYou {
+		label = "Enter review"
+	}
+	if state.PromptMode {
+		label = "Esc, then " + label
+	} else if state.FilterMode {
+		label = "Enter keep filter, then review"
+	}
+	status := fleetStatus(item)
+	style := p.Slate
+	switch {
+	case state.Snapshot.Stale:
+		status = "Last known: " + status
+	case len(stuckCauses(item)) > 0:
+		status = "Stuck: " + strings.Join(stuckCauses(item), ", ")
+		style = p.BoldRed
+	case item.NeedsYou:
+		status = fallbackText(PlainText(item.Cause), "Waiting on your decision")
+		style = p.BoldAmber
+	case item.State == "working":
+		status = fleetStatus(item)
+	case item.State == "waiting":
+		status = fallbackText(PlainText(item.Cause), "Waiting")
+	case item.State == "changed":
+		status = "Input changed after check"
+	}
+	return " " + p.BoldSlate(label) + p.Muted(" · ") + style(TruncatePlain(status, max(0, inner-VisibleWidth(label)-4)))
 }
 
 func fleetGlyph(item FleetItem, p Palette) string {
@@ -1986,10 +2038,16 @@ func composeLines(state AppState, inner int) []string {
 			out = append(out, "   "+p.BoldSlate(fmt.Sprintf("%-8s", c.Name))+" "+p.Muted(c.Doc))
 		}
 	}
+	if len(state.Unsent) > 0 {
+		out = append(out, " "+p.Amber(fmt.Sprintf("%d unsent task(s) saved · /retry restores one from an empty prompt", len(state.Unsent))))
+	}
 	if line := state.Receipt.Line(); line != "" {
 		style := p.Slate
 		if state.Receipt.Stage == "failed" {
 			style = p.Amber
+			if !state.Receipt.Deferred && !state.PromptMode {
+				line = strings.Replace(line, "Press Enter to try again", "Tab restores prompt; Enter sends", 1)
+			}
 		}
 		out = append(out, " "+style(line))
 	}
@@ -2100,6 +2158,7 @@ func helpKeys(state AppState) [][2]string {
 			{"letters", "type the task (q, s, c are letters here)"},
 			{"Enter", "send it; a receipt follows the new work"},
 			{"/code /shell", "your coding agent or shell, here"},
+			{"/open /retry", "open the app or restore a queued unsent task"},
 			{"/quit /scram", "leave the room, or open the SCRAM confirmation"},
 			{"//", "start a task with a slash"},
 			{"Ctrl+R", "past tasks (puts one in the prompt, never sends)"},

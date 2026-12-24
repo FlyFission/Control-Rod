@@ -21,6 +21,8 @@ type Command struct {
 var Commands = []Command{
 	{"/code", "start your coding agent here"},
 	{"/shell", "open your own shell here"},
+	{"/open", "open Control Rod in your browser"},
+	{"/retry", "restore the next unsent task (does not send)"},
 	{"/help", "the keys that work now"},
 	{"/scram", "open the SCRAM confirmation"},
 	{"/quit", "leave the room (work keeps running)"},
@@ -52,11 +54,12 @@ func MatchCommands(draft string) []Command {
 // Receipt follows the last task you sent: sending, then accepted with its card, then
 // listed once it shows in the work list. A failure keeps your text.
 type Receipt struct {
-	Text   string
-	Stage  string // "sending", "accepted", "listed", "failed"
-	CardID string
-	Starts bool // the server expects it to start on its own
-	Err    string
+	Text     string
+	Stage    string // "sending", "accepted", "listed", "failed"
+	CardID   string
+	Starts   bool // the server expects it to start on its own
+	Err      string
+	Deferred bool // another draft is in the prompt; this failed task is queued behind it
 }
 
 // MaxHistory is how many sent tasks Ctrl+R keeps.
@@ -121,7 +124,7 @@ func ApplyDispatch(state AppState, text string, res DispatchResult, err error) A
 			state.PromptCursor = len([]rune(state.PromptBuffer))
 		} else {
 			state.Unsent = append(state.Unsent, text)
-			state.Receipt.Err += "; it comes back to the prompt after this draft"
+			state.Receipt.Deferred = true
 		}
 		return state
 	}
@@ -158,8 +161,11 @@ func (r Receipt) Line() string {
 		}
 		return "Sent “" + short + "” as " + r.CardID + ": it does not start on its own; the list says what it waits for"
 	case "listed":
-		return "Sent “" + short + "” as " + r.CardID + ": it is in the list (selected)"
+		return "Sent “" + short + "” as " + r.CardID + ": it is in the list"
 	case "failed":
+		if r.Deferred {
+			return "Not sent: saved behind your current draft (" + r.Err + ")"
+		}
 		return "Not sent (" + r.Err + "). Press Enter to try again"
 	}
 	return ""
@@ -191,6 +197,13 @@ func quitSummary(state AppState) string {
 	}
 	if state.Receipt.Stage == "sending" {
 		keeps += " The task being sent finishes sending first."
+	}
+	unsent := len(state.Unsent)
+	if strings.TrimSpace(state.PromptBuffer) != "" {
+		unsent++
+	}
+	if unsent > 0 {
+		keeps += " Quitting discards " + strconv.Itoa(unsent) + " unsent draft(s)."
 	}
 	if state.SessionLabel != "" && state.SessionKeeps {
 		return keeps + " The " + state.SessionLabel + " keeps running in the app."
@@ -229,6 +242,17 @@ func runCommand(state AppState, draft string) (AppState, Action) {
 		return state, Action{Kind: ActionCode, RepoPath: state.PromptRepo}
 	case "/shell":
 		return state, Action{Kind: ActionShell, RepoPath: state.PromptRepo}
+	case "/open":
+		return state, Action{Kind: ActionOpenApp}
+	case "/retry":
+		if len(state.Unsent) == 0 {
+			state.StatusToast = "No queued unsent tasks"
+			break
+		}
+		state.PromptBuffer = DraftOf(state.Unsent[0])
+		state.PromptCursor = len([]rune(state.PromptBuffer))
+		state.Unsent = state.Unsent[1:]
+		state.StatusToast = "Unsent task restored. Review it, then Enter sends."
 	case "/help":
 		state.Help = true
 	case "/scram":

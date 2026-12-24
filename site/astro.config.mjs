@@ -14,6 +14,7 @@ export default defineConfig({
   image: { service: passthroughImageService() },
   integrations: [
     starlight({
+      disable404Route: true,
       title: "Control Rod",
       description: "A free app for Mac, Ubuntu and Windows that seats your coding agents at one table, so no agent grades its own work.",
       logo: { src: "./src/assets/mark.svg", alt: "" },
@@ -21,7 +22,10 @@ export default defineConfig({
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/FlyFission/Control-Rod" }],
       editLink: { baseUrl: "https://github.com/FlyFission/Control-Rod/edit/main/site/" },
       customCss: ["./src/styles/fonts.css", "./src/styles/docs.css"],
-      components: { ThemeSelect: "./src/components/NoThemeSelect.astro" },
+      components: {
+        ThemeSelect: "./src/components/NoThemeSelect.astro",
+        ThemeProvider: "./src/components/ThemeProvider.astro",
+      },
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
       sidebar: [
         {

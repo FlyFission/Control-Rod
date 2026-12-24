@@ -37,7 +37,7 @@ export function CardActions({ card, passkeys = browserPasskeys, onEdit, onReview
 
   if (card.offered === undefined || card.digest === undefined) return null;
   const base = menuItems(card.offered, card.activeRunId !== undefined);
-  if (base.length === 0 && card.requeueRunId === undefined && card.settleRunId === undefined && !card.openChecks) return null;
+  if (base.length === 0 && card.requeueRunId === undefined && card.settleRunId === undefined && !card.openChecks && !card.openSetup) return null;
   // Under a SCRAM or drill every decision is held, so each is shown refused with the lock's reason; Stop stays open.
   // Edit sits in the same menu while the card can still be corrected. The drawer it opens says in
   // words when the words cannot change (guided preparation, or a refusal from the server).
@@ -171,7 +171,12 @@ export function CardActions({ card, passkeys = browserPasskeys, onEdit, onReview
             Open checks
           </Link>
         )}
-        {primary && card.requeueRunId === undefined && card.settleRunId === undefined && !card.openChecks && (
+        {card.openSetup && (
+          <Link to="/setup" className="btn small primary">
+            Open Setup
+          </Link>
+        )}
+        {primary && card.requeueRunId === undefined && card.settleRunId === undefined && !card.openChecks && !card.openSetup && (
           <button type="button" className="btn small primary" disabled={busy || scramLock.locked} title={scramLock.why} onClick={() => choose(primary)}>
             {primary.id === "accept" && onReview ? "Review and accept" : primary.label}
           </button>

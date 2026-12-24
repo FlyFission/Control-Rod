@@ -49,6 +49,8 @@ export type BoardCard = {
   settleRunId?: string;
   /** A check of this deliverable is blocked by an earlier fail: the package page shows the history and override. */
   openChecks?: boolean;
+  /** A check waits for its checker's usage limit: Setup is where another agent is made ready to take it. */
+  openSetup?: boolean;
   /** The runtime providers of the latest author run and the latest pre-check run, for the card's agent icons. */
   author?: string;
   checker?: string;
@@ -281,6 +283,7 @@ export function useBoardData(): BoardData {
       ...(actionable?.offered && actionable.view && next.command === "requeue" && next.runId ? { requeueRunId: next.runId } : {}),
       ...(actionable?.offered && actionable.view && next.command === "open-run-log" && next.runId ? { settleRunId: next.runId } : {}),
       ...(actionable?.offered && actionable.view && next.command === "open-checks" ? { openChecks: true } : {}),
+      ...(actionable?.offered && actionable.view && next.command === "open-setup" ? { openSetup: true } : {}),
     });
   });
 

@@ -78,6 +78,8 @@ export interface AdminContext {
   signed?: { subject: string; nonce: string };
   /** The work configuration, for commands that let Control Rod take a step on a card at once. */
   work?: WorkConfig;
+  /** Set when the command line's first request in a repository runs the command, not a press in the app. */
+  via?: "cli";
 }
 
 const str = (p: Record<string, unknown>, k: string, required = true): string | undefined => {
@@ -463,7 +465,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
       if (!ctx.assertion && passkeysOn() && lane && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(FLOOR_LANE)) throw new Refusal(403, "signature-required", LOWERING);
       return createWorkspaceProject(c, caller, p, ctx.assertion
       ? { subject: adminSubject("project.workspace-create", caller, p), assertion: ctx.assertion, ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}) }
-      : undefined);
+      : undefined, ctx.via ? { via: ctx.via } : undefined);
     },
   },
 

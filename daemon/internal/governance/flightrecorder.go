@@ -114,6 +114,8 @@ type FlightRecorder struct {
 	nowFn       func() time.Time
 	lastSeq     uint64
 	lastHash    string
+	lastFile    os.FileInfo // identity and size of the last verified or committed log
+	lastAnchor  *headAnchor // nil for a legacy or empty log without an anchor
 }
 
 // ChainVerification summarizes offline verification of a Flight Recorder JSONL file.
@@ -307,24 +309,8 @@ func OpenFlightRecorder(cfg FlightRecorderConfig) (*FlightRecorder, error) {
 		lastHash:    GenesisHash,
 	}
 
-	info, err := os.Lstat(absPath)
-	if err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("governance: flight recorder file %q must not be a symlink", absPath)
-		}
-		if err := os.Chmod(absPath, 0o600); err != nil {
-			return nil, fmt.Errorf("governance: chmod flight recorder file: %w", err)
-		}
-		anchor, anchorErr := readAnchor(absPath)
-		if info.Size() > 0 || anchorErr != nil || (anchor != nil && anchor.LastSeq > 0) {
-			ver, err := VerifyChain(absPath)
-			if err != nil {
-				return nil, fmt.Errorf("governance: refuse to open tampered flight recorder: %w", err)
-			}
-			fr.lastSeq = ver.LastSeq
-			fr.lastHash = ver.HeadHash
-		}
-	} else if errors.Is(err, os.ErrNotExist) {
+	_, err = os.Lstat(absPath)
+	if errors.Is(err, os.ErrNotExist) {
 		// A missing log whose head file records entries was deleted, not never written.
 		if a, aerr := readAnchor(absPath); aerr != nil || (a != nil && a.LastSeq > 0) {
 			return nil, fmt.Errorf("governance: refuse to open flight recorder %q: the log is gone but its head file records entries", absPath)
@@ -336,8 +322,28 @@ func OpenFlightRecorder(cfg FlightRecorderConfig) (*FlightRecorder, error) {
 		if closeErr := f.Close(); closeErr != nil {
 			return nil, fmt.Errorf("governance: close new flight recorder file: %w", closeErr)
 		}
-	} else {
+	} else if err != nil {
 		return nil, fmt.Errorf("governance: stat flight recorder file: %w", err)
+	}
+
+	f, info, err := openLockedFlightLog(absPath, true)
+	if err != nil {
+		return nil, err
+	}
+	defer closeLockedFlightLog(f)
+	if err := os.Chmod(absPath, 0o600); err != nil {
+		return nil, fmt.Errorf("governance: chmod flight recorder file: %w", err)
+	}
+	ver, err := verifyChainLocked(absPath, f)
+	if err != nil {
+		return nil, fmt.Errorf("governance: refuse to open tampered flight recorder: %w", err)
+	}
+	fr.lastSeq = ver.LastSeq
+	fr.lastHash = ver.HeadHash
+	fr.lastFile = info
+	fr.lastAnchor, err = readAnchor(absPath)
+	if err != nil {
+		return nil, fmt.Errorf("governance: read flight recorder head: %w", err)
 	}
 
 	return fr, nil
@@ -358,10 +364,41 @@ func (fr *FlightRecorder) PrivacyMode() PrivacyMode {
 func (fr *FlightRecorder) Append(ev FlightEvent) (FlightEvent, error) {
 	fr.mu.Lock()
 	defer fr.mu.Unlock()
-	return fr.appendLocked(ev)
+	f, err := fr.openForAppend()
+	if err != nil {
+		return FlightEvent{}, err
+	}
+	defer closeLockedFlightLog(f)
+	return fr.appendLocked(f, ev)
 }
 
-func (fr *FlightRecorder) appendLocked(ev FlightEvent) (FlightEvent, error) {
+// openForAppend obtains the same exclusive lock used by all cooperating writers.
+// Refuse a stale instance instead of writing another event from its cached head.
+func (fr *FlightRecorder) openForAppend() (*os.File, error) {
+	f, info, err := openLockedFlightLog(fr.path, true)
+	if err != nil {
+		return nil, err
+	}
+	if fr.lastFile == nil || !os.SameFile(fr.lastFile, info) || fr.lastFile.Size() != info.Size() {
+		closeLockedFlightLog(f)
+		return nil, fmt.Errorf("governance: flight recorder changed since last verified write; reopen %q before appending", fr.path)
+	}
+	anchor, err := readAnchor(fr.path)
+	if err != nil || !sameFlightAnchor(fr.lastAnchor, anchor) {
+		closeLockedFlightLog(f)
+		return nil, fmt.Errorf("governance: flight recorder head changed since last verified write; reopen %q before appending", fr.path)
+	}
+	return f, nil
+}
+
+func sameFlightAnchor(a, b *headAnchor) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func (fr *FlightRecorder) appendLocked(f *os.File, ev FlightEvent) (FlightEvent, error) {
 	if !ev.Kind.Valid() {
 		return FlightEvent{}, fmt.Errorf("governance: invalid flight event kind %q", ev.Kind)
 	}
@@ -394,64 +431,55 @@ func (fr *FlightRecorder) appendLocked(ev FlightEvent) (FlightEvent, error) {
 	}
 	line = append(line, '\n')
 
-	// Refuse if target was swapped for a symlink after open.
-	if info, err := os.Lstat(fr.path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return FlightEvent{}, fmt.Errorf("governance: flight recorder %q became a symlink", fr.path)
-	}
-
-	f, err := os.OpenFile(fr.path, os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return FlightEvent{}, fmt.Errorf("governance: open flight recorder for append: %w", err)
+	// The same exclusive lock covers the log write, sync and anchor replacement.
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		return FlightEvent{}, fmt.Errorf("governance: seek flight recorder for append: %w", err)
 	}
 	if _, err := f.Write(line); err != nil {
-		_ = f.Close()
 		return FlightEvent{}, fmt.Errorf("governance: write flight event seq %d: %w", ev.Seq, err)
 	}
 	if err := f.Sync(); err != nil {
-		_ = f.Close()
 		return FlightEvent{}, fmt.Errorf("governance: sync flight event seq %d: %w", ev.Seq, err)
 	}
-	if err := f.Close(); err != nil {
-		return FlightEvent{}, fmt.Errorf("governance: close flight recorder: %w", err)
+	info, err := f.Stat()
+	if err != nil {
+		return FlightEvent{}, fmt.Errorf("governance: stat committed flight recorder: %w", err)
 	}
-
-	fr.lastSeq = ev.Seq
-	fr.lastHash = ev.EventHash
-	if err := writeAnchor(fr.path, headAnchor{LastSeq: ev.Seq, HeadHash: ev.EventHash}); err != nil {
+	anchor := headAnchor{LastSeq: ev.Seq, HeadHash: ev.EventHash}
+	if err := writeAnchor(fr.path, anchor); err != nil {
 		return FlightEvent{}, fmt.Errorf("governance: write flight recorder head seq %d: %w", ev.Seq, err)
 	}
+	fr.lastSeq = ev.Seq
+	fr.lastHash = ev.EventHash
+	fr.lastFile = info
+	fr.lastAnchor = &anchor
 	return ev, nil
 }
 
 // VerifyChain validates the entire hash chain in path, failing closed on any tamper,
 // truncation, corrupted JSON line, or non-monotonic sequence number.
 func VerifyChain(path string) (*ChainVerification, error) {
+	f, _, err := openLockedFlightLog(path, false)
+	if err != nil {
+		return &ChainVerification{Path: path, HeadHash: GenesisHash, FailureReason: err.Error()}, err
+	}
+	defer closeLockedFlightLog(f)
+	return verifyChainLocked(path, f)
+}
+
+// verifyChainLocked reads the anchor and full log while a shared or exclusive
+// lock is held. It never ignores a partial line or treats it as a healthy tail.
+func verifyChainLocked(path string, f *os.File) (*ChainVerification, error) {
 	result := &ChainVerification{
 		Valid:    false,
 		Path:     path,
 		HeadHash: GenesisHash,
 	}
-
-	// The head file is read before the log. An append writes its log line before the head file, so
-	// a log read after the head file always reaches it, even while another process appends.
 	anchor, anchorErr := readAnchor(path)
-
-	info, err := os.Lstat(path)
-	if err != nil {
-		result.FailureReason = fmt.Sprintf("stat failed: %v", err)
-		return result, fmt.Errorf("governance: verify chain %q: %w", path, err)
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		result.FailureReason = err.Error()
+		return result, fmt.Errorf("governance: seek flight recorder %q: %w", path, err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		result.FailureReason = "flight recorder log must not be a symlink"
-		return result, fmt.Errorf("governance: verify chain %q: %s", path, result.FailureReason)
-	}
-
-	f, err := os.Open(path)
-	if err != nil {
-		result.FailureReason = fmt.Sprintf("open failed: %v", err)
-		return result, fmt.Errorf("governance: verify chain %q: %w", path, err)
-	}
-	defer f.Close()
 
 	reader := bufio.NewReader(f)
 	expectedSeq := uint64(1)
@@ -568,8 +596,8 @@ func VerifyChain(path string) (*ChainVerification, error) {
 	}
 
 	// The log must reach the head its head file records, and the entry at that head must be the one
-	// recorded. Entries past it are appends made since the head file was read (or a crash between the
-	// two writes), and fine.
+	// recorded. Fully validated entries past it can result from a crash between the two writes;
+	// preserve that recovery behavior. A live cooperating append cannot overlap this read.
 	if anchorErr != nil {
 		result.FailureReason = anchorErr.Error()
 		return result, fmt.Errorf("governance: verify chain %q: %w", path, anchorErr)
@@ -618,10 +646,20 @@ func (fr *FlightRecorder) SpillagePurge(req SpillagePurgeRequest) (*SpillagePurg
 		now = now.UTC()
 	}
 
+	// Hold the exclusive log lock through verification, purge, and tombstone.
+	f, err := fr.openForAppend()
+	if err != nil {
+		return nil, err
+	}
+	defer closeLockedFlightLog(f)
 	// Verify chain before purging so we never mask prior tampering.
-	ver, err := VerifyChain(fr.path)
+	ver, err := verifyChainLocked(fr.path, f)
 	if err != nil {
 		return nil, fmt.Errorf("governance: refuse spillage purge on invalid chain: %w", err)
+	}
+
+	if ver.LastSeq != fr.lastSeq || ver.HeadHash != fr.lastHash {
+		return nil, errors.New("governance: refuse spillage purge from stale recorder head; reopen before purging")
 	}
 
 	// Validate EVERY target path before deleting anything.
@@ -673,7 +711,7 @@ func (fr *FlightRecorder) SpillagePurge(req SpillagePurgeRequest) (*SpillagePurg
 		ExposureManifestDigest: manifest.ManifestDigestSHA256,
 	}
 
-	ev, err := fr.appendLocked(FlightEvent{
+	ev, err := fr.appendLocked(f, FlightEvent{
 		Timestamp:     now.Format(time.RFC3339Nano),
 		SessionID:     req.SessionID,
 		Actor:         req.Actor,
@@ -792,8 +830,14 @@ func validatePurgeTarget(target string, allowedRoots []string, flightLogPath str
 	if absTarget == "/" || absTarget == filepath.Dir(absTarget) {
 		return "", fmt.Errorf("governance: refuse to purge filesystem root %q", absTarget)
 	}
-	if absTarget == flightLogPath {
-		return "", fmt.Errorf("governance: refuse to purge active flight recorder chain %q (chain integrity must be preserved)", absTarget)
+	// A lock does not stop unlinking a file (or its parent directory) on
+	// Unix. Reject any target containing the active log or its head files.
+	realTarget := resolveExistingPrefix(absTarget)
+	for _, protected := range []string{flightLogPath, anchorPath(flightLogPath), anchorPath(flightLogPath) + ".tmp"} {
+		rel, relErr := filepath.Rel(realTarget, resolveExistingPrefix(protected))
+		if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("governance: refuse to purge active flight recorder chain %q (chain integrity must be preserved)", absTarget)
+		}
 	}
 
 	// Refuse if target itself is a symlink.

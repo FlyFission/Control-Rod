@@ -56,6 +56,8 @@ These areas take bug fixes only; new features are not being added:
 
 These are failures recorded in merged or open pull requests, not guesses.
 
+- **Hosted Linux test sandbox, 2026-12-24 (issue #567).** Full daemon test run was not green: runner fixtures hit restricted bubblewrap/socket access, injected instruction ancestors and credential-store inspection restrictions; the terminal history test also failed. Governance package tests, race detector and CLI audit tests passed. Native platform checks and normal CI remain required.
+
 - **Install line, checked 2026-12-21.** v0.3.1 carries installers for Mac, Windows and Linux. The public install line put it on a clean Ubuntu 24.04 container, and `controlrod start` served the app there. That container had no agent signed in, so no card was run. Not yet tried by hand: the line on a real WSL machine or a Mac, and the Windows installer.
 - **The Mac app is not notarized.** No Apple signing secrets were set on the repository on 2026-12-21, so release builds are signed ad hoc and macOS asks for one approval in System Settings when the file was downloaded in a browser ([install guide](https://flyfission.github.io/Control-Rod/docs/install/)); the install line avoids that step.
 - `TestOpencodeLinuxBridgeDrivesOneTurn` in `daemon/internal/runner` fails when `HOME` is under `/tmp`. With `HOME` elsewhere it passes (checked 2026-12-21, Ubuntu on WSL2).

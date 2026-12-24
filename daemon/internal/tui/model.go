@@ -415,6 +415,7 @@ type AppState struct {
 	PromptCursor   int // rune position of the cursor in PromptBuffer
 	PromptRepo     string
 	PromptRepoName string // name of the repository PromptRepo is in (what `c` opens)
+	NoRepo         string // set when there is no repository to send a task to: why, and what to do (repo.go)
 	QuitLabel      string
 	ScramConfirm   bool
 	Unsent         []string // tasks that failed to send while another draft was in the prompt
@@ -1332,6 +1333,11 @@ func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
 		if utf8.RuneCountInString(text) < 3 {
 			set(nil, 0)
 			state.StatusToast = "“" + text + "” was too short for a task: cleared. To quit: Esc, then q (or /quit)"
+			return state, Action{Kind: ActionNone}
+		}
+		// Nowhere to send it: the words stay in the prompt and the room says what to do.
+		if state.NoRepo != "" {
+			state.StatusToast = state.NoRepo
 			return state, Action{Kind: ActionNone}
 		}
 		set(nil, 0)

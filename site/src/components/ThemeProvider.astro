@@ -1,0 +1,6 @@
+{/* The docs have one look, the dark control room. Ignore OS light mode so code
+    blocks and the terminal frames keep their dark contrast. */}
+<script is:inline>
+  document.documentElement.dataset.theme = "dark";
+  try { localStorage.setItem("starlight-theme", "dark"); } catch {}
+</script>

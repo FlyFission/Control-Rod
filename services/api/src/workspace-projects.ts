@@ -262,7 +262,7 @@ export async function createWorkspaceProject(
   caller: Caller,
   input: Record<string, unknown>,
   signed?: { subject: string; nonce?: string; assertion: SigningPolicy["assertion"] },
-  internal?: { practice?: boolean },
+  internal?: { practice?: boolean; via?: "cli" },
 ): Promise<WorkspaceProjectView> {
   const practice = internal?.practice === true;
   // The practice agents belong to the practice project, which only Control Rod makes.
@@ -303,7 +303,7 @@ export async function createWorkspaceProject(
     status: "active",
     work_lanes: lanes,
     ...(practice ? { practice: true } : {}),
-  }, actor);
+  }, actor, internal?.via);
   // A signing preset chosen in the create form is signed by the same passkey as the project.
   // Nuclear-grade projects sign every step whatever is chosen, so none is stored for them.
   if (input.signing_preset !== undefined && signed && mode !== "nuclear-grade") {

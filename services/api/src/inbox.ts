@@ -96,6 +96,8 @@ async function holdResolver(db: Db, cfg: WorkConfig, user: string, run: Json, bo
     case "budget":
       return standing.get("budget.set")?.allowed ? null : { who: "someone with policy authority", why: "Raising or lifting a budget needs policy authority" };
     case "usage-limit":
+      // A held check can wait a day, and getting another agent ready moves it: open to anyone at this machine (#400).
+      if (run.role === "pre-check") return null;
       // Nobody resolves it: the card starts on its own when the agent's limit resets.
       return { who: "the agent's usage limit to reset", why: "It starts on its own then, with nothing for anyone to do" };
     case "service-outage":

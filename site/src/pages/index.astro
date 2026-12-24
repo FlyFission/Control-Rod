@@ -28,6 +28,13 @@ const cols = [
   { id: "you", name: "Needs you", tag: "YOU" },
   { id: "done", name: "Accepted", tag: "DRAFT PR" },
 ];
+const startStage = [0, 0, 1, 1, 2, 3];
+const stageName = ["build", "check", "you", "done"] as const;
+const stageLabel = ["building", "checking", "needs your sign-off", "accepted · draft PR"];
+const boardCards = tasks.map((task, i) => {
+  const stage = startStage[i];
+  return { ...task, i, stage, col: stageName[stage], mark: stage === 1 ? task.c : task.a, label: stageLabel[stage] };
+});
 
 // Identify the OS, but let people choose their own architecture and package.
 // Mac user agents can report Intel on Apple silicon; Linux UAs do not establish Ubuntu.
@@ -101,7 +108,17 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
             {cols.map((c) => (
               <div class={`col col-${c.id}`} data-col={c.id}>
                 <div class="col-head"><span>{c.name}</span><em>{c.tag}</em></div>
-                <div class="col-body"></div>
+                <div class="col-body">
+                  {boardCards.filter((card) => card.col === c.id).map((card) => (
+                    <div class="card" data-task={card.i} data-col={card.col}>
+                      <span class="t">{card.t}</span>
+                      <span class="who">
+                        <img alt="" width="16" height="16" src={href(`shared/agent-marks/${card.mark}.svg`)} />
+                        <s>{card.label}</s>
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
             ))}
             <template id="card-tpl">
@@ -224,10 +241,14 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
   if (reduce) walk.style.setProperty("--fill", "1"); else fill();
 
   // Areas light up once as they come into view.
-  const io = new IntersectionObserver((es) => es.forEach((e) => {
-    if (e.isIntersecting) { e.target.classList.add("on"); io.unobserve(e.target); }
-  }), { rootMargin: "0px 0px -20% 0px" });
-  document.querySelectorAll(".area, .closing").forEach((el) => io.observe(el));
+  if (reduce || !("IntersectionObserver" in window)) {
+    document.querySelectorAll(".area, .closing").forEach((el) => el.classList.add("on"));
+  } else {
+    const io = new IntersectionObserver((es) => es.forEach((e) => {
+      if (e.isIntersecting) { e.target.classList.add("on"); io.unobserve(e.target); }
+    }), { rootMargin: "0px 0px -20% 0px" });
+    document.querySelectorAll(".area, .closing").forEach((el) => io.observe(el));
+  }
 
   // The drawn board: cards step build → check → (sometimes) you → done.
   const data = JSON.parse(document.getElementById("board-data")!.textContent!);
@@ -236,7 +257,9 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
   type Card = { el: HTMLElement; stage: number; task: any; needsYou: boolean };
   const flow = ["build", "check", "you", "done"];
   const cards: Card[] = data.tasks.map((task: any, i: number) => {
-    const el = (tpl.content.firstElementChild!.cloneNode(true)) as HTMLElement;
+    const existing = document.querySelector<HTMLElement>(`.board .card[data-task="${i}"]`);
+    const el = existing ?? ((tpl.content.firstElementChild!.cloneNode(true)) as HTMLElement);
+    el.dataset.task = String(i);
     el.querySelector(".t")!.textContent = task.t;
     return { el, stage: [0, 0, 1, 1, 2, 3][i], task, needsYou: i % 3 === 1 };
   });
@@ -263,7 +286,6 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
     c.el.classList.add("moved");
   };
   if (!reduce) setInterval(step, 1500);
-
 </script>
 </Page>
 

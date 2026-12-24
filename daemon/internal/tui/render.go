@@ -2000,13 +2000,21 @@ func composeLines(state AppState, inner int) []string {
 		if p.Mode != ColorNone {
 			cursor = ansiRev + " " + ansiReset
 		}
-		out = append(out, " "+p.BoldCyan("›")+" "+cursor+p.Muted("type a task for "+repoLabel))
+		hint := "type a task for " + repoLabel
+		if state.NoRepo != "" {
+			hint = TruncatePlain(state.NoRepo, inner-4)
+		}
+		out = append(out, " "+p.BoldCyan("›")+" "+cursor+p.Muted(hint))
 	case state.PromptMode:
 		out = append(out, " "+p.BoldCyan("›")+" "+promptWithCursor(state, inner-4))
 	case state.PromptBuffer != "":
 		out = append(out, " "+p.Muted("› "+TruncatePlain(state.PromptBuffer, inner-14)+"  (draft)"))
 	default:
-		out = append(out, " "+p.Muted("› Tab to type a task for "+repoLabel))
+		hint := "Tab to type a task for " + repoLabel
+		if state.NoRepo != "" {
+			hint = TruncatePlain(state.NoRepo, inner-4)
+		}
+		out = append(out, " "+p.Muted("› "+hint))
 	}
 	more := "? more"
 	if state.PromptMode || state.FilterMode {

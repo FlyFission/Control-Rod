@@ -3,7 +3,7 @@
 - E-01: `tsc --noEmit` passes for services/api and apps/web.
 - E-02: vitest (PostgreSQL, cloud container): `test/follow-up.test.ts` 7 tests, refusals, prompt, board web tests.
 - Status: pass. E-01 and E-02 above.
-- E-03 (2026-12-24, issue #510): vitest (bundled PostgreSQL, cloud container): `test/follow-up.test.ts` 11 tests pass. The new next-run test failed before the change (one author run, no next run).
+- E-03 (2026-12-24, issue #510): vitest (bundled PostgreSQL, cloud container): `test/follow-up.test.ts` 11 tests pass. The new next-run test failed before the change (one author run, no next run). `test/runs.test.ts`: 5 more tests for the noted run's checkout, test record and trace checks pass.
 - Blind check: Codex reviewed the design before it was built and the PR (#509) after.
 
 ## Evidence custody and coupling

@@ -39,7 +39,7 @@ export function Marks({ figure: f }: { figure: StageFigure }) {
       )}
       {m.changed && (
         <svg className="office-flag" data-mark="changed" width="10" height="10" viewBox="0 0 10 10">
-          <path d="M5 1.2 9 8.6H1z" style={{ stroke: "var(--changed, #ffb347)" }} strokeWidth="1.6" strokeLinejoin="round" fill="none" />
+          <path d="M5 1.2 9 8.6H1z" style={{ stroke: "var(--changed)" }} strokeWidth="1.6" strokeLinejoin="round" fill="none" />
         </svg>
       )}
       {m.loop && m.loop > 1 && (

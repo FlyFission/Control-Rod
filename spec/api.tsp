@@ -120,6 +120,77 @@ namespace Auth {
 
   /** The browser exchanges a terminal sign-in code for a session; the code works once. */
   @route("/sign-in-link") @post op signInLink(@body body: { code: string }): Session | Refused;
+
+  /** `controlrod key add`, step one: a challenge the new security key signs. Command-line token only. */
+  @route("/cli/ssh-keys/options") @post op cliSshKeyOptions(): SshKeyChallenge | Refused;
+
+  /**
+   * `controlrod key add`, step two: a FIDO2 security key's public key line and its SSHSIG over the
+   * challenge, made with touch and PIN. Command-line token only.
+   */
+  @route("/cli/ssh-keys") @post op cliSshKeyAdd(@body body: { public_key: string; challenge: string; signature: string }): {
+    @statusCode _: 201;
+    @body body: SshKeyAdded;
+  } | Refused;
+
+  /** `controlrod key list`: the owner's security keys. Command-line token only. */
+  @route("/cli/ssh-keys") @get op cliSshKeys(): SshKeyList | Refused;
+
+  /** `controlrod sign`: the steps waiting for the owner's signature. Command-line token only. */
+  @route("/cli/sign-requests") @get op cliSignRequests(): SignRequests | Refused;
+
+  /**
+   * `controlrod sign`: a security key's SSHSIG over one waiting prompt, checked and held for the page
+   * that asked. Nothing is recorded here. Command-line token only.
+   */
+  @route("/cli/sign") @post op cliSign(@body body: { challenge: string; signature: string }): { what: string } | Refused;
+
+  /**
+   * The page waiting on a prompt picks up the terminal's signature, once, and sends it as the step's
+   * assertion. No content while there is none.
+   */
+  @route("/terminal-signatures/{challenge}") @get op terminalSignature(@path challenge: string): { assertion: Record<unknown> } | {
+    @statusCode _: 204;
+  } | Refused;
+}
+
+model SshKeyChallenge {
+  challenge: string;
+  /** The namespace `ssh-keygen -Y sign -n` must name. */
+  `namespace`: string;
+}
+
+model SshKeyAdded {
+  /** "ssh:" and the key's SHA256 fingerprint. */
+  credential_id: string;
+  fingerprint: string;
+  type: string;
+}
+
+model SshKeyInfo {
+  credential_id: string;
+  fingerprint: string;
+  type: string;
+  revoked: boolean;
+}
+
+model SshKeyList {
+  keys: SshKeyInfo[];
+}
+
+model SignRequest {
+  challenge: string;
+
+  /** What the step is, in a few words, shown before the key is touched. */
+  what: string;
+
+  expires_at: utcDateTime;
+  answered: boolean;
+}
+
+model SignRequests {
+  `namespace`: string;
+  requests: SignRequest[];
 }
 
 model TerminalLink {
@@ -296,6 +367,45 @@ namespace WorkspaceProjects {
   @route("/archived") @get op archived(): ArchivedProjectEntry[] | Refused;
   /** Brings an archived project back, with its settings and cards. A press, like archive. */
   @route("/{id}/restore") @post op restore(@path id: string, @body body: SignedProjectArchive): RestoredProject | Refused;
+
+  /** Where a project's accepted work lands now, and what Put on GitHub would send. */
+  model WhereWorkLands {
+    /** folder: a plain folder; git: a local Git repository with no remote; github: on GitHub; other: sends to another server. */
+    kind: "folder" | "git" | "github" | "other";
+    name: string;
+    path: string;
+    /** The GitHub repository name Put on GitHub would make (folder and git). */
+    github_name?: string;
+    /** Cards still working in their own copies; Put on GitHub waits until there are none. */
+    open_cards?: int32;
+    /** Commits on the checked-out branch (git). */
+    commits?: int32;
+    /** owner/name (github). */
+    github?: string;
+    /** Why nothing is offered (other). */
+    detail?: string;
+  }
+  model PutOnGithubRequest {
+    /** Send one commit of today's files; the older history stays on this computer in controlrod/before-github. */
+    fresh?: boolean;
+    /** private unless public is asked for. */
+    visibility?: "private" | "public";
+  }
+  model PutOnGithubResult {
+    /** owner/name. */
+    github: string;
+    branch: string;
+    commit: string;
+    /** True when only today's files were sent (always for a plain folder). */
+    fresh: boolean;
+    url: string;
+  }
+  @route("/{id}/where-work-lands") @get op whereWorkLands(@path id: string): WhereWorkLands | Refused;
+  /**
+   * Makes a GitHub repository for the project's folder or local repository and sends its work there,
+   * keeping the project and its cards. Every commit sent is checked for passwords and keys first.
+   */
+  @route("/{id}/put-on-github") @post op putOnGithub(@path id: string, @body body: PutOnGithubRequest): PutOnGithubResult | Refused;
 }
 
 @route("/captures")
@@ -372,12 +482,28 @@ namespace Practice {
   } | Refused;
 }
 
-/** The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout. */
+/**
+ * Where accepted work on a repository checkout went: the draft pull request Control Rod opened or
+ * tried to open, or, for a repository with no GitHub origin, the commit it landed on the branch the
+ * person has checked out.
+ */
 model PackagePullRequest {
-  /** opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it failed, see detail. */
-  state: "opening" | "opened" | "no-changes" | "not-opened";
+  /**
+   * opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it
+   * failed, see detail; landed: the work is a commit on the person's own branch (a repository with no
+   * GitHub origin); held: it could not land (the same lines changed, unsaved edits, a merge under way),
+   * nothing changed, and branch names where the accepted work is kept.
+   */
+  state: "opening" | "opened" | "no-changes" | "not-opened" | "landed" | "held";
   url?: string;
+  /** The pull request's branch; for landed, the person's branch it landed on; for held, the branch keeping the work. */
   branch?: string;
+  /** landed: the commit now on the branch. */
+  commit?: string;
+  /** landed: true when the branch had moved on since the card started, so the work was merged onto it. */
+  merged?: boolean;
+  /** landed: true once the person pressed Undo and the work was taken back out with a new commit. */
+  undone?: boolean;
   detail?: string;
   at: utcDateTime;
   /** What GitHub says about an opened pull request, read live and read-only. Absent when it could not be read. */
@@ -436,13 +562,23 @@ model PackageView {
   worktree_removed_at?: utcDateTime;
 
   /**
-   * The latest check of this revision went to another vendor's agent because the chosen checker's
-   * usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024). Shown on the card.
+   * The latest check of this revision went to another vendor's agent than the chosen checker:
+   * its usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024), or it could not
+   * run. Shown on the card.
    */
   checker_switch?: CheckerSwitch;
 
+  /** The latest author run went to another agent than the chosen author, because it could not run (ADR 0024 decision 6). Shown on the card. */
+  author_switch?: AuthorSwitch;
+
   /** The question the work waits on: its author stopped to ask the owner. */
   question?: AgentQuestion;
+
+  /**
+   * The answer Control Rod gave by policy at this revision: the author recommended an option, nobody
+   * answered in time, and the recommendation was taken. The card says so and offers another answer.
+   */
+  policy_answer?: PolicyAnswer;
 
   /** Strong ETag of the current draft's content; send it as If-Match to edit the draft. */
   draft_etag?: string;
@@ -671,6 +807,29 @@ namespace Packages {
   } | Refused;
 
   /**
+   * Starts a card that makes a conflicting pull request's change again on the newest base. One per
+   * head; once accepted it opens a pull request of its own, and the old one is left as it is.
+   */
+  @route("/{id}/redo")
+  @post
+  op redo(@path id: string): {
+    @statusCode _: 201;
+    @body result: { card_id: string };
+  } | Refused;
+
+  /**
+   * Takes accepted work that landed on the person's own branch back out, with a new commit on top
+   * (never by rewriting history). Refused when the branch is not checked out, no longer holds the
+   * work, or changed in the same places since.
+   */
+  @route("/{id}/undo-landing")
+  @post
+  op undoLanding(@path id: string): {
+    @statusCode _: 201;
+    @body result: { undone: boolean; commit: string };
+  } | Refused;
+
+  /**
    * Removes the worktree folder a finished card worked in: a closed card, or an accepted one whose pull
    * request is merged or closed. Its files are first saved as a private checkpoint ref; the branch stays.
    */
@@ -837,6 +996,23 @@ model AgentQuestion {
   recommended?: int32;
 
   reason?: string;
+}
+
+/** An agent's question that Control Rod answered with the agent's own recommendation, once nobody answered in time. */
+model PolicyAnswer {
+  /** The author run that asked. */
+  run_id: string;
+
+  question: string;
+  options: { label: string; consequence?: string }[];
+
+  /** The option taken: the one the agent recommended, by index. */
+  choice: int32;
+
+  answered_at: utcDateTime;
+
+  /** How long the question waited before it was answered, in seconds. */
+  waited_seconds: int32;
 }
 
 model OfficeItem {
@@ -1078,11 +1254,42 @@ op runtimes(): {
   pins: RuntimePin[];
 
   /**
-   * Agent CLIs with a newer version, as the daemon found when it started. The app shows the npm
-   * command, built from fixed parts, for the person to run in a terminal; nothing installs from the browser.
+   * Agent CLIs with a newer version, as the daemon last found. An entry with `can_update` gets an
+   * Update button: the daemon runs the updater it picks for the copy it found, between runs.
    */
   agent_updates?: Runner.AgentUpdate[];
+
+  /** The latest agent update the person asked for, while it waits or runs, and its result after. */
+  agent_update_request?: AgentUpdateRequest;
 };
+
+/**
+ * An agent update the person asked for in the app. It waits until the daemon is between runs (new
+ * runs are not handed out meanwhile), then the daemon updates each agent and reports the results.
+ */
+@extension("unevaluatedProperties", false)
+model AgentUpdateRequest {
+  id: string;
+  @minItems(1) @maxItems(5) agents: Runner.AgentId[];
+  state: "waiting" | "running" | "done";
+  requested_at: utcDateTime;
+  started_at?: utcDateTime;
+  finished_at?: utcDateTime;
+  @maxItems(5) results?: Runner.AgentUpdateResult[];
+}
+
+/**
+ * Ask the daemon to update agents now (an administrator only). Names agents only: the daemon picks
+ * each command itself. A request already waiting or running is answered with 409 update-in-progress.
+ */
+@route("/runtimes/agent-updates")
+@post
+op requestAgentUpdate(@body body: { @minItems(1) @maxItems(5) agents: Runner.AgentId[] }): AgentUpdateRequest | Refused;
+
+/** Withdraw an agent update that is still waiting. One that is running finishes. */
+@route("/runtimes/agent-updates/{id}")
+@delete
+op cancelAgentUpdate(@path id: string): { @statusCode _: 204 } | Refused;
 
 /**
  * Settings > Subscriptions. The daemon's probe of registered provider CLIs.
@@ -1219,12 +1426,49 @@ model LocalRepo {
   author?: string;
   /** The runtime that checks it. */
   checker?: string;
+  /** git: a git repository (on GitHub or not); folder: a plain folder, whose history Control Rod keeps beside it. */
+  kind?: "git" | "folder";
 }
 
-/** Git repositories one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
+/** Git repositories and plain folders one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
 @route("/repos/local")
 @get
 op localRepos(): LocalRepo[];
+
+/** A GitHub repository the person's GitHub CLI can see, not yet in a Repo folder. */
+model GithubRepoChoice {
+  /** owner/name on github.com. */
+  name_with_owner: string;
+  is_private: boolean;
+  updated_at: string;
+}
+
+model GithubRepoList {
+  repos: GithubRepoChoice[];
+  /** Why the list is empty when GitHub could not be asked (gh missing, signed out, offline), in plain words. */
+  error?: string;
+  /** The Repo folder a picked repository is cloned into, as the owner typed it. */
+  folder?: string;
+}
+
+/** The person's GitHub repositories that no Repo folder holds a folder of the same name for. */
+@route("/repos/github")
+@get
+op githubRepos(): GithubRepoList;
+
+model CloneRepoRequest {
+  /** owner/name on github.com. */
+  github: string;
+}
+
+/**
+ * Gets a GitHub repository onto this computer: clones it into the first Repo folder that can be read
+ * (the default folder is made if missing) and returns it as a local repository. A folder of that
+ * name that already is the repository is returned as it is; any other folder of that name is refused.
+ */
+@route("/repos/clone")
+@post
+op cloneRepo(@body body: CloneRepoRequest): LocalRepo | Refused;
 
 /** The project the first prompt in a repository makes, when it has none: the owner's saved choices. */
 model PromptNewProject {
@@ -1486,12 +1730,27 @@ model UsageLimitSnapshotPoint {
 
 model UsageLimitsView {
   reported: boolean;
+  /**
+   * Agents whose whole-subscription limit is used up now, by the same rule a claim uses: new work
+   * for one goes to another ready agent, or waits until it resets. Lets every screen that names a
+   * chosen agent say who takes its place.
+   */
+  @maxItems(32)
+  used_up?: UsedUpAgent[];
   read_at?: utcDateTime;
   engine?: UsageEngine;
   providers: UsageProvider[];
   cost_summary?: UsageCostSummary;
   local_inference?: LocalInferenceReport;
   paused_providers?: ProviderPause[];
+}
+
+/** An agent whose usage limit is used up, and when it resets. */
+@extension("unevaluatedProperties", false)
+model UsedUpAgent {
+  /** The runtime, as the board names agents (claude, codex, agy, grok, opencode). */
+  agent: string;
+  until: utcDateTime;
 }
 
 /** Historical usage-limit snapshot series for burndown charts (1..720 hours, default 24). */
@@ -2104,9 +2363,9 @@ namespace Runner {
   union AgentId { "claude", "codex", "agy", "opencode", "grok" }
 
   /**
-   * An agent CLI with a newer published version, as the daemon's startup check found it. The check
-   * runs when the daemon starts, never on a timer. The app shows the npm command for the person to run
-   * in a terminal (`controlrod agents update` runs the same one after asking); the daemon never runs it.
+   * An agent CLI with a newer published version, as the daemon's check found it. The check runs
+   * when the daemon starts and again when an agent CLI changes, never on a timer. The daemon runs
+   * an update only when the person asks for it in the app (or runs `controlrod agents update`).
    */
   @extension("unevaluatedProperties", false)
   model AgentUpdate {
@@ -2124,10 +2383,51 @@ namespace Runner {
      */
     npm_global?: boolean;
 
+    /**
+     * True when the daemon has an updater it can run for the copy it found: npm's for npm's global
+     * copy, Homebrew's for a Homebrew copy, or the agent's own (`claude update`, `codex update`,
+     * `grok update`, `opencode upgrade`). The app then offers an Update button.
+     */
+    can_update?: boolean;
+
     /** Why no command is offered, in a sentence. */
     @maxLength(300) note?: string;
     ...Record<never>;
   }
+
+  /** What updating one agent did. */
+  union AgentUpdateOutcome { "updated", "current", "failed", "manual" }
+
+  /** One agent's update result: what happened, the version installed now, and one plain sentence. */
+  @extension("unevaluatedProperties", false)
+  model AgentUpdateResult {
+    agent: AgentId;
+    outcome: AgentUpdateOutcome;
+    @maxLength(64) @pattern("^(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})(-(0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?$") installed?: string;
+    @maxLength(300) message?: string;
+  }
+
+  /** An agent update the daemon takes: agents by ID only; the daemon picks each command. */
+  @extension("unevaluatedProperties", false)
+  model AgentUpdateTask {
+    @maxLength(64) @pattern("^[A-Za-z0-9_-]+$") id: string;
+    @minItems(1) @maxItems(5) agents: AgentId[];
+  }
+
+  /**
+   * Take the agent update the person asked for. The daemon asks only when it holds no run, after a
+   * claim answer carried `X-Controlrod-Agent-Update: pending`. 204 when none waits.
+   */
+  @route("/agent-updates/take") @post op takeAgentUpdate(@body body: {}): AgentUpdateTask | {
+    @statusCode _: 204;
+  } | Refused;
+
+  /** What the update did, agent by agent. Each agent was probed again before this is sent. */
+  @route("/agent-updates/{id}/result") @post op agentUpdateResult(@path id: string, @body body: {
+    @maxItems(5) results: AgentUpdateResult[];
+  }): {
+    @statusCode _: 204;
+  } | Refused;
 
   /**
    * An agent found whose update check could not finish, with the installed version the daemon read
@@ -2201,8 +2501,17 @@ namespace Runner {
      * only while the installed version is unchanged.
      */
     @maxItems(10) agent_updates_unchecked?: UncheckedAgent[];
+
+    /**
+     * The daemon runs agent updates the person asks for in the app. Only then does the control
+     * plane hold new runs while an update waits, and say so on its 204 answer.
+     */
+    supports_agent_update?: boolean;
   }): Job | {
     @statusCode _: 204;
+
+    /** "pending" when an agent update waits for this daemon to be between runs. */
+    @header("X-Controlrod-Agent-Update") agentUpdate?: "pending";
   } | Refused;
 
   @route("/runs/{id}/log") @post op log(@path id: string, @body body: {
@@ -2281,6 +2590,9 @@ namespace Runner {
 
     /** Why a failed or stopped run ended, from the daemon's own error values. Absent when it could not place it. */
     failure_kind?: ControlRod.Records.FailureKind;
+
+    /** The project's tests as the daemon ran them after a successful author run in a checkout. */
+    tests?: ControlRod.Records.TestRun;
 
     /**
      * Events no log post delivered (the last upload failed), carried by the completion, which the

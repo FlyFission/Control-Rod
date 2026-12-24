@@ -71,6 +71,10 @@
         "trace": {
             "$ref": "ExecutionTrace.json"
         },
+        "tests": {
+            "$ref": "TestRun.json",
+            "description": "The project's tests as the daemon ran them after this author run. Author runs in a checkout only."
+        },
         "lease_expires_at": {
             "type": "string",
             "format": "date-time",
@@ -149,9 +153,18 @@
                 {
                     "type": "string",
                     "const": "usage-limit"
+                },
+                {
+                    "type": "string",
+                    "const": "service-outage"
                 }
             ],
             "description": "The kind of hold, so it reaches whoever may resolve it (the Inbox routes on it)."
+        },
+        "retry_after": {
+            "type": "string",
+            "format": "date-time",
+            "description": "For a run queued again after a service outage: it is not handed out before this time."
         },
         "waiting_key": {
             "type": "string",

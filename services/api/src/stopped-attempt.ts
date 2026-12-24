@@ -30,6 +30,8 @@ export function stoppedWhy(status: string, kind: unknown): string {
     case "shutdown": return "Control Rod restarted";
     case "exited": return "the agent quit with an error";
     case "breaker": return "it was stopped for repeating itself";
+    case "service-outage": return "the agent's service had a problem";
+    case "usage-limit": return "the agent reached its usage limit";
     case "unfinished-turn": return "the agent ended before it finished";
     default: return "it ended without finishing";
   }
@@ -62,7 +64,7 @@ export async function leftoverPaths(checkout: string, workspaceRoot: string): Pr
     const raw = await gitWithBytes(
       // New folders are listed once, not file by file, so a big untracked tree stays quick: this
       // runs while the run is being handed to the daemon.
-      ["status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none", "--no-renames", "-z"],
+      ["status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=dirty", "--no-renames", "-z"],
       { cwd: checkout, workspaceRoot, extraEnv: filterEnv, timeout: 5_000 },
     );
     const paths = new Set<string>();

@@ -10,7 +10,7 @@ Control Rod seats several coding agents at one table and gives each a job.
 - **Author** builds the change, in its own copy of your repo.
 - **Checker** reviews it. By default the checker comes from a **different company** than the author, so a model never grades its own work. You can override that in writing if you only have one company's agents.
 
-The checker sees only the change and the test results, so it judges the work on its own merits.
+The checker gets the task, its criteria, the change and the test results, and from the second round the last check's findings. The author's notes and transcript stay out, so it judges the work on its own merits.
 
 ## Who can sit where
 
@@ -19,8 +19,8 @@ The checker sees only the change and the test results, so it judges the work on 
 | Claude Code | Builds and checks |
 | Codex | Builds and checks |
 | Antigravity | Checks. Builds outside a repo checkout. macOS only |
-| Grok | Checks. Builds outside a repo checkout. macOS and Linux |
-| OpenCode | Builds outside a repo checkout on open models. macOS and Linux |
+| Grok | Checks. Builds anywhere, in a repo checkout when you pick it. macOS and Linux |
+| OpenCode | Builds on open models, in a repo checkout when you pick it. Linux; macOS is being fixed |
 | Your own local or hosted model | Planned |
 
 ## Picking agents
@@ -31,6 +31,6 @@ Each board column has an agent picker at the top. Cards follow it. To use a diff
 
 If the author agent is signed out or missing, the next eligible agent in your lineup takes the seat. The card says so plainly, and by default it stops before merge so you can look.
 
-Checkers stay fixed, so a pass comes from the checker you chose. A missing checker waits for you.
+A checker stays fixed with one exception: if its usage limit runs out before it gives a verdict, the check goes to another ready agent that is not the author's, and the card says so. A check that already failed stays failed until you sign an override. A missing checker waits for you.
 
 If you only have one company's agent, you can still run cards by signing a written override that says so.

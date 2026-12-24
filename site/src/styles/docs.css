@@ -1,4 +1,4 @@
-/* Docs pages wear the same control-room palette as the landing page, in both color schemes. */
+/* Docs pages wear the same control-room palette as the landing page. Light OS themes stay dark. */
 :root, :root[data-theme="light"], :root[data-theme="dark"] {
   color-scheme: dark;
   --sl-font: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
@@ -83,6 +83,25 @@ header.header { border-bottom: 1px solid #1b2838; box-shadow: 0 1px 0 #00f2ff14;
 .sl-markdown-content th { font: 600 .7rem var(--sl-font-mono); letter-spacing: .12em; text-transform: uppercase; background: #0e1520; }
 .sl-markdown-content td, .sl-markdown-content th { border-color: #1b2838; }
 .expressive-code .frame { box-shadow: 0 0 0 1px #2b3f59, 0 20px 40px -24px #000 !important; border-radius: 10px; }
+.expressive-code .frame pre {
+  background: #0e1520 !important;
+  color: #d6deeb !important;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.expressive-code .frame.is-terminal pre code,
+.expressive-code .frame pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.expressive-code .copy button { color: #edf4fc; }
+/* If a light theme still slips through, keep the install command readable. */
+:root[data-theme="light"] .expressive-code .frame pre,
+:root[data-theme="light"] .expressive-code .frame.is-terminal {
+  background: #0e1520 !important;
+  color: #d6deeb !important;
+}
+:root[data-theme="light"] .expressive-code span { color: var(--0, #d6deeb) !important; }
 
 /* Asides as annunciator tiles: tip lit cyan, caution lit amber. */
 .starlight-aside { border-radius: 8px; border-inline-start-width: 0; box-shadow: inset 0 0 0 1px currentColor; }

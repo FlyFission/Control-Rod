@@ -137,8 +137,8 @@ describe("stateText", () => {
   it("says how long it has run, how long it took, or that it failed", () => {
     expect(stateText(run({}), T0 + 26 * 60_000)).toBe("Running for 26 min");
     expect(stateText(run({ status: "succeeded", finished_at: "2026-12-08T14:14:00Z" }), T0)).toBe("Finished in 14 min");
-    expect(stateText(run({ status: "failed", finished_at: "2026-12-08T14:03:00Z" }), T0)).toBe("Failed after 3 min");
-    expect(stateText(run({ status: "failed" }), T0)).toBe("Failed");
+    expect(stateText(run({ status: "failed", finished_at: "2026-12-08T14:03:00Z" }), T0)).toBe("Did not finish, after 3 min");
+    expect(stateText(run({ status: "failed" }), T0)).toBe("Did not finish");
     expect(stateText(run({ status: "stopped" }), T0)).toBe("Stopped");
   });
 });

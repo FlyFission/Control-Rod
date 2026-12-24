@@ -1,0 +1,17 @@
+## Control: unchanged runtime.go
+--- FAIL: TestExecuteEndsAChildThatLeftTheProcessGroup (1.06s)
+    strays_unix_test.go:56: the child that left the group still runs after its run ended; log: [started]
+FAIL	github.com/flyfission/control-rod/daemon/internal/runner	1.066s
+
+## Patched
+ok  	github.com/flyfission/control-rod/daemon/internal/agentupdate	0.010s
+ok  	github.com/flyfission/control-rod/daemon/internal/assurance	0.324s
+ok  	github.com/flyfission/control-rod/daemon/internal/confinement	0.406s
+ok  	github.com/flyfission/control-rod/daemon/internal/digest	0.004s
+ok  	github.com/flyfission/control-rod/daemon/internal/governance	0.141s
+ok  	github.com/flyfission/control-rod/daemon/internal/providermatrix	0.007s
+ok  	github.com/flyfission/control-rod/daemon/internal/runner	45.683s
+ok  	github.com/flyfission/control-rod/daemon/internal/terminal	15.502s
+ok  	github.com/flyfission/control-rod/daemon/internal/tui	0.011s
+?   	github.com/flyfission/control-rod/daemon/internal/version	[no test files]
+ok  	github.com/flyfission/control-rod/daemon/internal/wire	0.015s

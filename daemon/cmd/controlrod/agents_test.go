@@ -27,7 +27,7 @@ func (r *recorder) run(name string, args []string) error {
 func TestUpdateRunsNothingWithoutYes(t *testing.T) {
 	var out bytes.Buffer
 	r := &recorder{}
-	code := update(&out, strings.NewReader("n\n\n"), outdated(), nil, false, false, true, r.run, nil)
+	code := update(&out, strings.NewReader("n\n\n"), outdated(), nil, false, false, true, r.run, nil, nil)
 	if code != 0 || len(r.ran) != 0 {
 		t.Fatalf("ran %v without a yes (exit %d)", r.ran, code)
 	}
@@ -39,7 +39,7 @@ func TestUpdateRunsNothingWithoutYes(t *testing.T) {
 func TestUpdateOneAgentByName(t *testing.T) {
 	var out bytes.Buffer
 	r := &recorder{}
-	code := update(&out, strings.NewReader("y\n"), outdated(), []string{"opencode"}, false, false, true, r.run, nil)
+	code := update(&out, strings.NewReader("y\n"), outdated(), []string{"opencode"}, false, false, true, r.run, nil, nil)
 	if code != 0 || len(r.ran) != 1 || r.ran[0] != "npm install --global opencode-ai@1.19.6" {
 		t.Fatalf("exit %d, ran %v", code, r.ran)
 	}
@@ -48,7 +48,7 @@ func TestUpdateOneAgentByName(t *testing.T) {
 func TestUpdateAllAsksOnceForExactlyTheShownCommands(t *testing.T) {
 	var out bytes.Buffer
 	r := &recorder{}
-	code := update(&out, strings.NewReader("y\n"), outdated(), nil, true, false, true, r.run, nil)
+	code := update(&out, strings.NewReader("y\n"), outdated(), nil, true, false, true, r.run, nil, nil)
 	if code != 0 || len(r.ran) != 2 || strings.Count(out.String(), "[y/N]") != 1 {
 		t.Fatalf("exit %d, ran %v\n%s", code, r.ran, out.String())
 	}
@@ -57,7 +57,7 @@ func TestUpdateAllAsksOnceForExactlyTheShownCommands(t *testing.T) {
 func TestUpdateRefusesWithoutTerminalOrYes(t *testing.T) {
 	var out bytes.Buffer
 	r := &recorder{}
-	if code := update(&out, strings.NewReader("y\n"), outdated(), nil, true, false, false, r.run, nil); code != 2 || len(r.ran) != 0 {
+	if code := update(&out, strings.NewReader("y\n"), outdated(), nil, true, false, false, r.run, nil, nil); code != 2 || len(r.ran) != 0 {
 		t.Fatalf("exit %d, ran %v", code, r.ran)
 	}
 }
@@ -67,7 +67,7 @@ func TestUpdateSkipsAgentWithNoCommand(t *testing.T) {
 	sts[1].Command, sts[1].Note = nil, "installed outside npm (/opt/homebrew/bin/opencode); update it with the tool you installed it with"
 	var out bytes.Buffer
 	r := &recorder{}
-	update(&out, strings.NewReader(""), sts, nil, true, true, false, r.run, nil)
+	update(&out, strings.NewReader(""), sts, nil, true, true, false, r.run, nil, nil)
 	if len(r.ran) != 1 || !strings.Contains(out.String(), "not updated: installed outside npm") {
 		t.Fatalf("ran %v\n%s", r.ran, out.String())
 	}
@@ -96,7 +96,7 @@ func TestCouldNotCheckIsNotUpToDate(t *testing.T) {
 	}
 	out.Reset()
 	r := &recorder{}
-	if code := update(&out, strings.NewReader(""), sts, nil, true, true, false, r.run, nil); code != 1 || strings.Contains(out.String(), "up to date") || len(r.ran) != 0 {
+	if code := update(&out, strings.NewReader(""), sts, nil, true, true, false, r.run, nil, nil); code != 1 || strings.Contains(out.String(), "up to date") || len(r.ran) != 0 {
 		t.Fatalf("agents update: code %d, ran %v:\n%s", code, r.ran, out.String())
 	}
 }
@@ -117,7 +117,7 @@ func TestNoCheckableAgentIsNotUpToDate(t *testing.T) {
 		}
 		out.Reset()
 		r := &recorder{}
-		if code := update(&out, strings.NewReader(""), sts, nil, true, true, false, r.run, nil); code != 0 || strings.Contains(out.String(), "up to date") || !strings.Contains(out.String(), "No agent CLI found") || len(r.ran) != 0 {
+		if code := update(&out, strings.NewReader(""), sts, nil, true, true, false, r.run, nil, nil); code != 0 || strings.Contains(out.String(), "up to date") || !strings.Contains(out.String(), "No agent CLI found") || len(r.ran) != 0 {
 			t.Fatalf("agents update: code %d, ran %v:\n%s", code, r.ran, out.String())
 		}
 	}
@@ -133,7 +133,7 @@ func TestMixedCaseSaysAntigravityWasNotChecked(t *testing.T) {
 		t.Fatalf("agents:\n%s", out.String())
 	}
 	out.Reset()
-	if code := update(&out, strings.NewReader(""), sts, nil, true, true, false, (&recorder{}).run, nil); code != 0 || !strings.Contains(out.String(), "Antigravity CLI was not checked") {
+	if code := update(&out, strings.NewReader(""), sts, nil, true, true, false, (&recorder{}).run, nil, nil); code != 0 || !strings.Contains(out.String(), "Antigravity CLI was not checked") {
 		t.Fatalf("agents update: code %d:\n%s", code, out.String())
 	}
 }
@@ -142,7 +142,7 @@ func TestMixedCaseSaysAntigravityWasNotChecked(t *testing.T) {
 func TestUpdateNamedTwiceRunsOnce(t *testing.T) {
 	var out bytes.Buffer
 	r := &recorder{}
-	if code := update(&out, strings.NewReader(""), outdated(), []string{"grok", "grok"}, false, true, false, r.run, nil); code != 0 || len(r.ran) != 1 {
+	if code := update(&out, strings.NewReader(""), outdated(), []string{"grok", "grok"}, false, true, false, r.run, nil, nil); code != 0 || len(r.ran) != 1 {
 		t.Fatalf("code %d, ran %v:\n%s", code, r.ran, out.String())
 	}
 }
@@ -153,7 +153,7 @@ func TestUpdateRechecksAfterTheYes(t *testing.T) {
 	recheck := func(s agentupdate.Status) string { return refuse[s.Agent.ID] }
 	var out bytes.Buffer
 	r := &recorder{}
-	code := update(&out, strings.NewReader(""), outdated(), nil, true, true, false, r.run, recheck)
+	code := update(&out, strings.NewReader(""), outdated(), nil, true, true, false, r.run, recheck, nil)
 	if code != 1 || len(r.ran) != 1 || !strings.Contains(r.ran[0], "opencode-ai@1.19.6") || !strings.Contains(out.String(), "not updated: 1.0.92 is now installed") {
 		t.Fatalf("code %d, ran %v:\n%s", code, r.ran, out.String())
 	}
@@ -177,22 +177,22 @@ func TestUpdateRunsTheAgentsOwnUpdaterAfterYes(t *testing.T) {
 		r := &recorder{}
 		rechecked := 0
 		recheck := func(agentupdate.Status) string { rechecked++; return "" }
-		code := update(&out, strings.NewReader("y\n"), []agentupdate.Status{selfUpdating(id)}, nil, false, false, true, r.run, recheck)
+		code := update(&out, strings.NewReader("y\n"), []agentupdate.Status{selfUpdating(id)}, nil, false, false, true, r.run, recheck, nil)
 		bin := map[string]string{"codex": "codex", "claude": "claude"}[id]
 		want := "/Users/u/.local/bin/" + bin + " update"
 		s := out.String()
 		if code != 0 || len(r.ran) != 1 || r.ran[0] != want || rechecked != 1 || !strings.Contains(s, "will run: "+want) {
 			t.Fatalf("%s: code %d, ran %v, rechecked %d:\n%s", id, code, r.ran, rechecked, s)
 		}
-		if !strings.Contains(s, "the agent's own updater chose the version; run controlrod agents to see what is installed now.") {
+		if !strings.Contains(s, "the updater chose the version; run controlrod agents to see what is installed now.") {
 			t.Errorf("%s: version line missing:\n%s", id, s)
 		}
 		if !strings.Contains(s, "pinned") {
 			t.Errorf("%s: pinned-runtime line missing:\n%s", id, s)
 		}
-		doctor := strings.Contains(s, "Then run controlrod doctor: a newer Codex can turn on features Control Rod has not qualified, and Codex is not offered for work until it has.")
-		if doctor != (id == "codex") {
-			t.Errorf("%s: doctor line = %v:\n%s", id, doctor, s)
+		// Newer agents are trusted (switches, not refusal): no doctor step and no "not offered" line.
+		if strings.Contains(s, "doctor") || strings.Contains(s, "not offered") || !strings.Contains(s, "checks it again before its next run") {
+			t.Errorf("%s: after-update line:\n%s", id, s)
 		}
 	}
 }
@@ -200,13 +200,13 @@ func TestUpdateRunsTheAgentsOwnUpdaterAfterYes(t *testing.T) {
 func TestUpdateAsksBeforeTheAgentsOwnUpdater(t *testing.T) {
 	var out bytes.Buffer
 	r := &recorder{}
-	update(&out, strings.NewReader("n\n"), []agentupdate.Status{selfUpdating("codex")}, nil, false, false, true, r.run, nil)
+	update(&out, strings.NewReader("n\n"), []agentupdate.Status{selfUpdating("codex")}, nil, false, false, true, r.run, nil, nil)
 	if len(r.ran) != 0 {
 		t.Fatalf("ran %v without a yes", r.ran)
 	}
 	// Update all shows the command before the one yes.
 	out.Reset()
-	update(&out, strings.NewReader("n\n"), []agentupdate.Status{selfUpdating("codex")}, nil, true, false, true, r.run, nil)
+	update(&out, strings.NewReader("n\n"), []agentupdate.Status{selfUpdating("codex")}, nil, true, false, true, r.run, nil, nil)
 	if !strings.Contains(out.String(), "Codex CLI: /Users/u/.local/bin/codex update") || len(r.ran) != 0 {
 		t.Fatalf("ran %v:\n%s", r.ran, out.String())
 	}
@@ -224,12 +224,25 @@ func TestStatusesShowTheAgentsOwnUpdater(t *testing.T) {
 func TestYesWithoutTerminalRunsASelfUpdate(t *testing.T) {
 	var out bytes.Buffer
 	r := &recorder{}
-	if code := update(&out, strings.NewReader(""), []agentupdate.Status{selfUpdating("claude")}, nil, true, true, false, r.run, nil); code != 0 || len(r.ran) != 1 || r.ran[0] != "/Users/u/.local/bin/claude update" {
+	if code := update(&out, strings.NewReader(""), []agentupdate.Status{selfUpdating("claude")}, nil, true, true, false, r.run, nil, nil); code != 0 || len(r.ran) != 1 || r.ran[0] != "/Users/u/.local/bin/claude update" {
 		t.Fatalf("code %d, ran %v:\n%s", code, r.ran, out.String())
 	}
 	out.Reset()
-	update(&out, strings.NewReader(""), outdated()[:1], nil, true, true, false, r.run, nil)
+	update(&out, strings.NewReader(""), outdated()[:1], nil, true, true, false, r.run, nil, nil)
 	if strings.Contains(out.String(), "own updater chose") {
 		t.Fatalf("npm update printed the self-update line:\n%s", out.String())
+	}
+}
+
+// An update that breaks the agent is never reported as done.
+func TestUpdateSaysWhenTheAgentNoLongerStarts(t *testing.T) {
+	r := &recorder{}
+	var out strings.Builder
+	settle := func(agentupdate.Status) string {
+		return "Codex CLI 0.180.0 did not start on this computer, so Control Rod put 0.179.0 back."
+	}
+	code := update(&out, strings.NewReader(""), []agentupdate.Status{selfUpdating("codex")}, nil, true, true, false, r.run, nil, settle)
+	if code != 1 || !strings.Contains(out.String(), "not updated: Codex CLI 0.180.0 did not start") || strings.Contains(out.String(), "  done") {
+		t.Fatalf("code %d\n%s", code, out.String())
 	}
 }

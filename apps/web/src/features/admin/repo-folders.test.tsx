@@ -35,14 +35,13 @@ describe("Repo folders", () => {
     expect(screen.getAllByText("Not found right now (is the drive connected?)")).toHaveLength(1);
   });
 
-  it("saving is a press: no passkey, no signature sent", async () => {
+  it("Add saves at once, as a press: no passkey, no signature sent", async () => {
     setup([{ typed: "~/projects", real: "/Users/b/projects", available: true }]);
     const sent = command("settings.repo-folders");
     await renderPage(<RepoFolders />);
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Add a folder"), "~/dev/repos");
     await user.click(screen.getByRole("button", { name: "Add" }));
-    await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(sent.command).toBeTruthy());
     expect(sent.options).toBeUndefined();
     expect(sent.command).not.toHaveProperty("assertion");
@@ -58,7 +57,6 @@ describe("Repo folders", () => {
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Add a folder"), "~/dev/repos");
     await user.click(screen.getByRole("button", { name: "Add" }));
-    await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(sent.command).toBeTruthy());
     expect((sent.command as { payload: unknown }).payload).toEqual({ folders: ["~/dev/repos"] });
   });
@@ -73,7 +71,6 @@ describe("Repo folders", () => {
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Add a folder"), "/nope");
     await user.click(screen.getByRole("button", { name: "Add" }));
-    await user.click(screen.getByRole("button", { name: "Save" }));
     expect((await screen.findByRole("alert")).textContent).toMatch(/connect the drive first|Choose a folder/);
   });
 

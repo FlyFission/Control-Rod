@@ -8,13 +8,16 @@
 // Starts the control plane (with an embedded Postgres unless CONTROLROD_DATABASE_URL is set),
 // the run daemon, and serves the web app at http://localhost:7300.
 import { spawn, spawnSync } from "node:child_process";
-import { accessSync, closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
-import { homedir, platform } from "node:os";
+import { accessSync, closeSync, constants as fsConstants, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir, platform, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureApiDist, newer } from "./lib/api-dist.mjs";
-import { checkMachine, machine } from "./lib/doctor.mjs";
+import { checkMachine, checkoutNodeFloor, checkoutPnpm, machine } from "./lib/doctor.mjs";
 import { commandPath, link, ownerOf, refresh, unlink } from "./lib/link.mjs";
+import { stopLeftoverDatabase } from "./lib/leftover-db.mjs";
+import { chooseNode, findMise } from "./lib/toolchain.mjs";
+import { daemonRestarts } from "./lib/daemon-restarts.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -136,10 +139,17 @@ const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const { alive, claimRecord, clearRecord, findRunning, freeOrphanedSegments, healthy, orphanedSegments, readRecord, segmentUse, stopLauncher } =
   await import("./lib/instance.mjs");
 const { cleanEnv, gitRunner, update, UpdateError } = await import("./lib/update.mjs");
+const { stackStartEnv } = await import("./lib/stack-env.mjs");
+// An external database was named. On macOS its address reaches the control plane in the secrets file
+// (lib/stack-env.mjs), so a launcher started in the background knows of it only by this marker.
+const externalDatabase = () => Boolean(process.env.CONTROLROD_DATABASE_URL) || process.env.CONTROLROD_EXTERNAL_DATABASE === "1";
 // Resolved once against the folder the command was run in, and handed to every child as an
 // absolute path, so a relative CONTROLROD_HOME means the same folder everywhere.
 const home = resolve(process.env.INIT_CWD ?? process.cwd(), process.env.CONTROLROD_HOME ?? join(homedir(), ".controlrod"));
 process.env.CONTROLROD_HOME = home;
+// A saved team address (`controlrod team`) is the app's address for every launch, the desktop app's too.
+const { applyTeamAddress, clearTeamAddress, parseTeamAddress, readTeamAddress, saveTeamAddress } = await import("./lib/team-address.mjs");
+applyTeamAddress(home);
 const bin = join(home, "bin");
 const port = Number(process.env.CONTROLROD_PORT ?? 7300);
 const logFile = join(home, "logs", "controlrod.log");
@@ -148,10 +158,11 @@ const me = cli ? "controlrod" : "pnpm cr";
 const appUrl = () => process.env.CONTROLROD_ORIGIN ?? `http://localhost:${port}`;
 
 // Finds a program on PATH without running `which` or `where`, which some minimal systems lack.
-const which = (cmd) => {
+const which = (cmd) => whichIn(cmd, process.env.PATH);
+function whichIn(cmd, PATH) {
   const win = platform() === "win32";
   const exts = win ? ["", ...(process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";").filter(Boolean)] : [""];
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+  for (const dir of (PATH ?? "").split(delimiter)) {
     if (!dir) continue;
     for (const ext of exts) {
       const p = join(dir, cmd + ext);
@@ -165,7 +176,7 @@ const which = (cmd) => {
     }
   }
   return null;
-};
+}
 const version = (cmd, args = ["--version"]) => {
   const r = spawnSync(cmd, args, { encoding: "utf8" });
   return r.status === 0 ? (r.stdout || r.stderr).trim().split("\n")[0] : null;
@@ -198,7 +209,7 @@ function embeddedDatabaseProblem() {
 
 /** Prints the database row for `doctor`; false when the bundled database cannot run and no other is set. */
 function databaseOk() {
-  if (process.env.CONTROLROD_DATABASE_URL) {
+  if (externalDatabase()) {
     console.log("ok    database: using CONTROLROD_DATABASE_URL");
     return true;
   }
@@ -228,11 +239,12 @@ function databaseOk() {
  * that bear on agent runs, which a background start always prints.
  */
 function doctor({ agents = false, fix = false } = {}) {
-  const m = checkMachine(machine(), { me });
+  // The desktop app and the .deb run on the Node inside Electron, so only a checkout has a floor to meet.
+  const m = checkMachine(machine(process.env, checkoutPnpm(root, cleanEnv()), process.env.CONTROLROD_PACKAGED === "1" ? process.versions.node : checkoutNodeFloor(root)), { me, packaged: process.env.CONTROLROD_PACKAGED === "1" });
   for (const l of m.lines) console.log(l);
   let ok = m.ok;
   if (!databaseOk()) ok = false;
-  if (platform() === "darwin" && !process.env.CONTROLROD_DATABASE_URL) {
+  if (platform() === "darwin" && !externalDatabase()) {
     const dead = orphanedSegments();
     if (!dead.length) console.log("ok    database memory: no shared memory left behind by stopped databases");
     else if (fix) {
@@ -247,15 +259,16 @@ function doctor({ agents = false, fix = false } = {}) {
   }
   for (const l of m.agentLines) console.log(l);
   for (const n of m.notes) console.log(`\n${n}`);
-  if (agents && which("go")) {
+  if (agents && (existsSync(daemonBinary()) || which("go"))) {
     // The first run compiles the daemon, which can take minutes with nothing else on screen.
-    console.log(`\nChecking each agent the way the run daemon will${existsSync(join(bin, "controlrod")) ? "" : " (this compiles the daemon first, which can take a few minutes)"}...`);
+    console.log(`\nChecking each agent the way the run daemon will${existsSync(daemonBinary()) ? "" : " (this compiles the daemon first, which can take a few minutes)"}...`);
     agentChecks();
+    projectReadiness();
   }
   if (!which("codex")) {
     console.log(
       "\nWithout Codex, a pre-check waits for an independent runtime, unless a signed policy picks the author's own agent to check." +
-        "\nTo go ahead with Claude alone, open each held pre-check, write why, and sign the override with your passkey." +
+        "\nTo go ahead with Claude alone, open each held pre-check, write why, and sign the override (with your passkey when passkeys are on, otherwise with your signed-in session)." +
         "\nA different Claude model does not count as independent. The signed override is recorded, and the pre-check" +
         "\nrecord shows a shared runtime with your override.",
     );
@@ -294,8 +307,13 @@ async function projectRepoWarnings() {
  * qualified. So doctor says what the daemon will refuse before anything starts. Uses the built
  * daemon when there is one; otherwise compiles it once with `go run`.
  */
+/** The run daemon's binary: the desktop app's own (CONTROLROD_DAEMON_BIN), or this checkout's build. */
+function daemonBinary() {
+  return process.env.CONTROLROD_DAEMON_BIN || join(bin, "controlrod");
+}
+
 function agentChecks() {
-  const built = join(bin, "controlrod");
+  const built = daemonBinary();
   const r = existsSync(built)
     ? spawnSync(built, ["runtimes"], { encoding: "utf8", timeout: 120000 })
     : spawnSync("go", ["run", "./cmd/controlrod", "runtimes"], { cwd: join(root, "daemon"), encoding: "utf8", timeout: 300000 });
@@ -306,6 +324,35 @@ function agentChecks() {
   }
   console.log("\nAgents, as the daemon will find them:");
   console.log(out);
+}
+
+/**
+ * The host checks a card in the repository doctor was started from meets on this computer
+ * (`controlrod readiness`: checkout rule, setup programs, test command and sandbox, the kept base
+ * test result), so doctor says whether a card there is expected to finish before one is paid for.
+ * Prints nothing outside a Git repository. Change record baseline-first-gate.
+ */
+function projectReadiness() {
+  const dir = process.env.INIT_CWD || process.cwd();
+  const built = daemonBinary();
+  const r = existsSync(built)
+    ? spawnSync(built, ["readiness", "--dir", dir], { encoding: "utf8", timeout: 120000 })
+    : spawnSync("go", ["run", "./cmd/controlrod", "readiness", "--dir", dir], { cwd: join(root, "daemon"), encoding: "utf8", timeout: 300000 });
+  const out = (r.stdout ?? "").trim();
+  if (r.status !== 0 || !out) return;
+  console.log(`\nCards in ${dir}, as the daemon will run them:`);
+  console.log(out);
+}
+
+/**
+ * Builds the run daemon. On macOS it is then signed (ad hoc, as the Go linker already signs it) with
+ * the restrict flag, which makes macOS hide its start-up environment from every other program.
+ */
+function buildDaemon(out) {
+  run("go", ["build", "-o", out, "./cmd/controlrod"], { cwd: join(root, "daemon") });
+  if (platform() !== "darwin") return;
+  const r = spawnSync("codesign", ["--sign", "-", "--force", "--options", "restrict", out], { encoding: "utf8" });
+  if (r.status !== 0) console.error(`warn  the run daemon could not be signed to hide its environment: ${(r.stderr || r.error?.message || "").trim()}`);
 }
 
 function setup() {
@@ -321,7 +368,7 @@ function setup() {
   if (force || newer(join(root, "services", "api", "src"), join(root, "services", "api", "dist", "server.js"))) {
     run("pnpm", ["--filter", "@control-rod/api", "build"]);
   }
-  run("go", ["build", "-o", join(bin, "controlrod"), "./cmd/controlrod"], { cwd: join(root, "daemon") });
+  buildDaemon(join(bin, "controlrod"));
   // A `controlrod` command that points here is rewritten if this version writes it differently.
   try {
     refresh(root);
@@ -355,7 +402,7 @@ async function alreadyRunning({ open = false } = {}) {
  * says what it freed. The owner chose this over a separate `doctor --fix` step (2026-11-24).
  */
 function freeDeadDatabaseMemory() {
-  if (platform() !== "darwin" || process.env.CONTROLROD_DATABASE_URL) return;
+  if (platform() !== "darwin" || externalDatabase()) return;
   const use = segmentUse();
   if (!use || use.used < use.limit - 2) return;
   const dead = orphanedSegments();
@@ -368,6 +415,22 @@ function freeDeadDatabaseMemory() {
         "so the database may not start. Restarting the Mac frees them.",
     );
   }
+}
+
+/**
+ * Stops the bundled database when a control plane that was killed outright left it running (see
+ * lib/leftover-db.mjs). Called only when no Control Rod is running on this data folder. Says what it
+ * did, and returns whether it stopped one.
+ */
+async function stopLeftoverDatabaseHere(when) {
+  if (externalDatabase()) return false;
+  const pid = await stopLeftoverDatabase(join(home, "pg"));
+  if (!pid) return false;
+  const what = `the database (process ${pid})`;
+  if (when === "crash") console.error(`Stopped ${what} too, so the next \`${me} start\` works. Your records are kept.`);
+  else if (when === "stop") console.log(`Control Rod is not running, but ${what} was left running when it last stopped abruptly. Stopped it; your records are kept.`);
+  else console.log(`Stopped ${what} left running when Control Rod last stopped abruptly. Your records are kept.`);
+  return true;
 }
 
 /** Opens the app in the browser when someone is at this terminal to see it. */
@@ -407,8 +470,9 @@ async function start() {
   setup();
   // On a first run the database package was not installed yet when `doctor` looked; look again now.
   if (!databaseOk()) process.exit(1);
+  await stopLeftoverDatabaseHere("start");
   freeDeadDatabaseMemory();
-  const env = { ...process.env, CONTROLROD_HOME: home };
+  const env = { ...stackStartEnv(home), CONTROLROD_HOME: home };
   // In GitHub Codespaces the browser reaches the app at a forwarded https address, not localhost, and a
   // passkey is bound to the address it was made on. Use that address unless the caller chose one.
   const csName = process.env.CODESPACE_NAME;
@@ -418,7 +482,7 @@ async function start() {
     env.CONTROLROD_ORIGIN = `https://${host}`;
     env.CONTROLROD_RP_ID ??= host;
   }
-  const daemonBin = process.env.CONTROLROD_DAEMON_BIN || join(bin, "controlrod");
+  const daemonBin = daemonBinary();
   if (packaged && !existsSync(daemonBin)) {
     console.error(`The run daemon is missing from the desktop app (${daemonBin}). Reinstall Control Rod.`);
     process.exit(1);
@@ -459,7 +523,12 @@ async function start() {
       stopping = true;
       stopAt = performance.now();
       console.error(`\nThe control plane exited unexpectedly (code=${code ?? signal}). Stopping the run daemon first.`);
-      afterDaemon(() => process.exit(apiExitCode || 1));
+      // Killed outright, the control plane leaves its database running; stop that too, or the next
+      // start fails on the database's lock.
+      afterDaemon(async () => {
+        await stopLeftoverDatabaseHere("crash");
+        process.exit(apiExitCode || 1);
+      });
     }
   });
   // A second Ctrl+C (SIGINT) skips the drain. SIGTERM and SIGHUP, which `controlrod stop` and a
@@ -517,20 +586,36 @@ async function start() {
   // (ELECTRON_RUN_AS_NODE=1). The daemon and the agent CLIs it starts must not inherit that: an
   // Electron-based agent CLI would start as plain Node instead of itself.
   delete daemonEnv.ELECTRON_RUN_AS_NODE;
-  daemon = spawn(daemonBin, ["daemon", "--parallel", process.env.CONTROLROD_PARALLEL ?? "3"], {
-    env: daemonEnv,
-    stdio: "inherit",
-  });
-  daemon.on("error", (err) => {
-    daemonExited = true;
-    console.error(`\nThe run daemon could not start (${err.message}); runs will wait until it is restarted.`);
-  });
-  daemon.on("exit", (code, signal) => {
-    daemonExited = true;
-    if (!stopping) {
-      console.error(`\nThe run daemon exited (code=${code ?? signal}); runs will wait until it is restarted.`);
-    }
-  });
+  // A daemon that dies on its own (a crash, kill -9, the OOM killer) is started again, so queued
+  // runs do not wait for a person to notice; on start it reports what its earlier self left (its
+  // spawn receipts). One that keeps dying is left stopped after DAEMON_RESTARTS tries in a row.
+  const restarts = daemonRestarts();
+  const startDaemon = () => {
+    daemonExited = false;
+    daemon = spawn(daemonBin, ["daemon", "--parallel", process.env.CONTROLROD_PARALLEL ?? "3"], {
+      env: daemonEnv,
+      stdio: "inherit",
+    });
+    const startedAt = performance.now();
+    daemon.on("error", (err) => {
+      daemonExited = true;
+      console.error(`\nThe run daemon could not start (${err.message}); runs will wait until it is restarted.`);
+    });
+    daemon.on("exit", (code, signal) => {
+      daemonExited = true;
+      if (stopping || apiExited) return;
+      const wait = restarts.next(performance.now() - startedAt);
+      if (wait === null) {
+        console.error(`\nThe run daemon exited (code=${code ?? signal}) and keeps exiting, so it was not started again; runs wait until \`${me} restart\`.`);
+        return;
+      }
+      console.error(`\nThe run daemon exited (code=${code ?? signal}); starting it again in ${Math.round(wait / 1000)} s.`);
+      setTimeout(() => {
+        if (!stopping && !apiExited) startDaemon();
+      }, wait).unref();
+    });
+  };
+  startDaemon();
   const how = process.env.CONTROLROD_LAUNCH_MODE === "background" ? `\`${me} stop\` stops everything` : "Ctrl+C stops everything";
   console.log(`\nControl Rod: open ${env.CONTROLROD_ORIGIN ?? `http://localhost:${port}`} (${how})\n`);
   if (!cli && ownerOf(commandPath()) === "none") {
@@ -545,7 +630,7 @@ async function start() {
 function verify(files) {
   const built = ensureApiDist(root, "verify-bundle.js");
   if (built !== 0) process.exit(built);
-  const r = spawnSync("node", [join(root, "services", "api", "dist", "verify-bundle.js"), ...files], { stdio: "inherit" });
+  const r = spawnSync("node", [join(root, "services", "api", "dist", "verify-bundle.js"), ...files], { stdio: "inherit", env: { ...process.env, CONTROLROD_CLI_NAME: me } });
   process.exit(r.status ?? 1);
 }
 
@@ -557,7 +642,7 @@ function verify(files) {
 function receipt(args) {
   const built = ensureApiDist(root, "pr-receipt.js");
   if (built !== 0) process.exit(built);
-  const r = spawnSync("node", [join(root, "services", "api", "dist", "pr-receipt.js"), ...args], { stdio: "inherit" });
+  const r = spawnSync("node", [join(root, "services", "api", "dist", "pr-receipt.js"), ...args], { stdio: "inherit", env: { ...process.env, CONTROLROD_CLI_NAME: me } });
   process.exit(r.status ?? 1);
 }
 
@@ -625,21 +710,25 @@ async function startBackground({ open = false } = {}) {
   if (await alreadyRunning({ open })) return 0;
   // The checks print in full only when something the app needs is missing; the full list is in
   // `doctor`. The rows that bear on agent runs always print, so a missing sandbox is seen now and not
-  // when the first run is refused.
-  const said = [];
-  const print = console.log;
-  console.log = (...a) => said.push(a.join(" "));
-  let checked;
-  try {
-    checked = doctor();
-  } finally {
-    console.log = print;
+  // when the first run is refused. The installed app carries its own Node, server and run daemon and
+  // builds nothing, so it skips the source checks (Node, pnpm, Go, Python), as `start` in the
+  // foreground does: on a clean machine with only the installer, `controlrod` refused to start.
+  if (process.env.CONTROLROD_PACKAGED !== "1") {
+    const said = [];
+    const print = console.log;
+    console.log = (...a) => said.push(a.join(" "));
+    let checked;
+    try {
+      checked = doctor();
+    } finally {
+      console.log = print;
+    }
+    if (!checked.ok) {
+      console.log(said.join("\n"));
+      return 1;
+    }
+    console.log(checked.agentLines.join("\n"));
   }
-  if (!checked.ok) {
-    console.log(said.join("\n"));
-    return 1;
-  }
-  console.log(checked.agentLines.join("\n"));
   setup();
   if (!databaseOk()) return 1;
   freeDeadDatabaseMemory();
@@ -648,7 +737,8 @@ async function startBackground({ open = false } = {}) {
     cwd: root,
     detached: true,
     stdio: ["ignore", fd, fd],
-    env: { ...process.env, CONTROLROD_LAUNCH_MODE: "background" },
+    // The home as resolved here: on macOS INIT_CWD is left out, so a relative CONTROLROD_HOME would resolve elsewhere.
+    env: { ...stackStartEnv(home), CONTROLROD_HOME: home, CONTROLROD_LAUNCH_MODE: "background" },
   });
   closeSync(fd);
   child.unref();
@@ -703,7 +793,8 @@ async function startBackground({ open = false } = {}) {
 async function stopCommand({ now = false, quiet = false } = {}) {
   const running = await findRunning(home, port, root);
   if (!running) {
-    if (!quiet) console.log("Control Rod is not running.");
+    const stopped = await stopLeftoverDatabaseHere("stop");
+    if (!quiet && !stopped) console.log("Control Rod is not running.");
     return { code: 0, wasRunning: false };
   }
   if (running.foreign) {
@@ -720,9 +811,9 @@ async function stopCommand({ now = false, quiet = false } = {}) {
 }
 
 /** Runs the launcher in this terminal as a child, so this process can return its exit code. */
-function startHere() {
+function startHere(tool = { node: process.execPath, env: cleanEnv() }) {
   return new Promise((done) => {
-    const child = spawn(process.execPath, [join(root, "scripts", "cr.mjs"), "start", "--foreground"], { cwd: root, stdio: "inherit", env: cleanEnv() });
+    const child = spawn(tool.node, [join(root, "scripts", "cr.mjs"), "start", "--foreground"], { cwd: root, stdio: "inherit", env: tool.env });
     // Ctrl+C reaches the child directly (same terminal); a stop signal sent here is passed on.
     const pass = (sig) => () => child.kill(sig);
     process.on("SIGINT", () => undefined);
@@ -781,6 +872,37 @@ async function openCommand() {
   return link ? openSecretUrl(link.url, "Signed you in and opened Control Rod in your browser.") : openUrl(readRecord(home)?.url ?? appUrl());
 }
 
+/**
+ * Bare `controlrod` in a terminal, as with other agent tools: Control Rod is started in the background
+ * if it is not running, then the session opens in this terminal (the control room, `controlrod tui`):
+ * your cards, a line for a new task, your shell one key away. Help is `controlrod help`.
+ */
+async function sessionCommand() {
+  // A shell or agent opened from the control room carries CONTROLROD_SESSION: going back is one
+  // exit away, so a second control room is not stacked inside the first.
+  if (process.env.CONTROLROD_SESSION) {
+    console.log("You're already inside Control Rod. Type exit (or quit your agent) to go back to the control room.");
+    return 0;
+  }
+  const running = await findRunning(home, port, root);
+  if (running?.foreign) {
+    console.error(`Port ${port} is in use by something else${running.command ? `: ${running.command}` : ""}.`);
+    return 1;
+  }
+  if (!running) {
+    const code = await startBackground({ open: false });
+    if (code !== 0) return code;
+  }
+  // Not set up yet (the setup code waits for the first sign-in): the app opens for that first,
+  // signed in from this terminal, and the session says so until it is done.
+  if (existsSync(join(home, "setup-code"))) await openCommand();
+  const url = readRecord(home)?.url ?? appUrl();
+  process.env.CONTROLROD_APP_URL ??= url;
+  // The session talks to the API on this machine; the recorded address is the browser's, which
+  // in a Codespace is a forwarded address behind GitHub's own sign-in.
+  return daemonCommand(["tui", "--api", `http://127.0.0.1:${port}`]);
+}
+
 /** Asks the running app for a one-time link; null when there is none to be had. */
 async function terminalLink(path) {
   try {
@@ -837,6 +959,15 @@ const runAsync = (cmd, args, opts) =>
     child.on("error", () => done(false));
     child.on("exit", (code) => done(code === 0));
   });
+// The same, for a step whose output is read: resolves like spawnSync ({ status, stdout }).
+const spawnAsync = (cmd, args, opts = {}) =>
+  new Promise((done) => {
+    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "inherit"], ...opts });
+    let stdout = "";
+    child.stdout?.on("data", (d) => (stdout += d));
+    child.on("error", () => done({ status: 1, stdout }));
+    child.on("close", (code) => done({ status: code ?? 1, stdout }));
+  });
 
 async function cardsCommand(run) {
   const m = await import("./lib/cards.mjs");
@@ -866,17 +997,104 @@ async function foldersCommand(run) {
   }
 }
 
+/**
+ * Asks once, in a terminal, to add the folder that holds the repository the person is standing in.
+ * Anywhere else (a script, an agent) it adds nothing, and the caller prints the command instead.
+ */
+async function offerFolder(folder) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  let answer;
+  try {
+    answer = await rl.question(`Control Rod does not use the folder ${folder} yet. Add it, so agents can work on the repositories in it? [y/N] `);
+  } catch {
+    return false; // Ctrl+C or Ctrl+D: nothing is added
+  } finally {
+    rl.close();
+  }
+  if (!/^y(es)?$/i.test(answer.trim())) return false;
+  const m = await import("./lib/folders.mjs");
+  try {
+    m.addFolder(home, folder);
+    return true;
+  } catch (e) {
+    if (!(e instanceof m.FolderError)) throw e;
+    console.error(e.message);
+    return false;
+  }
+}
+
 async function promptCommand(text) {
   const m = await import("./lib/cards.mjs");
   return cardsCommand(async (call) => {
     const top = m.gitTop(process.cwd());
     if (!top) throw new m.CardError("This folder isn't in a git repository.");
-    console.log(await m.sendPrompt(call, top, text, { me }));
+    console.log(await m.sendPrompt(call, top, text, { me, offerFolder }));
   });
 }
 
+/** The one-line installer (scripts/install.sh, served by the website). */
+const INSTALL_URL = process.env.CONTROLROD_INSTALL_URL || "https://flyfission.github.io/Control-Rod/install.sh";
+
+/**
+ * An installed app (the .deb, or the Mac app with the installer's command) is not a git clone: it
+ * updates by running the installer again, which fetches the newest release for this machine.
+ */
+async function packagedUpdate(flags) {
+  const env = { ...process.env };
+  for (const k of ["ELECTRON_RUN_AS_NODE", "CONTROLROD_PACKAGED", "CONTROLROD_DAEMON_BIN", "CONTROLROD_CLI"]) delete env[k];
+  const get = which("curl") ? ["curl", ["-fsSL", INSTALL_URL]] : which("wget") ? ["wget", ["-qO-", INSTALL_URL]] : null;
+  if (!get) {
+    console.error("Updating needs curl. On Ubuntu: sudo apt install curl");
+    return 1;
+  }
+  const got = spawnSync(get[0], get[1], { encoding: "utf8", env });
+  if (got.status !== 0 || !got.stdout.startsWith("#!/bin/sh")) {
+    console.error(`Could not download the installer from ${INSTALL_URL}. Check your connection and try again.`);
+    return 1;
+  }
+  // Run from a file, so the installer's password prompt and output use this terminal.
+  const dir = mkdtempSync(join(tmpdir(), "controlrod-update-"));
+  const script = join(dir, "install.sh");
+  writeFileSync(script, got.stdout);
+  const install = (extra = {}) => spawnSync("sh", [script], { stdio: "inherit", env: { ...env, ...extra } }).status ?? 1;
+  try {
+    if (flags.check) return install({ CONTROLROD_CHECK: "1" });
+    // The running copy holds the old files open; stop it, install, then start the new one.
+    // Find the release for this machine before anything stops, and leave a current install running.
+    const look = spawnSync("sh", [script], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], env: { ...env, CONTROLROD_CHECK: "1" } });
+    const seen = /Installed: (.*)\. Newest: (.*)\./.exec(look.stdout ?? "");
+    if (look.status !== 0 || !seen) {
+      console.error("Could not find the newest release. Nothing was changed.");
+      return 1;
+    }
+    if (seen[1] === seen[2]) {
+      console.log(`Control Rod ${seen[2]} is installed and up to date.`);
+      return 0;
+    }
+    const stopped = await stopCommand({ quiet: true });
+    if (stopped.code !== 0) return stopped.code;
+    const code = install();
+    if (stopped.wasRunning && flags.restart !== false) {
+      // After a failed install the old version is still in place: start it again rather than leave it stopped.
+      if (code !== 0) console.error("\nThe update did not install. Starting the version you had again.");
+      const started = spawnSync("controlrod", ["start", "--background", "--no-open"], { stdio: "inherit", env }).status ?? 1;
+      if (code === 0 && started !== 0) {
+        console.error(`\nThe new version is installed but did not start. See \`${me} logs\` and \`${me} doctor\`.`);
+        return started;
+      }
+    }
+    return code;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function updateCommand(flags) {
-  const pnpmCmd = which("pnpm");
+  if (process.env.CONTROLROD_PACKAGED === "1") return packagedUpdate(flags);
+  // The Node and PATH the new version installs, builds and starts with (scripts/lib/toolchain.mjs).
+  let tool = { node: process.execPath, env: cleanEnv() };
   try {
     return await update(
       root,
@@ -894,25 +1112,41 @@ async function updateCommand(flags) {
           if (s.code !== 0) throw new UpdateError("Could not stop what is using Control Rod's port; nothing was changed.");
           return { wasRunning: s.wasRunning, mode: s.mode };
         },
-        install: () => {
-          if (!pnpmCmd) {
-            console.error(`pnpm was not found. Install it (https://pnpm.io/installation) and run \`${me} update\` again.`);
-            return false;
+        prepare: async (read) => {
+          const chosen = await chooseNode({
+            read,
+            have: process.versions.node,
+            node: process.execPath,
+            env: cleanEnv(),
+            mise: findMise(),
+            run: spawnAsync,
+            log: (m) => console.log(m),
+            me,
+          });
+          if (!chosen.ok) return chosen;
+          tool = chosen;
+          // Everything the install and build need, found before anything stops.
+          for (const [cmd, how] of [["pnpm", "https://pnpm.io/installation"], ["go", "https://go.dev/dl/"], ["python3", "https://www.python.org/downloads/"]]) {
+            if (!whichIn(cmd, tool.env.PATH)) return { ok: false, message: `${cmd} was not found. Install it (${how}) and run \`${me} update\` again.` };
           }
-          return runAsync("pnpm", ["install", "--frozen-lockfile"], { cwd: root, env: cleanEnv() });
+          return { ok: true };
+        },
+        install: () => {
+          const pnpm = checkoutPnpm(root, tool.env);
+          return runAsync(pnpm.cmd, ["install", "--frozen-lockfile"], pnpm.opts);
         },
         // The updated checkout's own setup builds it, so a new version's build steps are the ones used.
         build: () =>
-          runAsync(process.execPath, [join(root, "scripts", "cr.mjs"), "setup"], {
+          runAsync(tool.node, [join(root, "scripts", "cr.mjs"), "setup"], {
             cwd: root,
-            env: { ...cleanEnv(), CONTROLROD_FORCE_BUILD: "1" },
+            env: { ...tool.env, CONTROLROD_FORCE_BUILD: "1" },
           }),
         restart: async ({ mode }) => {
           if (mode === "background") {
-            return spawnSync(process.execPath, [join(root, "scripts", "cr.mjs"), "start", "--background", "--no-open"], { cwd: root, stdio: "inherit", env: cleanEnv() }).status ?? 1;
+            return spawnSync(tool.node, [join(root, "scripts", "cr.mjs"), "start", "--background", "--no-open"], { cwd: root, stdio: "inherit", env: tool.env }).status ?? 1;
           }
           console.log("\nControl Rod was running, so it starts again here (Ctrl+C stops it).\n");
-          return startHere();
+          return startHere(tool);
         },
       },
     );
@@ -948,12 +1182,19 @@ function linkCommand() {
 
 /** Hands a command Control Rod's launcher does not own to the run daemon's CLI. */
 function daemonCommand(args) {
-  const built = join(bin, "controlrod");
+  // The desktop app and the .deb's `controlrod` command carry their own built daemon.
+  const built = daemonBinary();
+  if (process.env.CONTROLROD_PACKAGED === "1" && !existsSync(built)) {
+    console.error(`The run daemon is missing from the desktop app (${built}). Reinstall Control Rod.`);
+    return 1;
+  }
   if (!existsSync(built)) {
     mkdirSync(bin, { recursive: true });
-    run("go", ["build", "-o", built, "./cmd/controlrod"], { cwd: join(root, "daemon") });
+    buildDaemon(built);
   }
-  const r = spawnSync(built, args, { stdio: "inherit", env: { ...process.env, CONTROLROD_HOME: home } });
+  // The governance commands read Control Rod's own ontology from any folder.
+  const ontology = join(root, "governance", "ontology.json");
+  const r = spawnSync(built, args, { stdio: "inherit", env: { CONTROLROD_ONTOLOGY: ontology, ...process.env, CONTROLROD_HOME: home } });
   return r.status ?? 1;
 }
 
@@ -971,6 +1212,32 @@ function bench(rest) {
   return r.status ?? 1;
 }
 
+/** `controlrod team`: show, save or clear the team address. A running Control Rod picks it up on its next start. */
+async function teamCommand(address, { off } = {}) {
+  const found = await findRunning(home, port, root);
+  const running = Boolean(found && !found.foreign);
+  const restart = running ? ` Restart Control Rod for it to take effect: ${me} restart.` : "";
+  if (off) {
+    clearTeamAddress(home);
+    console.log(`Control Rod serves this machine only again, at http://localhost:${port}.${restart}`);
+    return 0;
+  }
+  if (address === undefined) {
+    const saved = readTeamAddress(home);
+    console.log(saved ? `Your team reaches Control Rod at ${saved}. Passkeys are on for everyone.` : `No team address is set. Control Rod serves this machine only, at http://localhost:${port}.`);
+    return 0;
+  }
+  const parsed = parseTeamAddress(address);
+  if (parsed.error) {
+    console.error(parsed.error);
+    return 1;
+  }
+  saveTeamAddress(home, parsed.origin);
+  console.log(`Saved. Everyone, you included, now uses ${parsed.origin}, and passkeys are on for everyone.`);
+  console.log(`Add a passkey for this address with ${me} passkey add.${restart}`);
+  return 0;
+}
+
 /**
  * Commander (MIT) parses the commands and writes the help. A fresh clone that skipped
  * `pnpm install` has no node_modules yet: install once, then load it.
@@ -979,7 +1246,7 @@ const { Command } = await import("commander");
 const exit = (code) => process.exit(typeof code === "number" ? code : 0);
 const program = new Command()
   .name(me)
-  .description("Control Rod: your coding agents at one table, checked by a different one, on your own machine.\nInside a git repository, `controlrod \"fix the login typo\"` adds that task as a card. A task needs more than one word, so a mistyped command never adds a card.")
+  .description("Control Rod: your coding agents at one table, checked by a different one, on your own machine.\nIn a terminal, `controlrod` on its own starts Control Rod if needed and opens your session there: your cards, a line for a new task, and your shell one key away.\nInside a git repository, `controlrod \"fix the login typo\"` adds that task as a card. A task needs more than one word, so a mistyped command never adds a card.")
   .version(versionLine(), "-v, --version", "show which version this is")
   .helpCommand("help [command]", "show help for a command")
   .showSuggestionAfterError(true)
@@ -1020,8 +1287,49 @@ program.command("restart").description("stop, then start again the same way")
   });
 program.command("status").description("is it running, where, and which version").action(async () => exit(await status()));
 program.command("open").description("open the app in your browser, signed in (starts it in the background if needed)").action(async () => exit(await openCommand()));
+program.command("team").argument("[address]", "the HTTPS address your team reaches this machine by")
+  .option("--off", "go back to this machine only")
+  .description("serve your team at one HTTPS address; every start, the desktop app's too, uses it (docs/team.md)")
+  .action(async (address, o) => exit(await teamCommand(address, o)));
+program.command("answer").description("answer the question a card's agent stopped on")
+  .argument("<card>", "the card's id, as `controlrod cards` shows it")
+  .argument("[option]", "the option's number, from 1")
+  .option("--text <words>", "an answer in your own words (with or without an option)")
+  .action(async (card, option, o) => exit(await cardsCommand(async (call, m) => console.log(await m.answerCard(call, card, { option, text: o.text })))));
+program.command("note").description("tell a card's working agent something: it starts again with your note")
+  .argument("<card>", "the card's id, as `controlrod cards` shows it")
+  .argument("<words...>", "what the agent should know")
+  .action(async (card, words) => exit(await cardsCommand(async (call, m) => console.log(await m.noteCard(call, card, words.join(" "))))));
+program.command("send-back").description("send a card back for another revision, with a note that says what to change")
+  .argument("<card>", "the card's id, as `controlrod cards` shows it")
+  .argument("<words...>", "what to change")
+  .action(async (card, words) => exit(await cardsCommand(async (call) => {
+    const sk = await import("./lib/security-key.mjs");
+    console.log(await sk.sendBack(call, card, words.join(" "), { home, me }));
+  })));
 const passkey = program.command("passkey").description("your passkeys");
-passkey.command("add").description("add a passkey from this Mac, for example when the old one is lost").action(async () => exit(await passkeyAddCommand()));
+passkey.command("add").description("add a passkey from this computer, for example when the old one is lost").action(async () => exit(await passkeyAddCommand()));
+// A FIDO2 security key signs from the terminal wherever a passkey signs (scripts/lib/security-key.mjs).
+const key = program.command("key").description("your security keys, for signing from the terminal (no Touch ID needed)");
+key.command("add").description("add a security key made with ssh-keygen -t ed25519-sk -O verify-required")
+  .argument("[public-key]", "the key's .pub file (found in ~/.ssh when there is one)")
+  .action(async (named) => exit(await cardsCommand(async (call) => {
+    const sk = await import("./lib/security-key.mjs");
+    const added = await sk.addKey(call, { home, named });
+    console.log(`Added your security key (${added.fingerprint}). When a step needs your signature, run \`${me} sign\`.`);
+  })));
+key.command("list").description("list your security keys").action(async () => exit(await cardsCommand(async (call) => {
+  const sk = await import("./lib/security-key.mjs");
+  const keys = await sk.listKeys(call);
+  if (!keys.length) console.log(`No security keys yet. Add one with \`${me} key add\`.`);
+  for (const k of keys) console.log(`${k.fingerprint}  ${k.type}${k.revoked ? "  (revoked)" : ""}`);
+})));
+program.command("sign").description("sign the step the page is waiting on, with your security key")
+  .argument("[number]", "which step, when several are waiting")
+  .action(async (pick) => exit(await cardsCommand(async (call) => {
+    const sk = await import("./lib/security-key.mjs");
+    await sk.signWaiting(call, { home, pick });
+  })));
 program.command("logs").description("show the log of a background start")
   .option("-f, --follow", "keep printing new lines")
   .action((o) => exit(logsCommand(o.follow)));
@@ -1030,12 +1338,11 @@ program.command("update").alias("upgrade").description("update to the latest ver
   .option("--no-restart", "do not start it again afterwards")
   .action(async (o) => exit(await updateCommand(o)));
 const card = program.command("card").description("add a card from this terminal, no browser or passkey needed");
-card.command("add").description("add a card, as the board's quick add does")
+card.command("add").description("add a card, as the board's quick add does; inside a git repository it goes to that repository")
   .argument("<text...>", "what needs doing")
   .option("-p, --project <name>", "the project's name or id (needed when there is more than one)")
   .action(async (words, o) => exit(await cardsCommand(async (call, m) => {
-    const { capture, project } = await m.addCard(call, words.join(" "), { project: o.project });
-    console.log(`Added ${capture.id}${project ? ` to ${project.name}` : ""}. Watch it with \`${me} cards\`.`);
+    console.log(await m.addCardHere(call, words.join(" "), { project: o.project, repoTop: m.gitTop(process.cwd()), me, offerFolder }));
   })));
 program.command("cards").description("list cards and where each one is")
   .option("-p, --project <name>", "only this project (name or id)")
@@ -1043,12 +1350,14 @@ program.command("cards").description("list cards and where each one is")
     const lines = await m.listCards(call, { project: o.project });
     console.log(lines.length ? lines.join("\n") : "No cards yet.");
   })));
+const listFolders = async () => exit(await foldersCommand(async (m) => {
+  const list = m.listFolders(home);
+  if (!list.length) return console.log(`No Repo folders saved yet, so Control Rod uses ${process.env.CONTROLROD_WORKSPACE_ROOT || "~/projects"}. Add one with: ${me} folders add <path>`);
+  for (const f of list) console.log(`${f.typed}${f.typed === f.real ? "" : ` -> ${f.real}`}  ${f.available ? "available" : "not available (is the drive connected?)"}`);
+}));
 const folders = program.command("folders").description("the folders your git repositories live in (Repo folders); lists them")
-  .action(async () => exit(await foldersCommand(async (m) => {
-    const list = m.listFolders(home);
-    if (!list.length) return console.log(`No Repo folders saved yet, so Control Rod uses ${process.env.CONTROLROD_WORKSPACE_ROOT || "~/projects"}. Add one with: ${me} folders add <path>`);
-    for (const f of list) console.log(`${f.typed}${f.typed === f.real ? "" : ` -> ${f.real}`}  ${f.available ? "available" : "not available (is the drive connected?)"}`);
-  })));
+  .action(listFolders);
+folders.command("list").description("list the folders (the same as bare `folders`)").action(listFolders);
 folders.command("add").description("add a folder that holds your repositories").argument("<path>")
   .action(async (path) => exit(await foldersCommand(async (m) => {
     const f = m.addFolder(home, path);
@@ -1082,13 +1391,17 @@ program.command("bench").description(`Control Rod's own cross-vendor checking be
   .allowUnknownOption()
   .action(() => undefined);
 
-const DAEMON_COMMANDS = new Set(["agents", "check", "runtimes", "sandbox-args", "attestation-public", "daemon"]);
+// tui, audit, aibom, firewall-check and overlay are the governance commands (governance/README.md).
+const DAEMON_COMMANDS = new Set(["agents", "check", "runtimes", "sandbox-args", "attestation-public", "daemon", "tui", "audit", "aibom", "firewall-check", "overlay"]);
 const args = process.argv.slice(2);
 const { taskFromArgs } = await import("./lib/cards.mjs");
 const known = new Set(program.commands.flatMap((c) => [c.name(), ...c.aliases()]));
 // These pass their own flags through untouched, so they skip the parser.
 const raw = { bench: (rest) => exit(bench(rest)), verify: (rest) => verify(resolveCliArgs(rest)), receipt: (rest) => receipt(resolveCliArgs(rest)) };
-if (args.length === 0 && cli) {
+if (args.length === 0 && cli && process.stdin.isTTY && process.stdout.isTTY && !process.env.CI) {
+  exit(await sessionCommand());
+} else if (args.length === 0 && cli) {
+  // Not a terminal (a script, a pipe): the help, as before.
   program.outputHelp();
 } else if (raw[args[0]] && (args[0] === "bench" || !args.slice(1).some((a) => a === "--help" || a === "-h"))) {
   // bench has its own help (bench.py), so its --help goes there.
@@ -1102,5 +1415,9 @@ if (args.length === 0 && cli) {
   // A quoted sentence that is not a command: a task for the repository this folder is in.
   exit(await promptCommand(taskFromArgs(args, known)));
 } else {
+  if (args[0] === "help" && args[1] && !args[1].startsWith("-") && !known.has(args[1])) console.error(`${args[1]} is not a command.`);
+  else if (args.length === 1 && args[0] !== "help" && !args[0].startsWith("-") && !known.has(args[0])) {
+    console.error(`A task needs more than one word, like ${me} "${args[0]} the login typo". ${args[0]} is not a command.`);
+  }
   await program.parseAsync(args, { from: "user" });
 }

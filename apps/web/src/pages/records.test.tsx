@@ -175,6 +175,6 @@ describe("Records", () => {
     }
     expect(saved[0]).toMatch(/^audit-export-.*\.json$/);
     expect(JSON.parse(await blobs[0]!.text())).toMatchObject({ window: { to: asked!.searchParams.get("to") } });
-    expect(region.textContent).toContain("pnpm cr verify audit-export-");
+    expect(region.textContent).toContain("controlrod verify audit-export-");
   });
 });

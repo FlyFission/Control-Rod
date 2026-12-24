@@ -86,7 +86,7 @@ describe("omp", () => {
     const e = transcript(lines, "omp");
     expect(e.map((x) => x.kind)).toEqual(["text", "usage", "tool_call", "tool_result", "tool_result", "usage", "error", "error"]);
     expect(e[0]!.text).toBe("Inspecting workspace.");
-    expect(e[1]!.text).toBe("Turn finished · 120 input and 45 output tokens (30 cached)");
+    expect(e[1]!.text).toBe("Turn finished · 150 input and 45 output tokens (30 cached)");
     expect(e[2]).toMatchObject({ title: "Read /w/inputs/BRIEF.md", callId: "call_42", answered: true });
     expect(e[3]).toMatchObject({ ok: true, tool: "Read", text: "ok" });
     expect(e[4]).toMatchObject({ ok: false, text: "permission denied", orphan: true });

@@ -414,9 +414,14 @@ var CodexDisabledFeatures = []string{
 // read in codex-rs/features/src/lib.rs at rust-v0.171.0: transport, context rendering, image
 // budgets, Bedrock/GCP tool publishing and TUI-only behavior; none adds a tool or reach (change
 // record codex-0171-mac-install, evidence/codex-0.171.0-features.md).
+// daemon_updates (on from 0.175.0) governs the self-updates of Codex's background app-server
+// daemon. Codex lets only managed requirements set it, so --disable cannot turn it off, and that
+// refused every Codex 0.175.0 and newer. A run never starts that daemon (daemon_auto_start is
+// switched off and reports off), so the feature has nothing to act on and reaches nothing (change
+// record one-button-agent-updates, evidence/codex-daemon-updates.md).
 var CodexSafeFeatures = []string{
 	"api_key_cyber_access_programs", "api_key_model_discovery", "auth_elicitation", "bedrock_setup_wizard",
-	"browser_annotation_api", "cli_daybreak", "code_mode_host", "code_mode_host_grpc", "code_mode_host_output_truncation", "code_mode_interrupt", "compaction_image_budget",
+	"browser_annotation_api", "cli_daybreak", "daemon_updates", "code_mode_host", "code_mode_host_grpc", "code_mode_host_output_truncation", "code_mode_interrupt", "compaction_image_budget",
 	"content_item_kinds", "enable_request_compression", "fast_mode", "guardian_include_additional_context", "guardian_reuse_parent_compaction",
 	"in_app_chat", "in_app_dictation", "in_app_updates", "in_app_voice", "incremental_tools",
 	"incremental_tools_legacy", "incremental_tools_legacy_gcp",
@@ -638,9 +643,9 @@ func bubblewrapWorks(lookPath func(string) (string, error)) error {
 	return refuse("bubblewrap is installed but cannot create a sandbox here (%s). This usually means unprivileged user namespaces are turned off, which Ubuntu 24.04 and later do by default. %s.", why, bubblewrapFix)
 }
 
-// bubblewrapFix is the narrow fix: an AppArmor profile that lets bubblewrap alone create user
-// namespaces (docs/daemon.md, "Linux setup").
-const bubblewrapFix = "Allow it for bubblewrap only: see \"Linux setup\" in docs/daemon.md"
+// bubblewrapFix leads with the app: installed from the .deb, it runs under its own AppArmor profile,
+// which can start these sandboxes. "Linux setup" in docs/daemon.md covers starting them from a terminal.
+const bubblewrapFix = "Run Control Rod from the app installed from the .deb, which can start these sandboxes. To start them from a terminal too, see \"Linux setup\" in docs/daemon.md"
 
 // HostNeed is one program a sandbox needs, with the fix when it is missing.
 type HostNeed struct {

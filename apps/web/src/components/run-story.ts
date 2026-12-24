@@ -202,7 +202,7 @@ export function buildRunStory(events: readonly EventLike[]): RunStory {
       }
       case "usage":
         // One per assistant block, so the same count repeats; only the run's own closing total is kept.
-        if (e.cumulative) usage = { total: (e.input_tokens ?? 0) + (e.output_tokens ?? 0) + (e.cached_tokens ?? 0), cached: e.cached_tokens ?? 0 };
+        if (e.cumulative) usage = closingUsage(e);
         break;
       case "error":
         here(seq).notes.push({ seq, kind: "problem", text: e.text ?? "An error" });
@@ -325,6 +325,16 @@ export function durationText(ms: number): string {
   if (min < 60) return `${min} min`;
   const m = min % 60;
   return m === 0 ? `${Math.floor(min / 60)} h` : `${Math.floor(min / 60)} h ${m} min`;
+}
+
+/**
+ * A run's closing count. Input includes what came from the cache; a run recorded before that was so
+ * reported the two apart, which shows as more cached than input, and there they are added.
+ */
+function closingUsage(e: { input_tokens?: number; output_tokens?: number; cached_tokens?: number }): { total: number; cached: number } {
+  const input = e.input_tokens ?? 0;
+  const cached = e.cached_tokens ?? 0;
+  return { total: (cached > input ? input + cached : input) + (e.output_tokens ?? 0), cached };
 }
 
 export function closingUsageText(u: { total: number; cached: number }): string {

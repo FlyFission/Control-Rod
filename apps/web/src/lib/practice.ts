@@ -6,7 +6,8 @@ import { useProjects } from "./projects.js";
 /**
  * The practice run (change record practice-agent): a project made by Control Rod with a small
  * bundled sample, worked by two fixed scripts built into the daemon. No model runs and nothing
- * leaves the computer. The passkey still releases and accepts, as on real work.
+ * leaves the computer. The person still releases and accepts, as on real work, signed as their
+ * settings say (a press while passkeys are off).
  */
 
 /** The two practice runtimes, as the daemon names them. Neither is a real agent. */
@@ -22,7 +23,7 @@ export const isPracticeRuntime = (runtime: string | undefined): boolean =>
 
 /** The words that go with every practice card, run and record. */
 export const PRACTICE_NOTE =
-  "This is the practice project. A fixed script built into Control Rod does the agents' steps, so no model runs and nothing here is real work. Your passkey still releases and accepts, as on real work.";
+  "This is the practice project. A fixed script built into Control Rod does the agents' steps, so no model runs and nothing here is real work. You still release the plan and accept the work yourself, as on real work.";
 
 /** The ids of the practice projects this person can see (there is one at most). */
 export function usePracticeProjectIds(): ReadonlySet<string> {

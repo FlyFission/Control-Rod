@@ -5,6 +5,8 @@ import { ProjectModal } from "../../components/ProjectModal.js";
 import type { SigningSteps } from "../../api/types.js";
 import type { EngineeringMode } from "../../lib/mode.js";
 import { readString, writeString } from "../../lib/storage.js";
+import { usePasskeySetting } from "../../lib/passkeySetting.js";
+import { type MetSteps, stepsAsMet } from "../../lib/signing.js";
 
 /** What the guide reads to tell which steps are done. Every value comes from the server or the person's own settings. */
 export interface GuideState {
@@ -25,6 +27,9 @@ export interface GuideState {
   signing?: SigningSteps;
 }
 
+/** A card was released when its plan was approved: a draft is not released yet, and a closed card never ran. */
+export const wasReleased = (status: string): boolean => status !== "draft" && status !== "closed";
+
 export type StepId = "agents" | "project" | "card" | "release" | "accept";
 
 export interface GuideStep {
@@ -36,9 +41,9 @@ export interface GuideStep {
 }
 
 /** The five steps from install to a first change landing, in order. */
-export function guideSteps(s: GuideState): GuideStep[] {
+export function guideSteps(s: Omit<GuideState, "signing"> & { signing?: MetSteps | undefined }): GuideStep[] {
   return [
-    { id: "agents", title: "Choose your agents", why: "Pick which installed agents do the work and which one checks it.", done: s.agentReady },
+    { id: "agents", title: "Set up your agents", why: "Open Setup, install or sign in to an agent, then pick who does the work and who checks it.", done: s.agentReady },
     { id: "project", title: "Connect a repository", why: "Make a project and point it at the repository the changes should land in.", done: s.hasRepoProject },
     { id: "card", title: "Describe your first change", why: "One or two sentences is enough. An agent turns it into a plan you can read.", done: s.hasCard },
     { id: "release", ...releaseStep(s.signing?.release), done: s.released },
@@ -47,7 +52,7 @@ export function guideSteps(s: GuideState): GuideStep[] {
 }
 
 /** The release step in the words of the project's settings: on its own, a press, or the passkey. */
-function releaseStep(mode: SigningSteps["release"] | undefined): { title: string; why: string } {
+function releaseStep(mode: MetSteps["release"] | undefined): { title: string; why: string } {
   switch (mode) {
     case "auto":
       return { title: "Read the plan", why: "Open the card to read the plan. Under this project's settings it starts on its own once it is drafted." };
@@ -55,13 +60,15 @@ function releaseStep(mode: SigningSteps["release"] | undefined): { title: string
       return { title: "Approve the plan", why: "Open the card in Ready, read the plan, and press Release. The agents start then, not before." };
     case "passkey":
       return { title: "Approve the plan", why: "Open the card in Ready, read the plan, and sign Release with your passkey. The agents start then, not before." };
+    case "sign":
+      return { title: "Approve the plan", why: "Open the card in Ready, read the plan, and approve its release. The agents start then, not before." };
     default:
       return { title: "Approve the plan", why: "Open the card and read the plan. It starts on its own or waits for you to press Release, as the project's settings say." };
   }
 }
 
 /** The accept step in the words of the project's settings. */
-function acceptStep(mode: SigningSteps["accept"] | undefined): { title: string; why: string } {
+function acceptStep(mode: MetSteps["accept"] | undefined): { title: string; why: string } {
   switch (mode) {
     case "auto":
       return { title: "Review the accepted work", why: "Under this project's settings, work that passes its check is accepted on its own. Open the card to read the result." };
@@ -69,6 +76,8 @@ function acceptStep(mode: SigningSteps["accept"] | undefined): { title: string; 
       return { title: "Review and accept the work", why: "When the check passes, the card waits for you. Read the result and press Accept." };
     case "passkey":
       return { title: "Review and accept the work", why: "When the check passes, the card waits for you. Read the result and sign Accept with your passkey." };
+    case "sign":
+      return { title: "Review and accept the work", why: "When the check passes, the card waits for you. Read the result and accept it." };
     default:
       return { title: "Review and accept the work", why: "When the check passes, read the result. The project's settings say whether you accept it or it is accepted on its own." };
   }
@@ -79,10 +88,12 @@ const HIDDEN_KEY = "cr.firstRunGuide.hidden";
 /** Whether this person hid the guide on this browser, and the way to hide it. */
 export function useGuideHidden(user: string): [boolean, () => void] {
   const key = `${HIDDEN_KEY}:${user}`;
-  const [hidden, setHidden] = useState(() => readString(key) === "1");
-  return [hidden, () => {
+  // Read for the person each time: the session often arrives after the board first draws, and a choice
+  // read only then would be read for nobody and the guide would come back on every reload.
+  const [hiddenKey, setHiddenKey] = useState<string>();
+  return [hiddenKey === key || readString(key) === "1", () => {
     writeString(key, "1");
-    setHidden(true);
+    setHiddenKey(key);
   }];
 }
 
@@ -116,7 +127,9 @@ export function FirstRunGuide({
   offerPractice?: boolean;
 }) {
   const [projectOpen, setProjectOpen] = useState(false);
-  const steps = guideSteps(state);
+  // The release and accept steps say "press" while passkeys are off, as the server then takes a press.
+  const passkeys = usePasskeySetting();
+  const steps = guideSteps(state.signing ? { ...state, signing: stepsAsMet(state.signing, passkeys) } : state);
   const next = steps.find((s) => !s.done);
   if (next === undefined) return null;
   const doneCount = steps.filter((s) => s.done).length;

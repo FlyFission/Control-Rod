@@ -114,7 +114,8 @@ export class UpdateError extends Error {
 
 /**
  * deps: { git, install(): boolean | Promise<boolean>, build(): boolean | Promise<boolean>, stop(): Promise<{wasRunning, mode} | null>,
- *         restart({mode}): Promise<number|void>, log, me? }. me is the command name messages use
+ *         restart({mode}): Promise<number|void>, log, me?, prepare?(read): {ok, message?} }. prepare gets the new
+ *         version's files (read(path) -> text) and runs before anything stops. me is the command name messages use
  *         ("controlrod" when omitted, "pnpm cr" inside the checkout). stop resolves null when a running copy
  * could not be stopped (nothing has changed then). Returns an exit code.
  */
@@ -220,6 +221,15 @@ export async function update(root, opts, deps) {
       if (changes.length > 15) log(`  ...and ${changes.length - 15} more`);
       if (changes.length) log(`Run \`${me} update\` to install them.`);
       return 0;
+    }
+    // The new version's own toolchain floor, met before anything stops: a Node too old for it
+    // would fail the install and the rebuild of the old version alike, leaving Control Rod stopped.
+    if (deps.prepare) {
+      const ready = await deps.prepare((path) => {
+        const r = git(["show", `${target}:${path}`]);
+        return r.ok ? r.out : "";
+      });
+      if (!ready.ok) throw new UpdateError(`${ready.message}\nNothing was changed.`);
     }
     const dirty = git(["status", "--porcelain", "--untracked-files=no"]).out;
     let stashed = false;

@@ -19,6 +19,12 @@ function input(over: Partial<Omit<NextInput, "pkg">> & { status?: WorkPackage["s
 }
 
 describe("nextLine", () => {
+  it("asks the person for an agent when none is ready, whatever the lane", () => {
+    const why = "No agent is ready to do this. Open Setup to install or sign in to one; it then starts on its own.";
+    const run = { id: "R-1", role: "author", status: "queued", waiting_cause: "lane", waiting_key: "no-agent:internal", waiting_reason: why } as never;
+    expect(nextLine(input({ status: "released", runActive: true, runs: [run] }))).toEqual({ tone: "needs", text: why });
+  });
+
   it("says a held pre-check needs an independent runtime or an override, not a return for revision", () => {
     const line = nextLine(input({ status: "in-work", actions: [allowed("return", "Return for revision")], heldPreCheck: true }));
     expect(line.tone).toBe("needs");
@@ -107,6 +113,9 @@ describe("a run that ended without a result", () => {
     const ok = run({ id: "R-new", status: "succeeded", queued_at: "2026-11-24T18:20:00Z" });
     expect(stalledRun([old, ok])).toBeUndefined();
     expect(stalledRun([run({ requeued_as: "R-2" })])).toBeUndefined();
+    // A failure from an earlier revision is history, not this attempt's.
+    expect(stalledRun([run({ package_revision: 1 })], 2)).toBeUndefined();
+    expect(stalledRun([run({ package_revision: 2 })], 2)?.id).toBe("R-1");
     expect(nextLine(input({ runActive: true, runs: [run({})] })).command).not.toBe("requeue");
   });
   it("sends a run whose outcome is unknown to its run log first, without offering Run again", () => {
@@ -133,7 +142,7 @@ describe("a run that ended without a result", () => {
     expect(line.command).toBe("requeue");
   });
   it("says a runner error in plain words on the card, never the runner's own text", () => {
-    expect(nextLine(input({ runs: [run({ error: "x".repeat(400) })] })).detail).toBe("Something went wrong while it ran.");
+    expect(nextLine(input({ runs: [run({ error: "x".repeat(400) })] })).detail).toBe("It stopped with an error Control Rod doesn't recognise yet. The agent's own words are under Details.");
     const schema = nextLine(input({ runs: [run({ error: "verification.json does not match the schema, so the check cannot count: jsonschema validation failed with 'https://controlrod.test/CheckerFile.json#'" })] }));
     expect(schema.detail).toBe("The checker's answer came back in a form Control Rod could not read, so the check did not count.");
   });
@@ -192,18 +201,18 @@ describe("an accepted card's pull request (change record pr-watch)", () => {
   it("asks for the person only when there is something to do", () => {
     expect(line(opened({ state: "open", checks: "passing" }))).toEqual({ tone: "needs", text: "Pull request ready for you to merge" });
     expect(line(opened({ state: "open", checks: "none" })).tone).toBe("needs");
-    expect(line(opened({ state: "open", checks: "failing" }))).toEqual({ tone: "needs", text: "Checks failing on the pull request" });
+    expect(line(opened({ state: "open", checks: "failing" }))).toEqual({ tone: "wait", text: "Pull request checks are failing" });
     expect(line(opened({ state: "open", checks: "pending" }))).toEqual({ tone: "wait", text: "Checks running on the pull request" });
-    expect(line(opened({ state: "open", checks: "passing", changes_requested: true }))).toEqual({ tone: "needs", text: "A reviewer asked for changes" });
+    expect(line(opened({ state: "open", checks: "passing", changes_requested: true }))).toEqual({ tone: "wait", text: "A reviewer asked for changes" });
     expect(line(opened({ state: "open", checks: "pending", changes_requested: true })).text).toBe("A reviewer asked for changes");
     expect(line(opened({ state: "merged", checks: "passing" }))).toEqual({ tone: "ok", text: "Merged" });
     expect(line(opened({ state: "closed", checks: "failing" }))).toEqual({ tone: "ok", text: "Pull request closed" });
   });
 
   it("names the failing check, and says a conflict instead of ready to merge", () => {
-    expect(line(opened({ state: "open", checks: "failing", failing_checks: ["api tests"] }))).toEqual({ tone: "needs", text: "Check failing: api tests" });
-    expect(line(opened({ state: "open", checks: "failing", failing_checks: ["api tests", "lint", "web"] })).text).toBe("Checks failing: api tests and 2 more");
-    expect(line(opened({ state: "open", checks: "passing", conflicts: true }))).toEqual({ tone: "needs", text: "Pull request conflicts with its base" });
+    expect(line(opened({ state: "open", checks: "failing", failing_checks: ["api tests"] }))).toEqual({ tone: "wait", text: "Pull request check failing: api tests" });
+    expect(line(opened({ state: "open", checks: "failing", failing_checks: ["api tests", "lint", "web"] })).text).toBe("Pull request checks failing: api tests and 2 more");
+    expect(line(opened({ state: "open", checks: "passing", conflicts: true }))).toEqual({ tone: "wait", text: "Pull request conflicts with its base" });
   });
 });
 

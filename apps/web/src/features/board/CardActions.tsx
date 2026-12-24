@@ -23,7 +23,7 @@ const REASON_PROMPT: Partial<Record<DecisionKind, string>> = {
  * the kernel on the server still decides. A refusal, from the menu or from the server, is shown here
  * in the card's own alert region, and the card stays where it is until the board is read again.
  */
-export function CardActions({ card, passkeys = browserPasskeys, onEdit }: { card: BoardCard; passkeys?: Passkeys; onEdit?: () => void }) {
+export function CardActions({ card, passkeys = browserPasskeys, onEdit, onReview }: { card: BoardCard; passkeys?: Passkeys; onEdit?: () => void; onReview?: () => void }) {
   const qc = useQueryClient();
   const scramLock = useActionLock(card.pkg.project);
   const [pending, setPending] = useState<DecisionKind | null>(null);
@@ -141,6 +141,11 @@ export function CardActions({ card, passkeys = browserPasskeys, onEdit }: { card
       onEdit?.();
       return;
     }
+    if (item.id === "accept" && onReview) {
+      // Accepting starts from the change itself: the drawer opens on it, with Accept beside it.
+      onReview();
+      return;
+    }
     if (NEEDS_REASON.has(item.id)) {
       setPending(item.id);
       return;
@@ -168,7 +173,7 @@ export function CardActions({ card, passkeys = browserPasskeys, onEdit }: { card
         )}
         {primary && card.requeueRunId === undefined && card.settleRunId === undefined && !card.openChecks && (
           <button type="button" className="btn small primary" disabled={busy || scramLock.locked} title={scramLock.why} onClick={() => choose(primary)}>
-            {primary.label}
+            {primary.id === "accept" && onReview ? "Review and accept" : primary.label}
           </button>
         )}
         {items.length > 0 && <MoveMenu items={items} onChoose={choose} cardTitle={pkg.title} disabled={busy} />}

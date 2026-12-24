@@ -145,7 +145,7 @@ describe("the seven-job board from the keyboard", () => {
       for (const s of own) expect(stops.indexOf(s), `${nameOf(s)} stays before the next card`).toBeLessThan(titleStopOf(next));
     }
     // The two cards that offer a step put it right after their title.
-    for (const [id, action] of [["WP-FAIL", "Run again"], ["WP-DECIDE", "Accept"]] as const) {
+    for (const [id, action] of [["WP-FAIL", "Run again"], ["WP-DECIDE", "Review and accept"]] as const) {
       const at = stops.indexOf(titleButton(id));
       expect(names[at + 1], `${titleOf(id)} is followed by its action`).toBe(action);
     }

@@ -60,8 +60,16 @@ describe("the practice loop for an owner with no passkey", () => {
   it("starts the practice project and makes a card", async () => {
     const started = await asOwner("POST", "/admin/commands/project.practice-start", { payload: {} });
     expect(started.statusCode, started.body).toBe(200);
-    const card = await asOwner("POST", "/practice/cards");
+    // The web app posts this with a JSON content type and nothing in the body.
+    const card = await h.app.inject({ method: "POST", url: "/practice/cards", headers: { cookie, origin: ORIGIN, "content-type": "application/json" }, payload: "" });
     expect(card.statusCode, card.body).toBe(201);
+  });
+
+  it("tells a signed-out caller to sign in without naming a passkey, since passkeys are off", async () => {
+    const r = await h.app.inject({ method: "GET", url: "/packages" });
+    expect(r.statusCode).toBe(401);
+    expect(r.json().code).toBe("signed-out");
+    expect(r.json().message).not.toMatch(/passkey/i);
   });
 
   it("plans, and the card shows as a draft", async () => {

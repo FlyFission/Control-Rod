@@ -12,6 +12,11 @@ export const pretty = (v: unknown): string => {
   }
 };
 
+/** Fresh input plus the cached input a runtime reports beside it, as the daemon records it (events.go wholeInput). */
+export function wholeInput(fresh?: number, ...cached: (number | undefined)[]): number | undefined {
+  return fresh === undefined ? undefined : cached.reduce<number>((n, c) => n + (c ?? 0), fresh);
+}
+
 export function tokens(input?: number, output?: number, cached?: number): string {
   const parts: string[] = [];
   if (input !== undefined) parts.push(`${input} input`);

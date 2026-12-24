@@ -77,11 +77,11 @@ test("typed inside a linked worktree, the task goes to the main repository", asy
   assert.deepEqual(a.calls.find((c) => c.method === "POST").body, { repo_path: dir, text: "fix x" });
 });
 
-test("says it waits for you to start it when the project's policy will not start it", async () => {
+test("does not say the card starts when the project's policy will not start it", async () => {
   const a = await app({ "POST /prompt": [201, { card_id: "P-1", project_id: "PRJ-1", expected_to_start: false }], "GET /workspace/projects": [200, [{ id: "PRJ-1", name: "app" }]] });
   const r = await run(["fix x"], { cwd: gitRepo(), port: a.port });
   a.close();
-  assert.equal(r.out, "Added to app; it waits for you to start it.");
+  assert.equal(r.out, "Added to app; it does not start on its own. `controlrod cards` shows what it waits for.");
 });
 
 test("outside a git repo, says so", async () => {

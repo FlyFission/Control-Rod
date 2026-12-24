@@ -91,7 +91,7 @@ func parseOpencodeBridgeArgs(args []string) (*opencodeBridgeConfig, []string, er
 	if !filepath.IsAbs(argv[0]) {
 		return nil, nil, fmt.Errorf("opencode program %q is not the verified absolute path", argv[0])
 	}
-	if !slices.Equal(argv[1:], []string{"run", "--format", "json"}) {
+	if !slices.Equal(argv[1:], opencodeRunArgs) {
 		return nil, nil, errors.New("the opencode command is not `run --format json`")
 	}
 	return &cfg, argv, nil
@@ -202,9 +202,10 @@ func (b *opencodeBridge) run(ctx context.Context, argv []string, stderr io.Write
 	case ctx.Err() != nil:
 		b.finish(false, "the run was stopped")
 	case sum.errText != "":
+		tailLog("opencode", filepath.Join(b.cfg.RunHome, opencodeStderrLog), stderr)
 		b.finish(false, "OpenCode: "+clipText(sum.errText))
 	case waitErr != nil:
-		tailLog(filepath.Join(b.cfg.RunHome, opencodeStderrLog), stderr)
+		tailLog("opencode", filepath.Join(b.cfg.RunHome, opencodeStderrLog), stderr)
 		b.finish(false, "OpenCode exited with an error")
 	case !sum.finished:
 		b.finish(false, "OpenCode ended without finishing a step")

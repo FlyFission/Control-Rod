@@ -285,6 +285,10 @@ func ompUsageEvent(msg, ev map[string]any, at string) *Event {
 	if inTok == nil && outTok == nil && cacheTok == nil {
 		return nil
 	}
+	// OMP's own names (input, cacheRead, cacheWrite) keep cached input apart from input.
+	if usage["input"] != nil {
+		inTok = wholeInput(inTok, num("cacheRead"), num("cacheWrite"))
+	}
 	return &Event{
 		Kind:         EvUsage,
 		At:           at,

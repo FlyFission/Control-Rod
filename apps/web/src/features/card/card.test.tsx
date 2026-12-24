@@ -192,7 +192,7 @@ describe("card view", () => {
     const box = await screen.findByRole("textbox", { name: "Note for the next run" });
     await userEvent.type(box, "Use the 2026 rates");
     expect(sessionStorage.getItem(noteKey("WP-0001", 3))).toBe("Use the 2026 rates");
-    expect(screen.getByText(/cannot be steered/)).toBeTruthy();
+    expect(screen.getByText(/send it a note from the card on the board/)).toBeTruthy();
   });
 
   it("lists lawful decisions as header buttons that open the Review tab", async () => {

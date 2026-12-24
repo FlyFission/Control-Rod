@@ -3,7 +3,7 @@
  * tool_execution_start, tool_execution_end, turn_end and error. The daemon accepts several spellings
  * of the same field (toolName / tool / name, isError / is_error); so does this.
  */
-import { call, isRec, num, resultText, str, tokens } from "./shared.js";
+import { call, isRec, num, resultText, str, tokens, wholeInput } from "./shared.js";
 import type { Draft, Rec, RunReader } from "./types.js";
 
 const first = (r: Rec | undefined, ...keys: string[]): string => {
@@ -26,7 +26,7 @@ const TOOL_NAMES: Record<string, string> = { bash: "Bash", read: "Read", write: 
 function usageLine(msg: Rec | undefined, ev: Rec, failed: boolean): Draft | null {
   const u = isRec(msg?.["usage"]) ? msg["usage"] : isRec(ev["usage"]) ? ev["usage"] : undefined;
   if (!u) return null;
-  const input = num(u, "input") ?? num(u, "input_tokens") ?? num(u, "inputTokens");
+  const input = wholeInput(num(u, "input"), num(u, "cacheRead"), num(u, "cacheWrite")) ?? num(u, "input_tokens") ?? num(u, "inputTokens");
   const output = num(u, "output") ?? num(u, "output_tokens") ?? num(u, "outputTokens");
   const cached = num(u, "cacheRead") ?? num(u, "cache_read_input_tokens") ?? num(u, "cached_input_tokens");
   if (input === undefined && output === undefined && cached === undefined) return null;

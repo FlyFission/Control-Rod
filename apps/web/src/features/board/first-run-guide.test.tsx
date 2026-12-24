@@ -2,9 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderPage } from "../../test/render.js";
-import { FirstRunGuide, type GuideState, guideOpen, guideSteps } from "./FirstRunGuide.js";
+import { FirstRunGuide, type GuideState, guideOpen, guideSteps, wasReleased } from "./FirstRunGuide.js";
 
 const none: GuideState = { agentReady: false, hasRepoProject: false, hasCard: false, released: false, accepted: false };
+
+describe("wasReleased", () => {
+  it("is false for a plan nobody approved: a draft, or a card closed without running (#443)", () => {
+    expect(wasReleased("draft")).toBe(false);
+    expect(wasReleased("closed")).toBe(false);
+    for (const s of ["released", "in-work", "in-verification", "accepted"]) expect(wasReleased(s)).toBe(true);
+  });
+});
 
 describe("guideSteps", () => {
   it("lists the five steps from agents to an accepted change, ticked from state", () => {

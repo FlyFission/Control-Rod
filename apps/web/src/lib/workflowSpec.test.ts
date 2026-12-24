@@ -7,6 +7,9 @@ import {
   addUserModel,
   applyUpstreamCheck,
   assignAgentToSkill,
+  assignAgentToStage,
+  stageAgentRefusal,
+  stageDefaultAgent,
   buildPresetSpec,
   createCustomPack,
   diffLaneFromUpstream,
@@ -346,9 +349,52 @@ describe("skill conflicts", () => {
     intake[intake.length - 1]!.agent = "codex";
     const issues = runAgentConflicts(spec);
     expect(issues.map((i) => i.blockId)).toEqual([intake[intake.length - 1]!.id, author[1]!.id]);
-    expect(issues[1]!.message).toMatch(/asks for Claude Code, but the Author run is one agent and an earlier skill chose Codex/);
+    expect(issues[1]!.message).toMatch(/asks for Claude Code, but the Author run is one agent and an earlier choice was Codex/);
     const result = validateWorkflowSpec(spec, council);
     expect(result.warnings.filter((w) => w.code === "RUN_AGENT_CONFLICT")).toHaveLength(2);
     expect(result.blockViolations[author[1]!.id]?.some((i) => i.code === "RUN_AGENT_CONFLICT")).toBe(true);
+  });
+});
+
+describe("agents given to a whole stage", () => {
+  it("gives every skill in the stage the agent, keeps it on an empty stage, and round-trips", () => {
+    let spec = buildPresetSpec("superpowers", "light");
+    const plan = spec.stages.find((s) => s.id === "plan")!;
+    spec = assignAgentToSkill(spec, plan.skills[0]!.id, "claude");
+    spec = assignAgentToStage(spec, "plan", "grok");
+    const next = spec.stages.find((s) => s.id === "plan")!;
+    expect(next.agent).toBe("grok");
+    expect(next.skills.every((b) => b.agent === null)).toBe(true);
+    expect(stageDefaultAgent(next, council)).toBe("grok");
+
+    spec = addStage(spec, { label: "Notes", role: "custom" });
+    const empty = spec.stages[spec.stages.length - 1]!;
+    spec = assignAgentToStage(spec, empty.id, "codex");
+    expect(parseWorkflowSpec(serializeWorkflowSpec(spec)).stages.find((s) => s.id === empty.id)!.agent).toBe("codex");
+
+    // Back to the project's pick.
+    spec = assignAgentToStage(spec, "plan", null);
+    expect(stageDefaultAgent(spec.stages.find((s) => s.id === "plan")!, council)).toBe(council.author!.id);
+  });
+
+  it("counts a stage's agent toward one-agent-per-run and the blind check", () => {
+    let spec = buildPresetSpec("superpowers", "light");
+    spec = assignAgentToStage(spec, "author", "codex");
+    spec = assignAgentToStage(spec, "check", "codex");
+    expect(validateWorkflowSpec(spec, council).errors.some((e) => e.code === "BLIND_CHECKER_SAME_AS_AUTHOR")).toBe(true);
+    spec = assignAgentToStage(spec, "check", "grok");
+    expect(validateWorkflowSpec(spec, council).errors.some((e) => e.code === "BLIND_CHECKER_SAME_AS_AUTHOR")).toBe(false);
+    // Two stages of the author run asking for different agents are flagged.
+    spec = addStage(spec, { label: "Polish", role: "custom" });
+    const polish = spec.stages[spec.stages.length - 1]!;
+    spec = assignAgentToStage(spec, polish.id, "claude");
+    expect(runAgentConflicts(spec).some((i) => i.stageId === polish.id)).toBe(true);
+  });
+
+  it("says in one line why review and ship take no agent", () => {
+    const spec = buildPresetSpec("superpowers", "light");
+    expect(stageAgentRefusal(spec.stages.find((s) => s.role === "review")!)).toMatch(/your step/);
+    expect(stageAgentRefusal(spec.stages.find((s) => s.role === "ship")!)).toMatch(/Control Rod's step/);
+    expect(stageAgentRefusal(spec.stages.find((s) => s.role === "author")!)).toBeNull();
   });
 });

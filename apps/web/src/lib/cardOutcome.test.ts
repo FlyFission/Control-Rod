@@ -83,6 +83,9 @@ describe("report picker", () => {
 describe("pull request words", () => {
   it("opened, opening", () => {
     expect(pullRequestWords({ state: "opened", url: "https://github.com/o/r/pull/12", at: "x" }, false)?.tone).toBe("ok");
+    expect(pullRequestWords({ state: "landed", branch: "main", at: "x" }, false)).toEqual({ tone: "ok", text: "Committed to main." });
+    expect(pullRequestWords({ state: "landed", branch: "main", undone: true, at: "x" }, false)?.tone).toBe("none");
+    expect(pullRequestWords({ state: "held", detail: "Kept on controlrod/x.", at: "x" }, false)).toMatchObject({ tone: "problem", todo: "Kept on controlrod/x." });
     expect(pullRequestWords({ state: "opening", branch: "b1", at: "x" }, false)?.text).toBe("Opening a draft pull request from b1. This page updates when it is done.");
   });
   it("no changes, with and without a report", () => {

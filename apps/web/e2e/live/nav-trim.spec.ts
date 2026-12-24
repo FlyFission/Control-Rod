@@ -1,13 +1,14 @@
 /**
- * Calm left menu and one board banner (@functional): the rail names a short Work list, a Setup
- * list and a folded More, and the board shows one banner above the columns at a time.
+ * Calm left menu and one board banner (@functional): the rail names Today, Board and Terminals (and
+ * Setup until it is confirmed) and a folded More, and the board shows one banner above the columns
+ * at a time.
  */
 import { mkdirSync } from "node:fs";
 import { expect, test } from "./fixtures.js";
 
 const shots = process.env.SHOTS_DIR;
 test.describe("@functional", () => {
-  test("the rail and the board stay short on a fresh project", async ({ page }) => {
+  test("the rail and the board stay short on a fresh project", async ({ page, stack }) => {
     test.setTimeout(180000);
     if (shots) mkdirSync(shots, { recursive: true });
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -21,8 +22,14 @@ test.describe("@functional", () => {
     await shot("board");
     const nav = page.getByRole("navigation", { name: "Places" });
     if (process.env.NAV_TRIM_AFTER) {
-      await expect(nav.getByRole("link")).toHaveCount(7);
+      // Setup sits with the daily places only until it is confirmed (the owner may confirm it).
+      const setup = (await (await page.context().request.get(`${stack.url}/setup`)).json()) as { confirmed?: boolean };
+      const daily = ["Today", "Board", "Terminals", ...(setup.confirmed === false ? ["Setup"] : [])];
+      const labels = (await nav.getByRole("link").allTextContents()).map((t) => t.trim().replace(/[\d!]+$/, ""));
+      expect(labels).toEqual(daily);
+      await expect(nav.getByRole("button", { name: "More" })).toBeVisible();
       await nav.getByRole("button", { name: "More" }).click();
+      // Every place but Control room, whose one entry is the top bar's button.
       await expect(nav.getByRole("link")).toHaveCount(14);
       await shot("more-open");
     }

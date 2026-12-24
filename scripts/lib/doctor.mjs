@@ -3,21 +3,31 @@
 // argument (`machine()` for the real one), so the tests can stand in a platform, a user id and the
 // commands on PATH.
 import { spawnSync } from "node:child_process";
-import { openSync, readSync, closeSync, realpathSync } from "node:fs";
+import { openSync, readFileSync, readSync, closeSync, realpathSync } from "node:fs";
 import { platform } from "node:os";
+import { join } from "node:path";
+import { atLeast, nodeFloor } from "./toolchain.mjs";
 
 /** Anthropic's install of Claude Code's native build, the one the daemon can identify by digest. */
 export const CLAUDE_NATIVE_INSTALL = "curl -fsSL https://claude.ai/install.sh | bash";
 
-/** The real machine. */
-export function machine(env = process.env) {
+/**
+ * How Control Rod runs pnpm for its checkout: the `pnpm` on PATH, started in the checkout. Where it
+ * starts matters: pnpm (and Corepack) switch to the version the folder's package.json pins in
+ * "packageManager", so the same `pnpm` can be another version in another folder. `update` installs
+ * with exactly this and `doctor` reports its version, so the two cannot disagree (issue #446).
+ */
+export const checkoutPnpm = (root, env) => ({ cmd: "pnpm", opts: { cwd: root, env } });
+
+/** The real machine. `pnpm` is how update runs pnpm (checkoutPnpm). */
+export function machine(env = process.env, pnpm, floor) {
   const os = platform();
   const which = (cmd) => {
     const r = spawnSync(os === "win32" ? "where" : "which", [cmd], { encoding: "utf8" });
     return r.status === 0 ? r.stdout.trim().split("\n")[0] : null;
   };
-  const version = (cmd, args = ["--version"]) => {
-    const r = spawnSync(cmd, args, { encoding: "utf8" });
+  const version = (cmd, args = ["--version"], opts) => {
+    const r = spawnSync(cmd, args, { encoding: "utf8", ...opts });
     return r.status === 0 ? (r.stdout || r.stderr).trim().split("\n")[0] : null;
   };
   return {
@@ -25,6 +35,8 @@ export function machine(env = process.env) {
     getuid: () => (typeof process.getuid === "function" ? process.getuid() : undefined),
     env,
     node: process.versions.node,
+    nodeFloor: floor,
+    pnpm,
     which,
     version,
     run: (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", ...opts }),
@@ -52,10 +64,8 @@ export function machine(env = process.env) {
   };
 }
 
-export function nodeVersionOk(v) {
-  const [maj, min] = v.split(".").map(Number);
-  return maj > 22 || (maj === 22 && min >= 12);
-}
+/** The checkout's Node floor (package.json engines.node), the same one update and the command use. */
+export const checkoutNodeFloor = (root) => nodeFloor(readFileSync(join(root, "package.json"), "utf8"));
 
 /** A native executable (ELF or Mach-O), as the daemon's isNative reads it (daemon/internal/runner/artifact.go). */
 function isNative(head) {
@@ -86,8 +96,9 @@ export function agentRunProblems(d) {
     if (r.status !== 0) {
       problems.push({
         text:
-          "bubblewrap cannot create a sandbox here, usually because Ubuntu 24.04 and later turn off user" +
-          '\n      namespaces by default. Allow it for bubblewrap only: see "Linux setup" in docs/daemon.md',
+          "bubblewrap cannot create a sandbox from this terminal, because Ubuntu 24.04 and later limit user" +
+          "\n      namespaces. The Control Rod app installed from the .deb can start them; to start them from a" +
+          '\n      terminal too, see "Linux setup" in docs/daemon.md',
         blocking: false,
       });
     }
@@ -112,14 +123,16 @@ export function agentCliRows(d) {
     );
   } else rows.push(`ok    claude (Claude Code, your login): ${d.version("claude") ?? "found"}`);
   const codex = d.which("codex");
-  rows.push(codex ? `ok    codex (Codex, an independent pre-check runtime): ${d.version("codex") ?? "found"}` : "--    codex (optional, for an independent pre-check runtime): not installed. npm install -g @openai/codex");
-  for (const [cmd, name] of [
-    ["agy", "Antigravity"],
-    ["grok", "Grok CLI"],
+  rows.push(codex ? `ok    codex (Codex, your login): ${d.version("codex") ?? "found"}` : "--    codex (Codex): not installed. With npm: npm install -g @openai/codex");
+  for (const [cmd, name, linux] of [
+    ["agy", "Antigravity", false],
+    ["grok", "Grok CLI", true],
   ]) {
     if (!d.which(cmd)) continue;
-    rows.push(os === "darwin" ? `ok    ${cmd} (${name}): ${d.version(cmd) ?? "found"}` : `--    ${cmd} (${name}): found, but Control Rod runs it on macOS only (its sandbox is checked there alone)`);
+    rows.push(os === "darwin" || (linux && os === "linux") ? `ok    ${cmd} (${name}): ${d.version(cmd) ?? "found"}` : `--    ${cmd} (${name}): found, but Control Rod runs it on macOS only (its sandbox is checked there alone)`);
   }
+  const opencode = d.which("opencode");
+  if (opencode) rows.push(`ok    opencode (OpenCode, open models): ${d.version("opencode") ?? "found"}`);
   return rows;
 }
 
@@ -127,9 +140,10 @@ export function agentCliRows(d) {
  * The machine rows of `doctor`. Returns the tool rows (lines), the rows that bear on agent runs
  * (agentLines, which a background start always prints), the notes that follow them, whether the app
  * can start (ok), whether agent runs can start (agentsOk, which `doctor --strict` also requires) and
- * whether this platform can never run agents (blocking, native Windows).
+ * whether this platform can never run agents (blocking, native Windows). An installed app (`packaged`)
+ * carries its own runtime and is already built, so the tools a checkout builds with are not looked for.
  */
-export function checkMachine(d, { me = "controlrod" } = {}) {
+export function checkMachine(d, { me = "controlrod", packaged = false } = {}) {
   const lines = [];
   const agentLines = [];
   let ok = true;
@@ -143,24 +157,29 @@ export function checkMachine(d, { me = "controlrod" } = {}) {
     );
     ok = false;
   }
-  // `node` on PATH is what the build and the server run; the version check reads the node running this.
-  const nodeFound = d.version("node");
-  if (nodeFound && !nodeVersionOk(d.node)) {
-    lines.push(`MISSING  node 22.12+: found ${nodeFound}, need >= v22.12.0`);
-    ok = false;
-  } else if (!nodeFound) {
-    lines.push("MISSING  node 22.12+");
-    ok = false;
-  } else lines.push(`ok    node 22.12+: ${nodeFound}`);
-  for (const [name, found, required] of [
-    ["pnpm", d.version("pnpm"), true],
-    ["go", d.version("go", ["version"]), true],
-    // The web build runs tools/check_theme_assets.py, so the first start needs Python 3.
-    ["python3 (the web build runs a Python check)", d.version("python3"), true],
-    ["uv (optional, for Python SDK and contributor checks)", d.version("uv"), false],
-  ]) {
-    lines.push(`${found ? "ok  " : required ? "MISSING" : "--  "}  ${name}${found ? `: ${found}` : ""}`);
-    if (!found && required) ok = false;
+  if (packaged) lines.push(`ok    runtime: built in (node ${d.node})`);
+  else {
+    // `node` on PATH is what the build and the server run; the version check reads the node running this.
+    const nodeFound = d.version("node");
+    const floor = d.nodeFloor;
+    if (nodeFound && !atLeast(d.node, floor)) {
+      lines.push(`MISSING  node ${floor}+: found ${nodeFound}, need >= v${floor}`);
+      ok = false;
+    } else if (!nodeFound) {
+      lines.push(`MISSING  node ${floor}+`);
+      ok = false;
+    } else lines.push(`ok    node ${floor}+: ${nodeFound}`);
+    for (const [name, found, required] of [
+      // The pnpm update runs, started where update starts it; not whatever `pnpm` is in the current folder.
+      ["pnpm", d.version(d.pnpm.cmd, ["--version"], d.pnpm.opts), true],
+      ["go", d.version("go", ["version"]), true],
+      // The web build runs tools/check_theme_assets.py, so the first start needs Python 3.
+      ["python3 (the web build runs a Python check)", d.version("python3"), true],
+      ["uv (optional, for Python SDK and contributor checks)", d.version("uv"), false],
+    ]) {
+      lines.push(`${found ? "ok  " : required ? "MISSING" : "--  "}  ${name}${found ? `: ${found}` : ""}`);
+      if (!found && required) ok = false;
+    }
   }
   const problems = agentRunProblems(d);
   if (problems.length === 0) agentLines.push("ok    agent runs: the sandbox can start on this platform");
@@ -169,7 +188,7 @@ export function checkMachine(d, { me = "controlrod" } = {}) {
   const cliRows = agentCliRows(d);
   agentLines.push(...cliRows);
   // At least one agent Control Rod can start here, found on PATH.
-  const startable = d.platform() === "darwin" ? ["claude", "codex", "agy", "grok"] : ["claude", "codex"];
+  const startable = d.platform() === "darwin" ? ["claude", "codex", "agy", "grok"] : ["claude", "codex", "grok"];
   if (!startable.some((c) => d.which(c))) agentsOk = false;
   const notes = [];
   if (problems.some((p) => !p.blocking)) {

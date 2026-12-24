@@ -122,6 +122,9 @@ export async function startStack(opts: { name: string; env?: Record<string, stri
     CONTROLROD_PORT: String(port),
     CONTROLROD_PG_PORT: String(pgPort),
     CONTROLROD_FAKE_SCRIPTS: fake,
+    // Passkeys are deferred by default (.nuclear/changes/passkeys-where-they-protect); these suites drive the real
+    // ceremony with a software passkey, so they start the control plane with passkeys on, as the API test harness does.
+    CONTROLROD_PASSKEYS: "on",
     ...opts.env,
   };
   const daemonBin = opts.daemon === false ? "" : daemonBinary();

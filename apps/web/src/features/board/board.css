@@ -652,6 +652,8 @@
 .bd-count-btn {
   border: 0;
   padding: 2px 6px;
+  /* A tap target, like the board's other controls (WCAG 2.5.8, 24 px). */
+  min-height: 24px;
   border-radius: 5px;
   background: transparent;
   color: var(--text-2);
@@ -1081,8 +1083,9 @@
   min-width: 0;
 }
 /* The column's name always gets the room it needs: the agent picker shrinks, and wraps under the
-   name when the column is narrow, never the other way round (it squeezed the name to one letter). */
-.bd-col-head:has(.bd-col-agent-select) {
+   name when the column is narrow, never the other way round (it squeezed the name to one letter).
+   The "Stop for me" switch wraps the same way; without it, it ran into the next column. */
+.bd-col-head:has(.bd-col-agent-select, .bd-col-stop) {
   flex-wrap: wrap;
   row-gap: 4px;
 }
@@ -2134,7 +2137,7 @@
     gap: 8px;
   }
   .bd-cockpit .sign-readout {
-    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-columns: auto auto minmax(14ch, 1fr);
     gap: 2px 14px;
   }
   .bd-cockpit .sign-readout-digest {
@@ -2638,6 +2641,12 @@
 }
 .bd-prompt-gear {
   padding: 0 4px;
+  /* A tap target on a phone (WCAG 2.5.8, 24 px); the glyph stays centred. */
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font: inherit;
   color: inherit;
   background: none;
@@ -2779,6 +2788,10 @@
 .bd-chip-opt-now {
   color: var(--accent);
   white-space: nowrap;
+}
+.bd-chip-opt-kind {
+  white-space: nowrap;
+  margin-left: auto;
 }
 .bd-chip-foot {
   margin: 6px 4px 2px;
@@ -3064,6 +3077,10 @@
 }
 .bd-waiting-on-card {
   all: unset;
+  /* A tap target on a phone (WCAG 2.5.8, 24 px), still read as part of the line. */
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
   cursor: pointer;
   color: var(--text);
   text-decoration: underline;
@@ -3124,3 +3141,109 @@
   white-space: nowrap;
 }
 .bd-col-stop input { margin: 0; cursor: inherit; }
+
+/* Three-way communication: the draft's read-back, shown while it waits for one confirming press. */
+.bd-readback {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding-left: 19px;
+}
+.bd-readback h4 {
+  margin: 6px 0 0;
+  font-weight: 600;
+}
+.bd-readback p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* What a running author has changed so far (LiveChanges). */
+.bd-live-changes { margin: 0.25rem 0 0.5rem; }
+.bd-live-changes > :last-child { max-height: 60vh; overflow: auto; }
+
+/* Line comments on a card's change (DiffLineComments, DiffCommentsTray): a quiet "+" on each line that
+   shows on hover or focus, the comment under its line, and one Send back with them all. */
+.diff-sign {
+  position: relative;
+}
+.diff-comment-btn {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  opacity: 0;
+}
+.diff-line:hover .diff-comment-btn,
+.diff-comment-btn:focus-visible {
+  opacity: 1;
+}
+/* "Comment on lines" pressed: every line's "+" shows as a quiet outline, for touch and keyboard. */
+.diff[data-commenting] .diff-comment-btn {
+  opacity: 1;
+  background: transparent;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.diff[data-commenting] .diff-line:hover .diff-comment-btn,
+.diff[data-commenting] .diff-comment-btn:focus-visible {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.diff-comment-toggle {
+  margin-left: auto;
+  margin-right: 8px;
+}
+.diff-comment-row td {
+  padding: 4px 8px 6px calc(8.4ch + 24px);
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.diff-comment {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-family: inherit;
+  white-space: pre-wrap;
+  color: var(--text);
+}
+.diff-comment-text {
+  flex: 1;
+}
+.diff-comment-box textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: var(--fs-small);
+}
+.diff-comment-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.diff-comment-hint {
+  margin: 4px 0;
+}
+.bd-diff-comments {
+  margin: 12px 0;
+}
+.bd-diff-comments h3 {
+  margin: 0 0 6px;
+}
+.bd-diff-comments .btn {
+  margin-top: 6px;
+}
+
+/* A note to a running agent (TellAgent). */
+.bd-tell { display: grid; gap: 0.35rem; margin: 0.25rem 0 0.5rem; }
+.bd-tell textarea { width: 100%; resize: vertical; }
+.bd-tell-actions { display: flex; gap: 0.5rem; }

@@ -4,6 +4,8 @@
 // (scripts/build-desktop.mjs). Auto-update is a documented follow-up.
 // Patterned on anomalyco/opencode (MIT) desktop packaging layout.
 
+import { fileURLToPath } from "node:url";
+
 /**
  * How the macOS app is signed, chosen from the environment so the same config serves everyone.
  *
@@ -37,6 +39,12 @@ export function hostArch(arch = process.arch) {
   return arch === "x64" ? "x64" : "arm64";
 }
 
+/** The .deb's `controlrod` terminal command (absolute: fpm maps it into the package). */
+export const DEB_CLI = fileURLToPath(new URL("./linux/controlrod", import.meta.url));
+
+/** electron-builder 26's default .deb dependencies (FpmTarget getDefaultDepends), kept when adding ours. */
+export const ELECTRON_DEB_DEPENDS = ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0"];
+
 /** @type {import("electron-builder").Configuration} */
 const config = {
   // License notices for everything bundled, generated from the packed app itself (notices.mjs).
@@ -45,6 +53,15 @@ const config = {
   productName: "Control Rod",
   copyright: "Copyright © FlyFission Consulting Group",
   asar: true,
+  // Electron fuses (security audit 2026-12-11), flipped in the binary at package time. Kept on: runAsNode
+  // (the launcher runs scripts/cr.mjs as Node) and NODE_OPTIONS, which also carries NODE_EXTRA_CA_CERTS
+  // for people behind a company proxy. ASAR integrity waits for a run on a real Mac and Windows build.
+  electronFuses: {
+    runAsNode: true,
+    enableNodeOptionsEnvironmentVariable: true,
+    enableNodeCliInspectArguments: false,
+    onlyLoadAppFromAsar: true,
+  },
   directories: {
     output: "release",
     buildResources: "assets",
@@ -123,7 +140,7 @@ const config = {
     deleteAppDataOnUninstall: false,
   },
   // Linux: AppImage (any distribution, no install) and .deb (Debian, Ubuntu), for the build machine's
-  // architecture. Agent runs need bubblewrap and socat, which the .deb recommends.
+  // architecture. Agent runs need bubblewrap and socat, which the .deb depends on.
   linux: {
     executableName: "control-rod",
     icon: "assets/icon.png",
@@ -137,7 +154,16 @@ const config = {
     artifactName: "Control-Rod-${version}-${arch}.${ext}",
   },
   deb: {
-    recommends: ["bubblewrap", "socat"],
+    // Setting `depends` replaces electron-builder's own list, so its default for deb
+    // (app-builder-lib FpmTarget getDefaultDepends) is repeated here, then the agent sandbox's two
+    // programs. Ubuntu 26.04's renamed t64 libraries provide these names. Electron also loads ALSA's
+    // libasound.so.2 at start, which that list leaves out: a minimal Ubuntu (WSL, servers, containers)
+    // lacks it and the app and the `controlrod` command fail to start. Its package was renamed in
+    // Ubuntu 24.04 (libasound2t64), so both names are accepted.
+    depends: [...ELECTRON_DEB_DEPENDS, "libasound2t64 | libasound2", "bubblewrap", "socat"],
+    recommends: [],
+    // The `controlrod` terminal command, run through the app (linux/controlrod).
+    fpm: [`${DEB_CLI}=/usr/bin/controlrod`],
   },
   appImage: {
     compression: "gzip",

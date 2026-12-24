@@ -50,7 +50,7 @@ const grokFenceExe = "/run/controlrod/grok"
 func platformGrokFence(_ *grokBridgeConfig) (grokFence, error) {
 	bwrap, err := exec.LookPath("bwrap")
 	if err != nil {
-		return nil, errors.New("bubblewrap is not installed, so Grok CLI cannot be fenced")
+		return nil, errors.New("bubblewrap is not installed, so commands cannot be fenced")
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -236,8 +236,12 @@ func (f *bwrapFence) Process(c *grokBridgeConfig, argv []string, proxyAddr strin
 	for _, name := range grokHomeWriteFiles {
 		p.show(filepath.Join(c.GrokHome, name), true)
 	}
-	// The workspace read-only (Grok writes through the bridge), its run home writable but for the
-	// commands' own folder, which Grok may not write (nothing it holds can be handed to a command).
+	// The workspace and a checkout's Git folders read-only (Grok writes through the bridge), its run
+	// home writable but for the commands' own folder, which Grok may not write (nothing it holds can
+	// be handed to a command).
+	for _, d := range c.ReadDirs {
+		p.show(d, false)
+	}
 	p.show(c.Workspace, false)
 	p.show(c.RunHome, true)
 	p.show(c.termHome(), false)
@@ -271,6 +275,9 @@ func (f *bwrapFence) OpencodeProcess(c *opencodeBridgeConfig, argv []string, pro
 		}
 	}
 	p := grokFenceBase(f.bwrap, c.fence())
+	for _, d := range c.ReadDirs {
+		p.show(d, false)
+	}
 	p.show(c.Workspace, false)
 	p.show(c.DataDir, true)
 	p.show(c.CacheDir, true)
@@ -296,12 +303,18 @@ const opencodeFenceExe = "/run/controlrod/opencode"
 func (f *bwrapFence) Command(c *grokBridgeConfig, argv []string, dir string) *exec.Cmd {
 	p := grokFenceBase(f.bwrap, c)
 	p.hide(c.RunHome)
+	for _, d := range c.ReadDirs {
+		p.show(d, false)
+	}
 	p.show(c.Workspace, false)
 	for _, d := range c.WriteDirs {
 		p.show(d, true)
 	}
 	for _, file := range c.WriteFiles {
 		p.show(file, true)
+	}
+	for _, link := range gitLinks(c.WriteDirs) {
+		p.show(link, false)
 	}
 	p.show(c.termHome(), true)
 	p.add("--chdir", dir, "--")
@@ -405,7 +418,7 @@ func GrokRelayMain(args []string) int {
 // installed and able to make the namespaces the fence uses.
 func grokFenceCheck() error {
 	if _, err := exec.LookPath("bwrap"); err != nil {
-		return refuse("bubblewrap is not installed, so Grok CLI cannot be fenced. Install bubblewrap (on Ubuntu: `sudo apt install bubblewrap`).")
+		return refuse("bubblewrap is not installed, so commands cannot be fenced. Install bubblewrap (on Ubuntu: `sudo apt install bubblewrap`).")
 	}
 	return sandboxCheck(exec.LookPath)
 }

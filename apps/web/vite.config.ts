@@ -36,6 +36,7 @@ const apiPaths = [
   "/runtimes",
   "/subscriptions",
   "/scrams",
+  "/terminals",
   "/update-notice",
   "/usage",
   "/workspace/projects",
@@ -148,7 +149,8 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       proxy: Object.fromEntries(
         // Anchored, so /office matches /office and /office/... but never /office-themes/ art.
-        apiPaths.map((p) => [`^${p}(?:[/?]|$)`, { target, changeOrigin: false, bypass: pageLoad }]),
+        // The card terminal's live connection is a WebSocket (terminal-socket.ts).
+        apiPaths.map((p) => [`^${p}(?:[/?]|$)`, { target, changeOrigin: false, bypass: pageLoad, ws: p === "/terminals" }]),
       ),
     },
     build: {

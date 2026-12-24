@@ -44,7 +44,7 @@ export function RefuelTimeline({ providers, activeRuns, now, readAt }: RefuelTim
         markers.push({
           key: `refuel-${p.id}-${w.id}`,
           label: `${providerName(p.id)} · ${windowLabel(w)}`,
-          sublabel: `Refueling in ${shortDuration(resetMs - now)} (${r.left}% left)`,
+          sublabel: `Resets in ${shortDuration(resetMs - now)} (${r.left}% left)`,
           atMs: resetMs,
           kind: "refuel",
           tone: r.tone,
@@ -82,7 +82,7 @@ export function RefuelTimeline({ providers, activeRuns, now, readAt }: RefuelTim
       <div className="cr-timeline-bar">
         <span className="muted small">
           {inHorizon.length === 0
-            ? `No scheduled refuelings inside ${horizon}.`
+            ? `No limits reset in the next ${horizon}.`
             : `${inHorizon.length} scheduled ${inHorizon.length === 1 ? "event" : "events"} within ${horizon}`}
         </span>
         <div className="cr-seg" role="group" aria-label="Timeline horizon">
@@ -115,7 +115,7 @@ export function RefuelTimeline({ providers, activeRuns, now, readAt }: RefuelTim
                 key={m.key}
                 className={`cr-tl-pip kind-${m.kind} tone-${m.tone}`}
                 style={{ left: `${pct.toFixed(1)}%` }}
-                title={`${m.label} — ${m.sublabel}`}
+                title={`${m.label}: ${m.sublabel}`}
               />
             );
           })}
@@ -147,7 +147,7 @@ export function RefuelTimeline({ providers, activeRuns, now, readAt }: RefuelTim
 
       {later.length > 0 && (
         <p className="muted small cr-tl-later">
-          Beyond {horizon}: {later.length} later {later.length === 1 ? "refueling" : "refuelings"} ({later[0]!.label} — {later[0]!.sublabel}).
+          Beyond {horizon}: {later.length} later {later.length === 1 ? "reset" : "resets"} ({later[0]!.label}: {later[0]!.sublabel}).
         </p>
       )}
     </div>

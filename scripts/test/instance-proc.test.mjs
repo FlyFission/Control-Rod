@@ -65,3 +65,67 @@ test("with ps off PATH, this process is still found on Linux", () => {
     process.env.PATH = path;
   }
 });
+
+// macOS ships ps setuid root, and a sandbox refuses to start it (EPERM), as Control Rod's card test
+// fence does (Dec 12: the leftover-database test failed inside it). pgrep is not setuid.
+test("commandOf reads the command line with pgrep when ps cannot start", async () => {
+  const { commandOf } = await import("../lib/instance.mjs");
+  // Pids above Linux's largest pid_max (2^22), so /proc never answers first on a Linux runner.
+  const calls = [];
+  const run = (cmd, args) => {
+    calls.push(cmd);
+    if (cmd === "ps") return { error: Object.assign(new Error("spawnSync ps EPERM"), { code: "EPERM" }), status: null, stdout: "" };
+    return { status: 0, stdout: "688 /usr/sbin/distnoted agent\n5000001 node -e setInterval(() => {}, 1000) postgres -D pg\n50000010 other\n" };
+  };
+  assert.equal(commandOf(5000001, run), "node -e setInterval(() => {}, 1000) postgres -D pg");
+  assert.deepEqual(calls, ["ps", "pgrep"]);
+  assert.equal(commandOf(5000002, run), null, "a pid pgrep does not list is gone");
+  // When ps runs, its answer stands and pgrep is never asked.
+  const ran = [];
+  assert.equal(commandOf(5000001, (cmd) => (ran.push(cmd), { status: 0, stdout: "postgres -D pg\n" })), "postgres -D pg");
+  assert.deepEqual(ran, ["ps"]);
+});
+
+// The two other ps lookups inside such a sandbox: the parent from lsof, the start time from the
+// kernel's process record (no macOS command but ps prints one).
+test("parentOf reads the parent with lsof when ps cannot start", async () => {
+  const { parentOf } = await import("../lib/instance.mjs");
+  const calls = [];
+  const run = (cmd, args) => {
+    calls.push(cmd);
+    if (cmd === "ps") return { error: Object.assign(new Error("spawnSync ps EPERM"), { code: "EPERM" }), status: null, stdout: "" };
+    return { status: 0, stdout: `p${args[2]}\nR4242\nfcwd\n` };
+  };
+  assert.equal(parentOf(5000001, run), 4242);
+  assert.deepEqual(calls, ["ps", "lsof"]);
+  assert.equal(parentOf(5000001, (cmd) => (cmd === "ps" ? { error: { code: "EPERM" } } : { status: 1, stdout: "" })), null, "a pid lsof cannot read has no parent");
+  assert.equal(parentOf(5000001, (cmd) => (cmd === "ps" ? { error: { code: "EPERM" } } : { status: 0, stdout: "p5000001\nR1\n" })), null, "launchd is no parent of ours");
+});
+
+test("kinfoStarted keeps only a start time the kernel gave", async () => {
+  const { kinfoStarted } = await import("../lib/instance.mjs");
+  const said = (stdout, status = 0) => () => ({ status, stdout });
+  assert.equal(kinfoStarted(1, said("1797687602.242641\n")), "kinfo 1797687602.242641");
+  assert.equal(kinfoStarted(1, said("\n")), null, "a process that is gone");
+  assert.equal(kinfoStarted(1, said("0.000000\n")), null, "an empty record");
+  assert.equal(kinfoStarted(1, said("", 1)), null, "python3 failed");
+  assert.equal(kinfoStarted(1, () => ({ error: { code: "ENOENT" } })), null, "no python3");
+});
+
+test("kinfoStarted reads a real process's start time on macOS", { skip: process.platform !== "darwin" }, async () => {
+  const { kinfoStarted } = await import("../lib/instance.mjs");
+  const { spawn } = await import("node:child_process");
+  const child = spawn("sleep", ["30"], { stdio: "ignore" });
+  try {
+    const first = kinfoStarted(child.pid);
+    assert.match(first, /^kinfo \d+\.\d{6}$/);
+    const sec = Number(first.split(" ")[1]);
+    assert.ok(Math.abs(sec - Date.now() / 1000) < 60, `${first} is about now`);
+    assert.equal(kinfoStarted(child.pid), first, "the same process reads the same");
+    assert.notEqual(kinfoStarted(process.pid), first, "another process reads another");
+  } finally {
+    child.kill("SIGKILL");
+  }
+  await new Promise((r) => child.once("exit", r));
+  assert.equal(kinfoStarted(child.pid), null, "a process that is gone has none");
+});

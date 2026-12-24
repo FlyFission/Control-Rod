@@ -1,0 +1,26 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "AgentUpdateTask.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "agents": {
+            "type": "array",
+            "items": {
+                "$ref": "AgentId.json"
+            },
+            "minItems": 1,
+            "maxItems": 5
+        }
+    },
+    "required": [
+        "id",
+        "agents"
+    ],
+    "description": "An agent update the daemon takes: agents by ID only; the daemon picks each command.",
+    "unevaluatedProperties": false
+}

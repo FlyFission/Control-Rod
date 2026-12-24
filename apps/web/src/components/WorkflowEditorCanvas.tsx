@@ -21,6 +21,7 @@ import {
   STAGE_DUTY,
   stageDefaultAgent,
   stagePerformer,
+  stageSeatAgent,
   stageTakesSkills,
   type SkillBlockSpec,
   type WorkflowLaneSpec,
@@ -48,6 +49,10 @@ export interface WorkflowEditorCanvasProps {
   onMoveSkill: (blockId: string, targetStageId: string) => void;
   onReorderSkillInStage: (stageId: string, blockId: string, direction: "earlier" | "later") => void;
   onAssignAgentToSkill: (blockId: string, agentId: string | null) => void;
+  /** An agent dropped, picked or assigned on a stage; null hands the stage back to the project's seat. */
+  onAssignAgentToStage: (stageId: string, agentId: string | null) => void;
+  /** One plain line about the last agent given to a stage, shown in that stage. */
+  stageNote?: { stageId: string; text: string; tone: "ok" | "warn" } | null;
 }
 
 interface StageNodeData extends Record<string, unknown> {
@@ -68,6 +73,8 @@ interface StageNodeData extends Record<string, unknown> {
   onMoveSkill: (blockId: string, targetStageId: string) => void;
   onReorderSkillInStage: (stageId: string, blockId: string, direction: "earlier" | "later") => void;
   onAssignAgentToSkill: (blockId: string, agentId: string | null) => void;
+  onAssignAgentToStage: (stageId: string, agentId: string | null) => void;
+  stageNote: { stageId: string; text: string; tone: "ok" | "warn" } | null;
 }
 
 type EditorStageNode = Node<StageNodeData, "stage">;
@@ -77,7 +84,7 @@ const STAGE_GAP_X = 48;
 const STAGE_GAP_Y = 36;
 
 function estimateStageHeight(stage: WorkflowStageSpec, hasViolations = false): number {
-  const base = 164;
+  const base = 204;
   const perSkill = 148;
   const alertPad = hasViolations ? 44 : 0;
   return Math.max(240, base + stage.skills.length * perSkill + alertPad);
@@ -102,10 +109,11 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
     onMoveSkill,
     onReorderSkillInStage,
     onAssignAgentToSkill,
+    onAssignAgentToStage,
+    stageNote,
   } = data;
 
   const [dragOverStage, setDragOverStage] = useState(false);
-  const [dragOverBlockId, setDragOverBlockId] = useState<string | null>(null);
 
   const isChecker = Boolean(stage.isBlindChecker) || stage.role === "pre-check";
   const isAuthor = stage.role === "author";
@@ -114,9 +122,18 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
   const built = isStageBuilt(stage);
   const defaultAgentId = stageDefaultAgent(stage, council);
   const defaultAgentName = defaultAgentId ? displayNameForAgent(defaultAgentId) : "Unassigned";
+  const seatAgentId = stageSeatAgent(stage, council);
+  const note = stageNote && stageNote.stageId === stage.id ? stageNote : null;
   const forkedLaneIds = new Set(lanes.filter((l) => l.forked).map((l) => l.id));
 
   const handleStageDragOver = (e: DragEvent<HTMLDivElement>) => {
+    // Every stage takes an agent drop, so a stage that cannot take one can say why.
+    if (e.dataTransfer.types.includes(AGENT_DRAG_MIME)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      setDragOverStage(true);
+      return;
+    }
     // Review and ship are not agent work, so a skill cannot be dropped on them.
     if (!takesSkills) return;
     if (
@@ -132,6 +149,11 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
   const handleStageDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragOverStage(false);
+    const agentId = e.dataTransfer.getData(AGENT_DRAG_MIME);
+    if (agentId) {
+      onAssignAgentToStage(stage.id, agentId);
+      return;
+    }
     if (!takesSkills) return;
     const blockId = e.dataTransfer.getData(SKILL_BLOCK_DRAG_MIME);
     if (blockId) {
@@ -158,25 +180,6 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
     e.dataTransfer.effectAllowed = "move";
   };
 
-  const handleBlockDragOver = (e: DragEvent<HTMLElement>, blockId: string) => {
-    if (e.dataTransfer.types.includes(AGENT_DRAG_MIME)) {
-      e.preventDefault();
-      e.stopPropagation();
-      e.dataTransfer.dropEffect = "copy";
-      setDragOverBlockId(blockId);
-    }
-  };
-
-  const handleBlockDrop = (e: DragEvent<HTMLElement>, blockId: string) => {
-    const agentId = e.dataTransfer.getData(AGENT_DRAG_MIME);
-    if (agentId) {
-      e.preventDefault();
-      e.stopPropagation();
-      setDragOverBlockId(null);
-      onAssignAgentToSkill(blockId, agentId);
-    }
-  };
-
   const handleInPos = direction === "LR" ? Position.Left : Position.Top;
   const handleOutPos = direction === "LR" ? Position.Right : Position.Bottom;
 
@@ -185,7 +188,10 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
       className={`wfe-stage${isChecker ? " wfe-stage-checker" : ""}${!built ? " wfe-stage-coming" : ""}${dragOverStage ? " wfe-drop-active" : ""}`}
       data-stage-id={stage.id}
       onDragOver={handleStageDragOver}
-      onDragLeave={() => setDragOverStage(false)}
+      onDragLeave={(e) => {
+        // Moving onto a child of the stage is still over the stage.
+        if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDragOverStage(false);
+      }}
       onDrop={handleStageDrop}
     >
       <Handle type="target" position={handleInPos} isConnectable={false} className="wf-handle" />
@@ -234,7 +240,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
               {defaultAgentId ? (
                 <AgentMark id={defaultAgentId} name={defaultAgentName} size={18} />
               ) : null}
-              <span>Council seat: {defaultAgentName}</span>
+              <span>Agent: {defaultAgentId ? defaultAgentName : "none ready yet"}</span>
             </span>
           ) : (
             <span className="wfe-seat-badge">{performer === "person" ? "You" : "Control Rod"}</span>
@@ -243,6 +249,38 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
           {isChecker && <span className="wfe-pill wfe-pill-checker">No fallback · blind</span>}
           {isAuthor && <span className="wfe-pill wfe-pill-fallback">Author fallback</span>}
         </div>
+        {performer === "agents" && (
+          <div className="wfe-stage-agent nodrag nopan">
+            <select
+              className="wfe-select"
+              aria-label={`Agent for ${stage.label}`}
+              value={stage.agent ?? ""}
+              onChange={(e) => onAssignAgentToStage(stage.id, e.target.value || null)}
+            >
+              <option value="">Project's pick ({seatAgentId ? displayNameForAgent(seatAgentId) : "none ready yet"})</option>
+              {AGENTS.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}{a.runnable ? "" : " (not sandboxed yet)"}
+                </option>
+              ))}
+              {userModels.map((m) => (
+                <option key={m} value={m}>
+                  {displayNameForAgent(m)}
+                </option>
+              ))}
+            </select>
+            {selectedAgentId && selectedAgentId !== (stage.agent ?? null) && (
+              <button type="button" className="wfe-btn wfe-btn-xs" onClick={() => onAssignAgentToStage(stage.id, selectedAgentId)}>
+                Use {displayNameForAgent(selectedAgentId)} here
+              </button>
+            )}
+          </div>
+        )}
+        {note && (
+          <p className={`wfe-stage-note${note.tone === "warn" ? " wfe-stage-note-warn" : ""}`} role="status">
+            {note.text}
+          </p>
+        )}
       </div>
 
       {/* The duty lines sit outside the list, which holds only skills, and is a list only when it has some. */}
@@ -259,10 +297,10 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
         {...(stage.skills.length > 0 ? { role: "list", "aria-label": `${stage.label} skills` } : {})}
       >
         {stage.skills.length === 0 ? (
-          takesSkills ? <div className="wfe-stage-empty">Drop skills here from swim lanes</div> : null
+          takesSkills ? <div className="wfe-stage-empty">Drop skills here from the skill library</div> : null
         ) : (
           stage.skills.map((block, idx) => {
-            const violations = validation.blockViolations[block.id] ?? [];
+            const violations = (validation.blockViolations[block.id] ?? []).filter((v) => v.code !== "SKILL_NEED_UNMET");
             const hasViolation = violations.length > 0;
             const effectiveAgent = block.agent ?? null;
             const isModified = forkedLaneIds.has(block.packId);
@@ -274,10 +312,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
                 role="listitem"
                 draggable
                 onDragStart={(e) => handleBlockDragStart(e, block)}
-                onDragOver={(e) => handleBlockDragOver(e, block.id)}
-                onDragLeave={() => setDragOverBlockId(null)}
-                onDrop={(e) => handleBlockDrop(e, block.id)}
-                className={`wfe-skill${hasViolation ? " wfe-skill-violation" : ""}${dragOverBlockId === block.id ? " wfe-drop-active" : ""}`}
+                className={`wfe-skill${hasViolation ? " wfe-skill-violation" : ""}`}
                 data-block-id={block.id}
               >
                 <div className="wfe-skill-top">
@@ -326,7 +361,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
                         <span>{displayNameForAgent(effectiveAgent)}</span>
                       </>
                     ) : (
-                      <span className="muted">Council seat</span>
+                      <span className="muted">Stage agent ({defaultAgentId ? defaultAgentName : "none ready yet"})</span>
                     )}
                   </span>
 
@@ -346,7 +381,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
                       value={block.agent ?? ""}
                       onChange={(e) => onAssignAgentToSkill(block.id, e.target.value || null)}
                     >
-                      <option value="">Council seat ({defaultAgentName})</option>
+                      <option value="">Stage agent ({defaultAgentId ? defaultAgentName : "none ready yet"})</option>
                       {AGENTS.map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.name}{a.runnable ? "" : " (not sandboxed yet)"}
@@ -403,6 +438,8 @@ export function WorkflowEditorCanvas({
   onMoveSkill,
   onReorderSkillInStage,
   onAssignAgentToSkill,
+  onAssignAgentToStage,
+  stageNote = null,
 }: WorkflowEditorCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(1200);
@@ -461,7 +498,7 @@ export function WorkflowEditorCanvas({
     let maxH = 340;
 
     spec.stages.forEach((stage, index) => {
-      const hasViolations = stage.skills.some((b) => (validation.blockViolations[b.id]?.length ?? 0) > 0);
+      const hasViolations = stage.skills.some((b) => validation.blockViolations[b.id]?.some((v) => v.code !== "SKILL_NEED_UNMET"));
       const h = Math.max(measuredHeights[stage.id] ?? 0, estimateStageHeight(stage, hasViolations));
       const pos = direction === "LR" ? { x: cursorX, y: 16 } : { x: 12, y: cursorY };
       builtNodes.push({
@@ -492,6 +529,8 @@ export function WorkflowEditorCanvas({
           onMoveSkill,
           onReorderSkillInStage,
           onAssignAgentToSkill,
+          onAssignAgentToStage,
+          stageNote,
         },
       });
 
@@ -540,6 +579,8 @@ export function WorkflowEditorCanvas({
     onMoveSkill,
     onReorderSkillInStage,
     onAssignAgentToSkill,
+    onAssignAgentToStage,
+    stageNote,
   ]);
 
   // Which stages the frame shows. A row of stages wider than the frame scrolls sideways; the toolbar then

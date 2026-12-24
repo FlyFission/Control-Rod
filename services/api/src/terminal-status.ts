@@ -7,8 +7,9 @@ import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import type { Db } from "./db/index.js";
 import { type AgentSession, liveAgentSession } from "./agent-sessions.js";
-import { type RepoCommand, detectRepoCommands } from "./repo-commands.js";
+import { type RepoCommand, commandInputs, detectRepoCommands } from "./repo-commands.js";
 import { MAX_RUN_EVENTS } from "./run-limits.js";
+import { boundGitDir, cardGitEnv, gitLinkIntact } from "./card-terminals.js";
 
 const run = promisify(execFile);
 
@@ -49,6 +50,11 @@ export interface TerminalAction {
   label: string;
   /** Typed into the shell, as if the person typed it, and run with Enter. */
   command: string;
+  /**
+   * Set when the card changed a file that decides what the command runs: the command is then typed
+   * but not run, so the person reads it first. `runs` is the script's text, when it has one.
+   */
+  changed?: { files: string[]; runs?: string };
 }
 
 export interface TerminalStatus {
@@ -82,16 +88,27 @@ export function parseGitStatus(out: string): GitStatus {
   return s;
 }
 
-export async function gitStatus(folder: string, env: NodeJS.ProcessEnv = process.env): Promise<GitStatus | null> {
+/**
+ * The card folder's Git status, read through the Git folder bound at capture (`gitDir`), never through
+ * whatever the folder's `.git` entry names now: the agent can write its folder, and a `.git` it points at a
+ * Git folder of its own would have git run that folder's commands (a clean filter) as the person. Null
+ * when the capture names no Git folder or the folder's `.git` no longer leads to it.
+ */
+export async function gitStatus(folder: string, gitDir: string | null, env: NodeJS.ProcessEnv = process.env): Promise<GitStatus | null> {
+  if (!gitDir || !gitLinkIntact(folder, gitDir)) return null;
   try {
     // The person's environment without Control Rod's own settings; no fsmonitor, no system config,
-    // no index lock taken.
-    const { stdout } = await run("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"], {
-      cwd: folder,
-      timeout: 5000,
-      maxBuffer: 4 * 1024 * 1024,
-      env: { ...env, GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
-    });
+    // no index lock taken. Git's own GIT_DIR-style settings from the environment are dropped too.
+    const { stdout } = await run(
+      "git",
+      ["--git-dir", gitDir, "--work-tree", folder, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch", "--ignore-submodules=dirty"],
+      {
+        cwd: folder,
+        timeout: 5000,
+        maxBuffer: 4 * 1024 * 1024,
+        env: cardGitEnv(env),
+      },
+    );
     return parseGitStatus(stdout);
   } catch {
     return null;
@@ -257,6 +274,9 @@ export const RESUME: readonly { runtime: string; bin: string; label: string; com
   { runtime: "claude", bin: "claude", label: "Claude Code: continue the last session here", command: "claude --continue" },
   { runtime: "codex", bin: "codex", label: "Codex: resume the last session", command: "codex resume --last" },
   { runtime: "opencode", bin: "opencode", label: "opencode: continue the last session here", command: "opencode --continue" },
+  { runtime: "agy", bin: "agy", label: "Antigravity: continue the last conversation here", command: "agy --continue" },
+  { runtime: "grok", bin: "grok", label: "Grok Build: continue the last session here", command: "grok --continue" },
+  { runtime: "cursor", bin: "cursor-agent", label: "Cursor: resume the last chat", command: "cursor-agent resume" },
 ];
 
 export function resumeActions(agent: CardAgent | null, env: NodeJS.ProcessEnv): TerminalAction[] {
@@ -268,12 +288,142 @@ export function resumeActions(agent: CardAgent | null, env: NodeJS.ProcessEnv): 
 
 const RUN_LABEL: Record<RepoCommand["kind"], string> = { test: "Run tests", lint: "Lint", typecheck: "Type check", build: "Build" };
 
-export function runActions(folder: string): TerminalAction[] {
-  if (!existsSync(folder)) return [];
-  return detectRepoCommands(folder).map((c) => ({ id: `run-${c.kind}`, label: `${RUN_LABEL[c.kind]} (${c.command})`, command: c.command }));
+/**
+ * Which of `names` (files or folders at the top of the card folder) differ from the card's commit:
+ * changed, added, deleted, or new and ignored. Read through the bound Git folder, as `gitStatus` is.
+ * Null when that cannot be told, which callers treat as all changed.
+ */
+export async function changedSince(folder: string, gitDir: string | null, names: readonly string[], env: NodeJS.ProcessEnv = process.env): Promise<Set<string> | null> {
+  if (!gitDir || !gitLinkIntact(folder, gitDir)) return null;
+  try {
+    const { stdout } = await run(
+      "git",
+      ["--git-dir", gitDir, "--work-tree", folder, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--no-renames", "--ignore-submodules=dirty", "--", ...names.map((n) => `:(literal)${n}`)],
+      { cwd: folder, timeout: 5000, maxBuffer: 4 * 1024 * 1024, env: cardGitEnv(env) },
+    );
+    const changed = new Set<string>();
+    for (const entry of stdout.split("\0")) {
+      const path = entry.slice(3);
+      if (!path) continue;
+      const top = path.split("/")[0]!;
+      if (names.includes(top)) changed.add(top);
+    }
+    return changed;
+  } catch {
+    return null;
+  }
 }
 
-export async function terminalStatus(db: Db, packageId: string, folder: string, env: NodeJS.ProcessEnv): Promise<TerminalStatus> {
-  const [git, agent] = await Promise.all([gitStatus(folder, env), cardAgent(db, packageId)]);
-  return { git, agent, live: liveAgentSession(folder, env), run: runActions(folder), resume: resumeActions(agent, env) };
+export function runActions(folder: string): TerminalAction[] {
+  return runCommands(folder).map(({ action }) => action);
+}
+
+function runCommands(folder: string): { command: RepoCommand; action: TerminalAction }[] {
+  if (!existsSync(folder)) return [];
+  return detectRepoCommands(folder).map((c) => ({ command: c, action: { id: `run-${c.kind}`, label: `${RUN_LABEL[c.kind]} (${c.command})`, command: c.command } }));
+}
+
+/** The run actions, each marked when the card changed a file that decides what it runs. */
+export async function checkedRunActions(folder: string, gitDir: string | null, env: NodeJS.ProcessEnv = process.env): Promise<TerminalAction[]> {
+  const commands = runCommands(folder);
+  if (!commands.length) return [];
+  const names = [...new Set(commands.flatMap(({ command }) => commandInputs(command)))];
+  const changed = await changedSince(folder, gitDir, names, env);
+  return commands.map(({ command, action }) => {
+    const files = commandInputs(command).filter((n) => changed === null || changed.has(n));
+    if (!files.length) return action;
+    return { ...action, changed: { files: changed === null ? [command.source] : files, ...(command.script ? { runs: command.script } : {}) } };
+  });
+}
+
+/**
+ * Whether a program of this agent runs below `pid` (the terminal's pty helper) now. Its session record
+ * stays fresh for a while after it quits, so the record alone kept naming an agent that had exited.
+ * A process is the agent's when its program, or the script a runtime such as node runs, is named
+ * after the agent (`claude`, `codex-aarch64-apple-darwin`, `node …/bin/codex.js`). Unknown (the
+ * listing failed) reads as running: the bar only ever loses a name it cannot confirm is gone.
+ */
+export async function agentRunsUnder(pid: number, runtime: string): Promise<boolean> {
+  let listing: string | null;
+  try {
+    listing = (await run("ps", ["-A", "-o", "pid=,ppid=,args="], { timeout: 2000, maxBuffer: 8 * 1024 * 1024 })).stdout;
+  } catch (e) {
+    // macOS ships ps setuid, and a sandbox refuses to start it. pgrep is not setuid: walk down
+    // from the helper with it instead. Any other failure stays unknown.
+    listing = (e as NodeJS.ErrnoException).code === "EPERM" ? await pgrepListing(pid) : null;
+  }
+  return listing === null ? true : agentInListing(listing, pid, runtime);
+}
+
+/** The processes below `root` as `pid ppid args` lines, read with pgrep, or null when unknown. */
+export async function pgrepListing(root: number, limit = 512): Promise<string | null> {
+  const lines: string[] = [];
+  const queue = [root];
+  const seen = new Set(queue);
+  while (queue.length && lines.length < limit) {
+    const parent = queue.shift()!;
+    let out: string;
+    try {
+      // Each pgrep prints whole command lines with its own flag: -lf on macOS, -a on Linux.
+      const whole = process.platform === "darwin" ? ["-lf"] : ["-a"];
+      out = (await run("pgrep", [...whole, "-P", String(parent)], { timeout: 2000 })).stdout;
+    } catch (e) {
+      // pgrep exits 1 when nothing matches.
+      if ((e as { code?: unknown }).code === 1) continue;
+      return null;
+    }
+    for (const line of out.split("\n")) {
+      const m = /^(\d+)\s+(.*)$/.exec(line);
+      if (!m) continue;
+      const child = Number(m[1]);
+      if (seen.has(child)) continue;
+      seen.add(child);
+      queue.push(child);
+      lines.push(`${child} ${parent} ${m[2]}`);
+    }
+  }
+  // Stopped at the limit with parents left unread: the listing is not whole, so it is unknown.
+  return queue.length ? null : lines.join("\n");
+}
+
+export function agentInListing(listing: string, pid: number, runtime: string): boolean {
+  const children = new Map<number, number[]>();
+  const args = new Map<number, string>();
+  for (const line of listing.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (!m) continue;
+    const [p, pp] = [Number(m[1]), Number(m[2])];
+    args.set(p, m[3]!);
+    children.set(pp, [...(children.get(pp) ?? []), p]);
+  }
+  const named = (a: string) =>
+    a
+      .split(/\s+/)
+      .slice(0, 2)
+      .some((t) => (t.split("/").pop() ?? "").startsWith(runtime));
+  const seen = new Set<number>();
+  const stack = [...(children.get(pid) ?? [])];
+  while (stack.length) {
+    const p = stack.pop()!;
+    if (seen.has(p)) continue;
+    seen.add(p);
+    if (named(args.get(p) ?? "")) return true;
+    stack.push(...(children.get(p) ?? []));
+  }
+  return false;
+}
+
+/** `repo` is a repository shell's own Git folder; a card's comes from its binding, and it has the card's agent. */
+export async function terminalStatus(db: Db, packageId: string, folder: string, env: NodeJS.ProcessEnv, repo?: { gitDir: string | null }, helperPid?: number | null): Promise<TerminalStatus> {
+  const gitDir = repo ? repo.gitDir : await boundGitDir(db, packageId);
+  const [git, agent, runs] = await Promise.all([
+    gitStatus(folder, gitDir, env),
+    repo ? Promise.resolve(null) : cardAgent(db, packageId),
+    checkedRunActions(folder, gitDir, env),
+  ]);
+  let live = liveAgentSession(folder, env);
+  // Named only while that agent still runs in this terminal; a session record written moments ago
+  // by an agent that has quit, or by one in another window, is not this terminal's.
+  if (live && helperPid && !(await agentRunsUnder(helperPid, live.runtime))) live = null;
+  return { git, agent, live, run: runs, resume: resumeActions(agent, env) };
 }

@@ -76,6 +76,12 @@ describe("card lines", () => {
     expect(runLog).toHaveBeenCalledWith("P-9", "R-1");
   });
 
+  it("puts no space before the comma that ends the step and starts the time", async () => {
+    wrap(<Card pkg={pkg} kinds={["code"]} column="drafting" next={{ tone: "wait", text: "Tool: run_terminal_command ", since: new Date().toISOString() }} onOpen={() => undefined} runRunning runningRunId="R-1" />);
+    await screen.findByText("Step 2 of 3: Writing tests");
+    expect(document.querySelector(".bd-next")!.textContent).toMatch(/Tool: run_terminal_command, /);
+  });
+
   it("reads no log for a card whose run is not running", () => {
     runLog.mockClear();
     wrap(<Card pkg={pkg} kinds={["code"]} column="ready" next={{ tone: "wait", text: "Waiting for a free agent" }} onOpen={() => undefined} runningRunId="R-1" />);

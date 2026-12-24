@@ -881,6 +881,25 @@
   font-size: var(--fs-chip);
   color: var(--text-2);
 }
+.wfe-stage-agent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.wfe-stage-agent .wfe-select {
+  flex: 1 1 140px;
+  min-width: 0;
+  font-size: var(--fs-chip);
+}
+.wfe-stage-note {
+  margin: 6px 0 0;
+  font-size: var(--fs-chip);
+  color: var(--text-2);
+}
+.wfe-stage-note-warn {
+  color: var(--needs);
+}
 .wfe-stage-skills {
   display: grid;
   gap: 7px;
@@ -1959,4 +1978,31 @@
   .wfs-two-col {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Tuning controls and the skill library, closed until asked for (calm first view). */
+.wfe-advanced,
+.wfe-library {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.wfe-advanced > summary,
+.wfe-library > summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.wfe-library > summary {
+  color: var(--text);
+  font-weight: 600;
+}
+.wfe-advanced-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  margin-top: 10px;
+}
+.wfe-advanced-body > :last-child {
+  flex-basis: 100%;
 }

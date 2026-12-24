@@ -26,6 +26,8 @@ export interface InstanceModule {
   ) => Promise<boolean>;
   freeOrphanedSegments: () => number;
   alive: (pid: number) => boolean;
+  /** The launcher's environment with only what the stack uses (macOS); see scripts/lib/stack-env.mjs. */
+  stackStartEnv?: (home: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => NodeJS.ProcessEnv;
 }
 
 export type LifecycleState =
@@ -247,13 +249,17 @@ export class DesktopLifecycle {
       }
     }
 
+    // On macOS any program can read another's start-up environment, so the launcher starts with only
+    // what the stack uses; the secrets it needs reach the control plane in a private file instead.
+    const launchEnv = instance.stackStartEnv ? instance.stackStartEnv(this.home, childEnv, this.platform) : childEnv;
+
     const scriptPath = join(this.runtimeRoot, "scripts", "cr.mjs");
     let exited = false;
     let exitInfo = "";
 
     const child = this.spawnFn(this.nodeExecPath, [scriptPath, "start", "--foreground", "--no-open"], {
       cwd: this.runtimeRoot,
-      env: childEnv,
+      env: launchEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
 

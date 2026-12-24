@@ -1,4 +1,4 @@
-import { plainError } from "./plainError.js";
+import { plainStop } from "./plainError.js";
 import type { ActionDescriptor, AdminView, OfficeItem, PackageView, PersonVerificationEntry, Run, WorkPackage } from "../api/types.js";
 import { CHECKER_COULD_NOT_CONFIRM, NEEDS_YOUR_DECISION, blockUnverifiedAccept, boardColumn, isVerified, preCheckState, waitsOnPersonAfterCheck } from "./board.js";
 
@@ -18,9 +18,11 @@ export type NextLine = {
  * The run that ended without a result and is the card's to fix: the newest author or pre-check run,
  * when it failed, was stopped or was lost and has not been queued again. A failed check is not the author's fault, so the next step is to run it again, not to return the work.
  */
-export function stalledRun(runs: readonly Run[] | undefined): Run | undefined {
+export function stalledRun(runs: readonly Run[] | undefined, revision?: number): Run | undefined {
+  // A run of an earlier revision is history: after a return the card is back in Agent working and its
+  // new attempt has not been queued yet, so an old failure must not read as this attempt's.
   const newest = [...(runs ?? [])]
-    .filter((r) => r.role === "author" || r.role === "pre-check")
+    .filter((r) => (r.role === "author" || r.role === "pre-check") && (revision === undefined || r.package_revision === undefined || r.package_revision === revision))
     .sort((a, b) => (Date.parse(b.queued_at) || 0) - (Date.parse(a.queued_at) || 0))[0];
   if (!newest) return undefined;
   if (newest.status !== "failed" && newest.status !== "stopped" && newest.status !== "lost") return undefined;
@@ -34,7 +36,7 @@ export function stalledLine(run: Run, checkBlocked?: { reason?: string }): NextL
   const what =
     run.status === "lost" ? `${who} stopped answering` : run.status === "stopped" ? `${who} was stopped` : `${who} could not finish`;
   // The plain sentence, not the runner's own text: that stays one click away in the run log.
-  const detail = plainError(run.error)?.what;
+  const detail = plainStop(run.error, run.failure_kind)?.what;
   // A check of this same deliverable already failed: the server refuses another until the author
   // revises it or the owner signs an override, so Run again would only be refused.
   if (run.role === "pre-check" && checkBlocked) {
@@ -135,20 +137,22 @@ export function acceptedLine(pr: PackageView["pull_request"]): NextLine {
   const w = pr?.state === "opened" ? pr.watch : undefined;
   if (w?.state === "merged") return { tone: "ok", text: "Merged" };
   if (w?.state === "closed") return { tone: "ok", text: "Pull request closed" };
-  if (w?.conflicts) return { tone: "needs", text: "Pull request conflicts with its base" };
-  if (w?.checks === "failing") return { tone: "needs", text: failingWords(w.failing_checks) };
-  if (w?.changes_requested) return { tone: "needs", text: "A reviewer asked for changes" };
+  // The card is accepted: it asks nothing more of the person. What happens on the pull request is
+  // news about that pull request, so it is shown as waiting, never as "Needs you".
+  if (w?.conflicts) return { tone: "wait", text: "Pull request conflicts with its base" };
+  if (w?.checks === "failing") return { tone: "wait", text: failingWords(w.failing_checks) };
+  if (w?.changes_requested) return { tone: "wait", text: "A reviewer asked for changes" };
   if (w?.checks === "pending") return { tone: "wait", text: "Checks running on the pull request" };
   if (w) return { tone: "needs", text: "Pull request ready for you to merge" };
   return { tone: "ok", text: "Accepted" };
 }
 
-/** "Check failing: api tests", "Checks failing: api tests and 2 more", or the plain words without names. */
+/** "Pull request check failing: api tests", "Pull request checks failing: api tests and 2 more", or the plain words without names. */
 export function failingWords(names: readonly string[] | undefined): string {
   const list = (names ?? []).filter(Boolean);
-  if (list.length === 0) return "Checks failing on the pull request";
-  if (list.length === 1) return `Check failing: ${list[0]}`;
-  return `Checks failing: ${list[0]} and ${list.length - 1} more`;
+  if (list.length === 0) return "Pull request checks are failing";
+  if (list.length === 1) return `Pull request check failing: ${list[0]}`;
+  return `Pull request checks failing: ${list[0]} and ${list.length - 1} more`;
 }
 
 /** Why an action is refused, in the API's own words where it gave them. */
@@ -162,6 +166,9 @@ function refusalText(a: ActionDescriptor): string {
  * The one line on a card that says what happens next: the first allowed action, or why the card waits,
  * or that it is blocked for want of a second qualified person (spec 6.2, O6).
  */
+/** A queued run held because no agent at all is ready (services/api work.ts, `no-agent:`), whatever its lane. */
+export const isNoAgentHold = (run: Pick<Run, "waiting_key">): boolean => run.waiting_key?.startsWith("no-agent:") === true;
+
 /** Decisions a person may always take on live work; they never make the card's next line. */
 const ESCAPE_HATCHES: ReadonlySet<string> = new Set(["return", "reject"]);
 
@@ -173,7 +180,7 @@ export function nextLine(i: NextInput): NextLine {
   // A run that ended without a result needs the person, and the step is to run it again. Returning
   // the work would send a finished author back over a check that never ran. It comes before the
   // verification lines: an earlier pass must not hide a later run that needs recovering.
-  const stalled = i.runActive ? undefined : stalledRun(i.runs);
+  const stalled = i.runActive ? undefined : stalledRun(i.runs, pkg.revision);
   if (stalled) return stalledLine(stalled, i.checkBlocked);
 
   // The author stopped to ask: the card waits on the person's answer.
@@ -198,6 +205,10 @@ export function nextLine(i: NextInput): NextLine {
         (i.heldPreCheck || queuedHold?.role === "pre-check") &&
         (holdReason === undefined || /independent runtime/i.test(holdReason)))
     : Boolean(i.heldPreCheck);
+
+  // No agent is ready at all: only the person can fix that, so the card asks for it in the Inbox's words.
+  const noAgent = i.runs?.find((r) => r.status === "queued" && isNoAgentHold(r));
+  if (noAgent) return { tone: "needs", text: noAgent.waiting_reason ?? "No agent is ready. Open Setup." };
 
   if (isIndependenceHold) {
     return {

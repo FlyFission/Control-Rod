@@ -117,7 +117,13 @@ enum RunRole {
  * shutdown: the daemon stopped it while restarting; timeout: it ran past its time limit; lost: the
  * control plane no longer held it; out-of-contact: the daemon lost contact for a whole lease and
  * stopped it; stopped: the owner stopped it; breaker: the runaway breaker tripped; unfinished-turn:
- * the runtime reported a failed result and did not exit; exited: the agent exited with an error status.
+ * the runtime reported a failed result and did not exit; exited: the agent exited with an error status;
+ * env-baseline: the project's tests did not pass on the unchanged base commit in this machine's sandbox
+ * (or could not run there), so the author never started (change record baseline-first-gate);
+ * service-outage: the agent reported that its vendor's service was down or overloaded (change record
+ * outage-retry);
+ * usage-limit: the agent reported that its usage limit is used up and when it resets (change record
+ * agent-usage-limits).
  */
 enum FailureKind {
   shutdown: "shutdown",
@@ -128,6 +134,9 @@ enum FailureKind {
   breaker: "breaker",
   `unfinished-turn`: "unfinished-turn",
   exited: "exited",
+  `env-baseline`: "env-baseline",
+  `service-outage`: "service-outage",
+  `usage-limit`: "usage-limit",
 }
 
 enum RunStatus {
@@ -139,6 +148,62 @@ enum RunStatus {
 
   /** The daemon stopped renewing its lease. Terminal; only the owner can requeue the work. */
   lost: "lost",
+}
+
+/**
+ * The project's tests, run by the daemon after an author run in a checkout (change record
+ * machine-gate). The command is chosen from the checkout's files, never by a model, and runs as an
+ * argv (no shell) in the author's command sandbox with no network. passed: it exited 0. failed: it
+ * exited with another status. not-run: it could not be run, and reason says why.
+ */
+@extension("unevaluatedProperties", false)
+model TestRun {
+  outcome: "passed" | "failed" | "not-run";
+
+  /** Why the tests did not run, in plain words. Present for not-run only. */
+  @maxLength(500)
+  reason?: string;
+
+  /** The command as run, one argument per item, with the program by name. Absent when none was found. */
+  @maxItems(32)
+  command?: string[];
+
+  /** The file that chose the command, such as package.json or go.mod. */
+  @maxLength(200)
+  chosen_by?: string;
+
+  /** The command's exit status, when it exited. */
+  exit_code?: int32;
+
+  @minValue(0)
+  duration_ms?: int32;
+
+  /** SHA-256 of the command's whole combined output (stdout and stderr, as written). */
+  output_digest?: Digest;
+
+  /** The last part of the output, for the card: at most 4 KB of it. */
+  @maxLength(4200)
+  output_tail?: string;
+
+  /**
+   * The same command on the unchanged base commit, in the same sandbox, before the author started
+   * (change record baseline-first-gate). Absent when no base result was available. A failed run
+   * whose baseline also failed is a failure that was there before this change.
+   */
+  baseline?: TestBaseline;
+}
+
+/** The project's tests on the unchanged base commit, as the daemon ran them (or read them from its cache). */
+@extension("unevaluatedProperties", false)
+model TestBaseline {
+  outcome: "passed" | "failed" | "not-run";
+
+  /** The base commit the tests ran on. */
+  @pattern("^[0-9a-f]{40}([0-9a-f]{24})?$")
+  commit: string;
+
+  /** True when the result came from an earlier run on the same base and environment. */
+  cached: boolean;
 }
 
 /** One version of a sandbox policy, as a run cites it. */
@@ -159,9 +224,23 @@ model CheckerSwitch {
   from: string;
   /** The agent that took the check: never the author's runtime. */
   to: string;
-  reason: "usage-limit";
-  /** When the chosen checker's limit resets. */
-  until: utcDateTime;
+  /** usage-limit: the chosen checker's limit was used up. unavailable: it could not run (see why). */
+  reason: "usage-limit" | "unavailable";
+  /** When the chosen checker's limit resets, for usage-limit. */
+  until?: utcDateTime;
+  /** Why the chosen checker could not run, in plain words ("needs an update"), for unavailable. */
+  why?: string;
+}
+
+/** An author seat that moved to the next ready agent because the chosen author could not run (ADR 0024 decision 6). */
+@extension("unevaluatedProperties", false)
+model AuthorSwitch {
+  /** The author that was chosen (the request's, the workflow's, the column's or the project's pick). */
+  from: string;
+  /** The agent that wrote the card instead. */
+  to: string;
+  /** Why the chosen author could not run, in plain words ("needs an update"). */
+  why: string;
 }
 
 /** One agent session working on one package revision in one role. */
@@ -200,6 +279,9 @@ model Run {
   /** Why the run failed, when the daemon could place it. Absent for older runs and errors it could not place. */
   failure_kind?: FailureKind;
   trace?: ExecutionTrace;
+
+  /** The project's tests as the daemon ran them after this author run. Author runs in a checkout only. */
+  tests?: TestRun;
 
   /** While running: when the claim lapses unless the daemon renews it with a log post. */
   lease_expires_at?: utcDateTime;
@@ -247,7 +329,12 @@ model Run {
   waiting_reason?: string;
 
   /** The kind of hold, so it reaches whoever may resolve it (the Inbox routes on it). */
-  waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit";
+  waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit" | "service-outage";
+
+  /**
+   * For a run queued again after a service outage: it is not handed out before this time.
+   */
+  retry_after?: utcDateTime;
 
   /**
    * What the hold waits on, where one decision resolves it for every run that names it: a lane's
@@ -377,8 +464,11 @@ model NormalizedEvent {
   ok?: boolean;
   @maxLength(2100) path?: string;
   @maxLength(2100) text?: string;
+  /** All the input the model read, cached input included. */
   @minValue(0) input_tokens?: int32;
   @minValue(0) output_tokens?: int32;
+
+  /** The part of input_tokens read from the vendor's cache. */
   @minValue(0) cached_tokens?: int32;
 
   /**

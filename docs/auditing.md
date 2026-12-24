@@ -14,6 +14,7 @@ Control Rod gives you records and a way to check them. Whether they count as qua
 | Run evidence | For each agent run: the runtime digest, the model the runtime reported, the permission mode, the sandbox policy, and the daemon's signed attestation ([ADR 0022](adr/0022-run-attestation.md)) | The package's runs and their events |
 | Egress record | For an author run that started a process under the egress filter: the hosts and ports the proxy saw, whether each was allowed or refused, byte counts and times, with no content. It lists only connections made through the proxy by programs that honour the proxy settings, it is not everything that left the machine, and the daemon reports it ([daemon.md](daemon.md#the-egress-record)) | `GET /packages/:id/runs/:runId/egress`; the `run.egress` event in the chain |
 | Signer qualifications | What each Member may sign, one frozen version per change. Revoking one adds a new version and deletes nothing | **Policies** page |
+| Commit trailers | On each commit Control Rod builds for accepted work: the card, the agent that wrote it, the agent that checked it and its verdict, the decision, and the digest the decision signed | `git log --format=%(trailers)` in the repository |
 | Change records | For changes to Control Rod itself: risk, basis, plan, trace, verification and ship, validated in CI | `.nuclear/changes/` in the repository |
 
 ## Sampling

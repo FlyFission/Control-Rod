@@ -30,6 +30,8 @@ export function LensBar({ lens, cards, countsStatus = "current", views, onChange
     code: cards.filter((c) => c.kinds.includes("code")).length,
     doc: cards.filter((c) => c.kinds.includes("doc")).length,
   };
+  // A card of both kinds is counted under Code and under Documents, so those two can add up to more than All.
+  const both = cards.filter((c) => c.kinds.includes("code") && c.kinds.includes("doc")).length;
 
   // Prefer the explicitly selected view while its lens still matches; otherwise match any view with the same lens.
   const matchedView =
@@ -89,6 +91,11 @@ export function LensBar({ lens, cards, countsStatus = "current", views, onChange
           </button>
         ))}
       </div>
+      {both > 0 && countsStatus !== "unknown" && (
+        <span className="bd-lens-stale muted">
+          {both === 1 ? "1 card is both code and documents, so it counts in each." : `${both} cards are both code and documents, so they count in each.`}
+        </span>
+      )}
       {countsStatus === "last-known" && <span className="bd-lens-stale muted">Last known counts</span>}
 
       <button

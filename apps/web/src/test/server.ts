@@ -20,8 +20,11 @@ export const server = setupServer(
   http.get("*/repos/local", () => HttpResponse.json([])),
   // A card has no folder for a terminal unless a test says otherwise.
   http.get("*/packages/:id/terminal", () => HttpResponse.json({ folder: null, terminal: null, reason: "Not mocked in this test." })),
-  // The workflow in force (the board's prompt line, New change): none saved unless a test says otherwise.
+  // The workflow in force (the board's prompt line, New card): none saved unless a test says otherwise.
   http.get("*/workflows/spec", () => HttpResponse.json({ code: "not-found", message: "Not mocked in this test." }, { status: 404 })),
   // Pages that read the administration view (the signing default) see it as unavailable unless a test says otherwise.
   http.get("*/admin", () => HttpResponse.json({ code: "unavailable", message: "Not mocked in this test." }, { status: 503 })),
+  // Governance endpoints render honest Status unavailable unless a test mocks live data.
+  http.get("*/governance/matrix", () => HttpResponse.json({ code: "unavailable", message: "Not mocked in this test." }, { status: 503 })),
+  http.get("*/governance/oversight", () => HttpResponse.json({ code: "unavailable", message: "Not mocked in this test." }, { status: 503 })),
 );

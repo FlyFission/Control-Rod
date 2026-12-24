@@ -139,6 +139,13 @@ func TestParseClaudeRateLimit(t *testing.T) {
 		{"garbage", `{"type":"rate_limit_event", nope`, false, "", 0, ""},
 		{"other type", `{"type":"assistant","text":"rate_limit_event"}`, false, "", 0, ""},
 		{"plain text", `rate_limit_event`, false, "", 0, ""},
+		// Claude Code 2.1.346: the reading is under unifiedWindows, with no top-level utilization
+		// (lines as the CLI wrote them against the autonomy harness's provider).
+		{"2.1.346 allowed", `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.01,"resetsAt":1764000000,"status":"allowed"}}},"uuid":"u","session_id":"s"}`, true, "five_hour", 1, "allowed"},
+		{"2.1.346 rejected (429)", `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1764000000,"rateLimitType":"five_hour","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":1,"resetsAt":1764000000,"status":"rejected"}}},"uuid":"u","session_id":"s"}`, true, "five_hour", 100, "rejected"},
+		{"top-level wins", `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1764000000,"rateLimitType":"seven_day","utilization":0.2,"unifiedWindows":{"seven_day":{"utilization":0.9,"resetsAt":1,"status":"rejected"}}}}`, true, "seven_day", 20, "allowed"},
+		{"rejected, no utilization", `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1764000000,"rateLimitType":"five_hour"}}`, true, "five_hour", 100, "rejected"},
+		{"other window only", `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour","unifiedWindows":{"seven_day":{"utilization":0.5,"resetsAt":1764000000,"status":"allowed"}}}}`, false, "", 0, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

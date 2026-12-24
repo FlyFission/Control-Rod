@@ -14,6 +14,7 @@ import { QuitGuard } from "./quit-guard.js";
 import { hasSession, safeRoute as routeInside, signInUrl } from "./sign-in.js";
 import { DesktopTrayController } from "./tray.js";
 import { checkForUpdate, updateCheckEnabled, type UpdateOffer } from "./update-check.js";
+import { windowChrome } from "./window-chrome.js";
 import {
   attachWindowBoundsPersistence,
   loadWindowBounds,
@@ -234,7 +235,7 @@ if (!gotSingleInstanceLock) {
         : {}),
       minWidth: MIN_WINDOW_WIDTH,
       minHeight: MIN_WINDOW_HEIGHT,
-      backgroundColor: "#06090F",
+      ...windowChrome(process.platform),
       show: false,
       ...(existsSync(iconPath) ? { icon: iconPath } : {}),
       webPreferences: {

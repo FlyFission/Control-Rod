@@ -8,12 +8,23 @@ _cr_shim=${${(%):-%x}:A:h}
 _cr_orig=$CR_CARD_ZDOTDIR
 _cr_orig_set=$CR_CARD_ZDOTDIR_SET
 _cr_root=$PWD
+# The card's Git folder, read once now: the server checked, just before this shell started, that .git
+# still leads to the one bound at capture. Inside the card's folder the prompt's git uses it, never what
+# .git says later (an agent could point .git at a Git folder whose config runs commands).
+_cr_gitdir=''
+if [[ -d $_cr_root/.git && ! -h $_cr_root/.git ]]; then
+  _cr_gitdir=$_cr_root/.git
+elif [[ -f $_cr_root/.git && ! -h $_cr_root/.git ]]; then
+  _cr_gitdir=$(<$_cr_root/.git)
+  _cr_gitdir=${_cr_gitdir#gitdir: }
+  [[ $_cr_gitdir == /* ]] || _cr_gitdir=$_cr_root/$_cr_gitdir
+fi
 if [[ $_cr_orig_set == 1 ]]; then ZDOTDIR=$_cr_orig; else unset ZDOTDIR; fi
 [[ -r ${ZDOTDIR:-$HOME}/.zshenv ]] && builtin source "${ZDOTDIR:-$HOME}/.zshenv"
 if (( ${+ZDOTDIR} )); then _cr_orig=$ZDOTDIR _cr_orig_set=1; else _cr_orig='' _cr_orig_set=0; fi
 if [[ -o norcs ]]; then
   # NO_RCS in their .zshenv stops zsh reading the other files: nothing else will run, so hand ZDOTDIR back now.
-  unset CR_CARD_ZDOTDIR CR_CARD_ZDOTDIR_SET _cr_shim _cr_root
+  unset CR_CARD_ZDOTDIR CR_CARD_ZDOTDIR_SET _cr_shim _cr_root _cr_gitdir
 else
   ZDOTDIR=$_cr_shim
 fi

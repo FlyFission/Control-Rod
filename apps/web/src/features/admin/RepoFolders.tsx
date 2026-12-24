@@ -6,8 +6,8 @@ import { api, explain } from "../../api/client.js";
 const parentOf = (path: string): string => path.replace(/\/[^/]+\/?$/, "") || "/";
 
 /**
- * Repo folders: where the owner's git repositories live. Agents only work inside these. Saving the
- * list is a press: an agent on this Mac holds no session, so it cannot take that press. Below it, a
+ * Repo folders: where the owner's git repositories live. Agents only work inside these. Add and
+ * Remove each save at once, as one press: an agent on this Mac holds no session, so it cannot take it. Below it, a
  * project whose repository folder cannot be found is offered the same-named repository from a Repo
  * folder, also a press.
  */
@@ -15,33 +15,35 @@ export function RepoFolders() {
   const qc = useQueryClient();
   const folders = useQuery({ queryKey: ["repo-folders"], queryFn: api.repoFolders });
   const repairs = useQuery({ queryKey: ["project-repairs"], queryFn: api.projectRepairs });
-  const [typed, setTyped] = useState<string[] | null>(null);
   const [entry, setEntry] = useState("");
   const [done, setDone] = useState<string | null>(null);
   // The default folder (used while none is named) is shown, never part of the list that is saved.
   const fallback = (folders.data ?? []).find((f) => f.default);
   const saved = (folders.data ?? []).filter((f) => !f.default).map((f) => f.typed);
-  const list = typed ?? saved;
-  const changed = typed !== null && JSON.stringify(typed) !== JSON.stringify(saved);
+  const list = saved;
   const realOf = (t: string) => folders.data?.find((f) => f.typed === t);
 
-  const add = () => {
-    const v = entry.trim();
-    if (!v) return;
-    setDone(null);
-    setTyped(list.includes(v) ? list : [...list, v]);
-    setEntry("");
-  };
-
   const save = useMutation({
-    mutationFn: () => api.adminPress("settings.repo-folders", { folders: list }),
-    onSuccess: () => {
-      setDone("Saved. Agents can work in these folders now.");
-      setTyped(null);
+    mutationFn: (next: { folders: string[]; said: string }) => api.adminPress("settings.repo-folders", { folders: next.folders }),
+    onSuccess: (_r, next) => {
+      setDone(next.said);
+      setEntry("");
       void qc.invalidateQueries({ queryKey: ["repo-folders"] });
       void qc.invalidateQueries({ queryKey: ["project-repairs"] });
     },
   });
+  const add = () => {
+    const v = entry.trim();
+    if (!v || save.isPending) return;
+    setDone(null);
+    if (list.includes(v)) return setEntry("");
+    save.mutate({ folders: [...list, v], said: `Added ${v}. Agents can work in it now.` });
+  };
+  const remove = (t: string) => {
+    setDone(null);
+    save.mutate({ folders: list.filter((x) => x !== t), said: `Removed ${t}.` });
+  };
+
   const repoint = useMutation({
     mutationFn: (v: { project_id: string; workspace_root: string }) => api.adminPress("project.repoint", v),
     onSuccess: () => {
@@ -71,7 +73,7 @@ export function RepoFolders() {
               {f && f.real !== t && <span className="muted small block">Real path <span className="mono">{f.real}</span></span>}
               {f && f.real === t && <span className="muted small block mono">{f.real}</span>}
               {f && !f.available && <span className="tag warn">Not found right now (is the drive connected?)</span>}
-              <button type="button" className="btn small" aria-label={`Remove ${t}`} disabled={save.isPending} onClick={() => { setDone(null); setTyped(list.filter((x) => x !== t)); }}>
+              <button type="button" className="btn small" aria-label={`Remove ${t}`} disabled={save.isPending} onClick={() => remove(t)}>
                 Remove
               </button>
             </li>
@@ -82,12 +84,7 @@ export function RepoFolders() {
         <label className="small" htmlFor="repo-folder-add">Add a folder</label>
         <input id="repo-folder-add" type="text" value={entry} placeholder="~/dev/repos" disabled={save.isPending}
           onChange={(e) => setEntry(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
-        <button type="button" className="btn small" disabled={!entry.trim() || save.isPending} onClick={add}>Add</button>
-      </div>
-      <div className="row">
-        <button type="button" className="btn primary" disabled={!changed || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? "Saving" : "Save"}
-        </button>
+        <button type="button" className="btn small" disabled={!entry.trim() || save.isPending} onClick={add}>{save.isPending ? "Saving" : "Add"}</button>
       </div>
       {done && <p className="small" role="status">{done}</p>}
       {save.isError && <p className="error" role="alert">{explain(save.error, "The folders were not saved.")}</p>}

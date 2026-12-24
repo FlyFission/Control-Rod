@@ -5,7 +5,7 @@
 // `/`, your home folder (or one that holds it), a hidden folder, or a system folder.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export class FolderError extends Error {}
 
@@ -115,6 +115,11 @@ function writeFolders(crHome, list) {
 export function addFolder(crHome, typed, opts) {
   const real = checkEntry(typed, opts);
   const list = readFolders(crHome);
+  // Each project lives one level inside a Repo folder, with its cards' copies beside it, so a
+  // repository itself cannot be one (the app refuses it the same way). A folder saved before stays.
+  if (existsSync(join(real, ".git")) && !list.some((f) => f.real === real)) {
+    refuse(`${typed.trim()} is itself a repository. Add the folder that holds it, ${dirname(real)}, and ${basename(real)} is listed there; or move it into a folder such as ~/projects first.`);
+  }
   if (list.length >= 20) refuse("Give a list of at most 20 folders. Remove one first with: controlrod folders remove <path>");
   if (!list.some((f) => f.real === real)) list.push({ typed: typed.trim(), real });
   writeFolders(crHome, list);

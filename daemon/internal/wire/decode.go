@@ -48,7 +48,7 @@ func load() {
 	for _, name := range []string{
 		"Job.json", "LogReply.json", "CompletionReceipt.json",
 		"VerificationRecord.json", "Finding.json", "EvidenceItem.json",
-		"CriterionResultSubmission.json",
+		"CriterionResultSubmission.json", "AgentUpdateTask.json",
 	} {
 		s, err := c.Compile("https://controlrod.test/" + name)
 		if err != nil {

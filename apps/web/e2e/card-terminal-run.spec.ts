@@ -123,7 +123,7 @@ interface Mock {
  * output of a real shell with the card prompt (see the research folder's capture script); without it the
  * screen shows a stand-in with the plain stock prompt.
  */
-const STOCK_SHELL = "\u001b[32mben@studio\u001b[0m cr-controller-patch % ls\r\nREADME.md  package.json  src  tests\r\n\u001b[32mben@studio\u001b[0m cr-controller-patch % git status -sb\r\n## cr-controller-patch...origin/main [ahead 1]\r\n M src/controller.ts\r\n\u001b[32mben@studio\u001b[0m cr-controller-patch % ";
+const STOCK_SHELL = "\u001b[32myou@laptop\u001b[0m cr-controller-patch % ls\r\nREADME.md  package.json  src  tests\r\n\u001b[32myou@laptop\u001b[0m cr-controller-patch % git status -sb\r\n## cr-controller-patch...origin/main [ahead 1]\r\n M src/controller.ts\r\n\u001b[32myou@laptop\u001b[0m cr-controller-patch % ";
 
 async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
   const mock: Mock = { ...script(), resizes: 0, errors: [] };
@@ -131,22 +131,19 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
     if (m.type() === "error") mock.errors.push(m.text());
   });
   page.on("pageerror", (e) => mock.errors.push(String(e)));
-  await page.addInitScript((shell: string) => {
+  await page.addInitScript(() => {
     window.localStorage.setItem("cr.look", "a");
     window.localStorage.setItem("cr.mode", "capital-projects");
-    // The event stream opens and stays quiet; a card terminal's stream prints a few lines of shell.
+    // The event stream opens and stays quiet.
     class Source {
       listeners = new Map<string, ((e: Event) => void)[]>();
       onopen: (() => void) | null = null;
       onerror: (() => void) | null = null;
       readyState = 1;
-      constructor(url: string) {
+      constructor() {
         setTimeout(() => {
           this.emit(new Event("open"));
           this.onopen?.();
-          if (url.includes("/terminals/")) {
-            this.emit(new MessageEvent("out", { data: btoa(unescape(encodeURIComponent(shell))) }));
-          }
         }, 30);
       }
       emit(e: Event) {
@@ -158,7 +155,7 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
       close() {}
     }
     Object.defineProperty(window, "EventSource", { value: Source, configurable: true });
-  }, shellText);
+  });
   const ok = (json: unknown) => ({ json });
   await page.route("**/workspace/projects", (r) => r.fulfill(ok([])));
   await page.route("**/workspace/projects/archived", (r) => r.fulfill(ok([])));
@@ -173,6 +170,8 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
     return r.fulfill(ok({ package: packages.find((p) => p.id === id), runs: runsOf[id] ?? [], outputs: [], decisions: [], subject_digest: { algorithm: "sha256", value: "0".repeat(64) }, originators: ["ben"] }));
   });
   await page.route("**/packages/*/actions", (r) => r.fulfill(ok([])));
+  // A running author's changes so far (LiveChanges): none yet.
+  await page.route("**/packages/*/folder-diff**", (r) => r.fulfill(ok({ run_id: "", base: "", files: [], added: 0, removed: 0 })));
   await page.route("**/packages/*/person-verifications", (r) => r.fulfill(ok([])));
   await page.route("**/packages/*/runs/*/events**", (r) => {
     const after = Number(new URL(r.request().url()).searchParams.get("after") ?? 0);
@@ -185,10 +184,14 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
     return r.fulfill(ok(r.request().method() === "POST" ? { id: `t-${id}`, package_id: id, folder, running: true, exit_code: null } : { folder, terminal: null }));
   });
   await page.route("**/terminals/*/status", (r) => r.fulfill(ok(TERMINAL_STATUS)));
-  await page.route("**/terminals/*/input", (r) => r.fulfill(ok({})));
-  await page.route("**/terminals/*/resize", (r) => {
-    mock.resizes++;
-    return r.fulfill(ok({}));
+  // The list the full window's tabs read; a test that needs terminals in it routes its own.
+  await page.route("**/terminals", (r) => (r.request().resourceType() === "document" ? r.fallback() : r.fulfill(ok([]))));
+  // The card terminal's live connection prints a few lines of shell and counts the sizes it is told.
+  await page.routeWebSocket("**/terminals/*/socket", (ws) => {
+    ws.onMessage((m) => {
+      if (typeof m === "string" && "r" in (JSON.parse(m) as object)) mock.resizes++;
+    });
+    setTimeout(() => ws.send(Buffer.from(shellText)), 30);
   });
   // What the app's own shell asks for on every screen.
   await page.route("**/runtimes", (r) => r.fulfill(ok({ runtimes: [], pins: [] })));
@@ -216,8 +219,15 @@ async function shot(page: Page, name: string, width = 1440) {
   await page.screenshot({ path: join(SHOTS, `${name}-${width}.png`) });
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  // These tests read the shell's text from xterm's DOM rows, which WebGL drawing replaces with a
+  // canvas: they run with the DOM drawing the terminal falls back to. The WebGL test keeps it.
+  if (!info.title.includes("WebGL")) {
+    await page.addInitScript(() => {
+      delete (window as { WebGL2RenderingContext?: unknown }).WebGL2RenderingContext;
+    });
+  }
 });
 
 test("opens on Run for a working card and Shell for a finished or empty one", async ({ page }) => {
@@ -255,14 +265,38 @@ test("shows the shell, with its own controls, and keeps it when flipping views",
   await page.getByRole("tab", { name: "Shell" }).click();
   await expect(page.locator(".xterm")).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("README.md");
-  await expect(page.locator(".ct-top").getByRole("button", { name: /^Checks/ })).toBeVisible();
+  await expect(page.locator(".ct-top").getByRole("button", { name: /^Run checks/ })).toBeVisible();
   await shot(page, "shell");
   await page.getByRole("tab", { name: "Run" }).click();
   await expect(page.locator(".ct-top").getByRole("button", { name: "More", exact: true })).toHaveCount(0);
-  await expect(page.locator(".ct-top").getByRole("button", { name: /^Checks/ })).toHaveCount(0);
+  await expect(page.locator(".ct-top").getByRole("button", { name: /^Run checks/ })).toHaveCount(0);
   await expect(page.locator(".xterm")).toBeHidden();
   await page.getByRole("tab", { name: "Shell" }).click();
   await expect(page.locator(".xterm-rows")).toContainText("README.md");
+  expect(mock.errors).toEqual([]);
+});
+
+test("draws the shell with WebGL where the browser can", async ({ page }) => {
+  const mock = await mockApp(page);
+  await openTerminal(page, "Controller patch");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  const screen = page.locator(".xterm-screen");
+  await expect(screen.locator("canvas").first()).toBeVisible();
+  // Drawn, not blank: a picture of the screen holds far more than one of an empty box its size
+  // (an empty dark box compresses to almost nothing).
+  const box = (await screen.boundingBox())!;
+  const blank = await page.evaluate(({ width, height }) => {
+    const d = document.createElement("div");
+    d.id = "blank-probe";
+    Object.assign(d.style, { position: "fixed", left: "0", top: "0", width: `${width}px`, height: `${height}px`, background: "#0b111b", zIndex: "99999" });
+    document.body.append(d);
+    return true;
+  }, box);
+  expect(blank).toBe(true);
+  const empty = (await page.locator("#blank-probe").screenshot()).length;
+  await page.evaluate(() => document.getElementById("blank-probe")?.remove());
+  await expect.poll(async () => (await screen.screenshot()).length).toBeGreaterThan(empty * 3);
+  await shot(page, "shell-webgl");
   expect(mock.errors).toEqual([]);
 });
 
@@ -468,7 +502,42 @@ const barState = (page: Page) =>
     clipped: [...bar.querySelectorAll<HTMLElement>(".ct-seg")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
   }));
 
+// The bar measured itself before the bundled fonts arrived, gave up pieces for the wider fallback
+// text, and never took them back once the fonts loaded (seen on a slow CI runner: no usage window).
+test("the status bar measures again once its fonts load, and takes back what fits", async ({ page }) => {
+  let release: () => void = () => undefined;
+  const fontsHeld = new Promise<void>((r) => (release = r));
+  await page.route("**/fonts/**", async (r) => {
+    await fontsHeld;
+    await r.continue();
+  });
+  // Room for every piece with any system's fallback glyphs (the branch and change marks are not in
+  // the bundled mono): 1440 px fits here but is a few pixels short on the CI runner.
+  await page.setViewportSize({ width: 1920, height: 1100 });
+  await mockApp(page);
+  // Fallback text far wider than the bundled mono, as on a machine whose fallback runs wide.
+  await page.addInitScript(() => {
+    const style = document.createElement("style");
+    style.textContent = ".ct-status { letter-spacing: 3px; }";
+    document.addEventListener("DOMContentLoaded", () => document.head.appendChild(style));
+    (window as unknown as { __unwiden: () => void }).__unwiden = () => style.remove();
+  });
+  // The page's load waits for the held fonts, so do not wait for it.
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "Controller patch", exact: true }).click();
+  await page.getByRole("button", { name: /^Terminal, / }).click();
+  const bar = page.getByLabel("Terminal status");
+  await expect(bar).toContainText("author running");
+  await expect(bar).not.toContainText("5h 42%");
+  // The fonts arrive (and the text narrows with them): the bar measures again from everything.
+  await page.evaluate(() => (window as unknown as { __unwiden: () => void }).__unwiden());
+  release();
+  await expect(bar).toContainText("5h 42%");
+});
+
 test("the status bar shows the card run's model, tokens and usage wide, and sheds them in order on a phone", async ({ page }) => {
+  // Wide enough for every piece with any system's fallback glyphs (see the test above).
+  await page.setViewportSize({ width: 1920, height: 1100 });
   const mock = await mockApp(page);
   await openTerminal(page, "Controller patch");
   const bar = page.getByLabel("Terminal status");
@@ -649,7 +718,7 @@ test("Condensed reads on a phone", async ({ page }) => {
  */
 for (const width of [1280, 1600, 1920]) {
   test(`at ${width} px the status bar fits and search covers nothing (${width})`, async ({ page }) => {
-    const mock = await mockApp(page, `${"\u001b[32mben@studio\u001b[0m ".repeat(1)}${"cr-docs-desktop-md-add-a-short-troubles-268c1c".repeat(3)} % git status\r\nOn branch cr/docs\r\n`);
+    const mock = await mockApp(page, `${"\u001b[32myou@laptop\u001b[0m ".repeat(1)}${"cr-docs-desktop-md-add-a-short-troubles-268c1c".repeat(3)} % git status\r\nOn branch cr/docs\r\n`);
     await page.setViewportSize({ width, height: 1000 });
     await openTerminal(page, "Lighting layout");
     await expect(page.locator(".xterm-rows")).toContainText("git status");
@@ -678,3 +747,224 @@ for (const width of [1280, 1600, 1920]) {
     expect(mock.errors).toEqual([]);
   });
 }
+
+/** A card whose agent stopped to ask, with its usage window nearly used up: one alarm and one alert. */
+async function raiseAlarms(page: Page) {
+  const question = {
+    package_id: "WP-2",
+    revision: 1,
+    round: 1,
+    run_id: "R-2",
+    asked_at: ago(2),
+    question: "Pin PostgreSQL 16 or move to 17?",
+    options: [{ label: "Keep 16", consequence: "Matches CI today." }, { label: "Move to 17" }],
+    recommended: 0,
+  };
+  await page.route("**/packages/WP-2", (r) =>
+    r.fulfill({ json: { package: packages.find((p) => p.id === "WP-2"), runs: runsOf["WP-2"], question, outputs: [], decisions: [], subject_digest: { algorithm: "sha256", value: "0".repeat(64) }, originators: ["ben"] } }),
+  );
+  await page.route("**/usage/limits", (r) =>
+    r.fulfill({ json: { providers: [{ id: "claude", source: "oauth", windows: [{ id: "five_hour", window_minutes: 300, used_percent: 91, resets_at: new Date(Date.now() + 3_600_000).toISOString(), status: "warning" }] }] } }),
+  );
+}
+
+test("raises the agent's question and low usage as alerts, each with its one action", async ({ page }) => {
+  const mock = await mockApp(page);
+  await raiseAlarms(page);
+  await openTerminal(page, "Lighting layout");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  const board = page.getByRole("region", { name: "Alarms and alerts" });
+  // One severity rule (lib/severity.ts): a question needs the person, so it is amber, not red.
+  const asking = board.locator(".ct-tile[data-level=alert]").filter({ hasText: "is asking" });
+  const usage = board.locator(".ct-tile[data-level=alert]").filter({ hasText: "Usage nearly used up" });
+  await expect(board.locator(".ct-tile[data-level=alarm]")).toHaveCount(0);
+  await expect(asking).toContainText("ALERT");
+  await expect(asking).toContainText("is asking: Pin PostgreSQL 16 or move to 17?");
+  await expect(usage).toContainText("ALERT");
+  // The tile owns the action: the strip shows no primary while something is raised.
+  await expect(page.locator(".ct-top").getByRole("button", { name: /^Run checks/ })).toHaveCount(0);
+  await shot(page, "alarm");
+  // A blocking question is never shelved: the run waits on it.
+  await expect(asking.getByRole("button", { name: "Shelve 1 h" })).toHaveCount(0);
+  // Answer opens the agent's options in place.
+  await asking.getByRole("button", { name: "Answer" }).click();
+  await expect(page.getByRole("group", { name: "Answer the agent" })).toBeVisible();
+  await asking.getByRole("button", { name: "Answer" }).click();
+  // Shelving the usage alert hides it for an hour, across a reload.
+  await usage.getByRole("button", { name: "Shelve 1 h" }).click();
+  await expect(usage).toHaveCount(0);
+  await openTerminal(page, "Lighting layout");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await expect(asking).toBeVisible();
+  await expect(usage).toHaveCount(0);
+  expect(mock.errors).toEqual([]);
+});
+
+test("the alarm board reads on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mock = await mockApp(page);
+  await raiseAlarms(page);
+  await openTerminal(page, "Lighting layout");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  const board = page.getByRole("region", { name: "Alarms and alerts" });
+  await expect(board.locator(".ct-tile")).toHaveCount(2);
+  // Every control in the strip and the tiles stays inside the panel.
+  const outside = await page.locator(".card-terminal").evaluate((el) => {
+    const edge = el.getBoundingClientRect().right;
+    return Array.from(el.querySelectorAll<HTMLElement>(".ct-top button, .ct-tile button")).filter((b) => b.getBoundingClientRect().right > edge + 0.5).map((b) => b.textContent);
+  });
+  expect(outside).toEqual([]);
+  await shot(page, "alarm", 390);
+  expect(mock.errors).toEqual([]);
+});
+
+test("Terminals lists every shell, and Open shows one full window", async ({ page }) => {
+  const mock = await mockApp(page);
+  const started = new Date(Date.now() - 6 * 60_000).toISOString();
+  await page.route("**/terminals", (r) =>
+    r.request().resourceType() === "document"
+      ? r.fallback()
+      : r.fulfill({
+          json: [
+            { id: "t-WP-1", package_id: "WP-1", title: "Controller patch", folder: "/work/.worktrees/app/cr-wp-1", running: true, exit_code: null, cols: 100, rows: 30, started_at: started },
+            { id: "t-WP-2", package_id: "WP-2", title: "Lighting layout", folder: "/work/.worktrees/app/cr-wp-2", running: false, exit_code: 0, cols: 100, rows: 30, started_at: started },
+          ],
+        }),
+  );
+  await page.goto("/terminals");
+  const list = page.getByRole("list", { name: "Your terminals" });
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByText("1 running.")).toBeVisible();
+  await shot(page, "terminals");
+  await list.getByRole("listitem").first().getByRole("link", { name: "Open" }).click();
+  await expect(page).toHaveURL(/\/terminals\/work\?a=WP-1$/);
+  await page.getByRole("tab", { name: "Shell" }).click();
+  await expect(page.locator(".xterm-rows")).toContainText("README.md");
+  // The full window gives the shell most of the page.
+  const box = (await page.locator(".card-terminal").boundingBox())!;
+  expect(box.height).toBeGreaterThan(700);
+  await shot(page, "terminal-full-window");
+  expect(mock.errors).toEqual([]);
+});
+
+test("shows the last command's exit code from the shell's marks, and offers its output", async ({ page }) => {
+  const A = "\u001b]133;A\u0007";
+  const C = "\u001b]133;C\u0007";
+  const D = (n: number) => `\u001b]133;D;${n}\u0007`;
+  const mock = await mockApp(page, `${A}% pnpm test\r\n${C}1 passed\r\n${D(0)}${A}% pnpm lint\r\n${C}src/app.ts:4:1 error\r\n${D(1)}${A}% `);
+  await openTerminal(page, "Lighting layout");
+  await page.getByRole("tab", { name: "Shell" }).click();
+  const bar = page.getByLabel("Terminal status");
+  await expect(bar.locator(".ct-last")).toHaveText(/^exit 1 · /);
+  await expect(bar.locator(".ct-last")).toHaveAttribute("data-level", "full");
+  await page.locator(".ct-top").getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Copy last output" })).toBeVisible();
+  await shot(page, "command-marks");
+  expect(mock.errors).toEqual([]);
+});
+
+test("Open a shell starts one in a repository with no card, on a page of its own", async ({ page }) => {
+  const mock = await mockApp(page);
+  await page.route("**/terminals", (r) => (r.request().resourceType() === "document" ? r.fallback() : r.fulfill({ json: [] })));
+  await page.route("**/repos/local", (r) =>
+    r.fulfill({ json: [{ name: "app", path: "/work/repos/app", folder: "~/repos", folder_path: "/work/repos", available: true, kind: "git" }] }),
+  );
+  let opened: unknown = null;
+  await page.route("**/repos/terminal", (r) => {
+    opened = r.request().postDataJSON();
+    return r.fulfill({ json: { id: "t-repo", package_id: "repo:/work/repos/app", folder: "/work/repos/app", running: true, exit_code: null, kind: "repo" } });
+  });
+  await page.goto("/terminals");
+  await page.getByRole("button", { name: "Open a shell" }).click();
+  await shot(page, "terminals-open-a-shell");
+  await page.getByRole("group", { name: "Open a shell in a repository" }).getByRole("button", { name: /app/ }).click();
+  await expect(page).toHaveURL(/\/terminals\/repo\?path=/);
+  await expect(page.locator(".xterm-rows")).toContainText("README.md");
+  await expect(page.getByRole("tab", { name: "Run" })).toHaveCount(0);
+  expect(opened).toMatchObject({ path: "/work/repos/app" });
+  await shot(page, "repo-shell");
+  expect(mock.errors).toEqual([]);
+});
+
+test("a full-window terminal fits the window, above the bar at the bottom, at narrow sizes too", async ({ page }) => {
+  const mock = await mockApp(page);
+  await page.route("**/repos/terminal", (r) =>
+    r.fulfill({ json: { id: "t-repo", package_id: "repo:/work/repos/app", folder: "/work/repos/app", running: true, exit_code: null, kind: "repo" } }),
+  );
+  // One page, resized in place: the person drags the window; a reload per size would also cancel
+  // the page's open requests, which WebKit reports as errors.
+  await page.goto(`/terminals/repo?path=${encodeURIComponent("/work/repos/app")}`);
+  await expect(page.locator(".xterm-rows")).toContainText("README.md");
+  for (const [width, height] of [[1440, 900], [1024, 768], [800, 600], [600, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(200);
+    const fit = await page.evaluate(() => {
+      const term = document.querySelector(".card-terminal")!.getBoundingClientRect();
+      const bar = document.querySelector<HTMLElement>(".bottom-bar");
+      const barTop = bar && getComputedStyle(bar).display !== "none" ? bar.getBoundingClientRect().top : window.innerHeight;
+      return { bottom: term.bottom, limit: Math.min(barTop, window.innerHeight) };
+    });
+    expect(fit.bottom, `${width}x${height}`).toBeLessThanOrEqual(fit.limit);
+    if (width === 800) await shot(page, "repo-shell-800");
+  }
+  expect(mock.errors).toEqual([]);
+});
+
+test("tabs show every running terminal, and Split puts two side by side or stacked", async ({ page }) => {
+  const mock = await mockApp(page);
+  const started = new Date(Date.now() - 6 * 60_000).toISOString();
+  await page.route("**/terminals", (r) =>
+    r.request().resourceType() === "document"
+      ? r.fallback()
+      : r.fulfill({
+          json: [
+            { id: "t-WP-1", package_id: "WP-1", title: "Controller patch", folder: "/work/.worktrees/app/cr-wp-1", running: true, exit_code: null, cols: 100, rows: 30, started_at: started, kind: "card" },
+            { id: "t-repo", package_id: "repo:/work/repos/app", title: "app", folder: "/work/repos/app", running: true, exit_code: null, cols: 100, rows: 30, started_at: started, kind: "repo" },
+          ],
+        }),
+  );
+  await page.route("**/repos/terminal", (r) =>
+    r.fulfill({ json: { id: "t-repo", package_id: "repo:/work/repos/app", folder: "/work/repos/app", running: true, exit_code: null, kind: "repo" } }),
+  );
+  await page.goto("/terminals/work?a=WP-1");
+  const tabs = page.getByRole("tablist", { name: "Your terminals" });
+  await expect(tabs.getByRole("tab")).toHaveCount(2);
+  await expect(tabs.getByRole("tab", { name: /Controller patch/ })).toHaveAttribute("aria-selected", "true");
+  // A tab shows its terminal in place of the one on screen.
+  await tabs.getByRole("tab", { name: /app/ }).click();
+  await expect(page).toHaveURL(/a=repo%3A%2Fwork%2Frepos%2Fapp$/);
+  await expect(page.locator(".card-terminal")).toHaveCount(1);
+  // Split: the other running terminal beside it.
+  await page.getByRole("button", { name: "Split" }).click();
+  await expect(page).toHaveURL(/b=WP-1/);
+  const panes = page.locator(".terminal-pane");
+  await expect(panes).toHaveCount(2);
+  await expect(panes.nth(0).locator(".xterm-rows")).toContainText("README.md");
+  await panes.nth(1).getByRole("tab", { name: "Shell" }).click();
+  await expect(panes.nth(1).locator(".xterm-rows")).toContainText("README.md");
+  let [one, two] = [(await panes.nth(0).boundingBox())!, (await panes.nth(1).boundingBox())!];
+  expect(two.x).toBeGreaterThan(one.x + one.width - 1);
+  expect(Math.abs(two.y - one.y)).toBeLessThan(2);
+  await shot(page, "terminals-split-side");
+  // Stacked: one above the other, both inside the window.
+  await page.getByRole("button", { name: "Stack" }).click();
+  await expect(page).toHaveURL(/dir=stack/);
+  await expect(page.locator(".terminal-panes")).toHaveAttribute("data-dir", "stack");
+  [one, two] = [(await panes.nth(0).boundingBox())!, (await panes.nth(1).boundingBox())!];
+  expect(two.y).toBeGreaterThan(one.y + one.height - 1);
+  expect(two.y + two.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  await shot(page, "terminals-split-stack");
+  // A tab for the terminal in the other pane swaps the two rather than showing one twice.
+  await panes.nth(0).locator(".xterm").click();
+  await tabs.getByRole("tab", { name: /Controller patch/ }).click();
+  await expect(page).toHaveURL(/a=WP-1&b=repo/);
+  // One terminal keeps the pane last typed in.
+  await page.getByRole("button", { name: "One terminal" }).click();
+  await expect(page.locator(".terminal-pane")).toHaveCount(1);
+  await expect(page).toHaveURL(/\?a=WP-1$/);
+  // Left and right move between the tabs.
+  await tabs.getByRole("tab", { name: /Controller patch/ }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.getByRole("tab", { name: /app/ })).toBeFocused();
+  expect(mock.errors).toEqual([]);
+});

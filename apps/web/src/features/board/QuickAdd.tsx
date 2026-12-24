@@ -3,7 +3,7 @@ import { useActionLock } from "../../lib/scramLock.js";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { OPEN_MODAL, singleKeysOn } from "../../lib/singleKeys.js";
 import { ApiError, api, explain } from "../../api/client.js";
-import { CAPTURE_LIMIT } from "../../components/CaptureBox.js";
+import { CAPTURE_LIMIT } from "../../lib/attachments.js";
 import { useMode } from "../../lib/mode.js";
 import { useActiveProject } from "../../lib/projects.js";
 import { LOCAL_ONLY, defaultLaneFor, laneLabel } from "../../components/LanePicker.js";

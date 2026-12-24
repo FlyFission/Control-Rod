@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { claimRecord, clearRecord, findRunning, parseSegments, readRecord, releaseClaim, startedOf, stopLauncher, writeRecord } from "../lib/instance.mjs";
+import { claimRecord, clearRecord, commandOf, findRunning, parseSegments, readRecord, releaseClaim, startedOf, stopLauncher, writeRecord } from "../lib/instance.mjs";
 import { link, MARK, shellProfile, shim, unlink } from "../lib/link.mjs";
 import { gitRunner, update, UpdateError, writeUpdateNotice } from "../lib/update.mjs";
 
@@ -107,6 +107,67 @@ test("the command skips a Node on PATH that is too old", () => {
   const out = spawnSync(r.path, ["version"], { encoding: "utf8", env: { ...process.env, PATH: `${fakeBin}:/usr/bin:/bin` } });
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /^Control Rod /);
+});
+
+test("the command uses the Node mise installed for the checkout's pin when the one on PATH is below package.json's floor", () => {
+  const root = tmp("checkout");
+  mkdirSync(join(root, "scripts"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ engines: { node: `>=${process.versions.node}` } }));
+  writeFileSync(join(root, "mise.toml"), '[tools]\nnode = "9.9.9"\n');
+  writeFileSync(join(root, "scripts", "cr.mjs"), "console.log(JSON.stringify({ node: process.execPath, args: process.argv.slice(2), first: process.env.PATH.split(':')[0] }))\n");
+  const installs = tmp("mise-installs");
+  mkdirSync(join(installs, "bin"));
+  symlinkSync(process.execPath, join(installs, "bin", "node"));
+  const bin = tmp("bin");
+  // An older Node first on PATH: it fails the floor check.
+  writeFileSync(join(bin, "node"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  writeFileSync(join(bin, "mise"), `#!/bin/sh\n[ "$1 $2" = "where node@9.9.9" ] && echo '${installs}' && exit 0\nexit 1\n`, { mode: 0o755 });
+  const cmd = join(tmp("cmd"), "controlrod");
+  writeFileSync(cmd, shim(root, "/nowhere/node"), { mode: 0o755 });
+  const out = spawnSync(cmd, ["update", "two words"], { encoding: "utf8", env: { HOME: tmp("home"), PATH: `${bin}:/usr/bin:/bin` } });
+  assert.equal(out.status, 0, out.stderr);
+  const got = JSON.parse(out.stdout);
+  // Node reports its real path (through the symlink), so the PATH entry shows which one ran.
+  assert.equal(got.first, join(installs, "bin"), "mise's Node ran, and pnpm and the build get it too");
+  assert.deepEqual(got.args, ["update", "two words"]);
+});
+
+test("with no Node that meets the floor, the command names the floor", () => {
+  const root = tmp("checkout");
+  mkdirSync(join(root, "scripts"));
+  writeFileSync(join(root, "package.json"), '{ "engines": { "node": ">=99.1.2" } }');
+  writeFileSync(join(root, "scripts", "cr.mjs"), "");
+  const cmd = join(tmp("cmd"), "controlrod");
+  writeFileSync(cmd, shim(root), { mode: 0o755 });
+  const out = spawnSync(cmd, ["version"], { encoding: "utf8", env: { HOME: tmp("home"), PATH: `${resolve(process.execPath, "..")}:/usr/bin:/bin` } });
+  assert.equal(out.status, 1);
+  assert.match(out.stderr, /needs Node\.js 99\.1\.2 or later \(found: v/);
+});
+
+test("the installed app's update looks for the release before stopping anything, and leaves a current install alone", () => {
+  const dir = tmp("installer");
+  const log = join(dir, "ran.log");
+  const run = (newest) => {
+    writeFileSync(join(dir, "install.sh"), `#!/bin/sh\necho "\${CONTROLROD_CHECK:-install}" >> '${log}'\n[ "$CONTROLROD_CHECK" = 1 ] && { ${newest}; exit $?; }\nexit 0\n`);
+    writeFileSync(log, "");
+    const home = tmp("home");
+    const out = spawnSync(process.execPath, [join(repoRoot, "scripts", "cr.mjs"), "update"], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, CONTROLROD_HOME: join(home, ".controlrod"), CONTROLROD_PORT: "7398", CONTROLROD_PACKAGED: "1", CONTROLROD_INSTALL_URL: `file://${join(dir, "install.sh")}` },
+    });
+    return { ...out, ran: readFileSync(log, "utf8").split("\n").filter(Boolean) };
+  };
+  const current = run('echo "Installed: 0.3.0. Newest: 0.3.0."');
+  assert.equal(current.status, 0, current.stderr);
+  assert.match(current.stdout, /0\.3\.0 is installed and up to date/);
+  assert.deepEqual(current.ran, ["1"], "only the check ran");
+  const offline = run("exit 1");
+  assert.equal(offline.status, 1);
+  assert.match(offline.stderr, /Nothing was changed/);
+  assert.deepEqual(offline.ran, ["1"]);
+  const newer = run('echo "Installed: 0.2.0. Newest: 0.3.0."');
+  assert.equal(newer.status, 0, newer.stderr);
+  assert.deepEqual(newer.ran, ["1", "install"]);
 });
 
 test("link refuses native Windows", () => {
@@ -236,6 +297,18 @@ test("refuses, before stopping anything: another branch, own commits, no git clo
   const plain = tmp("plain");
   await assert.rejects(update(plain, {}, { ...f.deps, git: gitRunner(plain) }), /not a git clone/);
   assert.deepEqual(f.steps(), [], "nothing was stopped");
+});
+
+test("a toolchain the new version cannot run with is found before anything stops; nothing changes", async () => {
+  const f = fixture();
+  commit(f.origin, "a.txt", "two\n", "needs a newer Node");
+  let seen;
+  f.deps.prepare = (read) => ((seen = read("a.txt")), { ok: false, message: "Control Rod needs Node.js 99.0.0 or later." });
+  await assert.rejects(update(f.root, {}, f.deps), (e) => e instanceof UpdateError && /99\.0\.0 or later\.\nNothing was changed\./.test(e.message));
+  assert.equal(seen, "two", "prepare reads the new version's files");
+  assert.deepEqual(f.steps(), [], "nothing was stopped");
+  assert.equal(gitIn(f.root, "rev-parse", "HEAD"), f.first);
+  assert.equal(existsSync(join(f.root, ".git", "controlrod-update.json")), false, "no unfinished update is left behind");
 });
 
 test("when the running copy will not stop yet, nothing changes", async () => {
@@ -507,6 +580,33 @@ test("finds the running launcher from its record and stops it with a signal", as
   assert.equal(readRecord(home), null);
 });
 
+test("a record from an older launcher (ps's start time) is still found, keeps its mode, and can be stopped", { skip: process.platform !== "linux" }, async () => {
+  const home = tmp("home");
+  const child = fakeLauncher();
+  await settle();
+  const lstart = spawnSync("ps", ["-o", "lstart=", "-p", String(child.pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }).stdout.trim();
+  writeRecord(home, { pid: child.pid, mode: "background", started: lstart });
+  const found = await findRunning(home, 1);
+  assert.equal(found?.pid, child.pid);
+  assert.equal(found.mode, "background", "an update restarts it the way it ran");
+  assert.match(found.started, /^boot \S+ tick \d+$/, "stopping uses the start tick, which no clock jump changes");
+  assert.equal(await stopLauncher(child.pid, { timeoutMs: 5000, started: found.started }), true);
+});
+
+test("the launcher's command line is read whole, whatever the terminal's width", async () => {
+  const child = fakeLauncher();
+  await settle();
+  const before = process.env.COLUMNS;
+  process.env.COLUMNS = "20";
+  try {
+    assert.match(commandOf(child.pid), /scripts\/cr\.mjs start$/);
+  } finally {
+    if (before === undefined) delete process.env.COLUMNS;
+    else process.env.COLUMNS = before;
+    child.kill("SIGKILL");
+  }
+});
+
 test("a stale record is dropped and never signalled: not a launcher, a look-alike name, or a reused pid", async () => {
   const home = tmp("home");
   const sleeper = spawn("sleep", ["30"], { stdio: "ignore" });
@@ -577,6 +677,17 @@ m 24576007 0x00a97ddd --rw------- me    staff me    staff      1     56  85180  
   assert.deepEqual(parseSegments("no header here", "me", () => false), []);
 });
 
+test("bare controlrod opens the session in a terminal; elsewhere (a pipe, a script) it shows the help", () => {
+  const src = readFileSync(join(repoRoot, "scripts", "cr.mjs"), "utf8");
+  // In a terminal it is the session; the help branch is the one without a terminal.
+  assert.match(src, /args\.length === 0 && cli && process\.stdin\.isTTY && process\.stdout\.isTTY && !process\.env\.CI\) \{\n  exit\(await sessionCommand\(\)\);/);
+  // The session uses the local API, never the browser's (possibly forwarded) address.
+  assert.match(src, /return daemonCommand\(\["tui", "--api", `http:\/\/127\.0\.0\.1:\$\{port\}`\]\);/);
+  assert.match(src, /process\.env\.CONTROLROD_APP_URL \?\?= url;/);
+  const help = spawnSync(process.execPath, [join(repoRoot, "scripts", "cr.mjs")], { encoding: "utf8", env: { ...process.env, CONTROLROD_CLI: "1" } });
+  assert.match(help.stdout.replace(/\s+/g, " "), /on its own starts Control Rod if needed and opens your session/);
+});
+
 test("the controlrod help lists the everyday commands and typos get a suggestion", () => {
   const env = { ...process.env, CONTROLROD_CLI: "1" };
   const help = spawnSync(process.execPath, [join(repoRoot, "scripts", "cr.mjs")], { encoding: "utf8", env });
@@ -608,4 +719,56 @@ test("controlrod start is the one step: background and browser by default, with 
   // `pnpm cr start` inside the checkout stays a terminal start.
   const devHelp = spawnSync(process.execPath, [cr, "start", "--help"], { encoding: "utf8", env: { ...process.env, CONTROLROD_CLI: "" } });
   assert.match(devHelp.stdout, /in this terminal/);
+});
+
+test("a one-word non-command says a task needs more than one word; help for a non-command names it", () => {
+  const env = { ...process.env, CONTROLROD_CLI: "1" };
+  const cr = join(repoRoot, "scripts", "cr.mjs");
+  const one = spawnSync(process.execPath, [cr, "fix"], { encoding: "utf8", env });
+  assert.notEqual(one.status, 0);
+  assert.match(one.stderr, /A task needs more than one word/);
+  assert.match(one.stderr, /unknown command 'fix'/);
+  const plain = spawnSync(process.execPath, [cr, "help"], { encoding: "utf8", env });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.doesNotMatch(plain.stderr, /is not a command/);
+  const help = spawnSync(process.execPath, [cr, "help", "nosuch"], { encoding: "utf8", env });
+  assert.notEqual(help.status, 0);
+  assert.match(help.stderr, /^nosuch is not a command\./);
+});
+
+test("folders list lists like bare folders", () => {
+  const home = tmp("home");
+  const env = { ...process.env, CONTROLROD_CLI: "1", CONTROLROD_HOME: home };
+  const cr = join(repoRoot, "scripts", "cr.mjs");
+  const bare = spawnSync(process.execPath, [cr, "folders"], { encoding: "utf8", env });
+  const list = spawnSync(process.execPath, [cr, "folders", "list"], { encoding: "utf8", env });
+  assert.equal(list.status, 0, list.stderr);
+  assert.equal(list.stdout, bare.stdout);
+});
+
+test("verify and receipt name the command they were run as", () => {
+  const env = { ...process.env, CONTROLROD_CLI: "1" };
+  const cr = join(repoRoot, "scripts", "cr.mjs");
+  const v = spawnSync(process.execPath, [cr, "verify"], { encoding: "utf8", env });
+  assert.match(v.stderr, /Usage: controlrod verify/);
+  const r = spawnSync(process.execPath, [cr, "receipt"], { encoding: "utf8", env });
+  assert.match(r.stderr, /Usage: controlrod receipt/);
+});
+
+// ---------- the installed app ----------
+
+test("the installed app starts in the background without the source toolchain (no pnpm, Go)", () => {
+  const home = tmp("home");
+  const bin = tmp("bin");
+  symlinkSync(process.execPath, join(bin, "node"));
+  const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin`, CONTROLROD_HOME: join(home, "cr"), CONTROLROD_PORT: "7397" };
+  const run = (extra) =>
+    spawnSync(process.execPath, [join(repoRoot, "scripts", "cr.mjs"), "start", "--background"], { encoding: "utf8", env: { ...env, ...extra }, timeout: 60000 });
+  // A checkout with no pnpm or Go is told what is missing...
+  if (!spawnSync("which", ["pnpm"], { env }).status) return; // pnpm in /usr/bin: nothing to show here
+  const source = run({});
+  assert.match(source.stdout + source.stderr, /MISSING  pnpm/);
+  // ...the installed app, which carries its own runtime, is not.
+  const installed = run({ CONTROLROD_PACKAGED: "1" });
+  assert.doesNotMatch(installed.stdout + installed.stderr, /MISSING  (pnpm|go)/);
 });

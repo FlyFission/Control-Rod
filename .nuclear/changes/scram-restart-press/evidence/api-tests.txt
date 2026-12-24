@@ -1,0 +1,10 @@
+scram-passkeys-off.test.ts, scram.test.ts, passkeys-off.test.ts (Linux, bundled PostgreSQL 17, 2026-12-11)
+
+Control (unchanged scram.ts and schemas):
+  x pulls SCRAM and restarts it on presses, recording both as unsigned
+  x still refuses a restart with no reason
+  {"code":"invalid","message":"ScramRestart.json refused: / must have required property 'assertion'"}
+
+Patched:
+  Test Files  3 passed (3)
+  Tests  32 passed | 1 skipped (33)

@@ -1,0 +1,23 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "AgentUpdateOutcome.json",
+    "anyOf": [
+        {
+            "type": "string",
+            "const": "updated"
+        },
+        {
+            "type": "string",
+            "const": "current"
+        },
+        {
+            "type": "string",
+            "const": "failed"
+        },
+        {
+            "type": "string",
+            "const": "manual"
+        }
+    ],
+    "description": "What updating one agent did."
+}

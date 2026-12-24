@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { environmentSecrets, maskLines } from "./secret-mask.js";
 import { passkeysOn } from "./passkeys.js";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { type MapTileSource, indexSender, parseMapTileUrl } from "./mapTile.js";
 import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
@@ -37,12 +37,17 @@ import {
   refreshSessionCookie,
   signatureMismatch,
   startSession,
+  isSshCredential,
 } from "./auth.js";
+import { SSHSIG_NAMESPACE } from "./sshsig.js";
 import type { Db } from "./db/index.js";
 import { enrollFirstDaemonKey } from "./run-attestation.js";
-import { CardTerminals, INPUT_MAX, TERMINAL_HIGH_WATER, cardFolder, shellEnv, terminalSize, type TerminalSink } from "./card-terminals.js";
+import { CardTerminals, boundGitDir, cardFolder, repoKey, repoShellFolder, requireGitLink, requireNoHiddenAgentConfig, shellEnv, terminalSize, worktreeGitDir } from "./card-terminals.js";
+import websocket from "@fastify/websocket";
+import { serveTerminalSocket, socketOptions } from "./terminal-socket.js";
 import { terminalStatus } from "./terminal-status.js";
 import { readFolderFile } from "./folder-files.js";
+import { folderDiff } from "./folder-diff.js";
 import { extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
 import { command } from "./commands/executor.js";
 import { RUN_ACTIVITY_EVENT, type RunActivityNotice, STREAM_MAX, bus, eventPosition, listEvents, listEventsBefore, verifyOrganizationEvents } from "./events.js";
@@ -52,7 +57,7 @@ import { preparationRoutes } from "./preparation/routes.js";
 import { repoRoutes } from "./repos.js";
 import { validateRawJson } from "./kernel.js";
 import { loadValidator } from "./schemas.js";
-import { agentUpdateView, recordAgentUpdates } from "./agent-updates.js";
+import { agentUpdateRequestView, agentUpdateView, cancelAgentUpdate, pendingAgentUpdate, recordAgentUpdateResult, recordAgentUpdates, requestAgentUpdate, takeAgentUpdate } from "./agent-updates.js";
 import { REASONS, teach } from "./refusals.js";
 import { listPersonVerifications, originatorsInOrder, personVerificationSubject, recordPersonVerification, requireOwnPackage } from "./person-verification.js";
 import { inbox } from "./inbox.js";
@@ -64,11 +69,14 @@ import { usageView } from "./budgets.js";
 import { recordSubscriptionReport, subscriptionView } from "./subscriptions.js";
 import { RUNNABLE, withFake } from "./runtimes.js";
 import { sweepNeeded } from "./sweep-check.js";
+import { DEFAULT_QUESTION_TIMEOUT_SECONDS, answerOverdueQuestions } from "./question-timeout.js";
 import { PRACTICE_RUNTIMES, practiceCardText, startPracticeProject, activePracticeProject, defaultPracticeDir } from "./practice.js";
 import { controlRoomSummary, pauseUsageProvider, recordUsageLimits, unpauseUsageProvider, usageLimitsHistory, usageLimitsView } from "./usage-limits.js";
 import { recordSeat, recordSetup, setupView } from "./setup.js";
 import { firstPromptProject, listLocalRepos, submitPrompt, ProjectNeedsPasskey } from "./prompt.js";
-import { startCheckFix, startReviewFix } from "./fixup.js";
+import { cloneGithubRepo, githubRepoChoices } from "./github-clone.js";
+import { putOnGithub, whereWorkLands } from "./put-on-github.js";
+import { startCheckFix, startRedo, startReviewFix } from "./fixup.js";
 import { removeCardWorktree } from "./tidy.js";
 import { importIssue, listIssues } from "./issues.js";
 import { pullRequestWatcher } from "./pr-watch.js";
@@ -77,8 +85,10 @@ import { listArchivedProjects, listWorkspaceProjects, projectRepairs } from "./w
 import { defaultPolicyOf, policySummary } from "./signing-policy.js";
 import { workflowRoutes } from "./workflow-routes.js";
 import { chainHead, inclusionProof, verifyRecords, windowExport } from "./seals.js";
-import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, callerFor, needsBootstrap, runAdmin } from "./admin.js";
+import { governanceMatrixView, governanceOntologyView, governanceOversightView, packageAibomView } from "./governance.js";
+import { ADMIN_COMMANDS, adminActions, adminCatalog, adminSubject, authorizeInstallSetting, callerFor, needsBootstrap, runAdmin } from "./admin.js";
 import { DEFAULT_HARDWARE_FORMATS, currentPolicySet, currentQualification } from "./tenancy.js";
+import { registerTerminalSigning } from "./terminal-signing.js";
 import { Refusal } from "./refusal.js";
 import type { WorkConfig } from "./work-types.js";
 import {
@@ -110,6 +120,7 @@ import {
   claimProtocolRefusal,
   requeueRun,
   answerQuestion,
+  followUpRun,
   runLog,
   runtimeStatus,
   stopRun,
@@ -121,6 +132,7 @@ import {
   checkoutsHeld,
   publishAccepted,
   resumePublishing,
+  undoLanded,
 } from "./work.js";
 import { decisionChallenge, overrideChallenge, recheckChallenge } from "./work-contracts.js";
 import { notifySignOff } from "./sign-off-status.js";
@@ -152,6 +164,12 @@ export interface AppOptions {
   preparationLanes?: WorkConfig["preparationLanes"];
   /** Seconds between sweeps for lost runs. Default 15; 0 turns the timer off. */
   sweepSeconds?: number;
+  /**
+   * Seconds an agent's question with a recommended option waits for a person before Control Rod takes
+   * the recommendation (question-timeout.ts). Default 600; 0 turns policy answers off. Checked on the
+   * lost-run sweep's timer.
+   */
+  questionTimeoutSeconds?: number;
   /** The most missed events the stream replays on reconnect. Default STREAM_REPLAY_MAX. */
   streamReplayMax?: number;
   /** The most event streams open at once. Default STREAM_MAX. */
@@ -297,6 +315,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       done(Object.assign(new Error("The request body is not valid UTF-8 text"), { statusCode: 400, refusalCode: "not-json" }));
       return;
     }
+    // A POST that says JSON but sends nothing is a request with no body, not a malformed one.
+    if (raw.trim() === "") {
+      done(null, undefined);
+      return;
+    }
     // Telemetry reports on /runner/claim carry non-integer measurements (float64 percentages, USD,
     // tok/s, ratios) from external tools like CodexBar and oMLX.
     if (req.url !== "/runner/claim") {
@@ -310,6 +333,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     parseJson(req, raw, done);
   });
   app.register(cookie);
+  const terminals = opts.cardTerminals ?? new CardTerminals();
+  app.register(websocket, socketOptions(terminals));
   app.setValidatorCompiler(({ schema }) => ajv.compile(schema));
 
   app.setErrorHandler((err, _req, reply) => {
@@ -395,7 +420,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       return owner;
     }
     const user = await sessionUser(db, req);
-    if (!user) throw new Refusal(401, "signed-out", "Sign in with your passkey");
+    if (!user) throw new Refusal(401, "signed-out", passkeysOn() ? "Sign in with your passkey" : "Sign in to Control Rod: run controlrod open in a terminal");
     return user;
   };
   const packageUser = async (req: FastifyRequest, id: string) => {
@@ -428,10 +453,21 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     sharedSweep ??= sweep().finally(() => (sharedSweep = null));
     await sharedSweep;
   };
+  // Questions with a recommended option that nobody answered in time are answered with it, on the
+  // same timer (question-timeout.ts). A failed pass is logged; the next one tries again.
+  const questionTimeout = opts.questionTimeoutSeconds ?? DEFAULT_QUESTION_TIMEOUT_SECONDS;
+  // Passes that overlap (a slow pass still running when the timer fires again) share one pass.
+  let sharedAnswer: Promise<unknown> | null = null;
+  const answerOverdue = () => (sharedAnswer ??= answerOverdueQuestions(db, cfg, questionTimeout)
+    .catch((e) => (opts.onError ?? ((err) => console.error("[control-rod] question sweep failed:", err)))(e))
+    .finally(() => (sharedAnswer = null)));
   const sweepEvery = opts.sweepSeconds ?? 15;
   cfg.supervision = { startedAt: Date.now(), sweepSeconds: sweepEvery };
   if (sweepEvery > 0) {
-    const timer = setInterval(() => void sweep(), sweepEvery * 1000);
+    const timer = setInterval(() => {
+      void sweep();
+      void answerOverdue();
+    }, sweepEvery * 1000);
     timer.unref();
     app.addHook("onClose", async () => clearInterval(timer));
   }
@@ -549,6 +585,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   };
   app.post("/auth/cli/sign-in-link", async (req) => terminalLink(req, "sign-in"));
   app.post("/auth/cli/passkey-code", async (req) => terminalLink(req, "passkey"));
+  // A security key signs from the terminal wherever a passkey signs (terminal-signing.ts).
+  registerTerminalSigning(app, db, auth);
   /** The browser turns a terminal sign-in code into a session. */
   app.post<{ Body: { code?: string } }>("/auth/sign-in-link", async (req, reply) => {
     const user = takeTerminalCode(req.body?.code, "sign-in");
@@ -670,6 +708,29 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get("/repos/local", async (req) => {
     const caller = await callerFor(db, await person(req));
     return listLocalRepos(db, caller.orgId);
+  });
+  /** The person's GitHub repositories not on this computer yet. */
+  app.get("/repos/github", async (req) => {
+    await person(req);
+    return githubRepoChoices();
+  });
+  /** Gets a GitHub repository onto this computer (into the first Repo folder) and returns it as a local repository. */
+  app.post<{ Body: Record<string, unknown> }>("/repos/clone", asPerson, async (req) => {
+    const caller = await callerFor(db, await person(req));
+    const made = await cloneGithubRepo(req.body);
+    const listed = (await listLocalRepos(db, caller.orgId)).find((r) => r.path === made.path);
+    if (!listed) throw new Refusal(409, "repo-not-in-folders", `${made.name} is now in ${made.folder}, but it is not listed there. Check Repo folders in Setup.`);
+    return listed;
+  });
+  /** Where a project's accepted work lands now: its folder, a local Git repository, or GitHub. */
+  app.get<{ Params: { id: string } }>("/workspace/projects/:id/where-work-lands", asPerson, async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return whereWorkLands(db, caller.orgId, req.params.id);
+  });
+  /** Makes a GitHub repository for a project's folder or local repository and sends its work there. */
+  app.post<{ Params: { id: string }; Body: Record<string, unknown> }>("/workspace/projects/:id/put-on-github", asPerson, async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return putOnGithub(db, caller.orgId, req.params.id, req.body ?? {});
   });
   /** One task in one repository: its project's card in its own worktree. A repo with no project gets one in the same request (a press); 409 only when the caller may not make projects. */
   app.post<{ Body: Record<string, unknown> }>("/prompt", { ...asPerson, bodyLimit: CAPTURE_BODY_LIMIT }, async (req, reply) => {
@@ -846,13 +907,24 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       decisionChallenge(s.digest, String(kind), Number(revision), nonce),
       issuedTo,
     );
-    return { subject_digest: { algorithm: "sha256", value: s.digest }, options };
+    // The terminal room signs only with a security key added from the terminal (plan step 14).
+    if (isCli(auth, req) && !options.controlrod.terminal_key)
+      throw new Refusal(409, "no-terminal-key", "Add your security key first, in a terminal: controlrod key add. Or decide in the app.");
+    return { subject_digest: { algorithm: "sha256", value: s.digest }, options, namespace: SSHSIG_NAMESPACE };
   });
   app.post<{ Params: { id: string }; Body: DecisionBody }>("/packages/:id/decisions", async (req, reply) => {
     const user = await packageUser(req, req.params.id);
     const body = req.body ?? ({} as DecisionBody);
     let signed: { subject_digest: string; assertion: Record<string, unknown>; nonce?: string } | null = null;
     const assertionSent = body !== null && typeof body === "object" && "assertion" in body;
+    // From the terminal, a decision that approves or ends work is signed with the person's security
+    // key, whatever the signing policy allows: the command line's token alone (which a program on this
+    // computer could read) never releases, accepts or rejects anything. Sending work back approves
+    // nothing and only starts another revision, so it follows the board's rule: a press is enough
+    // where the signing policy says so, and applyDecision refuses it where it does not.
+    const pressedReturn = body?.kind === "return" && !assertionSent;
+    if (isCli(auth, req) && !pressedReturn && !(assertionSent && isSshCredential((body.assertion as { id?: unknown } | undefined)?.id)))
+      throw new Refusal(403, "terminal-needs-key", "From the terminal, a decision is signed with your security key.");
     // A passkey that came and did not verify is refused with its reason, never taken as a press.
     if (assertionSent) {
       if (!body.assertion) throw passkeyRefused("bad-signature");
@@ -1002,8 +1074,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return reply.code(201).send(await answerQuestion(db, cfg, user, req.params.id, req.params.runId, req.body));
   });
 
-  /** One press on an accepted card with failing checks or review comments: a follow-up card fixes them on that branch (fixup.ts). */
-  for (const [path, start] of [["fix-checks", startCheckFix], ["fix-review", startReviewFix]] as const) {
+  /** A note to the card's running author: the run stops and the next one starts with it (work.ts followUpRun). Not in spec/. */
+  app.post<{ Params: { id: string; runId: string }; Body: { text?: unknown } | undefined }>("/packages/:id/runs/:runId/follow-up", async (req, reply) => {
+    const user = await runUser(req, req.params.id, req.params.runId);
+    return reply.code(201).send(await followUpRun(db, cfg, user, req.params.id, req.params.runId, req.body?.text));
+  });
+
+  /** One press on an accepted card with failing checks or review comments: a follow-up card fixes them on that branch; on a conflicting one, a card redoes it on the latest code (fixup.ts). */
+  for (const [path, start] of [["fix-checks", startCheckFix], ["fix-review", startReviewFix], ["redo", startRedo]] as const) {
     app.post<{ Params: { id: string } }>(`/packages/:id/${path}`, async (req, reply) => {
       const user = await packageUser(req, req.params.id);
       const done = await start({
@@ -1013,6 +1091,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       return reply.code(201).send(done);
     });
   }
+
+  /** One press: accepted work that landed on the person's own branch is taken back out with a new commit (repo-land.ts). */
+  app.post<{ Params: { id: string } }>("/packages/:id/undo-landing", async (req, reply) => {
+    const user = await packageUser(req, req.params.id);
+    return reply.code(201).send(await undoLanded(db, user, req.params.id));
+  });
 
   /** One press on a finished card: its worktree folder is saved as a checkpoint, then removed (tidy.ts). */
   app.post<{ Params: { id: string } }>("/packages/:id/remove-folder", async (req, reply) => {
@@ -1092,6 +1176,26 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const caller = await callerFor(db, await person(req));
     return listPersonVerifications(db, caller.orgId, req.params.id);
   });
+  /** Deterministic controlrod.aibom.v1 JSON document with SHA-256 digest for a package (read-only). */
+  app.get<{ Params: { id: string } }>("/packages/:id/aibom", async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return packageAibomView(db, caller.orgId, req.params.id);
+  });
+  /** Loaded CRGO governance ontology with SHA-256 digest and deterministic summary (read-only). */
+  app.get("/governance/ontology", async (req) => {
+    await callerFor(db, await person(req));
+    return governanceOntologyView();
+  });
+  /** Live 5-state CRGO governance matrix annotated with observed runtime signals (read-only). */
+  app.get("/governance/matrix", async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return governanceMatrixView(db, caller.orgId);
+  });
+  /** Human oversight health metrics computed from recorded decisions and blind pre-checks (read-only). */
+  app.get("/governance/oversight", async (req) => {
+    const caller = await callerFor(db, await person(req));
+    return governanceOversightView(db, caller.orgId);
+  });
   /** Budgets with their use this window, the latest usage records, and which runtimes report tokens (plan task 5.2). */
   app.get("/usage", async (req) => {
     const caller = await callerFor(db, await person(req));
@@ -1099,7 +1203,23 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return usageView(db, caller.orgId);
   });
   app.get("/runtimes", async (req) => {
-    return { ...(await runtimeStatus(db, (await callerFor(db, await person(req))).orgId)), ...(await agentUpdateView(db)) };
+    return { ...(await runtimeStatus(db, (await callerFor(db, await person(req))).orgId)), ...(await agentUpdateView(db)), ...(await agentUpdateRequestView(db)) };
+  });
+  /** Update agent CLIs now (an administrator). The daemon runs it between runs; requests name agents only. */
+  const updateAdmin = async (req: FastifyRequest) => {
+    const caller = await callerFor(db, await person(req));
+    if (!isAdministrator(await currentQualification(db, caller.memberId))) {
+      throw new Refusal(403, "administrator-only", "Only an administrator can update agents on this computer");
+    }
+  };
+  app.post("/runtimes/agent-updates", async (req) => {
+    await updateAdmin(req);
+    return requestAgentUpdate(db, req.body);
+  });
+  app.delete<{ Params: { id: string } }>("/runtimes/agent-updates/:id", async (req, reply) => {
+    await updateAdmin(req);
+    await cancelAgentUpdate(db, req.params.id);
+    return reply.code(204).send();
   });
   app.get("/update-notice", async (req) => {
     await callerFor(db, await person(req));
@@ -1142,12 +1262,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return usageLimitsHistory(db, req.query);
   });
   app.post<{ Params: { id: string }; Body: { auto_resume_at_reset?: boolean; resets_at?: string } }>("/usage/limits/providers/:id/pause", async (req) => {
-    await callerFor(db, await person(req));
-    return pauseUsageProvider(db, req.params.id, req.body);
+    const caller = await callerFor(db, await person(req));
+    return pauseUsageProvider(db, req.params.id, req.body, (c) => authorizeInstallSetting(c, caller));
   });
   app.delete<{ Params: { id: string } }>("/usage/limits/providers/:id/pause", async (req) => {
-    await callerFor(db, await person(req));
-    return unpauseUsageProvider(db, req.params.id);
+    const caller = await callerFor(db, await person(req));
+    return unpauseUsageProvider(db, req.params.id, (c) => authorizeInstallSetting(c, caller));
   });
   app.get("/control-room/summary", async (req) => {
     const user = await person(req);
@@ -1186,16 +1306,28 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   /* ---- card terminal (a live shell in the card's own folder; card-terminals.ts) ---- */
   // Only a signed-in browser session opens one: these routes are not command-line routes, and the
   // daemon's token is refused by person(). Every terminal belongs to the person who opened it.
-  const terminals = opts.cardTerminals ?? new CardTerminals();
   app.addHook("onClose", async () => terminals.closeAll());
-  app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown; prompt?: unknown } | undefined }>("/packages/:id/terminal", async (req, reply) => {
+  // A shell runs as the account Control Rod runs under, so only the person who set Control Rod up on
+  // this machine (the terminal owner, as for terminal sign-in) opens one. Another member would
+  // otherwise get that account's files, keys and sign-ins.
+  const requireTerminalOwner = async (user: string) => {
+    if ((await terminalOwner(db)) !== user) throw new Refusal(403, "card-terminal-owner-only", "Only the person who set up Control Rod on this computer can open a terminal, because it runs as their account.");
+  };
+  app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown; prompt?: unknown; hidden?: unknown } | undefined }>("/packages/:id/terminal", async (req, reply) => {
     const user = await person(req);
     const caller = await callerFor(db, user);
+    await requireTerminalOwner(user);
     const folder = await cardFolder(db, caller.orgId, req.params.id);
+    await requireGitLink(db, req.params.id, folder);
+    // A terminal already running there is only reattached; a new one waits until the person has seen
+    // any agent settings git hides in the folder ("open" is their Open anyway).
+    const live = terminals.find(user, req.params.id);
+    if (!(live?.running && live.folder === folder)) await requireNoHiddenAgentConfig(db, req.params.id, folder, req.body?.hidden === "open");
     const size = terminalSize(req.body?.cols, req.body?.rows, { cols: 80, rows: 24 });
     // The person's choice of the card prompt, from the terminal's menu: "off" turns it off for this terminal.
     // Anything else (or nothing) leaves it as the server has it. (These terminal routes are not in spec/.)
-    return reply.code(201).send(terminals.open(user, req.params.id, folder, size, req.body?.prompt !== "off"));
+    const sized = req.body?.cols !== undefined || req.body?.rows !== undefined;
+    return reply.code(201).send(terminals.open(user, req.params.id, folder, size, req.body?.prompt !== "off", sized));
   });
   /** Whether the card has a folder a terminal can open in, and the person's terminal there if one runs. */
   app.get<{ Params: { id: string } }>("/packages/:id/terminal", async (req) => {
@@ -1220,76 +1352,133 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     reply.header("cache-control", "no-store");
     return readFolderFile(folder, req.query.path);
   });
+  /**
+   * What the card's author has changed so far (folder-diff.ts, issue #382): per-file counts, and the
+   * diff itself with `full=1`. Against the commit the newest author run started from, and naming that
+   * run, so the board can drop an answer for a run that is no longer the newest. Same people and folder
+   * as the terminal; not a command-line route, and not in spec/.
+   */
+  app.get<{ Params: { id: string }; Querystring: { full?: unknown } }>("/packages/:id/folder-diff", async (req, reply) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    const folder = await cardFolder(db, caller.orgId, req.params.id);
+    reply.header("cache-control", "no-store");
+    const gitDir = await boundGitDir(db, req.params.id);
+    if (!gitDir) throw new Refusal(409, "no-card-git", "This card's folder has no Git history of its own, so its changes cannot be shown.");
+    const r = await db.query<{ id: string; head: string | null }>(
+      `select r.id, r.body->'checkout'->>'head' as head from runs r join packages p on p.id = r.package_id and p.revision = r.package_revision
+        where r.package_id = $1 and r.role = 'author' order by p.revision desc, r.round desc, r.created_at desc limit 1`, [req.params.id]);
+    const latest = r.rows[0];
+    if (!latest?.head) throw new Refusal(409, "no-author-run", "No agent has started on this card's folder yet.");
+    return folderDiff(folder, gitDir, latest.head, latest.id, req.query.full === "1");
+  });
+  /**
+   * A shell in one of the person's repositories, with no card: a repository directly inside a Repo folder
+   * (Setup), the same list the board's repository picker shows. Reused while it runs.
+   */
+  const listedRepos = async (orgId: string) => (await listLocalRepos(db, orgId)).map((r) => r.path);
+  app.post<{ Body: { path?: unknown; cols?: unknown; rows?: unknown; prompt?: unknown } | undefined }>("/repos/terminal", async (req, reply) => {
+    const user = await person(req);
+    await requireTerminalOwner(user);
+    const caller = await callerFor(db, user);
+    const folder = repoShellFolder(await listedRepos(caller.orgId), req.body?.path);
+    const size = terminalSize(req.body?.cols, req.body?.rows, { cols: 80, rows: 24 });
+    const sized = req.body?.cols !== undefined || req.body?.rows !== undefined;
+    return reply.code(201).send(terminals.open(user, repoKey(folder), folder, size, req.body?.prompt !== "off", sized));
+  });
+  /** The person's shell in a repository, if one runs there. */
+  app.get<{ Querystring: { path?: unknown } }>("/repos/terminal", async (req) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    const folder = repoShellFolder(await listedRepos(caller.orgId), req.query.path);
+    return { folder, terminal: terminals.find(user, repoKey(folder)) };
+  });
+  /** The person's terminals, each with its card's title (a repository shell: the repository's name), for the Terminals page. */
+  app.get("/terminals", async (req) => {
+    const user = await person(req);
+    const caller = await callerFor(db, user);
+    const all = terminals.list(user);
+    if (all.length === 0) return [];
+    // A repository shell whose repository is no longer listed (a Repo folder removed) is left out.
+    const repos = all.some((t) => t.kind === "repo") ? new Set(await listedRepos(caller.orgId)) : new Set<string>();
+    const shells = all.filter((t) => t.kind === "repo" && repos.has(t.folder)).map((t) => ({ ...t, title: basename(t.folder) }));
+    const list = all.filter((t) => t.kind === "card");
+    if (list.length === 0) return shells;
+    const ids = [...new Set(list.map((t) => t.package_id))];
+    const r = await db.query<{ id: string; title: string }>(
+      `select distinct on (p.id) p.id, p.body->>'title' as title
+         from packages p join object_owners o on o.object_kind = 'package' and o.object_id = p.id
+        where o.org_id = $1 and p.id = any($2) order by p.id, p.revision desc`,
+      [caller.orgId, ids],
+    );
+    const titles = new Map(r.rows.map((x) => [x.id, x.title]));
+    // A card the person can no longer see (another organization) leaves its terminal out.
+    const cards = list.filter((t) => titles.has(t.package_id)).map((t) => ({ ...t, title: titles.get(t.package_id)! }));
+    return all.flatMap((t) => [...cards, ...shells].filter((x) => x.id === t.id));
+  });
   app.get<{ Params: { id: string } }>("/terminals/:id", async (req) => terminals.view(await person(req), req.params.id));
   /** The status bar: branch and changes, the card's agent and model, and the one-press actions for this folder. */
   app.get<{ Params: { id: string } }>("/terminals/:id/status", async (req) => {
     const v = terminals.view(await person(req), req.params.id);
-    return terminalStatus(db, v.package_id, v.folder, shellEnv(process.env));
-  });
-  app.post<{ Params: { id: string }; Body: { data?: unknown } | undefined }>("/terminals/:id/input", { bodyLimit: INPUT_MAX * 2 }, async (req, reply) => {
-    terminals.input(await person(req), req.params.id, req.body?.data);
-    return reply.code(204).send();
-  });
-  app.post<{ Params: { id: string }; Body: { cols?: unknown; rows?: unknown } | undefined }>("/terminals/:id/resize", async (req, reply) => {
-    terminals.resize(await person(req), req.params.id, terminalSize(req.body?.cols, req.body?.rows));
-    return reply.code(204).send();
+    const repo = v.kind === "repo" ? { gitDir: worktreeGitDir(v.folder) } : undefined;
+    return terminalStatus(db, v.package_id, v.folder, shellEnv(process.env), repo, terminals.helperPid(await person(req), req.params.id));
   });
   app.delete<{ Params: { id: string } }>("/terminals/:id", async (req, reply) => {
     terminals.close(await person(req), req.params.id);
     return reply.code(204).send();
   });
-  /** The terminal's output as an event stream: its scrollback, then what it prints next, base64 per frame. */
-  app.get<{ Params: { id: string } }>("/terminals/:id/stream", async (req, reply) => {
-    const user = await person(req);
-    terminals.view(user, req.params.id);
-    reply.hijack();
-    const res = reply.raw;
-    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-content-type-options": "nosniff" });
-    res.write(": connected\n\n");
-    let closed = false;
-    const sink: TerminalSink = {
-      output: (chunk) => {
-        if (closed || res.destroyed) return true;
-        res.write(`event: out\ndata: ${chunk.toString("base64")}\n\n`);
-        return res.writableLength < TERMINAL_HIGH_WATER;
+  /**
+   * The terminal's one live connection (a WebSocket): a snapshot of its screen, then what it prints, as
+   * binary frames; `{"exit": code}` when the shell ends. The page sends `{"i": text}` for typing and
+   * `{"r": [cols, rows]}` for its size; a refusal comes back as `{"note": words}`.
+   */
+  const socketUsers = new WeakMap<FastifyRequest, string>();
+  app.register(async (scoped) => {
+    scoped.get<{ Params: { id: string } }>(
+      "/terminals/:id/socket",
+      {
+        websocket: true,
+        preValidation: async (req) => {
+          // Any page the browser has open can ask for a WebSocket, and the browser sends this person's
+          // cookie with it: only this app's own pages may open one.
+          const origin = req.headers.origin;
+          if (origin === undefined || !allowedOrigins.has(origin)) throw new Refusal(403, "cross-origin", "Refused: this request did not come from the Control Rod app");
+          const user = await person(req);
+          terminals.view(user, req.params.id);
+          socketUsers.set(req, user);
+        },
       },
-      exit: (code) => {
-        if (closed || res.destroyed) return;
-        res.write(`event: exit\ndata: ${JSON.stringify({ code })}\n\n`);
-        // The view closes its stream on this event; ending the response frees it here too.
-        cleanup();
-        res.end();
+      (socket, req) => {
+        const user = socketUsers.get(req)!;
+        // The same test as every request: the session still exists, the member is active, the passkey is not revoked.
+        const stillSignedIn = async () => (await sessionUser(db, req)) === user;
+        serveTerminalSocket(terminals, user, req.params.id, socket, stillSignedIn, undefined, "app");
       },
-      onceDrain: (cb) => {
-        if (closed || res.destroyed) return cb();
-        const once = () => {
-          res.off("drain", once);
-          res.off("close", once);
-          cb();
-        };
-        res.on("drain", once);
-        res.on("close", once);
+    );
+    /**
+     * The terminal room's socket (`controlrod`, plan step 11): the same terminal, for the command
+     * line's token only, and only for the person who set Control Rod up, since the shell runs as their
+     * account. A browser cannot send this token on a WebSocket, and a cookie alone is refused here.
+     * It stops when the token no longer opens it or that person is no longer the terminal's owner.
+     */
+    scoped.get<{ Params: { id: string } }>(
+      "/terminals/:id/room-socket",
+      {
+        websocket: true,
+        preValidation: async (req) => {
+          if (!isCli(auth, req)) throw new Refusal(403, "forbidden", "Only the terminal room opens this, with the command line's sign-in");
+          const user = await person(req);
+          await requireTerminalOwner(user);
+          terminals.view(user, req.params.id);
+          socketUsers.set(req, user);
+        },
       },
-    };
-    const ping = setInterval(() => {
-      if (!closed && !res.destroyed) res.write(": ping\n\n");
-    }, 15000);
-    let detach: () => void = () => undefined;
-    const cleanup = () => {
-      if (closed) return;
-      closed = true;
-      clearInterval(ping);
-      detach();
-    };
-    req.raw.on("close", cleanup);
-    try {
-      detach = terminals.attach(user, req.params.id, sink);
-    } catch {
-      cleanup();
-      res.end();
-      return;
-    }
-    if (req.raw.destroyed || res.destroyed) cleanup();
+      (socket, req) => {
+        const user = socketUsers.get(req)!;
+        const stillOwner = async () => isCli(auth, req) && (await person(req).catch(() => null)) === user && (await terminalOwner(db)) === user;
+        serveTerminalSocket(terminals, user, req.params.id, socket, stillOwner, undefined, "room");
+      },
+    );
   });
 
   app.get<{ Querystring: { after?: string; before?: string } }>("/events", async (req) => {
@@ -1421,7 +1610,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
 
   /* ---- runner ---- */
-  app.post<{ Body: { runtimes?: string[]; runtime_status?: unknown; run_ceiling_seconds?: unknown; subscription_report?: unknown; supports_checkouts?: unknown; supports_reasoning_effort?: unknown; usage_limits?: unknown; agent_updates?: unknown; agent_updates_unchecked?: unknown; claim_protocol?: unknown } }>("/runner/claim", asDaemon, async (req, reply) => {
+  app.post<{ Body: { runtimes?: string[]; runtime_status?: unknown; run_ceiling_seconds?: unknown; subscription_report?: unknown; supports_checkouts?: unknown; supports_reasoning_effort?: unknown; usage_limits?: unknown; agent_updates?: unknown; agent_updates_unchecked?: unknown; claim_protocol?: unknown; supports_agent_update?: unknown } }>("/runner/claim", asDaemon, async (req, reply) => {
     daemon(req);
     // A daemon older than the jobs this server hands out could not read one: refused before any run
     // is handed out, in words that say what to do (review DMN-4).
@@ -1453,6 +1642,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     // The daemon's run ceiling sizes budget reservations; one it did not report is never guessed.
     const ceiling = req.body?.run_ceiling_seconds;
     const reportedModels = new Map(status.filter((s) => s.ready && s.models).map((s) => [s.runtime, s.models!]));
+    // An agent update the person asked for goes between runs: a daemon that can run it is handed no
+    // new run while it waits or runs, and is told it waits, so it takes it once its runs are done.
+    if (req.body?.supports_agent_update === true) {
+      const pending = await pendingAgentUpdate(db);
+      if (pending === "waiting") return reply.code(204).header("X-Controlrod-Agent-Update", "pending").send();
+      if (pending === "running") return reply.code(204).send();
+    }
     const job = await claim(
       db, cfg, runtimes, artifacts, Number.isInteger(ceiling) && (ceiling as number) > 0 ? (ceiling as number) : undefined, reportedModels,
       req.body?.supports_checkouts === true, req.body?.supports_reasoning_effort === true,
@@ -1464,6 +1660,16 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     daemon(req);
     const lines = Array.isArray(req.body?.lines) ? req.body.lines.map(String) : [];
     return runLog(db, cfg, req.params.id, req.body?.claim_token, lines, req.body?.label ? String(req.body.label) : undefined, req.body?.receipt, req.body?.events, req.body?.events_from, req.body?.egress);
+  });
+  app.post("/runner/agent-updates/take", asDaemon, async (req, reply) => {
+    daemon(req);
+    const task = await takeAgentUpdate(db);
+    return task ?? reply.code(204).send();
+  });
+  app.post<{ Params: { id: string } }>("/runner/agent-updates/:id/result", asDaemon, async (req, reply) => {
+    daemon(req);
+    await recordAgentUpdateResult(db, req.params.id, req.body);
+    return reply.code(204).send();
   });
   app.post("/runner/signing-key", async (req) => {
     daemon(req);

@@ -229,11 +229,13 @@ textarea {
   border-color: var(--stuck);
   color: var(--stuck);
 }
+/* Information, not a call to act (lib/severity.ts): an inconclusive round starts again on its own, and a
+   minor finding is read, not answered. Grey, never the changed-input colour. */
 .tag.outcome-inconclusive,
 .tag.sev-minor {
   background-color: var(--surface);
-  border-color: var(--changed);
-  color: var(--changed);
+  border-color: var(--muted);
+  color: var(--muted);
 }
 .small-tag {
   margin-left: 6px;
@@ -430,6 +432,11 @@ textarea {
   flex-shrink: 0;
   background-color: var(--done);
   box-shadow: 0 0 8px rgb(34 245 158 / 0.7), 0 0 2px var(--done);
+}
+/* Not live: no green. A grey dot says the screen cannot vouch for what it shows. */
+.console-live-dot.is-unknown {
+  background-color: var(--muted);
+  box-shadow: none;
 }
 .crumb {
   font-family: var(--mono);
@@ -826,6 +833,42 @@ select {
   margin: 0;
   padding: 0;
 }
+.packages-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.packages-head .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.packages-list,
+.packages-place .captures-panel {
+  max-width: 920px;
+}
+.captures-panel > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  cursor: pointer;
+}
+.captures-panel > summary h2 {
+  margin: 0;
+}
+.captures-panel > summary::-webkit-details-marker {
+  display: none;
+}
+/* The flex summary drops the native marker; this puts the open/closed cue back. */
+.captures-panel > summary::before {
+  content: "▸";
+  color: var(--muted);
+  width: 1em;
+  flex-shrink: 0;
+}
+.captures-panel[open] > summary::before {
+  content: "▾";
+}
 .package-row {
   display: flex;
   flex-direction: column;
@@ -967,16 +1010,53 @@ select {
   color: var(--muted);
 }
 
+/* A file's name, its fingerprint one press away (DrawerOutputs, the side panel's file view). */
+.file-fingerprint {
+  min-width: 0;
+  font-size: var(--fs-small);
+}
+.file-fingerprint > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.file-fingerprint[open] > span {
+  display: block;
+  margin-top: 4px;
+}
+
 /* Case view */
 .case {
   max-width: 920px;
   padding-bottom: 64px;
 }
 .case-head h1 {
-  margin: 2px 0 8px;
+  margin: 6px 0 6px;
 }
 .case-head .btn {
-  margin-top: 6px;
+  margin-top: 10px;
+}
+.case-back {
+  color: var(--muted);
+}
+.case-status {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.case-about summary {
+  cursor: pointer;
+}
+.case-about-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 8px 0 0;
+}
+.case-about-list dt {
+  color: var(--muted);
+}
+.case-about-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .case-steps {
   list-style: none;
@@ -2018,6 +2098,15 @@ select {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.rail-proj-needs {
+  flex-shrink: 0;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  margin-right: auto;
+  border-radius: 50%;
+  background: var(--needs);
+}
 .rail-proj-repo {
   flex-shrink: 0;
   max-width: 40%;
@@ -2160,8 +2249,13 @@ select {
   border-color: var(--accent);
   font-weight: 600;
 }
+/* A warning the person must act on (lib/severity.ts attention): a checker to change before accept,
+   work signed at every step. Information that asks nothing is .cr-note-text, grey. */
 .cr-warn-text {
-  color: var(--changed);
+  color: var(--needs);
+}
+.cr-note-text {
+  color: var(--muted);
 }
 .cr-modal-foot {
   display: flex;
@@ -2265,7 +2359,8 @@ select {
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-/* Shown on the board and a package's runs when no run daemon is answering (lib/daemon.ts). */
+/* Shown on the board and a package's runs when no agent can run (lib/daemon.ts). Its level comes from
+   lib/severity.ts: red only when work is stuck (a daemon gone silent); setup is one grey line. */
 .daemon-notice {
   flex-basis: 100%;
   margin: 8px 0;
@@ -2275,6 +2370,55 @@ select {
   color: var(--text);
   font-size: var(--fs-small);
   overflow-wrap: anywhere;
+}
+.daemon-notice.sev-note {
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+}
+/* The note's detail, one press away: the summary is the row's words, the detail opens under it. */
+.sev-note-more > summary {
+  cursor: pointer;
+}
+.sev-note-more[open] {
+  flex-basis: 100%;
+}
+.sev-note-more > span {
+  display: block;
+  margin-top: 2px;
+}
+
+/* The one rule's levels (lib/severity.ts). A note is information: one grey line, never red or amber. */
+.sev-note {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+/* Signing from a terminal (components/TerminalSignHint.tsx): one line at the bottom while a step
+   waits for a security key signature from `controlrod sign`. */
+.terminal-sign-hint {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: var(--fs-small);
+}
+.terminal-sign-hint p {
+  margin: 0;
 }
 
 /* Agent updates (components/AgentUpdates.tsx): a card over the top right, shown when the daemon's
@@ -3309,4 +3453,41 @@ select {
 /* Hosts in the egress note can be long and unbroken. */
 .egress-note {
   overflow-wrap: anywhere;
+}
+
+/* The desktop app on Linux and Windows draws no native frame (apps/desktop/src/main/window-chrome.ts).
+   Screens outside the shell (sign-in, first run, "not reachable") get a strip along the top to drag
+   the window by; the window buttons sit over its right end. The shell's own top bar does this inside it. */
+:root[data-window-controls] body:not(:has(.shell))::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: env(titlebar-area-height, 40px);
+  -webkit-app-region: drag;
+  app-region: drag;
+  z-index: 1000;
+}
+:root[data-window-controls] body:not(:has(.shell)):has(dialog[open])::before {
+  display: none;
+}
+.case-facts {
+  margin: 8px 0;
+}
+.case-facts > summary {
+  cursor: pointer;
+}
+
+/* Records: the auditor's layers, closed until asked for. */
+.records-more {
+  margin: 0 0 14px;
+}
+.records-more > summary {
+  cursor: pointer;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+}
+.records-more[open] > summary {
+  margin-bottom: 10px;
 }

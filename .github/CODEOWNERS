@@ -10,5 +10,10 @@
 /docs/adr/                        @FlyFission
 /daemon/internal/runner/          @FlyFission
 /scripts/                         @FlyFission
-/packages/check-action/action.yml @FlyFission
+/packages/check-action/          @FlyFission
+/daemon/cmd/controlrod/           @FlyFission
+/apps/desktop/src/main/           @FlyFission
+/apps/desktop/src/preload/        @FlyFission
+/apps/desktop/assets/entitlements.mac.plist @FlyFission
+/apps/desktop/electron-builder.config.mjs   @FlyFission
 /services/api/src/auth.ts         @FlyFission

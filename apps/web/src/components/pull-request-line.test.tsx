@@ -29,10 +29,10 @@ describe("PullRequestLine", () => {
     expect(screen.getByRole("status").textContent).toMatch(/^Pull request open, checks failing \(api tests, lint\) \(checked .+\): o\/r\/pull\/1$/);
   });
 
-  it("says a conflicting branch in plain words, and keeps the link for resolving it", () => {
+  it("says a conflicting branch in plain words, and keeps the link", () => {
     render(<PullRequestLine pr={opened({ state: "open", checks: "passing", conflicts: true })} />);
     const line = screen.getByRole("status");
-    expect(line.textContent).toMatch(/^Pull request open, conflicting with its base; nothing merges on its own, resolve the branch yourself \(checked .+\): o\/r\/pull\/1$/);
+    expect(line.textContent).toMatch(/^Pull request open, it conflicts with work merged since \(checked .+\): o\/r\/pull\/1$/);
     expect(screen.getByRole("link").getAttribute("href")).toBe(url);
   });
 
@@ -60,7 +60,6 @@ describe("PullRequestLine", () => {
       expect(screen.getByRole("button", { name: "Fix the failing checks" })).toBeTruthy();
       for (const watch of [
         { state: "open" as const, checks: "passing" as const },
-        { state: "open" as const, checks: "failing" as const, conflicts: true },
         { state: "merged" as const, checks: "failing" as const },
       ]) {
         rerender(withQuery(<PullRequestLine pr={opened(watch)} packageId="WP-1" />));
@@ -68,6 +67,16 @@ describe("PullRequestLine", () => {
       }
       rerender(withQuery(<PullRequestLine pr={opened({ state: "open", checks: "failing" })} />));
       expect(screen.queryByRole("button")).toBeNull();
+    });
+
+    it("offers only a redo when the pull request conflicts, whatever else is wrong with it", async () => {
+      const spy = vi.spyOn(api, "redo").mockResolvedValue({ card_id: "C-7" });
+      render(withQuery(<PullRequestLine pr={opened({ state: "open", checks: "failing", conflicts: true, changes_requested: true })} packageId="WP-1" />));
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Redo on the latest code"]);
+      fireEvent.click(screen.getByRole("button"));
+      expect(await screen.findByText(/A card to redo this is on the board/)).toBeTruthy();
+      expect(spy).toHaveBeenCalledWith("WP-1");
+      spy.mockRestore();
     });
 
     it("offers a review fix when a reviewer asked for changes and the checks are not failing", async () => {
@@ -91,5 +100,29 @@ describe("PullRequestLine", () => {
       expect(spy).toHaveBeenCalledWith("WP-1");
       spy.mockRestore();
     });
+  });
+});
+
+describe("PullRequestLine: work landed in a repository with no GitHub origin", () => {
+  const wrap = (ui: React.ReactNode) => render(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+
+  it("names the branch it landed on and offers Undo, which asks once", async () => {
+    const undo = vi.spyOn(api, "undoLanding").mockResolvedValue({ undone: true, commit: "d".repeat(40) });
+    wrap(<PullRequestLine packageId="WP-1" pr={{ state: "landed", branch: "main", commit: "c".repeat(40), merged: false, at: "x" }} />);
+    expect(screen.getByRole("status").textContent).toMatch(/^Committed to main\./);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await vi.waitFor(() => expect(undo).toHaveBeenCalledWith("WP-1"));
+    expect((screen.getByRole("button") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says when it merged onto newer work, when it was undone, and when it could not land", () => {
+    const { rerender } = wrap(<PullRequestLine pr={{ state: "landed", branch: "main", merged: true, at: "x" }} />);
+    expect(screen.getByRole("status").textContent).toBe("Committed to main, merged with changes made since the card started.");
+    rerender(<QueryClientProvider client={new QueryClient()}><PullRequestLine pr={{ state: "landed", branch: "main", undone: true, at: "x" }} /></QueryClientProvider>);
+    expect(screen.getByRole("status").textContent).toBe("Undone: taken back out of main.");
+    rerender(<QueryClientProvider client={new QueryClient()}><PullRequestLine pr={{ state: "landed", at: "x" }} /></QueryClientProvider>);
+    expect(screen.getByRole("status").textContent).toBe("Applied to your folder.");
+    rerender(<QueryClientProvider client={new QueryClient()}><PullRequestLine pr={{ state: "held", branch: "controlrod/WP-1-r0", detail: "main changed in the same places since this card started, so nothing was applied.", at: "x" }} /></QueryClientProvider>);
+    expect(screen.getByRole("status").textContent).toMatch(/^Not applied to your repository\. main changed/);
   });
 });

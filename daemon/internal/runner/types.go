@@ -155,6 +155,9 @@ type Completion struct {
 	// FailureKind says why a failed or stopped run ended, placed from the daemon's own error
 	// values (failKind), never from agent output. Empty when it could not be placed.
 	FailureKind string `json:"failure_kind,omitempty"`
+	// Tests is the project's tests as the daemon ran them after a successful author run in a
+	// checkout (tests_gate.go). Absent for every other run.
+	Tests *TestRun `json:"tests,omitempty"`
 	// Events no log post delivered, indexed from EventsFrom; the completion outbox retries them.
 	Events     []Event `json:"events,omitempty"`
 	EventsFrom int     `json:"events_from"`

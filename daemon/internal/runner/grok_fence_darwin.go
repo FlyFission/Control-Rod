@@ -17,7 +17,7 @@ type seatbeltFence struct{ cmdProf string }
 
 func platformGrokFence(c *grokBridgeConfig) (grokFence, error) {
 	if _, err := os.Stat(grokSeatbeltPath); err != nil {
-		return nil, errors.New("Seatbelt (sandbox-exec) is not available, so Grok CLI cannot be fenced")
+		return nil, errors.New("Seatbelt (sandbox-exec) is not available, so commands cannot be fenced")
 	}
 	return &seatbeltFence{cmdProf: grokCommandProfile(c)}, nil
 }

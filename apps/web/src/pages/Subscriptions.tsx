@@ -30,7 +30,7 @@ export function ProviderDetails() {
           </div>
         )}
         {q.isSuccess && !q.data.reported && (
-          <p className="muted">No daemon has reported yet. Start Control Rod with pnpm cr start and the daemon probes each registered provider CLI.</p>
+          <p className="muted">No daemon has reported yet. Start Control Rod with controlrod start and the daemon probes each registered provider CLI.</p>
         )}
         {q.data?.reported && q.data.probes.length === 0 && <p className="muted">The daemon reported no provider CLI.</p>}
         {q.data?.platform && <p className="small">This machine was reported as {platformName(q.data.platform)}.</p>}

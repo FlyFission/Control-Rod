@@ -1,0 +1,20 @@
+"""Holds 40 System V shared memory segments at once, as a test suite with many workers that each
+start PostgreSQL does. macOS allows 32 (kern.sysv.shmmni); Linux allows 4096."""
+import ctypes, ctypes.util
+
+IPC_PRIVATE, IPC_CREAT, IPC_RMID = 0, 0o1000, 0
+
+
+def test_forty_segments():
+    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    libc.shmget.argtypes = [ctypes.c_int, ctypes.c_size_t, ctypes.c_int]
+    libc.shmctl.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+    ids = []
+    try:
+        for _ in range(40):
+            i = libc.shmget(IPC_PRIVATE, 4096, IPC_CREAT | 0o600)
+            assert i >= 0, f"shmget failed after {len(ids)} segments: errno {ctypes.get_errno()}"
+            ids.append(i)
+    finally:
+        for i in ids:
+            libc.shmctl(i, IPC_RMID, None)

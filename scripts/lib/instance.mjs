@@ -5,6 +5,9 @@ import { readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSy
 import lockfile from "proper-lockfile";
 import { join } from "node:path";
 
+// The desktop app starts the launcher through this module too, so it gets the same clean start.
+export { stackStartEnv } from "./stack-env.mjs";
+
 export const recordPath = (home) => join(home, "launcher.json");
 
 export function writeRecord(home, record) {
@@ -43,17 +46,69 @@ export function alive(pid) {
 const missing = (r) => r.error?.code === "ENOENT" && process.platform === "linux";
 
 /** The process's command line, or null when it is gone. Works on macOS and Linux. */
-export function commandOf(pid) {
-  const r = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+export function commandOf(pid, run = spawnSync) {
+  // On Linux /proc first: ps cuts the command line at the terminal's width (COLUMNS), and a cut-off
+  // command no longer reads as the launcher.
+  if (process.platform === "linux") {
+    const own = procCommand(pid);
+    if (own) return own;
+  }
+  const r = run("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" });
   if (missing(r)) return procCommand(pid);
+  // macOS ships ps setuid root, and a sandbox refuses to start a setuid program (EPERM), as the card
+  // test fence does. pgrep is not setuid and reads the same command lines of this user's processes.
+  if (r.error && r.error.code !== "ENOENT") return pgrepCommand(pid, run);
   return r.status === 0 ? r.stdout.trim() || null : null;
+}
+
+/** The command line of one of this user's processes as `pgrep -lf` prints it, or null. */
+export function pgrepCommand(pid, run = spawnSync) {
+  const r = run("pgrep", ["-lf", "-U", String(process.getuid?.() ?? ""), "."], { encoding: "utf8" });
+  if (r.error || r.status !== 0) return null;
+  const head = `${pid} `;
+  const line = r.stdout.split("\n").find((l) => l.startsWith(head));
+  return line ? line.slice(head.length).trim() || null : null;
 }
 
 /** When the process started, as ps prints it: with the pid, it names one process for good. */
 export function startedOf(pid) {
-  const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
+  // On Linux the boot id and start tick from /proc: ps works the start time out from the wall clock,
+  // so after the clock jumps (a laptop or WSL waking from sleep) the same process reads as another.
+  if (process.platform === "linux") {
+    const own = procStarted(pid);
+    if (own) return own;
+  }
+  return lstartOf(pid);
+}
+
+/** The start time as ps prints it, which records written before Control Rod read /proc hold. */
+function lstartOf(pid, run = spawnSync) {
+  const r = run("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
   if (missing(r)) return procStarted(pid);
+  // A sandbox refuses to start setuid ps (see commandOf). No other macOS command prints a start
+  // time, so read the kernel's process record directly. Its value never equals ps's, so a record
+  // written outside the sandbox only reads as not confirmed here, and is never signalled.
+  if (r.error && r.error.code !== "ENOENT" && process.platform === "darwin") return kinfoStarted(pid, run);
   return r.status === 0 ? r.stdout.trim() || null : null;
+}
+
+// sysctl(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid) fills a kinfo_proc; its first field is the start
+// time as a timeval. A process that is gone fills nothing.
+const KINFO_STARTED = [
+  "import ctypes, struct, sys",
+  "pid = int(sys.argv[1])",
+  "mib = (ctypes.c_int * 4)(1, 14, 1, pid)",
+  "buf = ctypes.create_string_buffer(1024)",
+  "size = ctypes.c_size_t(1024)",
+  "ok = ctypes.CDLL(None).sysctl(mib, 4, buf, ctypes.byref(size), None, 0) == 0 and size.value >= 16",
+  "print('%d.%06d' % struct.unpack_from('<qi', buf.raw, 0) if ok else '')",
+].join("\n");
+
+/** The start time from the kernel's process record on macOS, as "kinfo <sec>.<usec>", or null. */
+export function kinfoStarted(pid, run = spawnSync) {
+  const r = run("python3", ["-I", "-c", KINFO_STARTED, String(pid)], { encoding: "utf8", timeout: 5000 });
+  const t = r.status === 0 ? r.stdout.trim() : "";
+  return /^\d+\.\d{6}$/.test(t) && !t.startsWith("0.") ? `kinfo ${t}` : null;
 }
 
 /** The arguments in /proc/<pid>/cmdline, joined with spaces as ps prints them. */
@@ -163,7 +218,9 @@ const isLauncher = (pid) => {
 
 /** A record names a live launcher only when the pid, its start time and its command line all match. */
 export function recordIsLive(r) {
-  return Boolean(r && alive(r.pid) && r.started && startedOf(r.pid) === r.started && isLauncher(r.pid));
+  if (!r || !alive(r.pid) || !r.started || !isLauncher(r.pid)) return false;
+  // A record written by a launcher from before the /proc start ticks holds ps's start time.
+  return startedOf(r.pid) === r.started || (!r.started.startsWith("boot ") && lstartOf(r.pid) === r.started);
 }
 
 /**
@@ -232,11 +289,22 @@ function listenerOf(port) {
   return Number.isInteger(pid) && pid > 1 ? pid : null;
 }
 
-function parentOf(pid) {
-  const r = spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" });
+export function parentOf(pid, run = spawnSync) {
+  const r = run("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" });
   if (missing(r)) return procParent(pid);
+  // Refused setuid ps (see commandOf): lsof is not setuid and prints the parent as its R field.
+  if (r.error && r.error.code !== "ENOENT") return lsofParent(pid, run);
   const ppid = Number(r.stdout?.trim());
   return r.status === 0 && Number.isInteger(ppid) && ppid > 1 ? ppid : null;
+}
+
+/** The parent pid from `lsof -FR`, or null. */
+export function lsofParent(pid, run = spawnSync) {
+  const r = run("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-FR"], { encoding: "utf8" });
+  if (r.error || r.status !== 0) return null;
+  const line = r.stdout.split("\n").find((l) => /^R\d+$/.test(l));
+  const ppid = line ? Number(line.slice(1)) : NaN;
+  return Number.isInteger(ppid) && ppid > 1 ? ppid : null;
 }
 
 export async function healthy(port, timeoutMs = 1500) {
@@ -256,7 +324,8 @@ export async function healthy(port, timeoutMs = 1500) {
  */
 export async function findRunning(home, port, root = null) {
   const record = readRecord(home);
-  if (recordIsLive(record)) return { pid: record.pid, mode: record.mode ?? "foreground", record, started: record.started };
+  // started is read again: an older record holds ps's start time, which stopLauncher would not match.
+  if (recordIsLive(record)) return { pid: record.pid, mode: record.mode ?? "foreground", record, started: startedOf(record.pid) };
   if (record) clearRecord(home, record.pid);
   const listener = listenerOf(port);
   if (listener) {
@@ -267,7 +336,8 @@ export async function findRunning(home, port, root = null) {
     const ours =
       parent && isLauncher(parent) && root &&
       (cmd.includes(`${root}/scripts/cr.mjs`) || (/(^|\s)(\.\/)?scripts\/cr\.mjs/.test(cmd) && samePath(cwdOf(parent) ?? "", root)));
-    if (ours) return { pid: parent, mode: "foreground", record: null, started: startedOf(parent) };
+    // The record's own launcher, even when its start time no longer reads the same, keeps its mode.
+    if (ours) return { pid: parent, mode: record?.pid === parent ? record.mode ?? "foreground" : "foreground", record: null, started: startedOf(parent) };
     return { foreign: true, pid: listener, command: commandOf(listener) };
   }
   if (await healthy(port)) return { foreign: true, pid: null, command: null };

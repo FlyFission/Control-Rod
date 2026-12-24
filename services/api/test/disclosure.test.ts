@@ -112,6 +112,17 @@ describe("captures", () => {
     await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
   });
 
+  it("holds intake with the no-agent reason when the daemon offers nothing a card could use (#443)", async () => {
+    await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
+    const c = (await post("/captures", { text: "Nobody can take this", lane: "internal" })).json();
+    // Only the practice agents are on offer: a real card cannot use them.
+    expect((await claim(["practice", "practice-check"])).statusCode).toBe(204);
+    const [held] = await queuedFor(c.id);
+    expect(held!.body.waiting_reason).toMatch(/^No agent is ready, so intake can't start\. Open Setup/);
+    expect(held!.body.waiting_reason).not.toMatch(/lane admits none/);
+    await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
+  });
+
   it("holds a proprietary capture from the subscription CLIs, with the reason recorded, and gives it to a local runtime", async () => {
     await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
     const c = (await post("/captures", { text: "Client drawings attached", lane: "proprietary" })).json();
@@ -128,11 +139,11 @@ describe("captures", () => {
 
   it("does not classify a capture for a member without lane authority", async () => {
     await h.admin.query(`insert into members (body) values ('{"id":"mem_nolane","org_id":"org_local","user_name":"nolane","display_name":"No Lane","status":"active"}')`);
-    // They hold a passkey of their own (a session that names none counts only for someone who does).
+    // They hold a passkey of their own, and the session names it.
     await h.admin.query("insert into credentials (id, user_name, public_key, counter, transports) values ('cred-nolane', 'nolane', '\\x00', 0, '{}')");
     const token = "nolane-session";
     const { createHash } = await import("node:crypto");
-    await h.admin.query("insert into sessions (token_hash, user_name, expires_at) values ($1, 'nolane', now() + interval '1 day')", [createHash("sha256").update(token).digest("hex")]);
+    await h.admin.query("insert into sessions (token_hash, user_name, expires_at, credential_id) values ($1, 'nolane', now() + interval '1 day', 'cred-nolane')", [createHash("sha256").update(token).digest("hex")]);
     const asNoLane = (url: string, payload: unknown) => h.app.inject({ method: "POST", url, headers: { cookie: `cr_session=${token}`, origin: ORIGIN }, payload: payload as object });
     const c = await asNoLane("/captures", { text: "From someone without lane authority", lane: "internal" });
     expect(c.statusCode, c.body).toBe(201);
@@ -179,6 +190,20 @@ describe("every source a job carries", () => {
   };
   const example = () => parse(readFileSync(new URL("../../../spec/examples/work-package.hvac-load-calc.yaml", import.meta.url), "utf8"));
   const waiting = async (runId: string) => (await h.db.query("select body->>'waiting_reason' as r from runs where id = $1", [runId])).rows[0].r;
+
+  it("holds an author run for want of any agent, never blaming its lane, when only practice agents are ready", async () => {
+    await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
+    await h.admin.query("insert into packages (id, revision, status, body) values ('WP-NO-AGENT', 0, 'released', $1)",
+      [{ ...example(), id: "WP-NO-AGENT", revision: 0, status: "released", data_lane: "internal", design_inputs: [] }]);
+    const runId = await queueAuthor("WP-NO-AGENT");
+    expect((await claim(["practice", "practice-check"])).statusCode).toBe(204);
+    expect(await waiting(runId)).toMatch(/^No agent is ready to do this\. Open Setup/);
+    // Once an agent is ready it starts on its own.
+    const started = await claim(["claude", "codex"]);
+    expect(started.statusCode).toBe(200);
+    expect(started.json().run.id).toBe(runId);
+    await h.admin.query("update runs set status = 'stopped' where status in ('queued', 'running')");
+  });
 
   it("holds a legacy package whose capture was never classified", async () => {
     const c = (await post("/captures", { text: "Never classified" })).json();

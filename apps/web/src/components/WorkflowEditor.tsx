@@ -5,6 +5,8 @@ import { api } from "../api/client.js";
 import type { CheckIn, SigningSteps, WorkPackage } from "../api/types.js";
 import { CHECK_IN_CHOICES, type AgentRow } from "../lib/agents.js";
 import { buildCouncilFlow, councilOf, type FlowStep } from "../lib/councilFlow.js";
+import { usePasskeySettingFrom } from "../lib/passkeySetting.js";
+import { ALL_SIGNED, stepsAsMet } from "../lib/signing.js";
 import { spineOf } from "../lib/councilLayout.js";
 import { DEFAULT_DRILL_SCENARIO, simulateCouncilDrill, type DrillScenario } from "../lib/drillSimulator.js";
 import type { ParsedSkillDraft } from "../lib/skillPorting.js";
@@ -18,6 +20,9 @@ import {
   addUserModel,
   applyUpstreamCheck,
   assignAgentToSkill,
+  assignAgentToStage,
+  displayNameForAgent,
+  stageAgentRefusal,
   buildPresetSpec,
   createCustomPack,
   forkLane,
@@ -141,6 +146,12 @@ export function WorkflowEditor({
   const [historyPast, setHistoryPast] = useState<WorkflowSpecV1[]>([]);
   const [historyFuture, setHistoryFuture] = useState<WorkflowSpecV1[]>([]);
   const [view, setView] = useState<EditorView>("editor");
+  // More options is the person's to open and close. Leaving the flow editor opens it, since the view
+  // switch lives inside; nothing here ever closes it under the person.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  useEffect(() => {
+    if (view !== "editor") setAdvancedOpen(true);
+  }, [view]);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [selectedPfdStepId, setSelectedPfdStepId] = useState<string | null>(null);
   const [portModalOpen, setPortModalOpen] = useState(false);
@@ -238,9 +249,11 @@ export function WorkflowEditor({
   }, [view, pfdMode, projectId, liveRefreshTick]);
 
   const council = useMemo(() => councilOf([...rows]), [rows]);
+  const passkeys = usePasskeySettingFrom(queryClient);
   const councilFlow = useMemo(
-    () => buildCouncilFlow([...rows], spec.checkIn, spec.name, signingSteps),
-    [rows, spec.checkIn, spec.name, signingSteps],
+    // In the words of the real setting: while passkeys are off, a passkey step is a press.
+    () => buildCouncilFlow([...rows], spec.checkIn, spec.name, stepsAsMet(signingSteps ?? ALL_SIGNED, passkeys)),
+    [rows, spec.checkIn, spec.name, signingSteps, passkeys],
   );
   const displayedCouncilFlow = useMemo(() => {
     if (pfdStreamFilter === "full") return councilFlow;
@@ -259,6 +272,8 @@ export function WorkflowEditor({
     };
   }, [councilFlow, pfdStreamFilter]);
   const validation = useMemo(() => validateWorkflowSpec(spec, council), [spec, council]);
+  const skillNotes = validation.warnings.filter((w) => w.code === "SKILL_NEED_UNMET");
+  const warnings = validation.warnings.filter((w) => w.code !== "SKILL_NEED_UNMET");
 
   const livePlant = useMemo(() => mapPackagesToLiveStations(livePackages), [livePackages]);
 
@@ -303,6 +318,37 @@ export function WorkflowEditor({
       return next;
     });
   }, []);
+
+  // One plain line in the stage an agent was last given to: what changed, or why it could not.
+  const [stageNote, setStageNote] = useState<{ stageId: string; text: string; tone: "ok" | "warn" } | null>(null);
+  const handleAssignAgentToStage = useCallback(
+    (stageId: string, agentId: string | null) => {
+      const stage = spec.stages.find((s) => s.id === stageId);
+      if (!stage) return;
+      const refusal = agentId ? stageAgentRefusal(stage) : null;
+      if (refusal) {
+        setStageNote({ stageId, text: refusal, tone: "warn" });
+        return;
+      }
+      const next = assignAgentToStage(spec, stageId, agentId);
+      const clashes = validateWorkflowSpec(next, council).errors.filter((e) => e.code === "BLIND_CHECKER_SAME_AS_AUTHOR");
+      const isChecker = Boolean(stage.isBlindChecker) || stage.role === "pre-check";
+      const name = agentId ? displayNameForAgent(agentId) : null;
+      if (isChecker && agentId && clashes.some((e) => e.stageId === stageId)) {
+        // A blind check needs an agent from a different maker than the author's, so keep the stage as it was.
+        setStageNote({ stageId, text: `${name} comes from the same maker as the author, so it can't check the work blind. Pick an agent from another maker.`, tone: "warn" });
+        return;
+      }
+      mutateSpec(() => next);
+      const hadClash = validation.errors.some((e) => e.code === "BLIND_CHECKER_SAME_AS_AUTHOR");
+      if (clashes.length > 0 && !hadClash) {
+        setStageNote({ stageId, text: `${name ?? "The project's pick"} now runs ${stage.label}. The checker comes from the same maker, so pick a checker from another maker.`, tone: "warn" });
+      } else {
+        setStageNote({ stageId, text: name ? `${name} now runs ${stage.label}.` : `${stage.label} now follows the project's pick.`, tone: "ok" });
+      }
+    },
+    [spec, council, validation, mutateSpec],
+  );
 
   const handleUndo = useCallback(() => {
     setHistoryPast((past) => {
@@ -535,28 +581,6 @@ export function WorkflowEditor({
           </div>
 
           <div className="wfe-control">
-            <span className="wfe-control-label">Context depth</span>
-            <div className="seg" role="group" aria-label="Context depth">
-              <button
-                type="button"
-                className={spec.contextDepth === "light" ? "active" : ""}
-                aria-pressed={spec.contextDepth === "light"}
-                onClick={() => handleContextDepth("light")}
-              >
-                Light
-              </button>
-              <button
-                type="button"
-                className={spec.contextDepth === "nuclear" ? "active" : ""}
-                aria-pressed={spec.contextDepth === "nuclear"}
-                onClick={() => handleContextDepth("nuclear")}
-              >
-                Nuclear
-              </button>
-            </div>
-          </div>
-
-          <div className="wfe-control">
             <label htmlFor="wfe-checkin-select" className="wfe-control-label">
               Check-ins
             </label>
@@ -601,6 +625,46 @@ export function WorkflowEditor({
 
           <button
             type="button"
+            className="wfe-btn wfe-btn-primary"
+            disabled={!validation.valid || saving}
+            onClick={() => void handleSave()}
+          >
+            {saving ? "Saving..." : "Save as my workflow"}
+          </button>
+        </div>
+      </div>
+
+      {/* What blocks or weakens a save stays in view, never folded away with the tuning. */}
+      <AnnunciatorStrip spec={spec} councilFlow={councilFlow} validation={validation} />
+
+      {/* Everything past the preset and the check-ins is for tuning: closed until asked for. */}
+      <details className="wfe-advanced" open={advancedOpen} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}>
+        <summary>More options: context depth, other views, importing skills</summary>
+        <div className="wfe-advanced-body">
+          <div className="wfe-control">
+            <span className="wfe-control-label">Context depth</span>
+            <div className="seg" role="group" aria-label="Context depth">
+              <button
+                type="button"
+                className={spec.contextDepth === "light" ? "active" : ""}
+                aria-pressed={spec.contextDepth === "light"}
+                onClick={() => handleContextDepth("light")}
+              >
+                Light
+              </button>
+              <button
+                type="button"
+                className={spec.contextDepth === "nuclear" ? "active" : ""}
+                aria-pressed={spec.contextDepth === "nuclear"}
+                onClick={() => handleContextDepth("nuclear")}
+              >
+                Nuclear
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
             className="wfe-btn"
             onClick={() => setPortModalOpen(true)}
           >
@@ -634,18 +698,8 @@ export function WorkflowEditor({
             </button>
           </div>
 
-          <button
-            type="button"
-            className="wfe-btn wfe-btn-primary"
-            disabled={!validation.valid || saving}
-            onClick={() => void handleSave()}
-          >
-            {saving ? "Saving..." : "Save as my workflow"}
-          </button>
         </div>
-      </div>
-
-      <AnnunciatorStrip spec={spec} councilFlow={councilFlow} validation={validation} />
+      </details>
 
       {(() => {
         const unsaved = baseline !== null && JSON.stringify(spec) !== baseline;
@@ -663,7 +717,7 @@ export function WorkflowEditor({
           return (
             <p className="wfe-in-force" data-state="saved">
               <strong>In force:</strong> {inForce.name}, {inForce.from}. Every run that starts from now on follows it, except on a
-              card with a workflow picked for it in New change or on the card.
+              card with a workflow picked for it in New card or on the card.
               {(packageId || projectId) && inForce.from.startsWith("your default") ? ` Save here to give ${where} its own.` : ""}
             </p>
           );
@@ -700,12 +754,21 @@ export function WorkflowEditor({
         </div>
       )}
 
-      {validation.warnings.length > 0 && (
+      {warnings.length > 0 && (
         <div className="wfe-banner wfe-banner-warn" role="status">
-          {validation.warnings.map((w, idx) => (
+          {warnings.map((w, idx) => (
             <div key={`${w.code}-${idx}`}>{w.message}</div>
           ))}
         </div>
+      )}
+      {/* A skill that names a helper a run does not have still runs, so it is a note, not an alarm. */}
+      {skillNotes.length > 0 && (
+        <details className="wfe-banner">
+          <summary>{skillNotes.length === 1 ? "1 skill mentions" : `${skillNotes.length} skills mention`} helpers a run does not have</summary>
+          {skillNotes.map((w, idx) => (
+            <div key={`${w.code}-${idx}`}>{w.message}</div>
+          ))}
+        </details>
       )}
 
       {view === "editor" && (
@@ -735,8 +798,14 @@ export function WorkflowEditor({
             onAssignAgentToSkill={(blockId, agentId) =>
               mutateSpec((cur) => assignAgentToSkill(cur, blockId, agentId, council))
             }
+            onAssignAgentToStage={handleAssignAgentToStage}
+            stageNote={stageNote}
           />
 
+          <details className="wfe-library">
+            <summary>
+              Skill library <span className="muted small">{spec.lanes.length} packs to add steps from</span>
+            </summary>
           <WorkflowSwimLanes
             spec={spec}
             checkingLaneId={checkingLaneId}
@@ -770,6 +839,7 @@ export function WorkflowEditor({
               setLaneStatus("Imported custom pack from JSON.");
             }}
           />
+          </details>
         </div>
       )}
 

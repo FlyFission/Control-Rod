@@ -91,3 +91,15 @@ test("a file that cannot be trusted is never overwritten by add or remove", () =
   rmSync(path);
   assert.deepEqual(listFolders(crHome), [], "a missing file is simply empty");
 });
+
+// #445: `folders add ~/Code/my-repo` said "Added", then every card in that repo was refused, because a
+// project lives one level inside a Repo folder. The terminal now refuses it as the app does.
+test("refuses a folder that is itself a repository, and names the folder that holds it", () => {
+  const { crHome, drive, opts } = setup();
+  const repo = join(drive, "my-repo");
+  mkdirSync(join(repo, ".git"), { recursive: true });
+  assert.throws(() => addFolder(crHome, repo, opts), (e) => e instanceof FolderError && e.message.includes("is itself a repository") && e.message.includes(drive));
+  assert.equal(listFolders(crHome).length, 0, "nothing was saved");
+  addFolder(crHome, drive, opts);
+  assert.equal(listFolders(crHome).length, 1, "the folder that holds it is fine");
+});

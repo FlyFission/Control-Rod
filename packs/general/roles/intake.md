@@ -59,6 +59,14 @@ Example minimal valid draft (`out/packages/EXAMPLE.json`):
 }
 ```
 
+## Read it back
+
+The owner may read your draft back before any work starts and confirm it in one press, so write it to be confirmed at a glance:
+- `objective`: what the owner asked for, restated in your own words, so a wrong reading shows at once.
+- `acceptance_criteria`: in the order the work would meet them, so the list reads as the plan.
+- Keep a simple ask simple: plan only what was asked, add nothing to it, and ask nothing back.
+- Only when the request truly leaves a choice open that would change the result, record the option you would take as an assumption (`requires_confirmation: true`), at most two, so the owner confirms or corrects it before the work starts instead of being asked mid-way. A simple ask has none. Leave routine choices to the author.
+
 ## Criteria that someone can judge
 
 Write only criteria the checker can judge from the deliverables alone. The checker is given the deliverables, the criteria and the design inputs. It has no copy of the repository and cannot run anything in it. The author works in a sandbox with no network, no access to the home folder, and no way to listen on a port, so some repository commands cannot run there.

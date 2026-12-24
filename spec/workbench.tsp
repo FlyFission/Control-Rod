@@ -454,7 +454,8 @@ enum ScramRestartScope {
 }
 
 /**
- * A staged restart after SCRAM (specification 22a): directly signed, with a reason, for one package,
+ * A staged restart after SCRAM (specification 22a): signed (or pressed while passkeys are deferred),
+ * with a reason, for one package,
  * one discipline, or everything the SCRAM stopped. Refused while anything in its scope has an
  * unknown outcome or unreviewed quarantine. (A)
  */
@@ -476,7 +477,11 @@ model ScramRestart {
   @minLength(1)
   reason: string;
 
-  assertion: PasskeyAssertion;
+  /**
+   * The restarter's passkey. Absent only while passkeys are deferred (CONTROLROD_PASSKEYS not on),
+   * where the signed-in owner's press stands in, as it does for every administrative command.
+   */
+  assertion?: PasskeyAssertion;
 }
 
 /** A person's signed review of one run SCRAM stopped, whose output was quarantined. (A) */
@@ -502,7 +507,8 @@ model QuarantineReview {
   @minLength(1)
   reason: string;
 
-  assertion: PasskeyAssertion;
+  /** The reviewer's passkey. Absent only while passkeys are deferred, where the owner's press stands in. */
+  assertion?: PasskeyAssertion;
 }
 
 /* ---- Comments and change control ---- */

@@ -88,6 +88,11 @@ type Config struct {
 	// the cached report drops any agent whose binary changed since the check read its version, so an
 	// update installed while the daemon runs is never offered again. nil skips that.
 	UpdateStamp func(binary string) string
+	// UpdateRun updates the named agents (agentupdate.Update) when the person asks for it in the
+	// app. It runs only between runs: the daemon takes the request when it holds no run, and
+	// claims nothing until the update is done. Afterwards every runtime is probed again and the
+	// update check runs again, so a new build is offered for work at once. nil turns it off.
+	UpdateRun func(ctx context.Context, agents []string) []agentupdate.Result
 	// SigningKey returns the daemon's signing key, creating it when the keychain has none
 	// (InitSigningKey). When set, the daemon offers its public key to the control plane at start,
 	// which enrolls it only while the organization has never had a key. nil skips that.
@@ -140,17 +145,27 @@ func Token(getenv func(string) string, home string) (string, error) {
 type Daemon struct {
 	cfg Config
 	// setup runs one checkout setup step; nil runs the real tool (tests replace it).
-	setup  SetupRunner
-	client *Client
-	log    *slog.Logger
-	outbox *Outbox
+	setup SetupRunner
+	// tests runs the project's tests after an author run in a checkout; nil runs them in the
+	// author's command sandbox (runTests). Tests replace it.
+	tests func(ctx context.Context, ws *Workspace, p *SandboxPolicy, limit time.Duration) TestRun
+	// baseTests runs the project's tests on the unchanged base before an author starts; nil runs
+	// them in the author's command sandbox. Tests replace it.
+	baseTests func(ctx context.Context, ws *Workspace, p *SandboxPolicy, limit time.Duration) TestRun
+	// baselines keeps base test results per environment (tests_baseline.go).
+	baselines *baselineStore
+	client    *Client
+	log       *slog.Logger
+	outbox    *Outbox
 	// receipts are the spawn receipts of runs whose process exit is not yet observed.
 	receipts *Receipts
 	// quit ends when Run is asked to stop; completion retries stop waiting then.
 	quit context.Context
 
-	probeMu sync.Mutex
-	status  []RuntimeStatus
+	// probePass keeps probe passes one at a time.
+	probePass sync.Mutex
+	probeMu   sync.Mutex
+	status    []RuntimeStatus
 	// probeTimeouts counts, per runtime, the probe passes in a row it was held ready through a
 	// timeout (holdThroughTimeout).
 	probeTimeouts map[string]int
@@ -169,8 +184,11 @@ type Daemon struct {
 	retry *retryGate
 	// updates is what the startup agent-update check found.
 	updates agentUpdates
+	settle  settling
 	// workspaces maps a run id to the run folder to remove once its completion is in the outbox.
 	workspaces sync.Map
+	// flightLog is the governance flight recorder (flight.go), opened on first use.
+	flightLog flightLog
 }
 
 // New returns a daemon for cfg, filling defaults.
@@ -240,7 +258,10 @@ func New(cfg Config) *Daemon {
 	if cfg.TokenFile != "" {
 		client.WithTokenFile(cfg.TokenFile)
 	}
-	return &Daemon{cfg: cfg, client: client, log: cfg.Logger, outbox: NewOutbox(cfg.Home),
+	if cfg.UpdateRun != nil {
+		client.WithAgentUpdates()
+	}
+	return &Daemon{cfg: cfg, client: client, log: cfg.Logger, outbox: NewOutbox(cfg.Home), baselines: newBaselineStore(cfg.Home),
 		receipts: NewReceipts(cfg.Home), container: k, ns: ns, quit: context.Background(),
 		retry: newRetryGate(cfg.OutboxInterval, max(cfg.RetryLimit, cfg.OutboxInterval))}
 }
@@ -332,6 +353,29 @@ claim:
 			}
 			if errors.Is(err, ErrNoWork) {
 				backoff = d.cfg.PollInterval
+				// An agent update the person asked for runs only between runs: this claim's own
+				// slot is the only one held, and no run process outlived its run (a run whose
+				// processes would not stop keeps its receipt until they are gone). Claims wait
+				// until it is done.
+				if errors.Is(err, ErrAgentUpdatePending) && len(slots) == 0 && !d.runProcessesLeft() {
+					d.runAgentUpdate(ctx)
+					continue
+				}
+				// An agent CLI replaced while the daemon runs (updated in a terminal, say) is
+				// probed and checked again now, so it is offered for work without waiting for
+				// the next probe.
+				if changed := d.updates.takeChanged(); changed || d.settle.due() {
+					// A runtime that stopped being ready may only be part way through an install, so
+					// it is probed again soon (settling).
+					was := ReadyRuntimes(d.runtimeStatus())
+					if changed {
+						d.recheckAgents(ctx)
+					} else {
+						d.probe(ctx)
+					}
+					d.settle.watch(was, ReadyRuntimes(d.runtimeStatus()))
+					continue
+				}
 				sleepCtx(ctx, d.cfg.PollInterval)
 				continue
 			}
@@ -442,6 +486,9 @@ func (d *Daemon) switchedOff(runtime string) []string {
 // probe checks every runtime found on PATH and logs, in one plain sentence each, any that is
 // not ready or has become ready again. Only ready runtimes are offered for work.
 func (d *Daemon) probe(ctx context.Context) {
+	// One pass at a time: the probe loop and a re-probe after an agent update never interleave.
+	d.probePass.Lock()
+	defer d.probePass.Unlock()
 	d.probeMu.Lock()
 	last := map[string]RuntimeStatus{}
 	for _, s := range d.status {
@@ -890,6 +937,22 @@ func (d *Daemon) reportUncontained(ctx context.Context, r SpawnReceipt) {
 	default:
 		d.log.Warn("could not tell the control plane that processes of this run remain", "run", r.RunID, "err", err)
 	}
+}
+
+// runProcessesLeft reports whether any spawn receipt names a run whose processes still run, or
+// whether the receipts could not be read (so it is not known that none do).
+func (d *Daemon) runProcessesLeft() bool {
+	list, err := d.receipts.List()
+	if err != nil {
+		d.log.Warn("receipts", "err", err)
+		return true
+	}
+	for _, r := range list {
+		if r.Alive() {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Daemon) isActive(runID string) bool {
@@ -1741,10 +1804,33 @@ func failKind(err error) string {
 		return "unfinished-turn"
 	case errors.As(err, new(errBreaker)):
 		return "breaker"
+	case errors.As(err, new(errBaseline)):
+		return "env-baseline"
 	case errors.As(err, &exit):
 		return "exited"
 	}
 	return ""
+}
+
+// runFailKind is failKind, except that a run the agent's service cut short is a service outage: the
+// CLI's own failed report (never a stderr line, never the model's text) named an outage on the
+// vendor's side. It is the one failure that waiting usually fixes (change record outage-retry). A run
+// the agent's usage limit cut short is a usage limit when the report says when it resets, so the card
+// can wait for that (change record agent-usage-limits).
+func runFailKind(err error, buf *logBuffer) string {
+	kind := failKind(err)
+	if kind != "exited" && !errors.Is(err, errTurnFailed) {
+		return kind
+	}
+	if why, ok := turnErrorFor(err, buf); ok {
+		switch {
+		case why.Outage:
+			return "service-outage"
+		case why.ResetKnown:
+			return "usage-limit"
+		}
+	}
+	return kind
 }
 
 // Handle runs one job and reports its completion. It never returns an error: every failure
@@ -1855,6 +1941,9 @@ func (d *Daemon) Execute(ctx context.Context, job *Job) Completion {
 // so the completion must not be sent.
 func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resultErr error) {
 	started := time.Now().UTC()
+	// Every run, on every path (Handle and Execute), goes in the flight recorder (flight.go).
+	d.recordRunStart(job)
+	defer func() { d.recordRunEnd(job, result, started) }()
 	// Every early refusal comes before any process exists, so it says that nothing was started.
 	fail := func(msg string) Completion {
 		return Completion{Status: "failed", Error: msg, Outputs: []NamedFile{}, Containment: "none"}
@@ -2026,8 +2115,22 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	// lockfile pins first, outside the sandbox. Authors only, so a checker's view of the checkout is
 	// exactly what the author left. Nothing runs unless the files that can name a program are as in
 	// the bound commit (an earlier round's agent could have written them). Never fails the run.
+	setupFailed := false
 	if ws.Checkout != nil && !ws.Checker && SetupWanted(ws) {
-		buf.addEvents(PrepareCheckout(runCtx, ws.Dir, gitBaseline(ws.Dir, ws.Checkout.Head), d.setup, time.Now))
+		setupEvents := PrepareCheckout(runCtx, ws.Dir, gitBaseline(ws.Dir, ws.Checkout.Head), d.setup, time.Now)
+		setupFailed = setupDegraded(setupEvents)
+		buf.addEvents(setupEvents)
+	}
+	// The baseline-first gate (change record baseline-first-gate): the project's tests on the
+	// unchanged base, in the same fence, before the author starts. A base whose tests really fail, or
+	// that this computer's toolchain cannot run, stops the run now, before any agent is paid for; a
+	// timeout or a sandbox error is no base result and the author starts. A kept pass or failure for
+	// the same base and environment is read instead of running them again. Setup off keeps the old path: the owner
+	// chose no installs, so the tests could never pass the base.
+	var base baseOutcome
+	if ws.Checkout != nil && job.Run.Role == "author" && !ws.Checker && (sandbox != nil || d.baseTests != nil) && SetupWanted(ws) {
+		base = d.testBase(runCtx, ws, sandbox, started.Add(d.cfg.Timeout), job.Run.PackageID, setupFailed)
+		buf.addEvents(noticeEvents(time.Now(), base.notes...))
 	}
 
 	launch := LaunchFor(runtime, job.Run, ws, sandbox)
@@ -2061,6 +2164,9 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	// Nothing starts once the lease has ended (or anything else stopped the run) during preparation.
 	if err == nil && held.Err() != nil {
 		err = context.Cause(held)
+	}
+	if err == nil && base.stop != "" {
+		err = errBaseline{why: base.stop}
 	}
 	var launched *Digest
 	var verified *VerifiedLaunch
@@ -2306,7 +2412,7 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		comp.Receipt, comp.Containment = &w, spawned.Containment
 	}
 	if err != nil {
-		comp.Status, comp.Error, comp.FailureKind = "failed", runErr, failKind(err)
+		comp.Status, comp.Error, comp.FailureKind = "failed", runErr, runFailKind(err, buf)
 		if errors.Is(err, errStopped) {
 			comp.Status = "stopped"
 		}
@@ -2320,6 +2426,18 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		} else {
 			comp.Error = strings.TrimSpace(comp.Error + "; " + msg)
 		}
+	}
+	// The project's tests, once, outside the agent, before the checkout is read again: so the
+	// custody check after the run covers the test run too. Only for an author that finished in a
+	// checkout under a sandbox (the fake runtime has none) and did not stop to ask a question.
+	if comp.Status == "succeeded" && ws.Checkout != nil && job.Run.Role == "author" && !ws.Checker && (sandbox != nil || d.tests != nil) && !asked(ws) {
+		tr := withBaseline(d.runProjectTests(ctx, held, job, lease, ws, sandbox, started), base.rec, base.cached)
+		text := "This project names no test command (a test script in package.json, go.mod, Cargo.toml or pytest settings), so there were no tests to run."
+		if tr.Outcome != "" {
+			comp.Tests = &tr
+			text = testsLine(tr, base.keptAt)
+		}
+		finalEvents = append(finalEvents, Event{Kind: EvNotice, At: time.Now().UTC().Format(time.RFC3339Nano), Text: clipText(text)})
 	}
 	// A bound checkout is read again now that the run's processes are gone. The trace carries what
 	// was found; a checkout that is not the bound one (other than by commits on the bound branch)
@@ -2357,6 +2475,13 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 			comp.Status, comp.Error = "failed", "read the author's changes from the checkout: "+perr.Error()
 		} else if note := withWorktreePatch(captured, patch); note != "" {
 			finalEvents = append(finalEvents, policyEvent(time.Now(), note))
+		}
+		if ev, held := firewallNotice(patch, time.Now()); held {
+			finalEvents = append(finalEvents, ev)
+		}
+		// New packages and hidden characters get one quiet line; the run still finishes.
+		if ev, noticed := patchScanNotice(patch, time.Now()); noticed {
+			finalEvents = append(finalEvents, ev)
 		}
 	}
 	// The kind names the run's own error. A check after the run that changed the failure (the
@@ -2484,6 +2609,31 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	}
 	comp.Events, comp.EventsFrom = buf.leftEvents(finalEvents...)
 	return comp, nil
+}
+
+// runProjectTests runs the checkout's tests within what is left of the run's time limit (at most
+// TestTimeout), keeping the run's lease with heartbeats meanwhile. A stop from the owner, or a lost
+// lease, ends the tests and they are reported as not run.
+func (d *Daemon) runProjectTests(ctx, held context.Context, job *Job, lease *leaseClock, ws *Workspace, sandbox *SandboxPolicy, started time.Time) TestRun {
+	if cause := context.Cause(held); cause != nil && !errors.Is(cause, errSettled) {
+		return notRun("the run was stopped before the tests started.", nil)
+	}
+	if !SetupWanted(ws) {
+		return notRun("setup is off for this project, so the packages the tests need were not installed.", nil)
+	}
+	limit := min(TestTimeout, time.Until(started.Add(d.cfg.Timeout)))
+	tctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	stopBeat := d.heartbeatWhile(job, lease, stop, "Running the project's tests")
+	defer stopBeat()
+	return d.fencedTests(tctx, ws, sandbox, limit, d.tests)
+}
+
+// asked reports whether the author stopped to ask the person a question (QUESTION.json in out/),
+// so its work is not finished and there is nothing to test yet.
+func asked(ws *Workspace) bool {
+	fi, err := os.Lstat(filepath.Join(ws.Out, "QUESTION.json"))
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // maxHookRead bounds one read of the permission hook file, and so the size of one record.

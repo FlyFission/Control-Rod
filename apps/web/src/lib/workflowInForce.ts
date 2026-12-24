@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type WorkflowSpecResponse, workflowApi } from "./workflowApi.js";
 
 /**
- * Which workflow new work in a project follows, in words, so the Board, New change and the Workflow
+ * Which workflow new work in a project follows, in words, so the Board, New card and the Workflow
  * page say the same thing. A run reads the card's own saved spec, else its project's, else the default
  * saved for every project; with none saved it follows the card's or project's preset, else Playbook
  * (services/api work.ts resolveRunWorkflow).

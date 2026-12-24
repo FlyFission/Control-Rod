@@ -33,8 +33,8 @@ export const ROLE_WORDS: Record<string, string> = { intake: "Intake", author: "A
  * The agent panel (click-to-talk design, slice S1): what an agent on a card is doing, as a live,
  * terminal-style transcript drawn from the run's recorded events. Every line maps to an event the
  * daemon reported; nothing is shown that the record does not hold. A controlled run takes one
- * prompt and cannot be steered (ADR 0020; board design K1), so the panel offers Stop and points to
- * the Return decision, whose reason the next run receives as direction.
+ * prompt (ADR 0020; board design K1), so a note from the card's drawer stops it and starts the next
+ * run with the note (issue #383).
  */
 export function AgentPanel({ packageId, runId, showStop = true }: { packageId: string; runId?: string; showStop?: boolean }) {
   const view = useQuery({ queryKey: ["package", packageId], queryFn: () => api.packageView(packageId) });
@@ -309,8 +309,7 @@ export function RunTranscript({ packageId, run, showStop, bounded = false, initi
         )}
         {!bounded && (
           <p className="muted small">
-            This run took one prompt and cannot be steered. To change what the next run does, return the work with a direction; the next run
-            receives it.
+            This run took one prompt. A note sent from the card stops it and starts the next run with your note and the work so far.
           </p>
         )}
       </footer>

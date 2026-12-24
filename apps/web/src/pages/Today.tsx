@@ -11,6 +11,7 @@ import { InstrumentFrame } from "../design/instruments/InstrumentFrame.js";
 import { STATUS_LABEL } from "../lib/format.js";
 import { age } from "../lib/office.js";
 import { attentionKey } from "../lib/attention.js";
+import { useLastCard } from "../lib/lastCard.js";
 import { brief } from "../lib/today.js";
 import "./screens.css";
 
@@ -37,6 +38,8 @@ export function Today() {
   // Drafts and cards being checked that no Inbox item already covers. None of them waits on the person
   // yet (that would be in the Inbox), so they are listed as still open, each with its own state.
   const stillOpen = (packages ?? []).filter((p) => (p.status === "in-verification" || p.status === "draft") && !inInbox.has(p.id));
+  // The way back to what the person had open. Not offered when it is already where to start.
+  const last = useLastCard(packages);
   const tone = b.stuck !== undefined && b.stuck > 0 ? "trip" : b.needs !== undefined && b.needs > 0 ? "needs" : "normal";
 
   return (
@@ -69,6 +72,14 @@ export function Today() {
                   <AttentionTarget item={first} />
                 </p>
               )}
+              {last && last.id !== first?.package_id && (
+                <p className="today-last small muted">
+                  Continue:{" "}
+                  <CardLink id={last.id} className="today-link">
+                    {last.title || last.id}
+                  </CardLink>
+                </p>
+              )}
               <dl className="readouts">
                 <Readout label="Waiting on you" value={b.needs} tone={b.needs ? "needs" : undefined} />
                 {!(b.queued && b.working === 0) && <Readout label="Agents working" value={b.working} />}
@@ -99,7 +110,11 @@ export function Today() {
             Needs you{b.needs ? <span className="mono today-count"> {b.needs}</span> : null}
           </h2>
           {inboxQuery.isLoading && <p className="muted">Loading</p>}
-          {inbox !== undefined && !inboxQuery.isError && items.length === 0 && (
+          {/* The headline already says "Nothing needs you.", so the list under it does not say it again. */}
+          {inbox !== undefined && !inboxQuery.isError && items.length === 0 && b.calm && (
+            <p className="muted small today-needs-empty">Decisions and held work arrive here as they need you. The agents carry on.</p>
+          )}
+          {inbox !== undefined && !inboxQuery.isError && items.length === 0 && !b.calm && (
             <div className="calm" role="status">
               <span className="calm-tick" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="22" height="22" focusable="false"><path d="M5 12.5 10 17.5 19 7" /></svg>

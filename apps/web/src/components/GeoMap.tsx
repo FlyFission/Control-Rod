@@ -32,7 +32,8 @@ export default function GeoMap({ data }: { data: unknown }) {
     const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     const layer = L.geoJSON(data as GeoJSON.GeoJsonObject, {
       style: { color: token("--accent"), weight: 2, fillOpacity: 0.12 },
-      pointToLayer: (_f, latlng) => L.circleMarker(latlng, { radius: 6, color: token("--needs") }),
+      // A point is a place, not a call to act: never amber (lib/severity.ts).
+      pointToLayer: (_f, latlng) => L.circleMarker(latlng, { radius: 6, color: token("--text-2") }),
     }).addTo(map);
     const bounds = layer.getBounds();
     if (bounds.isValid()) map.fitBounds(bounds, { padding: [20, 20] });

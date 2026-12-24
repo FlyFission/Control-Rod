@@ -1,6 +1,6 @@
 // Typed calls to the control plane. Paths match spec/generated/openapi/openapi.json exactly;
 // the API serves this app at the same origin, so every path is relative to it.
-import type { GithubIssue, IssueImport, LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
+import type { GithubIssue, GithubRepoList, WhereWorkLands, PutOnGithubRequest, PutOnGithubResult, IssueImport, LocalRepo, PromptRequest, PromptResult, RepoFolder, ProjectRepair, ActionDescriptor, AdminView, RosterView, UsageView, UsageLimitsView, UsageLimitsHistoryView, ProviderPause, ProviderPauseRequest, ProviderUnpauseResponse, ControlRoomSummary, DataLane, InboxView, NormalizedEvent, RuntimePin,
   RequirementsConfirmation,
   PreparationView,
   PreparationContent,
@@ -26,6 +26,7 @@ import type { GithubIssue, IssueImport, LocalRepo, PromptRequest, PromptResult, 
   RunOutputPreview,
   RuntimeStatus,
   AgentUpdate,
+  AgentUpdateRequest,
   SubscriptionView,
   AgentSetupView,
   AgentSetupRequest,
@@ -51,6 +52,9 @@ import type { GithubIssue, IssueImport, LocalRepo, PromptRequest, PromptResult, 
   FreezeResult,
   RemoveWorktreeRequest,
   RemoveWorktreeResult,
+  LiveGovernanceMatrix,
+  OversightHealth,
+  PackageAibomDocument,
 } from "./types.js";
 
 export type {
@@ -73,6 +77,8 @@ export interface CardTerminalAction {
   id: string;
   label: string;
   command: string;
+  /** The card changed a file that decides what the command runs: it is typed, not run. */
+  changed?: { files: string[]; runs?: string };
 }
 export interface CardTerminalStatus {
   git: { branch: string | null; changed: number; ahead: number; behind: number; upstream: string | null } | null;
@@ -105,6 +111,18 @@ export interface CardTerminalView {
   folder: string;
   running: boolean;
   exit_code: number | null;
+  /** Its size now (servers before the screen snapshot leave these out). */
+  cols?: number;
+  rows?: number;
+  /** When the shell started (servers before the Terminals page leave it out). */
+  started_at?: string;
+  /** A card's terminal, or a repository's shell with no card (servers before repository shells leave it out). */
+  kind?: "card" | "repo";
+}
+
+/** One of the person's terminals, with its card's title, for the Terminals page. */
+export interface TerminalListItem extends CardTerminalView {
+  title: string;
 }
 
 export class ApiError extends Error {
@@ -247,6 +265,9 @@ export const api = {
   /** An administrative command that needs no signature (a proposal or a preference). */
   adminUnsigned: <T = Record<string, unknown>>(name: string, payload: Record<string, unknown>) =>
     call<T>("POST", `/admin/commands/${enc(name)}`, { payload }),
+  /** A signature `controlrod sign` made with a security key for this prompt, once; undefined while there is none. */
+  terminalSignature: (challenge: string) =>
+    call<{ assertion: Record<string, unknown> } | undefined>("GET", `/auth/terminal-signatures/${enc(challenge)}`),
   loginOptions: () => call<{ options: Record<string, unknown> }>("POST", "/auth/login/options"),
   loginVerify: (body: unknown) => call<Session>("POST", "/auth/login/verify", body),
   logout: () => call<Session>("POST", "/auth/logout").finally(forgetRunLogs),
@@ -319,9 +340,14 @@ export const api = {
   /** One text file in the card's folder, for a file:line link in its run log (not in spec/, like the terminal routes). */
   folderFile: (id: string, path: string) =>
     call<{ path: string; content: string; size: number; truncated: boolean }>("GET", `/packages/${enc(id)}/folder-file?path=${encodeURIComponent(path)}`),
+  folderDiff: (id: string, full = false) =>
+    call<{ run_id: string; base: string; files: { path: string; added: number | null; removed: number | null }[]; added: number; removed: number; text?: string; cut?: boolean }>(
+      "GET", `/packages/${enc(id)}/folder-diff${full ? "?full=1" : ""}`),
   runLog: (id: string, runId: string) =>
     runLogRevalidated(id, runId),
   stopRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/stop`),
+  followUp: (id: string, runId: string, text: string) =>
+    call<{ run: Run; restarts: boolean }>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/follow-up`, { text }),
   overrideOptions: (id: string, runId: string, reason: string) =>
     call<{ subject_digest: Digest; options: Record<string, unknown> }>(
       "POST",
@@ -338,8 +364,11 @@ export const api = {
   fixChecks: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/fix-checks`),
   /** Starts a follow-up card that answers the review comments on an accepted card's pull request. */
   /** Removes a finished card's worktree folder after saving its files as a checkpoint. */
+  undoLanding: (id: string) => call<{ undone: boolean; commit: string }>("POST", `/packages/${enc(id)}/undo-landing`),
   removeFolder: (id: string) => call<{ removed: string; saved?: string }>("POST", `/packages/${enc(id)}/remove-folder`),
   fixReview: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/fix-review`),
+  /** Starts a card that makes a conflicting pull request's change again on the latest code. */
+  redo: (id: string) => call<{ card_id: string }>("POST", `/packages/${enc(id)}/redo`),
   requeueRun: (id: string, runId: string) => call<Run>("POST", `/packages/${enc(id)}/runs/${enc(runId)}/requeue`),
   /** Answers the question an author run stopped on; the next author run starts with the answer. */
   answerQuestion: (id: string, runId: string, answer: { choice?: number; text?: string }) =>
@@ -359,7 +388,10 @@ export const api = {
   officeFigures: (presenting: boolean) => call<OfficeFloor>("GET", presenting ? "/office/figures?presenting=true" : "/office/figures"),
   inbox: (since?: number) => call<InboxView>("GET", since === undefined ? "/inbox" : `/inbox?since=${since}`),
   runtimes: () =>
-    call<{ reported_at?: string; runtimes: RuntimeStatus[]; pins: RuntimePin[]; agent_updates?: AgentUpdate[] }>("GET", "/runtimes"),
+    call<{ reported_at?: string; runtimes: RuntimeStatus[]; pins: RuntimePin[]; agent_updates?: AgentUpdate[]; agent_update_request?: AgentUpdateRequest }>("GET", "/runtimes"),
+  /** Update agents now: names agents only; the daemon picks each command and runs it between runs. */
+  requestAgentUpdate: (agents: string[]) => call<AgentUpdateRequest>("POST", "/runtimes/agent-updates", { agents }),
+  cancelAgentUpdate: (id: string) => call<void>("DELETE", `/runtimes/agent-updates/${enc(id)}`),
   updateNotice: () => call<UpdateNoticeStatus | null>("GET", "/update-notice"),
   checkUpdateNotice: () => call<UpdateNoticeStatus | null>("POST", "/update-notice/check"),
   subscriptions: () => call<SubscriptionView>("GET", "/subscriptions"),
@@ -370,6 +402,10 @@ export const api = {
   workspaceProjects: () => call<WorkspaceProject[]>("GET", "/workspace/projects"),
   /** Git repositories under the Repo folders, most recently used first. */
   localRepos: () => call<LocalRepo[]>("GET", "/repos/local"),
+  githubRepos: () => call<GithubRepoList>("GET", "/repos/github"),
+  cloneRepo: (github: string) => call<LocalRepo>("POST", "/repos/clone", { github }),
+  whereWorkLands: (projectId: string) => call<WhereWorkLands>("GET", `/workspace/projects/${enc(projectId)}/where-work-lands`),
+  putOnGithub: (projectId: string, body: PutOnGithubRequest) => call<PutOnGithubResult>("POST", `/workspace/projects/${enc(projectId)}/put-on-github`, body),
   /** One task in one repository. A repo with no project answers 409 project-needs-passkey (see ApiError.detail). */
   prompt: (body: PromptRequest) => call<PromptResult>("POST", "/prompt", body),
   repoFolders: () => call<RepoFolder[]>("GET", "/repo-folders"),
@@ -422,6 +458,9 @@ export const api = {
   recordsHead: () => call<{ head: ChainHead | null }>("GET", "/records/head"),
   personVerifications: (id: string) => call<PersonVerificationEntry[]>("GET", `/packages/${enc(id)}/person-verifications`),
   packageProof: (id: string) => call<PackageProof>("GET", `/packages/${enc(id)}/proof`),
+  packageAibom: (packageId: string) => call<PackageAibomDocument>("GET", `/packages/${enc(packageId)}/aibom`),
+  governanceMatrix: () => call<LiveGovernanceMatrix>("GET", "/governance/matrix"),
+  governanceOversight: () => call<OversightHealth>("GET", "/governance/oversight"),
   recordsExport: (from: string, to: string) => call<WindowExport>("GET", `/records/export?from=${enc(from)}&to=${enc(to)}`),
   repos: (workspaceRoot?: string) =>
     call<ReposResponse>(
@@ -440,11 +479,10 @@ export const api = {
   /** The card terminal (a live shell in the card's own folder): opens it, or returns the one already running. */
   /** Whether the card has a folder a terminal can open in, and the person's terminal there. */
   terminalFor: (packageId: string) => call<{ folder: string | null; terminal: CardTerminalView | null; reason?: string }>("GET", `/packages/${enc(packageId)}/terminal`),
-  openTerminal: (packageId: string, size: { cols: number; rows: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
-  terminalInput: (id: string, data: string) => call<void>("POST", `/terminals/${enc(id)}/input`, { data }),
-  terminalResize: (id: string, size: { cols: number; rows: number }) => call<void>("POST", `/terminals/${enc(id)}/resize`, size),
+  openTerminal: (packageId: string, size: { cols?: number; rows?: number; prompt?: "on" | "off"; hidden?: "open" }) => call<CardTerminalView>("POST", `/packages/${enc(packageId)}/terminal`, size),
+  terminals: () => call<TerminalListItem[]>("GET", "/terminals"),
+  openRepoTerminal: (path: string, size: { cols?: number; rows?: number; prompt?: "on" | "off" }) => call<CardTerminalView>("POST", "/repos/terminal", { path, ...size }),
   closeTerminal: (id: string) => call<void>("DELETE", `/terminals/${enc(id)}`),
-  terminalStreamUrl: (id: string) => url(`/terminals/${enc(id)}/stream`),
   terminalStatus: (id: string) => call<CardTerminalStatus>("GET", `/terminals/${enc(id)}/status`),
   streamUrl: (after?: string) => url(after ? `/events/stream?after=${encodeURIComponent(after)}` : "/events/stream"),
 };

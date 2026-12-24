@@ -92,6 +92,20 @@ describe("usage limits", () => {
     expect(body.providers).toEqual([{ id: "claude", source: "cli-stream", windows: [{ id: "five_hour", used_percent: 22 }] }]);
   });
 
+  // QA finding (Dec 11): with Codex used up, the board still promised "checked by Codex". The view says which agents
+  // are used up by the claim's own rule, so every screen can tell the same truth.
+  it("lists agents whose whole limit is used up now, by the claim's rule, and none once they reset", async () => {
+    const future = new Date(Date.now() + 2 * 3600_000).toISOString();
+    await claim({ runtimes: [], usage_limits: { read_at: new Date().toISOString(), providers: [
+      { id: "codex", source: "cli-log", windows: [{ id: "primary", used_percent: 100, resets_at: future }] },
+      { id: "claude", source: "cli-log", windows: [{ id: "seven_day_opus", used_percent: 100, status: "rejected", resets_at: future }] },
+    ] } });
+    expect((await get()).json().used_up).toEqual([{ agent: "codex", until: future }]);
+    const past = new Date(Date.now() - 60_000).toISOString();
+    await claim({ runtimes: [], usage_limits: { read_at: new Date().toISOString(), providers: [{ id: "codex", source: "cli-log", windows: [{ id: "primary", used_percent: 100, resets_at: past }] }] } });
+    expect((await get()).json().used_up).toBeUndefined();
+  });
+
   it("keeps only known plan names and numeric engine versions", async () => {
     await claim({ runtimes: [], usage_limits: { read_at: "2026-11-24T16:40:00Z", engine: { id: "codexbar", found: true, version: "Unauthorized" }, providers: [
       { id: "claude", source: "cli-stream", plan: "max", windows: [] },

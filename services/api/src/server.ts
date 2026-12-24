@@ -7,19 +7,23 @@ import EmbeddedPostgres from "embedded-postgres";
 import { preparationConfig } from "./preparation/config.js";
 import { buildApp } from "./app.js";
 import { hashToken, isRegistered } from "./auth.js";
-import { appOrigins } from "./host-guard.js";
+import { appOrigins, relyingPartyId } from "./host-guard.js";
 import { closeDb, openDb } from "./db/index.js";
 import { localRoleSecrets, privateDir, privateFile } from "./db/roles.js";
 import { loadTrustAnchors } from "./attestation.js";
 import { PgLogTail, pgStartFailure } from "./pg-start-error.js";
 import { choosePgPort } from "./pg-port.js";
+import { watchDatabase } from "./pg-watch.js";
 import { checkAtStart, updateNoticeFor } from "./update-notice.js";
+import { questionTimeoutFrom } from "./question-timeout.js";
+import { loadStackSecrets, stackSecret } from "./stack-secrets.js";
 
 /**
  * Starts Control Rod on this machine: an embedded Postgres in ~/.controlrod/pg, the control
  * plane on port 7300, and a daemon token in ~/.controlrod/daemon.token (owner read-only).
  */
 const home = process.env.CONTROLROD_HOME ?? join(homedir(), ".controlrod");
+loadStackSecrets(home);
 const port = Number(process.env.CONTROLROD_PORT ?? 7300);
 const root = resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -27,11 +31,14 @@ privateDir(home);
 
 /** Postgres: CONTROLROD_DATABASE_URL if set (Postgres.app, Homebrew, a server), else embedded in ~/.controlrod/pg. */
 let pgServer: EmbeddedPostgres | null = null;
+/** Set once the control plane begins its own stop, so the database exiting then is expected. */
+let stopping = false;
 // Started by `pnpm cr start`, the control plane runs in its own process group, out of reach of the
 // terminal's Ctrl+C, and the launcher stops it. If the launcher is gone (killed outright), this
 // process has been reparented: stop rather than run on unowned. Armed before the database starts,
 // since migrations can wait on a lock; until the app is built, stopping means stopping PostgreSQL.
 let onLauncherGone: () => Promise<void> = async () => {
+  stopping = true;
   await pgServer?.stop().catch(() => undefined);
   process.exit(0);
 };
@@ -41,7 +48,13 @@ if (Number.isInteger(launcher) && launcher > 1) {
     if (process.ppid !== launcher) void onLauncherGone();
   }, 1000).unref();
 }
-let dbUrl = process.env.CONTROLROD_DATABASE_URL ?? "";
+let dbUrl = stackSecret("CONTROLROD_DATABASE_URL") ?? "";
+if (!dbUrl && process.env.CONTROLROD_EXTERNAL_DATABASE === "1") {
+  // The launcher named an external database but its address was not handed over: never fall back to
+  // a different, embedded database.
+  console.error("\nThe external database's address did not reach the control plane. Start Control Rod again.\n");
+  process.exit(1);
+}
 if (!dbUrl) {
   const pgPassword = privateFile(join(home, "pg.password"), () => randomBytes(24).toString("hex"));
   const pgDir = join(home, "pg");
@@ -94,11 +107,28 @@ if (!dbUrl) {
     }
   }
   dbUrl = `postgres://controlrod:${pgPassword}@127.0.0.1:${pgPort}/postgres`;
+  // If the database dies under a running control plane, start it again rather than answer every
+  // request with an error; if it will not start, exit so the launcher cleans up and says so.
+  const server = pgServer;
+  watchDatabase({
+    child: () => (server as unknown as { process?: import("node:child_process").ChildProcess }).process,
+    restart: async () => {
+      pgLog.clear();
+      await server.start();
+    },
+    stopping: () => stopping,
+    giveUp: (error) => {
+      console.error(`\n${pgStartFailure(pgDir, pgPort, pgLog.all(), error)}\n`);
+      process.exit(1);
+    },
+  });
 }
 // The app reads and writes through two logins of its own (specification 10.1). An administrator of
 // an external database can issue them; otherwise the app creates them, keeping their passwords here.
-const roleUrls = process.env.CONTROLROD_DB_READER_URL && process.env.CONTROLROD_DB_WRITER_URL
-  ? { readerUrl: process.env.CONTROLROD_DB_READER_URL, writerUrl: process.env.CONTROLROD_DB_WRITER_URL }
+const readerUrl = stackSecret("CONTROLROD_DB_READER_URL");
+const writerUrl = stackSecret("CONTROLROD_DB_WRITER_URL");
+const roleUrls = readerUrl && writerUrl
+  ? { readerUrl, writerUrl }
   : undefined;
 const db = await openDb(dbUrl, roleUrls
   ? { urls: roleUrls }
@@ -151,8 +181,9 @@ const app = buildApp({
   ...(setupCode ? { setupCode, onSetupDone: () => rmSync(setupCodePath, { force: true }) } : {}),
   guidedPreparation: process.env.CONTROLROD_GUIDED_PREPARATION === "1",
   preparedRelease: process.env.CONTROLROD_PREPARED_RELEASE === "1",
+  questionTimeoutSeconds: questionTimeoutFrom(process.env),
   auth: {
-    rpID: process.env.CONTROLROD_RP_ID ?? "localhost",
+    rpID: relyingPartyId(origin, process.env),
     rpName: "Control Rod",
     origins: appOrigins(origin, process.env),
     daemonTokenHash: hashToken(token),
@@ -161,7 +192,6 @@ const app = buildApp({
   },
 });
 
-let stopping = false;
 const stop = async () => {
   if (stopping) return;
   stopping = true;

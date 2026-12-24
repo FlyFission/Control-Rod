@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PasskeyError, asPasskeyError, passkeyHint, passkeyProblem } from "./passkeyErrors.js";
+import { PasskeyError, asPasskeyError, deviceWords, passkeyHint, passkeyProblem } from "./passkeyErrors.js";
 import { PasskeyStuckError } from "./decide.js";
 
 /** The shape @simplewebauthn/browser throws: a code, and the browser's own error as the cause. */
@@ -58,5 +58,14 @@ describe("passkey failures in plain words (WEB-10)", () => {
     expect(passkeyHint({ platform: "Linux armv8l", userAgent: "Mozilla/5.0 (Linux; Android 15)" })).toMatch(/this phone/);
     expect(passkeyHint({ platform: "iPhone", userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" })).toMatch(/Face ID or Touch ID/);
     for (const nav of [{ platform: "Win32" }, { platform: "Linux x86_64" }, undefined]) expect(passkeyHint(nav)).not.toMatch(/Touch ID/);
+  });
+});
+
+describe("deviceWords", () => {
+  it("names the device and what unlocks it, Touch ID only on a Mac", () => {
+    expect(deviceWords({ platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)" })).toEqual({ device: "Mac", unlock: "Touch ID (or your Mac password)" });
+    expect(deviceWords({ platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" })).toEqual({ device: "computer", unlock: "Windows Hello" });
+    const linux = deviceWords({ platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64) Control-Rod Electron" });
+    expect(linux).toEqual({ device: "computer", unlock: "your security key, phone or screen lock" });
   });
 });

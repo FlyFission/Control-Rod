@@ -53,15 +53,15 @@ describe("revoking a passkey", () => {
     expect((await h.db.query("select 1 from sessions where credential_id = $1", [id(phone)])).rowCount).toBe(0);
   });
 
-  it("refuses a session naming a revoked passkey, and ends a Member's unnamed sessions from before", async () => {
+  it("refuses a session naming a revoked passkey, and never honours an unnamed session", async () => {
     const tablet = new VirtualAuthenticator();
     expect((await addOwnPasskey(h.app, ben, benKey, tablet)).statusCode).toBe(200);
     const hash = (t: string) => createHash("sha256").update(t).digest("hex");
-    // A session from before sessions named their passkey.
+    // A session that names no passkey (one from before sessions named theirs, or one started while
+    // passkeys were off) never signs anyone in with passkeys on, even though Ben holds passkeys.
     await h.admin.query("insert into sessions (token_hash, user_name, expires_at) values ($1, 'ben', now() + interval '1 day')", [hash("legacy")]);
-    expect(await signedIn("cr_session=legacy")).toBe(200);
-    expect((await revoke(ben, benKey, id(tablet))).statusCode).toBe(200);
     expect(await signedIn("cr_session=legacy")).toBe(401);
+    expect((await revoke(ben, benKey, id(tablet))).statusCode).toBe(200);
     // Even a session row left naming the revoked passkey no longer signs anyone in.
     await h.admin.query("insert into sessions (token_hash, user_name, expires_at, credential_id) values ($1, 'ben', now() + interval '1 day', $2)", [hash("stale"), id(tablet)]);
     expect(await signedIn("cr_session=stale")).toBe(401);

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -114,6 +115,11 @@ func (a codexAdapter) Command(run Run, ws *Workspace, p *SandboxPolicy, at Sandb
 	if ws != nil && ws.Checker && a.SelfConfinedChecker() {
 		if err := a.prepareIsolatedHome(ws); err != nil {
 			return nil, fmt.Errorf("prepare Codex's disposable login home: %w", err)
+		}
+	}
+	if ws != nil && !ws.Checker && ws.Checkout != nil {
+		if err := codexProjectConfigRefusal(context.Background(), ws.Dir, ws.Checkout.Head); err != nil {
+			return nil, err
 		}
 	}
 	args, err := CodexArgs(ws, RequestedModel(run), p, at)
@@ -372,4 +378,106 @@ func (codexAdapter) PostRunModels(home string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// codexProjectConfigRefusal refuses a Codex author run in a checkout whose .codex folder is not as
+// the repository commits it. Codex reads a project's .codex/config.toml from the working folder and
+// every folder up to the repository root, and a project layer could loosen the sandbox Control Rod
+// sets. An earlier round's agent can write that folder, so only a .codex that matches the commit the
+// card is bound to (head), with no links or submodules in it, runs.
+func codexProjectConfigRefusal(ctx context.Context, dir, head string) error {
+	start, err := canonicalPath(dir)
+	if err != nil {
+		return fmt.Errorf("the checkout cannot be resolved (%v), so Codex's project settings cannot be checked", err)
+	}
+	var found []string
+	for d := start; ; {
+		p := filepath.Join(d, ".codex")
+		if fi, err := os.Lstat(p); err == nil {
+			if fi.Mode()&os.ModeSymlink != 0 {
+				return refuse("The checkout's %s is a link, so Codex could load settings from outside the repository. Remove it to run Codex.", p)
+			}
+			found = append(found, p)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("cannot read %s while checking Codex's project settings: %w", p, err)
+		}
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+			break
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			break
+		}
+		d = parent
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	list := strings.Join(found, ", ")
+	switch problem, err := pathsAsCommitted(ctx, start, head, found); {
+	case err != nil:
+		return refuse("Control Rod could not check the checkout's Codex settings in %s (%v). Remove them to run Codex.", list, err)
+	case problem == asCommittedDiffers:
+		return refuse("The checkout's Codex settings in %s are not as the repository commits them, and Codex would load them. Commit or remove them to run Codex.", list)
+	case problem == asCommittedLink:
+		return refuse("The checkout's Codex settings in %s hold a link or submodule, so Codex could load settings from outside them. Remove it to run Codex.", list)
+	case problem == asCommittedChanged:
+		return refuse("The checkout's Codex settings in %s changed since the card started, and Codex would load them. Remove the change to run Codex.", list)
+	}
+	return nil
+}
+
+type asCommittedProblem int
+
+const (
+	asCommitted asCommittedProblem = iota
+	// asCommittedDiffers: untracked, ignored, modified or staged in the worktree.
+	asCommittedDiffers
+	// asCommittedLink: a link or submodule in the index at one of the paths or inside one.
+	asCommittedLink
+	// asCommittedChanged: different from the commit the card is bound to (head).
+	asCommittedChanged
+)
+
+// pathsAsCommitted says whether every path (absolute, inside the checkout at start) is exactly as
+// the repository commits it: nothing untracked, ignored, modified or staged at or under it, no link
+// or submodule in the index there, and, when head is given, no change since that commit.
+func pathsAsCommitted(ctx context.Context, start, head string, paths []string) (asCommittedProblem, error) {
+	var specs []string
+	for _, p := range paths {
+		specs = append(specs, ":(literal)"+p)
+	}
+	run := func(lead ...string) ([]byte, error) {
+		cmd, err := HostGitCommand(ctx, start, append(append(lead, "--"), specs...)...)
+		if err != nil {
+			return nil, err
+		}
+		return cmd.Output()
+	}
+	out, err := run("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=dirty")
+	if err != nil {
+		return 0, err
+	}
+	if len(out) > 0 {
+		return asCommittedDiffers, nil
+	}
+	// Staged or committed since the card was bound counts as changed too, and a link or submodule
+	// could point the agent at files outside the checkout.
+	if out, err = run("ls-files", "-s", "-z"); err != nil {
+		return 0, err
+	}
+	for _, entry := range strings.Split(string(out), "\x00") {
+		if strings.HasPrefix(entry, "120000 ") || strings.HasPrefix(entry, "160000 ") {
+			return asCommittedLink, nil
+		}
+	}
+	if head != "" {
+		if out, err = run("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=dirty", head); err != nil {
+			return 0, err
+		}
+		if len(out) > 0 {
+			return asCommittedChanged, nil
+		}
+	}
+	return asCommitted, nil
 }

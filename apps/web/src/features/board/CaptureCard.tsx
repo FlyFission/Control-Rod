@@ -75,7 +75,7 @@ export function CaptureCard({
   const scramLock = useActionLock();
   const shown = splitAttachments(capture.text);
   const displayTitle = captureSummaryText(shown.text);
-  const line = captureLine(capture, useNoAgentReady());
+  const line = captureLine(capture, useNoAgentReady(capture.text));
   const titleId = `bd-capture-${capture.id}`;
   const [lane, setLane] = useState<DataLane>(useCaptureDefaultLane(capture.text));
   const [showErrorDetail, setShowErrorDetail] = useState(false);
@@ -116,7 +116,7 @@ export function CaptureCard({
       onDragEnd={() => onDragEndCard?.()}
     >
       <div className="bd-kinds">
-        <span className="bd-kind">Capture</span>
+        <span className="bd-kind">Capture</span>{" "}
         {capture.effective_lane !== undefined && <span className="bd-chip">{capture.effective_lane}</span>}
         {practice && <span className="bd-practice">Practice</span>}
         <span className="bd-id mono small muted">{capture.id}</span>

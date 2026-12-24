@@ -1,7 +1,8 @@
 import { screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw/http";
 import { describe, expect, it } from "vitest";
-import type { CaptureView } from "../../api/types.js";
+import type { CaptureView, WorkspaceProject } from "../../api/types.js";
+import { WorkspaceProjectUser, deleteProject, hydrateServerProjects } from "../../lib/projects.js";
 import { server } from "../../test/server.js";
 import { renderPage } from "../../test/render.js";
 import { CaptureCard, NO_AGENT_READY, captureLine } from "./CaptureCard.js";
@@ -53,5 +54,37 @@ describe("a capture while no agent is ready", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(await screen.findByText("Intake queued")).toBeTruthy();
     expect(screen.queryByText(NO_AGENT_READY)).toBeNull();
+  });
+
+  it("does not claim a failure before the daemon has reported at all (#443)", async () => {
+    server.use(
+      http.get("*/runtimes", () => HttpResponse.json({ pins: [], runtimes: [] })),
+      http.get("*/subscriptions", () => HttpResponse.json({ ...subscriptions, reported: false })),
+      http.get("*/setup", () => HttpResponse.json(setup)),
+    );
+    await renderPage(<CaptureCard capture={capture()} />);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await screen.findByText("Intake queued")).toBeTruthy();
+    expect(screen.queryByText(NO_AGENT_READY)).toBeNull();
+  });
+
+  it("counts the practice agents for a practice card and not for a real one (#443)", async () => {
+    const practiceProject = { id: "PRJ-P", name: "Practice", mode: "software", status: "active", repo: "", lane: "public", practice: true, createdAt: "2026-11-28T09:00:00Z" } as unknown as WorkspaceProject;
+    hydrateServerProjects("ben", [practiceProject]);
+    agents([
+      { runtime: "claude", ready: false, login_checked: true, reason: "claude is installed but not signed in" },
+      { runtime: "practice", ready: true, login_checked: true },
+      { runtime: "practice-check", ready: true, login_checked: true },
+    ]);
+    // A practice card: the practice agents can take it.
+    const practice = await renderPage(<WorkspaceProjectUser.Provider value="ben"><CaptureCard capture={capture({ text: "[project-id:PRJ-P]\n\nTry it" })} /></WorkspaceProjectUser.Provider>);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await screen.findByText("Intake queued")).toBeTruthy();
+    expect(screen.queryByText(NO_AGENT_READY)).toBeNull();
+    practice.unmount();
+    // A real card: only a real agent can, and none is ready, so it says so with one next step.
+    await renderPage(<WorkspaceProjectUser.Provider value="ben"><CaptureCard capture={capture()} /></WorkspaceProjectUser.Provider>);
+    expect(await screen.findByText(NO_AGENT_READY)).toBeTruthy();
+    deleteProject("ben", "PRJ-P");
   });
 });

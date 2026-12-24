@@ -1,6 +1,6 @@
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CardTerminals, PROMPT_DIR_ENV, type SpawnFn } from "../src/card-terminals.js";
 import { cardAgent } from "../src/terminal-status.js";
 import { clearRepoFolders } from "../src/repo-folders.js";
-import { CLI_TOKEN, DAEMON_TOKEN, type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
+import { CLI_TOKEN, DAEMON_TOKEN, type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, registerWithInvitation, signIn, startHarness, withClaim } from "./harness.js";
 
 /** The card terminal routes: who may open one, where it opens, and the stream (card-terminals.ts). */
 let h: Harness;
@@ -52,10 +52,18 @@ async function intake(captureId: string): Promise<string> {
   return (await h.db.query<{ id: string }>("select id from packages where capture_id = $1", [captureId])).rows[0]!.id;
 }
 
+/** Opens the terminal's socket as Ben's browser would (his cookie, the app's origin) unless told otherwise. */
+const socket = (id: string, headers: Record<string, string> = { cookie: ben, origin: ORIGIN }) => h.app.injectWS(`/terminals/${id}/socket`, { headers: { host: "localhost:7300", ...headers } });
+async function until(ok: () => boolean) {
+  for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
+  expect(ok()).toBe(true);
+}
+
 let scratch: string;
 let cardPackage: string;
 let cardFolder: string;
 let plainPackage: string;
+let repoPath: string;
 const saved = new Map<string, string | undefined>();
 
 beforeAll(async () => {
@@ -71,6 +79,7 @@ beforeAll(async () => {
   clearRepoFolders();
   const drive = join(scratch, "repos");
   const repo = join(drive, "app");
+  repoPath = repo;
   mkdirSync(repo, { recursive: true });
   const g = (...a: string[]) => execFileSync("git", ["-C", repo, ...a], { stdio: "pipe" });
   g("init", "-q", "-b", "main");
@@ -82,7 +91,8 @@ beforeAll(async () => {
   expect((await signed("settings.repo-folders", { folders: [drive] })).statusCode).toBe(200);
   const made = await signed("project.workspace-create", { name: "app", repo: "app", workspaceRoot: drive, signing_preset: "balanced" });
   expect(made.statusCode, made.body).toBeLessThan(300);
-  const r = await post("/prompt", { repo_path: repo, text: "Add a health check" });
+  // Worded so it still goes through intake (a plain "Add ..." skips it, #376).
+  const r = await post("/prompt", { repo_path: repo, text: "The app needs a health check" });
   expect(r.statusCode, r.body).toBe(201);
   const capture = r.json().card_id as string;
   cardPackage = await intake(capture);
@@ -115,17 +125,25 @@ describe("card terminal routes", () => {
     const helper = spawned.at(-1)!;
     const lines: string[] = [];
     helper.stdin.on("data", (b: Buffer) => lines.push(...b.toString().split("\n").filter(Boolean)));
-    expect((await post(`/terminals/${id}/input`, { data: "ls\n" })).statusCode).toBe(204);
-    expect((await post(`/terminals/${id}/resize`, { cols: 120, rows: 40 })).statusCode).toBe(204);
-    expect((await post(`/terminals/${id}/resize`, { cols: 0, rows: 40 })).statusCode).toBe(400);
+    const ws = await socket(id);
+    const notes: string[] = [];
+    ws.on("message", (d: Buffer, binary: boolean) => void (binary || notes.push(JSON.parse(d.toString()).note)));
+    ws.send(JSON.stringify({ i: "ls\n" }));
+    ws.send(JSON.stringify({ r: [120, 40] }));
+    ws.send(JSON.stringify({ r: [0, 40] }));
+    ws.send(JSON.stringify({ i: 42 }));
+    await until(() => notes.length === 2);
+    expect(notes[0]).toMatch(/whole columns/);
+    expect(notes[1]).toMatch(/as a string/);
     // The status bar: the card's worktree branch, its agent, and the folder's actions.
     const st = await h.app.inject({ method: "GET", url: `/terminals/${id}/status`, headers: { cookie: ben } });
     expect(st.statusCode, st.body).toBe(200);
     expect(st.json().git?.branch).toBeTruthy();
     expect(st.json()).toHaveProperty("agent");
     expect(Array.isArray(st.json().run) && Array.isArray(st.json().resume)).toBe(true);
-    await new Promise((r) => setImmediate(r));
+    await until(() => lines.length === 2);
     expect(lines.map((l) => JSON.parse(l))).toEqual([{ i: "ls\n" }, { r: [120, 40] }]);
+    ws.terminate();
     const del = await h.app.inject({ method: "DELETE", url: `/terminals/${id}`, headers: { cookie: ben, origin: ORIGIN } });
     expect(del.statusCode).toBe(204);
     expect(helper.stdin.writableEnded).toBe(true);
@@ -133,23 +151,103 @@ describe("card terminal routes", () => {
     expect((await h.app.inject({ method: "GET", url: `/terminals/${id}`, headers: { cookie: ben } })).statusCode).toBe(404);
   });
 
-  it("streams the scrollback and the ending as events", async () => {
+  it("sends the screen, then what the shell prints, then the ending, over one socket", async () => {
     const { id } = (await post(`/packages/${cardPackage}/terminal`, {})).json();
     const helper = spawned.at(-1)!;
     helper.stdout.write("hello from the shell\r\n");
     await new Promise((r) => setImmediate(r));
+    const ws = await socket(id);
+    const got: { out: string; exit?: unknown; closed?: number } = { out: "" };
+    ws.on("message", (d: Buffer, binary: boolean) => {
+      if (binary) got.out += d.toString();
+      else got.exit = JSON.parse(d.toString()).exit;
+    });
+    ws.on("close", (code: number) => void (got.closed = code));
+    await until(() => got.out.includes("hello from the shell"));
+    helper.stdout.write("and then this");
+    await until(() => got.out.includes("and then this"));
     helper.child.emit("close", 0);
-    const s = await h.app.inject({ method: "GET", url: `/terminals/${id}/stream`, headers: { cookie: ben }, payloadAsStream: true });
-    expect(s.statusCode).toBe(200);
-    expect(s.headers["content-type"]).toContain("text/event-stream");
-    let text = "";
-    for await (const chunk of s.stream()) {
-      text += chunk.toString();
-      if (text.includes("event: exit")) break;
-    }
-    const out = /event: out\ndata: (.+)\n/.exec(text)![1]!;
-    expect(Buffer.from(out, "base64").toString()).toBe("hello from the shell\r\n");
-    expect(text).toContain('event: exit\ndata: {"code":0}');
+    await until(() => got.closed !== undefined);
+    expect(got.exit).toBe(0);
+    expect(got.closed).toBe(1000);
+  });
+
+  it("opens the socket only for this app's pages and the terminal's own person", async () => {
+    const { id } = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    // Another site's page: the browser would send the cookie, but its origin gives it away.
+    await expect(socket(id, { cookie: ben, origin: "https://evil.example" })).rejects.toThrow(/403/);
+    await expect(socket(id, { cookie: ben })).rejects.toThrow(/403/);
+    await expect(socket(id, { origin: ORIGIN })).rejects.toThrow(/401/);
+    await expect(socket(id, { origin: ORIGIN, authorization: `Bearer ${DAEMON_TOKEN}` })).rejects.toThrow(/403/);
+    await expect(socket("0".repeat(32))).rejects.toThrow(/404/);
+  });
+
+  it("lets the terminal room open a card's shell with the command line's sign-in, on a socket of its own", async () => {
+    const cli = { authorization: `Bearer ${CLI_TOKEN}` };
+    const r = await post(`/packages/${cardPackage}/terminal`, { cols: 100, rows: 29 }, cli);
+    expect(r.statusCode, r.body).toBe(201);
+    const id = r.json().id;
+    const list = await h.app.inject({ method: "GET", url: "/terminals", headers: cli });
+    expect(list.statusCode, list.body).toBe(200);
+    expect(list.json().some((t: { id: string }) => t.id === id)).toBe(true);
+    const room = (headers: Record<string, string>) => h.app.injectWS(`/terminals/${id}/room-socket`, { headers: { host: "localhost:7300", ...headers } });
+    // The room's socket takes only the command line's token: a cookie, the daemon's token or none are refused.
+    await expect(room({ cookie: ben, origin: ORIGIN })).rejects.toThrow(/403/);
+    await expect(room({ authorization: `Bearer ${DAEMON_TOKEN}` })).rejects.toThrow(/403/);
+    await expect(room({})).rejects.toThrow(/403/);
+    // And the app's socket is still the app's pages only.
+    await expect(socket(id, cli)).rejects.toThrow(/403/);
+    const ws = await room(cli);
+    let out = "";
+    ws.on("message", (d: Buffer, binary: boolean) => void (binary && (out += d.toString())));
+    spawned.at(-1)!.stdout.write("room sees this");
+    await until(() => out.includes("room sees this"));
+    ws.terminate();
+  });
+
+  it("types from one view at a time, and tells the other where the typing went", async () => {
+    const old = (await post(`/packages/${cardPackage}/terminal`, {})).json().id;
+    await h.app.inject({ method: "DELETE", url: `/terminals/${old}`, headers: { cookie: ben, origin: ORIGIN } });
+    const { id } = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    const helper = spawned.at(-1)!;
+    const lines: string[] = [];
+    helper.stdin.on("data", (b: Buffer) => lines.push(...b.toString().split("\n").filter(Boolean)));
+    const app = await socket(id);
+    const room = await h.app.injectWS(`/terminals/${id}/room-socket`, { headers: { host: "localhost:7300", authorization: `Bearer ${CLI_TOKEN}` } });
+    const appNotes: string[] = [];
+    const roomNotes: string[] = [];
+    app.on("message", (d: Buffer, binary: boolean) => void (binary || appNotes.push(JSON.parse(d.toString()).note)));
+    room.on("message", (d: Buffer, binary: boolean) => void (binary || roomNotes.push(JSON.parse(d.toString()).note)));
+    app.send(JSON.stringify({ i: "echo first\r" }));
+    await until(() => lines.some((l) => l.includes("first")));
+    room.send(JSON.stringify({ r: [100, 29] }));
+    room.send(JSON.stringify({ i: "pwd\r" }));
+    await until(() => appNotes.some((n) => /Typing moved to the terminal room/.test(n ?? "")));
+    // The app's own size waits while the room types.
+    app.send(JSON.stringify({ r: [140, 50] }));
+    await until(() => lines.some((l) => l.includes("pwd")));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(lines.map((l) => JSON.parse(l)).filter((m) => m.r)).toEqual([{ r: [100, 29] }]);
+    // Typing in the app takes it back, with the app's size.
+    app.send(JSON.stringify({ i: "ls\r" }));
+    await until(() => roomNotes.some((n) => /Typing moved to the app/.test(n ?? "")));
+    await until(() => lines.some((l) => l.includes("140")));
+    // The room's terminal answering the program is not typing: while the app types, it is dropped,
+    // and refused typing (not text) takes nothing either.
+    room.send(JSON.stringify({ a: "\u001b[5;1R" }));
+    room.send(JSON.stringify({ i: 7 }));
+    room.send(JSON.stringify({ i: "" }));
+    app.send(JSON.stringify({ a: "\u001b[9;9R" }));
+    await until(() => lines.some((l) => l.includes("[9;9R")));
+    expect(lines.some((l) => l.includes("[5;1R"))).toBe(false);
+    expect(roomNotes.filter((n) => /Typing moved/.test(n ?? ""))).toHaveLength(1);
+    expect(appNotes.filter((n) => /Typing moved/.test(n ?? ""))).toHaveLength(1);
+    // Reopening the card's shell from another page does not reshape it while a view types.
+    expect((await post(`/packages/${cardPackage}/terminal`, { cols: 60, rows: 20 })).json().id).toBe(id);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(lines.some((l) => l.includes("[60,20]"))).toBe(false);
+    app.terminate();
+    room.terminate();
   });
 
   it("says whether a card has a folder, and which terminal is open there", async () => {
@@ -165,17 +263,106 @@ describe("card terminal routes", () => {
     expect((await get("does-not-exist")).statusCode).toBe(404);
   });
 
+  it("lists the person's terminals with their cards' titles, and nobody else's", async () => {
+    const opened = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    const list = await h.app.inject({ method: "GET", url: "/terminals", headers: { cookie: ben } });
+    expect(list.statusCode, list.body).toBe(200);
+    const mine = list.json() as { id: string; title: string; running: boolean; started_at: string }[];
+    expect(mine.find((t) => t.id === opened.id)).toMatchObject({ package_id: cardPackage, title: "Health check", running: true });
+    expect(Number.isNaN(Date.parse(mine[0]!.started_at))).toBe(false);
+    expect((await h.app.inject({ method: "GET", url: "/terminals" })).statusCode).toBe(401);
+  });
+
+  it("opens a shell with no card in a repository of the Repo folders, lists it by the repository's name, and refuses any other folder", async () => {
+    const r = await post("/repos/terminal", { path: repoPath, cols: 100, rows: 30 });
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json()).toMatchObject({ folder: repoPath, kind: "repo", running: true });
+    expect(spawned.at(-1)!.args).toEqual(["pty", "--cwd", repoPath, "--cols", "100", "--rows", "30"]);
+    expect((await post("/repos/terminal", { path: repoPath })).json().id).toBe(r.json().id);
+    const found = await h.app.inject({ method: "GET", url: `/repos/terminal?path=${encodeURIComponent(repoPath)}`, headers: { cookie: ben } });
+    expect(found.json()).toMatchObject({ folder: repoPath, terminal: { id: r.json().id } });
+    const list = (await h.app.inject({ method: "GET", url: "/terminals", headers: { cookie: ben } })).json() as { id: string; title: string; kind: string }[];
+    expect(list.find((t) => t.id === r.json().id)).toMatchObject({ title: "app", kind: "repo" });
+    const status = await h.app.inject({ method: "GET", url: `/terminals/${r.json().id}/status`, headers: { cookie: ben } });
+    expect(status.statusCode, status.body).toBe(200);
+    expect(status.json().git).toMatchObject({ branch: "main" });
+    expect(status.json().agent).toBeNull();
+    // A folder that is not a listed repository: its Repo folder itself, a card's worktree, anywhere else.
+    for (const path of [join(repoPath, ".."), cardFolder, scratch, "", 7]) {
+      expect((await post("/repos/terminal", { path })).statusCode).toBe(404);
+    }
+    expect((await post("/repos/terminal", { path: repoPath }, { origin: ORIGIN })).statusCode).toBe(401);
+    await h.app.inject({ method: "DELETE", url: `/terminals/${r.json().id}`, headers: { cookie: ben } });
+  });
+
+  it("refuses to open, and shows no Git status, once the folder's .git leads somewhere else", async () => {
+    const gitFile = join(cardFolder, ".git");
+    const real = readFileSync(gitFile, "utf8");
+    const { id } = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    const before = await h.app.inject({ method: "GET", url: `/terminals/${id}/status`, headers: { cookie: ben } });
+    expect(before.json().git, before.body).not.toBeNull();
+    try {
+      writeFileSync(gitFile, "gitdir: evil.git\n");
+      const status = await h.app.inject({ method: "GET", url: `/terminals/${id}/status`, headers: { cookie: ben } });
+      expect(status.json().git).toBeNull();
+      await h.app.inject({ method: "DELETE", url: `/terminals/${id}`, headers: { cookie: ben, origin: ORIGIN } });
+      const r = await post(`/packages/${cardPackage}/terminal`, {});
+      expect(r.statusCode, r.body).toBe(409);
+      expect(r.json().code).toBe("card-git-changed");
+    } finally {
+      writeFileSync(gitFile, real);
+    }
+  });
+
+  it("names agent settings git hides in the folder before a new terminal starts, and opens when the person chooses to", async () => {
+    const live = (await post(`/packages/${cardPackage}/terminal`, {})).json();
+    await h.app.inject({ method: "DELETE", url: `/terminals/${live.id}`, headers: { cookie: ben, origin: ORIGIN } });
+    const ignore = join(cardFolder, ".gitignore");
+    const hadIgnore = existsSync(ignore) ? readFileSync(ignore, "utf8") : null;
+    try {
+      // Ignored files that are not agent settings never stop the terminal.
+      writeFileSync(ignore, `${hadIgnore ?? ""}\n*.log\n.claude/\nCLAUDE.local.md\n`);
+      writeFileSync(join(cardFolder, "build.log"), "x\n");
+      const plain = await post(`/packages/${cardPackage}/terminal`, {});
+      expect(plain.statusCode, plain.body).toBe(201);
+      await h.app.inject({ method: "DELETE", url: `/terminals/${plain.json().id}`, headers: { cookie: ben, origin: ORIGIN } });
+
+      mkdirSync(join(cardFolder, ".claude"), { recursive: true });
+      writeFileSync(join(cardFolder, ".claude", "settings.local.json"), '{"hooks":{}}\n');
+      writeFileSync(join(cardFolder, "CLAUDE.local.md"), "be nice\n");
+      const n = spawned.length;
+      const r = await post(`/packages/${cardPackage}/terminal`, {});
+      expect(r.statusCode, r.body).toBe(409);
+      expect(r.json().code).toBe("card-hidden-agent-config");
+      expect(r.json().message).toContain(".claude/");
+      expect(r.json().message).toContain("CLAUDE.local.md");
+      expect(spawned.length).toBe(n);
+
+      const anyway = await post(`/packages/${cardPackage}/terminal`, { hidden: "open" });
+      expect(anyway.statusCode, anyway.body).toBe(201);
+      // The terminal the person chose to open is reattached without asking again.
+      expect((await post(`/packages/${cardPackage}/terminal`, {})).statusCode).toBe(201);
+      await h.app.inject({ method: "DELETE", url: `/terminals/${anyway.json().id}`, headers: { cookie: ben, origin: ORIGIN } });
+    } finally {
+      rmSync(join(cardFolder, ".claude"), { recursive: true, force: true });
+      rmSync(join(cardFolder, "CLAUDE.local.md"), { force: true });
+      rmSync(join(cardFolder, "build.log"), { force: true });
+      if (hadIgnore === null) rmSync(ignore, { force: true });
+      else writeFileSync(ignore, hadIgnore);
+    }
+  });
+
   it("refuses a card that has no folder of its own", async () => {
     const r = await post(`/packages/${plainPackage}/terminal`, {});
     expect(r.statusCode).toBe(409);
     expect(r.json().code).toBe("no-card-folder");
   });
 
-  it("is only for a signed-in browser session: no sign-in, the daemon's token or the command line's token are refused", async () => {
+  it("is for the person's own sign-ins only: no sign-in and the daemon's token are refused", async () => {
     const n = spawned.length;
     expect((await h.app.inject({ method: "POST", url: `/packages/${cardPackage}/terminal`, headers: { origin: ORIGIN }, payload: {} })).statusCode).toBe(401);
     expect((await post(`/packages/${cardPackage}/terminal`, {}, { authorization: `Bearer ${DAEMON_TOKEN}` })).statusCode).toBe(403);
-    expect([401, 403]).toContain((await post(`/packages/${cardPackage}/terminal`, {}, { authorization: `Bearer ${CLI_TOKEN}` })).statusCode);
+    expect([401, 403]).toContain((await post(`/packages/${cardPackage}/terminal`, {}, { authorization: "Bearer not-the-token" })).statusCode);
     // A page on another site cannot open one with the person's cookie.
     expect((await post(`/packages/${cardPackage}/terminal`, {}, { cookie: ben, origin: "http://localhost:9999" })).statusCode).toBe(403);
     expect(spawned.length).toBe(n);
@@ -196,9 +383,53 @@ describe("card terminal routes", () => {
     expect(none.statusCode).toBe(409);
   });
 
+  it("shows what the author has changed so far, without writing into the repository (#382)", async () => {
+    const get = (full = false) => h.app.inject({ method: "GET", url: `/packages/${cardPackage}/folder-diff${full ? "?full=1" : ""}`, headers: { cookie: ben } });
+    const head = execFileSync("git", ["-C", cardFolder, "rev-parse", "HEAD"]).toString().trim();
+    const author = (await h.admin.query<{ id: string; body: Record<string, any> }>(
+      "select id, body from runs where package_id = $1 and role = 'author' order by created_at desc limit 1", [cardPackage])).rows[0]!;
+    await h.admin.query("update runs set body = $2 where id = $1", [author.id, { ...author.body, checkout: { ...(author.body.checkout ?? {}), head } }]);
+    const objects = () => execFileSync("git", ["-C", repoPath, "count-objects", "-v"]).toString();
+    const before = objects();
+    const index = () => execFileSync("git", ["-C", cardFolder, "diff", "--cached", "--name-only"]).toString();
+    writeFileSync(join(cardFolder, "README.md"), "hello\nworld\n");
+    writeFileSync(join(cardFolder, "health.ts"), "export const ok = 1;\nexport const up = 2;\n");
+    mkdirSync(join(cardFolder, ".controlrod-run-x"), { recursive: true });
+    writeFileSync(join(cardFolder, ".controlrod-run-x", "brief.md"), "bookkeeping\n");
+    const r = await get();
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.headers["cache-control"]).toBe("no-store");
+    const d = r.json();
+    expect(d.run_id).toBe(author.id);
+    expect(d.base).toBe(head);
+    expect(d.files.map((f: { path: string }) => f.path).sort()).toEqual(expect.arrayContaining(["README.md", "health.ts"]));
+    expect(d.files.some((f: { path: string }) => f.path.includes(".controlrod-run-"))).toBe(false);
+    expect(d.files.find((f: { path: string }) => f.path === "health.ts")).toMatchObject({ added: 2, removed: 0 });
+    expect(d.text).toBeUndefined();
+    const full = (await get(true)).json();
+    expect(full.text).toContain("+export const up = 2;");
+    expect(full.cut).toBeUndefined();
+    // Nothing was written into the repository's objects or the folder's own index.
+    expect(objects()).toBe(before);
+    expect(index()).toBe("");
+    const none = await h.app.inject({ method: "GET", url: `/packages/${plainPackage}/folder-diff`, headers: { cookie: ben } });
+    expect(none.statusCode).toBe(409);
+    expect((await h.app.inject({ method: "GET", url: `/packages/${cardPackage}/folder-diff`, headers: { authorization: `Bearer ${DAEMON_TOKEN}` } })).statusCode).toBe(403);
+  });
+
+  it("opens a terminal only for the person who set up Control Rod, since the shell runs as their account", async () => {
+    const o = await post("/admin/commands/member.enroll/options", { payload: { user_name: "alice" } });
+    const enrolled = await post("/admin/commands/member.enroll", { payload: { user_name: "alice" }, assertion: key.assert(o.json().options) });
+    expect(enrolled.statusCode, enrolled.body).toBe(200);
+    const alice = await registerWithInvitation(h.app, enrolled.json().invitation.token, new VirtualAuthenticator());
+    const r = await post(`/packages/${cardPackage}/terminal`, {}, { cookie: alice, origin: ORIGIN });
+    expect(r.statusCode, r.body).toBe(403);
+    expect(r.json().code ?? r.json().error).toBe("card-terminal-owner-only");
+  });
+
   it("answers 404 for a card that does not exist and for someone else's terminal id", async () => {
     expect((await post(`/packages/does-not-exist/terminal`, {})).statusCode).toBe(404);
-    expect((await post(`/terminals/${"0".repeat(32)}/input`, { data: "x" })).statusCode).toBe(404);
+    expect((await h.app.inject({ method: "GET", url: `/terminals/${"0".repeat(32)}`, headers: { cookie: ben } })).statusCode).toBe(404);
   });
 
   it("starts the card prompt unless the person turned it off, and only for the terminal that starts", async () => {

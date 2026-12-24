@@ -135,6 +135,22 @@ function api(path: string, route: Route): boolean {
     case "/repo-folders":
     case "/office": return answer([]);
     case "/records/head": return answer({ head: null });
+    // Terminals (#426) and the governance panel on Records (#414): their pages read arrays and nested objects, so `{}` would crash them.
+    case "/terminals": return answer([]);
+    case "/governance/oversight":
+      return answer({
+        totalDecisions: 0, humanOverrideCount: 0, humanOverrideRate: null, blindCheckTotal: 0, blindCheckCaughtCount: 0, blindCheckCatchRate: null,
+        meanDwellSeconds: null, dwellSampleCount: 0, rubberStampAlert: false, rubberStampReason: null,
+        breakdown: { returned: 0, rejected: 0, acceptedWithFindings: 0, overridden: 0 }, asOf: NOW,
+      });
+    case "/governance/matrix": {
+      const byStatus = { "evidenced-runtime": 0, partial: 0, gap: 0, "inherited-provider": 0, "yours-organizational": 0 };
+      return answer({
+        ontologyId: "crgo", ontologyVersion: "1.0", asOf: NOW, complianceDisclaimer: "Not a compliance claim.",
+        summary: { ontologyId: "crgo", ontologyVersion: "1.0", asOf: NOW, totalControls: 0, byStatus, byFamily: {}, byRuntimeMode: {}, complianceDisclaimer: "Not a compliance claim.", observedControlCount: 0, degradedControlCount: 0 },
+        families: [], controls: [], signals: {},
+      });
+    }
     case "/usage/limits": return answer({ reported: false, providers: [] });
     case "/control-room/summary":
       return answer({ read_at: NOW, scram: { active: false, drill: false }, waiting_on_you: 0, active_runs: 0, held_cards: 0, providers: [] });

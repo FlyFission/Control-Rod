@@ -1,4 +1,4 @@
-import type { ActionDescriptor, WorkPackage } from "../api/types.js";
+import type { ActionDescriptor, AttentionItem, WorkPackage } from "../api/types.js";
 import type { Place } from "./places.js";
 
 /** Where choosing a command takes the person. */
@@ -11,7 +11,7 @@ export interface Target {
 /** One palette entry: a place, a package, or a command from an ActionDescriptor. */
 export interface Command {
   id: string;
-  group: "Places" | "This package" | "Packages" | "Administration";
+  group: "Waiting on you" | "Places" | "This card" | "Cards" | "Administration";
   label: string;
   hint?: string;
   allowed: boolean;
@@ -39,24 +39,35 @@ const fromDescriptor = (d: ActionDescriptor, group: Command["group"], target: Ta
 });
 
 /**
- * Every command the viewer can reach, in palette order: actions on the package being viewed, the
+ * Every command the viewer can reach, in palette order: the next thing waiting on them, actions on the package being viewed, the
  * places, administrative commands, then packages. Commands the viewer may not take stay listed with
  * their reason, so the palette teaches rather than hides.
  */
 export function buildCommands(input: {
   places: Place[];
+  next?: AttentionItem;
   packages?: WorkPackage[];
   packageId?: string;
   packageActions?: ActionDescriptor[];
   adminActions?: ActionDescriptor[];
 }): Command[] {
   const out: Command[] = [];
+  if (input.next) {
+    const { to, id, hash } = input.next.href;
+    out.push({
+      id: "next-waiting",
+      group: "Waiting on you",
+      label: `Next: ${input.next.title}`,
+      allowed: true,
+      target: { to, ...(id !== undefined ? { params: { id } } : {}), ...(hash ? { hash } : {}) },
+    });
+  }
   if (input.packageId !== undefined) {
     const id = input.packageId;
     for (const d of input.packageActions ?? []) {
       // Decisions are signed on the decision bar; editing happens on the draft's criteria.
       const hash = d.command === "draft.edit" ? "criteria" : "decide";
-      out.push(fromDescriptor(d, "This package", { to: "/packages/$id", params: { id }, hash }));
+      out.push(fromDescriptor(d, "This card", { to: "/packages/$id", params: { id }, hash }));
     }
   }
   for (const p of input.places) {
@@ -69,7 +80,7 @@ export function buildCommands(input: {
   for (const p of input.packages ?? []) {
     out.push({
       id: `package:${p.id}`,
-      group: "Packages",
+      group: "Cards",
       label: p.title,
       hint: `${p.id} · ${p.status}`,
       allowed: true,

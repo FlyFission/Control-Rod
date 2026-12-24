@@ -768,7 +768,7 @@ export async function prReceiptFromBundleText(
   return { code: 0, markdown, lines: [markdown.trimEnd()] };
 }
 
-const USAGE = "Usage: pnpm cr receipt <inclusion-proof.json> [--out pr-receipt.md]";
+const USAGE = `Usage: ${process.env.CONTROLROD_CLI_NAME || "pnpm cr"} receipt <inclusion-proof.json> [--out pr-receipt.md]`;
 
 /**
  * Only the receipt goes to standard output (or to the --out file), so `> pr-receipt.md` and

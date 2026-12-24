@@ -1,6 +1,6 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { AgentRow } from "../lib/agents.js";
-import { agentIdForProvider, seatable } from "../lib/agents.js";
+import { AGENT_STATE_WORD, agentIdForProvider, seatable } from "../lib/agents.js";
 import { useInstrumentMotion } from "../design/instruments/useInstrumentMotion.js";
 import { AgentBadge } from "./AgentBadge.js";
 import { StateMark } from "./StateMark.js";
@@ -71,15 +71,7 @@ function mark(state: AgentRow["state"]) {
   return "needs" as const;
 }
 
-const LAMP_WORD: Record<AgentRow["state"], string> = {
-  ready: "Ready",
-  "not-checked": "Not checked",
-  "not-found": "Not installed",
-  "signed-out": "Signed out",
-  held: "Held",
-  "not-here": "macOS only",
-  "not-yet": "Not available yet",
-};
+const LAMP_WORD = AGENT_STATE_WORD;
 
 function usageWords(usage: SeatUsage | "unavailable" | undefined, id: string): { text: string; known: boolean } | null {
   if (usage === undefined) return null;
@@ -183,7 +175,7 @@ function FixCommand({ command, install, label: given }: { command: string; insta
   const label = given ?? (install ? "To install, run" : "To sign in, run");
   // The daemon looks for agents when it starts and checks the ones it found every few minutes, so a
   // sign-in shows up on its own while a new install needs a restart (as the Board's notice says).
-  const after = install ? " in a terminal, then restart Control Rod with pnpm cr start so it finds the new agent." : " in a terminal. Control Rod checks again within a few minutes.";
+  const after = install ? " in a terminal, then restart Control Rod with controlrod restart so it finds the new agent." : " in a terminal. Control Rod checks again within a few minutes.";
   const [result, setResult] = useState<"" | "copied" | "failed">("");
   const copy = () => {
     const done = navigator.clipboard?.writeText(command);

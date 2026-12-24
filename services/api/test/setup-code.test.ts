@@ -33,7 +33,7 @@ describe("first-run setup code", () => {
       expect(r.json().code).toBe("setup-code");
       // One sentence once the page joins the message to the change: no sentence is said twice.
       expect(r.json().message).toBe("That setup code doesn't match");
-      expect(r.json().change).toBe("Use the code Control Rod printed when it started, or run cat ~/.controlrod/setup-code.");
+      expect(r.json().change).toBe("Use the code Control Rod printed when it started, or open the setup-code file in Control Rod's folder.");
     }
   });
 

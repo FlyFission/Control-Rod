@@ -8,6 +8,7 @@ import { view } from "../test/fixtures.js";
 import type { AttentionItem, InboxView } from "../api/types.js";
 import { Inbox, plainItem } from "./Inbox.js";
 import { readNotifyChoice } from "../lib/attention.js";
+import { lastSeenKey } from "../lib/storage.js";
 
 function attentionItem(over: Partial<AttentionItem> & { package_id: string }): AttentionItem {
   return {
@@ -140,6 +141,30 @@ describe("Inbox", () => {
     await screen.findByText("Third item");
     expect(screen.queryByRole("complementary", { name: /Review / })).toBeNull();
     expect(container.querySelector(".inbox-has-drawer")).toBeNull();
+  });
+});
+
+describe("Inbox digest", () => {
+  afterEach(() => window.localStorage.clear());
+
+  it("says nothing is new, not 'Nothing was signed', when every digest line is quiet", async () => {
+    window.localStorage.setItem(lastSeenKey("ben"), "1");
+    mockInboxApi(() => []);
+    server.use(
+      http.get("*/inbox", () =>
+        HttpResponse.json<InboxView>({
+          items: [],
+          waiting_on_others: [],
+          digest: { head: 1, lines: [
+            { topic: "signatures", text: "Nothing was signed.", count: 0 },
+            { topic: "spend", text: "No run settled.", count: 0 },
+          ] },
+        }),
+      ),
+    );
+    await renderPage(<Inbox />);
+    expect(await screen.findByText("Nothing new since you last looked.")).toBeTruthy();
+    expect(screen.queryByText("Nothing was signed.")).toBeNull();
   });
 });
 

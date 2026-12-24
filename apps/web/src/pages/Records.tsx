@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client.js";
 import type { PackageProof, RecordsVerification, SealCheck, WindowExport } from "../api/types.js";
+import { GovernanceMatrixPanel } from "../components/GovernanceMatrixPanel.js";
 import { NOTE_FALLBACK, type Passkeys, browserPasskeys, noteOr, signAdmin } from "../lib/decide.js";
 import { shortDigest, time } from "../lib/format.js";
 
@@ -45,15 +46,26 @@ export function Records({ passkeys = browserPasskeys }: { passkeys?: Passkeys } 
     <div className="place">
       <header className="place-head">
         <h1>Records</h1>
-        <p className="muted">The event chain: every controlled change, each entry carrying the digest of the one before it, sealed by Members with their passkeys.</p>
-        <p className="small" role="note">
+        <p className="muted">
+          Everything that was decided here, in order. Each entry is chained to the one before it, so a later change shows up when you
+          verify the record.
+        </p>
+        <p className="small muted" role="note">
           {NOT_WITNESSED}
         </p>
       </header>
       <Verification />
-      <Seal passkeys={passkeys} />
-      <Proof />
-      <Export />
+      {/* Sealing, proofs and exports, and the auditor's control matrix: there when asked for, closed by default. */}
+      <details className="records-more">
+        <summary>Seal, prove or export the record</summary>
+        <Seal passkeys={passkeys} />
+        <Proof />
+        <Export />
+      </details>
+      <details className="records-more">
+        <summary>For auditors: governance and oversight controls</summary>
+        <GovernanceMatrixPanel />
+      </details>
       <section className="panel" aria-labelledby="rec-title">
         <h2 id="rec-title">The chain</h2>
         {q.isLoading && <p className="muted">Loading</p>}
@@ -293,7 +305,7 @@ function Proof() {
           )}
           {href && (
             <p className="muted small">
-              Anyone holding the file can check it without this app: <code>pnpm cr verify {p.bundle.package_id}-inclusion-proof.json</code>
+              Anyone holding the file can check it without this app: <code>controlrod verify {p.bundle.package_id}-inclusion-proof.json</code>
             </p>
           )}
         </div>
@@ -378,7 +390,7 @@ function Export() {
             Download the export
           </button>
           <p className="muted small">
-            Check it without this app: <code>pnpm cr verify {file}</code>
+            Check it without this app: <code>controlrod verify {file}</code>
           </p>
         </div>
       )}

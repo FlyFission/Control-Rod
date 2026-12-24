@@ -58,8 +58,8 @@ interface ModuleDef {
 export const MODULES: ModuleDef[] = [
   {
     id: "annunciator",
-    title: "Shift annunciator",
-    caption: "Plant status & council readiness",
+    title: "Right now",
+    caption: "Status & agents ready",
     width: 12,
     render: ({ now, summary, limits, scrams }) => (
       <ShiftAnnunciator
@@ -75,14 +75,14 @@ export const MODULES: ModuleDef[] = [
   {
     id: "usage-limits",
     title: "Usage limits",
-    caption: "Fuel reserves & burndown",
+    caption: "What is left & how fast it goes",
     width: 12,
     render: () => <UsageLimits />,
   },
   {
     id: "refuel-timeline",
-    title: "Refueling timeline",
-    caption: "Resets & auto-resumes",
+    title: "Limit resets",
+    caption: "When usage comes back",
     width: 12,
     render: ({ now, limits, summary, activeRuns }) => (
       <RefuelTimeline
@@ -95,7 +95,7 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: "local-inference",
-    title: "On-site generator",
+    title: "Local models",
     caption: "Local oMLX",
     width: 6,
     render: ({ now, limits, summary }) => (
@@ -104,7 +104,7 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: "hold-queue",
-    title: "Hold queue",
+    title: "Waiting cards",
     caption: "Paused on limits",
     width: 6,
     render: ({ now, activeRuns, limits, summary }) => (
@@ -268,7 +268,7 @@ export function ControlRoom() {
     void qc.invalidateQueries({ queryKey: ["usage-limits-history"] });
     void qc.invalidateQueries({ queryKey: ["active-runs"] });
     void qc.invalidateQueries({ queryKey: ["metrics"] });
-    setAnnounce("Refreshing control room telemetry");
+    setAnnounce("Refreshing the control room");
   };
 
   // Single-key shortcuts: r refresh, 1-4 presets (respecting user preference & open modals/inputs).

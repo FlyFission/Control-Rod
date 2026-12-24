@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
 import type { WorkspaceProject } from "../api/types.js";
 import { usePopover } from "../lib/popover.js";
+import { PutOnGithubDialog } from "./PutOnGithub.js";
 import { sessionGeneration, stillCurrent } from "../lib/session.js";
 import { WorkspaceProjectUser, deleteProject, hydrateServerProjects, loadProjects, replaceProject, selectProject } from "../lib/projects.js";
 
@@ -12,10 +13,11 @@ import { WorkspaceProjectUser, deleteProject, hydrateServerProjects, loadProject
  * Every project has the same "⋯" menu beside it: Rename, Project settings, Archive. Archive is undone
  * from the line it leaves behind, and every archived project stays listed under Archived with Restore.
  */
-export function RailProjects({ projects, active, allLabel, onNew }: { projects: WorkspaceProject[]; active: WorkspaceProject | null; allLabel: string; onNew: () => void }) {
+export function RailProjects({ projects, active, allLabel, needsYou, onNew }: { projects: WorkspaceProject[]; active: WorkspaceProject | null; allLabel: string; needsYou?: ReadonlyMap<string, number>; onNew: () => void }) {
   const user = useContext(WorkspaceProjectUser);
   const qc = useQueryClient();
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [toGithub, setToGithub] = useState<WorkspaceProject | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [justArchived, setJustArchived] = useState<{ id: string; name: string } | null>(null);
@@ -124,13 +126,15 @@ export function RailProjects({ projects, active, allLabel, onNew }: { projects: 
                 onClick={() => selectProject(user, proj.id)}
               >
                 <span className="rail-proj-name">{proj.name}</span>
+                <NeedsDot count={(needsYou?.get(proj.id.toLowerCase()) ?? 0) + (needsYou?.get(proj.name.toLowerCase()) ?? 0)} />
                 {proj.repo && <span className="rail-proj-repo mono">{proj.repo.split("/").pop()}</span>}
               </button>
             )}
-            <ProjectMenu project={proj} busy={busy} onRename={() => setRenaming(proj.id)} onArchive={() => void archive(proj)} />
+            <ProjectMenu project={proj} busy={busy} onRename={() => setRenaming(proj.id)} onArchive={() => void archive(proj)} onGithub={() => setToGithub(proj)} />
           </li>
         ))}
       </ul>
+      {toGithub && <PutOnGithubDialog project={toGithub} onClose={() => setToGithub(null)} />}
       {justArchived && (
         <p className="rail-proj-note small" role="status">
           <span>Archived {justArchived.name}.</span>
@@ -171,7 +175,7 @@ export function RailProjects({ projects, active, allLabel, onNew }: { projects: 
 }
 
 /** The "⋯" beside a project: the same three choices on every project. */
-function ProjectMenu({ project, busy, onRename, onArchive }: { project: WorkspaceProject; busy: boolean; onRename: () => void; onArchive: () => void }) {
+function ProjectMenu({ project, busy, onRename, onArchive, onGithub }: { project: WorkspaceProject; busy: boolean; onRename: () => void; onArchive: () => void; onGithub: () => void }) {
   const ref = useRef<HTMLDetailsElement>(null);
   usePopover(ref);
   const user = useContext(WorkspaceProjectUser);
@@ -206,6 +210,12 @@ function ProjectMenu({ project, busy, onRename, onArchive }: { project: Workspac
         >
           Project settings
         </button>
+        {/* A project in a folder or a local repository can move to GitHub; one already there says so. */}
+        {project.repo && !project.repo.includes("/") && project.practice !== true && (
+          <button type="button" onClick={pick(onGithub)} disabled={busy}>
+            Put on GitHub…
+          </button>
+        )}
         <button type="button" className="bd-danger-text" onClick={pick(onArchive)} disabled={busy}>
           Archive project
         </button>
@@ -249,4 +259,11 @@ function RenameField({ project, onDone }: { project: WorkspaceProject; onDone: (
       />
     </form>
   );
+}
+
+/** One amber dot on a project with something waiting on the person; nothing at all otherwise. */
+function NeedsDot({ count }: { count: number }) {
+  if (count === 0) return null;
+  const words = `${count} waiting on you`;
+  return <span className="rail-proj-needs" role="img" aria-label={words} title={words} />;
 }

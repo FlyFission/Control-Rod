@@ -12,8 +12,15 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 /** "a", "a and b", "a, b and c". */
 const list = (parts: string[]) => (parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);
 
+/** Said when the change edits agent instruction files, hooks, MCP config or CI workflows. */
+function instructionNote(files: string[] | undefined): string {
+  if (!files?.length) return "";
+  const shown = files.slice(0, 5).map((f) => JSON.stringify(f));
+  return ` It changes agent instructions the next agents will follow: ${list(files.length > 5 ? [...shown, `${files.length - 5} more`] : shown)}.`;
+}
+
 export function bindingSentence(kind: string, pkg: Json, revision: number, outputs: number, preCheck: Json | null, digest: string,
-  scope: { preparation?: boolean; criterionResults?: boolean } = {}): string {
+  scope: { preparation?: boolean; criterionResults?: boolean; instructionFiles?: string[] } = {}): string {
   const prepared = scope.preparation ? ["its confirmed requirements and preparation basis"] : [];
   if (kind === "release")
     // Worded for any decision on a draft (release or reject): what the signature binds, not the act.
@@ -28,5 +35,5 @@ export function bindingSentence(kind: string, pkg: Json, revision: number, outpu
     plural(outputs, "output"),
     check,
     ...(scope.criterionResults ? ["the checker's criterion results and their evidence"] : []),
-  ])} (${short(digest)}).`;
+  ])} (${short(digest)}).${instructionNote(scope.instructionFiles)}`;
 }

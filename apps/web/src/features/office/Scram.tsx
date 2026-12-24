@@ -28,27 +28,9 @@ export const COUNT_PATIENCE_MS = 6000;
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, a[href], [tabindex]:not([tabindex="-1"])';
 
 /**
- * The SCRAM control. It stays available while presenting, since an emergency stop is never hidden;
- * presenting, its count names no runs.
+ * The SCRAM dialog, opened from the top bar's switch (components/ScramSwitch.tsx). SCRAM stays available
+ * while presenting, since an emergency stop is never hidden; presenting, its count names no runs.
  */
-export function ScramControl({ passkeys = browserPasskeys, presenting = false, patienceMs = COUNT_PATIENCE_MS }: { passkeys?: Passkeys; presenting?: boolean; patienceMs?: number }) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  // Focus goes back to the control that opened the dialog.
-  const close = () => {
-    setOpen(false);
-    queueMicrotask(() => trigger.current?.focus());
-  };
-  return (
-    <>
-      <button ref={trigger} type="button" className="btn small danger scram-trigger" onClick={() => setOpen(true)} aria-haspopup="dialog">
-        SCRAM
-      </button>
-      {open && <ScramDialog passkeys={passkeys} presenting={presenting} patienceMs={patienceMs} onClose={close} />}
-    </>
-  );
-}
-
 export function ScramDialog({ passkeys, presenting, patienceMs, onClose }: { passkeys: Passkeys; presenting: boolean; patienceMs: number; onClose: () => void }) {
   const qc = useQueryClient();
   const titleId = useId();

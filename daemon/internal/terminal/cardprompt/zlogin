@@ -5,6 +5,7 @@ if [[ $_cr_orig_set == 1 ]]; then ZDOTDIR=$_cr_orig; else unset ZDOTDIR; fi
 # (If their .zlogin moved ZDOTDIR, that is the value that stays.)
 builtin source "$_cr_shim/../card-prompt.zsh"
 _cr_install
+_cr_marks_install
 unset CR_CARD_ZDOTDIR CR_CARD_ZDOTDIR_SET
-unset -f _cr_install _cr_has_own_prompt
+unset -f _cr_install _cr_marks_install _cr_has_own_prompt
 unset _cr_shim _cr_orig _cr_orig_set _cr_base_prompt _cr_base_rprompt

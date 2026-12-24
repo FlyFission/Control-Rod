@@ -84,11 +84,15 @@ test.describe("@persona", () => {
       const header = await page.getByText(/agents? running or queued/).first().innerText();
       const running = Number(/(\d+)/.exec(header)?.[1] ?? -1);
       expect.soft(running, "the header counts the four author runs").toBe(4);
-      await page.getByRole("button", { name: "Needs you", exact: true }).click();
+      // The filter is the "N needs you" count in the board's head, a toggle (aria-pressed) since the lens bar lost its Needs you button.
+      const needsYou = page.getByRole("button", { name: /needs you$/i });
+      await needsYou.click();
+      await expect(needsYou).toHaveAttribute("aria-pressed", "true");
       await j.note("Filter to what needs me");
       const needs = await page.locator(".bd-card").count();
       expect.soft(needs, "Needs you shows at least the four unreleased drafts").toBeGreaterThanOrEqual(4);
-      await page.getByRole("button", { name: "All", exact: true }).click();
+      await needsYou.click();
+      await expect(needsYou).toHaveAttribute("aria-pressed", "false");
       await page.waitForTimeout(30000);
       await j.note("Half a minute later: the author runs have finished");
       for (const id of ids.filter((x) => x.endsWith("SURVEY"))) {
@@ -103,7 +107,14 @@ test.describe("@persona", () => {
   test("a keyboard-only person adds a card and reaches the board", async ({ page, stack, browserName }) => {
     const j = new Journey(page, "keyboard-only", "Uses no mouse (motor impairment or preference). Tab, Enter, Escape and shortcuts only.");
     try {
-      await page.locator("body").press("c");
+      // The board's prompt has focus on load (#278), where `c` is a letter; leave it with Tab, as a keyboard person would, so `c` is the shortcut.
+      // Wait for the board (and so the prompt's focus on load) before the first key, or Tab races that focus.
+      await expect(page.getByRole("button", { name: "+ Quick add" })).toBeVisible({ timeout: 30000 });
+      const inField = () => page.evaluate(() => { const a = document.activeElement; return a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement; });
+      await expect.poll(inField, { message: "the board's prompt takes focus on load", timeout: 5000 }).toBe(true).catch(() => undefined);
+      if (await inField()) await page.keyboard.press("Tab");
+      expect(await inField(), "after Tab the focus is on a control, not a text field").toBe(false);
+      await page.keyboard.press("c");
       const field = page.getByPlaceholder("What needs doing? Enter adds it");
       await expect(field, "the c shortcut opens the add field").toBeFocused();
       const request = `Write the scope of work by keyboard ${Date.now()}`;
@@ -129,7 +140,8 @@ test.describe("@persona", () => {
         const s = getComputedStyle(el);
         return s.outlineStyle !== "none" || s.boxShadow !== "none";
       });
-      expect.soft(focusVisible, "focus is visible on the card").toBe(true);
+      const focused = await page.evaluate(() => { const el = document.activeElement as HTMLElement | null; if (!el) return "none"; const s = getComputedStyle(el); return `${el.tagName.toLowerCase()}.${el.className} "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 40)}" outline=${s.outlineStyle} ${s.outlineWidth} shadow=${s.boxShadow.slice(0, 60)} focus-visible=${el.matches(":focus-visible")}`; });
+      expect.soft(focusVisible, `focus is visible on the card (focused: ${focused})`).toBe(true);
       void stack;
     } finally {
       j.save(browserName);
@@ -161,7 +173,7 @@ test.describe("@persona", () => {
         .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.width < 24 || r.height < 24); }).length);
       const tiny = await page.evaluate(() => [...document.querySelectorAll("main button, main a, main select")]
         .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.width < 24 || r.height < 24); })
-        .map((e) => `${e.tagName.toLowerCase()} "${(e.getAttribute("aria-label") ?? e.textContent ?? "").trim().slice(0, 40)}"`));
+        .map((e) => { const r = e.getBoundingClientRect(); return `${e.tagName.toLowerCase()}.${(e as HTMLElement).className} "${(e.getAttribute("aria-label") ?? e.textContent ?? "").trim().slice(0, 40)}" ${Math.round(r.width)}x${Math.round(r.height)}`; }));
       if (tiny.length > 0) test.info().annotations.push({ type: "small tap targets", description: tiny.join(", ") });
       expect.soft(small, "tap targets in the board are at least 24 px (WCAG 2.5.8)").toBe(0);
     } finally {

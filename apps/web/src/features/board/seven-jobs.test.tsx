@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { http, HttpResponse } from "msw/http";
 import userEvent from "@testing-library/user-event";
 import { server } from "../../test/server.js";
 import { renderPage } from "../../test/render.js";
 import { BLOCKED_EVIDENCE, FakeSource, SEVEN_JOBS, SevenJobsBoard, serveSevenJobs, sevenBranchOf, sevenFolderOf, type SevenJob } from "../../test/sevenJobs.js";
 import { resetLiveStatus } from "../../lib/live.js";
 import { saveMode } from "../../lib/mode.js";
+import { Shell } from "../../components/Shell.js";
+import { attentionItem } from "../../test/fixtures.js";
 
 /** Seven jobs at once, in seven states: can a person triage them from the board alone (issue 124)? */
 
@@ -83,6 +87,27 @@ describe("seven jobs on one board", () => {
     expect(focused).toEqual([...names, names[0], names[1]]);
   });
 
+  it("keeps N on the board when the board opens after the app does", async () => {
+    // The shell's key listener is then the older of the two, so it hears N first.
+    server.use(http.get("*/inbox", () => HttpResponse.json({ items: [attentionItem({ package_id: "WP-ELSEWHERE", title: "Accept WP-ELSEWHERE", href: { to: "/packages/$id", id: "WP-ELSEWHERE" } })], waiting_on_others: [], digest: { head: 0, lines: [] } })));
+    let openBoard = () => {};
+    function Later() {
+      const [on, setOn] = useState(false);
+      openBoard = () => setOn(true);
+      return on ? <SevenJobsBoard /> : null;
+    }
+    await renderPage(<Shell session={{ registered: true, signed_in: true, user: "ben" } as never}><Later /></Shell>);
+    await screen.findByRole("button", { name: /^Next: Accept WP-ELSEWHERE/ });
+    act(() => openBoard());
+    const failed = (await screen.findByRole("button", { name: titleOf("WP-FAIL") })).closest("article")!;
+    await waitFor(() => expect(failed.dataset["tone"]).toBe("needs"));
+    const user = userEvent.setup();
+    await user.keyboard("{Escape}");
+    await user.keyboard("n");
+    expect(document.activeElement?.textContent).toBe(titleOf("WP-FAIL"));
+    expect(requests.some((r) => r.path.endsWith("/packages/WP-ELSEWHERE"))).toBe(false);
+  });
+
   it("states every card's next step in words, and only the running work spins: the agent and the check", async () => {
     await board();
     for (const job of SEVEN_JOBS) {
@@ -123,7 +148,8 @@ describe("seven jobs on one board", () => {
         continue;
       }
       expect(outputsRow.textContent, job.title).toContain(job.outputs.length === 1 ? "1 file" : `${job.outputs.length} files`);
-      await user.click(outputsRow);
+      // Work ready to accept opens on its change; any other opens with a click.
+      if (outputsRow.getAttribute("aria-expanded") !== "true") await user.click(outputsRow);
       const list = await within(drawer).findByRole("list", { name: "Produced outputs" });
       for (const path of job.outputs) expect(within(list).getByRole("button", { name: new RegExp(path.replace(".", "\\.")) }), `${job.title}: ${path}`).toBeTruthy();
       // A diff output is shown as a diff at once, and it is this card's own diff.
@@ -162,7 +188,8 @@ describe("seven jobs on one board", () => {
       const entry = await within(drawer).findByRole("button", { name: `Terminal, opens in ${sevenFolderOf(job.id).split("/").pop()}, for ${job.title}` });
       expect(entry.textContent).toContain(sevenFolderOf(job.id).split("/").pop());
       if (job.outputs.length > 0) {
-        await user.click(await within(drawer).findByRole("button", { name: /^.?\s*Outputs/ }));
+        const row = await within(drawer).findByRole("button", { name: /^.?\s*Outputs/ });
+        if (row.getAttribute("aria-expanded") !== "true") await user.click(row);
         await within(drawer).findByRole("list", { name: "Produced outputs" });
       }
     }

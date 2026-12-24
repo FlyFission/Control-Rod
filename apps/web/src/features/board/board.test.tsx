@@ -87,6 +87,7 @@ afterEach(() => {
 
 describe("BoardView", () => {
   it("says when one agent checks its own work, and lets a ready second agent check with one press", async () => {
+    localStorage.setItem("cr.firstRunGuide.hidden:ben", "1"); // The columns are out of the way on the first screen.
     api({ packages: [] });
     const project: WorkspaceProject = {
       id: "prj_self", name: "Project", mode: "software", status: "active", repo: "",
@@ -115,6 +116,7 @@ describe("BoardView", () => {
   });
 
   it("picks a column's agent with one press, no passkey, and keeps the pick as made", async () => {
+    localStorage.setItem("cr.firstRunGuide.hidden:ben", "1"); // The columns are out of the way on the first screen.
     api({ packages: [] });
     const project: WorkspaceProject = {
       id: "prj_test", name: "Project", mode: "software", status: "active", repo: "",
@@ -301,12 +303,12 @@ describe("BoardView", () => {
     expect(card.textContent).not.toMatch(/Accept/);
   });
 
-  it("acts from the card: Accept on the face and Move to beside it (M3)", async () => {
+  it("acts from the card: Review and accept on the face and Move to beside it (M3)", async () => {
     api({ packages: [pkg({ id: "WP-A", title: "Cable schedule", status: "in-verification" })], actions: { "WP-A": [accept] } });
     server.use(http.get("*/office", () => HttpResponse.json([{ id: "o1", kind: "accept", package_id: "WP-A", package_revision: 0 }])));
     await renderPage(<Page />);
     const card = (await screen.findByText("Cable schedule")).closest("article")!;
-    expect(await within(card).findByRole("button", { name: "Accept" })).toBeTruthy();
+    expect(await within(card).findByRole("button", { name: "Review and accept" })).toBeTruthy();
     expect(within(card).getByRole("button", { name: /Move to, Cable schedule/ })).toBeTruthy();
   });
 
@@ -317,7 +319,7 @@ describe("BoardView", () => {
     const card = (await screen.findByText("Vent stack")).closest("article")!;
     const user = userEvent.setup();
     await user.click(await within(card).findByRole("button", { name: /Move to/ }));
-    expect(within(card).queryByRole("button", { name: "Accept" })).toBeNull();
+    expect(within(card).queryByRole("button", { name: /accept/i })).toBeNull();
     const menu = screen.getByRole("menu", { name: "Move to, Vent stack" });
     await user.click(within(menu).getByRole("menuitem", { name: /Unavailable \(1\)/ }));
     expect(within(menu).getByRole("menuitem", { name: /Accept/ }).getAttribute("aria-disabled")).toBe("true");
@@ -407,7 +409,7 @@ describe("BoardView", () => {
     expect(screen.getByRole("button", { name: "Reconnect" })).toBeTruthy();
     expect(card.textContent).not.toMatch(/[▲✕✓]/);
     // Nothing is offered from a state that may be out of date (M3).
-    expect(within(card).queryByRole("button", { name: "Accept" })).toBeNull();
+    expect(within(card).queryByRole("button", { name: /accept/i })).toBeNull();
     const before = FakeSource.count;
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Reconnect" }));
@@ -638,11 +640,34 @@ describe("BoardView", () => {
     await renderPage(<Page />);
     expect(await screen.findByRole("heading", { name: "Get your first change done" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Choose agents" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "+ Quick add" })).toBeTruthy();
-    // Hidden, the plain empty board says what to do.
+    // Nothing to filter, sort or show yet, so the board's machinery stays out of the way.
+    expect(screen.queryByRole("button", { name: "+ Quick add" })).toBeNull();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(document.querySelector(".bd-workspace")).toBeNull();
+    expect(document.querySelector(".bd-legend")).toBeNull();
+    // Hidden, the whole board is back and says what to do.
     await userEvent.click(screen.getByRole("button", { name: "Hide guide" }));
     expect(await screen.findByText(/Describe what you want done/)).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Get your first change done" })).toBeNull();
+    expect(screen.getByRole("button", { name: "+ Quick add" })).toBeTruthy();
+    expect(screen.getByRole("searchbox")).toBeTruthy();
+  });
+
+  it("keeps the guide hidden after a reload, though the session arrives after the board first draws", async () => {
+    localStorage.setItem("cr.firstRunGuide.hidden:ben", "1");
+    api({ packages: [] });
+    await renderPage(<Page />);
+    expect(await screen.findByText(/Describe what you want done/)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Get your first change done" })).toBeNull();
+  });
+
+  it("shows the whole board as soon as one card exists, with the guide still open", async () => {
+    api({ packages: [pkg({ id: "WP-1", title: "First card", status: "draft" })] });
+    await renderPage(<Page />);
+    expect(await screen.findByText("First card")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Get your first change done" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "+ Quick add" })).toBeTruthy();
+    expect(screen.getByRole("searchbox")).toBeTruthy();
   });
 
   it("counts what needs you and the agents running", async () => {
@@ -845,6 +870,18 @@ describe("BoardView", () => {
     expect(document.activeElement).toBe(firstBtn);
     await user.keyboard("k");
     expect(document.activeElement).toBe(captureBtn);
+
+    // Keys typed in the side panel (a card's terminal, its Run view) stay there.
+    const panel = document.createElement("div");
+    panel.className = "side-panel";
+    const inside = document.createElement("div");
+    inside.tabIndex = -1;
+    panel.append(inside);
+    document.body.append(panel);
+    inside.focus();
+    await user.keyboard("j");
+    expect(document.activeElement).toBe(inside);
+    panel.remove();
   });
 
   it("N skips a capture whose latest read failed, though the stream stays live", async () => {
@@ -1585,7 +1622,7 @@ describe("card quiet facts", () => {
     setup({ pre_check: preCheck("pass", 0), runs: [preRun("running")] });
     await renderPage(<Page />);
     const card = (await screen.findByText("Facts card")).closest("article")!;
-    await waitFor(() => expect(within(card).getByLabelText("Checks").textContent).toBe("Checks still checking"));
+    await waitFor(() => expect(within(card).getByLabelText("Checks").textContent).toBe("Check under way"));
   });
 
   it("does not show an older version's pass as passed", async () => {

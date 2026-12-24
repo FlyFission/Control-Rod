@@ -27,7 +27,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - run: pnpm install --frozen-lockfile
       - name: Contracts regenerate with no drift
         # pnpm spec writes all three outputs: the generated contracts, the runner schemas embedded
@@ -52,7 +57,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - run: pnpm install --frozen-lockfile
       - name: PostgreSQL 17 client tools for the backup and restore rehearsal
         # The API tests run on the bundled PostgreSQL 17, as `controlrod start` does, even though
@@ -71,12 +81,33 @@ jobs:
           CONTROLROD_TEST_PG_BIN: /usr/lib/postgresql/17/bin
           CONTROLROD_TEST_REQUIRE_PG_CLIENT: "1"
 
+  web-e2e:
+    # The browser tests against a mocked API (apps/web/e2e, Chromium). Until 2026-12-11 no job ran
+    # them, and ten had drifted from the app unnoticed (#440). The live suites (e2e/live) need a
+    # built daemon and their own database and are still run by hand.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @control-rod/spec run build
+      - run: pnpm --filter @control-rod/web exec playwright install --with-deps chromium
+      - name: Browser tests (Chromium, mocked API)
+        working-directory: apps/web
+        run: pnpm exec playwright test --project=chromium --trace off --reporter=list
+
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
@@ -90,7 +121,12 @@ jobs:
         working-directory: daemon
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       # The daemon runs many goroutines at once (runs, leases, outbox, streams), so the tests run
@@ -107,7 +143,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - run: rustup target add wasm32-unknown-unknown
       - name: wasm-bindgen CLI, the version the wasm-bindgen crate is pinned to
         run: |
@@ -132,7 +171,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - name: Not root
         run: test "$(id -u)" -ne 0
       - run: pnpm install --frozen-lockfile
@@ -178,7 +220,10 @@ jobs:
           repository: FlyFission/nuclear-grade-context-engineering
           ref: ${{ env.NUCLEAR_GRADE_SHA }}
           path: .ng
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - run: pnpm install --frozen-lockfile
       - name: tools/ tests
         run: uv run --no-project --with pytest==9.1.1 python -m pytest -q tools
@@ -190,6 +235,7 @@ jobs:
           python3 tools/check_agents_map.py
           python3 tools/check_owner_decisions.py
           python3 tools/check_evidence_manifest.py
+          python3 tools/check_governance_ontology.py
           python3 tools/generate_command_inventory.py --check
       - name: Benchmark harness tests
         run: python3 -m unittest bench/cross-check/test_bench.py
@@ -218,7 +264,12 @@ jobs:
         working-directory: sdk/python
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -229,7 +280,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - run: pnpm install --frozen-lockfile
       - name: Node dependencies
         run: node tools/license-gate.mjs
@@ -244,12 +300,18 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: FlyFission/nuclear-grade-context-engineering
           ref: ${{ env.NUCLEAR_GRADE_SHA }}
           path: .ng
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - name: Red-team catalog is well formed
         run: uv run --no-project --with pyyaml==6.0.3 python tools/check_redteam.py
       - name: Validate every change record
@@ -265,6 +327,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           format: cyclonedx-json

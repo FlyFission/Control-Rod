@@ -52,7 +52,12 @@ _cr_build() {
 # What `git status --porcelain=v2 --branch` says, in the background; "#rc N" at the end tells how it ended.
 _cr_job() {
   emulate -L zsh
-  command git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null &
+  if [[ -n $_cr_gitdir && ( $PWD == "$_cr_root" || $PWD == "$_cr_root"/* ) ]]; then
+    # In the card's folder: the Git folder read when the shell started (see zshenv), not .git now.
+    command git --git-dir="$_cr_gitdir" --work-tree="$_cr_root" --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null &
+  else
+    command git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null &
+  fi
   local gp=$!
   ( sleep 2; kill $gp ) >/dev/null 2>&1 &
   local wp=$!
@@ -172,4 +177,30 @@ _cr_install() {
   _cr_has_own_prompt && return
   _cr_build
   add-zsh-hook precmd _cr_precmd
+}
+
+# Command marks: invisible OSC 133 marks around each command (the shell-integration marks many terminals
+# read): A where a prompt starts, C where the command's output starts, D;<exit code> where it ended. The
+# card terminal uses them for each command's exit code and time, jumping between commands, and copying
+# the last command's output. They go in whatever the prompt is, the person's own included, and print
+# nothing visible. The first hook in precmd, so the exit code it reads is the command's own.
+_cr_mark_precmd() {
+  local rc=$?
+  (( _cr_mark_started )) && builtin print -n -- "\e]133;D;${rc}\a"
+  typeset -g _cr_mark_started=1
+  builtin print -n -- "\e]133;A\a"
+  return $rc
+}
+
+_cr_mark_preexec() { builtin print -n -- "\e]133;C\a" }
+
+_cr_marks_install() {
+  emulate -L zsh
+  [[ -o interactive ]] || return
+  [[ $TERM == dumb ]] && return
+  autoload -Uz add-zsh-hook 2>/dev/null || return
+  (( ${+_cr_marks_on} )) && return
+  typeset -g _cr_marks_on=1 _cr_mark_started=0
+  precmd_functions=(_cr_mark_precmd ${precmd_functions:#_cr_mark_precmd})
+  add-zsh-hook preexec _cr_mark_preexec
 }

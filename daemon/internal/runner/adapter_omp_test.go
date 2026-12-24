@@ -162,7 +162,7 @@ func TestOMPAdapterNormalizeAndTurnEnd(t *testing.T) {
 	if got[0].Text != "Inspecting workspace." {
 		t.Errorf("message text = %q", got[0].Text)
 	}
-	if got[1].InputTokens == nil || *got[1].InputTokens != 120 || *got[1].OutputTokens != 45 || *got[1].CachedTokens != 30 {
+	if got[1].InputTokens == nil || *got[1].InputTokens != 150 || *got[1].OutputTokens != 45 || *got[1].CachedTokens != 30 {
 		t.Errorf("usage = %+v", got[1])
 	}
 	start := got[2]

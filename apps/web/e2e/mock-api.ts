@@ -44,6 +44,9 @@ export async function mockApi(page: Page) {
       decisions: [], subject_digest: { algorithm: "sha256", value: "ab12cd34ef56".padEnd(64, "0") },
       binds: "Signing binds revision 1 of WP-0007: 1 output and its pre-check (pass, 1 finding) (sha256:ab12cd34ef56).",
     }));
+    // Every other card, whole: the server always sends its runs, outputs and decisions, empty or not.
+    const other = pkgs.find((x) => p === `/packages/${x.id}`);
+    if (other) return r.fulfill(json({ package: other, originators: ["ben"], runs: [], outputs: [], decisions: [] }));
     if (p === "/packages/WP-0007/actions") return r.fulfill(json([
       { command: "release", label: "Release", allowed: false, signature: "direct", reason: "Only a draft can be released.", change: "Return the package to make a new draft." },
       { command: "accept", label: "Accept", allowed: true, signature: "direct" },

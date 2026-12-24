@@ -103,6 +103,9 @@ describe("migration 009", () => {
     await migrate(h.admin);
     const up = await snapshot();
     expect(up).toEqual(before);
+    // Going down dropped the session's passkey column; a session that names no passkey counts only
+    // while passkeys are off, so the test's session is pointed at its passkey again.
+    await h.admin.query("update sessions s set credential_id = (select id from credentials c where c.user_name = s.user_name order by created_at limit 1) where credential_id is null");
     expect((await verifyChain(h.db)).ok).toBe(true);
     // Envelopes, Members and credential records come from the backfill command, idempotently.
     expect(await tx(h.admin, backfillTenancy)).toBe(1);

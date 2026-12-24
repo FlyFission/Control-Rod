@@ -2,6 +2,7 @@ import { BrowserPanel, BrowserPanelContext } from "./BrowserPanel.js";
 import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CloseX } from "./CloseX.js";
 import { AgentUpdates } from "./AgentUpdates.js";
+import { TerminalSignHint } from "./TerminalSignHint.js";
 import { UpdateNotice } from "./UpdateNotice.js";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -23,10 +24,12 @@ import {
   useProjects,
   WorkspaceProjectUser,
 } from "../lib/projects.js";
-import { PLACES, type PlaceGroup } from "../places/places.js";
+import { MORE_GROUPS, PLACES, type Place } from "../places/places.js";
 import { ActiveRuns } from "./ActiveRuns.js";
 import { ControlRoomToggle } from "./ControlRoomToggle.js";
 import { RailProjects } from "./RailProjects.js";
+import { clearDrafts } from "../lib/drafts.js";
+import { needsByProject } from "../lib/projects.js";
 import { closeAllPopovers, usePopover } from "../lib/popover.js";
 import { ScramSwitch } from "./ScramSwitch.js";
 import { CommandPalette } from "./CommandPalette.js";
@@ -34,13 +37,15 @@ import { NewWorkModal } from "./NewWorkModal.js";
 import { ProjectModal } from "./ProjectModal.js";
 import { ShortcutHelp } from "./ShortcutHelp.js";
 import { OPEN_MODAL, singleKeysOn, useSingleKeysOn } from "../lib/singleKeys.js";
+import { attentionKey } from "../lib/attention.js";
+import { nextWaiting } from "../lib/nextWaiting.js";
 import { useAttentionSignals } from "../lib/useAttentionSignals.js";
 import { adoptSession, sessionGeneration, stillCurrent } from "../lib/session.js";
-import { useFirstRunSetup } from "../lib/firstRun.js";
+import { mayRecordSetup, useFirstRunSetup } from "../lib/firstRun.js";
 import { readString, writeString } from "../lib/storage.js";
 import { PHONE_QUERY, useMedia } from "../lib/useMedia.js";
 import { SidePanelProvider, SidePanelSlot, useSidePanelHost } from "./SidePanel.js";
-import { CardPanelContext, type CardOpen } from "./CardPanel.js";
+import { CardPanelContext, runFromHash, type CardOpen } from "./CardPanel.js";
 import { NewWorkContext, type NewWorkPrefill } from "../lib/newWork.js";
 import { BoardReviewDrawer } from "../features/board/BoardReviewDrawer.js";
 import { SIDE_MAX_PX, SIDE_MIN_PX, loadSideWidth, saveSideWidth } from "../lib/sidePanelLayout.js";
@@ -55,7 +60,6 @@ import {
 import "./shell.css";
 
 const COLLAPSED_GROUPS_KEY = "cr.nav-collapsed";
-const COLLAPSIBLE_GROUPS = new Set<PlaceGroup>(["More"]);
 
 function loadCollapsedGroups(): Record<string, boolean> {
   const raw = readString(COLLAPSED_GROUPS_KEY);
@@ -89,12 +93,33 @@ function scramStopping(scrams: readonly { scram: { scope: string; drill?: boolea
   return described.some((x) => !x.stopped);
 }
 
-const PLACE_GROUPS: readonly PlaceGroup[] = ["Work", "Setup", "More"];
-
 const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
-/** The places the phone's bottom bar names; every other place sits under More. */
-const BAR_PLACES = ["/", "/plant", "/inbox", "/today"];
+/** The daily places: the rail's list and the phone's bottom bar. Every other place sits under More. */
+const DAILY_PLACES = PLACES.filter((p) => p.group === "Daily");
+const SETUP_PLACE = PLACES.find((p) => p.to === "/setup");
+
+/**
+ * The daily list. Until setup is confirmed, Setup sits in it too, so a first run never has to open
+ * More to find it.
+ */
+function dailyPlaces(setupPending: boolean): Place[] {
+  return setupPending && SETUP_PLACE ? [...DAILY_PLACES, SETUP_PLACE] : DAILY_PLACES;
+}
+
+/**
+ * The places under More, by group. On a wide screen the top bar's Control room button is its one
+ * entry, so the rail leaves it out; on a phone that button is hidden and More carries it.
+ */
+function moreGroups(shown: readonly Place[], omit: readonly string[] = []) {
+  return MORE_GROUPS.map((group) => ({
+    group,
+    items: PLACES.filter((p) => p.group === group && !shown.includes(p) && !omit.includes(p.to)),
+  })).filter((g) => g.items.length > 0);
+}
+
+/** Today lists what needs you, so the waiting count sits beside it in the daily list and beside the Inbox under More. */
+const COUNTS_NEEDS = new Set(["/today", "/inbox"]);
 
 /** The Inbox count beside its place: nothing when empty, and a mark when the Inbox could not be read. */
 function InboxBadge({ needs, failed }: { needs: number; failed: boolean }) {
@@ -114,12 +139,13 @@ function InboxBadge({ needs, failed }: { needs: number; failed: boolean }) {
 }
 
 /**
- * The phone's navigation: Board, Plant, Inbox, Today and More along the bottom, each at least 44 px
+ * The phone's navigation: Today, Board, Terminals and More along the bottom, each at least 44 px
  * tall. More opens a sheet with every other place, the engineering mode, search, runs and sign out.
  */
 function PhoneBar({
   needs,
   inboxFailed,
+  setupPending,
   moreOpen,
   setMoreOpen,
   mode,
@@ -133,6 +159,7 @@ function PhoneBar({
 }: {
   needs: number;
   inboxFailed: boolean;
+  setupPending: boolean;
   moreOpen: boolean;
   setMoreOpen: (open: boolean) => void;
   mode: EngineeringMode;
@@ -178,8 +205,7 @@ function PhoneBar({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [moreOpen, setMoreOpen]);
-  const byTo = (to: string) => PLACES.find((p) => p.to === to);
-  const rest = PLACES.filter((p) => !BAR_PLACES.includes(p.to));
+  const bar = dailyPlaces(setupPending);
   return (
     <>
       {moreOpen && (
@@ -197,9 +223,7 @@ function PhoneBar({
               <CloseX onClose={() => { setMoreOpen(false); moreBtn.current?.focus(); }} label="Close menu" />
             </div>
             <ul className="more-list">
-              {PLACE_GROUPS.map((group) => {
-                const items = rest.filter((p) => p.group === group);
-                if (items.length === 0) return null;
+              {moreGroups(bar).map(({ group, items }) => {
                 return (
                   <li key={group}>
                     <span className="more-group">{group}</span>
@@ -208,6 +232,7 @@ function PhoneBar({
                         <li key={p.to}>
                           <Link to={p.to} className="more-link" activeProps={{ "aria-current": "page" }}>
                             {p.label}
+                            {p.to === "/inbox" && <InboxBadge needs={needs} failed={inboxFailed} />}
                           </Link>
                         </li>
                       ))}
@@ -256,23 +281,19 @@ function PhoneBar({
         </div>
       )}
       <nav aria-label="Primary" className="bottom-bar">
-        {BAR_PLACES.map((to) => {
-          const p = byTo(to);
-          if (!p) return null;
-          return (
-            <Link
-              key={to}
-              to={p.to}
-              className="bar-link"
-              activeOptions={{ exact: to === "/" }}
-              activeProps={{ className: "bar-link active", "aria-current": "page" }}
-            >
-              <BarGlyph to={to} />
-              <span>{p.label}</span>
-              {to === "/inbox" && <InboxBadge needs={needs} failed={inboxFailed} />}
-            </Link>
-          );
-        })}
+        {bar.map((p) => (
+          <Link
+            key={p.to}
+            to={p.to}
+            className="bar-link"
+            activeOptions={{ exact: p.to === "/" }}
+            activeProps={{ className: "bar-link active", "aria-current": "page" }}
+          >
+            <BarGlyph to={p.to} />
+            <span>{p.label}</span>
+            {p.to === "/today" && <InboxBadge needs={needs} failed={inboxFailed} />}
+          </Link>
+        ))}
         <button
           ref={moreBtn}
           type="button"
@@ -293,8 +314,8 @@ function PhoneBar({
 function BarGlyph({ to }: { to: string }) {
   const d: Record<string, string> = {
     "/": "M3 4h4v12H3ZM8.5 4h3v8h-3ZM13 4h4v5h-4Z",
-    "/plant": "M10 3.5v3M10 13.5v3M3.5 10h3M13.5 10h3M10 7.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4Z",
-    "/inbox": "M3 11h4l1 2h4l1-2h4M3 11l2-6h10l2 6v4H3Z",
+    "/terminals": "M3 4.5h14v11H3ZM6 8l2.5 2L6 12M10.5 12.5H14",
+    "/setup": "M10 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM10 3v2M10 15v2M3 10h2M15 10h2M5 5l1.4 1.4M13.6 13.6 15 15M5 15l1.4-1.4M13.6 6.4 15 5",
     "/today": "M3.5 5h13v11h-13ZM3.5 8.5h13M7 3v3M13 3v3",
     more: "M4.5 10h.01M10 10h.01M15.5 10h.01",
   };
@@ -302,6 +323,21 @@ function BarGlyph({ to }: { to: string }) {
     <svg className="bar-glyph" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
       <path d={d[to] ?? d["more"]!} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
+  );
+}
+
+/** One place in the rail: its label, and a count beside it where it has one. */
+function PlaceLink({ place, badge }: { place: Place; badge: ReactNode }) {
+  return (
+    <Link
+      to={place.to}
+      className="place-link"
+      activeOptions={{ exact: place.to === "/" }}
+      activeProps={{ className: "place-link active", "aria-current": "page" }}
+    >
+      <span>{place.label}</span>
+      {badge}
+    </Link>
   );
 }
 
@@ -318,6 +354,7 @@ export function Shell({ session, children }: { session: Session; children: React
   return (
     <WorkspaceProjectUser value={session.signed_in ? session.user : undefined}>
       <WorkspaceShell session={session}>{children}</WorkspaceShell>
+      <TerminalSignHint />
     </WorkspaceProjectUser>
   );
 }
@@ -351,6 +388,25 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
     }
   }, [projectUser, serverProjects.data]);
   const needs = inbox.data?.items.length ?? 0;
+  // The next thing waiting on this person, from any screen: N, the rail's button and the palette open
+  // it. After a failed read the Inbox badge says so, and nothing is offered from the old list.
+  const [lastOpened, setLastOpened] = useState<string | undefined>(undefined);
+  const nextItem = inbox.isError ? undefined : nextWaiting(inbox.data?.items ?? [], lastOpened);
+  // Which projects those items sit in, for the rail's marks. The list of cards is read only when
+  // something waits; both reads are the ones the Board and Inbox already share.
+  const waitingCards = inbox.data?.items.flatMap((i) => (i.package_id ? [i.package_id] : [])) ?? [];
+  const cardList = useQuery({ queryKey: ["packages"], queryFn: () => api.packages(), enabled: waitingCards.length > 0 });
+  const needsYou = needsByProject(waitingCards, cardList.data);
+  // The same read the first-run redirect makes (lib/firstRun.ts): until setup is confirmed, Setup sits
+  // with the daily places.
+  const setupRead = useQuery({ queryKey: ["setup"], queryFn: api.setup });
+  const setupUnconfirmed = setupRead.data?.confirmed === false;
+  // Only for someone who may confirm it, as the first-run redirect decides: anyone else would see Setup
+  // stuck in their daily list with nothing they could do there.
+  const setupAdmin = useQuery({ queryKey: ["admin"], queryFn: api.admin, enabled: setupUnconfirmed });
+  const setupPending =
+    setupUnconfirmed && !setupAdmin.isLoading && mayRecordSetup(setupAdmin.data, setupAdmin.error);
+  const daily = dailyPlaces(setupPending);
   // A failed read is not an empty Inbox: the badge says it could not count, rather than showing nothing.
   const inboxFailed = inbox.isError && !inbox.data;
   // SCRAM is app-wide (control room redesign, section 6.6): one read feeds the banner, the SCRAM lamp,
@@ -367,9 +423,9 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   const [newWorkPrefill, setNewWorkPrefill] = useState<NewWorkPrefill | undefined>(undefined);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(loadCollapsedGroups);
-  function toggleGroup(group: PlaceGroup) {
+  function toggleMore() {
     setCollapsedGroups((prev) => {
-      const next = { ...prev, [group]: !prev[group] };
+      const next = { ...prev, More: !prev["More"] };
       writeString(COLLAPSED_GROUPS_KEY, JSON.stringify(next));
       return next;
     });
@@ -561,6 +617,17 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   const panelRequests = useRef(0);
   const openPanelCard = useCallback((o: CardOpen) => setPanelCard({ ...o, request: ++panelRequests.current }), []);
   useEffect(() => setPanelCard(undefined), [path]);
+  const openNext = () => {
+    if (!nextItem) return;
+    setLastOpened(attentionKey(nextItem));
+    const { to, id, hash } = nextItem.href;
+    if (to === "/packages/$id" && id !== undefined) {
+      const runLog = runFromHash(hash);
+      openPanelCard(runLog ? { id, runLog } : { id });
+    } else void navigate({ to, ...(hash ? { hash } : {}) });
+  };
+  const openNextRef = useRef(openNext);
+  openNextRef.current = openNext;
   const closePanelCard = useCallback(() => setPanelCard(undefined), []);
   // A web page opened from a link (BrowserPanel.tsx) sits over whatever the panel showed; closing it
   // shows that again. It stays open across pages: it is reading, not a selection on one page.
@@ -597,8 +664,11 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
     ro?.observe(bar);
     return () => ro?.disconnect();
   }, [phone]);
-  const activePlace = PLACES.find((p) => (p.to === "/" ? path === "/" : path.startsWith(p.to)));
+  // A card's terminal on a page of its own belongs to Terminals, not to Packages.
+  const placePath = /^\/packages\/[^/]+\/terminal\/?$/.test(path) ? "/terminals" : path;
+  const activePlace = PLACES.find((p) => (p.to === "/" ? placePath === "/" : placePath.startsWith(p.to)));
   const onControlRoom = path === "/control-room" || path.startsWith("/control-room/");
+  const moreCollapsed = Boolean(collapsedGroups["More"]);
   const lastWorkPath = useRef<string>("/");
   if (!onControlRoom) lastWorkPath.current = path || "/";
   const toggleControlRoom = useCallback(() => {
@@ -651,6 +721,15 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
         toggleRailRef.current();
         return;
       }
+      // On the Board, N moves between marked cards (BoardView's own listener, whichever of the two runs first).
+      const onBoard = document.querySelector(".bd-board, .bd-list") !== null && !(e.target as HTMLElement | null)?.closest?.(".side-panel") && !hasOpenOverlay;
+      // Where the side panel slides over the page it is modal, yet N still moves on from the card it shows.
+      const behindModal = [...document.querySelectorAll(OPEN_MODAL)].some((m) => !m.classList.contains("side-panel"));
+      if (!inField && !behindModal && !onBoard && e.key.toLowerCase() === "n" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        openNextRef.current();
+        return;
+      }
       if (!inField && !hasBoardQuickAdd && !hasOpenOverlay && !newLocked.current && e.key.toLowerCase() === "c" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         e.preventDefault();
         setNewWorkOpen(true);
@@ -672,6 +751,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
         void qc.invalidateQueries({ queryKey: ["session"] });
         return;
       }
+      clearDrafts();
       await adoptSession(qc, s);
     } catch {
       void qc.invalidateQueries({ queryKey: ["session"] });
@@ -702,50 +782,56 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           {!onBoard && <kbd>C</kbd>}
         </button>
 
-        <RailProjects projects={modeProjects} active={activeProject} allLabel={modeCopy.label} onNew={() => setNewProjectOpen(true)} />
+        {nextItem && (
+          <button
+            type="button"
+            className="next-waiting"
+            title={`Open the next thing waiting on you: ${nextItem.title}`}
+            aria-keyshortcuts={keysOn && !onBoard ? "N" : undefined}
+            onClick={openNext}
+          >
+            <span className="next-waiting-title">Next: {nextItem.title}</span>
+            {keysOn && !onBoard && <kbd>N</kbd>}
+          </button>
+        )}
+
+        <RailProjects projects={modeProjects} active={activeProject} allLabel={modeCopy.label} needsYou={needsYou} onNew={() => setNewProjectOpen(true)} />
 
         <nav aria-label="Places" className="places nav-scroll">
-          {PLACE_GROUPS.map((group) => {
-            const collapsible = COLLAPSIBLE_GROUPS.has(group);
-            const isCollapsed = collapsible && Boolean(collapsedGroups[group]);
-            return (
-              <div key={group} className="places-group">
-                {collapsible ? (
-                  <button
-                    type="button"
-                    className="places-group-toggle"
-                    aria-expanded={!isCollapsed}
-                    onClick={() => toggleGroup(group)}
-                  >
-                    <span>{group}</span>
-                    <span aria-hidden="true" className="places-group-chev">
-                      {isCollapsed ? "▸" : "▾"}
-                    </span>
-                  </button>
-                ) : (
-                  <div className="places-group-label">{group}</div>
-                )}
-                {/* A collapsed group still lists the place you are on, so the navigation always shows where you are. */}
-                {(!isCollapsed || PLACES.some((p) => p.group === group && p === activePlace)) && (
-                  <ul>
-                    {PLACES.filter((p) => p.group === group && (!isCollapsed || p === activePlace)).map((p) => (
+          <div className="places-group">
+            <ul>
+              {daily.map((p) => (
+                <li key={p.to}>
+                  <PlaceLink place={p} badge={COUNTS_NEEDS.has(p.to) ? <InboxBadge needs={needs} failed={inboxFailed} /> : null} />
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="places-group">
+            <button type="button" className="places-group-toggle" aria-expanded={!moreCollapsed} onClick={toggleMore}>
+              <span>More</span>
+              <span aria-hidden="true" className="places-group-chev">
+                {moreCollapsed ? "▸" : "▾"}
+              </span>
+            </button>
+            {/* Folded, More still lists the place you are on, so the navigation always shows where you are. */}
+            {moreGroups(daily, ["/control-room"]).map(({ group, items }) => {
+              const shown = moreCollapsed ? items.filter((p) => p === activePlace) : items;
+              if (shown.length === 0) return null;
+              return (
+                <div key={group} className="places-subgroup">
+                  {!moreCollapsed && <div className="places-group-label">{group}</div>}
+                  <ul aria-label={moreCollapsed ? undefined : group}>
+                    {shown.map((p) => (
                       <li key={p.to}>
-                        <Link
-                          to={p.to}
-                          className="place-link"
-                          activeOptions={{ exact: p.to === "/" }}
-                          activeProps={{ className: "place-link active", "aria-current": "page" }}
-                        >
-                          <span>{p.label}</span>
-                          {p.to === "/inbox" && <InboxBadge needs={needs} failed={inboxFailed} />}
-                        </Link>
+                        <PlaceLink place={p} badge={COUNTS_NEEDS.has(p.to) ? <InboxBadge needs={needs} failed={inboxFailed} /> : null} />
                       </li>
                     ))}
                   </ul>
-                )}
-              </div>
-            );
-          })}
+                </div>
+              );
+            })}
+          </div>
         </nav>
 
         <div className="rail-foot">
@@ -823,7 +909,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
                 <span className="sr-only">{railCollapsed ? "Show navigation" : "Hide navigation"}</span>
               </button>
             )}
-            <span className="console-live-dot" aria-hidden="true" />
+            <span className={`console-live-dot${live.status === "unknown" ? " is-unknown" : ""}`} aria-hidden="true" />
             <span className="crumb">{activePlace?.label ?? "Control Rod"}</span>
             <details className="workspace-options" ref={workspaceOptions}>
               <summary className="stream-pill" aria-label={`${modeCopy.label} workspace options`}>
@@ -916,6 +1002,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           <PhoneBar
             needs={needs}
             inboxFailed={inboxFailed}
+            setupPending={setupPending}
             moreOpen={moreOpen}
             setMoreOpen={setMoreOpen}
             mode={mode}
@@ -980,7 +1067,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
         </Panel>
       </Group>
 
-      <CommandPalette open={palette} onClose={() => setPalette(false)} />
+      <CommandPalette open={palette} next={nextItem} onClose={() => setPalette(false)} />
       <NewWorkModal open={newWorkOpen} mode={mode} prefill={newWorkPrefill} onClose={() => { setNewWorkOpen(false); setNewWorkPrefill(undefined); }} />
       {newProjectOpen && <ProjectModal open={newProjectOpen} defaultMode={mode} onClose={() => setNewProjectOpen(false)} />}
       <ShortcutHelp open={helpOpen} mac={isMac()} onClose={() => setHelpOpen(false)} />

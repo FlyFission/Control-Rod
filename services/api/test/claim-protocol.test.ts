@@ -33,7 +33,18 @@ const PINNED: Record<number, string> = {
   // Repinned after main added reasoning_effort and the practice fields to the Job. Version 1 stays:
   // reasoning_effort goes only to a daemon that sends supports_reasoning_effort, and practice work
   // only to a daemon that offers a practice runtime, so a version 1 daemon never sees either.
-  1: "b92fcebcd8a5121bfc2d7f8a15fa7c877336f98bfcf0169ae852f4423bb46a25",
+  // Repinned again when Run gained the optional tests record (change record machine-gate). Version 1
+  // stays: the server writes tests onto a run at its completion, and a Job carries only a queued run,
+  // so no daemon is handed a Job with it.
+  // Repinned when FailureKind gained env-baseline and TestRun the optional baseline record (change
+  // record baseline-first-gate). Version 1 stays for the same reason: both are written onto a run at
+  // its end, and a Job carries only a queued run, so no daemon is handed a Job with either.
+  // Repinned when FailureKind and waiting_cause gained service-outage and Run the optional
+  // retry_after (change record outage-retry). Version 1 stays: the kind is written at a run's end,
+  // and the claim removes the hold and its time before the Job is built.
+  // Repinned when FailureKind gained usage-limit (change record agent-usage-limits). Version 1 stays:
+  // the kind is written at a run's end, never on a queued run.
+  1: "051a4430b05615a6d8def7ead7f5b6cf7ea8b44d781c063da594763b4c94cb05",
 };
 
 describe("claim protocol", () => {

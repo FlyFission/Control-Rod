@@ -5,9 +5,7 @@ import { http, HttpResponse } from "msw/http";
 import { server } from "../test/server.js";
 import { renderPage } from "../test/render.js";
 import { DIGEST, view } from "../test/fixtures.js";
-import { CaptureBox, CAPTURE_LIMIT, captureBoxHeader } from "./CaptureBox.js";
-import { CAPTURE_LIMITS } from "../lib/attachments.js";
-import { captureMatchesScope } from "../lib/projects.js";
+import { CAPTURE_LIMIT, CAPTURE_LIMITS } from "../lib/attachments.js";
 import { DecisionBar } from "./DecisionBar.js";
 import { Inbox } from "../pages/Inbox.js";
 import { RecentCaptures } from "./Captures.js";
@@ -25,98 +23,11 @@ function offer(allowed: string[], refusal = { reason: "The package is not in a s
 }
 
 describe("capture", () => {
-  it("tags a capture with the open project, so it shows on that project's Board (WEB-5)", () => {
-    const project = { id: "prj_a", name: "Pump house", mode: "capital-projects" } as WorkspaceProject;
-    const other = { id: "prj_b", name: "Other", mode: "capital-projects" } as WorkspaceProject;
-    const text = captureBoxHeader(project) + "Check the sump pump sizing";
-    expect(text.startsWith("[mode:capital-projects] [project-id:prj_a]\n\n")).toBe(true);
-    const cap = { schema_version: "0.1.0", id: "C-9", text, source: "web", created_at: "2026-11-28T10:00:00Z" } as const;
-    expect(captureMatchesScope(cap, "capital-projects", project)).toBe(true);
-    expect(captureMatchesScope(cap, "capital-projects", other)).toBe(false);
-    // With no project open, nothing is added and the capture reads as before.
-    expect(captureBoxHeader(null)).toBe("");
-  });
-
-  it("sends the text as a web capture", async () => {
-    let body: unknown;
-    server.use(
-      http.post("*/captures", async ({ request }) => {
-        body = await request.json();
-        return HttpResponse.json(
-          { schema_version: "0.1.0", id: "C-1", text: "x", source: "web", created_at: "2026-10-22T10:00:00Z", disposition: "pending" },
-          { status: 201 },
-        );
-      }),
-    );
-    await renderPage(<CaptureBox />);
-    const user = userEvent.setup();
-    await user.type(screen.getByRole("textbox", { name: "What needs doing?" }), "Review the relief valve sizing calculation");
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(body).toEqual({ text: "Review the relief valve sizing calculation", source: "web", lane: "internal" }));
-    await waitFor(() => expect((screen.getByRole("textbox", { name: "What needs doing?" }) as HTMLTextAreaElement).value).toBe(""));
-  });
-
-  it("sends an attached file as an attachment fence and shows its name, never the base64", async () => {
-    let body: { text?: string } = {};
-    server.use(
-      http.post("*/captures", async ({ request }) => {
-        body = (await request.json()) as { text: string };
-        return HttpResponse.json(
-          { schema_version: "0.1.0", id: "C-2", text: "x", source: "web", created_at: "2026-10-22T10:00:00Z" },
-          { status: 201 },
-        );
-      }),
-    );
-    const { container } = await renderPage(<CaptureBox />);
-    const user = userEvent.setup();
-    await user.type(screen.getByRole("textbox", { name: "What needs doing?" }), "Draft a scope of work from these field notes");
-    const file = new File(["P-101"], "field-notes.txt", { type: "text/plain" });
-    const input = container.querySelector("#capture-file") as HTMLInputElement;
-    await user.upload(input, file);
-    expect(await screen.findByText("field-notes.txt")).toBeTruthy();
-    expect(container.textContent).not.toContain("UC0xMDE=");
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() =>
-      expect(body.text).toBe('Draft a scope of work from these field notes\n\n```attachment name="field-notes.txt" encoding="base64"\nUC0xMDE=\n```'),
-    );
-  });
-
   it("reads its limits from the generated capture contract the API also enforces", async () => {
     const limits = (await import("../../../../spec/generated/json-schema/CaptureLimits.json")).default.properties;
     expect(CAPTURE_LIMIT).toBe(limits.visible_text.const);
     expect(CAPTURE_LIMITS.attachments).toBe(limits.attachments.const);
     expect(CAPTURE_LIMITS.attachmentBytes).toBe(limits.attachment_bytes.const);
-  });
-
-  it("keeps a capture within the attachment count and says which file was left out", async () => {
-    const { container } = await renderPage(<CaptureBox />);
-    const user = userEvent.setup();
-    const input = container.querySelector("#capture-file") as HTMLInputElement;
-    const files = Array.from({ length: CAPTURE_LIMITS.attachments + 1 }, (_, i) => new File(["x"], `note-${i}.txt`, { type: "text/plain" }));
-    await user.upload(input, files);
-    expect(await screen.findByText(`note-${CAPTURE_LIMITS.attachments - 1}.txt`)).toBeTruthy();
-    expect(screen.queryByText(`note-${CAPTURE_LIMITS.attachments}.txt`)).toBeNull();
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      `One capture can carry up to ${CAPTURE_LIMITS.attachments} files. note-${CAPTURE_LIMITS.attachments}.txt was not added.`,
-    );
-  });
-
-  it("refuses a capture over the contract limit before sending", async () => {
-    let called = false;
-    server.use(
-      http.post("*/captures", () => {
-        called = true;
-        return HttpResponse.json({}, { status: 201 });
-      }),
-    );
-    await renderPage(<CaptureBox />);
-    const user = userEvent.setup();
-    const box = screen.getByRole("textbox", { name: "What needs doing?" });
-    await user.click(box);
-    await user.paste("y".repeat(CAPTURE_LIMIT + 1));
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("Too long"));
-    expect(called).toBe(false);
   });
 });
 
@@ -785,23 +696,6 @@ describe("stranded intake", () => {
     expect(await screen.findByText(/Intake failed: model unavailable/)).toBeTruthy();
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry intake" }));
     await waitFor(() => expect(requeued).toBe("R-9"));
-  });
-});
-
-describe("data lanes", () => {
-  it("sends the chosen lane and says a sensitive lane stays on this computer", async () => {
-    let body: unknown;
-    server.use(http.post("*/captures", async ({ request }) => {
-      body = await request.json();
-      return HttpResponse.json({ schema_version: "0.1.0", id: "C-9", text: "x", source: "web", created_at: "2026-10-22T10:00:00Z", disposition: "pending" }, { status: 201 });
-    }));
-    await renderPage(<CaptureBox />);
-    const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText("Data lane"), "proprietary");
-    expect(screen.getByText(/Stays on this computer until a provider is approved/)).toBeTruthy();
-    await user.type(screen.getByRole("textbox"), "Client drawings");
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(body).toMatchObject({ text: "Client drawings", lane: "proprietary" }));
   });
 });
 

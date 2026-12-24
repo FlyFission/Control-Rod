@@ -46,6 +46,17 @@ export const AGENTS: readonly AgentInfo[] = [
  */
 export type AgentState = "ready" | "not-checked" | "not-found" | "signed-out" | "held" | "not-here" | "not-yet";
 
+/** One or two words for an agent's state: the same on Setup, the roster and Workflow. */
+export const AGENT_STATE_WORD: Record<AgentState, string> = {
+  ready: "Ready",
+  "not-checked": "Not checked",
+  "not-found": "Not installed",
+  "signed-out": "Signed out",
+  held: "Held",
+  "not-here": "macOS only",
+  "not-yet": "Not available yet",
+};
+
 export interface AgentRow {
   info: AgentInfo;
   /** At the table. An agent that is not installed, or not available here, is never seated. */
@@ -168,7 +179,7 @@ export const CHECK_IN_CHOICES: readonly { id: CheckIn; label: string; detail: st
   {
     id: "start-and-merge",
     label: "At the start and before merge",
-    detail: "Cards stop for you where What needs your passkey says. With the default settings, a card starts on its own and you sign acceptance before anything merges or ships.",
+    detail: "Cards stop for you where What needs your passkey says. With the default settings, routine cards start and finish on their own, and a pull request waits for you to merge it.",
     today: true,
   },
   { id: "every-step", label: "At every step", detail: "You see the plan, the work, the check and the merge.", today: false },

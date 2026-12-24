@@ -74,6 +74,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/cli/sign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description `controlrod sign`: a security key's SSHSIG over one waiting prompt, checked and held for the page
+         *     that asked. Nothing is recorded here. Command-line token only.
+         */
+        post: operations["Auth_cliSign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/cli/sign-in-link": {
         parameters: {
             query?: never;
@@ -85,6 +105,61 @@ export interface paths {
         put?: never;
         /** @description A one-time link from the terminal (`controlrod open`). Before anyone is set up it opens the setup page with the setup code in the address fragment. Command-line token only. */
         post: operations["Auth_cliSignInLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/cli/sign-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description `controlrod sign`: the steps waiting for the owner's signature. Command-line token only. */
+        get: operations["Auth_cliSignRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/cli/ssh-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description `controlrod key list`: the owner's security keys. Command-line token only. */
+        get: operations["Auth_cliSshKeys"];
+        put?: never;
+        /**
+         * @description `controlrod key add`, step two: a FIDO2 security key's public key line and its SSHSIG over the
+         *     challenge, made with touch and PIN. Command-line token only.
+         */
+        post: operations["Auth_cliSshKeyAdd"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/cli/ssh-keys/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description `controlrod key add`, step one: a challenge the new security key signs. Command-line token only. */
+        post: operations["Auth_cliSshKeyOptions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -235,6 +310,26 @@ export interface paths {
         put?: never;
         /** @description The browser exchanges a terminal sign-in code for a session; the code works once. */
         post: operations["Auth_signInLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/terminal-signatures/{challenge}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description The page waiting on a prompt picks up the terminal's signature, once, and sends it as the step's
+         *     assertion. No content while there is none.
+         */
+        get: operations["Auth_terminalSignature"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -397,6 +492,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/governance/matrix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The live matrix: each control with what this organization's records show of it. */
+        get: operations["Governance_matrix"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/governance/ontology": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The loaded ontology with its SHA-256 and computed summary. 404 when the ontology file is missing or invalid. */
+        get: operations["Governance_ontology"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/governance/oversight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Override rate, blind-check catch rate and review dwell from this organization's decisions. */
+        get: operations["Governance_oversight"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -524,6 +670,23 @@ export interface paths {
         };
         /** @description What the viewing person can do with this package now, each allowed or refused with the reason. */
         get: operations["Packages_actions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/packages/{id}/aibom": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description A package's AI bill of materials: models, runs, policies, outputs and the instruction firewall check. */
+        get: operations["PackageAiboms_aibom"];
         put?: never;
         post?: never;
         delete?: never;
@@ -860,6 +1023,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/{id}/redo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Starts a card that makes a conflicting pull request's change again on the newest base. One per
+         *     head; once accepted it opens a pull request of its own, and the old one is left as it is.
+         */
+        post: operations["Packages_redo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/{id}/remove-folder": {
         parameters: {
             query?: never;
@@ -1112,6 +1295,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/{id}/undo-landing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Takes accepted work that landed on the person's own branch back out, with a new commit on top
+         *     (never by rewriting history). Refused when the branch is not checked out, no longer holds the
+         *     work, or changed in the same places since.
+         */
+        post: operations["Packages_undoLanding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/{id}/verification-evidence/{runId}/{name}": {
         parameters: {
             query?: never;
@@ -1290,6 +1494,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/repos/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Gets a GitHub repository onto this computer: clones it into the first Repo folder that can be read
+         *     (the default folder is made if missing) and returns it as a local repository. A folder of that
+         *     name that already is the repository is returned as it is; any other folder of that name is refused.
+         */
+        post: operations["cloneRepo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repos/github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The person's GitHub repositories that no Repo folder holds a folder of the same name for. */
+        get: operations["githubRepos"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/repos/local": {
         parameters: {
             query?: never;
@@ -1297,7 +1539,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Git repositories one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
+        /** @description Git repositories and plain folders one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
         get: operations["localRepos"];
         put?: never;
         post?: never;
@@ -1353,6 +1595,43 @@ export interface paths {
         get: operations["roster"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runner/agent-updates/take": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Take the agent update the person asked for. The daemon asks only when it holds no run, after a
+         *     claim answer carried `X-Controlrod-Agent-Update: pending`. 204 when none waits.
+         */
+        post: operations["Runner_takeAgentUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runner/agent-updates/{id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description What the update did, agent by agent. Each agent was probed again before this is sent. */
+        post: operations["Runner_agentUpdateResult"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1504,6 +1783,43 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runtimes/agent-updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Ask the daemon to update agents now (an administrator only). Names agents only: the daemon picks
+         *     each command itself. A request already waiting or running is answered with 409 update-in-progress.
+         */
+        post: operations["requestAgentUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runtimes/agent-updates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Withdraw an agent update that is still waiting. One that is running finishes. */
+        delete: operations["cancelAgentUpdate"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1783,6 +2099,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspace/projects/{id}/put-on-github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Makes a GitHub repository for the project's folder or local repository and sends its work there,
+         *     keeping the project and its cards. Every commit sent is checked for passwords and keys first.
+         */
+        post: operations["WorkspaceProjects_putOnGithub"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspace/projects/{id}/restore": {
         parameters: {
             query?: never;
@@ -1794,6 +2130,22 @@ export interface paths {
         put?: never;
         /** @description Brings an archived project back, with its settings and cards. A press, like archive. */
         post: operations["WorkspaceProjects_restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspace/projects/{id}/where-work-lands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["WorkspaceProjects_whereWorkLands"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1857,7 +2209,7 @@ export interface components {
              * @description The kind of hold, so it reaches whoever may resolve it (the Inbox routes on it).
              * @enum {string}
              */
-            waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit";
+            waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit" | "service-outage";
             /** @enum {string} */
             status: "queued" | "running";
             /** @description The beginning of the recorded package title, bounded for the switcher. */
@@ -2013,6 +2365,23 @@ export interface components {
             check_in: components["schemas"]["CheckIn"];
             /** @description How agents write to the person. Focus unless the person chose Standard. */
             writing: components["schemas"]["Writing"];
+        };
+        /**
+         * @description An agent update the person asked for in the app. It waits until the daemon is between runs (new
+         *     runs are not handed out meanwhile), then the daemon updates each agent and reports the results.
+         */
+        AgentUpdateRequest: {
+            id: string;
+            agents: components["schemas"]["Runner.AgentId"][];
+            /** @enum {string} */
+            state: "waiting" | "running" | "done";
+            /** Format: date-time */
+            requested_at: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+            results?: components["schemas"]["Runner.AgentUpdateResult"][];
         };
         ApiError: {
             /** @description A stable reason code (services/api/src/refusals.ts lists every one). */
@@ -2181,6 +2550,12 @@ export interface components {
          * @enum {string}
          */
         CheckIn: "start" | "start-and-merge" | "every-step";
+        CloneRepoRequest: {
+            /** @description owner/name on github.com. */
+            github: string;
+        };
+        /** @enum {string} */
+        ControlFreshness: "evidenced" | "partial-observed" | "not-yet-observed" | "degraded" | "not-applicable";
         "ControlRod.Preparation.BasisRef": {
             /** @enum {string} */
             kind: "capture" | "attachment" | "repository" | "document" | "package" | "policy";
@@ -2557,6 +2932,15 @@ export interface components {
          * @enum {string}
          */
         "ControlRod.Records.AttestationFormat": "none" | "packed" | "tpm" | "fido-u2f" | "android-key" | "android-safetynet" | "apple";
+        /** @description An author seat that moved to the next ready agent because the chosen author could not run (ADR 0024 decision 6). */
+        "ControlRod.Records.AuthorSwitch": {
+            /** @description The author that was chosen (the request's, the workflow's, the column's or the project's pick). */
+            from: string;
+            /** @description The agent that wrote the card instead. */
+            to: string;
+            /** @description Why the chosen author could not run, in plain words ("needs an update"). */
+            why: string;
+        };
         /** @description A spending or usage limit. (L) */
         "ControlRod.Records.Budget": {
             id: components["schemas"]["ControlRod.Records.TenancyId"];
@@ -2712,13 +3096,18 @@ export interface components {
             from: string;
             /** @description The agent that took the check: never the author's runtime. */
             to: string;
-            /** @enum {string} */
-            reason: "usage-limit";
+            /**
+             * @description usage-limit: the chosen checker's limit was used up. unavailable: it could not run (see why).
+             * @enum {string}
+             */
+            reason: "usage-limit" | "unavailable";
             /**
              * Format: date-time
-             * @description When the chosen checker's limit resets.
+             * @description When the chosen checker's limit resets, for usage-limit.
              */
-            until: string;
+            until?: string;
+            /** @description Why the chosen checker could not run, in plain words ("needs an update"), for unavailable. */
+            why?: string;
         };
         /** @description A host-validated checkout selection. Only author runs may use it as their working directory. */
         "ControlRod.Records.CheckoutBinding": {
@@ -2929,10 +3318,16 @@ export interface components {
          *     shutdown: the daemon stopped it while restarting; timeout: it ran past its time limit; lost: the
          *     control plane no longer held it; out-of-contact: the daemon lost contact for a whole lease and
          *     stopped it; stopped: the owner stopped it; breaker: the runaway breaker tripped; unfinished-turn:
-         *     the runtime reported a failed result and did not exit; exited: the agent exited with an error status.
+         *     the runtime reported a failed result and did not exit; exited: the agent exited with an error status;
+         *     env-baseline: the project's tests did not pass on the unchanged base commit in this machine's sandbox
+         *     (or could not run there), so the author never started (change record baseline-first-gate);
+         *     service-outage: the agent reported that its vendor's service was down or overloaded (change record
+         *     outage-retry);
+         *     usage-limit: the agent reported that its usage limit is used up and when it resets (change record
+         *     agent-usage-limits).
          * @enum {string}
          */
-        "ControlRod.Records.FailureKind": "shutdown" | "timeout" | "lost" | "out-of-contact" | "stopped" | "breaker" | "unfinished-turn" | "exited";
+        "ControlRod.Records.FailureKind": "shutdown" | "timeout" | "lost" | "out-of-contact" | "stopped" | "breaker" | "unfinished-turn" | "exited" | "env-baseline" | "service-outage" | "usage-limit";
         "ControlRod.Records.Finding": {
             id: string;
             /** @enum {string} */
@@ -3029,11 +3424,17 @@ export interface components {
             ok?: boolean;
             path?: string;
             text?: string;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description All the input the model read, cached input included.
+             */
             input_tokens?: number;
             /** Format: int32 */
             output_tokens?: number;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description The part of input_tokens read from the vendor's cache.
+             */
             cached_tokens?: number;
             /**
              * @description Usage: true when the counts are the whole run's so far (a runtime's final result), not one
@@ -3216,7 +3617,8 @@ export interface components {
             covers_batch?: number;
             reviewed_by: components["schemas"]["ControlRod.Records.TenancyId"];
             reason: string;
-            assertion: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
+            /** @description The reviewer's passkey. Absent only while passkeys are deferred, where the owner's press stands in. */
+            assertion?: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
         };
         /** @description One signed override allowing a single re-check of a deliverable that already failed. */
         "ControlRod.Records.RecheckOverride": {
@@ -3284,6 +3686,8 @@ export interface components {
             /** @description Why the run failed, when the daemon could place it. Absent for older runs and errors it could not place. */
             failure_kind?: components["schemas"]["ControlRod.Records.FailureKind"];
             trace?: components["schemas"]["ControlRod.Records.ExecutionTrace"];
+            /** @description The project's tests as the daemon ran them after this author run. Author runs in a checkout only. */
+            tests?: components["schemas"]["ControlRod.Records.TestRun"];
             /**
              * Format: date-time
              * @description While running: when the claim lapses unless the daemon renews it with a log post.
@@ -3327,7 +3731,12 @@ export interface components {
              * @description The kind of hold, so it reaches whoever may resolve it (the Inbox routes on it).
              * @enum {string}
              */
-            waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit";
+            waiting_cause?: "scram" | "lane" | "runtime-pin" | "independent-runtime" | "preparation" | "budget" | "sandbox" | "usage-limit" | "service-outage";
+            /**
+             * Format: date-time
+             * @description For a run queued again after a service outage: it is not handed out before this time.
+             */
+            retry_after?: string;
             /**
              * @description What the hold waits on, where one decision resolves it for every run that names it: a lane's
              *     admission, a runtime pin for a role and the runtimes it was offered, or a budget's hard cap. Absent when the hold is
@@ -3555,7 +3964,8 @@ export interface components {
             drill?: boolean;
         };
         /**
-         * @description A staged restart after SCRAM (specification 22a): directly signed, with a reason, for one package,
+         * @description A staged restart after SCRAM (specification 22a): signed (or pressed while passkeys are deferred),
+         *     with a reason, for one package,
          *     one discipline, or everything the SCRAM stopped. Refused while anything in its scope has an
          *     unknown outcome or unreviewed quarantine. (A)
          */
@@ -3570,7 +3980,11 @@ export interface components {
             discipline?: string;
             released_by: components["schemas"]["ControlRod.Records.TenancyId"];
             reason: string;
-            assertion: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
+            /**
+             * @description The restarter's passkey. Absent only while passkeys are deferred (CONTROLROD_PASSKEYS not on),
+             *     where the signed-in owner's press stands in, as it does for every administrative command.
+             */
+            assertion?: components["schemas"]["ControlRod.Records.PasskeyAssertion"];
         };
         /** @enum {string} */
         "ControlRod.Records.ScramRestartScope": "all" | "package" | "discipline";
@@ -3659,6 +4073,48 @@ export interface components {
         };
         /** @description A stable identifier: a lowercase type prefix, an underscore, then up to 64 letters, digits or hyphens. */
         "ControlRod.Records.TenancyId": string;
+        /** @description The project's tests on the unchanged base commit, as the daemon ran them (or read them from its cache). */
+        "ControlRod.Records.TestBaseline": {
+            /** @enum {string} */
+            outcome: "passed" | "failed" | "not-run";
+            /** @description The base commit the tests ran on. */
+            commit: string;
+            /** @description True when the result came from an earlier run on the same base and environment. */
+            cached: boolean;
+        };
+        /**
+         * @description The project's tests, run by the daemon after an author run in a checkout (change record
+         *     machine-gate). The command is chosen from the checkout's files, never by a model, and runs as an
+         *     argv (no shell) in the author's command sandbox with no network. passed: it exited 0. failed: it
+         *     exited with another status. not-run: it could not be run, and reason says why.
+         */
+        "ControlRod.Records.TestRun": {
+            /** @enum {string} */
+            outcome: "passed" | "failed" | "not-run";
+            /** @description Why the tests did not run, in plain words. Present for not-run only. */
+            reason?: string;
+            /** @description The command as run, one argument per item, with the program by name. Absent when none was found. */
+            command?: string[];
+            /** @description The file that chose the command, such as package.json or go.mod. */
+            chosen_by?: string;
+            /**
+             * Format: int32
+             * @description The command's exit status, when it exited.
+             */
+            exit_code?: number;
+            /** Format: int32 */
+            duration_ms?: number;
+            /** @description SHA-256 of the command's whole combined output (stdout and stderr, as written). */
+            output_digest?: components["schemas"]["ControlRod.Records.Digest"];
+            /** @description The last part of the output, for the card: at most 4 KB of it. */
+            output_tail?: string;
+            /**
+             * @description The same command on the unchanged base commit, in the same sandbox, before the author started
+             *     (change record baseline-first-gate). Absent when no base result was available. A failed run
+             *     whose baseline also failed is a failure that was there before this change.
+             */
+            baseline?: components["schemas"]["ControlRod.Records.TestBaseline"];
+        };
         "ControlRod.Records.ToolRef": {
             name: string;
             version?: string;
@@ -3865,10 +4321,140 @@ export interface components {
             /** @description Already brought in as a card. */
             on_board: boolean;
         };
+        /** @description A GitHub repository the person's GitHub CLI can see, not yet in a Repo folder. */
+        GithubRepoChoice: {
+            /** @description owner/name on github.com. */
+            name_with_owner: string;
+            is_private: boolean;
+            updated_at: string;
+        };
+        GithubRepoList: {
+            repos: components["schemas"]["GithubRepoChoice"][];
+            /** @description Why the list is empty when GitHub could not be asked (gh missing, signed out, offline), in plain words. */
+            error?: string;
+            /** @description The Repo folder a picked repository is cloned into, as the owner typed it. */
+            folder?: string;
+        };
+        GovernanceControl: {
+            id: string;
+            family: components["schemas"]["GovernanceFamilyId"];
+            title: string;
+            objective: string;
+            runtime_mode: components["schemas"]["GovernanceRuntimeMode"];
+            evidence_artifact: string;
+            status: components["schemas"]["GovernanceStatus"];
+            status_note: string;
+            lineage: string[];
+            /** @description Framework key (for example `sp800_53`) to bare identifiers, for orientation only. */
+            orientation: {
+                [key: string]: string[];
+            };
+        };
+        GovernanceFamily: {
+            id: components["schemas"]["GovernanceFamilyId"];
+            name: string;
+            summary: string;
+        };
+        /** @enum {string} */
+        GovernanceFamilyId: "CR-INV" | "CR-CON" | "CR-FLW" | "CR-LOG" | "CR-MEM" | "CR-SEP" | "CR-OVR" | "CR-SUP" | "CR-INC";
+        GovernanceFamilySummary: {
+            id: components["schemas"]["GovernanceFamilyId"];
+            name: string;
+            /** Format: int32 */
+            total: number;
+            /** @description Count per GovernanceStatus. */
+            byStatus: {
+                [key: string]: number;
+            };
+        };
+        GovernanceOntology: {
+            $schema: string;
+            id: string;
+            name: string;
+            version: string;
+            license: string;
+            as_of: string;
+            compliance_disclaimer: string;
+            status_taxonomy: {
+                [key: string]: components["schemas"]["GovernanceTaxonomyEntry"];
+            };
+            runtime_modes: {
+                [key: string]: components["schemas"]["GovernanceTaxonomyEntry"];
+            };
+            orientation_frameworks: {
+                [key: string]: components["schemas"]["GovernanceOrientationFramework"];
+            };
+            families: components["schemas"]["GovernanceFamily"][];
+            controls: components["schemas"]["GovernanceControl"][];
+        };
+        GovernanceOntologyView: {
+            ontology: components["schemas"]["GovernanceOntology"];
+            sha256: string;
+            summary: components["schemas"]["GovernanceSummary"];
+        };
+        GovernanceOrientationFramework: {
+            label: string;
+            tier: string;
+            edition: string;
+            note: string;
+        };
+        /** @enum {string} */
+        GovernanceRuntimeMode: "build-fast-sync" | "build-fast-async" | "audit-slow" | "stakes-based" | "on-demand";
+        GovernanceRuntimeSignal: {
+            /** Format: int32 */
+            count: number;
+            lastAt?: string | null;
+        };
+        /** @enum {string} */
+        GovernanceStatus: "evidenced-runtime" | "partial" | "gap" | "inherited-provider" | "yours-organizational";
+        GovernanceSummary: {
+            ontologyId: string;
+            ontologyVersion: string;
+            asOf: string;
+            /** Format: int32 */
+            totalControls: number;
+            /** @description Count per GovernanceStatus. */
+            byStatus: {
+                [key: string]: number;
+            };
+            byFamily: {
+                [key: string]: components["schemas"]["GovernanceFamilySummary"];
+            };
+            /** @description Count per GovernanceRuntimeMode. */
+            byRuntimeMode: {
+                [key: string]: number;
+            };
+            complianceDisclaimer: string;
+        };
+        GovernanceTaxonomyEntry: {
+            label: string;
+            description: string;
+        };
         Health: {
             /** @enum {string} */
             status: "ok";
             version: string;
+        };
+        InstructionFirewallFinding: {
+            /** @enum {string} */
+            controlId: "CR-MEM-01";
+            path: string;
+            normalizedPath: string;
+            matchedRule: string;
+            /** @enum {string} */
+            category: "standing-instruction" | "agent-config-dir" | "mcp-config" | "hooks" | "ci-workflow";
+            /** @enum {string} */
+            action: "hold";
+            reason: string;
+        };
+        InstructionFirewallReport: {
+            /** @enum {string} */
+            controlId: "CR-MEM-01";
+            /** Format: int32 */
+            checkedCount: number;
+            held: boolean;
+            holdings: components["schemas"]["InstructionFirewallFinding"][];
+            allowedPaths: string[];
         };
         /** @description One issue to bring in, the card header to give it, and the worktree prepared for it. */
         IssueImport: {
@@ -3882,6 +4468,84 @@ export interface components {
                 branch: string;
                 workspace_root?: string;
             };
+        };
+        LiveGovernanceControl: {
+            id: string;
+            family: components["schemas"]["GovernanceFamilyId"];
+            title: string;
+            objective: string;
+            runtime_mode: components["schemas"]["GovernanceRuntimeMode"];
+            evidence_artifact: string;
+            status: components["schemas"]["GovernanceStatus"];
+            status_note: string;
+            lineage: string[];
+            /** @description Framework key (for example `sp800_53`) to bare identifiers, for orientation only. */
+            orientation: {
+                [key: string]: string[];
+            };
+            baselineStatus: components["schemas"]["GovernanceStatus"];
+            freshness: components["schemas"]["ControlFreshness"];
+            observedCount: number | null;
+            lastEvidencedAt: string | null;
+            degraded: boolean;
+            liveEvidenceNote: string;
+        };
+        LiveGovernanceMatrix: {
+            ontologyId: string;
+            ontologyVersion: string;
+            asOf: string;
+            complianceDisclaimer: string;
+            ontologySha256?: string;
+            summary: components["schemas"]["LiveGovernanceSummary"];
+            families: components["schemas"]["GovernanceFamily"][];
+            controls: components["schemas"]["LiveGovernanceControl"][];
+            signals: components["schemas"]["LiveGovernanceSignals"];
+        };
+        LiveGovernanceSignals: {
+            events?: components["schemas"]["GovernanceRuntimeSignal"];
+            chainSeals?: components["schemas"]["GovernanceRuntimeSignal"];
+            packages?: components["schemas"]["GovernanceRuntimeSignal"];
+            runs?: components["schemas"]["GovernanceRuntimeSignal"];
+            attestedRuns?: components["schemas"]["GovernanceRuntimeSignal"];
+            daemonSigningKeys?: components["schemas"]["GovernanceRuntimeSignal"];
+            sandboxPolicies?: components["schemas"]["GovernanceRuntimeSignal"];
+            sandboxedRuns?: components["schemas"]["GovernanceRuntimeSignal"];
+            egressFilterEnabled?: boolean;
+            egressFilteredRuns?: components["schemas"]["GovernanceRuntimeSignal"];
+            blindPreChecks?: components["schemas"]["GovernanceRuntimeSignal"];
+            verifications?: components["schemas"]["GovernanceRuntimeSignal"];
+            signedDecisions?: components["schemas"]["GovernanceRuntimeSignal"];
+            signerQualifications?: components["schemas"]["GovernanceRuntimeSignal"];
+            oversightDecisions?: components["schemas"]["GovernanceRuntimeSignal"];
+            rubberStampAlert?: boolean;
+            scramEvents?: components["schemas"]["GovernanceRuntimeSignal"];
+            instructionFirewallChecks?: components["schemas"]["GovernanceRuntimeSignal"];
+            dataLaneMarkings?: components["schemas"]["GovernanceRuntimeSignal"];
+            aibomRecords?: components["schemas"]["GovernanceRuntimeSignal"];
+            runtimeProbes?: components["schemas"]["GovernanceRuntimeSignal"];
+        };
+        LiveGovernanceSummary: {
+            ontologyId: string;
+            ontologyVersion: string;
+            asOf: string;
+            /** Format: int32 */
+            totalControls: number;
+            /** @description Count per GovernanceStatus. */
+            byStatus: {
+                [key: string]: number;
+            };
+            byFamily: {
+                [key: string]: components["schemas"]["GovernanceFamilySummary"];
+            };
+            /** @description Count per GovernanceRuntimeMode. */
+            byRuntimeMode: {
+                [key: string]: number;
+            };
+            complianceDisclaimer: string;
+            /** Format: int32 */
+            observedControlCount: number;
+            /** Format: int32 */
+            degradedControlCount: number;
         };
         /** @description One local inference node probe (oMLX / OpenAI-compatible localhost). */
         LocalInferenceNode: {
@@ -3930,6 +4594,11 @@ export interface components {
             author?: string;
             /** @description The runtime that checks it. */
             checker?: string;
+            /**
+             * @description git: a git repository (on GitHub or not); folder: a plain folder, whose history Control Rod keeps beside it.
+             * @enum {string}
+             */
+            kind?: "git" | "folder";
         };
         /** @description Whether Control Rod earns its place: measured per accepted package. */
         Metrics: {
@@ -3968,15 +4637,128 @@ export interface components {
             /** @description For a run a SCRAM holds: that SCRAM, so a view that must not show its reason knows these words carry it. */
             scram_id?: string;
         };
-        /** @description The draft pull request Control Rod opened, or tried to open, for accepted work on a repository checkout. */
+        OversightHealth: {
+            /** Format: int32 */
+            totalDecisions: number;
+            /** Format: int32 */
+            humanOverrideCount: number;
+            humanOverrideRate: number | null;
+            /** Format: int32 */
+            blindCheckTotal: number;
+            /** Format: int32 */
+            blindCheckCaughtCount: number;
+            blindCheckCatchRate: number | null;
+            meanDwellSeconds: number | null;
+            /** Format: int32 */
+            dwellSampleCount: number;
+            rubberStampAlert: boolean;
+            rubberStampReason: string | null;
+            breakdown: {
+                /** Format: int32 */
+                returned: number;
+                /** Format: int32 */
+                rejected: number;
+                /** Format: int32 */
+                acceptedWithFindings: number;
+                /** Format: int32 */
+                overridden: number;
+            };
+            asOf: string;
+        };
+        PackageAibom: {
+            /** @enum {string} */
+            schema: "controlrod.aibom.v1";
+            compliance_disclaimer: string;
+            package: {
+                id: string;
+                /** Format: int32 */
+                revision: number;
+                status: string;
+                title: string;
+                grade: string;
+                data_lane: string;
+                discipline: string;
+                workflow_pack: string;
+                context_profile: string;
+                brief_digest: string;
+                subject_digest: string;
+                created_at: string;
+                updated_at: string;
+            };
+            policy: {
+                policy_set_id: string;
+                policy_set_version: number | "not-recorded";
+                policy_digest: string;
+                sandbox_policy_id: string;
+                sandbox_policy_version: number | "not-recorded";
+                sandbox_policy_digest: string;
+                signing_policy_mode: string;
+                egress_filter: string;
+                data_lane: string;
+            };
+            models: components["schemas"]["PackageAibomModel"][];
+            runs: components["schemas"]["PackageAibomRun"][];
+            outputs: components["schemas"]["PackageAibomOutput"][];
+            standing_instruction_check: components["schemas"]["InstructionFirewallReport"];
+            digest: {
+                /** @enum {string} */
+                algorithm: "sha256";
+                value: string;
+            };
+        };
+        PackageAibomModel: {
+            provider: string;
+            model: string;
+            roles: string[];
+            runtime_binary_sha256: string;
+        };
+        PackageAibomOutput: {
+            path: string;
+            sha256: string;
+        };
+        PackageAibomRun: {
+            id: string;
+            role: string;
+            /** Format: int32 */
+            round: number;
+            status: string;
+            agent_baseline: string;
+            provider: string;
+            model: string;
+            runtime_binary_sha256: string;
+            permission_mode: string;
+            sandbox_profile: string;
+            egress_status: string;
+            privacy_mode: string;
+            /** @enum {string} */
+            attestation_status: "verified" | "failed" | "not-recorded";
+            attestation_key_id: string;
+            started_at: string;
+            finished_at: string;
+        };
+        /**
+         * @description Where accepted work on a repository checkout went: the draft pull request Control Rod opened or
+         *     tried to open, or, for a repository with no GitHub origin, the commit it landed on the branch the
+         *     person has checked out.
+         */
         PackagePullRequest: {
             /**
-             * @description opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it failed, see detail.
+             * @description opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it
+             *     failed, see detail; landed: the work is a commit on the person's own branch (a repository with no
+             *     GitHub origin); held: it could not land (the same lines changed, unsaved edits, a merge under way),
+             *     nothing changed, and branch names where the accepted work is kept.
              * @enum {string}
              */
-            state: "opening" | "opened" | "no-changes" | "not-opened";
+            state: "opening" | "opened" | "no-changes" | "not-opened" | "landed" | "held";
             url?: string;
+            /** @description The pull request's branch; for landed, the person's branch it landed on; for held, the branch keeping the work. */
             branch?: string;
+            /** @description landed: the commit now on the branch. */
+            commit?: string;
+            /** @description landed: true when the branch had moved on since the card started, so the work was merged onto it. */
+            merged?: boolean;
+            /** @description landed: true once the person pressed Undo and the work was taken back out with a new commit. */
+            undone?: boolean;
             detail?: string;
             /** Format: date-time */
             at: string;
@@ -3995,12 +4777,20 @@ export interface components {
              */
             worktree_removed_at?: string;
             /**
-             * @description The latest check of this revision went to another vendor's agent because the chosen checker's
-             *     usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024). Shown on the card.
+             * @description The latest check of this revision went to another vendor's agent than the chosen checker:
+             *     its usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024), or it could not
+             *     run. Shown on the card.
              */
             checker_switch?: components["schemas"]["ControlRod.Records.CheckerSwitch"];
+            /** @description The latest author run went to another agent than the chosen author, because it could not run (ADR 0024 decision 6). Shown on the card. */
+            author_switch?: components["schemas"]["ControlRod.Records.AuthorSwitch"];
             /** @description The question the work waits on: its author stopped to ask the owner. */
             question?: components["schemas"]["AgentQuestion"];
+            /**
+             * @description The answer Control Rod gave by policy at this revision: the author recommended an option, nobody
+             *     answered in time, and the recommendation was taken. The card says so and offers another answer.
+             */
+            policy_answer?: components["schemas"]["PolicyAnswer"];
             /** @description Strong ETag of the current draft's content; send it as If-Match to edit the draft. */
             draft_etag?: string;
             /** @description The package's effective lane: its own lane raised by everything it was derived from (11.3 M-1). */
@@ -4106,6 +4896,28 @@ export interface components {
              *     a pass that covers the current subject counts as verified.
              */
             covers_current_subject: boolean;
+        };
+        /** @description An agent's question that Control Rod answered with the agent's own recommendation, once nobody answered in time. */
+        PolicyAnswer: {
+            /** @description The author run that asked. */
+            run_id: string;
+            question: string;
+            options: {
+                label: string;
+                consequence?: string;
+            }[];
+            /**
+             * Format: int32
+             * @description The option taken: the one the agent recommended, by index.
+             */
+            choice: number;
+            /** Format: date-time */
+            answered_at: string;
+            /**
+             * Format: int32
+             * @description How long the question waited before it was answered, in seconds.
+             */
+            waited_seconds: number;
         };
         "Practice.PracticeCard": {
             project_id: string;
@@ -4332,9 +5144,9 @@ export interface components {
          */
         "Runner.AgentId": "claude" | "codex" | "agy" | "opencode" | "grok";
         /**
-         * @description An agent CLI with a newer published version, as the daemon's startup check found it. The check
-         *     runs when the daemon starts, never on a timer. The app shows the npm command for the person to run
-         *     in a terminal (`controlrod agents update` runs the same one after asking); the daemon never runs it.
+         * @description An agent CLI with a newer published version, as the daemon's check found it. The check runs
+         *     when the daemon starts and again when an agent CLI changes, never on a timer. The daemon runs
+         *     an update only when the person asks for it in the app (or runs `controlrod agents update`).
          */
         "Runner.AgentUpdate": {
             agent: components["schemas"]["Runner.AgentId"];
@@ -4349,8 +5161,31 @@ export interface components {
              *     a fixed package per agent and `latest`; no command text is reported or shown from the daemon.
              */
             npm_global?: boolean;
+            /**
+             * @description True when the daemon has an updater it can run for the copy it found: npm's for npm's global
+             *     copy, Homebrew's for a Homebrew copy, or the agent's own (`claude update`, `codex update`,
+             *     `grok update`, `opencode upgrade`). The app then offers an Update button.
+             */
+            can_update?: boolean;
             /** @description Why no command is offered, in a sentence. */
             note?: string;
+        };
+        /**
+         * @description What updating one agent did.
+         * @enum {string}
+         */
+        "Runner.AgentUpdateOutcome": "updated" | "current" | "failed" | "manual";
+        /** @description One agent's update result: what happened, the version installed now, and one plain sentence. */
+        "Runner.AgentUpdateResult": {
+            agent: components["schemas"]["Runner.AgentId"];
+            outcome: components["schemas"]["Runner.AgentUpdateOutcome"];
+            installed?: string;
+            message?: string;
+        };
+        /** @description An agent update the daemon takes: agents by ID only; the daemon picks each command. */
+        "Runner.AgentUpdateTask": {
+            id: string;
+            agents: components["schemas"]["Runner.AgentId"][];
         };
         "Runner.Completion": {
             claim_token: string;
@@ -4381,6 +5216,8 @@ export interface components {
             containment?: "cgroup" | "process-group" | "none";
             /** @description Why a failed or stopped run ended, from the daemon's own error values. Absent when it could not place it. */
             failure_kind?: components["schemas"]["ControlRod.Records.FailureKind"];
+            /** @description The project's tests as the daemon ran them after a successful author run in a checkout. */
+            tests?: components["schemas"]["ControlRod.Records.TestRun"];
             /**
              * @description Events no log post delivered (the last upload failed), carried by the completion, which the
              *     daemon retries until it is recorded. Indexed from events_from like a log batch.
@@ -4543,6 +5380,38 @@ export interface components {
              */
             result: "valid" | "head-mismatch" | "head-missing" | "unrecorded" | "subject-mismatch" | "key-unknown" | "not-enrolled" | "key-changed" | "key-revoked" | "signature-invalid" | "chain-broken-before-head";
         };
+        SignRequest: {
+            challenge: string;
+            /** @description What the step is, in a few words, shown before the key is touched. */
+            what: string;
+            /** Format: date-time */
+            expires_at: string;
+            answered: boolean;
+        };
+        SignRequests: {
+            namespace: string;
+            requests: components["schemas"]["SignRequest"][];
+        };
+        SshKeyAdded: {
+            /** @description "ssh:" and the key's SHA256 fingerprint. */
+            credential_id: string;
+            fingerprint: string;
+            type: string;
+        };
+        SshKeyChallenge: {
+            challenge: string;
+            /** @description The namespace `ssh-keygen -Y sign -n` must name. */
+            namespace: string;
+        };
+        SshKeyInfo: {
+            credential_id: string;
+            fingerprint: string;
+            type: string;
+            revoked: boolean;
+        };
+        SshKeyList: {
+            keys: components["schemas"]["SshKeyInfo"][];
+        };
         /** @description One model in the daemon's checker registry. Not a live probe. */
         SubscriptionChecker: {
             id: string;
@@ -4662,6 +5531,12 @@ export interface components {
         };
         UsageLimitsView: {
             reported: boolean;
+            /**
+             * @description Agents whose whole-subscription limit is used up now, by the same rule a claim uses: new work
+             *     for one goes to another ready agent, or waits until it resets. Lets every screen that names a
+             *     chosen agent say who takes its place.
+             */
+            used_up?: components["schemas"]["UsedUpAgent"][];
             /** Format: date-time */
             read_at?: string;
             engine?: components["schemas"]["UsageEngine"];
@@ -4707,6 +5582,13 @@ export interface components {
             observed_at?: string;
             /** @enum {string} */
             status?: "allowed" | "warning" | "rejected";
+        };
+        /** @description An agent whose usage limit is used up, and when it resets. */
+        UsedUpAgent: {
+            /** @description The runtime, as the board names agents (claude, codex, agy, grok, opencode). */
+            agent: string;
+            /** Format: date-time */
+            until: string;
         };
         "WorkspaceProjects.ArchiveProjectPayload": {
             project_id: string;
@@ -4780,6 +5662,24 @@ export interface components {
             /** @description The same-named repository found directly under an available Repo folder, when there is one. */
             suggested_path?: string;
         };
+        "WorkspaceProjects.PutOnGithubRequest": {
+            /** @description Send one commit of today's files; the older history stays on this computer in controlrod/before-github. */
+            fresh?: boolean;
+            /**
+             * @description private unless public is asked for.
+             * @enum {string}
+             */
+            visibility?: "private" | "public";
+        };
+        "WorkspaceProjects.PutOnGithubResult": {
+            /** @description owner/name. */
+            github: string;
+            branch: string;
+            commit: string;
+            /** @description True when only today's files were sent (always for a plain folder). */
+            fresh: boolean;
+            url: string;
+        };
         "WorkspaceProjects.RestoredProject": {
             id: string;
             /** @enum {string} */
@@ -4826,6 +5726,32 @@ export interface components {
         "WorkspaceProjects.UpdateProjectPayload": {
             project_id: string;
             patch: components["schemas"]["WorkspaceProjects.UpdateProject"];
+        };
+        /** @description Where a project's accepted work lands now, and what Put on GitHub would send. */
+        "WorkspaceProjects.WhereWorkLands": {
+            /**
+             * @description folder: a plain folder; git: a local Git repository with no remote; github: on GitHub; other: sends to another server.
+             * @enum {string}
+             */
+            kind: "folder" | "git" | "github" | "other";
+            name: string;
+            path: string;
+            /** @description The GitHub repository name Put on GitHub would make (folder and git). */
+            github_name?: string;
+            /**
+             * Format: int32
+             * @description Cards still working in their own copies; Put on GitHub waits until there are none.
+             */
+            open_cards?: number;
+            /**
+             * Format: int32
+             * @description Commits on the checked-out branch (git).
+             */
+            commits?: number;
+            /** @description owner/name (github). */
+            github?: string;
+            /** @description Why nothing is offered (other). */
+            detail?: string;
         };
         "WorkspaceProjects.WorkspaceProject": {
             id: string;
@@ -5179,6 +6105,89 @@ export interface operations {
             };
         };
     };
+    Auth_cliSign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    challenge: string;
+                    signature: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        what: string;
+                    };
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     Auth_cliSignInLink: {
         parameters: {
             query?: never;
@@ -5195,6 +6204,310 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TerminalLink"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Auth_cliSignRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignRequests"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Auth_cliSshKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshKeyList"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Auth_cliSshKeyAdd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    public_key: string;
+                    challenge: string;
+                    signature: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshKeyAdded"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Auth_cliSshKeyOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshKeyChallenge"];
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */
@@ -5843,6 +7156,93 @@ export interface operations {
             };
         };
     };
+    Auth_terminalSignature: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        assertion: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description There is no content to send for this request, but the headers may be useful. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     Captures_list: {
         parameters: {
             query?: never;
@@ -6396,6 +7796,75 @@ export interface operations {
             };
         };
     };
+    Governance_matrix: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveGovernanceMatrix"];
+                };
+            };
+        };
+    };
+    Governance_ontology: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GovernanceOntologyView"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Governance_oversight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OversightHealth"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -6778,6 +8247,37 @@ export interface operations {
             };
             /** @description Client error */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    PackageAiboms_aibom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageAibom"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8475,6 +9975,84 @@ export interface operations {
             };
         };
     };
+    Packages_redo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        card_id: string;
+                    };
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     Packages_removeFolder: {
         parameters: {
             query?: never;
@@ -9628,6 +11206,85 @@ export interface operations {
             };
         };
     };
+    Packages_undoLanding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        undone: boolean;
+                        commit: string;
+                    };
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     Packages_verificationEvidence: {
         parameters: {
             query?: never;
@@ -10253,6 +11910,104 @@ export interface operations {
             };
         };
     };
+    cloneRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloneRepoRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRepo"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    githubRepos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubRepoList"];
+                };
+            };
+        };
+    };
     localRepos: {
         parameters: {
             query?: never;
@@ -10489,6 +12244,171 @@ export interface operations {
             };
         };
     };
+    Runner_takeAgentUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Runner.AgentUpdateTask"];
+                };
+            };
+            /** @description There is no content to send for this request, but the headers may be useful. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Runner_agentUpdateResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    results: components["schemas"]["Runner.AgentUpdateResult"][];
+                };
+            };
+        };
+        responses: {
+            /** @description There is no content to send for this request, but the headers may be useful. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     Runner_claim: {
         parameters: {
             query?: never;
@@ -10529,6 +12449,11 @@ export interface operations {
                      *     only while the installed version is unchanged.
                      */
                     agent_updates_unchecked?: components["schemas"]["Runner.UncheckedAgent"][];
+                    /**
+                     * @description The daemon runs agent updates the person asks for in the app. Only then does the control
+                     *     plane hold new runs while an update waits, and say so on its 204 answer.
+                     */
+                    supports_agent_update?: boolean;
                 };
             };
         };
@@ -10545,6 +12470,8 @@ export interface operations {
             /** @description There is no content to send for this request, but the headers may be useful. */
             204: {
                 headers: {
+                    /** @description "pending" when an agent update waits for this daemon to be between runs. */
+                    "X-Controlrod-Agent-Update"?: "pending";
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -11157,11 +13084,167 @@ export interface operations {
                         /** @description The active pins, per runtime and role. */
                         pins: components["schemas"]["ControlRod.Records.RuntimePin"][];
                         /**
-                         * @description Agent CLIs with a newer version, as the daemon found when it started. The app shows the npm
-                         *     command, built from fixed parts, for the person to run in a terminal; nothing installs from the browser.
+                         * @description Agent CLIs with a newer version, as the daemon last found. An entry with `can_update` gets an
+                         *     Update button: the daemon runs the updater it picks for the copy it found, between runs.
                          */
                         agent_updates?: components["schemas"]["Runner.AgentUpdate"][];
+                        /** @description The latest agent update the person asked for, while it waits or runs, and its result after. */
+                        agent_update_request?: components["schemas"]["AgentUpdateRequest"];
                     };
+                };
+            };
+        };
+    };
+    requestAgentUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    agents: components["schemas"]["Runner.AgentId"][];
+                };
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentUpdateRequest"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    cancelAgentUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description There is no content to send for this request, but the headers may be useful. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
@@ -12255,6 +14338,86 @@ export interface operations {
             };
         };
     };
+    WorkspaceProjects_putOnGithub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceProjects.PutOnGithubRequest"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceProjects.PutOnGithubResult"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     WorkspaceProjects_restore: {
         parameters: {
             query?: never;
@@ -12277,6 +14440,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceProjects.RestoredProject"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    WorkspaceProjects_whereWorkLands: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceProjects.WhereWorkLands"];
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */

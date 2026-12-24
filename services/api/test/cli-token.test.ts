@@ -23,7 +23,8 @@ describe("the command-line token", () => {
     const list = await h.app.inject({ method: "GET", url: "/captures", headers: cli });
     expect(list.statusCode, list.body).toBe(200);
     expect(list.json().some((c: { id: string }) => c.id === add.json().id)).toBe(true);
-    for (const url of ["/packages", "/workspace/projects"]) {
+    // The terminal control room's instruments read these too (daemon/internal/tui/client.go).
+    for (const url of ["/packages", "/workspace/projects", "/office", "/office/figures", "/scrams", "/usage", "/usage/limits", "/governance/matrix", "/governance/oversight"]) {
       expect((await h.app.inject({ method: "GET", url, headers: cli })).statusCode, url).toBe(200);
     }
   });
@@ -49,6 +50,19 @@ describe("the command-line token", () => {
       const r = await h.app.inject({ method, url, headers: cli, payload: {} });
       expect([401, 403, 404], `${method} ${url}: ${r.statusCode}`).toContain(r.statusCode);
     }
+  });
+
+  it("stops when the owner is suspended, and never acts as the next member in their place", async () => {
+    await h.admin.query("insert into members (body, created_at) select body || '{\"id\": \"M-NEXT\", \"user_name\": \"next\", \"status\": \"active\"}'::jsonb, now() from members order by created_at limit 1");
+    await h.admin.query("update members set body = jsonb_set(body, '{status}', '\"suspended\"') where user_name <> 'next' and created_at = (select min(created_at) from members)");
+    try {
+      const r = await h.app.inject({ method: "GET", url: "/captures", headers: cli });
+      expect(r.statusCode, r.body).toBe(401);
+    } finally {
+      await h.admin.query("update members set body = jsonb_set(body, '{status}', '\"active\"') where created_at = (select min(created_at) from members)");
+      await h.admin.query("update members set body = jsonb_set(body, '{status}', '\"suspended\"') where user_name = 'next'");
+    }
+    expect((await h.app.inject({ method: "GET", url: "/captures", headers: cli })).statusCode).toBe(200);
   });
 
   it("is refused when wrong, and the daemon's token never acts for a person", async () => {

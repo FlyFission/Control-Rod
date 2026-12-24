@@ -12,7 +12,7 @@ import {
   openSync,
   closeSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { cpus, homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -210,8 +210,52 @@ function buildPostgres() {
   }
 }
 
+/**
+ * The environment with a locale PostgreSQL can start under. On macOS, with no LC_ALL, LC_CTYPE or
+ * LANG (a card's test run, a bare shell), PostgreSQL 17 asks the system for a default locale, which
+ * starts threads, and the server refuses: "postmaster became multithreaded during startup".
+ */
+function withLocale(env, platform = process.platform) {
+  if (platform !== "darwin" || env.LC_ALL || env.LC_CTYPE || env.LANG) return env;
+  return { ...env, LC_ALL: "en_US.UTF-8" };
+}
+
+/**
+ * Stops the test clusters of this run that are still up: a file that timed out in a hook, or a
+ * worker that was stopped, never reaches the harness's stop(), and its server lived on.
+ */
+function stopLeftClusters(run, bin) {
+  if (!bin) return;
+  for (const name of readdirSync(tmpdir())) {
+    if (!name.startsWith(`cr-pg-${run}-`)) continue;
+    const dir = join(tmpdir(), name);
+    if (existsSync(join(dir, "postmaster.pid")))
+      spawnSync(join(bin, "pg_ctl"), ["-D", dir, "-m", "immediate", "-w", "stop"], { stdio: "ignore" });
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Vitest arguments with a worker cap on macOS. Every test file starts its own PostgreSQL, each takes
+ * one System V shared memory segment, and macOS allows 32 in all (kern.sysv.shmmni): with one
+ * worker per core (30 on a Mac Studio) beside other test runs, clusters failed to start.
+ */
+function vitestArgs(args, platform = process.platform) {
+  if (platform !== "darwin" || args.some((a) => a.startsWith("--maxWorkers"))) return args;
+  return [...args, `--maxWorkers=${Math.max(1, Math.min(8, cpus().length))}`];
+}
+
+const run = `${process.pid}`;
 try {
-  const env = { ...process.env };
+  if (process.platform === "darwin") {
+    // A test database killed outright (an agent's test run stopped mid-way) leaves its System V
+    // interlock segment behind, and macOS allows 32: on Dec 14 one stopped run left 29, and every
+    // test database after it failed with "No space left on device". Free the ones nothing can use.
+    const { freeOrphanedSegments, orphanedSegments } = await import("../scripts/lib/instance.mjs");
+    const dead = orphanedSegments();
+    if (dead.length) console.error(`[test-api] Freed ${freeOrphanedSegments(dead)} shared memory segment(s) left behind by stopped test databases.`);
+  }
+  const env = withLocale({ ...process.env, CONTROLROD_TEST_RUN: run });
   if (!env.TEST_DATABASE_URL) {
     // CONTROLROD_TEST_PG_SERVER=bundled insists on the embedded PostgreSQL that
     // `controlrod start` runs, even where the host has a newer server (CI does).
@@ -297,9 +341,10 @@ try {
   }
   const result = spawnSync(
     "pnpm",
-    ["exec", "vitest", "run", ...process.argv.slice(2)],
+    ["exec", "vitest", "run", ...vitestArgs(process.argv.slice(2))],
     { cwd: join(repo, "services/api"), env, stdio: "inherit" },
   );
+  stopLeftClusters(run, env.CONTROLROD_TEST_PG_DIR);
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 } catch (error) {

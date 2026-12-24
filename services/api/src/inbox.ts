@@ -7,7 +7,7 @@ import { pendingConfirmation } from "./preparation/subjects.js";
 import { currentQualification } from "./tenancy.js";
 import { runSubject, scramAttention, scramHolding, scramOfHold } from "./scram.js";
 import { budgetOfHold } from "./budgets.js";
-import { currentPackage, office, packageActions, subjectOf } from "./work.js";
+import { currentPackage, instructionFilesOf, office, packageActions, subjectOf } from "./work.js";
 import type { PackageRow, WorkConfig } from "./work-types.js";
 
 /**
@@ -90,12 +90,17 @@ async function holdResolver(db: Db, cfg: WorkConfig, user: string, run: Json, bo
     case "runtime-pin":
       return standing.get("runtime.pin")?.allowed ? null : { who: "an administrator", why: "Pinning a runtime version needs administrator authority" };
     case "lane":
+      // No agent is ready at all: signing in to one is open to anyone at this machine.
+      if (String(run.waiting_key ?? "").startsWith("no-agent:")) return null;
       return authorities.has("lane") ? null : { who: "someone with lane authority", why: "Changing which runtimes a data lane admits needs lane authority" };
     case "budget":
       return standing.get("budget.set")?.allowed ? null : { who: "someone with policy authority", why: "Raising or lifting a budget needs policy authority" };
     case "usage-limit":
       // Nobody resolves it: the card starts on its own when the agent's limit resets.
       return { who: "the agent's usage limit to reset", why: "It starts on its own then, with nothing for anyone to do" };
+    case "service-outage":
+      // Nobody resolves it: the card tries again on its own after a short wait.
+      return { who: "the agent's service to recover", why: "It tries again on its own, with nothing for anyone to do" };
     case "sandbox":
       // A role's network needs live in its pack's tools file; changing a lane needs lane authority.
       return authorities.has("administrator") ? null : { who: "an administrator", why: "A role's network needs are set in its pack's tools file, which an administrator maintains" };
@@ -170,8 +175,9 @@ export async function inbox(db: Db, cfg: WorkConfig, user: string, since?: numbe
     const wanted = DECISIONS[it.kind] ?? [];
     const actions = (await packageActions(db, cfg, user, it.package_id)).filter((a: Json) => wanted.includes(a.command));
     const allowed = actions.filter((a: Json) => a.allowed).map((a: Json) => a.command);
+    const instructionFiles = it.kind === "accept" && s.author?.status === "succeeded" ? await instructionFilesOf(db, s.author.id) : [];
     const binds = bindingSentence(it.kind, { ...body, id: pkg.id }, pkg.revision, s.outputs.length, s.verification, s.digest,
-      { preparation: Boolean(s.preparation), criterionResults: Boolean(s.criterionResults) });
+      { preparation: Boolean(s.preparation), criterionResults: Boolean(s.criterionResults), instructionFiles });
     const base = { ...it, risk, binds, subject_digest: { algorithm: "sha256", value: s.digest }, href: { to: "/packages/$id", id: it.package_id, hash: "decide" } };
     // A failed or stopped run (or a dispute with no verification yet) can also be settled by requeueing
     // it, which any member may do, except while SCRAM holds the work.

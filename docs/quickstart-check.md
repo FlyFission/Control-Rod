@@ -17,7 +17,13 @@ You do not have to adopt the full board or set up a local database to see what C
 
 ## Option 1: Run locally on any git branch
 
-Build the CLI once from the root of this repository (requires Go `1.24+`, or `mise install`). Only the checker's CLI (here `codex`) has to be installed and signed in; the author runtime is just declared:
+Install Control Rod once; it includes `controlrod check`. Only the checker's CLI (here `codex`) has to be installed and signed in; the author runtime is just declared:
+
+```sh
+curl -fsSL https://flyfission.github.io/Control-Rod/install.sh | sh
+```
+
+Want only the checker, with Go `1.24+`? Build it from the root of this repository instead:
 
 ```sh
 go -C daemon build -o ~/.local/bin/controlrod ./cmd/controlrod
@@ -84,7 +90,7 @@ The action builds or finds `controlrod`, but it does not install the checker CLI
 
 ## Option 3: Generate & verify a human-signed PR receipt offline
 
-When you run work through the full Control Rod workspace (`pnpm cr start`), accepting a package with your passkey seals the author trace, the blind checker's verdict, and your WebAuthn signature into an append-only SHA-256 event chain.
+When you run work through the full Control Rod workspace (`pnpm cr start`), accepting a package with your passkey writes the author trace, the blind checker's verdict and your WebAuthn signature to an append-only SHA-256 event chain, which you then seal from **Records**.
 
 Export the package's inclusion proof (`GET /packages/:id/proof` or from the **Records** page) and generate a tamper-evident Markdown PR receipt:
 

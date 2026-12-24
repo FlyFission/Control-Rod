@@ -1,0 +1,39 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "TestBaseline.json",
+    "type": "object",
+    "properties": {
+        "outcome": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "passed"
+                },
+                {
+                    "type": "string",
+                    "const": "failed"
+                },
+                {
+                    "type": "string",
+                    "const": "not-run"
+                }
+            ]
+        },
+        "commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+            "description": "The base commit the tests ran on."
+        },
+        "cached": {
+            "type": "boolean",
+            "description": "True when the result came from an earlier run on the same base and environment."
+        }
+    },
+    "required": [
+        "outcome",
+        "commit",
+        "cached"
+    ],
+    "description": "The project's tests on the unchanged base commit, as the daemon ran them (or read them from its cache).",
+    "unevaluatedProperties": false
+}

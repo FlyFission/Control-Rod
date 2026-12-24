@@ -98,7 +98,7 @@ func grokVersionReason(v string) string {
 	if agyVersionRE.FindStringSubmatch(v) == nil {
 		return fmt.Sprintf("Control Rod could not read a version from %s (%q), so it is not seated.", "Grok CLI", v)
 	}
-	return fmt.Sprintf("Grok CLI %q is installed, but it is older than %s, the first version Control Rod can fence. Update Grok CLI.", v, grokTestedVersion)
+	return fmt.Sprintf("Grok CLI %q is installed, but it is older than %s, the first version Control Rod can fence. Press Update in Agent updates (top right of the app), or run `grok update`.", v, grokTestedVersion)
 }
 
 // grokSignedIn reads `grok models`, which exits 0 whether or not a login is present: its first
@@ -204,9 +204,6 @@ func grokBridgeFor(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths) (*
 	if ws == nil {
 		return nil, errors.New("Grok CLI needs a workspace")
 	}
-	if ws.Checkout != nil {
-		return nil, refuse("Grok CLI cannot work in a repository checkout yet: its commands are fenced to the workspace folder, and a checkout's history lives outside it. It can check work and do tasks that need no checkout.")
-	}
 	if len(p.AllowedHosts) > 0 || NeedsNetwork(ws) {
 		return nil, refuse("Grok CLI's commands run with no network here, so it cannot run a role that needs network.")
 	}
@@ -273,19 +270,26 @@ func grokBridgeFor(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths) (*
 	}
 	slices.Sort(deny)
 	deny = slices.Compact(deny)
+	// In a checkout, Git's folders are shown read-only (checkout_author.go).
+	var reads []string
+	if ws.Checkout != nil {
+		if reads, err = checkoutAuthorReadDirs("Grok CLI", ws, deny); err != nil {
+			return nil, err
+		}
+	}
 	// Grok loads AGENTS.md, CLAUDE.md and .grok/ from the folders it works in. Any folder the
 	// policy denies is unreadable to Grok, so only the others count; one planted there is refused.
+	// In a checkout, the repository's own committed instruction files are allowed.
 	hits, err := upwardInstructionHits(dir)
 	if err != nil {
 		return nil, err
 	}
-	var loaded []string
-	for _, h := range hits {
-		if !slices.ContainsFunc(deny, func(d string) bool { return within(h, d) }) {
-			loaded = append(loaded, h)
+	loaded := loadableInstructionHits(hits, deny, dir)
+	if ws.Checkout != nil {
+		if err := checkoutInstructionRefusal(context.Background(), "Grok CLI", ws, dir, loaded); err != nil {
+			return nil, err
 		}
-	}
-	if len(loaded) > 0 {
+	} else if len(loaded) > 0 {
 		return nil, refuse("Grok CLI would load configuration from %s. Remove it to run Grok.", strings.Join(loaded, ", "))
 	}
 	// Other runs' folders in the shared temporary folders (checker workspaces, Antigravity run
@@ -301,7 +305,10 @@ func grokBridgeFor(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths) (*
 		}
 	}
 	cfg := &grokBridgeConfig{Workspace: dir, GrokHome: grokHome, Denied: deny, DeniedPrefixes: prefixes, Checker: ws.Checker,
-		Hosts: authorEgressHosts(RuntimeGrok, p), Prompt: Prompt}
+		Hosts: authorEgressHosts(RuntimeGrok, p), Prompt: Prompt, ReadDirs: reads}
+	if ws.Checkout != nil {
+		cfg.Prompt = checkoutPrompt(ws)
+	}
 	if ws.Checker {
 		files, evidence, err := checkerWriteTargets(ws)
 		if err != nil {

@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { publishCheckout } from "../src/repo-publish.js";
-import { prBody } from "../src/work-contracts.js";
+import { commitTrailers, prBody, ranAs, writerSentence } from "../src/work-contracts.js";
+import { type TestRun, testsLine } from "../src/work/tests-summary.js";
 import { patchStats } from "../src/change-files.js";
 
 /** Accepted work goes out as a draft pull request (change record pr-on-accept). */
@@ -253,6 +254,70 @@ describe("publishCheckout", () => {
   });
 });
 
+describe("the commit's trailers", () => {
+  const digestHex = "a".repeat(64);
+  it("name the card, both agents, the check and the signed decision, from records only", () => {
+    const text = commitTrailers({
+      pkg: { id: "WP-1", revision: 2 },
+      author: { runtime: { provider: "claude", model: "claude-sonnet-5-5" } },
+      ver: { outcome: "pass", findings: [{ id: "F1" }], independence: { checker_runtime: { provider: "codex", model: "gpt-5" } } },
+      decision: { kind: "accept-with-findings", id: "dec_1" },
+      subjectDigest: digestHex,
+    });
+    expect(text).toBe([
+      "Control-Rod-Card: WP-1 r2",
+      "Control-Rod-Author: claude (claude-sonnet-5-5)",
+      "Control-Rod-Check: pass by codex (gpt-5), 1 finding",
+      "Control-Rod-Accepted: accept-with-findings, decision dec_1",
+      `Control-Rod-Subject: sha256:${digestHex}`,
+    ].join("\n"));
+  });
+
+  it("keep every value on one line and leave out what is not on record", () => {
+    const text = commitTrailers({ pkg: { id: "WP-1\nForged-Trailer: yes" }, author: { runtime: { provider: "any", model: "any" } }, subjectDigest: "not-a-digest" });
+    expect(text).toBe("Control-Rod-Card: WP-1 Forged-Trailer: yes r0\nControl-Rod-Check: none on record");
+    expect(text.split("\n").every((l) => l.startsWith("Control-Rod-"))).toBe(true);
+  });
+
+  it("let a retry reuse the commit an attempt pushed before commits carried trailers", async () => {
+    writeFileSync(join(worktree, "README.md"), "# app\nchanged\n");
+    const first = await publishCheckout(accepted(), t());
+    expect(first).toMatchObject({ opened: true });
+    const trailers = commitTrailers({ pkg: { id: "WP-1", revision: 0 } });
+    const again = await publishCheckout(accepted({ trailers }), t());
+    expect(again).toMatchObject({ opened: true, reused: true, head: (first as { head: string }).head });
+  });
+
+  it("name the model the runtime reported, and the agent alone when none is on record", () => {
+    const pkg = { id: "WP-1", revision: 0 };
+    const author = { runtime: { provider: "claude", model: "default" }, trace: { reported_model: "claude-sonnet-5-5" } };
+    const ver = { outcome: "pass", findings: [], independence: { checker_runtime: { provider: "codex", model: "default" } } };
+    expect(ranAs(author)).toBe("claude (claude-sonnet-5-5)");
+    expect(ranAs({ runtime: { provider: "claude", model: "default" } })).toBe("claude");
+    expect(ranAs({ runtime: { provider: "claude", model: "opus" }, trace: {} })).toBe("claude (opus)");
+    expect(commitTrailers({ pkg, author, ver })).toContain("Control-Rod-Author: claude (claude-sonnet-5-5)\nControl-Rod-Check: pass by codex, 0 findings");
+    expect(commitTrailers({ pkg, author, ver }, true)).toContain("Control-Rod-Author: claude (default)\nControl-Rod-Check: pass by codex (default), 0 findings");
+  });
+
+  it("let a retry reuse a commit pushed when they said default", async () => {
+    writeFileSync(join(worktree, "README.md"), "# app\nchanged\n");
+    const record = { pkg: { id: "WP-1", revision: 0 }, author: { runtime: { provider: "claude", model: "default" }, trace: { reported_model: "claude-sonnet-5-5" } } };
+    const first = await publishCheckout(accepted({ trailers: commitTrailers(record, true) }), t());
+    expect(first).toMatchObject({ opened: true });
+    const again = await publishCheckout(accepted({ trailers: commitTrailers(record), trailersBefore: commitTrailers(record, true) }), t());
+    expect(again).toMatchObject({ opened: true, reused: true, head: (first as { head: string }).head });
+  });
+
+  it("land on the pushed commit after the accepted line, so git reads them as trailers", async () => {
+    writeFileSync(join(worktree, "README.md"), "# app\nchanged\n");
+    const trailers = commitTrailers({ pkg: { id: "WP-1", revision: 0 }, decision: { kind: "accept", id: "dec_9" } });
+    expect(await publishCheckout(accepted({ trailers }), t())).toMatchObject({ opened: true });
+    const read = execFileSync("git", ["--git-dir", bare, "log", "-1", "--format=%(trailers:key=Control-Rod-Card,key=Control-Rod-Accepted,valueonly)", "controlrod/WP-1-r0"], { encoding: "utf8" });
+    expect(read.trim().split("\n")).toEqual(["WP-1 r0", "accept, decision dec_9"]);
+    expect(execFileSync("git", ["--git-dir", bare, "log", "-1", "--format=%B", "controlrod/WP-1-r0"], { encoding: "utf8" })).toContain("Accepted in Control Rod.\n\nControl-Rod-Card: WP-1 r0");
+  });
+});
+
 describe("the pull request's description", () => {
   it("names the card, its criteria and who checked it", () => {
     const text = prBody(
@@ -262,6 +327,29 @@ describe("the pull request's description", () => {
     expect(text).toContain("**Add x** (WP-1 r0)");
     expect(text).toContain("- x is 1");
     expect(text).toContain("Blind check: **pass** by codex (gpt-5), 0 findings.");
+    expect(prBody({ id: "WP-1" }, undefined, { author: "claude (claude-sonnet-5-5)" })).toContain("## Checked by\n\nNo blind check on record.\n\nTests: none on record.\n\nWritten by claude (claude-sonnet-5-5).");
+  });
+
+  it("opens with the writer's sentence, marked as theirs, and says what Control Rod's own test run found", () => {
+    const passed: TestRun = { outcome: "passed", command: ["pnpm", "test"], duration_ms: 42_000 };
+    const text = prBody({ id: "W" }, undefined, { said: writerSentence("The board loads faster.\n"), tests: testsLine(passed) });
+    expect(text.startsWith("## What changed\n\nIn the writer's words: The board loads faster.\n\n")).toBe(true);
+    expect(text).toContain("Tests: Tests passed (pnpm test, 42 s). Control Rod ran them after the writer finished.");
+    expect(testsLine({ outcome: "failed", command: ["go", "test"], exit_code: 1, duration_ms: 10 })).toMatch(/^Tests failed \(go test/);
+    expect(testsLine({ outcome: "not-run", reason: "No test command was found." })).toBe("Tests did not run: No test command was found.");
+    expect(prBody({ id: "W" }, undefined)).toMatch(/^## What changed\n\nNo file list on record\./);
+    expect(prBody({ id: "W" }, undefined)).toContain("Tests: none on record.");
+  });
+
+  it("takes one short plain line from the writer, which can notify, link, close or format nothing", () => {
+    expect(writerSentence("")).toBe("");
+    expect(writerSentence("\n \n")).toBe("");
+    expect(writerSentence("\n  Search\u0007 works.  \nSecond line")).toBe("Search works.");
+    expect(writerSentence("Closes #5 and GH-7, thanks @ben, see https://example.com/issues/9 now")).toBe("Closes 5 and 7, thanks ben, see now");
+    expect(writerSentence("![x](y) <img src=a> **bold**")).toBe("!\\[x\\](y) \\<img src=a\\> \\*\\*bold\\*\\*");
+    const long = writerSentence("word ".repeat(60));
+    expect(long.length).toBeLessThanOrEqual(120);
+    expect(long.endsWith("…")).toBe(true);
   });
 
   it("leads with what changed and why: the files from the patch and the request in the person's words", () => {
@@ -332,6 +420,38 @@ describe("publishCheckout refuses to push secrets", () => {
     addNew("b.md", `x ${token}\n`);
     addNew("c.md", "fine\n");
     expect(await publishCheckout(accepted(), t())).toMatchObject({ reason: "secret", detail: expect.stringContaining("b.md has") });
+  });
+
+  it("reads a file git counts as binary, one NUL byte is enough", async () => {
+    const token = "ghp_" + "Bn34".repeat(9);
+    mkdirSync(join(worktree, "assets"), { recursive: true });
+    writeFileSync(join(worktree, "assets", "blob.bin"), Buffer.concat([Buffer.from([0, 1, 2, 10]), Buffer.from(`k=${token}\n`)]));
+    g(worktree, "add", "-N", "assets/blob.bin");
+    const r = await publishCheckout(accepted(), t());
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("assets/blob.bin has a GitHub token") });
+    expect(remoteBranches()).toBe("");
+  });
+
+  it("reads a file that was a link before the change", async () => {
+    const main = join(root, "app");
+    const token = "ghp_" + "Ln56".repeat(9);
+    symlinkSync("README.md", join(main, "config.txt"));
+    g(main, "add", "config.txt");
+    g(main, "commit", "-q", "-m", "link");
+    g(worktree, "reset", "-q", "--hard", g(main, "rev-parse", "HEAD"));
+    const head = g(worktree, "rev-parse", "HEAD");
+    rmSync(join(worktree, "config.txt"));
+    writeFileSync(join(worktree, "config.txt"), `token ${token}\n`);
+    const r = await publishCheckout(accepted({ boundHead: head, finalHead: head }), t());
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("config.txt has a GitHub token") });
+  });
+
+  it("checks the title that becomes the commit message and the pull request's title", async () => {
+    const token = "ghp_" + "Tt78".repeat(9);
+    writeFileSync(join(worktree, "README.md"), "# app\nfine\n");
+    const r = await publishCheckout(accepted({ title: `Rotate ${token}` }), t());
+    expect(r).toMatchObject({ opened: false, reason: "secret", detail: expect.stringContaining("title") });
+    expect((r as { detail: string }).detail).not.toContain(token);
   });
 
   it("refuses this computer's own secret values, such as the GitHub sign-in", async () => {

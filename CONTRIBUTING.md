@@ -4,11 +4,11 @@ Thank you for your interest in Control Rod. The project is pre-alpha, and the fo
 
 ## Current status
 
-Outside code contributions are governed by [docs/collaboration.md](docs/collaboration.md) and Apache License 2.0 with DCO sign-off. The kernel, control plane, daemon, and test suites exist in `main`; issues and discussion are welcome, especially reports of ways an agent could bypass a control.
+**Outside contributions are welcome.** For a typo, a doc fix or a small bug, open a pull request with `git commit -s`; CI does the rest. For anything larger, open an issue first so we can agree on the shape. No invitation or change record is needed for either. The kernel, control plane, daemon, and test suites exist in `main`; issues and discussion are welcome, especially reports of ways an agent could bypass a control.
 
-## If you have been invited to build
+## Building here
 
-Core collaborators are invited by the owner. Start with [docs/getting-started.md](docs/getting-started.md) to run and test the project, and [docs/collaboration.md](docs/collaboration.md) for how issues, pull requests, reviews and merges work day to day. The rules below apply to everyone, including agents you drive.
+Start with [docs/getting-started.md](docs/getting-started.md) to run and test the project, and [docs/collaboration.md](docs/collaboration.md) for how issues, pull requests, reviews and merges work day to day. The rules below apply to everyone, including agents you drive.
 
 ## How changes are made here
 

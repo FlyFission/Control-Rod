@@ -1,4 +1,5 @@
 import { useOpenNewWork } from "../../lib/newWork.js";
+import { useAgentNow } from "../../lib/agentNow.js";
 import { CLI_ECOSYSTEMS, runnableHere, unavailableNote } from "../../lib/runtimes.js";
 import { selfCheck } from "../../lib/selfCheck.js";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -37,10 +38,11 @@ import {
   useProjects,
   WorkspaceProjectUser,
 } from "../../lib/projects.js";
-import { useAgentPlatform, useAgents } from "../../lib/useAgents.js";
+import { useAgentPlatform, useRuntimeHolds, useAgents } from "../../lib/useAgents.js";
 import { PRACTICE_NOTE, usePracticeProjectIds } from "../../lib/practice.js";
-import { FirstRunGuide, type GuideState, guideOpen, useGuideHidden } from "./FirstRunGuide.js";
-import { ALL_SIGNED, cardFlowLine, projectSteps } from "../../lib/signing.js";
+import { FirstRunGuide, type GuideState, guideOpen, wasReleased, useGuideHidden } from "./FirstRunGuide.js";
+import { ALL_SIGNED, cardFlowLine, projectSteps, stepsAsMet } from "../../lib/signing.js";
+import { usePasskeySetting } from "../../lib/passkeySetting.js";
 import type { SigningSteps } from "../../api/types.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { BoardListView } from "./BoardListView.js";
@@ -275,25 +277,31 @@ export function BoardView() {
   // The guided first run: each step is ticked from what the server and the person's settings say.
   const agents = useAgents();
   const platform = useAgentPlatform();
+  const hold = useRuntimeHolds();
   const projects = useProjects();
   const practiceIds = usePracticeProjectIds();
   const [guideHidden, hideGuide] = useGuideHidden(data.me);
   // The signing settings a new card here would follow: the active project's, or every step signed
   // when the board is in Nuclear-grade mode. Unknown with no active project: each project has its own.
   const boardSigning = mode === "nuclear-grade" ? ALL_SIGNED : activeProject ? projectSteps(activeProject) : undefined;
+  // The board's words follow the real setting: while passkeys are off, a passkey step is a press.
+  const passkeys = usePasskeySetting();
   const guide: GuideState = {
     ...(boardSigning ? { signing: boardSigning } : {}),
     agentReady: agents.rows.some((r) => r.seated && r.state === "ready"),
     hasRepoProject: projects.some((p) => (p.repo ?? "").trim().length > 0),
     // The change steps read this board's scope, so the button can always reach the card they name.
     hasCard: scopedCards.length > 0 || scopedCaptures.length > 0,
-    released: scopedCards.some((c) => c.pkg.status !== "draft"),
+    released: scopedCards.some((c) => wasReleased(c.pkg.status)),
     // Any accepted change anywhere means the person has done the whole loop once. Practice cards do
     // not count, so the guide stays until the first real change.
     accepted: data.cards.some((c) => c.pkg.status === "accepted" && !practiceIds.has(String(c.pkg.project ?? ""))),
   };
   const onPractice = activeProject?.practice === true;
   const showGuide = !data.loading && data.problems.length === 0 && !agents.loading && data.me !== "" && guideOpen(guide, guideHidden);
+  // Until the first card exists the board has nothing to filter, sort or show: the task line, the
+  // agents' state and the guide are the whole first screen. Hiding the guide brings the board back.
+  const firstVisit = showGuide && !onPractice && empty && data.cards.length === 0;
   const guideCard = guide.released
     ? scopedCards.find((c) => c.column === "needs-signature" || c.column === "person-verifies")
     : scopedCards.find((c) => c.pkg.status === "draft");
@@ -481,6 +489,8 @@ export function BoardView() {
           target.tagName === "SELECT" ||
           target.isContentEditable);
       if (inField || e.metaKey || e.ctrlKey || e.altKey) return;
+      // Keys typed in the side panel (a card, its terminal) belong to it, not to the board behind.
+      if (target?.closest?.(".side-panel")) return;
       if (document.querySelector(OPEN_MODAL)) return;
       if (!singleKeysOn()) return;
       const key = e.key.toLowerCase();
@@ -539,6 +549,8 @@ export function BoardView() {
   const runtimesQuery = useQuery({ queryKey: ["runtimes"], queryFn: api.runtimes, enabled: activeProject !== null });
   const draftingAgent = activeProject ? (activeProject.laneAgents?.drafting ?? activeProject.author.ecosystem) : undefined;
   const checkAgent = activeProject ? (activeProject.laneAgents?.["agent-check"] ?? activeProject.checker.ecosystem) : undefined;
+  // Said under the column pick when that agent can't take new work now (used up or not ready).
+  const agentNow = useAgentNow();
   const ownCheck = selfCheck(
     draftingAgent,
     checkAgent,
@@ -556,7 +568,7 @@ export function BoardView() {
     }, "Could not update lane agent oversight.");
   }
 
-  // "Stop for me" at the top of the two gated columns: off lets cards pass on their own, on stops
+  // "Three-way" (above Ready) and "Stop for me" (above sign-off) at the top of the two gated columns: off lets cards pass on their own, on stops
   // them there for a press. Nuclear-grade boards always stop, so they show no toggle.
   const STOP_STEP: Partial<Record<ColumnId, StopStep>> = { ready: "release", "needs-signature": "accept" };
   async function handleStopChange(steps: SigningSteps) {
@@ -609,9 +621,9 @@ export function BoardView() {
                   onChange={(e) => handleLaneAgentChange(laneAgentCol, e.target.value)}
                 >
                   {COLUMN_AGENTS.map((a) => (
-                    <option key={a.id} value={a.id} disabled={a.id !== laneAgentValue && !runnableHere(a, platform)}>
+                    <option key={a.id} value={a.id} disabled={a.id !== laneAgentValue && !runnableHere(a, platform)} title={hold(a.id).reason}>
                       {a.short}
-                      {unavailableNote(a, platform)}
+                      {unavailableNote(a, platform) || hold(a.id).note}
                     </option>
                   ))}
                 </select>
@@ -643,6 +655,12 @@ export function BoardView() {
                 </>
               ) : null}
             </p>
+          )}
+          {c.id === "drafting" && draftingAgent && agentNow(draftingAgent, "author") && (
+            <p className="bd-col-note small" role="note">{agentNow(draftingAgent, "author")}</p>
+          )}
+          {c.id === "agent-check" && checkAgent && agentNow(checkAgent, "checker", draftingAgent) && (
+            <p className="bd-col-note small" role="note">{agentNow(checkAgent, "checker", draftingAgent)}</p>
           )}
           {laneSkills.length > 0 && (
             <details className="bd-col-skills-wrap" aria-label={`Wired PRO skills for ${copy.boardColumns[c.id]}`}>
@@ -714,6 +732,12 @@ export function BoardView() {
                     setSelectedId(x.pkg.id);
                     setEditing({ kind: "card", id: x.pkg.id });
                   }}
+                  onReview={() => {
+                    triggerRef.current = document.activeElement as HTMLElement | null;
+                    setSelectedCaptureId(null);
+                    setSelectedId(x.pkg.id);
+                    setEditing(null);
+                  }}
                 />
               }
               {...(data.unknownSince ? { unknownSince: data.unknownSince } : {})}
@@ -784,7 +808,7 @@ export function BoardView() {
           ) : (
             <p className="bd-counts">Counts unknown until the work is read</p>
           )}
-          <div className="bd-head-controls">
+          {!firstVisit && <div className="bd-head-controls">
             <input
               ref={searchRef}
               type="search"
@@ -812,7 +836,7 @@ export function BoardView() {
                 List
               </button>
             </div>
-          </div>
+          </div>}
         </div>
         {activeProject && (
           <div className="bd-project-bar" role="region" aria-label="Active project settings">
@@ -903,7 +927,7 @@ export function BoardView() {
             </div>
           </div>
         )}
-        <LensBar
+        {!firstVisit && <LensBar
           lens={lens}
           cards={scopedCards}
           countsStatus={data.counts}
@@ -911,7 +935,7 @@ export function BoardView() {
           onChange={updateLens}
           onSaveView={handleSaveView}
           onDeleteView={handleDeleteView}
-        />
+        />}
         <DaemonNotice running={data.agentsRunning} />
         {unknown && (
           <p className="bd-unknown" role="status">
@@ -1011,7 +1035,7 @@ export function BoardView() {
           <p className="small">{PRACTICE_NOTE}</p>
           <ol className="small muted">
             <li>The practice agent reads the request and writes a plan. The card then waits in Ready for you.</li>
-            <li>Open the card, read the plan and press Release. Your passkey signs it.</li>
+            <li>Open the card, read the plan and press Release.{passkeys === "on" ? " Your passkey signs it." : ""}</li>
             <li>The practice agent does the work, and the practice checker checks it.</li>
             <li>Open the card again, read the result and press Accept. No pull request is opened.</li>
           </ol>
@@ -1039,7 +1063,7 @@ export function BoardView() {
             </h2>
             <p className="small muted">
               Describe what you want done. An agent drafts a plan.{" "}
-              {boardSigning ? cardFlowLine(boardSigning) : "Each project's settings, under What needs your passkey, say whether it starts on its own and how it is accepted."}
+              {boardSigning ? cardFlowLine(stepsAsMet(boardSigning, passkeys)) : "Each project's settings, under What needs your passkey, say whether it starts on its own and how it is accepted."}
             </p>
           </div>
           <div className="bd-empty-actions">
@@ -1055,7 +1079,7 @@ export function BoardView() {
           </div>
         </section>
       )}
-      <div className={hasDrawer ? "bd-workspace has-drawer" : "bd-workspace"}>
+      {!firstVisit && <div className={hasDrawer ? "bd-workspace has-drawer" : "bd-workspace"}>
         {viewMode === "list" ? (
           <BoardListView
             cards={filteredCards}
@@ -1118,7 +1142,7 @@ export function BoardView() {
             onClose={closeDrawer}
           />
         )}
-      </div>
+      </div>}
       {draggingCard && (
         <div
           className={trashOver ? "bd-trash-zone active" : "bd-trash-zone"}
@@ -1145,7 +1169,7 @@ export function BoardView() {
           </span>
         </div>
       )}
-      <div className="bd-legend" aria-label="Color legend">
+      {!firstVisit && <div className="bd-legend" aria-label="Color legend">
         <span className="bd-legend-title">Color: {COLOR_BY_LABEL[lens.colorBy]}</span>
         {legendItems.map((item) => (
           <span key={item.label} className="bd-legend-item">
@@ -1160,7 +1184,7 @@ export function BoardView() {
               ? `Last known: ${filteredCards.length} of ${scopedCards.length}`
               : `${filteredCards.length} of ${scopedCards.length}`}
         </span>
-      </div>
+      </div>}
       {closedHere.length > 0 && (
         <details className="bd-closed">
           <summary className="bd-link small">Closed cards ({closedHere.length})</summary>

@@ -8,6 +8,8 @@
 | Checks take no notes | `work.ts` followUpRun | "takes no note for a check..." |
 | Process-group stop waits for a person | `work.ts` followUpHandoff | "waits for a person when the stop was only a process group's" |
 | No containment report waits for a person | same | "waits for a person when the stopped run's processes were not accounted for" |
+| A run that finished before the note could stop it lands as a stopped attempt (#510) | `work.ts` applyCompletion | "starts the next run with the note when the run finished before it could be stopped", "keeps a finished run's note waiting for a person..." |
+| A plain stop with no note is refused as before (#510) | same | "still refuses a finished run's work after a plain stop, and starts nothing" |
 
 ## Required links
 

@@ -3,6 +3,7 @@
 - E-01: `tsc --noEmit` passes for services/api and apps/web.
 - E-02: vitest (PostgreSQL, cloud container): `test/follow-up.test.ts` 7 tests, refusals, prompt, board web tests.
 - Status: pass. E-01 and E-02 above.
+- E-03 (2026-12-24, issue #510): vitest (bundled PostgreSQL, cloud container): `test/follow-up.test.ts` 11 tests pass. The new next-run test failed before the change (one author run, no next run).
 - Blind check: Codex reviewed the design before it was built and the PR (#509) after.
 
 ## Evidence custody and coupling
@@ -11,11 +12,13 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | E-01 | PR-01 | yes | tsc output in the PR session | Implementing agent | tsc | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
 | E-02 | PR-01 | yes | vitest output in the PR session | Implementing agent | vitest | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
+| E-03 | PR-01 | yes | vitest output in the PR session | Implementing agent | vitest | Implementing agent | Implementing agent | Local toolchain | PR description | Implementing agent | Self-check |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
 |---|---|---|---|---|---|---|---|
 | E-01 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | typecheck only [Ship limits](ship.md) |
 | E-02 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | fake runtime only [Ship limits](ship.md) |
+| E-03 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | fake runtime only [Ship limits](ship.md) |
 
 ## Required links
 

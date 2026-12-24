@@ -15,6 +15,7 @@ Issue #383: a person who sees a working card heading the wrong way has no way to
 2. Every note at the revision goes into the next author brief, oldest first.
 3. New authority (this record): when a stopped completion lands for a run a note stopped, and the daemon proves every process of the run ended (cgroup), Control Rod settles the stopped attempt as abandoned in the note sender's name (`reconcileTx`) and queues the next run of the same round (`requeueTx`). The person's note is the request for both. A process-group stop or no containment report leaves the run stopped for a person, as a lost run does.
 4. The next run receives the stopped attempt's outputs as `previous/` inputs, as after an answered question.
+5. Added 2026-12-24 (issue #510): a note can arrive after the author's process has ended, while the project's tests run, so the daemon still reports a success. Before, that completion was refused as stopped and the note waited for a person. Now it lands as the stopped attempt of item 3, under the same rule: only proven containment hands off on its own. A run stopped without a note is refused as before.
 
 ## Out of scope
 

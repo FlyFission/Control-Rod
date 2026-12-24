@@ -149,6 +149,57 @@ describe("a note to a running card", () => {
     expect((await view(id)).package.status).toBe("in-verification");
   });
 
+  // Issue #510: the agent's process has ended and the project's tests run, so the daemon still reports a success.
+  it("starts the next run with the note when the run finished before it could be stopped", async () => {
+    const id = await drafted("LATENOTE");
+    const first = await claimFor("author", ["fake"], id);
+    expect((await note(id, first.run.id, "Use the v2 endpoint")).statusCode).toBe(201);
+    const done = await asDaemon(`/runner/runs/${first.run.id}/complete`, { status: "succeeded", outputs: [{ name: "report.md", content_base64: b64("finished without the note") }], containment: "cgroup" });
+    expect(done.statusCode, done.body).toBe(200);
+    const v = await view(id);
+    // The work that never saw the note is not checked; the same round goes on.
+    expect(v.package.status).toBe("in-work");
+    expect(v.runs.filter((r: Json) => r.role === "pre-check")).toHaveLength(0);
+    const authors = v.runs.filter((r: Json) => r.role === "author");
+    expect(authors).toHaveLength(2);
+    const old = authors.find((r: Json) => r.id === first.run.id);
+    expect(old.status).toBe("stopped");
+    expect(authors.find((r: Json) => r.id === old.requeued_as)).toMatchObject({ status: "queued", round: first.run.round });
+
+    const second = await claimFor("author", ["fake"], id);
+    expect(second.run.id).toBe(old.requeued_as);
+    expect(brief(second)).toContain("> Use the v2 endpoint");
+    const carried = second.inputs.find((i: Json) => i.name === "previous/report.md");
+    expect(Buffer.from(carried.content_base64, "base64").toString()).toBe("finished without the note");
+    await asDaemon(`/runner/runs/${second.run.id}/complete`, { status: "succeeded", outputs: [{ name: "report.md", content_base64: b64("done") }] });
+    expect((await view(id)).package.status).toBe("in-verification");
+  });
+
+  it("keeps a finished run's note waiting for a person when its processes were not proven ended", async () => {
+    const id = await drafted("LATEGROUP");
+    const first = await claimFor("author", ["fake"], id);
+    expect((await note(id, first.run.id, "Change of plan")).statusCode).toBe(201);
+    await asDaemon(`/runner/runs/${first.run.id}/complete`, { status: "succeeded", outputs: [{ name: "report.md", content_base64: b64("done") }], containment: "process-group" });
+    const v = await view(id);
+    expect(v.package.status).toBe("in-work");
+    const authors = v.runs.filter((r: Json) => r.role === "author");
+    expect(authors).toHaveLength(1);
+    expect(authors[0]).toMatchObject({ status: "stopped" });
+    expect(authors[0].requeued_as).toBeUndefined();
+  });
+
+  it("still refuses a finished run's work after a plain stop, and starts nothing", async () => {
+    const id = await drafted("PLAINSTOP");
+    const first = await claimFor("author", ["fake"], id);
+    const stop = await asOwner("POST", `/packages/${id}/runs/${first.run.id}/stop`, {});
+    expect(stop.statusCode, stop.body).toBe(200);
+    const done = await asDaemon(`/runner/runs/${first.run.id}/complete`, { status: "succeeded", outputs: [{ name: "report.md", content_base64: b64("done") }], containment: "cgroup" });
+    expect(done.json().refusal).toMatchObject({ code: "stopped" });
+    const authors = (await view(id)).runs.filter((r: Json) => r.role === "author");
+    expect(authors).toHaveLength(1);
+    expect(authors[0]).toMatchObject({ status: "stopped" });
+  });
+
   it("gives a queued run the note when it starts, with no stop", async () => {
     const id = await drafted("QNOTE");
     const queued = (await view(id)).runs.find((r: Json) => r.role === "author" && r.status === "queued");

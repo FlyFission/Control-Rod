@@ -210,6 +210,11 @@ export function nextLine(i: NextInput): NextLine {
   const noAgent = i.runs?.find((r) => r.status === "queued" && isNoAgentHold(r));
   if (noAgent) return { tone: "needs", text: noAgent.waiting_reason ?? "No agent is ready. Open Setup." };
 
+  // A check held for its checker's usage limit can wait a day (#400): the card says so in the server's
+  // words (whose limit, until when) and offers Setup, where another agent can be made ready to take it.
+  const limitHeld = i.runs?.find((r) => r.status === "queued" && r.role === "pre-check" && r.waiting_cause === "usage-limit");
+  if (limitHeld) return { tone: "needs", text: limitHeld.waiting_reason ?? "The check waits for its agent's usage limit to reset", command: "open-setup" };
+
   if (isIndependenceHold) {
     return {
       tone: "needs",

@@ -79,3 +79,12 @@ owner decision check passed
 OK  .nuclear/changes
 governance ontology check passed
 inventory-ok
+
+After the first CI run (e402db68), which failed the go and typescript jobs:
+
+go: four of the new checker tests needed a program named claude on PATH, which the CI runner does not have. The test now puts its own copy on PATH; product code is unchanged. With no claude on PATH here:
+
+$ CI=1 go test ./internal/runner -run TestCheckerRun -count=3
+PASS (every test, three times)
+
+typescript: apps/web acceptance-receipt.test.tsx "removes the frame at once after a print that throws" counted one timer too many. Not this change's: run alone it fails 12 of 12 times on unmodified main (c136809f) as well. The extra timer is jsdom's own 16 ms rendering timer, so the result in a full run depends on timing. Left as it is.

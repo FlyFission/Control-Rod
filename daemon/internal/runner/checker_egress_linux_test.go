@@ -91,6 +91,9 @@ func runEgressChecker(t *testing.T, api, id, lane string, allowed []string, targ
 	if err := copyRegularFile(self, bin); err != nil {
 		t.Fatal(err)
 	}
+	// The launch names the CLI before it swaps in the verified path, so the name must resolve on a
+	// machine with no Claude Code installed.
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	sum, err := fileDigest(bin)
 	if err != nil {
 		t.Fatal(err)

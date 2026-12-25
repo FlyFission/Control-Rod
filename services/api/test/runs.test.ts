@@ -1701,3 +1701,83 @@ describe("checkout authors when picked", () => {
     }
   });
 });
+
+/** A note overtook an author that had already finished in its checkout (issue #510). */
+describe("a finished author run a note overtook, in a checkout", () => {
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Test", "-c", "user.email=test@example.test", ...args], { cwd, encoding: "utf8" }).trim();
+  const tests = { outcome: "not-run", reason: "the run was stopped before the tests started." };
+
+  /** Starts an author in a fresh checkout, commits there, and sends the run a note. */
+  async function overtaken(key: string, body: (job: Job, frozen: Record<string, string>, moved: string) => Record<string, unknown>, check: (job: Job, id: string, frozen: Record<string, string>, moved: string, done: DaemonReply) => Promise<void>) {
+    const root = mkdtempSync(join(realpathSync(homedir()), "cr-overtaken-"));
+    const base = join(root, "demo");
+    const path = join(root, ".worktrees", "demo", "topic");
+    try {
+      mkdirSync(base);
+      git(base, "init", "-b", "main");
+      git(base, "commit", "--allow-empty", "-m", "Initial commit");
+      mkdirSync(dirname(path), { recursive: true });
+      git(base, "worktree", "add", "-b", "topic", path);
+      const id = await releasedPackage(key, "general-author", { repo: "demo", branch: "topic", local_path: path, workspace_root: root });
+      const job = (await claim(["fake"], true)) as Job;
+      expect(job.run).toMatchObject({ role: "author", package_id: id });
+      const frozen = (job.run as unknown as { checkout: Record<string, string> }).checkout;
+      git(path, "commit", "--allow-empty", "-m", "Author's commit");
+      const moved = git(path, "rev-parse", "HEAD");
+      expect(moved).not.toBe(frozen.head);
+      const sent = await asOwner("POST", `/packages/${id}/runs/${job.run.id}/follow-up`, { text: "Use the v2 endpoint" });
+      expect(sent.statusCode, sent.body).toBe(201);
+      const done = await complete(job, { outputs: [{ name: "p.md", content_base64: b64("# P") }], containment: "cgroup", ...body(job, frozen, moved) });
+      await check(job, id, frozen, moved, done);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+  const authors = async (id: string) => (await h.db.query<{ id: string }>("select id from runs where package_id = $1 and role = 'author'", [id])).rows;
+
+  it("starts the next run at the commit the finished one left, and keeps its test record without moving the card", async () => {
+    await overtaken("OVERTAKEN",
+      (job, frozen, moved) => ({ status: "succeeded", tests, trace: trace(job, { checkout: frozen, checkout_final: { branch: "topic", head: moved } }) }),
+      async (job, id, frozen, moved, done) => {
+        expect(done.statusCode, done.body).toBe(200);
+        const old = await runRow(job.run.id);
+        expect(old?.status).toBe("stopped");
+        expect(old?.body.tests).toEqual(tests);
+        expect((await h.db.query("select 1 from events where body->>'type' = 'package.tests' and body->>'subject' = $1", [id])).rowCount).toBe(0);
+        expect((await h.db.query("select 1 from runs where package_id = $1 and role = 'pre-check'", [id])).rowCount).toBe(0);
+        const next = (await claim(["fake"], true)) as Job;
+        expect(next.run).toMatchObject({ id: old?.body.requeued_as, role: "author", round: 1, package_id: id });
+        expect((next.run as unknown as { checkout: Record<string, string> }).checkout).toEqual({ ...frozen, head: moved });
+        await complete(next, { status: "failed", error: "test over", outputs: [] });
+        await h.admin.query("update runs set status = 'stopped' where package_id = $1 and status = 'queued'", [id]);
+      });
+  });
+
+  it("does not take the final commit of a run the daemon reported stopped", async () => {
+    await overtaken("REALSTOP",
+      (job, frozen, moved) => ({ status: "stopped", error: "stopped by the owner", trace: trace(job, { checkout: frozen, checkout_final: { branch: "topic", head: moved } }) }),
+      async (job, id, frozen, _moved, done) => {
+        expect(done.statusCode, done.body).toBe(200);
+        const next = (await claim(["fake"], true)) as Job;
+        expect(next.run).toMatchObject({ id: (await runRow(job.run.id))?.body.requeued_as, package_id: id });
+        expect((next.run as unknown as { checkout: Record<string, string> }).checkout).toEqual(frozen);
+        await complete(next, { status: "failed", error: "test over", outputs: [] });
+        await h.admin.query("update runs set status = 'stopped' where package_id = $1 and status = 'queued'", [id]);
+      });
+  });
+
+  it.each([
+    ["NOTETRACE", "no trace", () => undefined],
+    ["NOTEFINAL", "no final checkout", (job: Job, frozen: object) => trace(job, { checkout: frozen })],
+    ["NOTEBRANCH", "another branch", (job: Job, frozen: object, moved: string) => trace(job, { checkout: frozen, checkout_final: { branch: "other", head: moved } })],
+  ] as const)("refuses the reported success and starts nothing: %s, %s", async (key, _why, traceOf) => {
+    await overtaken(key,
+      (job, frozen, moved) => { const t = traceOf(job, frozen, moved); return { status: "succeeded", ...(t ? { trace: t } : {}) }; },
+      async (job, id, _frozen, _moved, done) => {
+        expect(done.json().refusal?.code).toBe("invalid-trace");
+        expect((await runRow(job.run.id))?.status).toBe("failed");
+        expect((await h.db.query("select 1 from outputs where run_id = $1", [job.run.id])).rowCount).toBe(0);
+        expect(await authors(id)).toHaveLength(1);
+      });
+  });
+});

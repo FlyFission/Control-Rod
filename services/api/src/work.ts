@@ -791,9 +791,14 @@ async function queueRun(c: Tx, cfg: WorkConfig, packageId: string, revision: num
   // A later author round starts from where the last successful one left the checkout: the daemon
   // accepts a descendant commit at the end of a run but requires an exact match at launch, so the
   // binding's head advances to that run's recorded checkout_final.head (same branch and identity).
+  // A run that finished but landed stopped, because a note overtook it (applyCompletion), counts too:
+  // its final checkout passed the same checks. Any other stopped run's does not, since the daemon may
+  // have found history rewritten there; the launch check then stops the next run for a person.
   if (checkout && role === "author") {
     const prior = (await c.query<{ body: Json }>(
-      `select body from runs where package_id = $1 and role = 'author' and status = 'succeeded'
+      `select body from runs where package_id = $1 and role = 'author'
+         and (status = 'succeeded' or (status = 'stopped' and exists (select 1 from events
+           where events.body->>'type' = 'run.stopped' and events.body->>'subject' = runs.id and events.body->'data'->>'reported' = 'succeeded')))
          and body->'trace'->'checkout_final'->>'head' is not null order by created_at desc, id desc limit 1`,
       [packageId],
     )).rows[0]?.body;
@@ -3179,6 +3184,13 @@ export async function followUpRun(db: Db, cfg: WorkConfig, user: string, package
   });
 }
 
+/** Who sent the newest note to this run, if anyone did. */
+async function newestNoteTo(c: Tx, row: RunRow): Promise<{ who: string | null } | undefined> {
+  return (await c.query<{ who: string | null }>(
+    "select body->'actor'->>'id' as who from events where body->>'type' = 'package.follow-up' and body->>'subject' = $1 and body->'data'->>'run' = $2 order by seq desc limit 1",
+    [row.package_id, row.id])).rows[0];
+}
+
 /**
  * A run the owner stopped to send a note has landed stopped: the next run of the same round starts
  * now, with the note in its brief. Only while it is still the newest author run of the card's
@@ -3190,9 +3202,7 @@ export async function followUpRun(db: Db, cfg: WorkConfig, user: string, package
 async function followUpHandoff(c: Tx, cfg: WorkConfig, runId: string, containment: string | undefined): Promise<void> {
   const row = (await c.query<RunRow>(`select ${RUN_ROW_COLUMNS} from runs where id = $1`, [runId])).rows[0];
   if (!row || row.role !== "author" || row.status !== "stopped" || row.body.requeued_as) return;
-  const note = (await c.query<{ who: string | null }>(
-    "select body->'actor'->>'id' as who from events where body->>'type' = 'package.follow-up' and body->>'subject' = $1 and body->'data'->>'run' = $2 order by seq desc limit 1",
-    [row.package_id, row.id])).rows[0];
+  const note = await newestNoteTo(c, row);
   if (!note) return;
   const pkg = await currentPackage(c, row.package_id);
   if (!pkg || pkg.revision !== row.package_revision || !["in-work", "released"].includes(pkg.status)) return;
@@ -3818,6 +3828,13 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
   requireLegacyRun(row);
   // A run SCRAM stopped reports into quarantine: retained privately with its digests, never applied.
   if (row.body.scram_id || (await scramHolding(c, await runSubject(c, row)))) throw new Refusal(409, "scram-quarantined", `SCRAM ${String(row.body.scram_id)} stopped this run; what it reported is quarantined for review`);
+  // A note can arrive after the author's process has ended, while the project's tests run; the daemon
+  // then still reports a success (issue #510). That work never saw the note, so it lands as the
+  // stopped attempt it is: its files are kept, and followUpHandoff starts the next run with both.
+  // Its evidence is still held to what a success must show, because the next run builds on it.
+  const reported = body.status;
+  const overtaken = row.role === "author" && Boolean(row.body.stop_requested_at) && reported === "succeeded" && !row.body.preparation_manifest_digest && Boolean(await newestNoteTo(c, row));
+  if (overtaken) body = { ...body, status: "stopped" };
   // A pre-check that was asked to stop still reports. Its pass is not admitted; the report and the
   // inconclusive attempt are. Every other role's success is refused, as before.
   if (row.body.stop_requested_at && (body.status === "succeeded" || row.body.preparation_manifest_digest) && !(row.role === "pre-check" && body.status === "succeeded")) {
@@ -3840,7 +3857,7 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
     outputs.push({ name: o.name, bytes: strictBase64(o.content_base64, `The output ${o.name}`) });
   }
   // A bound run's success is evidence only with the trace that names its checkout.
-  if (row.body.checkout && body.status === "succeeded" && body.trace === undefined) {
+  if (row.body.checkout && reported === "succeeded" && body.trace === undefined) {
     throw new Refusal(400, "invalid-trace", "A run bound to a checkout must report an execution trace naming that checkout");
   }
   if (body.trace !== undefined) {
@@ -3856,7 +3873,7 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
       throw new Refusal(400, "invalid-trace", "The execution trace's checkout does not match the checkout frozen into the run");
     }
     // What the daemon found after the run must agree with the frozen branch; a success needs it.
-    if (row.body.checkout && body.status === "succeeded") {
+    if (row.body.checkout && reported === "succeeded") {
       const final = body.trace.checkout_final;
       if (!final) throw new Refusal(400, "invalid-trace", "A succeeded run bound to a checkout must report the checkout it found after the run");
       if (final.branch !== row.body.checkout.branch) {
@@ -3893,8 +3910,9 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
   }
   if (body.trace) finished.trace = body.trace;
   // The daemon's run of the project's tests, after a successful author run in a checkout. Any other
-  // run's is dropped: only an author's work is tested.
-  if (body.tests !== undefined && row.role === "author" && row.body.checkout && finished.status === "succeeded") {
+  // run's is dropped: only an author's work is tested. A run a note overtook keeps its record, which
+  // moves nothing: only a succeeded run's tests decide where a card goes.
+  if (body.tests !== undefined && row.role === "author" && row.body.checkout && (finished.status === "succeeded" || overtaken)) {
     const tests = maskSecretsDeep(withoutNul(body.tests));
     validate(cfg, "TestRun.json", tests);
     finished.tests = tests;
@@ -3971,6 +3989,7 @@ async function applyCompletion(c: Tx, cfg: WorkConfig, row: RunRow, key: string,
     package: row.package_id,
     role: row.role,
     round: row.round,
+    ...(overtaken ? { reported } : {}),
     outputs: outputs.map((o) => ({ name: o.name, sha256: sha256(o.bytes) })),
   });
   const mismatch = modelMismatch(finished.trace);

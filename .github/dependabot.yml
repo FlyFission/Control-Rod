@@ -14,6 +14,14 @@ updates:
       # The runtime is Node 22 (mise.toml); types for a newer Node hide real errors.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # TypeScript 7 (the native port) breaks contract regeneration (createKeywordTypeNode) and
+      # builds on all five platforms (#573). Drop this when the toolchain supports 7.
+      - dependency-name: typescript
+        versions: [">= 7"]
+      # Mermaid 13 ships an https://example.com placeholder in its bundle, which fails the
+      # offline-assets check (#572). Drop this when the placeholder is allowed as never-fetched or self-hosted.
+      - dependency-name: mermaid
+        versions: [">= 13"]
   - package-ecosystem: cargo
     directory: /
     schedule: { interval: weekly }

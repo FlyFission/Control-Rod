@@ -7,7 +7,7 @@ import { digest, validateRawJson, type PreparationGuard } from "../kernel.js";
 import { Refusal } from "../refusal.js";
 import type { PackageRow, WorkConfig } from "../work-types.js";
 import { preparedExecutionGuard } from "./lifecycle.js";
-import { rawSha256 } from "./basis.js";
+import { rawSha256 } from "./raw-digest.js";
 import { preparationForSubject } from "./release.js";
 import type {
   CriterionResultSubmission,

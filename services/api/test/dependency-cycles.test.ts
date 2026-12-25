@@ -25,28 +25,16 @@ const ALLOWED_CYCLES: string[] = [
   "src/outfall.ts > src/repos.ts",
   // practice.ts uses createWorkspaceProject, listWorkspaceProjects from workspace-projects.ts; workspace-projects.ts uses refusePracticePick from practice.ts.
   "src/practice.ts > src/workspace-projects.ts",
-  // preparation/artifacts.ts uses rawSha256 from preparation/basis.ts; preparation/basis.ts uses acceptedPackageOutputs from preparation/inputs.ts; preparation/inputs.ts uses requireAuthorOutputs from preparation/artifacts.ts.
-  "src/preparation/artifacts.ts > src/preparation/basis.ts > src/preparation/inputs.ts",
-  // preparation/artifacts.ts uses rawSha256 from preparation/basis.ts; preparation/basis.ts uses acceptedPackageOutputs from preparation/inputs.ts; preparation/inputs.ts uses currentPackage, subjectOf from work.ts; work.ts uses authorOutputIntegrity from preparation/artifacts.ts.
-  "src/preparation/artifacts.ts > src/preparation/basis.ts > src/preparation/inputs.ts > src/work.ts",
-  // preparation/artifacts.ts uses rawSha256 from preparation/basis.ts; preparation/basis.ts uses currentPackage from work.ts; work.ts uses authorOutputIntegrity from preparation/artifacts.ts.
-  "src/preparation/artifacts.ts > src/preparation/basis.ts > src/work.ts",
-  // preparation/artifacts.ts uses rawSha256 from preparation/basis.ts; preparation/basis.ts uses currentPackage from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts; preparation/lifecycle.ts uses requireAuthorOutputs from preparation/artifacts.ts.
-  "src/preparation/artifacts.ts > src/preparation/basis.ts > src/work.ts > src/preparation/lifecycle.ts",
-  // preparation/artifacts.ts uses rawSha256 from preparation/basis.ts; preparation/basis.ts uses currentPackage from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, currentCriterionResults, criterionResultFlags, criterionResultSchemaInputs from preparation/results.ts; preparation/results.ts uses requireAuthorOutputs from preparation/artifacts.ts.
-  "src/preparation/artifacts.ts > src/preparation/basis.ts > src/work.ts > src/preparation/results.ts",
-  // preparation/artifacts.ts uses rawSha256 from preparation/basis.ts; preparation/basis.ts uses currentPackage from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, currentCriterionResults, criterionResultFlags, criterionResultSchemaInputs from preparation/results.ts; preparation/results.ts uses preparedExecutionGuard from preparation/lifecycle.ts; preparation/lifecycle.ts uses requireAuthorOutputs from preparation/artifacts.ts.
-  "src/preparation/artifacts.ts > src/preparation/basis.ts > src/work.ts > src/preparation/results.ts > src/preparation/lifecycle.ts",
-  // preparation/basis.ts uses acceptedPackageOutputs from preparation/inputs.ts; preparation/inputs.ts uses rawSha256, captureInput, readBasisFile, readRepositoryBasis, resolveBasis from preparation/basis.ts.
+  // preparation/basis.ts uses acceptedPackageOutputs from preparation/inputs.ts; preparation/inputs.ts uses captureInput, readBasisFile, readRepositoryBasis, resolveBasis from preparation/basis.ts.
   "src/preparation/basis.ts > src/preparation/inputs.ts",
-  // preparation/basis.ts uses currentPackage from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts; preparation/lifecycle.ts uses rawSha256, resolveBasis from preparation/basis.ts.
+  // preparation/basis.ts uses currentPackage from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts; preparation/lifecycle.ts uses resolveBasis from preparation/basis.ts.
   "src/preparation/basis.ts > src/work.ts > src/preparation/lifecycle.ts",
   // preparation/basis.ts uses currentPackage from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts; preparation/lifecycle.ts uses preparationForSubject from preparation/release.ts; preparation/release.ts uses resolveBasis from preparation/basis.ts.
   "src/preparation/basis.ts > src/work.ts > src/preparation/lifecycle.ts > src/preparation/release.ts",
   // preparation/basis.ts uses currentPackage from work.ts; work.ts uses preparationForSubject, preparedReleaseGuard, persistReleaseManifest from preparation/release.ts; preparation/release.ts uses resolveBasis from preparation/basis.ts.
   "src/preparation/basis.ts > src/work.ts > src/preparation/release.ts",
-  // preparation/basis.ts uses currentPackage from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, currentCriterionResults, criterionResultFlags, criterionResultSchemaInputs from preparation/results.ts; preparation/results.ts uses rawSha256 from preparation/basis.ts.
-  "src/preparation/basis.ts > src/work.ts > src/preparation/results.ts",
+  // preparation/basis.ts uses currentPackage from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, currentCriterionResults, criterionResultFlags, criterionResultSchemaInputs from preparation/results.ts; preparation/results.ts uses preparedExecutionGuard from preparation/lifecycle.ts; preparation/lifecycle.ts uses resolveBasis from preparation/basis.ts.
+  "src/preparation/basis.ts > src/work.ts > src/preparation/results.ts > src/preparation/lifecycle.ts",
   // preparation/basis.ts uses currentPackage from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, currentCriterionResults, criterionResultFlags, criterionResultSchemaInputs from preparation/results.ts; preparation/results.ts uses preparationForSubject from preparation/release.ts; preparation/release.ts uses resolveBasis from preparation/basis.ts.
   "src/preparation/basis.ts > src/work.ts > src/preparation/results.ts > src/preparation/release.ts",
   // preparation/basis.ts uses currentPackage from work.ts; work.ts uses enrollPreparationTx, advancePreparationRevision from preparation/store.ts; preparation/store.ts uses captureInput, resolveBasis from preparation/basis.ts.

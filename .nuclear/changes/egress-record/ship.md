@@ -1,6 +1,6 @@
 # Ship: egress record for author runs
 
-Release decision: **not approved yet. The owner's yes of 2026-12-10 covers head `0196e53d`. The trust-surface files changed after it, so a new yes is needed (see Pending signature).**
+Release decision: **the owner signed off the trust-surface changes on 2026-12-25, at head `5b00349e` (see Second signature). Merge on green CI.** The owner's earlier yes, of 2026-12-10, covers head `0196e53d`.
 
 ## Signature
 
@@ -12,19 +12,40 @@ Recorded under [sole-maintainer sign-off](../../../docs/collaboration.md#sole-ma
 | approve merge: `spec/` | Asked by the agent (omp) in the owner's omp session on 2026-12-10, after the review of #361, #332, #331 and #316: the paragraph quoted word for word below, at head `0196e53d` | "Yes, I approve merging #330. Record it, merge main into the branch, then merge once CI is green.", Ben Huffer, project owner and sole maintainer | 2026-12-10, in the owner's omp session, answered after the question and before 00:53 UTC on 2026-12-11 (19:53 America/New_York on 2026-12-10); the chat has no finer timestamp | The owner's omp session on 2026-12-10 | An agent (omp) working for the owner, from the owner's answer. Ben Huffer did not write this entry |
 | approve merge: `tests/redteam/` | Asked by the agent (omp) in the owner's omp session on 2026-12-10, after the review of #361, #332, #331 and #316: the paragraph quoted word for word below, at head `0196e53d` | "Yes, I approve merging #330. Record it, merge main into the branch, then merge once CI is green.", Ben Huffer, project owner and sole maintainer | 2026-12-10, in the owner's omp session, answered after the question and before 00:53 UTC on 2026-12-11 (19:53 America/New_York on 2026-12-10); the chat has no finer timestamp | The owner's omp session on 2026-12-10 | An agent (omp) working for the owner, from the owner's answer. Ben Huffer did not write this entry |
 
-### Pending signature
+### Second signature, 2026-12-25
 
-These changes came after the yes above, so it does not cover them ([condition 2](../../../docs/collaboration.md#sole-maintainer-sign-off)).
+These changes came after the yes of 2026-12-10, so it does not cover them, and the owner was asked again ([condition 2](../../../docs/collaboration.md#sole-maintainer-sign-off)).
 
-| Trust surface | What changed after the yes | Decision |
+| Trust surface | What changed after the yes of 2026-12-10 | Decision |
 |---|---|---|
-| `daemon/internal/runner/` | `egress_proxy.go`: a plain HTTP request that fails after its connection was made is recorded `filter_stopped` or `error`, not `upstream_failed`. `daemon.go`: merged with main, so the undelivered-record check runs before the project's tests, and a run it fails does not run them. Tests: the ends above, and a stub API for main's newer author-run tests (`tests_baseline_test.go`, `tests_gate_test.go`, `checkout_test.go`). | Pending |
-| `spec/` | The comment on `EgressConnection.end` in `work.tsp` now says `upstream_failed` means no connection was made. The generated files follow. No field or value changed. | Pending |
-| `tests/redteam/` | The two new cases are RT-036 (active) and RT-037 (pending). They were RT-027 and RT-028 in the question below; main took those ids for other cases. Their text is unchanged. | Pending |
+| `daemon/internal/runner/` | `egress_proxy.go`: a plain HTTP request that fails after its connection was made is recorded `filter_stopped` or `error`, not `upstream_failed`. `daemon.go`: merged with main, so the undelivered-record check runs before the project's tests, and a run it fails does not run them. Tests: the ends above, and a stub API for main's newer author-run tests (`tests_baseline_test.go`, `tests_gate_test.go`, `checkout_test.go`). | Signed off 2026-12-25 |
+| `spec/` | The comment on `EgressConnection.end` in `work.tsp` now says `upstream_failed` means no connection was made. The generated files follow. No field or value changed. | Signed off 2026-12-25 |
+| `tests/redteam/` | The two new cases are RT-036 (active) and RT-037 (pending). They were RT-027 and RT-028 in the question below; main took those ids for other cases. Their text is unchanged. | Signed off 2026-12-25 |
+
+Recorded by the agent (Claude) from the owner's own answer. The agent does not sign for the owner.
+
+| Field | Entry |
+|---|---|
+| Decision | Sign off the trust-surface changes in PR 330 (`daemon/internal/runner/`, `spec/`, `tests/redteam/`) and merge it to main once CI is green |
+| Question | "Merge Nuclides 18, sign off and merge Control-Rod 330 (daemon/internal/runner/, spec/, tests/redteam/), and close Site civil 11?" (decision card in the owner's project thread). The message posted with the card named this pull request, its head and the three surfaces, and is quoted below |
+| Answer | Ben Huffer chose "Do all three, with sign-off on 330" |
+| Given | 2026-12-25T02:53:59Z (UTC), on the decision card in the project thread |
+| Head when asked | `5b00349ebafa65f6511b78c5f72d6150f227168c` |
+| Later changes | This record only (`.nuclear/` is not a trust surface) |
+| Limit | Covers PR 330 as it stood when asked; merged only on green CI |
+
+The message posted with the card, word for word on this pull request:
+
+> Control-Rod 330, at head `5b00349e`: this needs your recorded sign-off, because three protected areas changed after your December 10 yes. Checks are green.
+>
+> - `daemon/internal/runner/`: a plain web request that fails after connecting is now recorded as stopped or error, and the undelivered-record check runs before the project's tests.
+> - `spec/`: one comment was reworded to match. No field or value changed.
+> - `tests/redteam/`: the two new cases were renumbered RT-036 and RT-037.
+> - The effects you accepted on December 10 still apply. For example, an author run now fails if the control plane is down when it ends.
 
 ### The question of 2026-12-10
 
-The question covered all three surfaces at once. Head when asked: `0196e53d`. Later changes are listed under Pending signature.
+The question covered all three surfaces at once. Head when asked: `0196e53d`. Later changes are listed under Second signature.
 
 The question, word for word:
 

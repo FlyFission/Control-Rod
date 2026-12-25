@@ -178,10 +178,11 @@ func TestRoomHoldsUntilSetupIsConfirmed(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the task was never sent after setup was confirmed")
 	}
-	time.Sleep(100 * time.Millisecond)
-	keys <- []byte("\x1b")
-	time.Sleep(100 * time.Millisecond)
-	keys <- []byte("q\r")
+	// /quit is the prompt's own way out. A lone Esc waits out a 40 ms quiet gap before it
+	// becomes KeyEsc; on a starved runner that flush lost the race with the next chunk, the
+	// decoder read "\x1bq" as Alt+q, the quit key never arrived and the room never ended.
+	keys <- []byte("/quit\r")
+	keys <- []byte("\r")
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
@@ -218,10 +219,9 @@ func TestRoomIsNotHeldWhenSetupCannotBeRead(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the task was never sent")
 	}
-	time.Sleep(100 * time.Millisecond)
-	keys <- []byte("\x1b")
-	time.Sleep(100 * time.Millisecond)
-	keys <- []byte("q\r")
+	// /quit, not Esc then q: the lone-Esc quiet gap lost the race on a starved runner (see above).
+	keys <- []byte("/quit\r")
+	keys <- []byte("\r")
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

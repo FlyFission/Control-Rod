@@ -1,0 +1,81 @@
+Checks run on 2026-12-25 at 6665303a (before this file was added), in a Linux container as root, with bubblewrap 0.9.0.
+
+$ cd daemon && test -z "$(gofmt -l .)" && go vet ./... && GOOS=darwin go vet ./internal/runner && echo fmt-and-vet-ok
+fmt-and-vet-ok
+
+$ cd daemon && go test ./... -count=1 | grep -E '^(--- FAIL|ok|FAIL)'
+ok  	github.com/flyfission/control-rod/daemon/cmd/controlrod	5.118s
+ok  	github.com/flyfission/control-rod/daemon/internal/agentupdate	0.006s
+ok  	github.com/flyfission/control-rod/daemon/internal/assurance	0.043s
+ok  	github.com/flyfission/control-rod/daemon/internal/confinement	0.303s
+ok  	github.com/flyfission/control-rod/daemon/internal/digest	0.003s
+ok  	github.com/flyfission/control-rod/daemon/internal/governance	0.300s
+ok  	github.com/flyfission/control-rod/daemon/internal/providermatrix	0.012s
+--- FAIL: TestRunCheckGitDiffNeutralizesTextconvOverridesAndReadsBaseCriteria (0.29s)
+FAIL
+FAIL	github.com/flyfission/control-rod/daemon/internal/runner	83.725s
+ok  	github.com/flyfission/control-rod/daemon/internal/terminal	23.979s
+ok  	github.com/flyfission/control-rod/daemon/internal/tui	4.468s
+ok  	github.com/flyfission/control-rod/daemon/internal/wire	0.020s
+FAIL
+
+The failure above is the machine's, not this change's: the test's own precondition (plain git diff runs a repo's textconv) is not met here, and it fails the same way on main (c136809f).
+
+$ cd daemon && CI=1 go test -race ./internal/runner -count=1 -run 'Egress|Checker|Bridge|Fence|Attest' | grep -E '^(--- FAIL|ok|FAIL)'
+ok  	github.com/flyfission/control-rod/daemon/internal/runner	64.854s
+
+$ cd daemon && go test ./internal/runner -count=1 -v -run 'TestCheckerRun|TestBridge|TestCheckerAdmissionStill' 2>&1 | grep -E '^\s*(--- |ok|FAIL)'
+--- PASS: TestCheckerRunGoesThroughTheFilterAndSendsItsRecord (2.08s)
+--- PASS: TestCheckerRunOnTheRestrictedLaneReachesNothing (2.07s)
+--- PASS: TestCheckerRunOnTheRestrictedLaneFailsClosedWithoutTheFilter (0.08s)
+    --- PASS: TestCheckerRunOnTheRestrictedLaneFailsClosedWithoutTheFilter/switched_off (0.04s)
+    --- PASS: TestCheckerRunOnTheRestrictedLaneFailsClosedWithoutTheFilter/cannot_start (0.04s)
+--- PASS: TestCheckerRunWhoseRecordIsNotDeliveredGivesNoVerdict (2.07s)
+--- PASS: TestCheckerRunWithTheFilterOffSaysSo (2.07s)
+--- PASS: TestBridgesUseTheRunsFilterThroughTheFence (0.03s)
+--- PASS: TestCheckerRunTmpIsRemovedAlone (0.00s)
+--- PASS: TestCheckerAdmissionStillRefusesAProxyVariable (0.00s)
+--- PASS: TestBridgeProxyTakesTheRunsFilterOrRefuses (0.00s)
+ok  	github.com/flyfission/control-rod/daemon/internal/runner	8.409s
+
+$ pnpm -r run typecheck | grep -E 'Done|error'
+apps/desktop typecheck: Done
+apps/web typecheck: Done
+services/api typecheck: Done
+
+$ cd services/api && npx vitest run 2>&1 | grep -E '^ FAIL|Test Files|  Tests'
+ FAIL  test/terminal-status.test.ts > terminal status bar > never follows a .git an agent re-pointed at a Git folder of its own
+ Test Files  1 failed | 166 passed | 2 skipped (169)
+      Tests  1 failed | 1993 passed | 4 skipped (1998)
+
+Any terminal-status failure above is the machine's: its precondition (plain git status runs an agent's configured command) is not met here, and it fails the same way at e2c8c1da, without this change.
+
+$ cd apps/web && npx vitest run 2>&1 | grep -E '^ FAIL|Test Files|  Tests'
+ Test Files  175 passed (175)
+      Tests  2123 passed (2123)
+
+$ pnpm --filter @control-rod/web run check:dist 2>&1 | tail -1
+offline assets check passed
+
+$ pnpm spec >/dev/null 2>&1; git status --porcelain -- spec/generated daemon/internal/wire/schemas services/api/src/preparation/schema.d.ts; echo drift-check-done
+drift-check-done
+
+$ uv run --no-project --with pyyaml==6.0.3 python tools/check_redteam.py
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+38 red-team cases (9 active, 29 pending)
+
+$ uv run --no-project --with pytest==9.1.1 --with pyyaml==6.0.3 python -m pytest -q tools 2>&1 | tail -4
+Installed 6 packages in 229ms
+.................................................... [ 33%]
+.........................................................................................................    [100%]
+157 passed, 128 subtests passed in 16.97s
+
+$ for c in public_claims originality offline_assets agents_map owner_decisions evidence_manifest governance_ontology; do python3 tools/check_$c.py | tail -1; done; python3 tools/generate_command_inventory.py --check && echo inventory-ok
+public claims check passed
+originality check passed
+offline assets check passed
+agent map check passed
+owner decision check passed
+OK  .nuclear/changes
+governance ontology check passed
+inventory-ok

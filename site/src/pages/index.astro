@@ -1,40 +1,18 @@
 ---
 import Page from "../layouts/Page.astro";
 import { download, facts, href } from "../lib/site";
-import Reactor from "../components/Reactor.astro";
 
-const seats = [
-  { name: "Claude Code", mark: "claude", status: "Builds · checks", on: true },
-  { name: "Codex", mark: "codex", status: "Builds · checks", on: true },
-  { name: "Antigravity", mark: "agy", status: "Checks", on: true },
-  { name: "Grok", mark: "grok", status: "Builds · checks", on: true },
-  { name: "OpenCode", mark: "opencode", status: "Builds · open models", on: true },
-  { name: "Your model", mark: null, status: "Planned", on: false },
+// Original screenshot width, then the left, top and width of a 2:1 detail.
+const tour = [
+  { id: "board", label: "Board", frame: [1440,836,290,600],
+    title: "See what needs you.", copy: "The key change needs another reviewer. The login fix is ready for you. Other tasks keep moving." },
+  { id: "workflow", label: "Agents", frame: [1920,935,635,638],
+    title: "Choose who checks the work.", copy: "Here Claude Code builds and Codex reviews the change and test evidence. You choose the pair." },
+  { id: "inbox", label: "Inbox", frame: [1440,264,65,600],
+    title: "Keep the final say.", copy: "The login fix passed its independent check. Inspect the evidence before signing with your passkey. Accepted changes get a receipt." },
+  { id: "control-room", label: "Usage", frame: [1440,268,538,578],
+    title: "Check your limits.", copy: "See how much of your subscription is left and when it resets before starting another task." },
 ];
-
-// The drawn board: an illustration of how work moves, so it stays true as the app changes.
-// Each card has an author and a different checker.
-const tasks = [
-  { t: "Fix login redirect", a: "claude", c: "codex" },
-  { t: "Retry webhook on 429", a: "codex", c: "claude" },
-  { t: "Upgrade worker to Node 22", a: "agy", c: "codex" },
-  { t: "Cache search index", a: "grok", c: "claude" },
-  { t: "Rotate signing keys", a: "codex", c: "agy" },
-  { t: "Flaky checkout test", a: "claude", c: "grok" },
-];
-const cols = [
-  { id: "build", name: "Building", tag: "AUTHOR" },
-  { id: "check", name: "Checking, blind", tag: "CHECKER" },
-  { id: "you", name: "Needs you", tag: "YOU" },
-  { id: "done", name: "Accepted", tag: "DRAFT PR" },
-];
-const startStage = [0, 0, 1, 1, 2, 3];
-const stageName = ["build", "check", "you", "done"] as const;
-const stageLabel = ["building", "checking", "needs your sign-off", "accepted · draft PR"];
-const boardCards = tasks.map((task, i) => {
-  const stage = startStage[i];
-  return { ...task, i, stage, col: stageName[stage], mark: stage === 1 ? task.c : task.a, label: stageLabel[stage] };
-});
 
 // Identify the OS, but let people choose their own architecture and package.
 // Mac user agents can report Intel on Apple silicon; Linux UAs do not establish Ubuntu.
@@ -49,8 +27,6 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
       <div class="plant">
         <img class="base" src={href("shared/plant/base.webp")} alt="" width="2400" height="1500" fetchpriority="high" />
         <img class="core healthy" src={href("shared/plant/core-healthy.webp")} alt="" width="1428" height="1050" />
-        <img class="core tripped" src={href("shared/plant/core-tripped.webp")} alt="" width="1428" height="1050" loading="lazy" />
-        <div class="glow"></div>
       </div>
     </div>
     <div class="wrap launch">
@@ -60,24 +36,24 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
         <p class="lede"><b>One builds. Another checks. You decide.</b><br />Turn a task into a draft pull request with a second provider reviewing the change by default. Use the coding agents and subscriptions you already have.</p>
         <div class="actions">
           <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
-          <a class="link" href="#workflow">See how it works ↓</a>
+          <a class="link" href="#workflow">Explore the app ↓</a>
         </div>
-        <p class="under-cta"><a href={download.primary}>Mac, Ubuntu and Windows via WSL</a> · <a href={facts.repo}>GitHub</a> · <a href={`${facts.repo}/blob/main/docs/quickstart-check.md`}>Check an existing branch instead</a></p>
+        <p class="under-cta"><a href={download.primary}>Mac, Ubuntu and Windows via WSL</a> · <a href={`${facts.repo}/blob/main/docs/quickstart-check.md`}>Check an existing branch</a></p>
       </div>
       <article class="review" aria-label="Example of an independent review">
         <header>Example review <span>Checkout</span></header>
         <h2>Give shoppers free shipping on orders of $50 or more.</h2>
         <div class="entry">
-          <strong>Builder</strong> · Example change
+          <strong>Builder</strong>
           <p>Added free shipping. Tests pass for $49 and $51.</p>
         </div>
         <div class="entry finding">
-          <strong>Reviewer</strong> · Independent check
-          <p>What about exactly $50? Those shoppers still pay for shipping.</p>
+          <strong>Reviewer</strong>
+          <p>At exactly $50, shoppers still pay for shipping.</p>
           <details>
             <summary>See the fix</summary>
             <code><del>− subtotal &gt; 50</del><ins>+ subtotal &gt;= 50</ins></code>
-            <p>Add a test for $50 so this stays fixed.</p>
+            <p>At $50, shipping is now free.</p>
           </details>
         </div>
         <details class="limits">
@@ -89,112 +65,47 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
     </div>
   </section>
 
-  <div class="walk" id="walk">
-    <div class="spine" aria-hidden="true"><i></i></div>
-
-    <section class="area" id="workflow" aria-labelledby="board-title">
-      <div class="wrap">
-        <p class="tag">The board</p>
-        <h2 id="board-title">See what needs your attention.</h2>
-        <p class="plain">Each task gets its own workspace. The reviewer sees the task, change and test evidence without the author’s own notes. Amber marks decisions waiting for you.</p>
-        <figure class="console">
-          <div class="console-bar" aria-hidden="true">
-            <span class="leds"><i></i><i></i><i></i></span>
-            <span>Sample board · drawing</span>
-            <span class="rec"><span>Moving</span></span>
-          </div>
-          <p class="sr-only">A drawing of a board: cards are built by one agent, checked blind by an agent from another company, wait in amber when they need you, then are accepted and get a draft pull request.</p>
-          <div class="board" id="board" aria-hidden="true">
-            {cols.map((c) => (
-              <div class={`col col-${c.id}`} data-col={c.id}>
-                <div class="col-head"><span>{c.name}</span><em>{c.tag}</em></div>
-                <div class="col-body">
-                  {boardCards.filter((card) => card.col === c.id).map((card) => (
-                    <div class="card" data-task={card.i} data-col={card.col}>
-                      <span class="t">{card.t}</span>
-                      <span class="who">
-                        <img alt="" width="16" height="16" src={href(`shared/agent-marks/${card.mark}.svg`)} />
-                        <s>{card.label}</s>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-            <template id="card-tpl">
-              <div class="card"><span class="t"></span><span class="who"><img alt="" width="16" height="16" /><s></s></span></div>
-            </template>
-          </div>
-          <figcaption class="caption">
-            <span>A drawing of how cards move.</span>
-            <span>Real screens, shown with sample data: <a class="link" href={`${facts.repo}#readme`}>watch the tour</a></span>
-          </figcaption>
-        </figure>
-        <div class="scram" role="group" aria-label="Try the stop switch (demo)">
-          <span class="lamp" aria-hidden="true"></span>
-          <span class="scram-text" aria-live="polite">Demo: agents are working.</span>
-          <button type="button" aria-pressed="false">SCRAM</button>
-        </div>
-        <p class="small">Try SCRAM to stop the sample board. In the app, it stops Control Rod’s managed runs; shells you opened yourself keep running.</p>
-        <script is:inline type="application/json" id="board-data" set:html={JSON.stringify({ tasks, marks: href("shared/agent-marks/") })}></script>
-      </div>
-    </section>
-
-    <section class="area" aria-labelledby="seats-title">
-      <div class="wrap">
-        <p class="tag">Supported agents</p>
-        <h2 id="seats-title">Your agents. Your subscriptions. Your rules.</h2>
-        <p class="plain">Let Claude Code build and Grok review, or have Codex build and Antigravity check. By default, the reviewer comes from a different company.</p>
-        <div class="desk">
-          {seats.map((s) => (
-            <div class={`station${s.on ? "" : " off"}`}>
-              <div class="screen">
-                {s.mark
-                  ? <img src={href(`shared/agent-marks/${s.mark}.svg`)} alt="" width="44" height="44" />
-                  : <span class="glyph" aria-hidden="true">+</span>}
-              </div>
-              <span class="lamp" aria-hidden="true"></span>
-              <b class="plate">{s.name}</b>
-              <span class="role">{s.status}</span>
+  <section class="wrap tour" id="workflow" aria-labelledby="tour-title">
+    <h2 id="tour-title">Inside Control Rod</h2>
+    <p class="small">App screens shown with sample data</p>
+    <fieldset>
+      <legend class="sr-only">Choose a screen</legend>
+      {tour.map(({ id, label, frame: [width, x, y, crop], title, copy }, i) => (
+        <Fragment>
+          <input type="radio" class="sr-only" name="preview" id={`view-${id}`} checked={i === 0} />
+          <label for={`view-${id}`}>{label}</label>
+          <figure>
+            <figcaption>
+              <h3>{title}</h3>
+              <p>{copy}</p>
+              <a class="link" href={href(`shared/app/${id}.png`)}>View full screen ↗</a>
+            </figcaption>
+            <div class="capture">
+              <img src={href(`shared/app/${id}.png`)} alt={`Control Rod ${label} detail`} loading="lazy"
+                style={{ width: `${100 * width / crop}%`, left: `${-100 * x / crop}%`, top: `${-200 * y / crop}%` }} />
             </div>
-          ))}
-        </div>
-        <details class="limits"><summary>Which agents can build in my repo?</summary><p class="small note">Claude Code and Codex can build in your repo automatically. Grok can build on macOS and Linux; OpenCode can build on Linux. OpenCode on macOS is not working yet. Antigravity runs on macOS and builds outside the checkout. If an author is signed out, the next agent in your lineup takes over. If a checker runs out of usage before its verdict, another ready agent that isn't the author steps in. Either way, the card says so.</p>
+          </figure>
+        </Fragment>
+      ))}
+    </fieldset>
+    <div class="providers">
+      {Object.entries({ claude: "Claude Code", codex: "Codex", agy: "Antigravity", grok: "Grok", opencode: "OpenCode" }).map(([mark, name]) => (
+        <span><img src={href(`shared/agent-marks/${mark}.svg`)} alt="" width="20" height="20" />{name}</span>
+      ))}
+    </div>
+    <details class="limits"><summary>Which agents can build in my repo?</summary><p class="small note">Claude Code and Codex can build in your repo automatically. Grok can build on macOS and Linux. OpenCode currently builds on Linux only. Antigravity runs on macOS and builds outside the checkout.</p>
         </details>
+  </section>
+  <section class="closing" aria-labelledby="closing-title">
+    <div class="wrap">
+      <h2 id="closing-title">Try it on a sample project.</h2>
+      <p class="lede">Choose <b>Try a practice run</b> on the board. Built-in scripts take you through a task before you connect your agents.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
+        <a class="link" href={href("docs/first-card/")}>Follow the walkthrough</a>
       </div>
-    </section>
-
-    <section class="area" aria-labelledby="method-title">
-      <div class="wrap">
-        <div class="core-head">
-          <p class="tag">Review settings</p>
-          <h2 id="method-title">Choose when to step in.</h2>
-          <p class="plain">Sign off at each step, review the final change or let routine work through. Accepted changes have receipts. Seal the record with a passkey to verify it offline, and check the seal key separately.</p>
-          <p class="plain">Compare Light and Nuclear to see how much guidance your agents get.</p>
-        </div>
-        <Reactor id="core-home" />
-        <div class="actions"><a class="btn btn-quiet" href={href("method/")}>Read the method</a></div>
-      </div>
-    </section>
-
-    <section class="closing" aria-labelledby="closing-title">
-      <div class="closing-art" aria-hidden="true"><img src={href("shared/plant/base-1440.webp")} alt="" width="1440" height="900" loading="lazy" /></div>
-      <div class="wrap">
-
-        <h2 id="closing-title">Start with a practice run.</h2>
-        <p>On the board, choose <b>Try a practice run</b>. Built-in scripts walk you through a sample project before you connect real agents. Already have agent-written changes? <a class="link" href={`${facts.repo}/blob/main/docs/quickstart-check.md`}>Run an independent branch check</a> instead.</p>
-        <ol class="checklist" aria-label="Get started">
-          <li><span class="lamp" aria-hidden="true"></span>Download the app</li>
-          <li><span class="lamp" aria-hidden="true"></span><a href={href("docs/first-card/")}>Follow the walkthrough</a></li>
-        </ol>
-        <div class="actions">
-          <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
-          <a class="btn btn-quiet" href={facts.repo}>Star on GitHub</a>
-        </div>
-        <p class="under-cta">Apache 2.0 and local-first. Pre-alpha: <a href={`${facts.repo}/blob/main/docs/status.md`}>see what works today</a>.</p>
-      </div>
-    </section>
-  </div>
+    </div>
+  </section>
   <script>
   import { downloadTarget } from "../../download-target.mjs";
 
@@ -206,86 +117,6 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
     a.textContent = pick.label;
   });
 
-  const root = document.documentElement;
-  root.classList.add("js");
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const scrammed = () => root.dataset.state === "scram";
-
-  // SCRAM: the board switch trips the whole page, as the real one stops every agent.
-  const btn = document.querySelector<HTMLButtonElement>(".scram button");
-  const text = document.querySelector(".scram-text");
-  // The demo trip clears itself quietly after a few seconds, so a stray press never leaves the page stopped.
-  const RESET_MS = 8000;
-  let timer = 0;
-  const setTrip = (trip: boolean) => {
-    clearTimeout(timer);
-    root.dataset.state = trip ? "scram" : "normal";
-    btn!.setAttribute("aria-pressed", String(trip));
-    btn!.textContent = trip ? "RESTART" : "SCRAM";
-    text!.textContent = trip ? "Demo: SCRAM. Agents stopped." : "Demo: agents are working.";
-    if (trip) timer = window.setTimeout(() => setTrip(false), RESET_MS);
-  };
-  btn?.addEventListener("click", () => setTrip(!scrammed()));
-  // Choosing Light or Nuclear restarts the demo too, so the switch always answers.
-  document.querySelectorAll(".mode button").forEach((b) => b.addEventListener("click", () => { if (scrammed()) setTrip(false); }));
-
-  // The process line down the page fills as you walk the plant.
-  const walk = document.getElementById("walk")!;
-  const fill = () => {
-    const r = walk.getBoundingClientRect();
-    const p = Math.min(1, Math.max(0, (innerHeight * 0.6 - r.top) / r.height));
-    walk.style.setProperty("--fill", String(p));
-  };
-  if (!reduce) addEventListener("scroll", fill, { passive: true });
-  addEventListener("resize", fill);
-  if (reduce) walk.style.setProperty("--fill", "1"); else fill();
-
-  // Areas light up once as they come into view.
-  if (reduce || !("IntersectionObserver" in window)) {
-    document.querySelectorAll(".area, .closing").forEach((el) => el.classList.add("on"));
-  } else {
-    const io = new IntersectionObserver((es) => es.forEach((e) => {
-      if (e.isIntersecting) { e.target.classList.add("on"); io.unobserve(e.target); }
-    }), { rootMargin: "0px 0px -20% 0px" });
-    document.querySelectorAll(".area, .closing").forEach((el) => io.observe(el));
-  }
-
-  // The drawn board: cards step build → check → (sometimes) you → done.
-  const data = JSON.parse(document.getElementById("board-data")!.textContent!);
-  const tpl = document.getElementById("card-tpl") as HTMLTemplateElement;
-  const body = (c: string) => document.querySelector(`[data-col="${c}"] .col-body`)!;
-  type Card = { el: HTMLElement; stage: number; task: any; needsYou: boolean };
-  const flow = ["build", "check", "you", "done"];
-  const cards: Card[] = data.tasks.map((task: any, i: number) => {
-    const existing = document.querySelector<HTMLElement>(`.board .card[data-task="${i}"]`);
-    const el = existing ?? ((tpl.content.firstElementChild!.cloneNode(true)) as HTMLElement);
-    el.dataset.task = String(i);
-    el.querySelector(".t")!.textContent = task.t;
-    return { el, stage: [0, 0, 1, 1, 2, 3][i], task, needsYou: i % 3 === 1 };
-  });
-  const paint = (c: Card) => {
-    const col = flow[c.stage];
-    const mark = col === "check" ? c.task.c : c.task.a;
-    const img = c.el.querySelector("img")!;
-    img.src = `${data.marks}${mark}.svg`;
-    c.el.querySelector("s")!.textContent = col === "build" ? "building" : col === "check" ? "checking" : col === "you" ? "needs your sign-off" : "accepted · draft PR";
-    c.el.dataset.col = col;
-    body(col).appendChild(c.el);
-  };
-  cards.forEach(paint);
-  let k = 0;
-  const step = () => {
-    if (scrammed() || document.hidden) return;
-    const c = cards[k++ % cards.length];
-    c.el.classList.remove("moved");
-    if (c.stage === 3) { c.stage = 0; c.needsYou = !c.needsYou; }
-    else if (c.stage === 1 && !c.needsYou) c.stage = 3;
-    else c.stage += 1;
-    paint(c);
-    void c.el.offsetWidth;
-    c.el.classList.add("moved");
-  };
-  if (!reduce) setInterval(step, 1500);
 </script>
 </Page>
 
@@ -330,10 +161,46 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
 .finding code { display: block; background: var(--ground); padding: .7rem; }
 .finding del, .finding ins { display: block; text-decoration: none; }
 .finding ins { color: var(--done); }
-#workflow .scram { position: static; width: fit-content; margin: 1rem 0 .5rem; flex-wrap: wrap; gap: .6rem; }
-#workflow .scram-text { min-width: 0; }
-#workflow { scroll-margin-top: 4rem; }
-.walk .area { padding-block: clamp(3rem, 5vw, 5rem); }
+.tour { padding-block: 3rem; scroll-margin-top: 4rem; border-block: 1px solid var(--rule); }
+.tour fieldset {
+  margin: 1.6rem 0; padding: 0; border: 0; min-width: 0;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.tour label {
+  grid-row: 1; text-align: center; padding: .85rem 0; cursor: pointer;
+  font-size: clamp(.82rem, 2vw, 1rem); color: var(--muted);
+  border-bottom: 2px solid var(--rule);
+}
+.tour input:checked + label { color: var(--accent); border-color: currentColor; }
+.tour input:focus-visible + label { outline: 2px solid var(--accent); }
+.tour label:hover { color: var(--text); }
+.tour figure {
+  display: none; grid-column: 1 / -1; grid-row: 2; margin: 0; padding: 3% 0;
+  grid-template-columns: 2fr 3fr; gap: 5%; align-items: center;
+}
+.tour input:checked + label + figure { display: grid; }
+.tour h3 { font-size: clamp(1.45rem, 3vw, 2.3rem); line-height: 1.1; letter-spacing: -.03em; }
+.tour figcaption p { margin: 1rem 0; color: var(--text-2); }
+.capture {
+  position: relative; aspect-ratio: 2; overflow: hidden; border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--rule-hi), 0 16px 60px #0006;
+}
+.capture img { position: absolute; max-width: none; height: auto; }
+.providers, .providers span { display: flex; align-items: center; gap: .55rem; }
+.providers { flex-wrap: wrap; gap: 1rem 2rem; color: var(--text-2); font-size: .9rem; }
+.tour .limits { font-size: .9rem; max-width: 44rem; }
+.closing { padding-block: clamp(3rem, 6vw, 6rem); }
+@media (prefers-reduced-motion: no-preference) {
+  .capture img { animation: focus-view .42s ease-out; }
+  .finding details[open] ins { animation: reveal-fix .45s ease-out; }
+  @keyframes focus-view { from { opacity: .25; transform: scale(1.04); } }
+  @keyframes reveal-fix { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+}
+@media (max-width: 760px) {
+  .tour figure { grid-template-columns: 1fr; gap: 1.25rem; padding-top: 1.5rem; }
+  .capture { grid-row: 1; }
+  .providers { gap: .8rem 1.2rem; }
+}
 @media (max-width: 900px) {
   .launch { grid-template-columns: 1fr; gap: 2.25rem; max-width: 38rem; padding-block: 3rem; }
   .launch h1 { font-size: clamp(2.15rem, 10vw, 4.2rem); }

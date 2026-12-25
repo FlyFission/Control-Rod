@@ -3,7 +3,7 @@
 **Change slug:** `mise-action-5-6-2`
 **Owner:** Ben Huffer
 **Date:** 2026-12-23
-**Status:** Authored 2026-12-24; the sign-off is pending (see ship.md).
+**Status:** Approved by the owner, 2026-12-25.
 
 ## Mission / need
 

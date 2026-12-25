@@ -3,7 +3,7 @@
 **Change slug:** `ignore-typescript-7-mermaid-13`
 **Owner:** Ben Huffer
 **Date:** 2026-12-25
-**Status:** Authored 2026-12-25; the sign-off is pending (see ship.md).
+**Status:** Authored 2026-12-25; the sign-off was recorded 2026-12-25 (see ship.md).
 
 ## Mission / need
 

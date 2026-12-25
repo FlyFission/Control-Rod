@@ -1,26 +1,28 @@
 # Control Rod
 
-**Your coding agents, at one table. Build fast. Audit slow.**
+**Your AI shouldn’t grade its own homework.**
 
-One agent builds. An agent from another company checks the work blind. You step in only where you choose, and every accepted change leaves proof behind.
+One agent builds. Another checks. You decide.
+
+Turn a GitHub issue or a one-line task into an independently reviewed draft pull request using the coding agents you already pay for. By default, a different provider’s agent reviews the change and test results without seeing the builder’s explanation. Accepted changes have receipts you can seal with a passkey and verify offline.
 
 [![CI](https://github.com/FlyFission/Control-Rod/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/FlyFission/Control-Rod/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-0a8b99)](LICENSE)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-ffb020)](docs/status.md)
 [![Telemetry: none](https://img.shields.io/badge/telemetry-none-22f59e)](docs/threat-model.md)
 
-**[Download for Mac, Ubuntu and Windows](https://flyfission.github.io/Control-Rod/download/)** · [Website](https://flyfission.github.io/Control-Rod/) · [What works today](docs/status.md)
+**[Download for Mac, Ubuntu and Windows (WSL)](https://flyfission.github.io/Control-Rod/download/)** · [Check an existing branch](docs/quickstart-check.md) · [Website](https://flyfission.github.io/Control-Rod/) · [What works today](docs/status.md)
 
 ![A 30-second tour of Control Rod with sample data: the board where cards move on their own, a card opened to show what it needs, the workflow view where you pick which agent writes and which checks, the Inbox where you sign off, the Control Room with subscription gauges, and the Plant view with its SCRAM switch.](docs/assets/readme/tour.gif)
 
 *A short tour, shown with sample data.*
 
-Control Rod is a free, open-source app for your own computer. It drives the coding agents you already sign in to, on the subscriptions you already pay for. Your work and your records stay on your machine.
+Control Rod is a free, open-source app for your own computer. It drives the coding agents you already sign in to, on the subscriptions you already pay for. Control Rod stores its workspace and records on your machine. Your agents still send relevant task and code context to their own providers.
 
 - **A council of agents.** Seat the agents you already use, from Anthropic, OpenAI, Google, xAI and open models, and mix them freely.
-- **A second opinion from another company.** The checker gets the task, the change and the test results, and judges the work on its own.
-- **You choose where you step in.** Sign every step, only the final accept, or let routine work through. One SCRAM press stops every run.
-- **Proof that builds itself.** Every step goes into a hash-chained record. Seal it with a passkey and anyone can check it offline.
+- **A second opinion from another company.** The checker receives the task, change and test evidence, without the author’s own notes.
+- **You choose where you step in.** Sign every step, only the final accept, or let routine work through. One SCRAM press stops Control Rod’s managed runs. Your own shells keep running.
+- **Proof that builds itself.** Seal the accepted change’s record with a passkey, then verify it offline. Verify the seal key separately if you need signer identity.
 
 ---
 

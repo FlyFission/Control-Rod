@@ -1,6 +1,6 @@
 # Ship: Bump jdx/mise-action from 5.6.1 to 5.6.2
 
-Release decision: **pending the owner's recorded yes**; merge on green CI after it.
+Release decision: **approved by the owner, 2026-12-25** (the table below); merged on green CI in 8c2cdb2d.
 
 - Rollback: revert the merge. No data.
 - Monitoring: the next runs of the six workflows on main after merge: they install tools through mise as before.

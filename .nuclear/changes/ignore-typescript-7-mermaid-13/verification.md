@@ -1,8 +1,8 @@
 # Verification: Ignore TypeScript 7 and Mermaid 13 in Dependabot until the toolchain and the offline-assets rule catch up
 
 - E-01: `.github/dependabot.yml` parses as YAML; the diff is the 8 added lines of the two `ignore` entries.
-- E-02: CI on PR 575: pending at the time of authoring; filled in before the merge.
-- Status: E-01 pass; E-02 pending.
+- E-02: CI on PR 575 at `123cc0fb`: 12 checks pass (the `attach` check skips by design). The branch was then rebased onto main after PR 574 merged; the diff is unchanged, and CI runs again on the rebased head before the merge.
+- Status: E-01 pass; E-02 pass.
 - Blind check: none; the owner's review stands as the independent check.
 
 ## Evidence custody and coupling

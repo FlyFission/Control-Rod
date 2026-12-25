@@ -194,7 +194,7 @@ func TestDaemonRunsInBoundCheckout(t *testing.T) {
 	job := &Job{Run: run, Inputs: []NamedFile{{Name: "BRIEF.md", ContentBase64: b64("Edit project.txt")}, {Name: "FAKE.sh", ContentBase64: b64(checkoutEditScript)}}}
 	job.Claim.LeaseExpiresAt = time.Now().Add(time.Hour).Format(time.RFC3339Nano)
 	var logs bytes.Buffer
-	d := New(Config{Home: t.TempDir(), Runtimes: []string{"fake"}, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	d := New(Config{API: newEgressAPI(t, nil).srv.URL, Home: t.TempDir(), Runtimes: []string{"fake"}, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 	comp, err := d.execute(context.Background(), job)
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestDaemonRunsInBoundCheckout(t *testing.T) {
 // and a failed install still lets the agent run.
 func TestCheckoutAuthorRunInstallsFromTheLockfileFirst(t *testing.T) {
 	b := checkoutFixtureWith(t, map[string]string{"go.sum": ""})
-	d := New(Config{Home: t.TempDir(), Runtimes: []string{"fake"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	d := New(Config{API: newEgressAPI(t, nil).srv.URL, Home: t.TempDir(), Runtimes: []string{"fake"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	var dirs []string
 	edited := false
 	d.setup = func(_ context.Context, dir string, s SetupStep) ([]byte, error) {

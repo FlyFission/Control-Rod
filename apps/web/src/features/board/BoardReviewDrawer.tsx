@@ -17,6 +17,7 @@ import { TellAgent } from "./TellAgent.js";
 import { AcceptanceReceiptAction } from "./AcceptanceReceipt.js";
 import { PanelScreenContext, PanelScreenView, type PanelScreen, usePanelScreen } from "../../components/PanelScreen.js";
 import { CardTerminal } from "../../components/CardTerminal.js";
+import { PackageEgressLine } from "../../components/EgressNote.js";
 import { AnswerQuestion } from "../../components/AnswerQuestion.js";
 
 export { AnswerQuestion };
@@ -497,7 +498,8 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
   const pre = view.pre_check;
   const runs = [...(view.runs ?? [])].sort((a, b) => (Date.parse(b.finished_at ?? b.started_at ?? b.queued_at) || 0) - (Date.parse(a.finished_at ?? a.started_at ?? a.queued_at) || 0));
   const latest = pickRun(view.runs ?? []);
-  const author = [...(view.runs ?? [])].filter((r) => r.role === "author").sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at))[0]?.runtime?.provider;
+  const latestAuthor = [...(view.runs ?? [])].filter((r) => r.role === "author").sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at))[0];
+  const author = latestAuthor?.runtime?.provider;
   const checkRun = [...(view.runs ?? [])].filter((r) => r.role === "pre-check").sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at))[0];
   const checker = checkRun?.runtime?.provider;
   const checkSummary = pre
@@ -680,6 +682,7 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
             {pkg.grade ?? "general-service"} {"·"} lane {view.effective_lane ?? pkg.data_lane}
             {pkg.discipline ? ` · ${pkg.discipline}` : ""}
           </p>
+          <PackageEgressLine packageId={pkg.id} runs={view.runs ?? []} />
         </>,
       )}
       {row(

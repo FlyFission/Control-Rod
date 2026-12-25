@@ -27,7 +27,7 @@ type baseLab struct {
 
 func newBaseLab(t *testing.T, base, after TestRun, write bool) *baseLab {
 	t.Helper()
-	l := &baseLab{d: New(Config{Home: t.TempDir(), Runtimes: []string{"fake"}, Timeout: time.Hour, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})}
+	l := &baseLab{d: New(Config{API: egressOnlyAPI(t), Home: t.TempDir(), Runtimes: []string{"fake"}, Timeout: time.Hour, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})}
 	l.d.setup = func(context.Context, string, SetupStep) ([]byte, error) { return nil, nil }
 	l.d.baseTests = func(_ context.Context, ws *Workspace, _ *SandboxPolicy, limit time.Duration) TestRun {
 		l.baseCalls++

@@ -1,0 +1,85 @@
+$ cd daemon && go vet ./... && gofmt -l . && echo vet-and-gofmt-clean
+vet-and-gofmt-clean
+
+$ cd daemon && go test ./internal/runner -count=1
+ok  	github.com/flyfission/control-rod/daemon/internal/runner	60.288s
+
+$ cd daemon && go test ./internal/runner -run Egress -count=1 -race
+ok  	github.com/flyfission/control-rod/daemon/internal/runner	3.620s
+
+$ cd services/api && CONTROLROD_TEST_PG_DIR=/opt/homebrew/opt/postgresql@17/bin pnpm test test/egress-record.test.ts test/run-reads.test.ts test/verify-bundle.test.ts test/seals.test.ts test/refusals.test.ts
+[test-api] Backup and restore rehearsal tools (PostgreSQL 17): /opt/homebrew/opt/postgresql@17/bin
+
+ RUN  v5.1.0 /Volumes/P7/dev/worktrees/Control-Rod/issue-129/services/api
+
+
+ Test Files  5 passed (5)
+      Tests  71 passed (71)
+   Start at  21:45:37
+   Duration  1.84s (tests 79%, import 15%, transform 5%)
+
+
+$ cd services/api && pnpm typecheck
+
+> @control-rod/api@0.0.0 typecheck /Volumes/P7/dev/worktrees/Control-Rod/issue-129/services/api
+> tsc -p tsconfig.json --noEmit
+
+
+$ pnpm --filter @control-rod/web exec vitest run src/components/EgressNote.test.tsx src/lib/egress.test.ts src/features/board/board.test.tsx
+ RUN  v5.1.0 /Volumes/P7/dev/worktrees/Control-Rod/issue-129/apps/web
+
+
+ Test Files  3 passed (3)
+      Tests  83 passed (83)
+   Start at  21:45:45
+   Duration  3.99s (tests 60%, environment 28%, setup 6%, import 4%, transform 2%)
+
+
+$ pnpm --filter @control-rod/web test
+      Tests  1322 passed (1322)
+   Start at  21:45:50
+   Duration  8.15s (environment 49%, tests 33%, setup 9%, import 7%, transform 2%)
+
+Environment  jsdom was created 123 times · 69.73s total, 49% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+
+
+$ pnpm --filter @control-rod/web typecheck
+
+✨ openapi-typescript 7.13.0
+🚀 ../../spec/generated/openapi/openapi.json → src/api/schema.d.ts [84.8ms]
+
+$ pnpm --filter @control-rod/web build
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 388ms
+
+$ pnpm spec >/dev/null 2>&1; git status --short spec daemon/internal/wire services/api/src/preparation; echo spec-drift-check-done
+spec-drift-check-done
+
+$ python3 tools/check_public_claims.py
+public claims check passed
+
+$ python3 tools/check_redteam.py
+28 red-team cases (3 active, 25 pending)
+
+$ python3 tools/check_register.py
+services/api/src/brief.ts: carries a provenance marker but has no register row
+services/api/src/preparation/schema.d.ts: carries a provenance marker but has no register row
+2 register problem(s)
+
+$ python3 tools/check_owner_decisions.py
+owner decision check passed
+
+$ cd tools && python3 -m pytest -q test_check_redteam.py
+...                                                                      [100%]
+3 passed in 0.01s
+
+$ uv run --python 3.13 --with pyyaml python -I <nuclear-grade checkout at the CI pin>/tools/ng.py validate --strict-custody .nuclear/changes/egress-record
+OK: .nuclear/changes/egress-record
+
+$ git ls-files .superpowers | wc -l
+       0
+

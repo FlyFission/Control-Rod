@@ -29,7 +29,7 @@ func authorCheckoutJob(t *testing.T, id string, b *CheckoutBinding, script strin
 
 func quietDaemon(t *testing.T) *Daemon {
 	t.Helper()
-	return New(Config{Home: t.TempDir(), Runtimes: []string{"fake"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	return New(Config{API: newEgressAPI(t, nil).srv.URL, Home: t.TempDir(), Runtimes: []string{"fake"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 }
 
 // The run directory sits in the agent-writable checkout. An agent that swaps it for a link to a
@@ -113,7 +113,7 @@ func TestCheckoutHostContainment(t *testing.T) {
 func TestDaemonRefusesCheckoutOverProtectedFolders(t *testing.T) {
 	b := checkoutFixture(t) // HOME is the fixture's home
 	home := filepath.Dir(b.Root)
-	d := New(Config{Home: filepath.Join(b.Root, "daemon-home"), Runtimes: []string{"fake"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	d := New(Config{API: newEgressAPI(t, nil).srv.URL, Home: filepath.Join(b.Root, "daemon-home"), Runtimes: []string{"fake"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	comp, err := d.execute(context.Background(), authorCheckoutJob(t, "over-daemon-home", b, checkoutEditScript))
 	if err != nil || comp.Status != "failed" || !strings.Contains(comp.Error, "checkout refused") {
 		t.Fatalf("a checkout under the daemon's home ran: %+v %v", comp, err)
@@ -593,7 +593,7 @@ func TestCheckoutRefusedWhenDaemonHomeIsALinkIntoTheRoot(t *testing.T) {
 	if err := os.Symlink(target, alias); err != nil {
 		t.Fatal(err)
 	}
-	d := New(Config{Home: alias, Runtimes: []string{"fake"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	d := New(Config{API: newEgressAPI(t, nil).srv.URL, Home: alias, Runtimes: []string{"fake"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if got := d.sandboxPathsFor("/h", "").DaemonHome; got != target {
 		t.Fatalf("deny list names %q, want the real path %q", got, target)
 	}

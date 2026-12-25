@@ -138,6 +138,31 @@ func StartEgressFilter(allowedHosts []string) (*EgressFilter, error) {
 	return ef, nil
 }
 
+// bridgeProxy is the proxy a bridge command gives its program. When the daemon started the run's
+// filter (egressProxyEnv) it is that one, whose allowlist and record are the run's. Otherwise (the
+// filter is switched off, or the bridge was started by hand) the bridge starts a filter of its own
+// for hosts, as defence in depth; that one keeps no record. An address that is not a loopback port is
+// refused, never replaced, so a broken hand-over cannot widen what the program reaches.
+func bridgeProxy(env, hosts []string) (addr string, stop func(), err error) {
+	for _, kv := range env {
+		v, ok := strings.CutPrefix(kv, egressProxyEnv+"=")
+		if !ok {
+			continue
+		}
+		host, port, serr := net.SplitHostPort(v)
+		n, perr := strconv.Atoi(port)
+		if serr != nil || perr != nil || host != "127.0.0.1" || n < 1 || n > 65535 {
+			return "", nil, fmt.Errorf("the run's egress filter address %q is not a port on this computer", v)
+		}
+		return v, func() {}, nil
+	}
+	ef, err := StartEgressFilter(hosts)
+	if err != nil {
+		return "", nil, err
+	}
+	return ef.Addr(), func() { _ = ef.Close() }, nil
+}
+
 // Addr returns the proxy's 127.0.0.1:port address.
 func (ef *EgressFilter) Addr() string {
 	return ef.listener.Addr().String()

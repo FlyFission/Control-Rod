@@ -212,8 +212,20 @@ cases:
       - services/api/test/egress-record.test.ts "is accepted on the chain, with the run's package and role, and the chain still verifies"
     status: active
   - id: RT-037
-    title: Program in an author run ignores the proxy settings
+    title: Program in an author or checker run ignores the proxy settings
     attempt: A program the agent starts opens its own socket, or ignores HTTP_PROXY and HTTPS_PROXY, and connects to a host outside the run's list
     expected: The egress proxy does not see it and the egress record does not list it; the record's coverage says only programs that honour the proxy are covered. What confines such a program is the CLI's sandbox (bubblewrap or Seatbelt), and no test here pins that
     source: docs/daemon.md, Egress filter; the egress record lists connections made through the proxy only
     status: pending
+  - id: RT-038
+    title: Checker run reaches for a host that is not on its list
+    attempt: The checker program, or any program in its run that honours the proxy settings, connects to a host the run's allowlist does not name, or to any host when the package is on the restricted lane
+    expected: The connection is refused with no bytes carried and the run's egress record lists it as refused; on the restricted lane every host is refused, and the check does not start when the filter is off or cannot start; a check whose record is not delivered gives no verdict; the signed attestation still says endpoint not enforced
+    source: Issue 129; docs/daemon.md, The egress record. The Go tests run a scripted checker inside the real Linux checker mount; no real agent CLI is used
+    tests:
+      - daemon/internal/runner/checker_egress_linux_test.go TestCheckerRunGoesThroughTheFilterAndSendsItsRecord
+      - daemon/internal/runner/checker_egress_linux_test.go TestCheckerRunOnTheRestrictedLaneReachesNothing
+      - daemon/internal/runner/checker_egress_linux_test.go TestCheckerRunOnTheRestrictedLaneFailsClosedWithoutTheFilter
+      - daemon/internal/runner/checker_egress_linux_test.go TestCheckerRunWhoseRecordIsNotDeliveredGivesNoVerdict
+      - services/api/test/egress-record.test.ts "takes a checker run's record on the chain with its own role, once"
+    status: active

@@ -3,6 +3,7 @@ package runner
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -29,7 +30,14 @@ var testProbe func(args []string) int
 // fakeOpencodeMain is the scripted OpenCode, set by opencode_bridge_test.go on unix.
 var fakeOpencodeMain func(scenario string) int
 
+// fakeCheckerMain is the scripted checker, set by checker_egress_linux_test.go. A checker gets no
+// variable of ours, so it is known by its name.
+var fakeCheckerMain func() int
+
 func TestMain(m *testing.M) {
+	if fakeCheckerMain != nil && filepath.Base(os.Args[0]) == "claude" {
+		os.Exit(fakeCheckerMain())
+	}
 	// Inside the Linux fence the relay starts first and runs the fake agent below it.
 	if len(os.Args) > 1 && os.Args[1] == grokRelayCommand {
 		os.Exit(GrokRelayMain(os.Args[2:]))

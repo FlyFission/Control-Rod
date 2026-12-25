@@ -352,6 +352,12 @@ describe("pnpm cr verify: egress records", () => {
     expect(off.lines.join("\n")).toContain("0 allowed, 0 refused; lane internal; the filter was off, so nothing was watched.");
   });
 
+  it("passes a checker run's record and says it is one", async () => {
+    const r = await run(withEgress(egress({ role: "pre-check" })));
+    expect(r.code).toBe(0);
+    expect(r.lines.join("\n")).toContain('Egress of checker run "R-1": 2 allowed, 1 refused; lane internal;');
+  });
+
   it("prints no egress line for a run with no record", async () => {
     const r = await verifyBundleText(JSON.stringify(bundle));
     expect(r.code).toBe(0);
@@ -397,6 +403,7 @@ describe("pnpm cr verify: egress records", () => {
     expect(load("EgressConnection.json").required.sort()).toEqual([...CONNECTION_FIELDS].sort());
     // Values too: the enums the hand check lists.
     const names = (p: any) => p.anyOf.map((x: any) => x.const).sort();
+    expect(names(event.properties.role)).toEqual(["author", "pre-check"]);
     expect(names(event.properties.coverage)).toEqual(["filter-off", "only-proxy-honouring-programs"]);
     expect(names(load("EgressConnection.json").properties.end)).toEqual(["completed", "error", "filter_stopped", "idle_timeout", "refused", "upstream_failed"]);
     expect(names(load("EgressConnection.json").properties.decision)).toEqual(["allowed", "refused"]);
@@ -452,7 +459,7 @@ describe("pnpm cr verify: egress records", () => {
       ["bytes at max", cx({ bytes_sent: Number.MAX_SAFE_INTEGER })], ["bytes over max", cx({ bytes_received: Number.MAX_SAFE_INTEGER + 2 })], ["bytes negative", cx({ bytes_sent: -1 })],
       ["1000 connections", egress({ connections: Array.from({ length: 1000 }, () => conn("a.example.com")) })],
       ["1001 connections", egress({ connections: Array.from({ length: 1001 }, () => conn("a.example.com")) })],
-      ["role checker", egress({ role: "checker" })], ["no role", egress({ role: undefined })], ["no package", egress({ package: undefined })],
+      ["role pre-check", egress({ role: "pre-check" })], ["role checker", egress({ role: "checker" })], ["role intake", egress({ role: "intake" })], ["no role", egress({ role: undefined })], ["no package", egress({ package: undefined })],
       ["package_lane ok", egress({ package_lane: "restricted" })], ["package_lane bad", egress({ package_lane: "secret" })],
       ["not_itemised at max", egress({ not_itemised: Number.MAX_SAFE_INTEGER })], ["not_itemised over", egress({ not_itemised: Number.MAX_SAFE_INTEGER + 2 })],
       ["started ok", cx({ started_at: "2026-11-21T00:00:00Z" })], ["started offset", cx({ started_at: "2026-11-21T00:00:00.123+05:30" })],

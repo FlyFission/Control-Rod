@@ -3836,14 +3836,14 @@ export interface components {
             signature: string;
         };
         /**
-         * @description What an author run's agent connected to, as its daemon's egress filter saw it. Kept once on the
-         *     run's event chain, beside the run's other events. The filter sees only programs that honour the
+         * @description What the agent of an author run or a checker (pre-check) run connected to, as its daemon's egress
+         *     filter saw it. Kept once on the run's event chain, beside the run's other events. The filter sees only programs that honour the
          *     proxy, so this is a record of what it saw, never proof of what left the machine.
          */
         "ControlRod.Records.RunEgress": {
             /**
              * @description What the record covers. only-proxy-honouring-programs: it lists the connections of programs
-             *     of the author run that use the filter; a program that ignores the proxy is not seen.
+             *     of the run that use the filter; a program that ignores the proxy is not seen.
              *     filter-off: the agent's process ran with the filter switched off, so nothing is listed and
              *     nothing was watched.
              * @enum {string}
@@ -3867,7 +3867,7 @@ export interface components {
         "ControlRod.Records.RunEgressEvent": {
             /**
              * @description What the record covers. only-proxy-honouring-programs: it lists the connections of programs
-             *     of the author run that use the filter; a program that ignores the proxy is not seen.
+             *     of the run that use the filter; a program that ignores the proxy is not seen.
              *     filter-off: the agent's process ran with the filter switched off, so nothing is listed and
              *     nothing was watched.
              * @enum {string}
@@ -3883,8 +3883,11 @@ export interface components {
              */
             not_itemised: number;
             package: string;
-            /** @enum {string} */
-            role: "author";
+            /**
+             * @description The run's role, as the control plane holds it. Runs of any other role have no record.
+             * @enum {string}
+             */
+            role: "author" | "pre-check";
             /**
              * @description The data lane the control plane held for the package when the record arrived. It can differ
              *     from lane, which is the daemon's word: a lane can be edited while a run is going. Both are kept

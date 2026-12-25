@@ -16310,7 +16310,7 @@
               "only-proxy-honouring-programs",
               "filter-off"
             ],
-            "description": "What the record covers. only-proxy-honouring-programs: it lists the connections of programs\nof the author run that use the filter; a program that ignores the proxy is not seen.\nfilter-off: the agent's process ran with the filter switched off, so nothing is listed and\nnothing was watched."
+            "description": "What the record covers. only-proxy-honouring-programs: it lists the connections of programs\nof the run that use the filter; a program that ignores the proxy is not seen.\nfilter-off: the agent's process ran with the filter switched off, so nothing is listed and\nnothing was watched."
           },
           "lane": {
             "$ref": "#/components/schemas/ControlRod.Records.DataLane",
@@ -16332,7 +16332,7 @@
             "description": "How many more connections there were than fit in the list; they are counted, not listed."
           }
         },
-        "description": "What an author run's agent connected to, as its daemon's egress filter saw it. Kept once on the\nrun's event chain, beside the run's other events. The filter sees only programs that honour the\nproxy, so this is a record of what it saw, never proof of what left the machine."
+        "description": "What the agent of an author run or a checker (pre-check) run connected to, as its daemon's egress\nfilter saw it. Kept once on the run's event chain, beside the run's other events. The filter sees only programs that honour the\nproxy, so this is a record of what it saw, never proof of what left the machine."
       },
       "ControlRod.Records.RunEgressEvent": {
         "type": "object",
@@ -16351,7 +16351,7 @@
               "only-proxy-honouring-programs",
               "filter-off"
             ],
-            "description": "What the record covers. only-proxy-honouring-programs: it lists the connections of programs\nof the author run that use the filter; a program that ignores the proxy is not seen.\nfilter-off: the agent's process ran with the filter switched off, so nothing is listed and\nnothing was watched."
+            "description": "What the record covers. only-proxy-honouring-programs: it lists the connections of programs\nof the run that use the filter; a program that ignores the proxy is not seen.\nfilter-off: the agent's process ran with the filter switched off, so nothing is listed and\nnothing was watched."
           },
           "lane": {
             "$ref": "#/components/schemas/ControlRod.Records.DataLane",
@@ -16378,8 +16378,10 @@
           "role": {
             "type": "string",
             "enum": [
-              "author"
-            ]
+              "author",
+              "pre-check"
+            ],
+            "description": "The run's role, as the control plane holds it. Runs of any other role have no record."
           },
           "package_lane": {
             "$ref": "#/components/schemas/ControlRod.Records.DataLane",

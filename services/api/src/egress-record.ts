@@ -11,10 +11,13 @@ export const MAX_EGRESS_CONNECTIONS = 1000;
 /** The longest host a record carries, in bytes: the longest legal DNS name. The daemon cuts longer ones. */
 export const MAX_EGRESS_HOST_BYTES = 253;
 
+/** The roles whose runs have an egress record (RunEgressEvent.role in the contract). */
+const RECORDED_ROLES: readonly string[] = ["author", "pre-check"];
+
 type Json = any;
 
 /**
- * Puts what an author run's agent connected to on the run's event chain (event run.egress), once.
+ * Puts what the agent of an author or checker run connected to on the run's event chain (event run.egress), once.
  * Called under the run's row lock, from the log post of the daemon that holds the claim. Only
  * destinations, counts and times are accepted: the contract (RunEgress) has no field for a path,
  * query, header or body, and a field outside it is refused.
@@ -25,8 +28,8 @@ export async function recordEgress(
   row: { id: string; role: string; package_id: string; body: Json },
   raw: unknown,
 ): Promise<void> {
-  if (row.role !== "author") {
-    throw new Refusal(403, "egress-not-author", "Only an author run's connections are recorded; this run is not an author run");
+  if (!RECORDED_ROLES.includes(row.role)) {
+    throw new Refusal(403, "egress-role", "Only the connections of an author run or a checker run are recorded; this run is neither");
   }
   const rec = raw as Json;
   if (rec === null || typeof rec !== "object" || Array.isArray(rec)) throw new Refusal(400, "invalid", "egress must be an object");

@@ -6,8 +6,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -160,11 +158,11 @@ echo '{"type":"result","subtype":"success"}'
 	}
 }
 
-func TestWireAuthorEgressFilterPoliciesAndCheckerSkip(t *testing.T) {
+func TestWireEgressFilterPolicies(t *testing.T) {
 	t.Run("enabled by default for real runtime when env unset", func(t *testing.T) {
 		t.Setenv("CONTROLROD_EGRESS_FILTER", "")
 		cmd := exec.Command("true")
-		ef, err := wireAuthorEgressFilter(RuntimeClaude, "public", cmd, &Workspace{}, testPolicy())
+		ef, err := wireEgressFilter(RuntimeClaude, "public", cmd, &Workspace{}, testPolicy())
 		if err != nil || ef == nil {
 			t.Fatalf("expected active filter by default, got ef=%v err=%v", ef, err)
 		}
@@ -177,7 +175,7 @@ func TestWireAuthorEgressFilterPoliciesAndCheckerSkip(t *testing.T) {
 	t.Run("disabled when CONTROLROD_EGRESS_FILTER=0", func(t *testing.T) {
 		t.Setenv("CONTROLROD_EGRESS_FILTER", "0")
 		cmd := exec.Command("true")
-		ef, err := wireAuthorEgressFilter(RuntimeClaude, "public", cmd, &Workspace{}, testPolicy())
+		ef, err := wireEgressFilter(RuntimeClaude, "public", cmd, &Workspace{}, testPolicy())
 		if err != nil || ef != nil {
 			t.Fatalf("expected nil filter, got ef=%v err=%v", ef, err)
 		}
@@ -186,27 +184,49 @@ func TestWireAuthorEgressFilterPoliciesAndCheckerSkip(t *testing.T) {
 		}
 	})
 
-	t.Run("checker workspace skips proxy even when enabled", func(t *testing.T) {
-		t.Setenv("CONTROLROD_EGRESS_FILTER", "1")
-		called := 0
-		old := startEgressFilter
-		startEgressFilter = func(hosts []string) (*EgressFilter, error) {
-			called++
-			return old(hosts)
-		}
-		t.Cleanup(func() { startEgressFilter = old })
-
+	t.Run("a checker workspace gets the same filter", func(t *testing.T) {
+		t.Setenv("CONTROLROD_EGRESS_FILTER", "")
 		cmd := exec.Command("true")
-		ef, err := wireAuthorEgressFilter(RuntimeClaude, "public", cmd, &Workspace{Checker: true}, testPolicy())
-		if err != nil || ef != nil {
-			t.Fatalf("expected nil filter for checker, got ef=%v err=%v", ef, err)
+		ef, err := wireEgressFilter(RuntimeClaude, "public", cmd, &Workspace{Checker: true}, testPolicy())
+		if err != nil || ef == nil {
+			t.Fatalf("expected a filter for a checker, got ef=%v err=%v", ef, err)
 		}
-		if called != 0 {
-			t.Fatalf("startEgressFilter called %d times for checker", called)
-		}
+		defer ef.Close()
 		for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
-			if v := envValue(cmd.Env, k); v != "" {
-				t.Fatalf("%s injected on checker command: %q", k, v)
+			if v := envValue(cmd.Env, k); v != "http://"+ef.Addr() {
+				t.Fatalf("%s=%q want %q", k, v, "http://"+ef.Addr())
+			}
+		}
+		if v := envValue(cmd.Env, egressProxyEnv); v != "" {
+			t.Fatalf("%s=%q was given to a program that is not a bridge", egressProxyEnv, v)
+		}
+	})
+
+	t.Run("a bridge gets the filter's address, and its own hosts join the list off the restricted lane", func(t *testing.T) {
+		t.Setenv("CONTROLROD_EGRESS_FILTER", "")
+		for lane, want := range map[string][]string{"public": {"opencode.ai:443"}, "restricted": nil} {
+			var got []string
+			old := startEgressFilter
+			startEgressFilter = func(hosts []string) (*EgressFilter, error) {
+				got = hosts
+				return old(hosts)
+			}
+			cmd := exec.Command("controlrod", opencodeBridgeCommand, "--bridge-config=x", "--", "/opt/opencode", "run")
+			ef, err := wireEgressFilter(RuntimeOpenCode, lane, cmd, &Workspace{EgressHosts: []string{"opencode.ai:443"}}, testPolicy())
+			startEgressFilter = old
+			if err != nil || ef == nil {
+				t.Fatalf("%s: ef=%v err=%v", lane, ef, err)
+			}
+			ef.Close()
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: allowlist = %v, want %v", lane, got, want)
+			}
+			if v := envValue(cmd.Env, egressProxyEnv); v != ef.Addr() {
+				t.Errorf("%s: %s=%q want %q", lane, egressProxyEnv, v, ef.Addr())
+			}
+			// Neither the bridge's program nor its commands see the hand-over.
+			if v := envValue(cleanEnv(cmd.Env), egressProxyEnv); v != "" {
+				t.Errorf("%s reaches the bridge's program: %q", egressProxyEnv, v)
 			}
 		}
 	})
@@ -217,9 +237,9 @@ func TestWireAuthorEgressFilterPoliciesAndCheckerSkip(t *testing.T) {
 		cmd.Env = []string{"http_proxy=http://old:1", "ALL_PROXY=socks5://old:1", "all_proxy=socks5://old:1", "NO_PROXY=*", "no_proxy=localhost", "KEEP=1"}
 		p := testPolicy()
 		p.AllowedHosts = []string{}
-		ef, err := wireAuthorEgressFilter("", "public", cmd, &Workspace{}, p)
+		ef, err := wireEgressFilter("", "public", cmd, &Workspace{}, p)
 		if err != nil || ef == nil {
-			t.Fatalf("wireAuthorEgressFilter: ef=%v err=%v", ef, err)
+			t.Fatalf("wireEgressFilter: ef=%v err=%v", ef, err)
 		}
 		defer ef.Close()
 
@@ -270,9 +290,9 @@ func TestWireAuthorEgressFilterPoliciesAndCheckerSkip(t *testing.T) {
 				cmd := exec.Command("true")
 				p := testPolicy()
 				p.AllowedHosts = []string{}
-				ef, err := wireAuthorEgressFilter(tc.runtime, "public", cmd, &Workspace{}, p)
+				ef, err := wireEgressFilter(tc.runtime, "public", cmd, &Workspace{}, p)
 				if err != nil || ef == nil {
-					t.Fatalf("wireAuthorEgressFilter: ef=%v err=%v", ef, err)
+					t.Fatalf("wireEgressFilter: ef=%v err=%v", ef, err)
 				}
 				defer ef.Close()
 
@@ -307,9 +327,9 @@ func TestWireAuthorEgressFilterPoliciesAndCheckerSkip(t *testing.T) {
 		cmd := exec.Command("true")
 		p := testPolicy()
 		p.AllowedHosts = []string{"docs.example.org", "127.0.0.1:11434", "api.anthropic.com"}
-		ef, err := wireAuthorEgressFilter(RuntimeClaude, "public", cmd, &Workspace{}, p)
+		ef, err := wireEgressFilter(RuntimeClaude, "public", cmd, &Workspace{}, p)
 		if err != nil || ef == nil {
-			t.Fatalf("wireAuthorEgressFilter: ef=%v err=%v", ef, err)
+			t.Fatalf("wireEgressFilter: ef=%v err=%v", ef, err)
 		}
 		defer ef.Close()
 
@@ -323,86 +343,52 @@ func TestWireAuthorEgressFilterPoliciesAndCheckerSkip(t *testing.T) {
 	})
 }
 
-func TestCheckerExecuteNeverStartsAuthorEgressProxy(t *testing.T) {
-	t.Setenv("CONTROLROD_EGRESS_FILTER", "1")
+// A checker's admission refuses any proxy it did not get from the daemon's own filter, so the filter
+// is wired after it.
+func TestCheckerAdmissionStillRefusesAProxyVariable(t *testing.T) {
+	job := countedJob(t)
+	cmd := fakeCmd(mustCodexArgs(t, job))
+	cmd.Env = append(cmd.Env, "HTTPS_PROXY=http://127.0.0.1:1")
+	sum := registerJobHarness(t, job)
+	err := CheckerAdmissionJob(job, cmd, &Digest{Algorithm: "sha256", Value: sum})
+	if err == nil || !strings.Contains(err.Error(), "HTTPS_PROXY") {
+		t.Fatalf("err = %v", err)
+	}
+}
 
-	binDir := t.TempDir()
-	claudeBin := filepath.Join(binDir, "claude")
-	rawBin := []byte("#!/bin/sh\nexit 0\n")
-	if err := os.WriteFile(claudeBin, rawBin, 0o755); err != nil {
+// A bridge takes the run's filter only as a port on this computer; anything else stops it.
+func TestBridgeProxyTakesTheRunsFilterOrRefuses(t *testing.T) {
+	for _, bad := range []string{"", "proxy.example.com:3128", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:70000", "0.0.0.0:3128", "http://127.0.0.1:3128"} {
+		if addr, _, err := bridgeProxy([]string{egressProxyEnv + "=" + bad}, []string{"a.example:443"}); err == nil {
+			t.Errorf("%q was accepted as %q", bad, addr)
+		}
+	}
+	if addr, stop, err := bridgeProxy([]string{egressProxyEnv + "=127.0.0.1:3128"}, nil); err != nil || addr != "127.0.0.1:3128" {
+		t.Errorf("addr=%q err=%v", addr, err)
+	} else {
+		stop()
+	}
+	// With no hand-over (the filter switched off) the bridge still filters, on its own list.
+	addr, stop, err := bridgeProxy([]string{"HTTPS_PROXY=http://127.0.0.1:1"}, []string{"a.example:443"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	sumBytes := sha256.Sum256(rawBin)
-	sumHex := hex.EncodeToString(sumBytes[:])
-
-	oldResolve := resolveArtifact
-	resolveArtifact = func(binary string) (RuntimeArtifact, error) {
-		if binary != "claude" {
-			return RuntimeArtifact{}, fmt.Errorf("unexpected binary %q", binary)
-		}
-		return RuntimeArtifact{
-			Path:   claudeBin,
-			Digest: Digest{Algorithm: "sha256", Value: sumHex},
-		}, nil
+	defer stop()
+	resp, err := connectViaProxy(addr, "b.example:443")
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { resolveArtifact = oldResolve })
-
-	egressCalls := 0
-	oldStart := startEgressFilter
-	startEgressFilter = func(hosts []string) (*EgressFilter, error) {
-		egressCalls++
-		return oldStart(hosts)
-	}
-	t.Cleanup(func() { startEgressFilter = oldStart })
-
-	pj := policyJob(t, testPolicy())
-	run := pj.Run
-	run.ID = "run-chk-egress"
-	run.Role = "pre-check"
-	run.Runtime = RuntimeRef{Kind: "subscription", Provider: RuntimeClaude, Model: "default"}
-	job := &Job{
-		Run:                 run,
-		Inputs:              []NamedFile{{Name: "BRIEF.md", ContentBase64: b64("Check deliverables.")}},
-		SandboxPolicyRaw:    pj.SandboxPolicyRaw,
-		SandboxPolicyDigest: pj.SandboxPolicyDigest,
-	}
-
-	probe := answers(map[string]ans{
-		"claude --version":   {"2.1.0 (Claude Code)", 0},
-		"claude auth status": {"", 0},
-	})
-	d := New(Config{
-		API:                "http://127.0.0.1:1",
-		Token:              testToken,
-		Home:               t.TempDir(),
-		Timeout:            10 * time.Second,
-		Runtimes:           []string{RuntimeClaude},
-		Version:            "test",
-		Probe:              probe.run,
-		LookPath:           found,
-		ManagedCodexConfig: []string{},
-		Logger:             slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
-	d.probe(context.Background())
-
-	comp := d.Execute(context.Background(), job)
-	if egressCalls != 0 {
-		t.Fatalf("checker run started author egress proxy %d times", egressCalls)
-	}
-	// Sanity check that the run progressed past VerifyLaunch (into checker admission)
-	// rather than aborting before the egress wiring point.
-	if strings.Contains(comp.Error, "has not passed the sandbox preflight") ||
-		strings.Contains(comp.Error, "not available") ||
-		strings.Contains(comp.Error, "sandbox policy") {
-		t.Fatalf("checker run aborted before reaching egress wiring point: %+v", comp)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d", resp.StatusCode)
 	}
 }
 
 // A ChatGPT-signed-in Codex talks to chatgpt.com and refreshes at auth.openai.com. The
 // default-on author egress filter must let both through, or Codex fails on its first run.
-func TestAuthorEgressHostsAllowCodexChatGPTSignIn(t *testing.T) {
+func TestRunEgressHostsAllowCodexChatGPTSignIn(t *testing.T) {
 	for _, sandbox := range []*SandboxPolicy{nil, {AllowedHosts: []string{"github.com"}}} {
-		hosts := authorEgressHosts("codex", sandbox)
+		hosts := runEgressHosts("codex", sandbox)
 		ef, err := StartEgressFilter(hosts)
 		if err != nil {
 			t.Fatalf("start egress filter: %v", err)
@@ -417,7 +403,7 @@ func TestAuthorEgressHostsAllowCodexChatGPTSignIn(t *testing.T) {
 		}
 		_ = ef.Close()
 	}
-	for _, h := range authorEgressHosts("claude", nil) {
+	for _, h := range runEgressHosts("claude", nil) {
 		if strings.HasPrefix(h, "chatgpt.com") || strings.HasPrefix(h, "auth.openai.com") {
 			t.Errorf("claude allowlist carries Codex sign-in host %s", h)
 		}
@@ -426,13 +412,13 @@ func TestAuthorEgressHostsAllowCodexChatGPTSignIn(t *testing.T) {
 
 // A subscription sign-in refreshes its token at a host that is not a model endpoint, so each
 // harness's refresh host is on the allowlist (review DMN-6).
-func TestAuthorEgressHostsCarryTheSignInRefreshHosts(t *testing.T) {
+func TestRunEgressHostsCarryTheSignInRefreshHosts(t *testing.T) {
 	for runtime, want := range map[string][]string{
 		RuntimeClaude: {"platform.claude.com:443", "console.anthropic.com:443"},
 		RuntimeCodex:  {"chatgpt.com:443", "auth.openai.com:443"},
 		RuntimeAgy:    {"oauth2.googleapis.com:443"},
 	} {
-		got := authorEgressHosts(runtime, testPolicy())
+		got := runEgressHosts(runtime, testPolicy())
 		for _, h := range want {
 			if !slices.Contains(got, h) {
 				t.Errorf("%s: %s missing from %v", runtime, h, got)
@@ -806,7 +792,7 @@ func TestEgressLocalOnlyLaneEmptiesTheAllowlistEvenWhenTheSandboxAndProviderAllo
 	cmd := exec.Command("true")
 	p := testPolicy()
 	p.AllowedHosts = []string{"docs.example.org"}
-	ef, err := wireAuthorEgressFilter(RuntimeClaude, "restricted", cmd, &Workspace{}, p)
+	ef, err := wireEgressFilter(RuntimeClaude, "restricted", cmd, &Workspace{}, p)
 	if err != nil || ef == nil {
 		t.Fatalf("ef=%v err=%v", ef, err)
 	}
@@ -839,7 +825,7 @@ func TestEgressLocalOnlyLaneFailsClosedWhenTheFilterCannotStart(t *testing.T) {
 	ran := filepath.Join(t.TempDir(), "ran")
 	job := egressJob("egress-nostart", "restricted", "echo ran > "+ran+"\n"+egressDoneScript)
 	comp := d.Execute(context.Background(), job)
-	if comp.Status != "failed" || !strings.Contains(comp.Error, "start author egress filter") {
+	if comp.Status != "failed" || !strings.Contains(comp.Error, "start egress filter") {
 		t.Fatalf("status=%q err=%q", comp.Status, comp.Error)
 	}
 	if _, err := os.Stat(ran); err == nil {
@@ -925,12 +911,12 @@ func TestEgressSendWithNoControlPlaneIsASendFailure(t *testing.T) {
 
 func TestEgressLocalOnlyLaneRefusesToRunWithTheFilterSwitchedOffOnARealRuntime(t *testing.T) {
 	t.Setenv("CONTROLROD_EGRESS_FILTER", "0")
-	_, err := wireAuthorEgressFilter(RuntimeClaude, "restricted", exec.Command("true"), &Workspace{}, testPolicy())
+	_, err := wireEgressFilter(RuntimeClaude, "restricted", exec.Command("true"), &Workspace{}, testPolicy())
 	if err == nil || !strings.Contains(err.Error(), "switched off") {
 		t.Fatalf("err = %v", err)
 	}
 	// Another lane may run with it off; the record then says so.
-	if ef, err := wireAuthorEgressFilter(RuntimeClaude, "public", exec.Command("true"), &Workspace{}, testPolicy()); err != nil || ef != nil {
+	if ef, err := wireEgressFilter(RuntimeClaude, "public", exec.Command("true"), &Workspace{}, testPolicy()); err != nil || ef != nil {
 		t.Fatalf("ef=%v err=%v", ef, err)
 	}
 }
@@ -971,7 +957,7 @@ func TestEgressFilterOffSendsAnEmptyRecordThatSaysSo(t *testing.T) {
 	}
 }
 
-func TestEgressRecordIsSentForAuthorRunsOnly(t *testing.T) {
+func TestEgressIntakeRunSendsNoRecord(t *testing.T) {
 	t.Setenv("CONTROLROD_EGRESS_FILTER", "1")
 	api := newEgressAPI(t, nil)
 	d := egressDaemon(t, api.srv.URL)
@@ -979,7 +965,7 @@ func TestEgressRecordIsSentForAuthorRunsOnly(t *testing.T) {
 	job.Run.Role = "intake"
 	d.Execute(context.Background(), job)
 	if n := len(api.got()); n != 0 {
-		t.Fatalf("an intake run sent %d egress records; the control plane takes them from author runs only", n)
+		t.Fatalf("an intake run sent %d egress records; the control plane takes them from author and checker runs only", n)
 	}
 }
 
@@ -987,7 +973,7 @@ func TestEgressRecordIsSentForAuthorRunsOnly(t *testing.T) {
 // runtime needs, as it did before lanes were read.
 func TestEgressIntakeRunKeepsItsProviderHostsWithNoPackage(t *testing.T) {
 	t.Setenv("CONTROLROD_EGRESS_FILTER", "1")
-	for _, role := range []string{"intake", "pre-check", "something-else"} {
+	for _, role := range []string{"intake", "something-else"} {
 		var got []string
 		old := startEgressFilter
 		startEgressFilter = func(hosts []string) (*EgressFilter, error) {
@@ -995,7 +981,7 @@ func TestEgressIntakeRunKeepsItsProviderHostsWithNoPackage(t *testing.T) {
 			return old(hosts)
 		}
 		lane := runEgressLane(role, nil)
-		ef, err := wireAuthorEgressFilter(RuntimeClaude, lane, exec.Command("true"), &Workspace{}, testPolicy())
+		ef, err := wireEgressFilter(RuntimeClaude, lane, exec.Command("true"), &Workspace{}, testPolicy())
 		startEgressFilter = old
 		if err != nil || ef == nil {
 			t.Fatalf("%s: ef=%v err=%v", role, ef, err)
@@ -1007,8 +993,10 @@ func TestEgressIntakeRunKeepsItsProviderHostsWithNoPackage(t *testing.T) {
 			}
 		}
 	}
-	if got := runEgressLane("author", nil); got != "restricted" {
-		t.Errorf("an author run with no package reads as %q", got)
+	for _, role := range []string{"author", "pre-check"} {
+		if got := runEgressLane(role, nil); got != "restricted" {
+			t.Errorf("a run (%s) with no package reads as %q", role, got)
+		}
 	}
 }
 

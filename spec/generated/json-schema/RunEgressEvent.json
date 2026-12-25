@@ -14,7 +14,7 @@
                     "const": "filter-off"
                 }
             ],
-            "description": "What the record covers. only-proxy-honouring-programs: it lists the connections of programs\nof the author run that use the filter; a program that ignores the proxy is not seen.\nfilter-off: the agent's process ran with the filter switched off, so nothing is listed and\nnothing was watched."
+            "description": "What the record covers. only-proxy-honouring-programs: it lists the connections of programs\nof the run that use the filter; a program that ignores the proxy is not seen.\nfilter-off: the agent's process ran with the filter switched off, so nothing is listed and\nnothing was watched."
         },
         "lane": {
             "$ref": "DataLane.json",
@@ -38,8 +38,17 @@
             "type": "string"
         },
         "role": {
-            "type": "string",
-            "const": "author"
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "author"
+                },
+                {
+                    "type": "string",
+                    "const": "pre-check"
+                }
+            ],
+            "description": "The run's role, as the control plane holds it. Runs of any other role have no record."
         },
         "package_lane": {
             "$ref": "DataLane.json",

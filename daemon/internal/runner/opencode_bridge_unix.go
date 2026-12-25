@@ -141,11 +141,11 @@ func (b *opencodeBridge) run(ctx context.Context, argv []string, stderr io.Write
 			b.finish(false, err.Error())
 		}
 	}()
-	ef, err := StartEgressFilter(b.cfg.Hosts)
+	proxyAddr, stopProxy, err := bridgeProxy(b.baseEnv, b.cfg.Hosts)
 	if err != nil {
 		return err
 	}
-	defer ef.Close()
+	defer stopProxy()
 	mcp, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -155,7 +155,7 @@ func (b *opencodeBridge) run(ctx context.Context, argv []string, stderr io.Write
 	defer srv.Close()
 
 	full := append(slices.Clone(argv), "--model", b.cfg.Model, b.cfg.Prompt)
-	cmd, proxyURL, mcpURL, cleanup, err := b.fence.OpencodeProcess(b.cfg, full, ef.Addr(), mcp.Addr().String())
+	cmd, proxyURL, mcpURL, cleanup, err := b.fence.OpencodeProcess(b.cfg, full, proxyAddr, mcp.Addr().String())
 	if err != nil {
 		return fmt.Errorf("fence OpenCode: %w", err)
 	}

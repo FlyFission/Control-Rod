@@ -184,12 +184,12 @@ func (b *grokBridge) run(ctx context.Context, grokArgv []string, stderr io.Write
 			b.finish(false, err.Error(), nil)
 		}
 	}()
-	ef, err := StartEgressFilter(b.cfg.Hosts)
+	proxyAddr, stopProxy, err := bridgeProxy(b.baseEnv, b.cfg.Hosts)
 	if err != nil {
 		return err
 	}
-	defer ef.Close()
-	cmd, proxyURL, cleanup, err := b.fence.Process(b.cfg, grokArgv, ef.Addr())
+	defer stopProxy()
+	cmd, proxyURL, cleanup, err := b.fence.Process(b.cfg, grokArgv, proxyAddr)
 	if err != nil {
 		return fmt.Errorf("fence Grok: %w", err)
 	}

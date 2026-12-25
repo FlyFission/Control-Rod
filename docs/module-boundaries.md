@@ -53,7 +53,7 @@ The API owns no processes. It owns the server side of the lease; see the next se
 | Outbox and completion delivery | `outbox.go`: `Outbox`, `OutboxEntry` (the durable store); `daemon.go`: `outboxLoop`, `drainOutbox`, `deliver`, `report`, `completionContext` | `Client`, `retry.go` |
 | Orphan sweep and the active-run set | `daemon.go`: `sweepOrphans`, `reportUncontained`, `isActive`, `setActive`, `isActiveUnit`, `keepUncontained` | `receipt.go` (`Receipts`), `contain.go`, `StopGracefully` |
 | Log and event batching, receipt tracking | `daemon.go`: private `logBuffer` and its methods (`add`, `take`, `sent`, `putBack`, `leftEvents`, `setReceipt`, `receiptSent`, `turnError`); `events.go`: `Normalize`, `Admission` | `Event`, `LogBatch` |
-| Author egress filter wiring | `daemon.go`: `authorEgressHosts`, `wireAuthorEgressFilter`, `setProxyEnv`, `egressFilterEnabled`; `egress_proxy.go` | `SandboxPolicy` |
+| Egress filter wiring | `daemon.go`: `runEgressHosts`, `wireEgressFilter`, `setProxyEnv`, `egressFilterEnabled`; `egress_proxy.go` (`bridgeProxy` for Grok and OpenCode) | `SandboxPolicy` |
 | Flush, heartbeat and lease loops | `daemon.go`: `flushLoop`, `heartbeatWhile`, `heartbeat`; `lease.go`: `leaseClock` | `Client`, `logBuffer` |
 | Failure classification | `daemon.go`: `failText`, `turnErrorFor`, `failKind`, `turnFailure` | `turnerror.go` |
 | Run lifecycle | `daemon.go`: private `execute` (workspace preparation, spawn, containment, completion), which `Handle` calls; the method `Daemon.Execute` wraps it and returns the completion without sending it; `hookTail` | all of the above |

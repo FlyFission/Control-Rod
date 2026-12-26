@@ -36,14 +36,14 @@ describe("egress summary", () => {
     expect(egressSentences(mixed)[0]).toBe("Connected to: up.example.com (1 connection).");
     expect(egressSentences(mixed)[1]).toBe("Allowed but not reached: 1 connection.");
     // An earlier run that only tried an unreachable host did not connect out.
-    expect(earlierClause([only], 0)).toBe("");
+    expect(earlierClause([only], 0, "author")).toBe("");
   });
 
   it("still calls an allowed connection that broke or was cut after it was made a connection, with no reply bytes", () => {
     for (const end of ["error", "filter_stopped", "idle_timeout"]) {
       const cut = summarizeEgress(rec([{ ...conn("api.example.com"), end } as RunEgressEvent["connections"][number]]));
       expect(egressSentences(cut)).toEqual(["Connected to: api.example.com (1 connection).", "Refused: 0 connections.", EGRESS_COVERAGE]);
-      expect(earlierClause([cut], 0)).toMatch(/also connected out/);
+      expect(earlierClause([cut], 0, "author")).toMatch(/also connected out/);
     }
   });
 
@@ -71,29 +71,32 @@ describe("egress summary", () => {
 const author = (id: string, queued: string, role = "author") => ({ id, role, queued_at: queued }) as Run;
 
 describe("package drawer line", () => {
-  it("picks the latest author run and ignores other roles", () => {
-    const sel = selectEgressRuns([author("a", "2026-12-01T00:00:00Z"), author("c", "2026-12-03T00:00:00Z", "pre-check"), author("b", "2026-12-02T00:00:00Z")]);
+  it("picks the latest run of the role it is asked for", () => {
+    const mixed = [author("a", "2026-12-01T00:00:00Z"), author("c", "2026-12-03T00:00:00Z", "pre-check"), author("i", "2026-12-04T00:00:00Z", "intake"), author("b", "2026-12-02T00:00:00Z")];
+    const sel = selectEgressRuns(mixed, "author");
+    expect(selectEgressRuns(mixed, "pre-check")).toMatchObject({ latest: { id: "c" }, earlier: [], unread: 0 });
     expect(sel.latest?.id).toBe("b");
     expect(sel.earlier.map((r) => r.id)).toEqual(["a"]);
     expect(sel.unread).toBe(0);
-    expect(selectEgressRuns([author("a", "2026-12-01T00:00:00Z")])).toMatchObject({ earlier: [], unread: 0 });
-    expect(selectEgressRuns([]).latest).toBeUndefined();
+    expect(selectEgressRuns([author("a", "2026-12-01T00:00:00Z")], "author")).toMatchObject({ earlier: [], unread: 0 });
+    expect(selectEgressRuns([], "author").latest).toBeUndefined();
   });
 
   it("reads at most the cap of earlier runs and counts the rest", () => {
     const runs = Array.from({ length: EGRESS_EARLIER_RUNS_READ + 3 }, (_, i) => author(`r${i}`, `2026-12-0${i + 1}T00:00:00Z`));
-    const sel = selectEgressRuns(runs);
+    const sel = selectEgressRuns(runs, "author");
     expect(sel.earlier).toHaveLength(EGRESS_EARLIER_RUNS_READ);
     expect(sel.unread).toBe(2);
-    expect(earlierClause([], sel.unread)).toBe("2 older author runs were not read. The case page lists every run.");
+    expect(earlierClause([], sel.unread, "author")).toBe("2 older author runs were not read. The case page lists every run.");
+    expect(earlierClause([], 1, "pre-check")).toBe("1 older check was not read. The case page lists every run.");
   });
 
   it("adds a clause only when an earlier run connected out, ran unfiltered, or could not be read", () => {
-    expect(earlierClause([], 0)).toBe("");
-    expect(earlierClause([summarizeEgress(null), summarizeEgress(rec([conn("x.example.net", "refused")])), summarizeEgress(rec([]))], 0)).toBe("");
-    expect(earlierClause([summarizeEgress(rec([conn("a.example.com")]))], 0)).toBe("An earlier run also connected out. The case page lists every run.");
-    expect(earlierClause([summarizeEgress(rec([], { coverage: "filter-off" }))], 0)).toBe("An earlier run ran with the filter off. The case page lists every run.");
-    expect(earlierClause(["failed"], 1)).toBe("An earlier run's record could not be read. 1 older author run was not read. The case page lists every run.");
+    expect(earlierClause([], 0, "author")).toBe("");
+    expect(earlierClause([summarizeEgress(null), summarizeEgress(rec([conn("x.example.net", "refused")])), summarizeEgress(rec([]))], 0, "author")).toBe("");
+    expect(earlierClause([summarizeEgress(rec([conn("a.example.com")]))], 0, "author")).toBe("An earlier author run also connected out. The case page lists every run.");
+    expect(earlierClause([summarizeEgress(rec([], { coverage: "filter-off" }))], 0, "author")).toBe("An earlier author run ran with the filter off. The case page lists every run.");
+    expect(earlierClause(["failed"], 1, "author")).toBe("An earlier author run's record could not be read. 1 older author run was not read. The case page lists every run.");
   });
 
   it("shows hosts that are cut or carry an IPv6 zone as plain text", () => {

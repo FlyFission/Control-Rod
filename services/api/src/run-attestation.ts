@@ -259,7 +259,7 @@ export function judgeAttestation(f: AttestationFacts): AttestationVerdict {
     return fail("malformed", "The probe result is not one this server accepts, so the check cannot count", true);
   }
   if (a.endpoint_enforcement !== "endpoint not enforced") {
-    return fail("endpoint", "The attestation says the endpoint was enforced, and no egress proxy is in place, so the check cannot count", true);
+    return fail("endpoint", "The attestation says the endpoint was enforced, and nothing in it proves that, so the check cannot count", true);
   }
   const harness = harnessName(f.provider);
   if (f.harness == null) {

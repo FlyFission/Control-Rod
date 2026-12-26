@@ -277,15 +277,16 @@ describe("audit export for a time window", () => {
     const c = await h.admin.connect();
     try {
       await c.query("begin");
+      await appendEvent(c, "run.egress", "R-EGRESS-CHECK", { kind: "agent", id: "unassigned" }, { ...data, role: "pre-check" });
       await appendEvent(c, "run.egress", "R-EGRESS-EXPORT", { kind: "agent", id: "unassigned" }, data);
       await c.query("commit");
     } finally {
       c.release();
     }
-    // The window is the millisecond the event recorded itself in, so no sleep is needed.
-    const at = (await h.db.query<{ at: string }>("select body->>'at' as at from events where body->>'type' = 'run.egress' and body->>'subject' = 'R-EGRESS-EXPORT'")).rows[0]!.at;
-    const from = at;
-    const to = new Date(Date.parse(at) + 1).toISOString();
+    // The window runs from the first event's millisecond to the end of the second's, so no sleep is needed.
+    const at = async (run: string) => (await h.db.query<{ at: string }>("select body->>'at' as at from events where body->>'type' = 'run.egress' and body->>'subject' = $1", [run])).rows[0]!.at;
+    const from = await at("R-EGRESS-CHECK");
+    const to = new Date(Date.parse(await at("R-EGRESS-EXPORT")) + 1).toISOString();
     expect((await seal("Covers the egress export")).statusCode).toBe(200);
     const r = await exportOf(from, to);
     expect(r.statusCode, r.body).toBe(200);
@@ -296,6 +297,7 @@ describe("audit export for a time window", () => {
     const offline = await verifyBundleText(JSON.stringify(p.bundle));
     expect(offline.code).toBe(0);
     expect(offline.lines.join("\n")).toContain("Egress of run \"R-EGRESS-EXPORT\": 1 allowed, 1 refused, 2 not itemised; lane internal (daemon), package lane restricted;");
+    expect(offline.lines.join("\n")).toContain("Egress of checker run \"R-EGRESS-CHECK\": 1 allowed, 1 refused, 2 not itemised;");
   });
 
   it("refuses a window that is not two ordered date-times, and says when nothing was recorded in it", async () => {

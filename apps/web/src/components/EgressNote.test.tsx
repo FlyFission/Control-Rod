@@ -31,8 +31,14 @@ describe("EgressNote", () => {
     expect(await screen.findByText("Not recorded for this run.")).toBeTruthy();
   });
 
-  it("asks nothing and shows nothing for a run that is not an author run", () => {
-    const { container } = show(run("pre-check"));
+  it("shows a checker run's record like an author run's", async () => {
+    server.use(http.get("*/packages/WP-1/runs/R-1/egress", () => HttpResponse.json(event("api.example.com", { role: "pre-check" }))));
+    show(run("pre-check"));
+    expect(await screen.findByText(/Connected to: api\.example\.com \(1 connection\)\. Refused: 0 connections\. This list covers only programs/)).toBeTruthy();
+  });
+
+  it("asks nothing and shows nothing for a run that is neither an author nor a checker run", () => {
+    const { container } = show(run("intake"));
     expect(container.textContent).toBe("");
   });
 
@@ -70,8 +76,21 @@ describe("EgressNote", () => {
     );
     const runs = [{ ...run("author"), id: "R-old", queued_at: "2026-12-01T00:00:00Z" }, { ...run("author"), id: "R-new", round: 2, queued_at: "2026-12-05T00:00:00Z" }] as Run[];
     const { container } = render(wrap(<PackageEgressLine packageId="WP-1" runs={runs} />));
-    expect(await screen.findByText("An earlier run also connected out. The case page lists every run.")).toBeTruthy();
+    expect(await screen.findByText("An earlier author run also connected out. The case page lists every run.")).toBeTruthy();
     expect(container.textContent).toContain("Latest author run, round 2:");
     expect(container.textContent).toContain("Not recorded for this run.");
+    expect(container.textContent).not.toContain("Latest check");
+  });
+
+  it("shows the latest check under its own label, apart from the author run", async () => {
+    server.use(
+      http.get("*/packages/WP-1/runs/R-a/egress", () => HttpResponse.json(event("author.example.com"))),
+      http.get("*/packages/WP-1/runs/R-c/egress", () => HttpResponse.json(event("checker.example.com", { role: "pre-check" }))),
+    );
+    const runs = [{ ...run("author"), id: "R-a" }, { ...run("pre-check"), id: "R-c" }] as Run[];
+    const { container } = render(wrap(<PackageEgressLine packageId="WP-1" runs={runs} />));
+    await screen.findByText(/Connected to: author\.example\.com/);
+    await screen.findByText(/Connected to: checker\.example\.com/);
+    expect(container.textContent).toMatch(/Latest author run, round 1:Connected to: author\.example\.com.*Latest check, round 1:Connected to: checker\.example\.com/);
   });
 });

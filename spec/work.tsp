@@ -530,15 +530,15 @@ model EgressConnection {
 }
 
 /**
- * What an author run's agent connected to, as its daemon's egress filter saw it. Kept once on the
- * run's event chain, beside the run's other events. The filter sees only programs that honour the
+ * What the agent of an author run or a checker (pre-check) run connected to, as its daemon's egress
+ * filter saw it. Kept once on the run's event chain, beside the run's other events. The filter sees only programs that honour the
  * proxy, so this is a record of what it saw, never proof of what left the machine.
  */
 @extension("unevaluatedProperties", false)
 model RunEgress {
   /**
    * What the record covers. only-proxy-honouring-programs: it lists the connections of programs
-   * of the author run that use the filter; a program that ignores the proxy is not seen.
+   * of the run that use the filter; a program that ignores the proxy is not seen.
    * filter-off: the agent's process ran with the filter switched off, so nothing is listed and
    * nothing was watched.
    */
@@ -566,7 +566,9 @@ model RunEgress {
 model RunEgressEvent {
   ...RunEgress;
   package: string;
-  role: "author";
+
+  /** The run's role, as the control plane holds it. Runs of any other role have no record. */
+  role: "author" | "pre-check";
 
   /**
    * The data lane the control plane held for the package when the record arrived. It can differ

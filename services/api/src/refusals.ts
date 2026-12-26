@@ -194,7 +194,7 @@ export const REASONS: Record<string, Reason> = {
   "not-unknown": r("This run's outcome is not unknown, so there is nothing to reconcile.", "Requeue or review the run instead."),
   "superseded": r("A later attempt of this run has started, so this attempt can no longer report.", "Nothing to do; the later attempt carries the work."),
   "receipt-mismatch": r("The spawn receipt does not match the one on record for this run.", "Report from the daemon that started the run, with its own receipt."),
-  "egress-not-author": r("Only an author run's connections are recorded, and this run is not an author run.", "Send the record from the author run it belongs to."),
+  "egress-role": r("Only the connections of an author run or a checker run are recorded, and this run is neither.", "Send the record from the run it belongs to."),
   "egress-too-many-connections": r("An egress record lists more connections than the 1,000 it may hold.", "List the first 1,000 and count the rest in not_itemised."),
   "egress-host-too-long": r("A host in the egress record is longer than 253 bytes, the longest a host name can be.", "Cut the host to fit before sending it."),
   "egress-unknown-field": r("The egress record has a field the contract does not have. It holds destinations, counts and times, never what was sent.", "Send only the fields the contract names."),

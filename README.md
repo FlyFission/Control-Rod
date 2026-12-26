@@ -204,7 +204,7 @@ Type your name, confirm your agents, and you land on the Board. Your data stays 
 ## Built to keep your work yours
 
 - **On your machine.** The app, the database and the records live in `~/.controlrod`. It sends no telemetry.
-- **Agents in a sandbox.** The commands an agent runs are held in an operating-system sandbox. An outbound filter adds a second layer for author runs ([how it works](docs/daemon.md#egress-filter)). Shells you open run as you.
+- **Agents in a sandbox.** The commands an agent runs are held in an operating-system sandbox. An outbound filter adds a second layer for author runs and checks ([how it works](docs/daemon.md#egress-filter)). Shells you open run as you.
 - **A referee no agent can talk past.** Every state change is decided by a small Rust kernel compiled to WebAssembly. An agent can't accept its own work, weaken the criteria, or clear a SCRAM.
 - **What it contacts.** At start it asks GitHub for a newer version, and the npm registry for newer agent versions; `CONTROLROD_UPDATE_CHECK=0` turns both off. Before a run it installs your project's locked dependencies from their registries. It uses `git` and `gh` for your repositories, such as fetching main or opening a pull request. Your agents talk to their own companies as they always do.
 

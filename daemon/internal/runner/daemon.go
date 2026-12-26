@@ -1166,11 +1166,11 @@ func runtimeProviderHosts(runtime string) []string {
 	return hosts
 }
 
-// authorEgressHosts returns the host:port allowlist for an author egress filter.
+// runEgressHosts returns the host:port allowlist for a run's egress filter.
 // When a sandbox policy is present, its AllowedHosts are combined with the
 // runtime's own model-provider endpoint hosts (without mutating the policy).
 // When sandbox is nil, only the provider and sign-in hosts are allowed.
-func authorEgressHosts(runtime string, sandbox *SandboxPolicy) []string {
+func runEgressHosts(runtime string, sandbox *SandboxPolicy) []string {
 	seen := map[string]bool{}
 	var hosts []string
 	add := func(raw string) {
@@ -1272,27 +1272,40 @@ func packageLane(pkg json.RawMessage) string {
 	return laneLocalOnly
 }
 
-// runEgressLane is the lane the egress rules read for a run. Only an author run has one: the
-// control plane gives an intake run no package, so reading one from it would take every intake run
-// for restricted work and empty its allowlist. Every other role gets "", which keeps the filter's
-// behaviour as it was before lanes were read: the sandbox and provider hosts.
+// recordsEgress reports whether a run of this role has an egress record: author runs and checker
+// (pre-check) runs. The control plane refuses a record from any other role (egress-record.ts).
+func recordsEgress(role string) bool { return role == "author" || role == "pre-check" }
+
+// runEgressLane is the lane the egress rules read for a run. Only a run that has an egress record
+// has one: the control plane gives an intake run no package, so reading one from it would take every
+// intake run for restricted work and empty its allowlist. Every other role gets "", which keeps the
+// filter's behaviour as it was before lanes were read: the sandbox and provider hosts.
 func runEgressLane(role string, pkg json.RawMessage) string {
-	if role != "author" {
+	if !recordsEgress(role) {
 		return ""
 	}
 	return packageLane(pkg)
 }
 
-// wireAuthorEgressFilter starts the local HTTP/CONNECT egress proxy and injects
-// proxy env vars into cmd.Env for author runs. Real runtimes enable it by default
-// (unless CONTROLROD_EGRESS_FILTER=0/false); fake runtime stays opt-in (=1).
-// Checker runs and nil commands are skipped.
+// egressProxyEnv gives the filter's address (127.0.0.1:port) to the daemon's own bridge commands
+// (Grok, OpenCode), which drop HTTP_PROXY and hand their program a proxy of their choosing. With it
+// set they use this filter and start none of their own, so the run has one allowlist and one record.
+// Only the daemon sets it, and only for a bridge: AgentEnv drops the name from the person's
+// environment, and cleanEnv drops it from what the bridge's program and its commands get.
+const egressProxyEnv = "CONTROLROD_EGRESS_PROXY"
+
+// wireEgressFilter starts the local HTTP/CONNECT egress proxy and injects proxy env vars into
+// cmd.Env. Real runtimes enable it by default (unless CONTROLROD_EGRESS_FILTER=0/false); fake
+// runtime stays opt-in (=1). A nil command is skipped.
+//
+// A checker is wired after its admission check and its mount: admission refuses any proxy variable
+// it finds, so one that did not come from here still voids the check.
 //
 // A run on the local-only lane gets a filter with an empty allowlist: every connection is
 // refused and recorded. If that filter cannot start, or is switched off for a runtime that
 // reaches the network, the run does not start.
-func wireAuthorEgressFilter(runtime, lane string, cmd *exec.Cmd, ws *Workspace, sandbox *SandboxPolicy) (*EgressFilter, error) {
-	if cmd == nil || ws == nil || ws.Checker {
+func wireEgressFilter(runtime, lane string, cmd *exec.Cmd, ws *Workspace, sandbox *SandboxPolicy) (*EgressFilter, error) {
+	if cmd == nil || ws == nil {
 		return nil, nil
 	}
 	if !egressFilterEnabled(runtime) {
@@ -1301,15 +1314,18 @@ func wireAuthorEgressFilter(runtime, lane string, cmd *exec.Cmd, ws *Workspace, 
 		}
 		return nil, nil
 	}
-	hosts := authorEgressHosts(runtime, sandbox)
+	hosts := append(runEgressHosts(runtime, sandbox), ws.EgressHosts...)
 	if lane == laneLocalOnly {
 		hosts = nil
 	}
 	ef, err := startEgressFilter(hosts)
 	if err != nil {
-		return nil, fmt.Errorf("start author egress filter: %w", err)
+		return nil, fmt.Errorf("start egress filter: %w", err)
 	}
 	cmd.Env = setProxyEnv(cmd.Env, "http://"+ef.Addr())
+	if bridgeExeIndex(cmd.Args) > 0 {
+		cmd.Env = append(cmd.Env, egressProxyEnv+"="+ef.Addr())
+	}
 	return ef, nil
 }
 
@@ -2197,9 +2213,8 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		ef         *EgressFilter
 		egressLane = runEgressLane(job.Run.Role, job.Package)
 	)
-	if err == nil {
-		ef, err = wireAuthorEgressFilter(runtime, egressLane, cmd, ws, sandbox)
-		if ef != nil {
+	if err == nil && !ws.Checker {
+		if ef, err = wireEgressFilter(runtime, egressLane, cmd, ws, sandbox); ef != nil {
 			defer ef.Close()
 		}
 	}
@@ -2244,6 +2259,12 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		if err == nil && cmd != nil {
 			if merr := applyCheckerMount(cmd, ws); merr != nil {
 				err = merr
+			}
+		}
+		// Last, on the admitted and mounted command (see wireEgressFilter).
+		if err == nil {
+			if ef, err = wireEgressFilter(runtime, egressLane, cmd, ws, sandbox); ef != nil {
+				defer ef.Close()
 			}
 		}
 		if ws.LoginDisposable != "" {
@@ -2380,14 +2401,14 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	// The agent's process is gone. Stop the filter, then put what it saw on the run's chain, ahead
 	// of the completion. This runs for a run that succeeded, failed or was stopped.
 	//
-	// The rule: a record describes the connections of a process, so an author run sends one if and
-	// only if its agent process was started. A run refused or failed before the launch (runtime
+	// The rule: a record describes the connections of a process, so an author or checker run sends one
+	// if and only if its agent process was started. A run refused or failed before the launch (runtime
 	// unavailable, policy, preflight or checkout refusal, a filter that could not start, a lane
 	// that refused to run) sends none: its completion error says why it did not start. A run with
 	// no command (a routine inside the daemon) has no process and sends none. The record says
 	// filter-off when the process ran with the filter switched off by configuration.
 	var egressErr error
-	if job.Run.Role == "author" && ws != nil && !ws.Checker && cmd != nil && cmd.Process != nil {
+	if recordsEgress(job.Run.Role) && cmd != nil && cmd.Process != nil {
 		rec := EgressLedger{}.WireRecord(EgressCoverageFilterOff, egressLane)
 		if ef != nil {
 			rec = ef.Stop().WireRecord(EgressCoverageProxyHonouring, egressLane)
@@ -2418,7 +2439,8 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		}
 	}
 	// A record that could not be put on the chain means the run cannot be shown to have stayed
-	// inside what it was allowed, so a run that would have succeeded fails with the reason.
+	// inside what it was allowed, so a run that would have succeeded fails with the reason. A check
+	// that fails here gives no verdict and is not attested (below).
 	if egressErr != nil {
 		msg := "the record of what the run connected to could not be delivered to the control plane: " + egressErr.Error()
 		if comp.Status == "succeeded" {

@@ -74,6 +74,9 @@ type Workspace struct {
 	// RunHome is a per-run home folder a runtime starts with (HOME), outside the workspace and
 	// so not writable by its agent. The daemon removes it after the run.
 	RunHome string
+	// EgressHosts are host:port entries this run's runtime needs beyond the policy and the model
+	// registry (OpenCode's chosen provider). The run's egress filter adds them to its allowlist.
+	EgressHosts []string
 	// IsolatedLoginHome is a per-run, disposable copy of a self-confined checker's login home
 	// (macOS Codex: CODEX_HOME), in a private folder outside every path the agent may write.
 	// It holds only a copy of the credential file and what the CLI records during the run (its

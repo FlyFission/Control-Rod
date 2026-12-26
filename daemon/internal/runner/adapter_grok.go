@@ -305,7 +305,7 @@ func grokBridgeFor(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths) (*
 		}
 	}
 	cfg := &grokBridgeConfig{Workspace: dir, GrokHome: grokHome, Denied: deny, DeniedPrefixes: prefixes, Checker: ws.Checker,
-		Hosts: authorEgressHosts(RuntimeGrok, p), Prompt: Prompt, ReadDirs: reads}
+		Hosts: runEgressHosts(RuntimeGrok, p), Prompt: Prompt, ReadDirs: reads}
 	if ws.Checkout != nil {
 		cfg.Prompt = checkoutPrompt(ws)
 	}

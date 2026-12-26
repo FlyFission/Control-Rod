@@ -19,7 +19,7 @@ export type Run = S["ControlRod.Records.Run"];
 export type TestRun = S["ControlRod.Records.TestRun"];
 export type ActiveRunSummary = S["ActiveRunSummary"];
 export type RunOutput = S["RunOutput"];
-/** What an author run's agent connected to, as its daemon's filter saw it. */
+/** What the agent of an author or checker run connected to, as its daemon's filter saw it. */
 export type RunEgressEvent = S["ControlRod.Records.RunEgressEvent"];
 export type RunOutputPreview = S["RunOutputPreview"];
 export type Artifact = S["ControlRod.Records.Artifact"];

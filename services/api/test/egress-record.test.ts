@@ -5,7 +5,7 @@ import { loadValidator } from "../src/schemas.js";
 import { appendEvent, verifyChain } from "../src/events.js";
 import { type Harness, claims, daemonHeaders, startHarness, withClaim } from "./harness.js";
 
-/** The egress record on a run's event chain (issue 129): once, author runs only, destinations only. */
+/** The egress record on a run's event chain (issue 129): once, author and checker runs only, destinations only. */
 let h: Harness;
 const example = parse(readFileSync(new URL("../../../spec/examples/work-package.hvac-load-calc.yaml", import.meta.url), "utf8"));
 type Json = Record<string, any>;
@@ -72,12 +72,28 @@ describe("egress record", () => {
     expect(await verifyChain(h.db)).toMatchObject({ ok: true });
   });
 
-  it("refuses a record for a checker run", async () => {
+  const as = (id: string, role: string) => h.admin.query("update runs set role = $2::text, body = jsonb_set(body, '{role}', to_jsonb($2::text)) where id = $1", [id, role]);
+
+  it("takes a checker run's record on the chain with its own role, once", async () => {
     const id = await claimed();
-    await h.admin.query("update runs set role = 'pre-check', body = jsonb_set(body, '{role}', '\"pre-check\"') where id = $1", [id]);
+    await as(id, "pre-check");
+    const rec = record({ lane: "restricted" });
+    expect((await send(id, rec)).statusCode).toBe(200);
+    expect((await send(id, rec)).statusCode).toBe(200);
+    expect((await send(id, record({ not_itemised: 9 }))).json().code).toBe("egress-already-recorded");
+    const evs = await stored(id);
+    expect(evs).toHaveLength(1);
+    expect(evs[0].data).toMatchObject({ role: "pre-check", lane: "restricted", package_lane: "internal" });
+    expect(loadValidator().getSchema("RunEgressEvent.json")!(evs[0].data)).toBe(true);
+    expect(await verifyChain(h.db)).toMatchObject({ ok: true });
+  });
+
+  it("refuses a record for a run that is neither an author nor a checker run", async () => {
+    const id = await claimed();
+    await as(id, "intake");
     const res = await send(id, record());
     expect(res.statusCode, res.body).toBe(403);
-    expect(res.json().code).toBe("egress-not-author");
+    expect(res.json().code).toBe("egress-role");
     expect(await stored(id)).toHaveLength(0);
   });
 

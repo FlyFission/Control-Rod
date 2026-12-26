@@ -80,23 +80,35 @@ export function egressSentences(s: EgressSummary, full = false, finished = true)
   return out;
 }
 
-/** How many earlier author runs the drawer line reads, after the latest. */
+/** The roles whose runs have an egress record: the author's and the checker's (RunEgressEvent.role in the contract). */
+export type EgressRole = RunEgressEvent["role"];
+
+export const hasEgressRecord = (run: Run): boolean => run.role === "author" || run.role === "pre-check";
+
+/** How many earlier runs of a role the drawer line reads, after the latest. */
 export const EGRESS_EARLIER_RUNS_READ = 3;
 
-/** The latest author run, the most recent few before it, and how many older ones are left unread. */
-export function selectEgressRuns(runs: Run[]): { latest: Run | undefined; earlier: Run[]; unread: number } {
-  const authors = runs.filter((r) => r.role === "author").sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at));
-  const earlier = authors.slice(1, 1 + EGRESS_EARLIER_RUNS_READ);
-  return { latest: authors[0], earlier, unread: Math.max(0, authors.length - 1 - earlier.length) };
+/** The latest run of a role, the most recent few before it, and how many older ones are left unread. */
+export function selectEgressRuns(runs: Run[], role: EgressRole): { latest: Run | undefined; earlier: Run[]; unread: number } {
+  const own = runs.filter((r) => r.role === role).sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at));
+  const earlier = own.slice(1, 1 + EGRESS_EARLIER_RUNS_READ);
+  return { latest: own[0], earlier, unread: Math.max(0, own.length - 1 - earlier.length) };
 }
 
+/** What the drawer calls a run of each role. */
+export const EGRESS_ROLE_WORDS: Record<EgressRole, { latest: string; earlier: string; older: string }> = {
+  author: { latest: "Latest author run", earlier: "An earlier author run", older: "older author run" },
+  "pre-check": { latest: "Latest check", earlier: "An earlier check", older: "older check" },
+};
+
 /** What the earlier runs add to the drawer line: nothing when all were clean or unrecorded. "failed" is a record that could not be read. */
-export function earlierClause(earlier: (EgressSummary | "failed")[], unread: number): string {
+export function earlierClause(earlier: (EgressSummary | "failed")[], unread: number, role: EgressRole): string {
+  const words = EGRESS_ROLE_WORDS[role];
   const parts: string[] = [];
-  if (earlier.some((e) => e !== "failed" && e.state === "watched" && e.connected.length > 0)) parts.push("An earlier run also connected out.");
-  if (earlier.some((e) => e !== "failed" && e.state === "filter-off")) parts.push("An earlier run ran with the filter off.");
-  if (earlier.some((e) => e === "failed")) parts.push("An earlier run's record could not be read.");
-  if (unread > 0) parts.push(`${count(unread, "older author run was", "older author runs were")} not read.`);
+  if (earlier.some((e) => e !== "failed" && e.state === "watched" && e.connected.length > 0)) parts.push(`${words.earlier} also connected out.`);
+  if (earlier.some((e) => e !== "failed" && e.state === "filter-off")) parts.push(`${words.earlier} ran with the filter off.`);
+  if (earlier.some((e) => e === "failed")) parts.push(`${words.earlier}'s record could not be read.`);
+  if (unread > 0) parts.push(`${count(unread, `${words.older} was`, `${words.older}s were`)} not read.`);
   if (parts.length > 0) parts.push("The case page lists every run.");
   return parts.join(" ");
 }

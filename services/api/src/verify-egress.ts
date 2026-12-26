@@ -14,6 +14,7 @@ export const CONNECTION_FIELDS = ["host", "port", "decision", "bytes_sent", "byt
 
 const COVERAGE = ["only-proxy-honouring-programs", "filter-off"];
 const LANES = ["public", "internal", "proprietary", "client-confidential", "restricted"];
+const ROLES = ["author", "pre-check"];
 const DECISIONS = ["allowed", "refused"];
 const ENDS = ["completed", "refused", "upstream_failed", "idle_timeout", "filter_stopped", "error"];
 const MAX_CONNECTIONS = 1000;
@@ -48,7 +49,7 @@ export function egressShapeProblem(d: unknown): string | null {
   if (!LANES.includes(d.lane)) return "its lane is not a data lane";
   if ("package_lane" in d && !LANES.includes(d.package_lane)) return "its package lane is not a data lane";
   if (typeof d.package !== "string") return "its package is not text";
-  if (d.role !== "author") return "its role is not author";
+  if (!ROLES.includes(d.role)) return "its role is neither author nor pre-check";
   if (!count(d.not_itemised, Number.MAX_SAFE_INTEGER)) return "its not_itemised is not a count";
   if (!Array.isArray(d.connections) || d.connections.length > MAX_CONNECTIONS) return `its connections are not a list of at most ${MAX_CONNECTIONS}`;
   for (const [i, x] of d.connections.entries()) {
@@ -81,7 +82,7 @@ function egressLine(run: string, d: Json): string {
   const parts = [`${allowed} allowed`, `${refused} refused`];
   if (d.not_itemised > 0) parts.push(`${d.not_itemised} not itemised`);
   const lane = d.package_lane && d.package_lane !== d.lane ? `lane ${d.lane} (daemon), package lane ${d.package_lane}` : `lane ${d.lane}`;
-  return `      Egress of run ${run}: ${parts.join(", ")}; ${lane}; ${COVERAGE_WORDS[d.coverage]}.`;
+  return `      Egress of ${d.role === "pre-check" ? "checker run" : "run"} ${run}: ${parts.join(", ")}; ${lane}; ${COVERAGE_WORDS[d.coverage]}.`;
 }
 
 /** Checks the egress records among the given chain entries: the problem, or the summary lines (none when no run has a record). */

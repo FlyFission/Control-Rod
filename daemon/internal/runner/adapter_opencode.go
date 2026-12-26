@@ -299,6 +299,7 @@ func opencodeBridgeFor(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths
 	cfg := &opencodeBridgeConfig{DataDir: own[0], CacheDir: own[1], Model: model, Token: hex.EncodeToString(tok)}
 	cfg.Workspace, cfg.Denied, cfg.DeniedPrefixes, cfg.Checker, cfg.Prompt = dir, deny, prefixes, ws.Checker, Prompt
 	cfg.Hosts = opencodeHosts(provider)
+	ws.EgressHosts = cfg.Hosts
 	cfg.ReadDirs = reads
 	if ws.Checkout != nil {
 		cfg.Prompt = checkoutPrompt(ws)

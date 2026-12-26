@@ -24,8 +24,10 @@ import (
 	"github.com/flyfission/control-rod/daemon/internal/digest"
 )
 
-// EndpointNotEnforced is the attestation label when no egress proxy proved the
-// connected host. A proxy is not implemented.
+// EndpointNotEnforced is the attestation label: the statement carries no proof of the connected
+// host. A checker run goes through the egress filter and its connections are recorded on the chain
+// (sendEgress), but the filter sees only programs that honour the proxy settings, and ADR 0022 keeps
+// this label until a signed decision changes it.
 const EndpointNotEnforced = "endpoint not enforced"
 
 // ProbeNotRun is the in-run probe result until a qualified probe exists.

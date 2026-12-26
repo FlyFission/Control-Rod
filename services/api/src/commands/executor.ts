@@ -89,7 +89,6 @@ export async function command<T>(reader: Db, name: CommandName, fn: (c: Tx) => P
   const writer = writers.get(reader);
   if (!writer) throw new Error("no writer attached to this database");
   return tx(writer, async (c) => {
-    await c.query("select set_config('controlrod.command', $1, true)", [name]);
     const markings = (COMMANDS[name] as { markings?: "write" | "read" }).markings;
     if (markings) await (markings === "write" ? takeMarkingWrite(c) : takeMarkingRead(c));
     const { view, revoke } = guarded(c, name);
@@ -101,5 +100,5 @@ export async function command<T>(reader: Db, name: CommandName, fn: (c: Tx) => P
       pendingEvents(c).push(...pendingEvents(view).splice(0));
       afterCommits(c).push(...afterCommits(view).splice(0));
     }
-  });
+  }, name);
 }

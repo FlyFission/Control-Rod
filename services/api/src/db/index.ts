@@ -92,7 +92,7 @@ export async function readTx<T>(db: Db, fn: (c: Tx) => Promise<T>): Promise<T> {
 }
 
 /** Runs `fn` in one serializable-enough transaction (row locks are taken explicitly). */
-export async function tx<T>(db: Db, fn: (c: Tx) => Promise<T>): Promise<T> {
+export async function tx<T>(db: Db, fn: (c: Tx) => Promise<T>, command?: string): Promise<T> {
   const c = await db.connect();
   let broken = false;
   const connectionError = () => {
@@ -103,10 +103,18 @@ export async function tx<T>(db: Db, fn: (c: Tx) => Promise<T>): Promise<T> {
   c.on("error", connectionError);
   try {
     await c.query("begin");
-    await c.query(
-      "select set_config('controlrod.preparation_protocol',$1,true)",
-      [PREPARATION_PROTOCOL],
-    );
+    // A named command (commands/executor.ts) is named to the database in the same statement.
+    if (command === undefined) {
+      await c.query(
+        "select set_config('controlrod.preparation_protocol',$1,true)",
+        [PREPARATION_PROTOCOL],
+      );
+    } else {
+      await c.query(
+        "select set_config('controlrod.preparation_protocol',$1,true), set_config('controlrod.command', $2, true)",
+        [PREPARATION_PROTOCOL, command],
+      );
+    }
     const out = await fn(c);
     await c.query("commit");
     // The transaction is committed: nothing after this point may report it as failed. Each piece of

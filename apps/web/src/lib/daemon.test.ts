@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { daemonPresence, SILENT_AFTER_MS } from "./daemon.js";
+import { daemonPresence, SILENT_AFTER_MS, withDaemonSeen } from "./daemon.js";
 import { daemonNoticeText } from "../components/DaemonNotice.js";
 
 const now = Date.parse("2026-11-21T12:00:00Z");
@@ -46,5 +46,21 @@ describe("daemonPresence", () => {
     const text = daemonNoticeText({ state: "no-agent", reasons: [`claude: ${reason}`] });
     expect(text?.title).toBe("On Windows, agents run inside Ubuntu (WSL).");
     expect(text?.guide).toMatch(/install-windows/);
+  });
+});
+
+describe("withDaemonSeen", () => {
+  const report = { reported_at: "2026-12-13T10:00:00.000Z", runtimes: [{ runtime: "claude", ready: true }] };
+  it("keeps the daemon present on the stream's claim time, without reading the report again", () => {
+    const now = Date.parse("2026-12-13T10:01:00.000Z");
+    expect(daemonPresence(report as never, 0, now).state).toBe("silent");
+    const fresh = withDaemonSeen(report, "2026-12-13T10:00:58.000Z");
+    expect(fresh?.reported_at).toBe("2026-12-13T10:00:58.000Z");
+    expect(daemonPresence(fresh as never, 0, now).state).toBe("ok");
+  });
+  it("never makes a report older, and leaves a daemon that never reported alone", () => {
+    expect(withDaemonSeen(report, "2026-12-13T09:00:00.000Z")).toBe(report);
+    const never: { reported_at?: string; runtimes: unknown[] } = { runtimes: [] };
+    expect(withDaemonSeen(never, "2026-12-13T10:00:00.000Z")).toBe(never);
   });
 });

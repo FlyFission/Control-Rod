@@ -23,6 +23,7 @@ import { SIGNING_POLICY_DOWN_SQL } from "../src/db/migrations/028-signing-policy
 import { WORKFLOW_SPECS_DOWN_SQL } from "../src/db/migrations/029-workflow-specs.js";
 import { CONTROL_ROOM_V2_DOWN_SQL } from "../src/db/migrations/030-control-room-v2.js";
 import { EVENT_SUBJECT_INDEX_DOWN_SQL } from "../src/db/migrations/031-event-subject-index.js";
+import { RUN_LOG_TOTAL_DOWN_SQL } from "../src/db/migrations/032-run-log-total.js";
 import { verifyChain } from "../src/events.js";
 import { TEST_ROLE_SECRETS } from "./harness.js";
 
@@ -37,9 +38,9 @@ async function legacyTables(db: Db): Promise<string[]> {
 
 /**
  * Columns later migrations add to legacy tables. They are not legacy history: reversing their
- * migration drops them, so the comparison leaves them out (018 adds the passkey a session names).
+ * migration drops them, so the comparison leaves them out (018 adds the passkey a session names, 032 a run's log line count).
  */
-const ADDED_COLUMNS: Record<string, string[]> = { sessions: ["credential_id"] };
+const ADDED_COLUMNS: Record<string, string[]> = { sessions: ["credential_id"], runs: ["log_total"] };
 
 /** Every row of every legacy table, byte for byte, plus the event log. */
 async function snapshot(db: Db, tables: string[]) {
@@ -62,6 +63,7 @@ export async function assertMigrationsPreserveHistory(db: Db, nonEmpty: string[]
   const before = await snapshot(db, tables);
   for (const t of [...nonEmpty, "events"]) expect(before[t]?.length ?? 0, `${t} must hold history`).toBeGreaterThan(0);
   expect((await verifyChain(db)).ok).toBe(true);
+  await db.query(RUN_LOG_TOTAL_DOWN_SQL);
   await db.query(EVENT_SUBJECT_INDEX_DOWN_SQL);
   await db.query(CONTROL_ROOM_V2_DOWN_SQL);
   await db.query(WORKFLOW_SPECS_DOWN_SQL);

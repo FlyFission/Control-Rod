@@ -134,13 +134,14 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
   await page.addInitScript(() => {
     window.localStorage.setItem("cr.look", "a");
     window.localStorage.setItem("cr.mode", "capital-projects");
-    // The event stream opens and stays quiet.
+    // The event stream opens and stays quiet until a test sends a frame through it (beat below).
     class Source {
       listeners = new Map<string, ((e: Event) => void)[]>();
       onopen: (() => void) | null = null;
       onerror: (() => void) | null = null;
       readyState = 1;
       constructor() {
+        (window as unknown as { __sources?: Source[] }).__sources = [...((window as unknown as { __sources?: Source[] }).__sources ?? []), this];
         setTimeout(() => {
           this.emit(new Event("open"));
           this.onopen?.();
@@ -196,6 +197,8 @@ async function mockApp(page: Page, shellText = STOCK_SHELL): Promise<Mock> {
   // What the app's own shell asks for on every screen.
   await page.route("**/runtimes", (r) => r.fulfill(ok({ runtimes: [], pins: [] })));
   await page.route("**/scrams", (r) => r.fulfill(ok({ scrams: [] })));
+  // The top bar's Control Room chip counts active runs from this read.
+  await page.route("**/runs/active", (r) => r.fulfill(ok([])));
   await page.route("**/subscriptions", (r) => r.fulfill(ok({ reported: true, platform: "darwin", probes: [], checkers: [], tiers: [], local_rule: "", pins: [] })));
   await page.route("**/update-notice", (r) => r.fulfill(ok(null)));
   await page.route("**/usage/limits", (r) => r.fulfill(ok({ providers: [{ id: "claude", source: "oauth", windows: [{ id: "five_hour", window_minutes: 300, used_percent: 42, resets_at: new Date(Date.now() + 3_600_000).toISOString(), status: "ok" }] }] })));
@@ -326,6 +329,17 @@ test("Condensed and Full switch, and the choice survives a reload", async ({ pag
   expect(mock.errors).toEqual([]);
 });
 
+/**
+ * The stream's heartbeat for the running run, with the log and event cursors the mock now holds, as the
+ * API sends about every 10 s. A view that holds less reads the run again; no view polls while the stream is up.
+ */
+async function beat(page: Page, mock: Mock) {
+  const runs = [{ runId: "R-1", packageId: "WP-1", log: mock.lines.length, events: Math.max(0, ...mock.events.map((e) => e.seq)) }];
+  await page.evaluate((data) => {
+    for (const s of (window as unknown as { __sources?: { emit(e: Event): void }[] }).__sources ?? []) s.emit(new MessageEvent("heartbeat", { data }));
+  }, JSON.stringify({ runs }));
+}
+
 test("follows new lines while at the tail, and holds still once the reader scrolls up", async ({ page }) => {
   const mock = await mockApp(page);
   await openTerminal(page, "Controller patch");
@@ -336,6 +350,7 @@ test("follows new lines while at the tail, and holds still once the reader scrol
   await expect(page.getByRole("button", { name: "Jump to latest" })).toHaveCount(0);
 
   mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "TAIL-MARKER-ONE: a new line at the end." }] } }));
+  await beat(page, mock);
   await expect(box).toContainText("TAIL-MARKER-ONE");
   await expect.poll(() => gap(box)).toBeLessThan(4);
   await expect(page.getByText("TAIL-MARKER-ONE")).toBeInViewport();
@@ -346,6 +361,7 @@ test("follows new lines while at the tail, and holds still once the reader scrol
   await shot(page, "run-full-scrolled-up");
   const held = await box.evaluate((el) => el.scrollTop);
   for (let i = 0; i < 3; i++) mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: `TAIL-MARKER-LATER-${i}` }] } }));
+  await beat(page, mock);
   await expect(box).toContainText("TAIL-MARKER-LATER-2");
   expect(Math.abs((await box.evaluate((el) => el.scrollTop)) - held)).toBeLessThanOrEqual(1);
 
@@ -353,6 +369,7 @@ test("follows new lines while at the tail, and holds still once the reader scrol
   await expect(page.getByRole("button", { name: "Jump to latest" })).toHaveCount(0);
   await expect.poll(() => gap(box)).toBeLessThan(4);
   mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "TAIL-MARKER-AFTER-JUMP" }] } }));
+  await beat(page, mock);
   await expect(box).toContainText("TAIL-MARKER-AFTER-JUMP");
   await expect.poll(() => gap(box)).toBeLessThan(4);
   expect(mock.errors).toEqual([]);
@@ -382,6 +399,7 @@ test("opening a long result does not move what the reader is looking at", async 
   // New lines arriving now do not pull the reader away from the result they opened.
   const y = (await page.getByRole("button", { name: "Show fewer lines" }).first().boundingBox())!.y;
   mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "LATE-LINE-AFTER-OPEN" }] } }));
+  await beat(page, mock);
   await expect(box).toContainText("LATE-LINE-AFTER-OPEN");
   expect(Math.abs((await page.getByRole("button", { name: "Show fewer lines" }).first().boundingBox())!.y - y)).toBeLessThanOrEqual(2);
   expect(mock.errors).toEqual([]);
@@ -466,12 +484,15 @@ test("the app asks for the log with If-None-Match itself, and a 304 changes noth
   await openTerminal(page, "Controller patch");
   await page.getByRole("radio", { name: "Full" }).click();
   await expect(log(page)).toContainText("pnpm test --run src/controller.test.ts");
+  // This mock sends no log cursor header, so each heartbeat has the view ask again, with the tag it holds.
+  await beat(page, mock);
   await expect.poll(() => seen.filter((s) => s.status === 304).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
   expect(seen[0]).toEqual({ inm: undefined, status: 200 });
   for (const s of seen.slice(1)) expect(s.inm).toBe(`"t${mock.lines.length}"`);
   await expect(log(page)).toContainText("pnpm test --run src/controller.test.ts");
   // A changed log is fetched whole and shown.
   mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "TAG-CHANGED-LINE" }] } }));
+  await beat(page, mock);
   await expect(log(page)).toContainText("TAG-CHANGED-LINE");
   expect(mock.errors).toEqual([]);
 });
@@ -635,8 +656,9 @@ test("Condensed tells a running run as sentences with a live group open", async 
   await shot(page, "story-running");
   // The tail is followed as the run goes on.
   mock.events.push({ seq: 100000, event: { at: new Date().toISOString(), kind: "message", text: "TAIL-SENTENCE-ONE: a new sentence." } });
-  // Condensed asks again every 15 s while the event stream is up.
-  await expect(box).toContainText("TAIL-SENTENCE-ONE", { timeout: 20_000 });
+  // The heartbeat reports a newer event than the view holds, so Condensed reads again.
+  await beat(page, mock);
+  await expect(box).toContainText("TAIL-SENTENCE-ONE");
   await expect.poll(() => gap(box)).toBeLessThan(4);
   expect(mock.errors).toEqual([]);
 });

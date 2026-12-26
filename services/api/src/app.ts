@@ -50,6 +50,7 @@ import { readFolderFile } from "./folder-files.js";
 import { folderDiff } from "./folder-diff.js";
 import { extractAllowedHosts, isAllowedHostHeader, permittedOrigins } from "./host-guard.js";
 import { command } from "./commands/executor.js";
+import { RUN_LOG_EVENT, RUN_LOG_TOTAL_HEADER, RUNTIMES_EVENT, type RunLogNotice, daemonSeenAt, liveRunCursors, noteDaemonClaim, notifyRuntimes } from "./live-frames.js";
 import { RUN_ACTIVITY_EVENT, type RunActivityNotice, STREAM_MAX, bus, eventPosition, listEvents, listEventsBefore, verifyOrganizationEvents } from "./events.js";
 import { verificationEvidence } from "./preparation/results.js";
 import { grantRoutes } from "./preparation/grant-routes.js";
@@ -125,6 +126,7 @@ import {
   runtimeStatus,
   stopRun,
   sweepLost,
+  recordQuietSweep,
   runEvidence,
   reconcileSubject,
   reconcileRun,
@@ -144,6 +146,12 @@ export const VERSION = "0.1.0";
 
 /** The most missed events the stream replays on reconnect; further behind gets a loss frame. */
 export const STREAM_REPLAY_MAX = 5000;
+
+/**
+ * How often the event stream sends its heartbeat, which carries when the daemon last claimed. The
+ * web app calls the daemon silent after 20 s without a claim; a 10 s beat keeps that margin wide.
+ */
+export const STREAM_HEARTBEAT_MS = 10_000;
 
 export interface AppOptions {
   db: Db;
@@ -172,6 +180,8 @@ export interface AppOptions {
   questionTimeoutSeconds?: number;
   /** The most missed events the stream replays on reconnect. Default STREAM_REPLAY_MAX. */
   streamReplayMax?: number;
+  /** How often the event stream sends its heartbeat (and the cursors it carries). Default STREAM_HEARTBEAT_MS; tests shorten it. */
+  heartbeatMs?: number;
   /** The most event streams open at once. Default STREAM_MAX. */
   streamMax?: number;
   /** Open a draft pull request when work bound to a repository checkout is accepted. Default on; CONTROLROD_PUBLISH_PULL_REQUESTS=0 turns it off. */
@@ -466,6 +476,19 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const answerOverdue = () => (sharedAnswer ??= answerOverdueQuestions(db, cfg, questionTimeout, Date.now(), refusedQuestions, watch)
     .catch((e) => (opts.onError ?? ((err) => console.error("[control-rod] question sweep failed:", err)))(e))
     .finally(() => (sharedAnswer = null)));
+  // The Inbox is the costliest page read, and one change on the stream asks for it twice at once
+  // (the Inbox badge, and the control-room summary that counts it). Requests for the same person
+  // that arrive while it is being worked out share that one answer; nothing is kept once it is
+  // given, so a later change is always read afresh (and is announced on the stream, which asks again).
+  const inboxInFlight = new Map<string, ReturnType<typeof inbox>>();
+  const inboxShared = (user: string): ReturnType<typeof inbox> => {
+    let p = inboxInFlight.get(user);
+    if (!p) {
+      p = inbox(db, cfg, user).finally(() => inboxInFlight.delete(user));
+      inboxInFlight.set(user, p);
+    }
+    return p;
+  };
   cfg.supervision = { startedAt: Date.now(), sweepSeconds: sweepEvery };
   if (sweepEvery > 0) {
     const timer = setInterval(() => {
@@ -880,8 +903,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     // the browser. The tag still lets a client that holds the last answer in memory ask "changed?".
     reply.header("cache-control", "private, no-store");
     const asked = ifNoneMatchTags(req.headers["if-none-match"]);
-    const { etag, lines } = await runLogRead(db, caller.orgId, req.params.id, req.params.runId, asked.tags);
+    const { etag, lines, total } = await runLogRead(db, caller.orgId, req.params.id, req.params.runId, asked.tags);
     reply.header("etag", etag);
+    // How many lines this run has ever stored, as of this read: the cursor the stream's run-log
+    // frames continue from (live-frames.ts). Not part of the body, which spec/ fixes.
+    reply.header(RUN_LOG_TOTAL_HEADER, String(total));
     if (lines === null || asked.any) return reply.code(304).send();
     // Logs are masked as they arrive; masking again on the way out covers logs stored before that.
     const known = environmentSecrets();
@@ -1122,7 +1148,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const user = await person(req);
     await sweepForRead();
     const raw = req.query.since;
-    return inbox(db, cfg, user, raw === undefined || raw === "" ? undefined : Number(raw));
+    if (raw === undefined || raw === "") return inboxShared(user);
+    return inbox(db, cfg, user, Number(raw));
   });
   app.get("/office", async (req) => {
     // Scoped to the caller's organization, like the package list and views.
@@ -1219,11 +1246,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   };
   app.post("/runtimes/agent-updates", async (req) => {
     await updateAdmin(req);
-    return requestAgentUpdate(db, req.body);
+    const asked = await requestAgentUpdate(db, req.body);
+    notifyRuntimes();
+    return asked;
   });
   app.delete<{ Params: { id: string } }>("/runtimes/agent-updates/:id", async (req, reply) => {
     await updateAdmin(req);
     await cancelAgentUpdate(db, req.params.id);
+    notifyRuntimes();
     return reply.code(204).send();
   });
   app.get("/update-notice", async (req) => {
@@ -1277,10 +1307,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get("/control-room/summary", async (req) => {
     const user = await person(req);
     const caller = await callerFor(db, user);
-    await sweep();
+    // A page read like the inbox and the office: it sweeps only when the sweep has something to do
+    // (API-16). The timer and every claim still sweep in full.
+    await sweepForRead();
     const [scrams, box, runs] = await Promise.all([
       activeScramsFor(db, caller.orgId, false),
-      inbox(db, cfg, user),
+      inboxShared(user),
       activeRunSummaries(db, caller.orgId),
     ]);
     const firstScram = scrams.scrams[0]?.scram as { scope?: string; drill?: boolean } | undefined;
@@ -1569,24 +1601,47 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     // Subscribe before reading the head, so nothing committed meanwhile is missed: any wakeup that
     // arrives before the head is known is honoured by the first drain.
     const onEvent = () => void drain();
+    // Data-carrying ephemeral frames (live-frames.ts): only the caller's organization's, without the
+    // organization, and only once the stream is ready (a frame before the checkpoint could be older
+    // than the reads the client makes when it opens). Each carries a per-run cursor, so a client that
+    // misses one reads again at the next frame or heartbeat.
     const onRunActivity = (notice: RunActivityNotice) => {
       if (!ready || closed || res.destroyed) return;
       if (notice.orgId !== caller.orgId) return;
-      const payload = { runId: notice.runId, packageId: notice.packageId, maxSeq: notice.maxSeq };
+      const { orgId: _org, ...payload } = notice;
       res.write(`event: ${RUN_ACTIVITY_EVENT}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+    const onRunLog = (notice: RunLogNotice) => {
+      if (!ready || closed || res.destroyed) return;
+      if (notice.orgId !== caller.orgId) return;
+      const { orgId: _org, ...payload } = notice;
+      res.write(`event: ${RUN_LOG_EVENT}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+    const onRuntimes = (payload: { at: string }) => {
+      if (!ready || closed || res.destroyed) return;
+      res.write(`event: ${RUNTIMES_EVENT}\ndata: ${JSON.stringify(payload)}\n\n`);
     };
     bus.on("event", onEvent);
     bus.on(RUN_ACTIVITY_EVENT, onRunActivity);
+    bus.on(RUN_LOG_EVENT, onRunLog);
+    bus.on(RUNTIMES_EVENT, onRuntimes);
+    // The heartbeat is also the stream's slow reconciliation, at no cost to the database: the chain
+    // head, when the daemon last claimed (GET /runtimes' reported_at), and the cursors of the
+    // organization's recently active runs. A client compares them with what it holds and reads again
+    // only what fell behind.
     const ping = setInterval(() => {
       if (closed || res.destroyed) return;
-      res.write(`event: heartbeat\ndata: ${JSON.stringify({ at: new Date().toISOString() })}\n\n`);
-    }, 15000);
+      const seen = daemonSeenAt();
+      res.write(`event: heartbeat\ndata: ${JSON.stringify({ at: new Date().toISOString(), ...(seen ? { daemon_seen_at: seen } : {}), runs: liveRunCursors(caller.orgId) })}\n\n`);
+    }, opts.heartbeatMs ?? STREAM_HEARTBEAT_MS);
     const cleanup = () => {
       closed = true;
       clearInterval(ping);
       bus.off("event", onEvent);
       uncount();
       bus.off(RUN_ACTIVITY_EVENT, onRunActivity);
+      bus.off(RUN_LOG_EVENT, onRunLog);
+      bus.off(RUNTIMES_EVENT, onRuntimes);
     };
     req.raw.on("close", cleanup);
     if (req.raw.destroyed || res.destroyed) cleanup();
@@ -1635,6 +1690,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     // left out even if it is also listed. A status that cannot be stored is still read.
     let status = parseRuntimeStatus(req.body?.runtime_status);
     await keep("runtime status", async () => { status = await recordRuntimeStatus(db, req.body?.runtime_status); });
+    // Open views learn of a changed report, or of a daemon that came back, from a runtimes frame
+    // instead of asking every few seconds; the heartbeat carries when it last claimed.
+    noteDaemonClaim({ runtime_status: req.body?.runtime_status, subscription_report: req.body?.subscription_report, usage_limits: req.body?.usage_limits, agent_updates: req.body?.agent_updates, agent_updates_unchecked: req.body?.agent_updates_unchecked, runtimes: req.body?.runtimes });
     if (req.body?.subscription_report !== undefined) await keep("the subscription report", () => recordSubscriptionReport(db, req.body.subscription_report));
     if (req.body?.usage_limits !== undefined) await keep("usage limits", () => recordUsageLimits(db, req.body.usage_limits));
     const notReady = new Set(status.filter((s) => !s.ready).map((s) => s.runtime));
@@ -1643,7 +1701,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       .map(String)
       // The test-only fake runtime is claimable only where CONTROLROD_ALLOW_FAKE=1 (runtimes.ts).
       .filter((r) => [...withFake(RUNNABLE), ...PRACTICE_RUNTIMES].includes(r) && !notReady.has(r));
-    await sweep();
+    // Lost runs are retired before work is handed out, as before; the read-only check first means a
+    // claim with nothing to retire (nearly all of them, every 2 s) costs one statement, not a sweep.
+    // A check that found nothing counts as a pass that found nothing: the controller was here, so a
+    // later sweep does not mistake the quiet since for the machine sleeping (controllerAbsent), and
+    // an earlier outage is over.
+    const checkedAt = Date.now();
+    if (await sweepNeeded(db).catch(() => true)) await sweepForRead();
+    else recordQuietSweep(cfg, checkedAt);
     // The daemon's run ceiling sizes budget reservations; one it did not report is never guessed.
     const ceiling = req.body?.run_ceiling_seconds;
     const reportedModels = new Map(status.filter((s) => s.ready && s.models).map((s) => [s.runtime, s.models!]));
@@ -1669,11 +1734,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post("/runner/agent-updates/take", asDaemon, async (req, reply) => {
     daemon(req);
     const task = await takeAgentUpdate(db);
+    if (task) notifyRuntimes();
     return task ?? reply.code(204).send();
   });
   app.post<{ Params: { id: string } }>("/runner/agent-updates/:id/result", asDaemon, async (req, reply) => {
     daemon(req);
     await recordAgentUpdateResult(db, req.params.id, req.body);
+    notifyRuntimes();
     return reply.code(204).send();
   });
   app.post("/runner/signing-key", async (req) => {

@@ -150,6 +150,8 @@ async function mockApp(page: Page) {
   await page.route("**/packages/*/terminal", (r) => r.fulfill(ok({ folder: "/work/.worktrees/app/cr-sign-out", terminal: null })));
   await page.route("**/runtimes", (r) => r.fulfill(ok({ runtimes: [], pins: [] })));
   await page.route("**/scrams", (r) => r.fulfill(ok({ scrams: [] })));
+  // The top bar's Control Room chip counts active runs from this read.
+  await page.route("**/runs/active", (r) => r.fulfill(ok([])));
   await page.route("**/subscriptions", (r) => r.fulfill(ok({ reported: true, platform: "darwin", probes: [], checkers: [], tiers: [], local_rule: "", pins: [] })));
   await page.route("**/update-notice", (r) => r.fulfill(ok(null)));
   await page.route("**/usage/limits", (r) => r.fulfill(ok({ providers: [] })));

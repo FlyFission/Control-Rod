@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { daemonSeenAt, liveFallback, subscribeDaemonSeen } from "./live.js";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client.js";
 import type { RuntimeStatus } from "../api/types.js";
@@ -43,14 +44,30 @@ export function daemonPresence(
   return { state: "no-agent", reasons: agents.map((r) => `${r.runtime}: ${r.reason ?? "not ready"}`) };
 }
 
-/** Reads `/runtimes` every 5 s and says whether work can run. `running` is how many runs are running now. */
+/**
+ * The report with the daemon's last claim time as fresh as the stream knows it: GET /runtimes'
+ * reported_at is the time of the daemon's last claim, and the stream's heartbeat carries the same
+ * time between reads (services/api/src/live-frames.ts), so the report is not read again only to
+ * learn that the daemon is still there.
+ */
+export function withDaemonSeen<T extends { reported_at?: string }>(report: T | undefined, seenAt: string | undefined): T | undefined {
+  if (!report || !seenAt || !report.reported_at || Date.parse(seenAt) <= Date.parse(report.reported_at)) return report;
+  return { ...report, reported_at: seenAt };
+}
+
+/**
+ * Says whether work can run, from `/runtimes`: read again when the stream says the daemon's report
+ * changed, with the daemon's last claim time from the stream's heartbeat (every 5 s when the stream
+ * is not live). `running` is how many runs are running now.
+ */
 export function useDaemonPresence(running: number): DaemonPresence {
-  const q = useQuery({ queryKey: ["runtimes"], queryFn: () => api.runtimes(), refetchInterval: 5_000 });
+  const q = useQuery({ queryKey: ["runtimes"], queryFn: () => api.runtimes(), refetchInterval: () => liveFallback(5_000) });
+  const seen = useSyncExternalStore(subscribeDaemonSeen, daemonSeenAt, daemonSeenAt);
   // A report that stops changing is the signal, and an unchanged answer does not re-render, so tick.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 5_000);
     return () => clearInterval(t);
   }, []);
-  return daemonPresence(q.data, running, now);
+  return daemonPresence(withDaemonSeen(q.data, seen), running, now);
 }

@@ -11,7 +11,7 @@ import { DecisionBar } from "../../components/DecisionBar.js";
 import { useOfferedActions } from "../../lib/offered.js";
 import { StateMark } from "../../components/StateMark.js";
 import { RunActions, outcomeUnknown, runState, runStatusText } from "../../components/RunLog.js";
-import { isVisible } from "../../lib/live.js";
+import { isVisible, liveFallback } from "../../lib/live.js";
 import { shortDigest } from "../../lib/format.js";
 import { type Presentation, TIER_LABEL, presentation } from "./scaling.js";
 import { story, traceFacts } from "./story.js";
@@ -248,7 +248,7 @@ function RunStory({ packageId, run, p, open }: { packageId: string; run: Run; p:
     queryKey: ["run-events", packageId, run.id, run.status],
     queryFn: () => allRunEvents(packageId, run.id),
     enabled: expanded,
-    refetchInterval: () => (live && isVisible() ? 3000 : false),
+    refetchInterval: () => (live && isVisible() ? liveFallback(3000) : false),
   });
   const steps = events.data ? story(events.data) : [];
   const shown = all ? steps : steps.slice(-STORY_SHOWN);

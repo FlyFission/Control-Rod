@@ -2,7 +2,7 @@ import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState
 import { useQuery } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
 import type { Run } from "../api/types.js";
-import { isVisible } from "../lib/live.js";
+import { isVisible, liveFallback } from "../lib/live.js";
 import { ROLE_WORDS } from "./AgentPanel.js";
 import { runState, runStatusText } from "./RunLog.js";
 import { StateMark } from "./StateMark.js";
@@ -270,7 +270,7 @@ function FullBody({ packageId, run }: { packageId: string; run: Run }) {
   const log = useQuery({
     queryKey: ["runlog", packageId, run.id],
     queryFn: () => api.runLog(packageId, run.id),
-    refetchInterval: () => (live && isVisible() ? 2000 : false),
+    refetchInterval: () => (live && isVisible() ? liveFallback(2000) : false),
   });
   // One last read when the run ends, so the closing lines are there.
   const prior = useRef(run.status);

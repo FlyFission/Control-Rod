@@ -152,21 +152,11 @@ const REASON_PROMPT: Record<DecisionKind, string> = {
   "accept-with-findings": "Why accept with these findings?",
 };
 
-/**
- * The decision bar (specification 14 Sign; plan task 3.5). It never disappears. It offers exactly
- * the decisions the server's kernel would allow this person now, each signed with their passkey over
- * the digest shown beside the sentence of what it binds. When nothing is open to them it says why:
- * the floor that blocks it, the authority missing, and the one fact that would change it.
- */
-export function DecisionBar({ view, passkeys = browserPasskeys }: { view: PackageView; passkeys?: Passkeys }) {
+/** What a decision binds: the version, its digest and the sentence of what that covers. */
+export function SigningReadout({ view }: { view: PackageView }) {
   const pkg = view.package;
-  const d = useDecisionSigner(view, passkeys);
-  const { actions, scramLock, allowed, refused, current, busy, error, done, choose } = d;
-  const label = (k: DecisionKind) => decisionLabel(k);
-
   return (
-    <section id="decide" className="panel decide" aria-labelledby="decide-title">
-      <h2 id="decide-title">Your decision</h2>
+    <>
       <InstrumentFrame label="Signing readout">
         <dl className="sign-readout">
           <div className="sign-readout-cell">
@@ -193,6 +183,25 @@ export function DecisionBar({ view, passkeys = browserPasskeys }: { view: Packag
           A decision here signs {versionLabel(pkg.revision)}, its output and its pre-check, bound by the digest above.
         </p>
       )}
+    </>
+  );
+}
+
+/**
+ * The decision bar (specification 14 Sign; plan task 3.5). It never disappears. It offers exactly
+ * the decisions the server's kernel would allow this person now, each signed with their passkey over
+ * the digest shown beside the sentence of what it binds. When nothing is open to them it says why:
+ * the floor that blocks it, the authority missing, and the one fact that would change it.
+ */
+export function DecisionBar({ view, passkeys = browserPasskeys }: { view: PackageView; passkeys?: Passkeys }) {
+  const d = useDecisionSigner(view, passkeys);
+  const { actions, scramLock, allowed, refused, current, busy, error, done, choose } = d;
+  const label = (k: DecisionKind) => decisionLabel(k);
+
+  return (
+    <section id="decide" className="panel decide" aria-labelledby="decide-title">
+      <h2 id="decide-title">Your decision</h2>
+      <SigningReadout view={view} />
       {actions.isLoading && <p className="muted small">Checking what you may sign</p>}
       {actions.isError && (
         <div role="alert" className="error">

@@ -1,11 +1,25 @@
 #!/usr/bin/env node
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+// Moves the workflow packs to newer upstream commits and reports what changed.
+//
+//   node scripts/sync-workflow-packs.mjs --latest              bring every pack to its author's newest commit
+//   node scripts/sync-workflow-packs.mjs --latest --dry-run    show what would change and write nothing
+//   node scripts/sync-workflow-packs.mjs --latest --pack <id>  one pack only
+//   node scripts/sync-workflow-packs.mjs --pack <id> --from <checkout>   a commit you checked out yourself
+//
+// Runs only when a person asks. Exit code 2 means a stage names a skill the author removed or renamed.
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import {
-  DEFAULT_OUT, checkWorkflows, checkoutHead, generate, packPin, readJson, readManifests, writeJson,
+  DEFAULT_OUT, addonPacks, checkWorkflows, checkoutHead, generate, packPin, readJson, readManifests, writeJson,
 } from "./generate-workflow-packs.mjs";
+
+const REPO = fileURLToPath(new URL("../", import.meta.url));
+// Files that name a pack's current commit. Dated reading notes under docs/patterns/ keep the commit they read.
+const COMMIT_RECORDS = ["THIRD_PARTY_NOTICES.md", "docs/third-party/register.md", "apps/web/src/lib/workflowSpec.ts"];
 
 function lines(text) {
   return text ? text.replace(/\n$/, "").split("\n") : [];
@@ -115,7 +129,7 @@ function report(pack, oldCommit, newCommit, before, after, unresolved) {
   return `${sections.join("\n")}\n`;
 }
 
-export function sync({ pack, from, reportPath, out = DEFAULT_OUT }) {
+export function sync({ pack, from, reportPath, out = DEFAULT_OUT, licenses }) {
   const pinsPath = join(out, "pins.json");
   const pins = readJson(pinsPath);
   const pin = packPin(pins, pack);
@@ -123,12 +137,12 @@ export function sync({ pack, from, reportPath, out = DEFAULT_OUT }) {
   const old = readJson(join(base, "manifest.json"));
   const before = snapshot(base, old);
   pin.commit = checkoutHead(from);
-  const next = generate({ pack, from, out, pins });
+  const next = generate({ pack, from, out, pins, licenses });
   writeJson(pinsPath, pins);
 
   const errors = [];
   const manifests = readManifests(out, errors);
-  const { problems, unresolved } = checkWorkflows(out, manifests);
+  const { problems, unresolved } = checkWorkflows(out, manifests, addonPacks(pins));
   const markdown = report(pack, old.commit, next.commit, before, snapshot(base, next), unresolved);
   if (reportPath) writeFileSync(reportPath, markdown);
   else process.stdout.write(markdown);
@@ -136,12 +150,91 @@ export function sync({ pack, from, reportPath, out = DEFAULT_OUT }) {
   return unresolved.length ? 2 : 0;
 }
 
+function git(...args) {
+  return execFileSync("git", args, { encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }).trim();
+}
+
+/** The author's newest commit, fetched into `dir` as bare objects; no upstream file is checked out or run. */
+function fetchCommit(upstream, commit, dir) {
+  git("init", "-q", "--bare", dir);
+  git("-C", dir, "fetch", "-q", "--depth=1", "--no-tags", upstream, commit);
+  git("-C", dir, "update-ref", "--no-deref", "HEAD", commit);
+}
+
+function recordCommit(before, after) {
+  for (const name of COMMIT_RECORDS) {
+    const path = join(REPO, name);
+    if (!existsSync(path)) continue;
+    const text = readFileSync(path, "utf8");
+    if (text.includes(before)) writeFileSync(path, text.replaceAll(before, after));
+  }
+}
+
+/** Brings the pinned packs to their authors' newest commits. A pin with a `hold` reason stays where it is. */
+export function latest({ pack, dryRun = false, reportPath, out = DEFAULT_OUT }) {
+  const pins = readJson(join(out, "pins.json"));
+  if (pack) packPin(pins, pack);
+  const work = mkdtempSync(join(tmpdir(), "workflow-packs-latest-"));
+  const reports = [];
+  let status = 0;
+  let changed = false;
+  try {
+    // A dry run does the same work on a copy.
+    const target = dryRun ? join(work, "packs") : out;
+    const licenses = dryRun ? join(work, "licenses") : undefined;
+    if (dryRun) cpSync(out, target, { recursive: true });
+    for (const name of pack ? [pack] : Object.keys(pins)) {
+      const { upstream, commit, hold } = pins[name];
+      const newest = git("ls-remote", upstream, "HEAD").split(/\s/)[0];
+      if (!/^[0-9a-f]{40}$/.test(newest)) throw new Error(`${name}: no HEAD commit at ${upstream}`);
+      if (newest === commit) {
+        console.log(`${name}: up to date`);
+        continue;
+      }
+      if (hold) {
+        console.log(`${name}: newer version ${newest.slice(0, 7)} available, held at ${commit.slice(0, 7)}: ${hold}`);
+        continue;
+      }
+      const from = join(work, name);
+      fetchCommit(upstream, newest, from);
+      const license = git("-C", from, "show", "HEAD:LICENSE").replace(/\r\n?/g, "\n");
+      if (license.trim() !== readFileSync(join(out, name, "LICENSE"), "utf8").trim()) {
+        throw new Error(`${name}: the author changed LICENSE; read it, then sync this pack with --from`);
+      }
+      const file = join(work, `${name}.md`);
+      status = Math.max(status, sync({ pack: name, from, out: target, licenses, reportPath: file }));
+      reports.push(readFileSync(file, "utf8"));
+      if (!dryRun) recordCommit(commit, newest);
+      changed = true;
+      console.log(`${name}: ${dryRun ? "would move" : "moved"} ${commit.slice(0, 7)} to ${newest.slice(0, 7)}`);
+    }
+    // Brief budgets are measured from the pack files, so they move with them. A stage that no longer
+    // resolves cannot be measured; fix its workflow.json first.
+    const measure = join(REPO, "scripts/measure-workflow-briefs.mjs");
+    if (changed && !dryRun && status === 0 && existsSync(measure)) {
+      execFileSync(process.execPath, [measure], { stdio: ["ignore", "ignore", "inherit"] });
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+  if (reports.length) {
+    if (reportPath) writeFileSync(reportPath, reports.join("\n"));
+    else process.stdout.write(`\n${reports.join("\n")}`);
+  }
+  return status;
+}
+
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const { values } = parseArgs({ options: {
       pack: { type: "string" }, from: { type: "string" }, report: { type: "string" },
+      latest: { type: "boolean" }, "dry-run": { type: "boolean" },
     } });
-    process.exitCode = sync({ pack: values.pack, from: values.from, reportPath: values.report });
+    if (values.latest && values.from) throw new Error("--latest fetches the authors' newest commits itself; drop --from");
+    if (values["dry-run"] && !values.latest) throw new Error("--dry-run works with --latest");
+    process.exitCode = values.latest
+      ? latest({ pack: values.pack, dryRun: values["dry-run"], reportPath: values.report })
+      : sync({ pack: values.pack, from: values.from, reportPath: values.report });
   } catch (error) {
     console.error(`sync-workflow-packs: ${error.message}`);
     process.exitCode = 1;

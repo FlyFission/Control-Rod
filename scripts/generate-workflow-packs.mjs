@@ -37,6 +37,9 @@ function localPath(path) {
     path.split("/").every((part) => part && part !== "." && part !== "..");
 }
 
+/** The packs pinned as add-ons: skills only, with no stage map. */
+export const addonPacks = (pins) => new Set(Object.keys(pins).filter((pack) => pins[pack]?.addon === true));
+
 export function packPin(pins, pack) {
   const pin = pins[pack];
   if (!PACKS.has(pack) || !pin) throw new Error(`unknown pack: ${pack ?? "(missing --pack)"}`);
@@ -73,7 +76,7 @@ export function checkoutHead(from) {
   return execFileSync("git", ["-C", from, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 }
 
-export function generate({ pack, from, out = DEFAULT_OUT, pins = readJson(join(out, "pins.json")) }) {
+export function generate({ pack, from, out = DEFAULT_OUT, pins = readJson(join(out, "pins.json")), licenses = LICENSES }) {
   const pin = packPin(pins, pack);
   const commit = checkoutHead(from);
   if (commit !== pin.commit) throw new Error(`${pack}: checkout HEAD ${commit} != pin ${pin.commit}`);
@@ -86,7 +89,7 @@ export function generate({ pack, from, out = DEFAULT_OUT, pins = readJson(join(o
   }
   const repo = upstream.match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)$/);
   if (!repo) throw new Error(`${pack}: invalid upstream URL ${upstream}`);
-  const evidence = join(LICENSES, `${repo[1]}__${repo[2]}`);
+  const evidence = join(licenses, `${repo[1]}__${repo[2]}`);
   if (!treeFiles(from, commit, "LICENSE").includes("LICENSE")) throw new Error(`${pack}: no LICENSE at ${commit}`);
   const files = new Map([["LICENSE", blobLf(from, commit, "LICENSE")]]);
   const inventory = new Map([["LICENSE", "LICENSE"]]);
@@ -292,8 +295,7 @@ export function check({ out = DEFAULT_OUT } = {}) {
     const have = Object.keys(record(manifest.excluded) ? manifest.excluded : {}).sort();
     if (want.join() !== have.join()) problems.push(`${pack}: manifest exclusions [${have}] differ from pins.json [${want}]; regenerate`);
   }
-  const addons = new Set(Object.keys(pins).filter((pack) => pins[pack]?.addon === true));
-  const stages = checkWorkflows(out, manifests, addons);
+  const stages = checkWorkflows(out, manifests, addonPacks(pins));
   const lockPath = join(out, "lock.json");
   if (!existsSync(lockPath)) problems.push("lock.json is missing; run --lock and review the diff");
   else {

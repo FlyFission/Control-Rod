@@ -190,7 +190,7 @@ export const BUILTIN_LANE_CATALOG: Readonly<Record<string, WorkflowLaneSpec>> = 
     source: {
       type: "builtin",
       url: "https://github.com/obra/superpowers",
-      commit: "22f0b463e7a5e579904dd6211a520321035526f7",
+      commit: "522986dabe61efd8bee711a6ffe30df679cf6195",
       digest: "sha256:7a4fb909117e338f53cf0ae7e282512347efc8d7cbf91f2b68bd41c0a5a649e9",
       license: "MIT",
     },
@@ -225,7 +225,7 @@ export const BUILTIN_LANE_CATALOG: Readonly<Record<string, WorkflowLaneSpec>> = 
     source: {
       type: "builtin",
       url: "https://github.com/mattpocock/skills",
-      commit: "abeeaf95660ba9e8b7c753eb38f441ca707a8823",
+      commit: "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
       digest: "sha256:528d8a419119957d2fb52fea184215b30337466e0431c7ab62d74b705b587df4",
       license: "MIT",
     },

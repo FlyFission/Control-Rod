@@ -27,4 +27,13 @@ At run time the composer puts the stage's card in the brief and ships the skills
 
 ## Keeping pace with upstream
 
-`scripts/sync-workflow-packs.mjs` moves a pack to a newer upstream commit, regenerates it, and writes a report of skills added, changed, renamed or removed, and of stage skills that no longer resolve. A person reads that report and the diff before the bump merges. Run it about every two weeks.
+Packs move only when a person asks; nothing runs on a schedule. One command brings every pack to its author's newest commit:
+
+```sh
+pnpm update:workflow-packs --dry-run   # show what changed, write nothing
+pnpm update:workflow-packs             # update the packs, notices and measured budgets
+```
+
+It prints the skills added, changed, renamed or removed, and any stage skill that no longer resolves (exit code 2). It stops if an author changed their `LICENSE`. A person reads the report and the diff before the update merges, and checks any added skill for third-party material (see `exclude` in `pins.json`). People get the new versions with their next `controlrod update`.
+
+A pin with a `hold` stays at its commit and the command prints the reason. Today that is `cloudflare-security`: its newer versions work through helper scripts that Control Rod does not ship. To move one pack, or a held one, to a commit you checked out yourself: `node scripts/sync-workflow-packs.mjs --pack <id> --from <checkout>`.

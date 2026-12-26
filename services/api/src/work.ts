@@ -24,11 +24,11 @@ import { networkFor, readRoleTools, resolveSandboxPolicy, runtimesForHosts, tool
 import { budgetOfHold, minutesUp, noteBudgetCrossings, reserveForRun, settleEnded } from "./budgets.js";
 import { bindingSentence } from "./binding.js";
 import { TEST_CHANGES_ID, testChanges, testChangesFinding, testChangesSection } from "./test-changes.js";
-import { type EarlierRound, FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, briefPath, earlierFindingsSection, findingsSection, nuclearProStageSkillsSection, previousCheckSection, scopePathItem } from "./brief.js";
+import { type EarlierRound, FOCUS_WRITING, LAST_ATTEMPT_SECTION, RULES, briefHeader, composeBrief, briefPath, earlierFindingsSection, earlierPlanningSection, findingsSection, nuclearProStageSkillsSection, planningHandoffSection, previousCheckSection, scopePathItem } from "./brief.js";
 import { detectRepoCommands, repoCommandsSection } from "./repo-commands.js";
 import { type NuclearPack, loadNuclearPack, nuclearBriefSections, resolveContextProfile, selectClusters } from "./context-profile.js";
 import { ADDON_PACKS, type AddonPack, type AddonPackId, type PackWorkflow, type Workflow, type WorkflowPacks, WORKFLOWS, loadAddonPack, captureNamesWorkflow, captureProject, captureTags, captureWorkflow, loadWorkflowPacks, resolveWorkflow, workflowBriefSections, workflowPackCommits } from "./workflow.js";
-import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, customStageRunRole, diffLaneFromUpstream, mergeLaneUpdate, stageAgentChoices, syncStageSkillsFromLaneUpdate, validateWorkflowSpec } from "./workflow-spec.js";
+import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, customStageRunRole, diffLaneFromUpstream, mergeLaneUpdate, stageAgentChoices, stageRunAgent, syncStageSkillsFromLaneUpdate, validateWorkflowSpec } from "./workflow-spec.js";
 import { loadSavedWorkflowSpec } from "./workflow-routes.js";
 import { Refusal } from "./refusal.js";
 import { recordEgress } from "./egress-record.js";
@@ -1195,7 +1195,12 @@ type WorkflowResolution = {
   nuclearLaneModified?: { modified: boolean; diff?: LaneDiff };
   autoUpdatedLanes?: { laneId: string; summary: string }[];
   addons?: Partial<Record<AddonPackId, AddonPack>>;
+  /** Which planning step an intake run is, when a saved workflow gives its planning stages different agents. */
+  intakeStep?: IntakeStep;
 };
+
+/** One intake run of a saved workflow: the planning stages it does, and the agent they ask for. */
+export type IntakeStep = { step: number; of: number; stages: string[]; agent?: string };
 
 export function specStagesForRole(spec: WorkflowSpecV1, role: string) {
   // A custom stage's skills join the intake or author run by where it sits (customStageRunRole), in order.
@@ -1216,6 +1221,51 @@ export function specStageAgent(spec: WorkflowSpecV1 | null, role: string): strin
     if (agent) return agent;
   }
   return undefined;
+}
+
+/**
+ * Intake as the runs it takes: neighbouring planning stages that ask for the same agent share one, and
+ * a stage that asks for another agent starts the next. `seat` is the agent "the project's pick" stands
+ * for, so a stage left on it joins a neighbour that names that same agent.
+ */
+export function specIntakeSteps(spec: WorkflowSpecV1, seat: string | null) {
+  const steps: { agent: string | null; stages: WorkflowSpecV1["stages"] }[] = [];
+  for (const st of specStagesForRole(spec, "intake")) {
+    const agent = stageRunAgent(st);
+    const last = steps.at(-1);
+    const same = last && runtimeName(last.agent ?? seat) === runtimeName(agent ?? seat);
+    if (last && same) {
+      last.stages.push(st);
+      last.agent ??= agent;
+    } else steps.push({ agent, stages: [st] });
+  }
+  return steps;
+}
+
+/**
+ * The step an intake run does. Its round is its place in the list, so running a step again keeps its
+ * place. A workflow edited while a request is being planned can leave fewer steps than runs: the last
+ * step is then done. The practice agent plans in one step, whatever the stages ask for.
+ */
+async function intakeStepOf(c: Tx, run: Json, spec: WorkflowSpecV1, seat: string | null) {
+  const cap = (await c.query<{ body: Json }>("select body from captures where id = $1", [run.package_id])).rows[0]?.body;
+  const org = (await ownerOf(c, "capture", String(run.package_id)))?.org_id;
+  const stages = specStagesForRole(spec, "intake");
+  const steps = (await isPracticeProject(c, captureProjectId(cap?.text), org))
+    ? [{ agent: stages.map(stageRunAgent).find((a) => a !== null) ?? null, stages }]
+    : specIntakeSteps(spec, seat);
+  if (steps.length === 0) return null;
+  const step = Math.min(Math.max(Number(run.round) || 1, 1), steps.length);
+  const at = steps[step - 1]!;
+  return {
+    stages: at.stages,
+    info: { step, of: steps.length, stages: at.stages.map((s) => s.label), ...(at.agent ? { agent: at.agent } : {}) } as IntakeStep,
+  };
+}
+
+/** The agent "the project's pick" stands for: the first one seated in Setup. */
+async function seatedAuthor(c: Tx): Promise<string | null> {
+  return (await setupView(c)).seats.find((s) => s.seated)?.runtime ?? null;
 }
 
 /**
@@ -1368,7 +1418,9 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
     }
 
     const laneById = new Map(spec.lanes.map((l) => [l.id, l]));
-    const stageSkills = specStagesForRole(spec, String(run.role)).flatMap((s) => s.skills);
+    const intake = run.role === "intake" ? await intakeStepOf(c, run, spec, councilAuthor) : null;
+    const intakeStep = intake?.info;
+    const stageSkills = (intake?.stages ?? specStagesForRole(spec, String(run.role))).flatMap((s) => s.skills);
     const skillVersions: SkillVersionRecord[] = stageSkills.map((block) => {
       const lane = laneById.get(block.packId);
       const bare = bareSkillName(block.skill);
@@ -1456,7 +1508,7 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
       }
     }
 
-    return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, addons };
+    return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, addons, ...(intakeStep ? { intakeStep } : {}) };
   }
 
   let resolved: ReturnType<typeof resolveWorkflow>;
@@ -1492,6 +1544,7 @@ async function workflowEvent(c: Tx, run: Json, n: WorkflowResolution) {
       skill_versions: n.skillVersions ?? [],
       nuclear_lane_modified: n.nuclearLaneModified ?? { modified: false },
       ...(n.autoUpdatedLanes?.length ? { auto_updated_lanes: n.autoUpdatedLanes } : {}),
+      ...(n.intakeStep && n.intakeStep.of > 1 ? { intake_step: n.intakeStep } : {}),
     } : {}),
     ...(n.problem ? { problem: n.problem } : {}),
   });
@@ -1585,12 +1638,12 @@ function specWorkflowBriefSections(n: WorkflowResolution, role: string): { secti
  * the stage card/ordered skills go in the brief, the skills go in as inputs, and the choice is
  * recorded on the run as a run.workflow event.
  */
-async function workflowContext(c: Tx, cfg: WorkConfig, run: Json, body: Json | undefined): Promise<{ sections: string[]; inputs: Input[] }> {
+async function workflowContext(c: Tx, cfg: WorkConfig, run: Json, body: Json | undefined): Promise<{ sections: string[]; inputs: Input[]; intakeStep?: IntakeStep }> {
   const n = await resolveRunWorkflow(c, cfg, run, body);
   if (n.spec) {
     if (n.problem) throw new Error(`workflow pack unavailable at launch: ${n.problem}`);
     await workflowEvent(c, run, n);
-    return specWorkflowBriefSections(n, String(run.role));
+    return { ...specWorkflowBriefSections(n, String(run.role)), ...(n.intakeStep ? { intakeStep: n.intakeStep } : {}) };
   }
   if (n.resolved.workflow === "playbook") return { sections: [], inputs: [] };
   if (n.problem) throw new Error(`workflow pack unavailable at launch: ${n.problem}`);
@@ -1652,6 +1705,17 @@ async function lastFailedCheck(c: Tx, id: string, rev: number, round: number): P
   return null;
 }
 
+/** What the earlier planning steps of this request wrote, oldest first: one succeeded run per step. */
+async function earlierPlanning(c: Tx, run: Json): Promise<Input[]> {
+  const runs = await c.query<{ id: string; round: number }>(
+    `select distinct on (round) id, round from runs
+      where package_id = $1 and role = 'intake' and round < $2 and status = 'succeeded'
+      order by round, created_at desc, id desc`, [run.package_id, run.round]);
+  const inputs: Input[] = [];
+  for (const r of runs.rows) for (const o of await outputsOf(c, r.id)) inputs.push(file(`earlier/${r.round}/${o.name}`, o.bytes));
+  return inputs;
+}
+
 async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, hosts: string[]) {
   const inputs: Input[] = fakeScript(run, runtime);
   const header = briefHeader(run);
@@ -1665,17 +1729,20 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
     const isNuclearCapture = (captureTags(capture?.text) ?? []).some(
       (t) => t.key === "mode" && t.value.toLowerCase() === "nuclear-grade",
     );
+    const earlier = await earlierPlanning(c, run);
+    const step = workflow.intakeStep;
     const brief = [
       header,
-      findRole(cfg, "intake") ?? "",
-      ...jobIntakeGuides(cfg),
+      // Only the last planning step answers the request or drafts its cards; the ones before it hand notes on.
+      ...(step && step.step < step.of ? [planningHandoffSection(step)] : [findRole(cfg, "intake") ?? "", ...jobIntakeGuides(cfg)]),
+      ...(earlier.length ? [earlierPlanningSection(earlier.map((i) => i.name))] : []),
       ...workflow.sections,
       `## The request\n\n${capture?.text ?? ""}\n`,
       ...(isNuclearCapture ? [nuclearProStageSkillsSection("intake")] : []),
       ...(writing === "standard" ? [] : [FOCUS_WRITING]),
       RULES,
     ].join("\n");
-    inputs.push(...workflow.inputs);
+    inputs.push(...workflow.inputs, ...earlier);
     inputs.push(file("BRIEF.md", brief), file("TOOLS.txt", toolsFile(readRoleTools(INTAKE_TOOLS).tools, hosts)));
     inputs.push(...(await attachmentsFor(c, run.package_id)));
     return { run, capture, inputs };
@@ -2313,7 +2380,7 @@ async function claimOnce(
           continue;
         }
         const intakeSpec = await resolveSavedWorkflowSpec(c, { package_id: row.package_id, role: "intake" }, undefined);
-        const preferredIntake = specStageAgent(intakeSpec, "intake");
+        const preferredIntake = intakeSpec ? (await intakeStepOf(c, row, intakeSpec, await seatedAuthor(c)))?.info.agent : undefined;
         const runtime = spareOf(pickRuntime(netIntake.offer, preferredIntake), Boolean(preferredIntake), (left) => pickRuntime(left), netIntake.offer);
         if (!runtime) {
           logWhyWaiting(row, `no agent was ready to read it (offered: ${netIntake.offer.join(", ") || "none"})`);
@@ -4078,6 +4145,17 @@ async function finishIntake(c: Tx, cfg: WorkConfig, row: Json, outputs: { name: 
   const capRes = await c.query<{ body: Json }>("select body from captures where id = $1 for update", [row.package_id]);
   const capture = capRes.rows[0]?.body;
   if (!pendingIntake(capture)) throw new Refusal(409, "stopped", "The capture is no longer pending; the intake result was not applied");
+  // Whether this was the last planning step is read from its launch record, so a workflow edited while
+  // it ran cannot turn a step told to write notes into the one that had to draft the cards.
+  const planned = (await c.query<{ step: IntakeStep | null }>(
+    `select body->'data'->'intake_step' as step from events
+      where body->>'type' = 'run.workflow' and body->>'subject' = $1 and not (body->'data' ? 'problem')
+      order by seq desc limit 1`, [row.id])).rows[0]?.step;
+  if (planned && planned.step < planned.of) {
+    if (outputs.length === 0) throw new Refusal(400, "invalid", `${planned.stages.join(" and ")} wrote nothing to hand on. Run it again.`);
+    await queueRun(c, cfg, capture.id, 0, "intake", Number(row.round) + 1);
+    return;
+  }
   const answer = outputs.find((o) => o.name === "answer.md");
   const drafts: Json[] = [];
   const unreadable: string[] = [];

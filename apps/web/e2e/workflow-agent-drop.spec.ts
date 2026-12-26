@@ -51,3 +51,11 @@ test("select an agent, then Use it here on a stage", async ({ page }) => {
   await agentSelect(page, "author").selectOption("");
   await expect(stage(page, "author").getByRole("status")).toHaveText("Author now follows the project's pick.");
 });
+
+test("Brainstorm and Plan each keep the agent they are given, with no warning", async ({ page }) => {
+  await agentSelect(page, "brainstorm").selectOption("agy");
+  await agentSelect(page, "plan").selectOption("claude");
+  await expect(stage(page, "plan").getByRole("status")).toHaveText("Claude Code now runs Plan.");
+  await expect(stage(page, "brainstorm").locator(".wfe-seat-badge")).toContainText("Antigravity");
+  await expect(page.getByText(/run is one agent/)).toHaveCount(0);
+});
